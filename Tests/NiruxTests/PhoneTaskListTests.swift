@@ -222,17 +222,22 @@ final class PhoneTaskListTests: XCTestCase {
         """#
     }
 
+    private func listDirectTask(_ target: UUID) async {
+        let row = #"{"id":"a","title":"A","owner":"mac","wanted":"mac","agent":"codex","directMessagesV1":{"target":"\#(target)","mode":"send"}}"#
+        await server.list(.rows([row]))
+    }
+
     func testDirectRetryAfterLosingTheReceiptKeepsTheOrderAndTheSameKeysAcrossRelaunch() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let target = UUID()
-        let row = #"{"id":"a","title":"A","owner":"mac","wanted":"mac","agent":"codex","directMessagesV1":{"target":"\#(target)","mode":"send"}}"#
-        await server.list(.rows([row]))
+        await listDirectTask(target)
         let first = try list()
         await first.load()
         let address = try XCTUnwrap(first.destination("a"))
         let photo = try XCTUnwrap(NiruxCloud.Picture(id: UUID(), format: .jpeg, bytes: Data([1])))
         first.notes.attach([photo], in: "a", wait: "waiting")
         let letters = [UUID(), UUID()]
+        await server.failOnce(letters[0], with: .lostReceipt)
         for id in letters {
             first.notes.value.edit("Same message", in: "a")
             let message = NiruxCloud.DirectMessage(id: id, to: address, text: "Same message", images: [])
@@ -256,6 +261,100 @@ final class PhoneTaskListTests: XCTestCase {
         XCTAssertEqual(second.notes.value.letters.first?.phase, .recorded(.cancelled))
         second.notes.erase()
         XCTAssertTrue(try list().notes.value.imageIDs.isEmpty)
+    }
+
+    func testLateFirstOKCannotConfirmTheFailedSecondOK() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let target = UUID()
+        await listDirectTask(target)
+        await server.serve(["a": "[]"])
+        let list = try list()
+        defer { list.notes.finishSaving() }
+        await list.load()
+        let task = try XCTUnwrap(list.tasks.first)
+        let address = try XCTUnwrap(list.destination(task.id))
+        let first = UUID(), second = UUID()
+        await server.failOnce(second, with: .refused)
+        for id in [first, second] {
+            list.notes.value.edit("OK", in: task.id)
+            let message = NiruxCloud.DirectMessage(id: id, to: address, text: "OK", images: [])
+            XCTAssertNil(list.enqueue(message, in: task.id))
+        }
+        try await waitUntil("second OK rejected") { list.sendingDirect.isEmpty }
+        let failed = try XCTUnwrap(list.notes.value.letters.last)
+        XCTAssertEqual(failed.id, second)
+        guard case .failed = failed.phase else { return XCTFail("Expected a recoverable failure") }
+        list.notes.value.edit("Next draft", in: task.id)
+        await server.serve(["a": #"""
+        [{"seq":1,"type":"direct.message","data":{"id":"\#(first)","target":"\#(target)","mode":"send","text":"OK","images":[]}},
+         {"seq":2,"type":"direct.receipt","data":{"id":"\#(first)","state":"delivered"}},
+         {"seq":3,"type":"wait.opened","data":{"wait":"q"}}]
+        """#])
+        await list.load()
+        XCTAssertEqual(list.notes.value.letters, [failed])
+        let journal = list.journal(of: task)
+        let lines = ThreadHistory(journal).lines(NiruxCloud.Moment.timeline(journal), including: list.notes.value.letters)
+        XCTAssertEqual(lines.map(\.id), [.direct(first), .direct(second)])
+        XCTAssertEqual(lines.map(\.phase), [.recorded(.delivered), failed.phase])
+        let question = try XCTUnwrap(list.waits(task).first)
+        list.notes.value.edit("Reply", in: task.id, wait: question.id)
+        await server.serve(["a": #"[{"seq":4,"type":"wait.closed","data":{"wait":"q"}}]"#])
+        await list.load()
+        XCTAssertTrue(list.waits(task).isEmpty)
+        XCTAssertEqual(list.notes.value.letters, [failed])
+        list.retryDirect(second)
+        try await waitUntil("explicit retry confirmed") { list.sendingDirect.isEmpty }
+        let attempts = await server.directRequests
+        XCTAssertEqual(attempts, [first, second, second])
+        XCTAssertEqual(list.notes.value.letters.map(\.phase), [.recorded(.queued)])
+        XCTAssertEqual(list.notes.value.text(task.id), "Next draft")
+        XCTAssertEqual(list.notes.value.text(task.id, wait: question.id), "Reply")
+    }
+
+    func testReplacementQuestionCannotTakeAnInProgressReplyOrDirectDraft() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let target = UUID()
+        await listDirectTask(target)
+        await server.serve(["a": #"[{"seq":1,"type":"wait.opened","data":{"wait":"first"}}]"#])
+        let list = try list()
+        defer { list.notes.finishSaving() }
+        await list.load()
+        let task = try XCTUnwrap(list.tasks.first)
+        let question = try XCTUnwrap(list.waits(task).first)
+        func state(_ selection: ThreadState.Input?) -> ThreadState {
+            ThreadState(owner: task.owner, status: .working, waits: list.waits(task),
+                        target: list.destination(task.id), selection: selection) { list.isAnswered($0, in: task) }
+        }
+        let direct = state(nil).input
+        XCTAssertEqual(direct, .direct(.init(target: target, mode: .send)))
+        list.notes.value.edit("Free message", in: task.id)
+        let reply = state(.reply(question))
+        XCTAssertTrue(reply.available)
+        list.notes.value.edit("OK", in: task.id, wait: question.id)
+        let photo = try XCTUnwrap(NiruxCloud.Picture(id: UUID(), format: .jpeg, bytes: Data([1])))
+        list.notes.attach([photo], in: task.id, wait: question.id)
+        await server.serve(["a": #"""
+        [{"seq":2,"type":"wait.closed","data":{"wait":"first"}},
+         {"seq":3,"type":"wait.opened","data":{"wait":"second"}}]
+        """#])
+        await list.load()
+        let pinned = state(reply.input)
+        XCTAssertEqual(pinned.question?.id, "second")
+        XCTAssertEqual(pinned.reply?.id, question.id)
+        XCTAssertFalse(pinned.available)
+        XCTAssertEqual(state(direct).input, direct)
+        XCTAssertTrue(state(direct).available)
+        let refusal = await list.reply("OK", pictures: [photo], to: task, target: .wait(question)) { list.waits(task) }
+        XCTAssertNotNil(refusal)
+        XCTAssertEqual(list.notes.value.text(task.id, wait: "first"), "OK")
+        XCTAssertEqual(list.notes.value.pictures(task.id, wait: "first"), [photo.id])
+        XCTAssertTrue(list.notes.value.text(task.id, wait: "second").isEmpty)
+        XCTAssertTrue(list.notes.value.pictures(task.id, wait: "second").isEmpty)
+        XCTAssertEqual(list.notes.value.text(task.id), "Free message")
+        let replies = await server.commands
+        let sends = await server.directRequests
+        XCTAssertEqual(replies, 0)
+        XCTAssertTrue(sends.isEmpty)
     }
 
     func testBenchmarkTaskGroups() async throws {
@@ -705,6 +804,11 @@ private actor TaskServer {
     private(set) var commands = 0
     private(set) var directRequests: [UUID] = []
 
+    enum DirectFailure { case lostReceipt, refused }
+    private var directFailures: [UUID: DirectFailure] = [:]
+
+    func failOnce(_ id: UUID, with failure: DirectFailure) { directFailures[id] = failure }
+
     func record(_ answer: String, status: Int, then journal: String) {
         recorded = (answer, status)
         commands = 0
@@ -729,8 +833,13 @@ private actor TaskServer {
             let message = body["message"] as? [String: Any]
             let id = try XCTUnwrap((message ?? body)["id"] as? String)
             if message != nil {
-                directRequests.append(try XCTUnwrap(UUID(uuidString: id)))
-                if directRequests.count == 1 { throw URLError(.networkConnectionLost) }
+                let key = try XCTUnwrap(UUID(uuidString: id))
+                directRequests.append(key)
+                switch directFailures.removeValue(forKey: key) {
+                case .lostReceipt: throw URLError(.networkConnectionLost)
+                case .refused: return response(#"{"error":"rejected"}"#, 409)
+                case nil: break
+                }
             }
             let state = message == nil ? "cancelled" : "queued"
             return response(#"{"id":"\#(id)","state":"\#(state)"}"#)

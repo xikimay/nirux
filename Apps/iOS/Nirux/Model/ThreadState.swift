@@ -134,18 +134,12 @@ extension ThreadHistory {
             let id = direct[moment.id]
             let own = id.flatMap { local[$0] }
             let state = id.flatMap { deliveries[$0] }
-            let phase: PhoneNotes.Letter.Phase?
-            switch (state, own) {
-            case (.queued, .cancelling), (.queued, .recorded), (.claimed, .recorded(.uncertain)), (.claimed, .recorded(.refused)):
-                phase = own
-            default:
-                phase = state.map(PhoneNotes.Letter.Phase.recorded)
-            }
+            let phase = state.map { own?.recording($0) ?? .recorded($0) }
             return Line(moment: moment, message: id, phase: phase, mine: own != nil)
         }
         let pending = letters.compactMap { letter -> Line? in
             guard deliveries[letter.id] == nil else { return nil }
-            let moment = NiruxCloud.Moment.said(seq: 0, by: .user, text: letter.message.text, images: letter.message.images)
+            let moment = NiruxCloud.Moment.said(seq: 0, by: .user, text: letter.message?.text ?? "", images: letter.message?.images ?? [])
             return Line(moment: moment, message: letter.id, phase: letter.phase, mine: true)
         }
         return recorded + pending

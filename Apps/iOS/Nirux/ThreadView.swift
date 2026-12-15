@@ -102,10 +102,12 @@ struct ThreadView: View {
         }
         let cancel: (() -> Void)? = line.mine ? { list.cancelDirect(id) } : nil
         switch phase {
-        case .local:
-            if let failure = list.notes.failure { return .failed(reason: failure, retry: { list.flushOutbox() }) }
-            return .pending(cancel: cancel)
-        case .cancelling: return .cancelling
+        case .local: return .pending(cancel: cancel)
+        case .cancelling:
+            if case .retry(let reason) = list.directProblem(id) {
+                return .failed(reason: reason, retry: { list.retryDirect(id) })
+            }
+            return .cancelling
         case .failed(let reason): return .failed(reason: reason, retry: { list.retryDirect(id) })
         case .recorded(.queued): return waitingForMac ? .deferred(cancel: cancel) : .queued(cancel: cancel)
         case .recorded(.claimed): return .claimed
@@ -120,8 +122,27 @@ struct ThreadView: View {
     @ViewBuilder private func row(_ line: ThreadHistory.Line) -> some View {
         switch line.moment {
         case .said(_, .user, let text, let images):
-            ThreadReply(text: text, delivery: delivery(line)) {
-                ForEach(images, id: \.self) { ReplyPhoto(id: $0, task: task.id, list: list) }
+            if line.phase == .recorded(.cancelled), text.isEmpty, images.isEmpty {
+                ThreadDelivery.cancelled.frame(maxWidth: .infinity, alignment: .trailing)
+            } else {
+                VStack(alignment: .trailing, spacing: 0) {
+                    ThreadReply(text: text, delivery: delivery(line)) {
+                        ForEach(images, id: \.self) { id in
+                            if line.phase != .local || list.notes.missing([id]).isEmpty {
+                                ReplyPhoto(id: id, task: task.id, list: list)
+                            }
+                        }
+                    }
+                    if line.phase == .local, let id = line.message {
+                        switch list.directProblem(id) {
+                        case .held(let reason):
+                            Label(reason, systemImage: "exclamationmark.triangle").font(.footnote)
+                        case .retry(let reason):
+                            ThreadDelivery.failed(reason: reason, retry: { list.retryDirect(id) })
+                        case nil: EmptyView()
+                        }
+                    }
+                }
             }
         case .said(let seq, .agent, let text, _):
             ThreadMessage(

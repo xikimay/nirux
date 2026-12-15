@@ -1,19 +1,29 @@
 ------------------------- MODULE DirectDelivery -------------------------
 \* Models: Sources/Nirux/Views/NiruxShellView+Direct.swift, NiruxCore/Sources/NiruxCore/PhoneOutbox.swift, Apps/iOS/Nirux/Model/DirectMessages.swift
 EXTENDS Naturals
-CONSTANT Replay, Retarget
-VARIABLES disk, server, grant, matching, writes, wrong, working
-vars == <<disk,server,grant,matching,writes,wrong,working>>
+CONSTANT Replay, Retarget, Regress, Stale
+VARIABLES disk, server, grant, matching, writes, wrong, working, images, leaked
+VARIABLES confirmed, journal, shown
+transport == <<disk,server,grant,matching,writes,wrong,working>>
+proof == <<confirmed,journal,shown>>
+vars == <<transport,images,leaked,proof>>
 
 Init ==
   /\ disk = "draft" /\ server = "empty" /\ grant = FALSE
   /\ matching = TRUE /\ writes = 0 /\ wrong = FALSE /\ working = FALSE
+  /\ images = 0 /\ leaked = FALSE
+  /\ confirmed = 0 /\ journal = 0 /\ shown = 0
 
 Store ==
   /\ disk = "draft" /\ disk' = "outbox"
   /\ UNCHANGED <<server,grant,matching,writes,wrong,working>>
+Upload ==
+  /\ disk = "outbox" /\ server = "empty" /\ images < 2
+  /\ matching \/ Stale
+  /\ images' = images + 1 /\ leaked' = (leaked \/ ~matching)
+  /\ UNCHANGED <<transport,proof>>
 Submit ==
-  /\ disk = "outbox" /\ server = "empty" /\ matching
+  /\ disk = "outbox" /\ server = "empty" /\ images = 2 /\ matching
   /\ server' = "queued"
   /\ UNCHANGED <<disk,grant,matching,writes,wrong,working>>
 Acknowledge ==
@@ -44,10 +54,27 @@ Report ==
 Observe ==
   /\ server = "delivered" /\ matching /\ working' = TRUE
   /\ UNCHANGED <<disk,server,grant,matching,writes,wrong>>
-Next == Store \/ Submit \/ Acknowledge \/ Cancel \/ Take \/ ChangeWorker \/ Attempt \/ Recover \/ Report \/ Observe
+\* A response and the journal describe prefixes of the same handoff.
+Progress == CASE working -> 4 [] server = "delivered" -> 3
+              [] server = "claimed" -> 2 [] server = "queued" -> 1 [] OTHER -> 0
+Response ==
+  /\ confirmed < Progress /\ confirmed' = Progress /\ shown' = Progress
+  /\ UNCHANGED journal
+ReadJournal ==
+  /\ journal < Progress /\ journal' = journal + 1
+  /\ shown' = IF Regress \/ journal' >= confirmed THEN journal' ELSE confirmed
+  /\ UNCHANGED confirmed
+Next ==
+  \/ Upload
+  \/ /\ Store \/ Submit \/ Acknowledge \/ Cancel \/ Take \/ ChangeWorker \/ Attempt \/ Recover \/ Report \/ Observe
+     /\ UNCHANGED <<images,leaked,proof>>
+  \/ /\ Response \/ ReadJournal
+     /\ UNCHANGED <<transport,images,leaked>>
 Spec == Init /\ [][Next]_vars
 Once == writes <= 1
 RightConversation == ~wrong
 Cancelled == server = "cancelled" => writes = 0
 NoFalseSuccess == working => server = "delivered" /\ writes = 1
+NoStaleUploads == ~leaked
+KeepReceipt == shown >= confirmed /\ shown >= journal
 =========================================================================

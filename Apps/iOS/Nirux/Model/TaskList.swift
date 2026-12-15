@@ -40,7 +40,7 @@ final class TaskList {
 
     let notes = LocalNotes()
     var sendingDirect: Set<String> = []
-    var localFailures: [String: String] = [:]
+    var localFailures: [UUID: String] = [:]
     let link: PhoneLink
     private let gone: (String?) -> Void
     private var journals: [String: [NiruxCloud.Entry]] = [:]
@@ -269,7 +269,7 @@ final class TaskList {
                         self.failure = reading(failure)
                         return
                     }
-                    notes.value.reconcile(read.id, journal: read.journal)
+                    reconcileDirect(read.id, journal: read.journal)
                     journals[read.id] = read.journal
                     digests[read.id] = NiruxCloud.Digest(read.journal)
                     if read.error == nil {
