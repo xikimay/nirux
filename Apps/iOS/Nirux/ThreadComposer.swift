@@ -63,6 +63,7 @@ struct ThreadComposer<Picker: View>: View {
                     if typing {
                         Button("Hide keyboard", systemImage: "keyboard.chevron.compact.down") { typing = false }
                             .labelStyle(.iconOnly)
+                            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                             .frame(minWidth: 44, minHeight: 44)
                     }
                 }
@@ -130,9 +131,12 @@ struct ThreadComposer<Picker: View>: View {
             ReplyPhotoPreviews(photos: $photos).disabled(sending)
             HStack(alignment: .bottom, spacing: 8) {
                 picker().disabled(sending)
-                TextField(state.reply == nil ? "New message" : "Reply", text: $draft, axis: .vertical)
+                let label = state.reply == nil ? "New message" : "Reply"
+                let prompt = size.isAccessibilitySize ? Text(label).font(.system(size: 17)) : nil
+                let lines = size.isAccessibilitySize ? 2 : 4
+                TextField(label, text: $draft, prompt: prompt, axis: .vertical)
                     .focused($typing)
-                    .lineLimit(1...(size.isAccessibilitySize ? 2 : 4))
+                    .lineLimit(1...(typing && size == .accessibility5 ? 1 : lines))
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
                     .glassEffect(in: .rect(cornerRadius: 22))
@@ -156,6 +160,8 @@ struct ThreadComposer<Picker: View>: View {
             if case .resumeAndSend(let resume) = action {
                 Button(action: resume) {
                     Label("Resume and send", systemImage: "play.fill")
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.5)
                         .frame(maxWidth: .infinity, minHeight: 34)
                 }
                 .buttonStyle(.glassProminent)
