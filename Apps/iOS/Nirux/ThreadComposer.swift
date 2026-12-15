@@ -176,7 +176,7 @@ struct ThreadComposer<Picker: View>: View {
                         .minimumScaleFactor(0.5)
                         .frame(maxWidth: .infinity, minHeight: 34)
                 }
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.borderedProminent)
                 .foregroundStyle(scheme == .dark ? Color.black : Color.white)
                 .disabled(!state.available || !photos.canSend(draft))
             }
