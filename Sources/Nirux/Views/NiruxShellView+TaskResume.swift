@@ -51,7 +51,8 @@ extension NiruxShellView {
     /// `opening`: what its prompt says first, instead of continuing (a wake's).
     func resumeTask(
         _ task: WorkspaceState, with choice: TaskAgentChoice, interactive: Bool = false, freshStart: Bool = false,
-        wakeWorker: ColumnState? = nil, session: String? = nil, opening: String? = nil, openingSource: AgentNoteSource.Context? = nil, answer: @escaping LeadAnswer
+        wakeWorker: ColumnState? = nil, session: String? = nil, opening: String? = nil, openingSource: AgentNoteSource.Context? = nil,
+        stillAllowed: @escaping @MainActor () -> Bool = { true }, answer: @escaping LeadAnswer
     ) {
         guard !task.isClosing, !task.isInactive, workspaces.contains(where: { $0 === task }), Self.isTask(task),
               Self.existingDirectory(task.cwd) != nil else { return answer("The task or its folder is no longer open.", true) }
@@ -111,7 +112,7 @@ extension NiruxShellView {
             session == nil ? TaskResumeHandover.localContext(workspaceID: id, spaceID: spaceID, previous: previous) : []
         }) { [self] context in
             let latest = ProcessSnapshot()
-            guard !task.isClosing, !task.isInactive, task.profileID == spaceID, workspaces.contains(where: { $0 === task }),
+            guard stillAllowed(), !task.isClosing, !task.isInactive, task.profileID == spaceID, workspaces.contains(where: { $0 === task }),
                   taskWorker(task, snapshot: latest) === column, column.pty === pty, !column.isRestartingShell,
                   pty.foregroundProcess(snapshot: latest)?.instance == foreground?.instance,
                   Self.existingDirectory(task.cwd) != nil else { return finish("The task changed before the switch. Try again.", true) }
@@ -129,7 +130,7 @@ extension NiruxShellView {
                 worktreeBranch: task.gitBranch, handoverPrompt: prompt, executablePath: executable
             )
             sideEffects.restartTaskTerminal(column, command + " || exit 1", {
-                guard AgentCLILocator.isExecutableFile(executable) else {
+                guard stillAllowed(), AgentCLILocator.isExecutableFile(executable) else {
                     finish(missingCLI, true)
                     return false
                 }
@@ -144,16 +145,20 @@ extension NiruxShellView {
                     finish("The previous worker still has running processes (\(remaining.joined(separator: ", "))). Retry after they exit.", true)
                     return false
                 }
-                guard !task.isClosing, !task.isInactive, task.profileID == spaceID, workspaces.contains(where: { $0 === task }),
+                guard stillAllowed(), !task.isClosing, !task.isInactive, task.profileID == spaceID, workspaces.contains(where: { $0 === task }),
                       task.columns.contains(where: { $0 === column && !$0.isClosing }), Self.existingDirectory(task.cwd) != nil,
                       MissionEventCenter.shared.drain()
                 else {
                     finish("The task closed or Nirux couldn’t record the worker’s Mission. The replacement did not launch.", true)
                     return false
                 }
-                if let session, sessionLedger.codexSession(session, in: task.id) == nil {
-                    finish("The Codex thread no longer belongs to this task.", true)
-                    return false
+                if let session {
+                    let record = choice.agent == .codex ? sessionLedger.codexSession(session, in: task.id)
+                        : sessionLedger.session(agent: choice.agent, sessionID: session)
+                    guard record?.workspaceID == task.id, record?.agentUUID == uuid else {
+                        finish("The conversation no longer belongs to this worker.", true)
+                        return false
+                    }
                 }
                 // A quit during launch must restore the stopped terminal, never its previous worker.
                 saveState()

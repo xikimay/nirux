@@ -63,6 +63,7 @@ extension NiruxCloud {
             }) { first, _ in first }
             return journal.reduce(into: []) { moments, entry in
                 switch entry.data {
+                case .direct(let message): moments.append(.said(seq: entry.seq, by: .user, text: message.text, images: message.images))
                 case .message(let by, let text, _, let images): moments.append(.said(seq: entry.seq, by: by, text: text, images: images))
                 case .steps(let steps, let skipped):
                     if case .run(let seq, let before, let skippedBefore)? = moments.last {

@@ -1,0 +1,85 @@
+import Foundation
+import Testing
+@testable import NiruxCore
+
+struct DirectMessageTests {
+    private let target = NiruxCloud.DirectTarget(target: UUID(), mode: .send)
+    private let task = "task_0123456789"
+
+    @Test func retryAndReceiptsNeverMatchByTextOrAnswerAWait() throws {
+        var notes = PhoneNotes()
+        notes.edit("answer", in: task, wait: "asked")
+        let first = NiruxCloud.DirectMessage(id: UUID(), to: target, text: "same", images: [])
+        let second = NiruxCloud.DirectMessage(id: UUID(), to: target, text: "same", images: [])
+        for message in [first, second] {
+            notes.edit(message.text, in: task)
+            let firstTap = notes.stage(message, in: task)
+            let secondTap = notes.stage(message, in: task)
+            #expect(firstTap && !secondTap)
+        }
+        let saved = try JSONEncoder().encode(notes)
+        notes = try JSONDecoder().decode(PhoneNotes.self, from: saved)
+        #expect(notes.nextLetter(task)?.id == first.id)
+        notes.cancel(first.id)
+        notes.received(.init(first.id, .queued), in: task)
+        #expect(notes.nextLetter(task)?.phase == .cancelling)
+        notes.received(.init(first.id, .claimed), in: task)
+        #expect(notes.nextLetter(task)?.id == second.id)
+        notes.received(.init(first.id, .uncertain), in: task)
+        notes.retry(first.id)
+        #expect(notes.letters.first?.phase == .recorded(.uncertain))
+        let journal: [NiruxCloud.Entry] = [
+            .init(seq: 1, data: .waitOpened("asked")),
+            .init(seq: 2, data: .permissionRequested(wait: "permission", tool: "push", summary: "")),
+            .init(seq: 3, data: .direct(first)),
+            .init(seq: 4, data: .receipt(.init(first.id, .uncertain)))
+        ]
+        notes.reconcile(task, journal: journal)
+        #expect(notes.letters.map(\.id) == [second.id])
+        #expect(notes.text(task, wait: "asked") == "answer")
+        #expect(NiruxCloud.Digest(journal).waits.map(\.answered) == [false, false])
+        #expect(NiruxCloud.Moment.timeline(journal).map(\.id) == [2, 3])
+    }
+
+    @Test func modesAndAttachmentsStayWithTheirDraft() throws {
+        let photo = UUID()
+        let resume = NiruxCloud.DirectTarget(target: target.target, mode: .resume)
+        let message = NiruxCloud.DirectMessage(id: UUID(), to: resume, text: "", images: [photo])
+        #expect(!message.matches(target))
+        #expect(!message.matches(.init(target: UUID(), mode: .resume)))
+        var notes = try JSONDecoder().decode(PhoneNotes.self, from: Data(#"{"drafts":{},"positions":{}}"#.utf8))
+        notes.attach([photo], in: task, wait: "asked")
+        let missing = notes.stage(message, in: task)
+        #expect(!missing)
+        notes.attach([photo], in: task)
+        let ready = notes.stage(message, in: task)
+        #expect(ready)
+        #expect(notes.pictures(task).isEmpty)
+        #expect(notes.pictures(task, wait: "asked") == [photo])
+        #expect(notes.nextLetter(task)?.message.images == [photo])
+        #expect(notes.nextLetter("other") == nil)
+    }
+
+    @Test func directTransportRejectsWrongRecipientAndReplayedGrants() async throws {
+        let id = UUID()
+        let message = NiruxCloud.DirectMessage(id: id, to: target, text: "continue", images: [])
+        let line = UUID()
+        let client = NiruxCloudClient(server: URL(string: "https://example.invalid")!, token: .init(clientID: "", clientSecret: "")) { request in
+            let body = try #require(JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any])
+            let url = try #require(request.url)
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            #expect(body["line"] as? String == line.uuidString)
+            if body["type"] as? String == "poll" {
+                if body["capability"] is NSNull { return (Data("{}".utf8), response) }
+                return (try JSONEncoder().encode(["head": message]), response)
+            }
+            return (Data(#"{"receipt":{"id":"\#(id)","state":"claimed"}}"#.utf8), response)
+        }
+        #expect(try await client.directHead(task, line: line, offering: nil) == nil)
+        #expect(try await client.directHead(task, line: line, offering: target) == message)
+        await #expect(throws: NiruxCloudClient.Failure.self) {
+            _ = try await client.directHead(task, line: line, offering: .init(target: UUID(), mode: .send))
+        }
+        #expect(try await !client.takeDirect(message, in: task, line: line))
+    }
+}

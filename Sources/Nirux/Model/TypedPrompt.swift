@@ -1,4 +1,5 @@
 import Foundation
+import NiruxCore
 
 /// A live agent Nirux may type a prompt into for the user (PR Feedback's
 /// Address, "Ask Agent Why CI Failed"): see
@@ -66,10 +67,7 @@ enum TypedPromptSanitizer {
     /// visible character, folded (a full-width ！ is a !), starts a slash
     /// command, a shell line, a task for the web or a memory.
     static func readsAsCommand(_ text: String) -> Bool {
-        let visible = text.precomposedStringWithCompatibilityMapping.unicodeScalars.drop {
-            $0.properties.isWhitespace || $0.properties.isDefaultIgnorableCodePoint || $0.properties.generalCategory == .format
-        }
-        return visible.first.map { "/!&#".unicodeScalars.contains($0) } ?? false
+        NiruxCloud.DirectMessage.readsAsCommand(text)
     }
 
     static func terminalInput(for text: String) -> String? {

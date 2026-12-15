@@ -47,15 +47,22 @@ public struct NiruxCloudClient: Sendable {
     /// The protocol the server speaks: 2 with waits and tasks the Mac
     /// runs, 1 for a server from before it said (it answers 404).
     public func protocolVersion() async throws -> Int {
-        struct Spoken: Decodable { let version: Int }
+        try await capabilities().version
+    }
+
+    public func capabilities() async throws -> (version: Int, direct: Bool) {
+        struct Spoken: Decodable {
+            let version: Int
+            let directMessagesV1: Bool?
+        }
         do {
             let spoken: Spoken = try await send("GET", "protocol", timeout: 15)
-            return spoken.version
+            return (spoken.version, spoken.directMessagesV1 == true)
         } catch Failure.answered(status: 404, _) {
             // A 404 is also what any other site answers: only a server
             // that lists its tasks is an older nirux-cloud.
             _ = try await tasks()
-            return 1
+            return (1, false)
         }
     }
 
@@ -388,7 +395,7 @@ final class StayOnServer: NSObject, URLSessionTaskDelegate, Sendable {
 }
 
 extension NiruxCloud {
-    public struct Picture: Identifiable, Equatable, Sendable {
+    public struct Picture: Codable, Identifiable, Equatable, Sendable {
         public static let firstProtocol = 7
         public static let perMessage = 4
         public static let maxBytes = 1_000_000
@@ -401,7 +408,7 @@ extension NiruxCloud {
             text.unicodeScalars.prefix(maxCaption + 1).count <= maxCaption
         }
 
-        public enum Format: String, Sendable {
+        public enum Format: String, Codable, Sendable {
             case jpeg = "image/jpeg"
             case png = "image/png"
             case gif = "image/gif"
