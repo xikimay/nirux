@@ -57,6 +57,11 @@ extension BoardStagesView {
                 start.tooltip = "Read #\(timeout.number) again and review the confirmation."
             }
         }
+        if let train = state.resumes, start.isEnabled {
+            start.title = "Resume Train #\(train)"
+            start.tooltip = "Run the jobs of train #\(train) again on the same commit, with its pull requests as confirmed. "
+                + "Take one of them off the list to start a new queue."
+        }
         queue.start = start
         return queue
     }

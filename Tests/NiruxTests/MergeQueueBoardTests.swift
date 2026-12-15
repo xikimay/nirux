@@ -383,6 +383,47 @@ final class MergeQueueBoardTests: XCTestCase {
         }
     }
 
+    /// #1167 moved OwnerCheck.swift and TaskList.swift into Model: GraphQL named their new paths only.
+    func testARenamedFilesOldPathComesFromRESTsListWhenThatListIsWholeAndOfTheSameHead() throws {
+        let head = MQ.sha("a")
+        let json = """
+        {"data":{"repository":{"pullRequest":{"title":"Follow","headRefOid":"\(head)","baseRefName":"main","changedFiles":3,
+        "files":{"pageInfo":{"hasNextPage":false},"nodes":[{"path":"Apps/iOS/Nirux/Model/OwnerCheck.swift","changeType":"RENAMED"},
+        {"path":"Apps/iOS/Nirux/Model/TaskList.swift","changeType":"RENAMED"},{"path":"README.md","changeType":"MODIFIED"}]}}}}}
+        """
+        let details = try XCTUnwrap(MergeQueue.parsePullRequestDetails(Data(json.utf8)))
+        XCTAssertFalse(details.allPathsKnown)
+        func files(_ entries: [String]) -> Data { Data("[\(entries.joined(separator: ","))]".utf8) }
+        let owner = #"{"filename":"Apps/iOS/Nirux/Model/OwnerCheck.swift","previous_filename":"Apps/iOS/Nirux/OwnerCheck.swift","status":"renamed"}"#
+        let list = #"{"filename":"Apps/iOS/Nirux/Model/TaskList.swift","previous_filename":"Apps/iOS/Nirux/TaskList.swift","status":"renamed"}"#
+        let readme = #"{"filename":"README.md","previous_filename":null,"status":"modified"}"#
+        let whole = MergeQueue.completing(details, files: files([owner, list, readme]), headAfter: head)
+        XCTAssertTrue(whole.allPathsKnown)
+        XCTAssertEqual(whole.movedFrom, ["Apps/iOS/Nirux/OwnerCheck.swift", "Apps/iOS/Nirux/TaskList.swift"])
+        XCTAssertEqual(whole.paths.count, 5)
+        XCTAssertFalse(whole.changesWorkflows)
+        let fromWorkflows = #"{"filename":"README.md","previous_filename":".github/workflows/old.yml","status":"renamed"}"#
+        XCTAssertTrue(MergeQueue.completing(details, files: files([owner, list, fromWorkflows]), headAfter: head).changesWorkflows)
+
+        let unchanged: [(String, Data, String?)] = [
+            ("a head that moved meanwhile", files([owner, list, readme]), MQ.sha("b")),
+            ("no head read after", files([owner, list, readme]), nil),
+            ("a file missing", files([owner, list]), head),
+            ("another file", files([owner, list, #"{"filename":"LICENSE","status":"modified"}"#]), head),
+            ("a file twice", files([owner, owner, readme]), head),
+            ("a rename without its old path",
+             files([owner, #"{"filename":"Apps/iOS/Nirux/Model/TaskList.swift","status":"renamed"}"#, readme]), head),
+            ("a status Nirux doesn’t know", files([owner, list, #"{"filename":"README.md","status":"unmerged"}"#]), head),
+            ("not a list", Data(#"{"message":"Server Error"}"#.utf8), head),
+        ]
+        for (name, data, after) in unchanged {
+            XCTAssertEqual(MergeQueue.completing(details, files: data, headAfter: after), details, name)
+        }
+        let long = MergeQueue.PullRequestDetails(title: "Follow", files: details.files, hasMoreFiles: true, head: head, baseBranch: "main",
+                                                 changedFiles: 3)
+        XCTAssertEqual(MergeQueue.completing(long, files: files([owner, list, readme]), headAfter: head), long, "more than a page of files")
+    }
+
     func testTheDetailsQueryReadsTheTitleAndFilesAndFailsClosed() throws {
         let json = """
         {"data":{"repository":{"pullRequest":{"title":"Fix the nightly","files":{"pageInfo":{"hasNextPage":true},

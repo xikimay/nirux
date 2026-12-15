@@ -10,7 +10,7 @@ final class FilePickerPanel: NSObject {
     private var scrollView: NSScrollView?
     private var tableView: NSTableView?
 
-    private var allFiles: [String] = []
+    private var allFiles = WorkspaceFileScanner.Files([])
     private var filtered: [String] = []
     private var workspaceCwd: String = ""
     private var onPick: ((String) -> Void)?
@@ -36,13 +36,13 @@ final class FilePickerPanel: NSObject {
         // Scan happens on a background queue; show the panel immediately so it
         // feels responsive even on large repos.
         searchField.stringValue = ""
-        allFiles = []
+        allFiles = WorkspaceFileScanner.Files([])
         filtered = []
         tableView.reloadData()
 
         let cwd = workspaceCwd
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let files = WorkspaceFileScanner.scan(cwd: cwd)
+            let files = WorkspaceFileScanner.Files(WorkspaceFileScanner.scan(cwd: cwd))
             DispatchQueue.main.async {
                 // Shown since for another folder: not its files.
                 guard let self, self.workspaceCwd == cwd else { return }
@@ -163,12 +163,7 @@ final class FilePickerPanel: NSObject {
     // MARK: - Filtering
 
     private func filter(query: String) {
-        let q = query.lowercased()
-        if q.isEmpty {
-            filtered = allFiles
-        } else {
-            filtered = allFiles.filter { $0.lowercased().contains(q) }
-        }
+        filtered = allFiles.matching(query)
         tableView?.reloadData()
         if !filtered.isEmpty {
             tableView?.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)

@@ -701,6 +701,7 @@ final class MergeQueueTrainTests: XCTestCase {
         XCTAssertEqual(github.requests.map { $0.riders.map(\.number) }, [[12, 14], [16, 18]])
         XCTAssertEqual(github.requests.last?.riders.map(\.head), [c, e])
         XCTAssertEqual(github.requests.last?.base, queue.engine.pastTrains.first?.mergeCommit, "composed on the base's tip once the train landed")
+        XCTAssertEqual(queue.engine.pastTrains.map(\.commits), [[]], "a train that is over keeps no commit to guard")
         XCTAssertEqual(queue.engine.entries.map(\.step), [.done, .done, .done, .done])
     }
 
@@ -846,6 +847,19 @@ final class MergeQueueTrainTests: XCTestCase {
         let stopped = MergeQueue.Phase.stopped(MergeQueue.StopReason(kind: .checks, message: "Red."))
         XCTAssertEqual(MergeQueue.leadEndNotice(repository: "acme/widgets", phase: stopped, isLeads: true, merged: [12], waiting: [16, 18],
                                                 current: 14)?.hasSuffix(" #16, #18 waited for the next train: queue them again."), true)
+        // A stop that leaves its train to resume: the train stays, and those behind it with it.
+        let resume = " its train stays open. Once that is over, queue_merge its pull requests again with cadence train: that resumes it."
+        let notice = { (kind: MergeQueue.StopReason.Kind, resumes: Bool) in
+            MergeQueue.leadEndNotice(repository: "acme/widgets", phase: .stopped(MergeQueue.StopReason(kind: kind, message: "Stopped.")),
+                                     isLeads: true, merged: [], waiting: [16], current: nil, resumes: resumes)
+        }
+        XCTAssertEqual(notice(.runner, true), "The merge queue of acme/widgets stopped (runner). GitHub gave its jobs no runner and nothing "
+            + "failed:" + resume)
+        XCTAssertEqual(notice(.github, true), "The merge queue of acme/widgets stopped (github). GitHub didn't answer:" + resume)
+        // One that leaves none: the Lead queues again, those that waited too.
+        XCTAssertEqual(notice(.runner, false), "The merge queue of acme/widgets stopped (runner). GitHub gave its jobs no runner and nothing "
+            + "failed: queue_merge its pull requests again once runners are back. #16 waited for the next train: queue it again.")
+        XCTAssertNil(notice(.interrupted, true), "a quit is the user's own, like a Stop")
     }
 
     func testOnlyARunningTrainTakesPullRequestsAndAHeadThatMovedLeavesItsTrain() throws {
@@ -1280,8 +1294,9 @@ final class MergeQueueTrainTests: XCTestCase {
         var cancelled = TrainGitHub(world: world)
         cancelled.rerunsGreen = [head]
         // Another job of the run still going: the rerun waits for it.
-        cancelled.trainChecks = [MQ.checks(MQ.checkRun(id: 9, conclusion: "CANCELLED"),
-                                           MQ.checkRun(id: 11, name: "lint", status: "IN_PROGRESS", conclusion: nil))]
+        let lintRuns = MQ.checks(MQ.checkRun(id: 9, conclusion: "CANCELLED"),
+                                 MQ.checkRun(id: 11, name: "lint", status: "IN_PROGRESS", conclusion: nil))
+        cancelled.trainChecks = [lintRuns, lintRuns]
         var first = queue()
         first.drive(&cancelled)
         XCTAssertEqual(first.phase, .finished)
@@ -1295,7 +1310,7 @@ final class MergeQueueTrainTests: XCTestCase {
             + "its rerun."))
         XCTAssertEqual(second.mutations.filter { if case .rerun = $0 { true } else { false } }.count, 1)
 
-        // Cancelled again: no runner, so no split either.
+        // Cancelled again, and GitHub doesn't say for want of a runner: no split mends it.
         var noRunner = TrainGitHub(world: world)
         noRunner.rerunConclusion = "CANCELLED"
         var stuck = queue()
@@ -1310,6 +1325,559 @@ final class MergeQueueTrainTests: XCTestCase {
         third.drive(&failed)
         XCTAssertTrue(third.noted("Closing train #900: Required check Tests / test failed"))
         XCTAssertFalse(third.mutations.contains { if case .rerun = $0 { true } else { false } }, "a failure isn't rerun here")
+    }
+
+    // MARK: No runner (runs 49345545630 and 49360612773: cancelled after 15 minutes, no step, no runner)
+
+    /// A job as GitHub showed those it cancelled for want of a macOS runner.
+    private static let starved = MergeQueue.Job(conclusion: "cancelled", steps: 0, hasRunner: false, failures: [
+        "The job was not acquired by Runner of type hosted even after multiple attempts",
+    ])
+
+    private func cancelled(_ id: Int) -> MergeQueue.CommitChecks { MQ.checks(MQ.checkRun(id: id, conclusion: "CANCELLED")) }
+
+    /// What a stop that leaves train #900 to be resumed says of it.
+    private static let resumeHint = " Train #900 stays open on GitHub, with its branch: Resume takes it up where it is. Close it if you "
+        + "start another queue instead."
+
+    /// `saved`'s train, resumed.
+    private func resume(_ saved: MergeQueue.SavedQueue, selection: [Int] = [12, 14], byLead: Bool = false) throws -> MQ.Harness {
+        var queue = MQ.Harness(entries: [], cadence: .train)
+        queue.engine = try XCTUnwrap(MergeQueue.Engine(resuming: saved, settings: MQ.settings(), selection: selection, byLead: byLead,
+                                                       triagesFlakes: false))
+        queue.send(.resume)
+        return queue
+    }
+
+    private func reruns(_ queue: MQ.Harness) -> Int { queue.mutations.filter { if case .rerun = $0 { true } else { false } }.count }
+
+    /// A train whose first rerun got no runner either, waiting before its second.
+    private func waitingForARunner() -> (queue: MQ.Harness, github: TrainGitHub) {
+        var world = world()
+        world.checks[TrainGitHub.commit(2)] = cancelled(9)
+        world.jobs = [9: Self.starved, 19: Self.starved]
+        var github = TrainGitHub(world: world)
+        github.reruns = [cancelled(19)]
+        var queue = queue()
+        queue.run(&github) { $0.engine.train?.step == .waitingForRunner(retry: 2, minutes: 2) }
+        return (queue, github)
+    }
+
+    func testJobsGitHubGaveNoRunnerRunAgainOnTheSameTrainUntilOneComes() throws {
+        var (queue, github) = waitingForARunner()
+        XCTAssertEqual(queue.pendingDelay, 120, "the second rerun waits two minutes")
+        XCTAssertEqual(queue.engine.statusText, "waiting 2 minutes to run again the jobs of train #900, which GitHub gave no runner, "
+            + "try 2 of 5 (#12, #14)")
+        github.world.jobs[29] = Self.starved
+        github.reruns = [cancelled(29), MQ.checks(MQ.checkRun(id: 39))]
+        queue.drive(&github)
+
+        XCTAssertEqual(queue.phase, .finished)
+        XCTAssertEqual(queue.engine.entries.map(\.step), [.done, .done])
+        let head = MergeQueue.Engine.short(TrainGitHub.commit(2))
+        XCTAssertEqual(queue.mutations.map(MergeQueue.Engine.describe), [
+            "push of the new branch \(branch) at \(head)", "pull request of \(branch) into main",
+            "rerun of run 900", "rerun of run 900", "rerun of run 900",
+            "merge of #900 at \(head)", "deletion of branch \(branch)",
+        ], "one train, one pull request, the same commit all along")
+        XCTAssertEqual(queue.notes.map(\.message).filter { $0.hasPrefix("GitHub gave no runner") }, [
+            "GitHub gave no runner to Tests / test (run 900): running them again now, try 1 of 5",
+            "GitHub gave no runner to Tests / test (run 900): running them again in 2 minutes, try 2 of 5",
+            "GitHub gave no runner to Tests / test (run 900): running them again in 5 minutes, try 3 of 5",
+        ])
+    }
+
+    /// The pause outlives Nirux: the next launch finds the train where it was.
+    @MainActor
+    func testAPausedTrainIsResumedAfterARestartWithTheSameSettingsAndList() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-train-resume-\(UUID().uuidString)")
+        defer {
+            MergeQueueController.waitForFiles()
+            try? FileManager.default.removeItem(at: root)
+        }
+        let head = TrainGitHub.commit(2)
+        var world = world()
+        world.checks[head] = cancelled(9)
+        world.jobs = Dictionary(uniqueKeysWithValues: stride(from: 9, through: 59, by: 10).map { ($0, Self.starved) })
+        var github = TrainGitHub(world: world)
+        github.reruns = stride(from: 19, through: 59, by: 10).map(cancelled)
+        let client = TrainClient(github)
+        let time = MergeQueueFlowTests.VirtualClock()
+        let waits = HeldWaits()
+        func launch() -> MergeQueueController {
+            let queue = MergeQueueController(
+                projectID: "project", repository: MQ.widgets, client: client,
+                local: MergeQueueLocalAccess(folders: { [] }, busyAgents: { _, _ in [] }, reviewTasks: { [] }),
+                stateDirectory: root.appendingPathComponent("state"), lockFolder: root.appendingPathComponent("locks")
+            )
+            queue.beginActivity = { NSObject() }
+            queue.endActivity = { _ in }
+            queue.clock.now = { time.now }
+            queue.clock.after = { delay, work in
+                time.advance(delay)
+                waits.hold(work)
+            }
+            return queue
+        }
+        func advance(to state: String, _ isThere: () -> Bool) {
+            waitUntil(state) {
+                if isThere() { return true }
+                waits.end()
+                return false
+            }
+        }
+        func count(_ isOne: (MergeQueue.Mutation) -> Bool) -> Int { client.mutations.filter(isOne).count }
+
+        let first = launch()
+        XCTAssertNil(first.start(settings: MQ.settings(), entries: [MQ.entry(12, head: a), MQ.entry(14, head: b)], cadence: .train))
+        advance(to: "the pause") { !first.isRunning }
+        XCTAssertEqual(first.saved?.stopReason?.kind, .runner)
+        XCTAssertEqual(first.resumableTrain?.number, 900, "Resume is offered without a restart too")
+        let paused = try XCTUnwrap(first.saved)
+        XCTAssertEqual(client.mutations.count, 7, "the train, its pull request and five reruns: nothing closed")
+        let branch = try XCTUnwrap(first.saved?.train?.branch)
+
+        MergeQueueController.waitForFiles()
+        let second = launch()
+        XCTAssertEqual(second.resumableTrain?.number, 900)
+        XCTAssertEqual(second.resumableTrain(with: MQ.settings())?.number, 900)
+        XCTAssertNil(second.resumableTrain(with: MQ.settings(requiredChecks: ["test", "lint"])), "the Lead starts a queue then, as any other")
+        if case .invalidSettings? = second.resume(settings: MQ.settings(requiredChecks: ["test", "lint"])) {} else {
+            XCTFail("other Board Settings are confirmed again")
+        }
+        second.removeFromSelection(14)
+        XCTAssertNil(second.resumableTrain, "a list without one of its pull requests is another queue")
+        XCTAssertNotNil(second.resume(settings: MQ.settings()))
+        XCTAssertFalse(second.isRunning)
+        XCTAssertEqual(client.mutations.count, 7, "a refused Resume calls nothing")
+        second.addToSelection(14, repository: MQ.widgets)
+
+        client.update {
+            $0.reruns = [MQ.checks(MQ.checkRun(id: 69, conclusion: "CANCELLED")), MQ.checks(MQ.checkRun(id: 79))]
+            $0.world.jobs[69] = Self.starved
+        }
+        XCTAssertNil(second.resume(settings: MQ.settings()))
+        XCTAssertEqual(second.resume(settings: MQ.settings()), .alreadyRunning)
+
+        // Nirux quits while the train waits for a runner once more: it is left as it is, and the launch after takes it up.
+        advance(to: "the wait for a runner") { if case .waitingForRunner? = second.engine?.train?.step { true } else { false } }
+        second.stop(quitting: true)
+        waitUntil("the queue stopped by the quit") { !second.isRunning }
+        XCTAssertEqual(second.saved?.stopReason?.kind, .interrupted)
+        XCTAssertEqual(client.world.pullRequests[900]?.state, .open)
+        MergeQueueController.waitForFiles()
+        let third = launch()
+        XCTAssertEqual(third.resumableTrain?.resumes, 1)
+        XCTAssertNil(third.resume(settings: MQ.settings()))
+        advance(to: "the train on the base") { !third.isRunning }
+        XCTAssertEqual(third.engine?.phase, .finished)
+        XCTAssertEqual(third.engine?.entries.map(\.step), [.done, .done])
+        XCTAssertEqual(count { if case .publishTrain = $0 { true } else { false } }, 1, "the train composed at Start")
+        XCTAssertEqual(count { if case .openPullRequest = $0 { true } else { false } }, 1)
+        XCTAssertEqual(count { if case .rerun = $0 { true } else { false } }, 7, "one more rerun of the same run at each Resume")
+        XCTAssertEqual(client.mutations.suffix(2).map(MergeQueue.Engine.describe),
+                       ["merge of #900 at \(MergeQueue.Engine.short(head))", "deletion of branch \(branch)"])
+        MergeQueueController.waitForFiles()
+        let fourth = launch()
+        XCTAssertNil(fourth.resumableTrain, "a train that landed is over")
+
+        // A Start in place of a train left to resume closes nothing: the journal says that train stays open.
+        let files = try XCTUnwrap(fourth.files)
+        paused.save(to: files.state)
+        fourth.reloadSaved()
+        XCTAssertEqual(fourth.resumableTrain?.number, 900)
+        XCTAssertNil(fourth.start(settings: MQ.settings(), entries: [MQ.entry(16, head: c)], cadence: .train))
+        MergeQueueController.waitForFiles()
+        let journal = try String(contentsOf: files.journal, encoding: .utf8)
+        XCTAssertTrue(journal.contains("Started in place of train #900 left to resume. Train #900 stays open on GitHub: close it rather "
+                + "than merge it."), journal)
+        fourth.stop()
+        advance(to: "that queue's end") { !fourth.isRunning }
+    }
+
+    func testATrainThatNeverGetsARunnerPausesAsItIsAndResumesWithoutASecondStart() throws {
+        let head = TrainGitHub.commit(2)
+        var world = world()
+        world.checks[head] = cancelled(9)
+        world.jobs = Dictionary(uniqueKeysWithValues: stride(from: 9, through: 59, by: 10).map { ($0, Self.starved) })
+        var github = TrainGitHub(world: world)
+        github.reruns = stride(from: 19, through: 59, by: 10).map(cancelled)
+        var queue = queue()
+        queue.drive(&github)
+
+        XCTAssertEqual(queue.stopReason?.kind, .runner)
+        XCTAssertEqual(queue.stopReason?.message, "GitHub gave no runner to Tests / test of train #900 (run 900) at 0000002: 5 reruns got "
+            + "none either. Nothing failed." + Self.resumeHint)
+        XCTAssertEqual(reruns(queue), 5)
+        XCTAssertEqual(github.world.pullRequests[900]?.state, .open)
+        XCTAssertEqual(github.world.branches[branch], head)
+        XCTAssertEqual(queue.mutations.count, 7, "nothing closed, nothing deleted")
+
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("train-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        MergeQueue.SavedQueue(engine: queue.engine, dryRun: false, savedAt: Date()).save(to: url)
+        let saved = try XCTUnwrap(MergeQueue.SavedQueue.load(from: url))
+        XCTAssertEqual(saved.resumableTrain?.number, 900)
+        XCTAssertTrue(saved.ran(with: MQ.settings()))
+        XCTAssertFalse(saved.ran(with: MQ.settings(requiredChecks: ["test", "lint"])), "other settings are confirmed again")
+
+        var resumed = try resume(saved)
+        github.reruns = [MQ.checks(MQ.checkRun(id: 69))]
+        resumed.drive(&github)
+        XCTAssertEqual(resumed.phase, .finished)
+        XCTAssertTrue(resumed.noted("Resumed at 0000002 with #12, #14"))
+        XCTAssertEqual(resumed.mutations.map(MergeQueue.Engine.describe), [
+            "rerun of run 900", "merge of #900 at 0000002", "deletion of branch \(branch)",
+        ])
+        XCTAssertEqual(resumed.engine.entries.map(\.step), [.done, .done])
+    }
+
+    /// A train with more commits than the saved queue keeps can't be resumed: left without a runner, it closes as before.
+    func testATrainTooLargeToResumeClosesWhenItNeverGetsARunner() {
+        var world = world()
+        world.checks[TrainGitHub.commit(2)] = cancelled(9)
+        world.jobs = Dictionary(uniqueKeysWithValues: stride(from: 9, through: 59, by: 10).map { ($0, Self.starved) })
+        var github = TrainGitHub(world: world)
+        github.reruns = stride(from: 19, through: 59, by: 10).map(cancelled)
+        var queue = queue()
+        queue.run(&github) { $0.engine.train?.number == 900 }
+        queue.engine.train?.commits.formUnion((0...MergeQueue.Train.maxSavedCommits).map(String.init))
+        queue.drive(&github)
+        XCTAssertEqual(queue.stopReason?.kind, .runner)
+        XCTAssertEqual(reruns(queue), 5)
+        XCTAssertEqual(github.world.pullRequests[900]?.state, .closed)
+        XCTAssertNil(github.world.branches[branch])
+        XCTAssertNil(MergeQueue.SavedQueue(engine: queue.engine, dryRun: false, savedAt: Date()).resumableTrain)
+    }
+
+    func testOnlyAJobGitHubSaysItGaveNoRunnerIsOne() throws {
+        let notice = try XCTUnwrap(Self.starved.failures.first)
+        XCTAssertTrue(Self.starved.gotNoRunner)
+        // #1165's job 151499317345: twelve steps on a runner, cancelled by its own time limit, under the same capacity notice.
+        let timedOut = MergeQueue.Job(conclusion: "cancelled", steps: 12, hasRunner: true,
+                                      failures: ["The job has exceeded the maximum execution time of 30m0s", "The operation was canceled."])
+        let others = [
+            "cancelled by hand while queued": MergeQueue.Job(conclusion: "cancelled", steps: 0, hasRunner: false, failures: []),
+            "the capacity notice alone": MergeQueue.Job(conclusion: "cancelled", steps: 0, hasRunner: false, failures: [
+                "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.",
+            ]),
+            "timed out on a runner": timedOut,
+            "a runner took it": MergeQueue.Job(conclusion: "cancelled", steps: 0, hasRunner: true, failures: [notice]),
+            "a step ran": MergeQueue.Job(conclusion: "cancelled", steps: 1, hasRunner: false, failures: [notice]),
+            "failed": MergeQueue.Job(conclusion: "failure", steps: 0, hasRunner: false, failures: [notice]),
+        ]
+        for (name, job) in others { XCTAssertFalse(job.gotNoRunner, name) }
+
+        // Such a cancellation keeps the one rerun every cancellation had: cancelled again, its train closes.
+        var world = world()
+        world.checks[TrainGitHub.commit(2)] = cancelled(9)
+        world.jobs = [9: timedOut, 10: timedOut]
+        var github = TrainGitHub(world: world)
+        github.rerunConclusion = "CANCELLED"
+        var queue = queue()
+        queue.drive(&github)
+        XCTAssertEqual(queue.stopReason?.kind, .checks)
+        XCTAssertEqual(reruns(queue), 1)
+        XCTAssertEqual(github.world.pullRequests[900]?.state, .closed)
+    }
+
+    /// Jobs of two workflows: no one run holds them all to be run again, and nothing failed.
+    /// #1174's train (run 49372096544): GitHub gave `test` no runner while `core`, of the same run, still ran and then
+    /// passed; `package`, of another run, got none either, and neither did the second `test`.
+    func testAJobWithoutARunnerRunsAgainOnceItsRunEndedAndNothingElseDoes() {
+        let head = TrainGitHub.commit(2)
+        let package = MQ.checkRun(id: 7, name: "package", workflow: "Package", runID: 901, conclusion: "CANCELLED")
+        func checks(test: Int, _ conclusion: String, core: Int, running: Bool = false) -> MergeQueue.CommitChecks {
+            MQ.checks(MQ.checkRun(id: test, conclusion: conclusion),
+                      MQ.checkRun(id: core, name: "core", status: running ? "IN_PROGRESS" : "COMPLETED", conclusion: running ? nil : "SUCCESS"),
+                      package)
+        }
+        for required in [["test"], ["test", "core"]] {
+            var world = world()
+            world.checks[head] = checks(test: 9, "CANCELLED", core: 8, running: true)
+            world.jobs = [7: Self.starved, 9: Self.starved, 19: Self.starved]
+            var github = TrainGitHub(world: world)
+            // GitHub's second attempt gives the jobs it keeps a new id, their result unchanged.
+            github.reruns = [checks(test: 19, "CANCELLED", core: 18), checks(test: 29, "SUCCESS", core: 28)]
+            var queue = MQ.Harness(entries: [], cadence: .train)
+            queue.engine = MergeQueue.Engine(settings: MQ.settings(requiredChecks: required),
+                                             entries: [MQ.entry(12, head: a), MQ.entry(14, head: b)], cadence: .train, triagesFlakes: false)
+            queue.start()
+            var asked: [[Int]] = []
+            func advance(to state: String, _ isThere: () -> Bool) {
+                for _ in 0..<500 {
+                    if isThere() { return }
+                    guard queue.engine.request != nil else { return XCTFail("the queue ended before \(state)") }
+                    asked += (queue.pendingReads ?? []).compactMap { if case .jobs(let ids) = $0 { ids } else { nil } }
+                    queue.step(&github)
+                }
+                XCTFail("never got to \(state)")
+            }
+
+            advance(to: "the wait for core") { queue.engine.train?.step == .waitingForRunner(retry: 1, minutes: 0) }
+            var polls = 0
+            advance(to: "three more looks") {
+                polls += 1
+                return polls > 3
+            }
+            XCTAssertEqual(reruns(queue), 0, "GitHub runs nothing again of a run still running")
+            XCTAssertEqual(queue.engine.train?.step, .waitingForRunner(retry: 1, minutes: 0))
+
+            let ended = checks(test: 9, "CANCELLED", core: 8)
+            github.world.checks[head] = ended
+            XCTAssertEqual(MergeQueue.runsReplaced(byRerunOf: 900, in: ended, required: required), [9], "core's success stays")
+            advance(to: "the wait before the second rerun") { queue.engine.train?.step == .waitingForRunner(retry: 2, minutes: 2) }
+            XCTAssertEqual(reruns(queue), 1)
+            advance(to: "the end") { queue.engine.request == nil }
+
+            XCTAssertEqual(queue.phase, .finished, "\(required): \(String(describing: queue.stopReason))")
+            XCTAssertEqual(queue.mutations.compactMap { if case .rerun(let runID) = $0 { runID } else { nil } }, [900, 900],
+                           "the run of the required check, never the other one")
+            XCTAssertEqual(asked, [[9], [19]], "only the required check's job is asked about, once each")
+            XCTAssertEqual(github.world.pullRequests[900]?.state, .merged)
+        }
+    }
+
+    func testJobsWithoutARunnerInSeveralRunsPauseTheTrainWithoutARerun() {
+        var world = world()
+        world.checks[TrainGitHub.commit(2)] = MQ.checks(
+            MQ.checkRun(id: 9, conclusion: "CANCELLED"),
+            MQ.checkRun(id: 10, name: "lint", workflow: "Lint", runID: 901, conclusion: "CANCELLED")
+        )
+        world.jobs = [9: Self.starved, 10: Self.starved]
+        var github = TrainGitHub(world: world)
+        var queue = MQ.Harness(entries: [], cadence: .train)
+        queue.engine = MergeQueue.Engine(settings: MQ.settings(requiredChecks: ["test", "lint"]),
+                                         entries: [MQ.entry(12, head: a), MQ.entry(14, head: b)], cadence: .train, triagesFlakes: false)
+        queue.start()
+        queue.drive(&github)
+
+        XCTAssertEqual(queue.stopReason?.kind, .runner)
+        XCTAssertEqual(queue.stopReason?.message, "GitHub gave no runner to Tests / test, Lint / lint of train #900 at 0000002: they come "
+            + "from several workflow runs, which Nirux doesn’t run again by itself. Run them again on GitHub. Nothing failed."
+            + Self.resumeHint)
+        XCTAssertEqual(reruns(queue), 0)
+        XCTAssertEqual(github.world.pullRequests[900]?.state, .open)
+        XCTAssertEqual(github.world.branches[branch], TrainGitHub.commit(2))
+    }
+
+    func testAWaitForARunnerEndsOnAPushOrAStopAndNeverRerunsTwice() throws {
+        let head = TrainGitHub.commit(2)
+        // A push to a pull request of the batch: its train is moot, and closes.
+        var (pushed, github) = waitingForARunner()
+        github.world.push(14, head: e)
+        pushed.drive(&github)
+        XCTAssertEqual(pushed.stopReason?.kind, .changed)
+        XCTAssertEqual(github.world.pullRequests[900]?.state, .closed)
+        XCTAssertEqual(reruns(pushed), 1)
+
+        // Stop: nothing more is sent, and the stop is the user's, not one to resume.
+        var (stopped, _) = waitingForARunner()
+        stopped.send(.stop)
+        XCTAssertEqual(stopped.stopReason?.kind, .user)
+        XCTAssertNil(stopped.engine.request)
+        XCTAssertNil(MergeQueue.SavedQueue(engine: stopped.engine, dryRun: false, savedAt: Date()).resumableTrain)
+        XCTAssertEqual(reruns(stopped), 1)
+
+        // Someone ran the jobs again on GitHub during the wait: the queue waits for that run, and sends none.
+        var (outside, hub) = waitingForARunner()
+        hub.world.checks[head] = MQ.checks(MQ.checkRun(id: 29, status: "QUEUED", conclusion: nil))
+        outside.step(&hub)
+        XCTAssertEqual(outside.engine.train?.step, .waitingForChecks)
+        XCTAssertEqual(outside.pendingDelay, MergeQueue.Limits.pollInterval)
+        hub.world.checks[head] = MQ.checks(MQ.checkRun(id: 29))
+        outside.drive(&hub)
+        XCTAssertEqual(outside.phase, .finished)
+        XCTAssertEqual(reruns(outside), 1)
+
+        // A rerun whose answer was lost shows in the checks: it isn't sent again.
+        var world = world()
+        world.checks[head] = cancelled(9)
+        world.jobs = [9: Self.starved]
+        var lost = TrainGitHub(world: world)
+        lost.rerunsGreen = [head]
+        lost.rerunAnswer = .uncertain("timed out")
+        var unsure = queue()
+        unsure.drive(&lost)
+        XCTAssertEqual(unsure.phase, .finished)
+        XCTAssertTrue(unsure.noted("The rerun started despite the error"))
+        XCTAssertEqual(reruns(unsure), 1)
+
+        // A rerun GitHub refuses pauses the train too: its jobs never failed.
+        var refusing = TrainGitHub(world: world)
+        refusing.refusesRerun = true
+        var refused = queue()
+        refused.drive(&refusing)
+        XCTAssertEqual(refused.stopReason?.kind, .runner)
+        XCTAssertEqual(refusing.world.pullRequests[900]?.state, .open)
+
+        // Refused while another job was cancelled some other way: that one may have failed, and the train closes.
+        world.checks[head] = MQ.checks(MQ.checkRun(id: 9, conclusion: "CANCELLED"), MQ.checkRun(id: 10, name: "lint", conclusion: "CANCELLED"))
+        world.jobs[10] = MergeQueue.Job(conclusion: "cancelled", steps: 0, hasRunner: false, failures: [])
+        var denying = TrainGitHub(world: world)
+        denying.refusesRerun = true
+        var mixed = MQ.Harness(entries: [], cadence: .train)
+        mixed.engine = MergeQueue.Engine(settings: MQ.settings(requiredChecks: ["test", "lint"]),
+                                         entries: [MQ.entry(12, head: a), MQ.entry(14, head: b)], cadence: .train, triagesFlakes: false)
+        mixed.start()
+        mixed.drive(&denying)
+        XCTAssertEqual(mixed.stopReason?.kind, .checks)
+        XCTAssertEqual(denying.world.pullRequests[900]?.state, .closed)
+    }
+
+    /// A resumed queue is the one that stopped: what its Start saw of the base, whose it is, who waits behind its train.
+    func testAResumedQueueKeepsWhatItKnewAndThoseBehindItsTrainTheListStillHolds() throws {
+        let head = TrainGitHub.commit(2)
+        var world = world()
+        // A nightly that had failed before Start: the sheet warned of it, and it stops no merge of this queue.
+        world.baseRuns = [MQ.run(7, head: MQ.sha("0"), conclusion: "failure")]
+        world.checks[head] = cancelled(9)
+        world.jobs = Dictionary(uniqueKeysWithValues: stride(from: 9, through: 59, by: 10).map { ($0, Self.starved) })
+        var github = TrainGitHub(world: world)
+        github.reruns = stride(from: 19, through: 59, by: 10).map(cancelled)
+        var queue = queue()
+        queue.run(&github) { $0.engine.train?.number == 900 }
+        queue.send(.add([MQ.entry(16, head: c), MQ.entry(18, head: d)], byLead: true))
+        queue.drive(&github)
+        XCTAssertEqual(queue.stopReason?.kind, .runner)
+        let saved = MergeQueue.SavedQueue(engine: queue.engine, dryRun: false, savedAt: Date())
+        XCTAssertEqual(saved.entries.map(\.step).suffix(2), [.waiting, .waiting])
+
+        // Nothing the engine knew is lost on the way.
+        let memory = try XCTUnwrap(saved.memory)
+        var full = saved
+        full.memory = MergeQueue.Engine.Memory(
+            startCount: memory.startCount, firstTrainBranch: memory.firstTrainBranch, pastTrains: [try XCTUnwrap(saved.train)],
+            groups: memory.groups, nextBatch: memory.nextBatch, addedByLead: true,
+            redTrees: ["tree": MergeQueue.StopReason(kind: .checks, message: "Red.")], baseRunsFailedAtStart: memory.baseRunsFailedAtStart,
+            replacedChecks: [7]
+        )
+        XCTAssertEqual(memory.nextBatch, [2, 3])
+        XCTAssertEqual(try resume(full, selection: [12, 14, 16, 18]).engine.memory, full.memory)
+
+        // #18 was taken off the list meanwhile: it leaves the queue, as a Start would leave it out.
+        var resumed = try resume(saved, selection: [12, 14, 16])
+        XCTAssertEqual(resumed.engine.entries.map(\.number), [12, 14, 16])
+        XCTAssertEqual(resumed.engine.startCount, 2)
+        XCTAssertTrue(resumed.engine.addedByLead, "the Lead that added to it still hears of its end")
+        XCTAssertEqual(resumed.engine.train?.resumes, 1)
+        github.reruns = [MQ.checks(MQ.checkRun(id: 69))]
+        resumed.drive(&github)
+        XCTAssertEqual(resumed.phase, .finished, String(describing: resumed.stopReason))
+        XCTAssertEqual(resumed.engine.entries.map(\.step), [.done, .done, .done])
+        XCTAssertEqual(github.requests.last?.riders.map(\.number), [16], "the train after takes who waited behind")
+
+        // The user's own Resume of a queue the Lead had no part in stays the user's.
+        var own = self.queue()
+        var hub = TrainGitHub(world: world)
+        hub.reruns = stride(from: 19, through: 59, by: 10).map(cancelled)
+        own.drive(&hub)
+        let alone = MergeQueue.SavedQueue(engine: own.engine, dryRun: false, savedAt: Date())
+        XCTAssertFalse(try resume(alone).engine.addedByLead)
+        XCTAssertTrue(try resume(alone, byLead: true).engine.addedByLead, "a Lead that resumes it hears of its end")
+    }
+
+    /// Nirux quits while a train waits: the train is left as it is, and the next launch offers to resume it.
+    func testAQuitLeavesAWaitingTrainToResumeAndAStopNever() throws {
+        var (queue, github) = waitingForARunner()
+        queue.send(.quit)
+        XCTAssertEqual(queue.stopReason?.kind, .interrupted)
+        XCTAssertEqual(queue.stopReason?.message, "Nirux quit while waiting 2 minutes to run again the jobs of train #900, which GitHub gave "
+            + "no runner, try 2 of 5." + Self.resumeHint)
+        XCTAssertEqual(reruns(queue), 1)
+        XCTAssertEqual(github.world.pullRequests[900]?.state, .open)
+        let saved = MergeQueue.SavedQueue(engine: queue.engine, dryRun: false, savedAt: Date())
+        XCTAssertEqual(saved.resumableTrain?.number, 900)
+        var resumed = try resume(saved)
+        github.reruns = [MQ.checks(MQ.checkRun(id: 29))]
+        resumed.drive(&github)
+        XCTAssertEqual(resumed.phase, .finished)
+
+        // Only a stop that closes nothing leaves a train to resume: never the user's, never a red train's.
+        let kinds: [(MergeQueue.StopReason.Kind, Bool)] = [(.runner, true), (.interrupted, true), (.github, true), (.user, false),
+                                                           (.checks, false), (.changed, false), (.train, false)]
+        for (kind, resumes) in kinds {
+            var stopped = saved
+            stopped.stopReason = MergeQueue.StopReason(kind: kind, message: "Stopped.")
+            XCTAssertEqual(stopped.resumableTrain != nil, resumes, kind.rawValue)
+        }
+
+        // A quit just after a rerun went out, its new checks not listed yet: the resumed train still waits for them,
+        // and doesn't take the run they replace for a second failure.
+        let head = TrainGitHub.commit(2)
+        var rerun = world()
+        rerun.checks[head] = cancelled(9)
+        rerun.jobs = [9: MergeQueue.Job(conclusion: "cancelled", steps: 0, hasRunner: false, failures: [])]
+        var slow = TrainGitHub(world: rerun)
+        slow.reruns = [cancelled(9)]
+        var early = self.queue()
+        early.run(&slow) { $0.engine.train?.rerunOf != nil && $0.pendingDelay == MergeQueue.Limits.pollInterval }
+        early.send(.quit)
+        XCTAssertEqual(early.stopReason?.kind, .interrupted)
+        var later = try resume(MergeQueue.SavedQueue(engine: early.engine, dryRun: false, savedAt: Date()))
+        later.run(&slow) { $0.pendingDelay == MergeQueue.Limits.pollInterval }
+        XCTAssertEqual(later.phase, .running, String(describing: later.stopReason))
+        slow.world.checks[head] = MQ.checks(MQ.checkRun(id: 19))
+        later.drive(&slow)
+        XCTAssertEqual(later.phase, .finished)
+        XCTAssertEqual(reruns(early) + reruns(later), 1)
+
+        // A quit while a call is on its way waits for its answer, as a Stop does: that stop is the user's, even if
+        // Nirux dies before the answer comes.
+        var world = world()
+        world.checks[TrainGitHub.commit(2)] = cancelled(9)
+        world.jobs = [9: Self.starved]
+        var hub = TrainGitHub(world: world)
+        var busy = self.queue()
+        busy.run(&hub) { if case .rerun? = $0.pendingMutation { true } else { false } }
+        busy.send(.quit)
+        XCTAssertEqual(busy.phase, .stopping)
+        XCTAssertNil(MergeQueue.SavedQueue(engine: busy.engine, dryRun: false, savedAt: Date()).interrupted().resumableTrain)
+    }
+
+    func testATrainCutByAQuitWhileItWaitedGoesOnWithoutASecondStart() throws {
+        var (queue, github) = waitingForARunner()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("train-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let interrupted = MergeQueue.SavedQueue(engine: queue.engine, dryRun: false, savedAt: Date()).interrupted()
+        XCTAssertEqual(interrupted.stopReason?.message, "Interrupted while waiting 2 minutes to run again the jobs of train #900, which "
+            + "GitHub gave no runner, try 2 of 5: Nirux quit." + Self.resumeHint)
+        interrupted.save(to: url)
+        let saved = try XCTUnwrap(MergeQueue.SavedQueue.load(from: url))
+        XCTAssertTrue(saved.isSame(as: interrupted))
+
+        // A queue saved before trains kept their commits: nothing guards its merge, so it isn't taken up.
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        var train = try XCTUnwrap(json["train"] as? [String: Any])
+        train["commits"] = nil
+        train["runnerReruns"] = nil
+        json["train"] = train
+        try JSONSerialization.data(withJSONObject: json).write(to: url)
+        let older = try XCTUnwrap(MergeQueue.SavedQueue.load(from: url))
+        XCTAssertEqual(older.train?.number, 900)
+        XCTAssertNil(older.resumableTrain)
+        XCTAssertNil(MergeQueue.Engine(resuming: older, settings: MQ.settings(), selection: [12, 14], byLead: false, triagesFlakes: false))
+        // Nor one saved before a queue kept what its engine knew.
+        var bare = saved
+        bare.memory = nil
+        XCTAssertNil(bare.resumableTrain)
+
+        var resumed = try resume(saved)
+        github.reruns = [MQ.checks(MQ.checkRun(id: 29))]
+        resumed.drive(&github)
+        XCTAssertEqual(resumed.phase, .finished)
+        XCTAssertEqual(resumed.mutations.map(MergeQueue.Engine.describe), [
+            "rerun of run 900", "merge of #900 at 0000002", "deletion of branch \(branch)",
+        ])
+
+        // A head that moved while Nirux was away: the train it was confirmed for closes.
+        var (other, hub) = waitingForARunner()
+        let cut = MergeQueue.SavedQueue(engine: other.engine, dryRun: false, savedAt: Date()).interrupted()
+        hub.world.push(12, head: e)
+        other = try resume(cut)
+        other.drive(&hub)
+        XCTAssertEqual(other.stopReason?.kind, .changed)
+        XCTAssertEqual(hub.world.pullRequests[900]?.state, .closed)
     }
 
     /// A dry run composes the train for real, and stops before the push.
@@ -1338,16 +1906,23 @@ final class MergeQueueTrainTests: XCTestCase {
         var github2 = TrainGitHub(world: world())
         waiting.run(&github2) { $0.pendingReads?.contains(.checks(TrainGitHub.commit(2))) == true }
         let waitingSaved = MergeQueue.SavedQueue(engine: waiting.engine, dryRun: false, savedAt: Date()).interrupted()
-        XCTAssertEqual(waitingSaved.stopReason?.message, "Interrupted while waiting for the checks of train #900: Nirux quit. "
-            + "Train #900 stays open on GitHub: close it rather than merge it.")
+        XCTAssertEqual(waitingSaved.stopReason?.message, "Interrupted while waiting for the checks of train #900: Nirux quit."
+            + Self.resumeHint)
+        XCTAssertEqual(waitingSaved.resumableTrain?.number, 900)
+        XCTAssertNil(saved.resumableTrain, "its merge may have landed")
 
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("train-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: url) }
         saved.save(to: url)
-        var kept = try XCTUnwrap(saved.train)
+        let kept = try XCTUnwrap(saved.train)
         XCTAssertEqual(kept.commits, [a, b, TrainGitHub.commit(1), TrainGitHub.commit(2)])
-        kept.commits = []
-        XCTAssertEqual(MergeQueue.SavedQueue.load(from: url)?.train, kept, "its commits guard a merge, which no saved queue makes")
+        XCTAssertEqual(MergeQueue.SavedQueue.load(from: url)?.train, kept, "its commits guard a merge, a resumed train's too")
+
+        // More commits than the saved queue keeps would outgrow its file: none is saved, and that train isn't resumed.
+        var grown = waiting.engine
+        grown.train?.commits = Set((0...MergeQueue.Train.maxSavedCommits).map(String.init))
+        XCTAssertEqual(MergeQueue.SavedQueue(engine: grown, dryRun: false, savedAt: Date()).train?.commits, [])
+        XCTAssertEqual(grown.train?.canResume, false, "its stop doesn't promise a Resume")
     }
 
     func testATrainNeedsTheMergeMethodMerge() {
@@ -1465,6 +2040,10 @@ private struct TrainGitHub {
     /// Heads whose rerun of failed jobs passes; any other's ends so again.
     var rerunsGreen: Set<String> = []
     var rerunConclusion = "FAILURE"
+    /// The train head's checks after each rerun, in turn; then as `rerunsGreen` says.
+    var reruns: [MergeQueue.CommitChecks] = []
+    /// GitHub reruns nothing.
+    var refusesRerun = false
     /// What gh answers a rerun it sent.
     var rerunAnswer = MergeQueue.MutationResult.sent
     var refusesClose = false
@@ -1590,8 +2169,8 @@ private struct TrainGitHub {
         case .deleteBranch(let name):
             guard world.branches.removeValue(forKey: name) != nil else { return .refused(status: 422, message: "Reference does not exist") }
         case .rerun:
-            guard let head = lastMerge else { return .refused(status: 404, message: "Not Found") }
-            world.checks[head] = rerunsGreen.contains(head) ? MQ.checks(MQ.checkRun(id: 10))
+            guard let head = lastMerge, !refusesRerun else { return .refused(status: 403, message: "Resource not accessible") }
+            world.checks[head] = !reruns.isEmpty ? reruns.removeFirst() : rerunsGreen.contains(head) ? MQ.checks(MQ.checkRun(id: 10))
                 : MQ.checks(MQ.checkRun(id: 9, conclusion: rerunConclusion), MQ.checkRun(id: 10, conclusion: rerunConclusion))
             return rerunAnswer
         case .updateBranch, .addLabel:
@@ -1619,6 +2198,7 @@ private final class TrainClient: MergeQueueGitHub, @unchecked Sendable {
     func release(_ request: MergeQueue.CompositionRequest) { lock.withLock { held.removeValue(forKey: request) }?.signal() }
 
     var mutations: [MergeQueue.Mutation] { lock.withLock { made } }
+    var world: MQ.World { lock.withLock { github.world } }
     /// The folders each train was composed with.
     var composedWith: [[String]] { lock.withLock { clones } }
 

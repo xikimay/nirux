@@ -550,9 +550,9 @@ extension NiruxShellView {
         "$NIRUX_CLI_PATH" --mission tell --branch <child-branch> --message "<instruction or /command>"
         ```
 
-        Questions and results hold at most \(MissionEventCLI.maxMessageLength) characters, a recommendation
-        \(MissionEventCLI.maxRecommendationLength) on one line, `tell` and `reply`
-        \(MissionEventCLI.maxInstructionLength). `tell` waits at most
+        A message (a question, a result, `tell`, `reply`) holds at most
+        \(MissionEventCLI.maxMessageLength) characters, a recommendation \(MissionEventCLI.maxRecommendationLength) on one
+        line. `tell` waits at most
         \(Int(MissionEventCLI.defaultWaitTimeout)) seconds for Nirux to type the message, and a Codex
         child's `ask` and `receive` as long for an event, under the default 2-minute limit of the Claude
         Code shell tool; if your shell tool takes a timeout, allow at least 120 seconds. Exit statuses:

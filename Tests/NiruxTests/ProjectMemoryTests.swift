@@ -237,6 +237,18 @@ final class ProjectMemoryTests: XCTestCase {
     /// Always first (the brief), then the team's, then the memory, then the
     /// index's lines without a file; filtered by every word, in any case and
     /// accent, and by scope: the team's rules apply always.
+    func testMemoryFilterPreservesFoundationMatchingAfterFolding() {
+        let samples = ["", "système agents", "ﬁle résumé", "가", "가", "中文", "👨‍👩‍👦", "cafe\u{301} code"]
+        for terms in [[], ["agent", "SYSTEME"], ["résumé", "file"], ["café"], ["가"], ["中"], ["👨"], ["\u{301}"]] {
+            let words = terms.map(ProjectMemory.folded)
+            let search = FoldedSearch(words)
+            for sample in samples {
+                let folded = ProjectMemory.folded(sample)
+                XCTAssertEqual(search.matches(folded), words.allSatisfy(folded.contains), sample)
+            }
+        }
+    }
+
     func testKnowledgeListsEveryScope() throws {
         try write("MEMORY.md", "- [Café rules](cafe.md) — x\n- [Gone](gone.md) — y\n")
         try write("cafe.md", Self.memoryFile("cafe", type: "feedback", body: "Order an espresso."))

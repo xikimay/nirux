@@ -65,6 +65,9 @@ extension NiruxShellView {
                 panel?.update(suggestions: suggestions, for: repository)
             }
         }
+        panel.onReviewProduct = { [weak self] panel, previous in
+            try self?.reviewProduct(in: panel, previous: previous) ?? false
+        }
         panel.onStart = { [weak self, weak panel] request in
             guard let self, let panel else { return }
             let settings = PersistedSettings.effective(Persistence.load()?.settings)
@@ -519,6 +522,8 @@ extension NiruxShellView {
         // Opened in another space, it leaves the line planned.
         if let line = request.planLine, decision.spaceID == request.projectID {
             linkPlanLine(line, toWorkspace: childWorkspaceID, title: title, inSpace: request.projectID)
+        } else if let product = request.product, decision.spaceID == request.projectID {
+            attachProductSession(childWorkspaceID, to: product.id, in: request.projectID)
         } else if let feature = request.planFeature, decision.spaceID == request.projectID,
                   dayPlans.reading(ofSpace: request.projectID)?.active.line(feature) != nil {
             // The plan off or the feature gone meanwhile, it lists with the tasks in no feature, Move to… on its card.
@@ -657,6 +662,11 @@ extension NiruxShellView {
                 if let error { return completion(request, .fetchFailed(error)) }
             }
             let named = request.applying(await names?.value)
+            do {
+                try validateProductBeforeCreation(named)
+            } catch {
+                return completion(named, .failed(error.localizedDescription))
+            }
             let destination = named.target.map { $0.repository + "." + named.name.replacingOccurrences(of: "/", with: "-").lowercased() }
             if let destination, !taskWorktreesBeingCreated.insert(destination).inserted {
                 return completion(named, .failed("Another task is creating this worktree. Try again once it opens."))

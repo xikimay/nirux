@@ -25,6 +25,163 @@ final class PhoneTaskListTests: XCTestCase {
         return list
     }
 
+    private func row(_ id: String, space: String, order: Int, name: String? = nil, status: String = "working", role: String? = nil) -> String {
+        let field = role.map { #","role":\#($0)"# } ?? ""
+        return #"""
+        {"id":"\#(id)","title":"\#(id)","owner":"mac","wanted":"mac","agent":"codex","status":"\#(status)",
+        "space":{"id":"\#(space)","name":"\#(name ?? space)","order":\#(order)}\#(field)}
+        """#
+    }
+
+    func testBenchmarkTaskGroups() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["NIRUX_PERF_BENCH"] == "1")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let list = try list()
+        let rows = (0..<500).map { i in
+            row("Task \(i)", space: "space\(i % 8)", order: i % 8, status: "stopped",
+                role: i.isMultiple(of: 5) ? #"{"kind":"agent"}"# : nil)
+        }
+        await server.list(.rows(rows))
+        await list.load()
+        for (space, total, agents) in [(nil as String?, 500, 100), ("space3", 63, 12)] {
+            list.space = space
+            XCTAssertEqual(list.home(.all, matching: "").agents.count, agents)
+            benchmark("iPhone · Home · 500 tasks · \(space ?? "all")", expected: total) {
+                let home = list.home(.all, matching: "")
+                return home.groups.reduce(home.agents.count) { $0 + $1.tasks.count }
+            }
+        }
+    }
+
+    func testSpaceSelectionFallsBackToAllAndSearchSpansSpaces() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let list = try list()
+        let agent = #"{"kind":"agent"}"#
+        let outside = row("Outside", space: "other", order: 1, role: agent)
+        await server.list(.rows([
+            row("Work", space: "s", order: 0, name: "Old"), outside,
+            row("Quiet", space: "s", order: 0, name: "Renamed", status: "idle", role: agent)
+        ]))
+        await list.load()
+        list.space = "s"
+        XCTAssertEqual(list.shownSpace?.name, "Renamed")
+        XCTAssertEqual(list.home(.all, matching: "  ").ordered.map(\.id), ["Quiet", "Work"])
+        XCTAssertEqual(list.home(.all, matching: "outside").agents.map(\.id), ["Outside"])
+        XCTAssertEqual(list.space, "s")
+
+        await server.list(.rows([row("New", space: "other", order: 1), outside]))
+        await list.load()
+        XCTAssertNil(list.shownSpace)
+        XCTAssertEqual(list.home(.all, matching: "").ordered.map(\.id), ["Outside", "New"])
+    }
+
+    func testAgentsAcrossSpacesComeBeforeEvenAnOrdinaryQuestionAndPageInListOrder() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let list = try list()
+        defer { list.notes.finishSaving() }
+        let agent = #"{"kind":"agent","character":{"shape":"drop","light":"sky"}}"#
+        let ask = #"[{"seq":1,"type":"wait.opened","data":{"wait":"same"}}]"#
+        let ordinary = row("Agent", space: "First", order: 0, status: "needs-you")
+        let idle = row("Quiet", space: "First", order: 0, status: "idle", role: agent)
+        let active = row("Reading", space: "Middle", order: 1, role: agent)
+        let last = row("Milo", space: "Last", order: 2, role: agent)
+        await server.list(.rows([last, active, row("Work", space: "First", order: 0), idle, ordinary, last]))
+        await server.serve(["Agent": ask, "Milo": ask])
+        await list.load()
+
+        let home = list.home(.all, matching: "")
+        XCTAssertEqual(home.agents.map(\.id), ["Milo", "Reading", "Quiet"])
+        XCTAssertEqual(home.agents.map(\.space?.name), ["Last", "Middle", "First"])
+        XCTAssertEqual(home.ordered.map(\.id), ["Milo", "Reading", "Quiet", "Agent", "Work"])
+        let milo = try XCTUnwrap(home.agents.first)
+        XCTAssertEqual(list.activity(milo), .asking, "an unanswered wait wins over a working status")
+        XCTAssertEqual(milo.role?.character, AgentCharacter(shape: .drop, light: .sky))
+        let page = try XCTUnwrap(list.page(in: home, selected: nil))
+        XCTAssertEqual(page.request.id, Asked(task: "Milo", wait: "same"))
+        XCTAssertEqual(page.next?.id, Asked(task: "Agent", wait: "same"))
+        XCTAssertEqual(list.home(.needsYou, matching: "").ordered.map(\.id), ["Milo", "Agent"])
+        XCTAssertTrue(list.home(.followed, matching: "").isEmpty)
+        list.toggleFollow(milo)
+        list.toggleFollow(try XCTUnwrap(home.groups.first?.tasks.first))
+        XCTAssertEqual(list.home(.followed, matching: "").ordered.map(\.id), ["Milo", "Agent"])
+        list.space = "First"
+        XCTAssertEqual(list.home(.all, matching: "  ").ordered.map(\.id), ["Quiet", "Agent", "Work"])
+        XCTAssertEqual(list.home(.followed, matching: "").ordered.map(\.id), ["Agent"])
+        XCTAssertEqual(list.home(.needsYou, matching: "last codex").agents.map(\.id), ["Milo"])
+        XCTAssertEqual(list.space, "First")
+        XCTAssertEqual(list.home(.needsYou, matching: "").ordered.map(\.id), ["Agent"])
+    }
+
+    func testChangingRolesAndSpaceOrderKeepsTheSelectedQuestionFollowsAndDraftsByID() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let list = try list()
+        defer { list.notes.finishSaving() }
+        let agent = #"{"kind":"agent","character":{"shape":"future","light":"mint"}}"#
+        let first = row("First", space: "A", order: 0)
+        let second = row("Second", space: "B", order: 1)
+        let lead = row("Private", space: "Hidden", order: 2, role: #"{"kind":"lead"}"#)
+        let ask = #"[{"seq":1,"type":"wait.opened","data":{"wait":"w"}}]"#
+        await server.serve(["First": ask, "Second": ask])
+        await server.list(.rows([second, first, lead]))
+        await list.load()
+        let old = list.home(.all, matching: "")
+        XCTAssertTrue(old.agents.isEmpty)
+        XCTAssertEqual(old.ordered.map(\.id), ["First", "Second"])
+        XCTAssertEqual(list.spaces.map(\.name), ["A", "B"])
+        XCTAssertTrue(list.found("Private").isEmpty)
+        let read = await server.read
+        XCTAssertFalse(read.contains("Private"))
+        let selected = try XCTUnwrap(list.page(in: old, selected: nil)?.next?.id)
+        list.toggleFollow(try XCTUnwrap(old.ordered.last))
+        list.notes.value.edit("Later", in: "Second", wait: "w")
+
+        let kept = row("Second", space: "B", order: 1, role: agent)
+        await server.list(.rows([first, kept]))
+        await list.load()
+        let promoted = list.home(.all, matching: "")
+        XCTAssertEqual(promoted.agents.map(\.id), ["Second"])
+        XCTAssertNil(promoted.agents.first?.role?.character)
+        XCTAssertEqual(list.page(in: promoted, selected: selected)?.number, 1)
+        XCTAssertEqual(list.home(.followed, matching: "").agents.map(\.id), ["Second"])
+
+        let other = row("First", space: "A", order: 2, role: #"{"kind":"agent"}"#)
+        await server.list(.rows([other, kept]))
+        await list.load()
+        XCTAssertEqual(list.home(.all, matching: "").agents.map(\.id), ["Second", "First"])
+        await server.list(.rows([second, other]))
+        await list.load()
+        let demoted = list.home(.all, matching: "")
+        XCTAssertEqual(demoted.ordered.map(\.id), ["First", "Second"])
+        XCTAssertEqual(demoted.agents.map(\.id), ["First"])
+        XCTAssertEqual(list.page(in: demoted, selected: selected)?.number, 2)
+        XCTAssertEqual(list.home(.followed, matching: "").groups.first?.tasks.map(\.id), ["Second"])
+        XCTAssertEqual(list.notes.value.text("Second", wait: "w"), "Later")
+    }
+
+    func testOnlyUnansweredRequestsCallForAttentionAndMissingStatesStayUnknown() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let list = try list()
+        let agent = #"{"kind":"agent"}"#
+        let answered = #"""
+        [{"seq":1,"type":"wait.opened","data":{"wait":"w"}},
+         {"seq":2,"type":"message","data":{"from":"user","text":"ok","answers":"w"}}]
+        """#
+        await server.serve(["Receipt": answered])
+        await server.list(.rows([
+            row("Receipt", space: "A", order: 0, status: "needs-you", role: agent),
+            row("Stopped", space: "A", order: 0, status: "stopped", role: agent),
+            row("Question", space: "B", order: 1, status: "needs-you", role: agent),
+            #"{"id":"unknown","title":"Cloud","owner":"cloud","wanted":"cloud","role":{"kind":"agent"}}"#,
+            #"{"id":"v6","title":"Milo","owner":"mac","wanted":"mac","agent":"claude","status":"working"}"#
+        ]))
+        await list.load()
+        let home = list.home(.all, matching: "")
+        XCTAssertEqual(home.agents.map { list.activity($0) }, [.asking, .received, .stopped, .unknown])
+        XCTAssertEqual(home.groups.flatMap(\.tasks).map(\.id), ["v6"])
+        XCTAssertEqual(list.home(.needsYou, matching: "").ordered.map(\.id), ["Question", "Receipt"])
+        XCTAssertEqual(list.found("").filter { list.needsYou($0) }.map(\.id), ["Question"])
+    }
+
     func testTheRecordedPermissionSurvivesPagingAndImmediateClosureUntilAcknowledged() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let permission = #"{"seq":1,"type":"permission.requested","data":{"requestId":"p1","tool":"Bash","summary":"swift test"}}"#
@@ -35,8 +192,8 @@ final class PhoneTaskListTests: XCTestCase {
                 let list = try list()
                 await server.serve(["a": "[\(permission),\(question)]"])
                 await list.load()
-                let groups = list.groups(.all, matching: "")
-                let request = try XCTUnwrap(list.page(in: groups, selected: nil)?.request)
+                let home = list.home(.all, matching: "")
+                let request = try XCTUnwrap(list.page(in: home, selected: nil)?.request)
                 XCTAssertEqual(request.id, Asked(task: "a", wait: "p1"))
                 let result = #"{"seq":3,"type":"permission.answered","data":{"requestId":"p1","allow":\#(recorded)}}"#
                 let decision = recorded ? "Allow" : "Deny"
@@ -49,11 +206,11 @@ final class PhoneTaskListTests: XCTestCase {
                 XCTAssertTrue(list.isAnswered(request.wait, in: request.task))
                 let repeated = await list.answer(request.task, command, wait: request.wait, among: waits)
                 XCTAssertFalse(repeated)
-                XCTAssertEqual(list.page(in: groups, selected: request.id)?.request.wait.id, "w1")
+                XCTAssertEqual(list.page(in: home, selected: request.id)?.request.wait.id, "w1")
                 try await waitUntil("the permission closed and the refresh cleared its refusal") {
                     list.waits(request.task).map(\.id) == ["w1"] && list.refusal(request.wait, in: request.task) == nil
                 }
-                XCTAssertEqual(list.page(in: groups, selected: request.id)?.total, 1)
+                XCTAssertEqual(list.page(in: home, selected: request.id)?.total, 1)
                 if chosen != recorded {
                     let conflict = try XCTUnwrap(list.permissionConflicts.first)
                     XCTAssertEqual(conflict.id, request.id)
@@ -76,7 +233,7 @@ final class PhoneTaskListTests: XCTestCase {
         let journal = #"[{"seq":1,"type":"permission.requested","data":{"requestId":"p1","tool":"Bash","summary":"swift test"}}]"#
         await server.serve(["a": journal])
         await list.load()
-        let request = try XCTUnwrap(list.page(in: list.groups(.all, matching: ""), selected: nil)?.request)
+        let request = try XCTUnwrap(list.page(in: list.home(.all, matching: ""), selected: nil)?.request)
         await server.record(#"{"error":"this permission request is no longer open"}"#, status: 409, then: journal)
         let command = NiruxCloud.Command.permission(wait: request.wait.id, allow: false)
         let accepted = await list.answer(request.task, command, wait: request.wait, among: list.waits(request.task))
@@ -97,34 +254,34 @@ final class PhoneTaskListTests: XCTestCase {
         let denied = #"{"seq":4,"type":"permission.answered","data":{"requestId":"p","allow":false}}"#
         await server.serve(["a": "[\(ask),\(permission)]", "b": "[\(ask)]"])
         await list.load()
-        let groups = list.groups(.all, matching: "")
-        let first = try XCTUnwrap(list.page(in: groups, selected: nil))
+        let home = list.home(.all, matching: "")
+        let first = try XCTUnwrap(list.page(in: home, selected: nil))
         XCTAssertEqual(first.total, 3)
         XCTAssertEqual(first.request.id, Asked(task: "a", wait: "w"))
-        let second = try XCTUnwrap(list.page(in: groups, selected: first.next?.id))
+        let second = try XCTUnwrap(list.page(in: home, selected: first.next?.id))
         XCTAssertEqual(second.number, 2)
         XCTAssertTrue(second.request.wait.pushesOrMerges)
-        let third = try XCTUnwrap(list.page(in: groups, selected: second.next?.id))
+        let third = try XCTUnwrap(list.page(in: home, selected: second.next?.id))
         XCTAssertEqual(third.request.id, Asked(task: "b", wait: "w"))
         XCTAssertEqual(third.next?.id, first.request.id)
-        let reordered = [TaskList.Group(space: nil, agents: [], tasks: list.tasks.reversed())]
+        let reordered = TaskList.Home(agents: [], groups: [.init(space: nil, tasks: list.tasks.reversed())])
         XCTAssertEqual(list.page(in: reordered, selected: third.request.id)?.number, 1)
         list.toggleFollow(third.request.task)
         defer { list.notes.finishSaving() }
-        let followed = list.groups(.followed, matching: "")
+        let followed = list.home(.followed, matching: "")
         let only = try XCTUnwrap(list.page(in: followed, selected: first.request.id))
         XCTAssertEqual(only.request.id, third.request.id)
         XCTAssertNil(only.next)
         await server.serve(["a": "[\(ask),\(permission),\(done)]", "b": "[\(ask),\(done)]"])
         await list.load()
-        let last = try XCTUnwrap(list.page(in: groups, selected: third.request.id))
+        let last = try XCTUnwrap(list.page(in: home, selected: third.request.id))
         XCTAssertEqual(last.total, 1)
         XCTAssertEqual(last.request.id, second.request.id)
         await server.serve(["a": "[\(ask),\(permission),\(done),\(denied)]", "b": "[\(ask),\(done)]"])
         await list.load()
-        let receipt = try XCTUnwrap(list.page(in: groups, selected: last.request.id))
+        let receipt = try XCTUnwrap(list.page(in: home, selected: last.request.id))
         XCTAssertTrue(list.isAnswered(receipt.request.wait, in: receipt.request.task))
-        XCTAssertNil(list.page(in: [], selected: receipt.request.id))
+        XCTAssertNil(list.page(in: .init(agents: [], groups: []), selected: receipt.request.id))
     }
 
     func testAnUnreadableTaskKeepsBothDraftsAndItsFollowAcrossRelaunchUntilACompleteListDropsIt() async throws {
@@ -259,7 +416,8 @@ final class PhoneTaskListTests: XCTestCase {
 }
 
 private actor TaskServer {
-    enum Listing { case all, unknownOwner, removed, revoked }
+    enum Listing: Equatable { case all, unknownOwner, removed, revoked, rows([String]) }
+    private(set) var read: Set<String> = []
     private var listing = Listing.all
     private var stopped = false
     private var count: Int? = 2
@@ -291,6 +449,7 @@ private actor TaskServer {
             let result = try XCTUnwrap(recorded)
             return response(result.text, result.status)
         case "tasks":
+            if case .rows(let rows) = listing { return response("[" + rows.joined(separator: ",") + "]") }
             if listing == .revoked { return response(#"{"error":"device not found"}"#, 404) }
             let owner = listing == .unknownOwner ? "future" : "mac"
             let status = stopped ? "stopped" : "working"
@@ -298,6 +457,7 @@ private actor TaskServer {
             let b = #"{"id":"b","title":"B","owner":"cloud","wanted":"cloud","status":"working"}"#
             return response(listing == .removed ? "[\(b)]" : "[\(a),\(b)]")
         case "journal":
+            read.insert(url.deletingLastPathComponent().lastPathComponent)
             if let page = journals[url.deletingLastPathComponent().lastPathComponent] { return response(page) }
             guard url.path.contains("/a/") else { return response("[]") }
             guard let count else { throw URLError(.notConnectedToInternet) }

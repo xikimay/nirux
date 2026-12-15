@@ -30,7 +30,7 @@ struct TranscriptPrompt: Equatable, Sendable {
     /// Nil for any other line. Older lines, which name no origin, aren't
     /// read.
     init?(line: Data) {
-        guard line.withUnsafeBytes({ TranscriptSearch.contains($0, Self.originMarker) }),
+        guard line.withUnsafeBytes({ $0.containsBytes(Self.originMarker) }),
               let object = line.withUnsafeBytes(TranscriptSearch.object), object["isSidechain"] as? Bool != true,
               let at = (object["timestamp"] as? String).flatMap(TranscriptSearch.date)?.timeIntervalSince1970
         else { return nil }
@@ -91,7 +91,7 @@ struct TranscriptPromptParser: TranscriptLineParser {
     }
 
     private static func enqueue(_ line: Data) -> (text: Int?, at: TimeInterval)? {
-        guard line.withUnsafeBytes({ TranscriptSearch.contains($0, enqueueMarker) }),
+        guard line.withUnsafeBytes({ $0.containsBytes(enqueueMarker) }),
               let object = line.withUnsafeBytes(TranscriptSearch.object),
               object["type"] as? String == "queue-operation", object["operation"] as? String == "enqueue",
               let at = (object["timestamp"] as? String).flatMap(TranscriptSearch.date)?.timeIntervalSince1970

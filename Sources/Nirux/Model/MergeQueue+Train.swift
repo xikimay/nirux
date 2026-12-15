@@ -14,6 +14,8 @@ extension MergeQueue {
             case composing
             case opening
             case waitingForChecks
+            /// GitHub gave its jobs no runner: they run again once this wait is over.
+            case waitingForRunner(retry: Int, minutes: Int)
             case merging
             /// Merged as this commit: each pull request must read merged.
             case verifying(String)
@@ -41,15 +43,36 @@ extension MergeQueue {
         var mergeCommit: String?
         /// The workflow run its one rerun went to.
         var rerunOf: Int?
+        /// Reruns sent because GitHub gave its jobs no runner, since it started or was resumed.
+        var runnerReruns = 0
+        var resumes = 0
         /// Its head's tree: the files its checks run on.
         var tree: String?
-        /// The commits it brings to the base, its own merges included. Not
-        /// saved: a queue never resumes.
+        /// The commits it brings to the base, its own merges included: they guard its merge, a resumed train's too.
         var commits: Set<String> = []
+        /// More commits than a saved queue keeps: a train that brings more isn't resumed.
+        static let maxSavedCommits = 5_000
         var step = Step.composing
 
         private enum CodingKeys: String, CodingKey {
-            case branch, base, head, parts, number, mergeCommit, rerunOf, tree, step
+            case branch, base, head, parts, number, mergeCommit, rerunOf, runnerReruns, resumes, tree, commits, step
+        }
+
+        /// Its pull request is open and waits for its checks, nothing sent that could have landed it: a pause or a
+        /// quit there loses nothing the queue can't read again.
+        var canResume: Bool {
+            guard number != nil, mergeCommit == nil, !commits.isEmpty, commits.count <= Self.maxSavedCommits else { return false }
+            switch step {
+            case .waitingForChecks, .waitingForRunner: return true
+            default: return false
+            }
+        }
+
+        /// As a saved queue keeps it: its file stays small enough to be read back.
+        var saved: Train {
+            var train = self
+            if commits.count > Self.maxSavedCommits { train.commits = [] }
+            return train
         }
 
         /// Its part for this pull request, once the train landed.
@@ -69,11 +92,22 @@ extension MergeQueue {
             return " A pull request of the train may be open from \(branch): close it rather than merge it."
         }
 
+        /// What a stop that leaves it to be resumed says of it.
+        var resumeHint: String? {
+            number.map {
+                " Train #\($0) stays open on GitHub, with its branch: Resume takes it up where it is. Close it if you start another "
+                    + "queue instead."
+            }
+        }
+
         func stepDescription(workflow: String?) -> String {
             switch step {
             case .composing: "composing \(name)"
             case .opening: "opening the pull request of \(name)"
             case .waitingForChecks: "waiting for the checks of \(name)"
+            case .waitingForRunner(let retry, let minutes):
+                "waiting \(minutes) minutes to run again the jobs of \(name), which GitHub gave no runner, "
+                    + "try \(retry) of \(MergeQueue.Limits.runnerWaits.count)"
             case .merging: "merging \(name)"
             case .verifying: "checking that the pull requests of \(name) read merged"
             case .waitingForPostMerge: "waiting for the \(GitHub.workflowLabel(workflow)) of \(name)"
@@ -112,6 +146,23 @@ extension MergeQueue {
 }
 
 extension MergeQueue.Train {
+    /// A queue saved before trains kept their commits and their reruns for a runner has neither.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        branch = try container.decode(String.self, forKey: .branch)
+        base = try container.decode(String.self, forKey: .base)
+        head = try container.decode(String.self, forKey: .head)
+        parts = try container.decode([Part].self, forKey: .parts)
+        number = try container.decodeIfPresent(Int.self, forKey: .number)
+        mergeCommit = try container.decodeIfPresent(String.self, forKey: .mergeCommit)
+        rerunOf = try container.decodeIfPresent(Int.self, forKey: .rerunOf)
+        runnerReruns = try container.decodeIfPresent(Int.self, forKey: .runnerReruns) ?? 0
+        resumes = try container.decodeIfPresent(Int.self, forKey: .resumes) ?? 0
+        tree = try container.decodeIfPresent(String.self, forKey: .tree)
+        commits = try container.decodeIfPresent(Set<String>.self, forKey: .commits) ?? []
+        step = try container.decode(Step.self, forKey: .step)
+    }
+
     /// A train git composed, published as `branch`.
     init(_ composition: MergeQueue.Composition, branch: String) {
         self.init(branch: branch, base: composition.base, head: composition.head, parts: composition.parts, tree: composition.tree,
@@ -148,6 +199,8 @@ extension MergeQueue.Engine {
         case triage(head: String, runID: Int, replaced: Set<Int>, red: MergeQueue.StopReason, retried: Bool)
         case rerun(head: String, runID: Int, replaced: Set<Int>)
         case rerunCheck(head: String, replaced: Set<Int>, message: String)
+        /// Whether a runner ever took the train's cancelled jobs.
+        case runners(head: String)
         case deleteLanded(commit: String)
         /// The train's branch deleted before the queue stops for this.
         case cleanup(MergeQueue.StopReason)
@@ -201,7 +254,7 @@ extension MergeQueue.Engine {
         }
         // A push to the train's own branch: its head isn't the queue's any more.
         if reason.kind == .changed, current == nil { return nil }
-        guard ![.interrupted, .dryRun, .setup, .github].contains(reason.kind), let train else { return nil }
+        guard ![.interrupted, .dryRun, .setup, .github].contains(reason.kind), !leavesTrainToResume(reason), let train else { return nil }
         // A Stop deletes only a branch no pull request was opened from yet.
         if reason.kind == .user { return train.number == nil && train.step == .composing ? .deleteBranch(name: train.branch) : nil }
         guard train.number == nil || train.step == .closed else { return nil }
@@ -241,7 +294,8 @@ extension MergeQueue.Engine {
         case .train(.close)?, .train(.redClose)?: return nil
         default: break
         }
-        guard ![.user, .interrupted, .dryRun, .setup, .github].contains(reason.kind), trainLeftover != nil else { return nil }
+        guard ![.user, .interrupted, .dryRun, .setup, .github].contains(reason.kind), !leavesTrainToResume(reason), trainLeftover != nil
+        else { return nil }
         return train?.number
     }
 
@@ -480,6 +534,7 @@ extension MergeQueue.Engine {
         guard let train else { return missingAnswer() }
         let verdict = MergeQueue.judge(checks, required: settings.requiredChecks, replaced: clocks.replacedChecks)
         let red = verdict.failed.map { GitHub.qualifiedName(name: $0.name, workflow: $0.workflow) ?? $0.name } + verdict.failedStatuses
+        if red.isEmpty { endRunnerWait(now: now) }
         if !red.isEmpty {
             let url = verdict.failed.first?.workflowRunID.map {
                 "https://\(settings.gitHubRepository.host)/\(settings.repository)/actions/runs/\($0)"
@@ -504,25 +559,32 @@ extension MergeQueue.Engine {
         trainMergeChecks(head: head)
     }
 
-    /// The one workflow run a red train's failures all come from, if it
-    /// wasn't rerun yet: only such failures can be rerun.
-    private func rerunnableRun(_ verdict: MergeQueue.ChecksVerdict) -> Int? {
+    /// The one workflow run a red train's failures all come from: only such failures can be rerun.
+    private func failedRun(_ verdict: MergeQueue.ChecksVerdict) -> Int? {
         let runIDs = Set(verdict.failed.compactMap(\.workflowRunID))
-        guard train?.rerunOf == nil, verdict.failedStatuses.isEmpty, verdict.failed.allSatisfy({ $0.workflowRunID != nil }),
-              runIDs.count == 1 else { return nil }
+        guard verdict.failedStatuses.isEmpty, verdict.failed.allSatisfy({ $0.workflowRunID != nil }), runIDs.count == 1 else { return nil }
         return runIDs.first
     }
 
-    /// Required checks only cancelled (no runner came within GitHub's wait,
-    /// say) run again, once; other failures do when the CI triage, on at
-    /// Start, calls them likely flaky; anything else stops.
+    /// Required checks only cancelled are asked whether a runner ever took
+    /// them: jobs GitHub gave none run again (`awaitRunner`). Any other
+    /// cancellation runs again once, and so do other failures when the CI
+    /// triage, on at Start, calls them likely flaky; anything else stops.
     private mutating func rerunOrStop(
         _ red: MergeQueue.StopReason, verdict: MergeQueue.ChecksVerdict, checks: MergeQueue.CommitChecks, head: String, now: TimeInterval
     ) {
         let cancelled = !verdict.failed.isEmpty && verdict.failedStatuses.isEmpty
             && verdict.failed.allSatisfy { $0.conclusion?.uppercased() == "CANCELLED" }
-        guard let runID = rerunnableRun(verdict), let number = train?.number, cancelled || triagesFlakes else {
-            // Cancelled again: no runner came, which no split mends.
+        if cancelled {
+            let unasked = verdict.failed.map(\.id).filter { clocks.gotNoRunner[$0] == nil }
+            guard unasked.isEmpty else { return read([.jobs(unasked)], for: .train(.runners(head: head))) }
+            if verdict.failed.allSatisfy({ clocks.gotNoRunner[$0.id] == true }) {
+                return awaitRunner(for: verdict.failed, of: failedRun(verdict), checks: checks, head: head, now: now)
+            }
+        }
+        endRunnerWait(now: now)
+        guard let runID = failedRun(verdict), let number = train?.number, train?.rerunOf == nil, cancelled || triagesFlakes else {
+            // Cancelled again, and not for want of a runner: no split mends that.
             return cancelled ? stop(red) : redTrain(red)
         }
         if isRunning(runID, in: checks) {
@@ -537,6 +599,67 @@ extension MergeQueue.Engine {
         }
         guard !cancelled else { return rerun(runID, because: "was cancelled", head: head, checks: checks) }
         askTriage(runID: runID, pullRequest: number, checks: checks, head: head, red: red, retried: false)
+    }
+
+    /// Jobs GitHub gave no runner run again on the same commit, after the
+    /// next wait of `Limits.runnerWaits` and once the rest of their run is
+    /// done. With no wait left, or a run that doesn't end, the train pauses:
+    /// nothing of it failed, so its pull request, its branch and its batch stay.
+    private mutating func awaitRunner(
+        for jobs: [MergeQueue.CommitChecks.CheckRun], of run: Int?, checks: MergeQueue.CommitChecks, head: String, now: TimeInterval
+    ) {
+        guard let train else { return missingAnswer() }
+        let waits = MergeQueue.Limits.runnerWaits
+        let names = jobs.map { GitHub.qualifiedName(name: $0.name, workflow: $0.workflow) ?? $0.name }.joined(separator: ", ")
+        let url = run.map { "https://\(settings.gitHubRepository.host)/\(settings.repository)/actions/runs/\($0)" }
+        let pause = { (why: String) in
+            MergeQueue.StopReason(kind: .runner, message: "GitHub gave no runner to \(names) of \(train.name)"
+                + (run.map { " (run \($0))" } ?? "") + " at \(Self.short(head)): \(why) Nothing failed.", url: url)
+        }
+        guard let runID = run else {
+            return stop(pause("they come from several workflow runs, which Nirux doesn’t run again by itself. Run them again on GitHub."))
+        }
+        guard train.runnerReruns < waits.count else { return stop(pause("\(waits.count) reruns got none either.")) }
+        let ids = Set(jobs.map(\.id))
+        if clocks.runnerWait?.jobs != ids {
+            clocks.runnerWait = Clocks.RunnerWait(jobs: ids, since: now)
+            let minutes = Int(waits[train.runnerReruns] / 60)
+            self.train?.step = .waitingForRunner(retry: train.runnerReruns + 1, minutes: minutes)
+            note("GitHub gave no runner to \(names) (run \(runID)): running them again "
+                + (minutes == 0 ? "now" : "in \(minutes) minutes") + ", try \(train.runnerReruns + 1) of \(waits.count)")
+        }
+        let due = (clocks.runnerWait?.since ?? now) + waits[train.runnerReruns]
+        guard now >= due, !isRunning(runID, in: checks) else {
+            guard now - due < TimeInterval(settings.checksTimeoutMinutes * 60) else {
+                return stop(pause("its run’s other jobs still ran \(settings.checksTimeoutMinutes) minutes later."))
+            }
+            return waitForTrainChecks(head: head, after: max(due - now, MergeQueue.Limits.pollInterval))
+        }
+        clocks.runnerWait = nil
+        self.train?.runnerReruns += 1
+        self.train?.step = .waitingForChecks
+        let replaced = MergeQueue.runsReplaced(byRerunOf: runID, in: checks, required: settings.requiredChecks)
+        mutate(.rerun(runID: runID), for: .train(.rerun(head: head, runID: runID, replaced: replaced)))
+    }
+
+    /// The wait for a runner is over without a rerun of the queue's (someone ran the jobs again on GitHub, another
+    /// failure shows): what the checks say now has their whole time.
+    private mutating func endRunnerWait(now: TimeInterval) {
+        guard case .waitingForRunner? = train?.step else { return }
+        train?.step = .waitingForChecks
+        clocks.runnerWait = nil
+        clocks.step = now
+    }
+
+    /// A resumed train goes on as any wait for its checks does: its pull
+    /// request, its checks and each of its pull requests are read again
+    /// before anything else.
+    mutating func resumeTrain(now: TimeInterval) {
+        guard phase == .idle, let train, train.number != nil else { return }
+        phase = .running
+        clocks.step = now
+        note("Resumed at \(Self.short(train.head)) with \(Self.numbers(riders.map { entries[$0].number }))")
+        waitForTrainChecks(head: train.head)
     }
 
     private mutating func askTriage(
@@ -843,7 +966,11 @@ extension MergeQueue.Engine {
             phase = .finished
             return note("Finished: \(entries.count) merged")
         }
-        if let train { pastTrains.append(train) }
+        // A train that is over guards no merge any more.
+        if var train {
+            train.commits = []
+            pastTrains.append(train)
+        }
         train = nil
         clocks.resetForEntry()
         trainStart(now: now)
@@ -1026,6 +1153,10 @@ extension MergeQueue.Engine {
                 }
             }
             decideOnTrain(checks, head: head, now: now)
+        case .runners(let head):
+            guard let (asked, value) = answers.first, case .jobs(let ids) = asked, case .jobs(let jobs) = value else { return missingAnswer() }
+            for id in ids { clocks.gotNoRunner[id] = jobs[id]?.gotNoRunner ?? false }
+            waitForTrainChecks(head: head)
         case .mergeChecks(let head):
             trainMergeChecksRead(answers, head: head, now: now)
         case .triage(let head, let runID, let replaced, let red, let retried):
@@ -1051,8 +1182,11 @@ extension MergeQueue.Engine {
             guard let checks = answers.checks(head) else { return missingAnswer() }
             let latest = Set(MergeQueue.latestRuns(checks.runs).map(\.id))
             guard replaced.contains(where: { !latest.contains($0) }) else {
-                return stop(MergeQueue.StopReason(kind: .checks, message: "Nirux couldn’t rerun the failed checks of \(train.name): "
-                    + "\(message)"))
+                // Jobs that never got a runner didn't fail: their train stays, to resume.
+                let red = MergeQueue.judge(checks, required: settings.requiredChecks, replaced: [])
+                let starved = !red.failed.isEmpty && red.failedStatuses.isEmpty && red.failed.allSatisfy { clocks.gotNoRunner[$0.id] == true }
+                return stop(MergeQueue.StopReason(kind: starved ? .runner : .checks, message: "Nirux couldn’t rerun the failed checks of "
+                    + "\(train.name): \(message)" + (starved ? " Nothing failed." : "")))
             }
             note("The rerun started despite the error")
             rerunStarted(head: head, replaced: replaced, now: now)

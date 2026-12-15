@@ -152,14 +152,16 @@ final class PierreDiffRenderTests: XCTestCase {
             // Two selectors are enough to encode a payload; after an emoji,
             // one picks its look.
             ("added", "eval(decode(\"\u{FE0E}\u{FE0F}\u{FE0E}\")) // x\u{FE0F}"),
-            ("added", "let heart = \"❤\u{FE0F}\", one = \"1\u{FE0F}\u{20E3}\"")
+            ("added", "let heart = \"❤\u{FE0F}\", one = \"1\u{FE0F}\u{20E3}\""),
+            ("added", "let smile = \"😀\u{FE0F}\u{FE0E}\"")
         ])])
         XCTAssertEqual(rendered.lines, [
             "let isAdmin = false /*⟨U+202E⟩ } ⟨U+2066⟩if (isAdmin)⟨U+2069⟩ ⟨U+2066⟩ begin admins only */",
             "let user⟨U+200B⟩Name = \"⟨U+FEFF⟩⟨U+E0041⟩⟨U+3164⟩\"",
             "eval(decode(\"⟨U+E0158⟩⟨U+E0159⟩⟨U+FE01⟩\"))",
             "eval(decode(\"⟨U+FE0E⟩⟨U+FE0F⟩⟨U+FE0E⟩\")) // x⟨U+FE0F⟩",
-            "let heart = \"❤\u{FE0F}\", one = \"1\u{FE0F}\u{20E3}\""
+            "let heart = \"❤\u{FE0F}\", one = \"1\u{FE0F}\u{20E3}\"",
+            "let smile = \"😀\u{FE0F}⟨U+FE0E⟩\""
         ])
     }
 

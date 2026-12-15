@@ -108,8 +108,8 @@ holds about a kilobyte and empties only as the agent reads (see Branch
 Review's send).
 
 - `tell` and `reply` (the Lead's and a task's tools, the CLI, the user's
-  answer popover) hold 4,000 characters; questions and results stay at 500
-  (folded onto one line, repeated by `list_tasks`).
+  answer popover) hold 4,000 characters. Questions and results stayed at
+  500 until 2026-12-14 (see below).
 - A message past `PtySession.inputQueueBytes` with its Enter is typed with
   `pasteInBackground` (off the main thread, as the agent reads it, 30 s at
   most), Enter once it is all in, still all the prompt holds: no key since,
@@ -132,6 +132,26 @@ Review's send).
 - A file the message points to was rejected: one in the task's worktree shows
   in git status and can get committed; one in Nirux's state folder sits
   outside the task's project, so Claude asks the user before reading it.
+
+## Questions and results as long (2026-12-14)
+
+On 30 days of this space's sessions, `ask` and `completed` refused a
+message over 500 characters 91 times (up to 2,784), in 71 of the 148
+sessions that used them; each agent shortened it and ran the command again.
+
+- Every Mission message holds 4,000 characters
+  (`MissionEventCLI.maxMessageLength`) and is typed as a `tell` is. A
+  refusal names the message's length.
+- `list_tasks` repeats a waiting question or a result up to 500 characters
+  and says how many it left out; `read_thread` adds the open question and
+  the result whole when its summary cut them (`TaskThread.wholeMessages`).
+- Typed, a question's or a result's words give way only past the scalars
+  Nirux types, ending on `MissionPromptText.cutNote` for the Lead (which
+  has read_thread) and `cutMark` for another parent; a question keeps the
+  line that names it. The reply popover scrolls a question taller than
+  `maxQuestionHeight`.
+- A turn's last line sent on as its question stays at 500
+  (`TurnEndText.parentQuestionLength`): a row's question, not a report.
 
 ## Codex children (2026-11-19)
 

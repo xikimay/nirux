@@ -671,7 +671,50 @@ final class MissionDeliveryTests: XCTestCase {
         let sent = try XCTUnwrap(TypedPromptSanitizer.sanitize(typed))
         XCTAssertTrue(sent.hasSuffix("--event \(question.event.id) --message \"<answer>\"."), String(sent.suffix(200)))
         XCTAssertTrue(sent.contains("question \(question.event.id)"))
+        XCTAssertTrue(sent.contains(MissionPromptText.cutNote), "the cut says so")
         XCTAssertTrue(sent.contains("Recommended (reply's accept: true sends it): \(recommendation)"), "the recommendation whole")
+    }
+
+    /// A question or a result as long as a message may be, accents, emoji
+    /// and CJK included, is taken and typed whole.
+    func testALongQuestionAndResultAreTypedWhole() throws {
+        let store = makeStore()
+        // As long as a tell; the longest refused at 500 in a month was 2,784.
+        let long = String(String(repeating: "Résumé·👍🏽·漢字·ok·", count: 300).prefix(3_999)) + "?"
+        XCTAssertNil(MissionEventCLI.problem(with: long, limit: MissionEventCLI.maxMessageLength))
+
+        let question = try XCTUnwrap(store.accept(typedQuestion(long, .decision, "Merge it", at: 20), enabled: true))
+        var toLead = question.mission
+        toLead.reportsToLead = true
+        let asked = try XCTUnwrap(MissionPromptText.text(
+            for: MissionStore.AcceptedEvent(mission: toLead, event: question.event), childTitle: "Long task", parentTitle: nil
+        ))
+        XCTAssertTrue(try XCTUnwrap(TypedPromptSanitizer.sanitize(asked)).contains(long), "the question whole")
+
+        let result = try XCTUnwrap(store.accept(childEvent(.completed, long, at: 30), enabled: true))
+        let reported = try XCTUnwrap(MissionPromptText.text(for: result, childTitle: "Long task", parentTitle: nil))
+        XCTAssertTrue(try XCTUnwrap(TypedPromptSanitizer.sanitize(reported)).contains("completed: " + long), "the result whole")
+    }
+
+    /// A result as heavy in scalars as a message may be, from a task with a
+    /// long name, gives way to its header: what Nirux types stays whole.
+    func testAHeavyResultGivesWayToItsHeader() throws {
+        let store = makeStore()
+        let heavy = String(repeating: "e\u{301}", count: MissionEventCLI.maxScalars / 2)
+        XCTAssertNil(MissionEventCLI.problem(with: heavy, limit: MissionEventCLI.maxMessageLength))
+        let result = try XCTUnwrap(store.accept(childEvent(.completed, heavy, at: 30), enabled: true))
+        let typed = try XCTUnwrap(MissionPromptText.text(for: result, childTitle: String(repeating: "t", count: 300), parentTitle: nil))
+        XCTAssertLessThanOrEqual(typed.unicodeScalars.count, TypedPromptSanitizer.maxCharacters)
+        XCTAssertTrue(typed.hasSuffix(MissionPromptText.cutMark), "a parent other than the Lead has no read_thread: " + String(typed.suffix(40)))
+    }
+
+    /// A list repeats a long question or result cut, and says so.
+    func testAListSaysWhatItCutOfALongMessage() {
+        XCTAssertEqual(MissionPromptText.listed("Done.", limit: 10), "Done.")
+        XCTAssertEqual(
+            MissionPromptText.listed("Merged #12 and #13.", limit: 10),
+            "Merged #1… (10 more characters cut; the Lead's read_thread has it whole)"
+        )
     }
 
     /// An accepted answer is the question's recommendation, word for word,
@@ -981,7 +1024,7 @@ final class MissionDeliveryTests: XCTestCase {
         XCTAssertTrue(ask(String(repeating: "Checked. ", count: 80) + "Shall I merge?", in: lead), "a prompt Nirux typed")
         let long = try XCTUnwrap(questions(lead).last)
         XCTAssertTrue(long.hasPrefix("…") && long.hasSuffix("Shall I merge?"), long)
-        XCTAssertLessThanOrEqual(long.count, MissionEventCLI.maxMessageLength)
+        XCTAssertLessThanOrEqual(long.count, TurnEndText.parentQuestionLength)
 
         let typed = try task("typed")
         try takePrompt("user", typedByNirux: false, in: typed)
@@ -1227,6 +1270,25 @@ final class MissionDeliveryTests: XCTestCase {
         )
         XCTAssertTrue(Set(texts(needs.view)).isSuperset(of: ["ACCESS", "Needed", "ISO 8601"]), "\(texts(needs.view))")
         XCTAssertNil(needs.acceptButton)
+    }
+
+    /// A question as long as a message may be scrolls in its popover, which
+    /// stays on screen; a short one is a plain label.
+    func testALongQuestionScrollsInItsPopover() {
+        func scrolls(_ view: NSView) -> [NSScrollView] {
+            (view as? NSScrollView).map { [$0] } ?? [] + view.subviews.flatMap(scrolls)
+        }
+        let long = SidebarMissionQuestion(
+            questionID: "q", parentTitle: "web-main",
+            text: String(repeating: "Should the merge wait for the nightly? ", count: 100), handOff: .parentUnavailable
+        )
+        let controller = MissionReplyViewController(childTitle: "Long task", question: long, onSend: { _ in true }, onOpenTask: {})
+        XCTAssertLessThan(controller.view.fittingSize.height, MissionReplyViewController.maxQuestionHeight + 400)
+        let questionScroll = scrolls(controller.view).first { $0.documentView?.subviews.first is NSTextField }
+        XCTAssertEqual((questionScroll?.documentView?.subviews.first as? NSTextField)?.stringValue, long.text, "the question whole")
+
+        let short = MissionReplyViewController(childTitle: "Short task", question: question(.parentUnavailable), onSend: { _ in true }, onOpenTask: {})
+        XCTAssertFalse(scrolls(short.view).contains { $0.documentView?.subviews.first is NSTextField })
     }
 
     /// A user's answer goes to the parent's `claude` that saw the question,

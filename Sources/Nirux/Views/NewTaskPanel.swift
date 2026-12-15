@@ -70,6 +70,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     /// Asks the shell to read the repository's info off the main thread,
     /// then call `update(repository:info:)`.
     var onRepositorySelected: ((Repository?) -> Void)?
+    var onReviewProduct: ((NewTaskPanel, ProductRegister.Delegation) throws -> Bool)?
     /// Creates the task, then calls `finishStarting(_:)`.
     var onStart: ((NewTask.Request) -> Void)?
     /// Nothing typed: opens a shell. The sheet is gone by then.
@@ -194,6 +195,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     private var proposedBy: String?
     /// The day plan's line the sheet starts a task from (see `NewTask.Request.planLine`).
     var planLine: String?
+    private(set) var product: ProductRegister.Delegation?
     /// The day plan's feature the task goes in (see `NewTask.Request.planFeature`).
     var planFeature: String?
 
@@ -549,10 +551,12 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     }
 
     /// A line a task starts from (a planned session's Start, Make It a Task): what the task is asked.
-    func prefill(from line: Plan.Line) {
+    func prefill(_ text: String, planLine: String?, product: ProductRegister.Delegation?) {
         guard panel != nil else { return }
-        planLine = line.id
-        descriptionView.string = line.taskDescription
+        self.planLine = planLine
+        self.product = product
+        if product != nil { planFeature = nil }
+        if descriptionView.string != text { descriptionView.string = text }
         hideError()
         refresh()
     }
@@ -562,6 +566,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     /// picked once the repository's templates are read.
     func prefill(_ proposal: LeadProposal, proposedBy: String = "the Lead") {
         guard panel != nil else { return }
+        product = nil
         self.proposal = proposal
         planLine = proposal.planLine
         // It goes where its proposer put it.
@@ -708,6 +713,15 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         guard awaitedProject == nil else {
             NSSound.beep()
             return showError("Still \(awaitedDoing): start once it’s picked, or pick another repository.", color: Theme.Color.textSecondary)
+        }
+        if let product {
+            do {
+                guard try onReviewProduct?(self, product) == true else {
+                    return showError("Product or the day plan changed. Review the text and start again.", color: Theme.Color.textSecondary)
+                }
+            } catch {
+                return showError(error.localizedDescription)
+            }
         }
         guard !taskText.isEmpty else {
             // A sub-task is a task: nothing to start yet.
@@ -973,6 +987,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         request.proposedByTaskAgent = reportsToTaskAgent
         // A plan line is its space's: one opened elsewhere stays planned.
         request.planLine = opensInSheetSpace ? planLine : nil
+        request.product = opensInSheetSpace ? product : nil
         request.planFeature = opensInSheetSpace && planLine == nil && subtaskParentID == nil ? planFeature : nil
         request.usesChrome = selectedAgent == .claude && chromeCheckbox.state == .on
         request.effort = selectedEffort

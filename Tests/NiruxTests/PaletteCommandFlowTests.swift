@@ -40,6 +40,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             "testWorkspaceCommands": ["Rename Workspace", "Rename Agent", "Show/Hide Sidebar", "Show/Hide Archived", "Open Board"],
             "testWorktreeCommands": ["Open Worktree", "Clean Up Merged Worktrees…"],
             "testNewCommand": ["New…"],
+            "testProductCommand": ["Open Product"],
             "testCheckpointCommands": ["Save Checkpoint…", "Checkpoints…"],
             "testReviewBranchCommand": ["Review Branch"],
             "testSetupCommands": [
@@ -1156,6 +1157,21 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
     /// branch from and its templates off the main thread, then creates the
     /// worktree and writes the handover off it too (see NewTaskFlowTests for
     /// the rest of the sheet).
+    func testProductCommand() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let workspace = shell.activeWorkspace
+            harness.runPaletteCommand("Open Product")
+            let product = try XCTUnwrap(shell.productRegister)
+            XCTAssertTrue(shell.isOverlayActive)
+            XCTAssertTrue(product.visible.isEmpty)
+            XCTAssertIdentical(workspace, shell.activeWorkspace)
+            product.cancelOperation(nil)
+            XCTAssertNil(shell.productRegister)
+            XCTAssertIdentical(workspace, shell.activeWorkspace)
+        }
+    }
+
     func testNewCommand() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell

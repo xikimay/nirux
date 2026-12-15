@@ -19,6 +19,8 @@ The row's menu and the notification offer two actions:
 
 Both act only on GitHub Actions runs of the pull request's own repository.
 
+The agents Nirux starts can read this themselves with the `ci_status` tool: where the pull request's checks stand (failed, cancelled, running, queued with no runner yet, passed) and, once a failed GitHub Actions run of its repository is over, the failing tests and errors its log names, or why a job ran no step. With `wait`, it reads GitHub again every 30 seconds until no check is pending, for up to ten minutes. It only reads, through the same `gh`, and asks no model.
+
 ### Failures that look flaky
 
 A failure looks flaky when a job never ran, a dependency download failed, the failing tests passed on a rerun before, or the failing tests have nothing to do with the pull request. The row then reads `#N · checks failed · likely flaky`, and the menu and the notification say why and offer the rerun first. Nirux leaves the rerun to you.

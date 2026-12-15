@@ -108,7 +108,37 @@ extension MergeQueue {
         }
         return PullRequestDetails(title: title, files: files, hasMoreFiles: hasMore || (count ?? 0) > PullRequestDetails.maxFiles,
                                   head: GitHub.objectID(json["headRefOid"]), baseBranch: json["baseRefName"] as? String,
-                                  allPathsKnown: allPathsKnown)
+                                  allPathsKnown: allPathsKnown, changedFiles: count)
+    }
+
+    /// `details` with the old path of each renamed file, every path then
+    /// known: from REST's list of the pull request's files (the files
+    /// filter's `{filename, previous_filename, status}`), when that list is
+    /// whole, names the same files and the head was the same after it as
+    /// before. Anything else leaves `details` as GraphQL gave it.
+    static func completing(_ details: PullRequestDetails, files data: Data, headAfter: String?) -> PullRequestDetails {
+        guard !details.allPathsKnown, !details.hasMoreFiles, let head = details.head, head == headAfter,
+              let list = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]],
+              list.count == details.files.count, details.changedFiles == list.count
+        else { return details }
+        var names: [String] = []
+        var movedFrom: [String] = []
+        for file in list {
+            guard let name = file["filename"] as? String, !name.isEmpty, let status = file["status"] as? String else { return details }
+            names.append(name)
+            switch status {
+            case "added", "modified", "removed", "changed", "copied": continue
+            case "renamed":
+                guard let old = file["previous_filename"] as? String, !old.isEmpty else { return details }
+                movedFrom.append(old)
+            default: return details
+            }
+        }
+        guard Set(names) == Set(details.files), Set(names).count == names.count else { return details }
+        var completed = details
+        completed.movedFrom = movedFrom
+        completed.allPathsKnown = true
+        return completed
     }
 
     /// The checks query: every suite's latest check runs, and the commit
@@ -181,6 +211,14 @@ extension MergeQueue {
         let ids = parents.compactMap(GitHub.objectID)
         guard ids.count == parents.count else { return nil }
         return CommitInfo(sha: sha, committerLogin: json["committer"] as? String, parents: ids, tree: GitHub.objectID(json["tree"]))
+    }
+
+    /// The job filter's `{conclusion, steps, runner}` and the annotations filter's messages.
+    static func parseJob(_ job: Data, failures: Data) -> Job? {
+        guard let json = object(job), let steps = json["steps"] as? Int, let hasRunner = json["runner"] as? Bool,
+              let messages = (try? JSONSerialization.jsonObject(with: failures)) as? [String]
+        else { return nil }
+        return Job(conclusion: json["conclusion"] as? String, steps: steps, hasRunner: hasRunner, failures: messages)
     }
 
     /// The open pull requests filter's lines, `<number> <head>`: nil when a line is anything else.

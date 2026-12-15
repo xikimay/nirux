@@ -381,8 +381,9 @@ The sheet opens in **Standard** every time. Three opt-in cadences apply to this 
 - **Express disjoint** requires at least two mergeable PRs with green required
   checks, no red checks, and complete changed-path lists for their confirmed
   heads (at most 100 files per PR). Paths must be disjoint after case folding
-  and Unicode normalization. Workflow changes and renames with unknown source
-  paths rule it out. Express merges each confirmed head without updating it.
+  and Unicode normalization. A renamed file counts at both its paths (section
+  3.11). Workflow changes and renames with unknown source paths rule it out.
+  Express merges each confirmed head without updating it.
   It rechecks mergeability, local worktrees, checks and the current base tip
   before each merge, then verifies the final push run if configured.
 - Both fast cadences let pending push runs from earlier merges in this batch
@@ -404,8 +405,8 @@ The sheet opens in **Standard** every time. Three opt-in cadences apply to this 
   required checks once, on a commit up to date by construction, so the strict
   "up to date" rule stays. Before merging it, the queue checks the base still
   sits at the train's tip, every PR is still at its head and no other open PR
-  sits at a commit the train holds, then merges it pinned to its head. A required check only cancelled on the train (no runner
-  came in GitHub's wait) runs again, once, after its run's other jobs end.
+  sits at a commit the train holds, then merges it pinned to its head. A required check only cancelled on the train
+  runs again, once, after its run's other jobs end; one GitHub gave no runner is no failure (section 3.11).
   Other failures of one workflow run go to the CI triage (ci-failure-triage.md,
   rules only, no model) when it was on at Start: likely flaky, the run's failed
   jobs run again, once; anything else makes the train red, saying what the
@@ -419,8 +420,8 @@ The sheet opens in **Standard** every time. Three opt-in cadences apply to this 
   rider whose head they hold, ride again with its batch: that rider may not
   land. A batch
   whose PRs all left lets the next one ride. A Start's batch of one stops the
-  queue, and so does a required check cancelled again after its rerun (no
-  runner came). A train whose head has the tree of a train that failed holds
+  queue, and so does a required check cancelled again after its rerun, unless
+  GitHub gave it no runner (section 3.11). A train whose head has the tree of a train that failed holds
   the same files: several PRs split again without a run, so a first half that
   lands sends its second half to a split; one PR alone gets a run of its own.
   When every PR failed alone and none landed, the stop says the base itself
@@ -698,7 +699,8 @@ The queue is a pure state machine: `(state, event) -> (state, [command])`.
   (before S12, `<state dir>/projects/<id>/queue-state.json`, which is still
   read for its repository when it is the newer file, and never written). At the next
   launch the board shows "Interrupted while waiting for the nightly of #52",
-  with the PRs re-read from GitHub. Start opens a new confirmation.
+  with the PRs re-read from GitHub. Start opens a new confirmation, except for
+  a train that waited for its checks: Start resumes it (section 3.11).
 
 ### 3.6 Owner
 
@@ -834,7 +836,8 @@ pull request.
   (each next one starts as one ends), until the sheet closes:
   `gh auth status`, `rate_limit`, whether the base needs GitHub's merge queue,
   the post-merge runs on the base; then each pull request's snapshot, its title
-  and first 100 files (GraphQL, which gives a renamed file's new path only),
+  and first 100 files (GraphQL, which gives a renamed file's new path only: REST's list of files adds
+  the old ones, section 3.11),
   the checks of its head, its comparison with the base and its worktrees.
   Nothing is guessed: a pull request that couldn't be read, a head GitHub can't
   compare, a worktree that can't be checked is left out; checks, files or a
@@ -1057,6 +1060,78 @@ merge of the head into the base, and none of the false conflicts of section
 GitHub called MERGEABLE. Until a case shows otherwise, such a pull request
 waits for its agent, not for the composer to say the same once a train has
 landed.
+
+### 3.11 A train without a runner, and renamed files
+
+Two causes made the queue stop or ask where nothing was wrong: #1172, #1173
+and #1174 closed trains no test had failed on, and #1167 was refused a Lead
+start for two moved files.
+
+- **No runner is not a failure.** A job of the train counts as given no
+  runner only when all four hold: it ended `cancelled`, it ran no step, no
+  runner was assigned to it (`runner_id` 0, no `runner_name`), and one of its
+  failure annotations says it "was not acquired by Runner". GitHub's capacity
+  notice alone proves nothing: a job that ran 30 minutes and timed out carries
+  it too. The queue reads each cancelled job once (`actions/jobs/<id>` and
+  `check-runs/<id>/annotations`: a job's id is its check run's) and keeps the
+  answer while it runs.
+- **When every failed required check is such a job**, the train stays as it
+  is: same pull request, branch, head and batch. The queue runs the run's
+  failed jobs again (`gh run rerun <id> --failed`) after 0, 2, 5, 10, then 15
+  minutes, five times at most, each once the run's other jobs ended. The step
+  says it: "waiting 5 minutes to run again the jobs of train #40, which GitHub
+  gave no runner, try 3 of 5". These reruns don't use up the one rerun of a
+  cancelled or flaky check. A rerun someone else sent during the wait is seen
+  at the next look: the queue goes back to waiting for checks and sends none.
+- **Still no runner after the fifth rerun**: the queue pauses ("no runner").
+  It closes nothing, deletes nothing and never splits the batch: no test
+  failed. Its pull requests read as stopped for that reason. It pauses the
+  same way, without a rerun, when such jobs come from several workflow runs
+  (one rerun can't take them all), when the run's other jobs don't end within
+  the checks timeout, and when GitHub refuses the rerun. A train that can't
+  be resumed (see below) closes instead, as it did before.
+- **Resume.** A train goes on without a second confirmation when a stop that
+  closes nothing left it waiting for its checks, no call to GitHub unanswered:
+  the pause above, a quit (Stop Queue and Quit leaves such a train as it is), a
+  crash, or reads GitHub stopped answering. Start reads "Resume Train #40",
+  and a Lead allowed to start queues resumes it by queuing the same pull
+  requests with the train cadence, three times at most for one train: then a
+  person does. Resume needs the Board Settings of the confirmation (required
+  checks, merge method, timeouts, post-merge workflow), every pull request of
+  the train still in the list, and the repository's lock. It then reads the
+  train's pull request, its checks and each rider again before anything else:
+  a head, a base or a rider that changed stops it as it would mid-train.
+  Anything else goes through a Start, as before: the sheet for the user, the
+  usual conditions for the Lead. A queue stopped with Stop is never resumed.
+- **A resumed queue is the same queue.** The saved state keeps what the
+  engine knew beyond the rows (the post-merge runs that had already failed at
+  Start, the pull requests waiting behind the train, the trains before it,
+  whose queue it is, the failed checks a rerun already sent replaces), so
+  Resume judges as the first run would have. The train's commits are saved
+  with it, since they guard its merge: up to 5,000, beyond which the train
+  isn't resumed rather than outgrow the file. A train that is over keeps none. A pull
+  request that waited behind the train and left the list since leaves the
+  queue. A Lead that resumes a queue hears of its end like one that started
+  it. A state saved before this, or by a queue that isn't a train, is not
+  resumed. The Lead's notice of such a stop says to queue the train's pull
+  requests again, and names none that waited behind it: they ride along. A
+  quit tells the Lead nothing, like a Stop.
+- **A Start instead of a Resume** closes nothing: the train left to resume
+  stays open on GitHub. Its stop says so ("Close it if you start another
+  queue instead"), the journal notes it at that Start, and the Lead's answer
+  names it.
+- **What stays as before.** A cancellation without that proof (someone
+  cancelled it, a timeout, a job that can't be read) runs again once, then
+  stops and closes the train. A failed test goes to the triage or splits.
+- **Renamed files.** GraphQL's `files` names a renamed file's new path only,
+  so such a pull request had unknown paths: no Express, no Lead start. The
+  details read now completes it from REST (`pulls/<n>/files`, each file's
+  `previous_filename`), and takes the result only when the list is whole (at
+  most 100 files, as many as `changedFiles`, the names GraphQL gave, none
+  twice, every status known, every rename with its old path) and a read made
+  after it finds the same head. The old paths then count like the new ones,
+  for `.github/workflows/` and for what two pull requests share. Anything
+  short of that keeps the confirmation.
 
 ## 4. Guardrails
 

@@ -22,6 +22,8 @@ For fast local iteration:
 - `swift build --build-tests` already builds `Nirux`; don't run `swift build` right before it.
 - Keep `swift build -c release` for packaging (`bundle.sh`) or `#if !DEBUG` checks, not edit loops.
 - Run `scripts/test-core.sh` when only `NiruxCore` changed — it skips compiling and linking the app target.
+- `scripts/build-errors.sh [swift build arguments]` prints only the build's errors, each once, then its verdict, and exits with swift's status.
+- `scripts/test-app.sh '<ClassA|ClassB/testName>'` runs those app test classes on this Mac with Xcode's toolchain (`DEVELOPER_DIR`, Xcode by default), in `.build/xcode` so the Command Line Tools' `.build/debug` isn't rebuilt. Leave the whole suite to CI: some classes open windows or the Keychain.
 - `.ignore` excludes the ~14 MB of vendored Monaco (`Sources/Nirux/EditorAssets/vs/`) and generated diff bundle (`pierre-diff.bundle.js`) from ripgrep-based agent search tools (`Grep` / `rg`); in a shell, prefer `git grep` (with `:!Sources/Nirux/EditorAssets/vs` `:!Sources/Nirux/EditorAssets/pierre-diff.bundle.js`) over recursive `grep -r`.
 
 An agent waiting on the PR’s Tests workflow can run `scripts/watch-ci-failure.sh <run-id>` from the checkout. It prints the first source-located Swift build error or XCTest assertion as JSON, including the tested checkout, PR head, run and attempt. Match the PR head to the revision you’re working on. The command exits 0 on a successful run with no diagnostic, 1 on a diagnostic or a failed run, 2 when the watcher itself fails (GitHub API errors after retries, or still no verdict after an hour, `NIRUX_CI_WATCH_TIMEOUT` seconds), and 3 when the run was cancelled or replaced by a new attempt. The suite continues and the final checks remain on the PR. Use `gh run list --workflow tests.yml --branch <branch>` to find the run. Other failures still appear in the normal job logs.
@@ -39,6 +41,19 @@ gh workflow run flake-gate.yml --ref <branch> -f classes="NiruxTests.FooTests" -
 ```
 
 One job builds the branch and runs each class 10 times, each run in its own process, beside the six heaviest classes. It ends with a line like `NiruxTests.FooTests: 10 of 10 runs passed`. After a local build, `scripts/run-tests.sh --repeat 10 NiruxTests.FooTests` does the same.
+
+## Looking for performance improvements
+
+The **Coverage map** summary lists the most frequently executed Swift lines in the daily test suite, with the class that drove each peak. Reproduce the workload and measure it before optimizing. A loop can run often and cost very little.
+
+The **Performance** workflow checks main daily at 04:41 UTC and skips revisions already measured on the same CPU model, macOS and Swift version. Run it manually to repeat a measurement. Its summary ranks synthetic workloads by median time, shows p95, and highlights increases of at least 20% and 0.5 ms since the last cached run. Each workload runs once to warm up and 21 times for timing. The iPhone workload exercises the model on macOS. Timings exclude UI rendering.
+
+```sh
+NIRUX_HISTORY_BENCH=1 NIRUX_PERF_BENCH=1 swift test -c release \
+  --filter 'HistorySearchBenchmarkTests|PerformanceBenchmarkTests|PhoneTaskListTests/testBenchmarkTaskGroups'
+```
+
+Give a changed workload a new name to keep comparisons meaningful.
 
 ## NiruxCore
 

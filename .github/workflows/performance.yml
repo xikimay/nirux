@@ -1,0 +1,63 @@
+name: Performance
+
+on:
+  schedule:
+    - cron: "41 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: performance-${{ github.ref }}
+
+jobs:
+  measure:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Identify comparable runs
+        id: host
+        run: |
+          echo "swift=$(swift --version 2>&1 | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
+          echo "machine=$({ sw_vers -productVersion; sysctl -n machdep.cpu.brand_string; } | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@v6
+        id: previous
+        with:
+          path: .build/performance.json
+          key: performance-v1-${{ steps.host.outputs.machine }}-${{ steps.host.outputs.swift }}-${{ github.sha }}
+          restore-keys: |
+            performance-v1-${{ steps.host.outputs.machine }}-${{ steps.host.outputs.swift }}-
+
+      - uses: actions/cache/restore@v6
+        if: steps.previous.outputs.cache-hit != 'true' || github.event_name == 'workflow_dispatch'
+        with:
+          path: |
+            .build/artifacts
+            .build/checkouts
+            .build/repositories
+            .build/workspace-state.json
+          key: swiftpm-${{ runner.os }}-${{ runner.arch }}-${{ steps.host.outputs.swift }}-${{ hashFiles('Package.resolved') }}
+
+      - name: Measure synthetic workloads
+        if: steps.previous.outputs.cache-hit != 'true' || github.event_name == 'workflow_dispatch'
+        env:
+          NIRUX_HISTORY_BENCH: "1"
+          NIRUX_PERF_BENCH: "1"
+        shell: bash
+        run: |
+          export NIRUX_STATE_DIR="$(mktemp -d)"
+          swift test -c release --filter 'HistorySearchBenchmarkTests|PerformanceBenchmarkTests|PhoneTaskListTests/testBenchmarkTaskGroups' | tee "$RUNNER_TEMP/measurements"
+          python3 scripts/performance_report.py "$RUNNER_TEMP/measurements" .build/performance.json >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/cache/save@v6
+        if: steps.previous.outputs.cache-hit != 'true'
+        with:
+          path: .build/performance.json
+          key: ${{ steps.previous.outputs.cache-primary-key }}

@@ -379,6 +379,20 @@ final class MissionAskTests: XCTestCase {
         XCTAssertTrue(try queuedEvents(in: fixture).isEmpty)
     }
 
+    /// A result as long as a tell, emoji included, is queued whole.
+    func testALongResultIsQueuedWhole() throws {
+        let fixture = try makeFixture()
+        let long = String(String(repeating: "Résumé·👍🏽·漢字·", count: 400).prefix(4_000))
+        XCTAssertEqual(MissionEventCLI.run(
+            kind: .completed,
+            arguments: ["--message", long],
+            environment: childEnvironment(),
+            eventsURL: fixture.eventsURL,
+            missionsURL: fixture.missionsURL
+        ), 0)
+        XCTAssertEqual(try queuedEvents(in: fixture).last?.message, long)
+    }
+
     func testAskTellsAnUnreadableLedgerFromAMissingOne() throws {
         let fixture = try makeFixture()
         try Data("not json".utf8).write(to: fixture.missionsURL)
@@ -450,7 +464,7 @@ final class MissionAskTests: XCTestCase {
         XCTAssertEqual(MissionEventCLI.main(["response"], handoffsEnabled: { true }), 2)
 
         let fixture = try makeFixture()
-        for arguments in [["--message"], ["--message", String(repeating: "x", count: 501)], ["--timeout", "5"]] {
+        for arguments in [["--message"], ["--message", String(repeating: "x", count: MissionEventCLI.maxMessageLength + 1)], ["--timeout", "5"]] {
             XCTAssertEqual(MissionEventCLI.ask(
                 arguments: arguments,
                 environment: childEnvironment(),

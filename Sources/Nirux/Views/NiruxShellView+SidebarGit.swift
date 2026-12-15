@@ -7,6 +7,10 @@ extension NiruxShellView {
         dropTurnEndsLeftBehind()
         showCloudStandings()
         let snapshot = snapshot ?? ProcessSnapshot()
+        defer {
+            dismissProductIfStale()
+            productRegister?.refreshSessions(snapshot: snapshot)
+        }
         noteShown(snapshot)
         runCompactsAtTurnEnd(snapshot: snapshot)
         let processTableRead = !snapshot.isEmpty
@@ -38,7 +42,7 @@ extension NiruxShellView {
             if isActive, isSidebarExpanded, userIsThere, workspace.last?.read() == true { readALast = true }
             let leadTerminal = workspace.leadTerminal
             let colInfos = workspace.columns.enumerated().map { colIndex, col in
-                let isUserFocused = colIndex == workspace.focusedIndex && isActive
+                let isUserFocused = productRegister == nil && colIndex == workspace.focusedIndex && isActive
                 // Its question read on screen: its column in front, the
                 // user there. Next Waiting Task goes to it after the others.
                 if isUserFocused, col.pty?.agentHasUnseenQuestion == true, userIsThere { col.pty?.noteAgentQuestionSeen() }
@@ -988,13 +992,13 @@ extension NiruxShellView {
 
     private func sidebarNavigation(hasBoard: Bool, hasHistory: Bool) -> SidebarNavigation {
         guard let workspace = activeWorkspace, !workspace.isClosing else {
-            return SidebarNavigation(boardShown: false, boardAvailable: false, hasBoard: hasBoard, hasHistory: hasHistory)
+            return SidebarNavigation(productShown: productRegister != nil, boardShown: false, boardAvailable: false, hasBoard: hasBoard, hasHistory: hasHistory)
         }
         let shown = workspace.columns.indices.contains { index in
             let column = workspace.columns[index]
             return column.projectBoard != nil && !column.isClosing && workspace.showsColumn(at: index)
         }
-        return SidebarNavigation(boardShown: shown, boardAvailable: true, hasBoard: hasBoard, hasHistory: hasHistory)
+        return SidebarNavigation(productShown: productRegister != nil, boardShown: productRegister == nil && shown, boardAvailable: true, hasBoard: hasBoard, hasHistory: hasHistory)
     }
 
     /// The navigator rows follow the columns in view: a Board column

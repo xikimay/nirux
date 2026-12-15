@@ -24,6 +24,31 @@ final class TaskThreadReadingTests: XCTestCase {
         XCTAssertFalse(text.contains("private login detail"))
     }
 
+    /// After a restart, the Lead reads a long open question and a long
+    /// result whole, their ends included; the summary stays compact.
+    func testLongOpenQuestionAndResultAreReadWhole() {
+        let question = String(repeating: "Résumé 👍🏽 ", count: 400).prefix(3_980) + " DECISION-END?"
+        let result = String(repeating: "Merged 漢字. ", count: 400).prefix(3_985) + " RESULT-END"
+        let secret = "ghp_" + String(repeating: "a1B2", count: 9)
+        let earlier = String(repeating: "Which base? ", count: 30) + "token: " + secret
+        let events: [TaskThread.Event] = [
+            .init(time: 1, kind: .request, text: "Ship the reader"),
+            .init(time: 2, kind: .question, text: "Which login?", detail: "access", ref: "access"),
+            .init(time: 3, kind: .answer, by: .user, text: "private login detail", ref: "access"),
+            .init(time: 4, kind: .result, text: String(result), ref: "r"),
+            .init(time: 5, kind: .question, text: String(question), ref: "open", recipient: .lead),
+            .init(time: 6, kind: .question, text: earlier, ref: "other", recipient: .lead)
+        ]
+        let lines = TaskThread.summary(TaskThread.ordered(events), title: "Reader", context: .init()).components(separatedBy: "\n")
+        XCTAssertTrue(lines.contains { $0.hasPrefix("Open question open, whole · Résumé") && $0.hasSuffix("DECISION-END?") }, "the open question whole")
+        XCTAssertTrue(lines.contains("Open question other, whole · [withheld: it looks like a secret]"), "each open question, withheld as above")
+        XCTAssertFalse(lines.joined().contains(secret))
+        XCTAssertTrue(lines.contains("Result, whole · " + result), "the result whole")
+        XCTAssertLessThanOrEqual(lines.filter { !$0.hasSuffix("END?") && !$0.hasSuffix("RESULT-END") }.joined(separator: "\n").count, 6_000)
+        XCTAssertFalse(lines.joined().contains("private login detail"))
+        XCTAssertEqual(TaskThread.wholeMessages([.init(time: 1, kind: .result, text: "Done.", ref: "r")]), [], "nothing cut, nothing added")
+    }
+
     func testEarlierThreadsNeedEvidenceOfLocalOriginBeforeShowingTheirText() {
         let request = TaskThread.Event(time: 1, kind: .request)
         let closed = TaskThread.Event(time: 2, kind: .closed)

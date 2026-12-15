@@ -178,9 +178,13 @@ function destroy(root) {
 // unless the hunk's lines don't all end with one: a change of line ending
 // would read as no change. A last line without a newline has none.
 const hiddenCharacters =
-  /(?<!\p{Emoji})[\uFE0E\uFE0F]|(?![\uFE0E\uFE0F])[\p{Default_Ignorable_Code_Point}\n\r\u2028\u2029\uFFF9-\uFFFB]/gu;
+  /[\p{Default_Ignorable_Code_Point}\n\r\u2028\u2029\uFFF9-\uFFFB]/gu;
 
-function codePoint(character) {
+function codePoint(character, offset, text) {
+  // A backwards Unicode match in WebKit misses emoji outside the BMP.
+  if ((character === "\uFE0E" || character === "\uFE0F") && /\p{Emoji}$/u.test(text.slice(Math.max(0, offset - 2), offset))) {
+    return character;
+  }
   return `\u27E8U+${character.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}\u27E9`;
 }
 

@@ -342,9 +342,10 @@ final class SidebarGlassRowsTests: XCTestCase {
     /// Board into view, or takes it out, at once, with no refresh of the
     /// whole sidebar.
     func testTheBoardRowFollowsItsColumn() throws {
-        _ = NSApplication.shared
-        let shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 1200, height: 800))
-        shell.stopHeartbeat()
+        try UIFlowHarness.run { harness in try checkBoardRow(in: harness.shell) }
+    }
+
+    private func checkBoardRow(in shell: NiruxShellView) throws {
         let workspace = try XCTUnwrap(shell.activeWorkspace)
         workspace.addProjectBoardColumn(shell.makeProjectBoard(projectID: workspace.profileID, offersSettings: true))
         let agent = try XCTUnwrap(workspace.columns.firstIndex { $0.projectBoard == nil })
@@ -354,6 +355,13 @@ final class SidebarGlassRowsTests: XCTestCase {
             shell.sidebar.navigation, SidebarNavigation(boardShown: true, boardAvailable: true, hasHistory: false), "beside the agent, no session yet"
         )
         XCTAssertTrue(shell.sidebar.iconRail.boardButton.isSelected)
+
+        shell.showProductRegister()
+        XCTAssertTrue(shell.sidebar.navigation.productShown)
+        XCTAssertFalse(shell.sidebar.navigation.boardShown)
+        shell.dismissProduct()
+        XCTAssertFalse(shell.sidebar.navigation.productShown)
+        XCTAssertTrue(shell.sidebar.navigation.boardShown)
 
         // The agent at the whole width: the Board out of view.
         workspace.columns[agent].widthFraction = 1

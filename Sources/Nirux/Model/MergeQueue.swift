@@ -158,6 +158,8 @@ extension MergeQueue {
             case postMerge
             /// Composing the train, or landing it.
             case train
+            /// GitHub gave the train's jobs no runner: it stays as it is, to resume.
+            case runner
         }
 
         let kind: Kind
@@ -240,6 +242,8 @@ extension MergeQueue {
         case viewer
         /// A train composed by git on this Mac: not a GitHub read, the driver runs it.
         case composition(CompositionRequest)
+        /// The Actions jobs behind these check runs: whether a runner took each.
+        case jobs([Int])
     }
 
     enum ReadResult: Equatable, Sendable {
@@ -261,6 +265,8 @@ extension MergeQueue {
         case openHeads([Int: String])
         case viewer(Identity)
         case composition(CompositionAnswer)
+        /// Those GitHub knows as Actions jobs, by check run.
+        case jobs([Int: Job])
     }
 
     /// What the app's CI triage said of a failed run.
@@ -358,6 +364,10 @@ extension MergeQueue {
         case start
         case stop
         case stopByLead
+        /// Nirux quits: as `stop`, but a train that only waits for its checks is left to resume.
+        case quit
+        /// A train that a stop left waiting for its checks goes on.
+        case resume
         /// Pull requests confirmed while a train runs.
         case add([ConfirmedEntry], byLead: Bool = false)
         case read(requestID: Int, Result<[Read: ReadResult], ReadFailure>)
@@ -407,11 +417,18 @@ extension MergeQueue {
         var head: String?
         var baseBranch: String?
         var allPathsKnown = false
+        /// How many files GitHub counts as changed.
+        var changedFiles: Int?
+        /// The paths its renames took files from: changed as much as `files`.
+        var movedFrom: [String] = []
 
         static let maxFiles = 100
 
+        /// Every path it changes, a renamed file's old one included.
+        var paths: [String] { files + movedFrom }
+
         /// Its checks ran its own version of the workflows.
-        var changesWorkflows: Bool { files.contains { $0.hasPrefix(".github/workflows/") } }
+        var changesWorkflows: Bool { paths.contains { $0.hasPrefix(".github/workflows/") } }
     }
 
     struct CommitChecks: Equatable, Sendable {
@@ -440,6 +457,24 @@ extension MergeQueue {
 
         var runs: [CheckRun] = []
         var statuses: [Status] = []
+    }
+
+    /// An Actions job as GitHub ran it, or didn't.
+    struct Job: Equatable, Sendable {
+        let conclusion: String?
+        let steps: Int
+        let hasRunner: Bool
+        /// The messages of its failure annotations.
+        let failures: [String]
+
+        /// GitHub's words on a job it cancelled for want of a runner.
+        static let noRunnerNotice = "was not acquired by Runner"
+
+        /// Cancelled before any step, on no runner, and GitHub says it found none. A cancellation alone doesn't say so,
+        /// nor does its notice of short capacity, which a job that ran carries too.
+        var gotNoRunner: Bool {
+            conclusion?.lowercased() == "cancelled" && steps == 0 && !hasRunner && failures.contains { $0.contains(Self.noRunnerNotice) }
+        }
     }
 
     struct Comparison: Equatable, Sendable {

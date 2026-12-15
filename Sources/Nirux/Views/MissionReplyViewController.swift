@@ -7,6 +7,8 @@ import AppKit
 @MainActor
 final class MissionReplyViewController: NSViewController {
     static let width: CGFloat = 340
+    /// A question taller than this scrolls: a popover stays on screen.
+    static let maxQuestionHeight: CGFloat = 320
 
     private let childTitle: String
     private let question: SidebarMissionQuestion
@@ -59,10 +61,7 @@ final class MissionReplyViewController: NSViewController {
             stack.setCustomSpacing(Theme.Space.xs, after: kindLabel)
         }
 
-        let questionLabel = Self.wrappingLabel(question.text, font: Theme.Font.display, color: Theme.Color.textPrimary)
-        questionLabel.isSelectable = true
-        questionLabel.preferredMaxLayoutWidth = contentWidth
-        stack.addArrangedSubview(questionLabel)
+        stack.addArrangedSubview(questionView(width: contentWidth))
 
         if let recommendation = question.recommendation {
             stack.addArrangedSubview(recommendationBox(recommendation, width: contentWidth))
@@ -132,6 +131,27 @@ final class MissionReplyViewController: NSViewController {
         row.alignment = .centerY
         row.spacing = Theme.Space.sm
         return row
+    }
+
+    /// The question whole, scrolling once taller than `maxQuestionHeight`.
+    private func questionView(width: CGFloat) -> NSView {
+        let label = Self.wrappingLabel(question.text, font: Theme.Font.display, color: Theme.Color.textPrimary)
+        label.isSelectable = true
+        label.preferredMaxLayoutWidth = width
+        guard label.fittingSize.height > Self.maxQuestionHeight else { return label }
+
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.drawsBackground = false
+        let scroller = scroll.scrollerStyle == .legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
+        label.preferredMaxLayoutWidth = width - scroller
+        let document = FlippedView(frame: NSRect(x: 0, y: 0, width: width - scroller, height: label.fittingSize.height))
+        label.frame = document.bounds
+        document.addSubview(label)
+        scroll.documentView = document
+        scroll.heightAnchor.constraint(equalToConstant: Self.maxQuestionHeight).isActive = true
+        return scroll
     }
 
     /// The recommendation under its heading, in a box; Accept at its foot
@@ -296,4 +316,9 @@ final class MissionReplyTextView: NSTextView {
         }
         super.keyDown(with: event)
     }
+}
+
+/// A scroll view's document laid out from the top.
+private final class FlippedView: NSView {
+    override var isFlipped: Bool { true }
 }

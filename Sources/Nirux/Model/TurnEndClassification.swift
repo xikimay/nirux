@@ -177,16 +177,20 @@ enum TurnEndText {
         return head + "\n[…]\n" + tail
     }
 
+    /// The most of a line `questionForParent` keeps: a question a row showed,
+    /// not a report.
+    static let parentQuestionLength = 500
+
     /// What a turn's final message asks, as the child's question to its
     /// parent: the sentence a verdict quoted, else the line it ends on, else
-    /// its last line, as the row showed it; its end when too long for a
-    /// question (`MissionEventCLI.maxMessageLength`), where the question is.
+    /// its last line, as the row showed it; its end when longer than
+    /// `parentQuestionLength`, where the question is.
     static func questionForParent(_ message: String, asking question: TurnEndQuestion?) -> String? {
         // Bounded first: one line may be all of it.
         guard let text = excerpt(message),
               let line = question?.text ?? questionLine(of: text, maxLength: text.count) ?? lastLine(of: text, maxLength: text.count)
         else { return nil }
-        let limit = MissionEventCLI.maxMessageLength
+        let limit = parentQuestionLength
         let asked = line.count <= limit ? line : "…" + line.suffix(limit - 1).trimmingCharacters(in: .whitespaces)
         return MissionEventCLI.fits(asked, limit: limit) ? asked : nil
     }

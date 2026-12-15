@@ -210,7 +210,8 @@ enum TranscriptSearch {
             if titles.read(bytes) { return }
             // Most lines can't match, and tool output is most of the bytes:
             // skip their JSON.
-            guard TranscriptSearch.containsIgnoringASCIICase(bytes, pattern), !TranscriptSearch.isToolResult(bytes),
+            guard !TranscriptSearch.isToolResult(bytes), TranscriptSearch.containsIgnoringASCIICase(bytes, pattern),
+                  TranscriptSearch.mayContainMessage(bytes),
                   let object = TranscriptSearch.object(bytes), let message = TranscriptSearch.message(in: object)
             else { return }
             let found = ScrollbackSearch.search(needle, in: message.text, limit: limit)
@@ -235,7 +236,7 @@ enum TranscriptSearch {
 
         /// True when `bytes` is a title line, now read.
         mutating func read(_ bytes: UnsafeRawBufferPointer) -> Bool {
-            guard TranscriptSearch.contains(bytes, Self.marker), let object = TranscriptSearch.object(bytes) else {
+            guard bytes.containsBytes(Self.marker), let object = TranscriptSearch.object(bytes) else {
                 return false
             }
             switch object["type"] as? String {
@@ -279,12 +280,20 @@ enum TranscriptSearch {
     /// A line holding tool output (`tool_result`), most of a transcript's
     /// bytes: never a message, so never worth parsing.
     static func isToolResult(_ bytes: UnsafeRawBufferPointer) -> Bool {
-        contains(bytes, toolResultMarker)
+        bytes.containsBytes(toolResultMarker)
     }
 
-    static func contains(_ bytes: UnsafeRawBufferPointer, _ marker: [UInt8]) -> Bool {
-        guard let base = bytes.baseAddress else { return false }
-        return marker.withUnsafeBytes { memmem(base, bytes.count, $0.baseAddress, marker.count) != nil }
+    private static let textKey = Array(#""text""#.utf8)
+    private static let promptKey = Array(#""prompt""#.utf8)
+    private static let messageKey = Array(#""message""#.utf8)
+    private static let escapedScalar = Array(#"\u"#.utf8)
+
+    /// Without a text part or a queued prompt, only a string at
+    /// message.content can match. Leave escaped keys and UTF-16/32 to the parser.
+    static func mayContainMessage(_ bytes: UnsafeRawBufferPointer) -> Bool {
+        if bytes.containsBytes(textKey) || bytes.containsBytes(promptKey) || bytes.containsBytes(escapedScalar)
+            || bytes.prefix(4).contains(0) { return true }
+        return bytes.containsBytes(messageKey) && !ClaudeTranscript.hasContentArray(bytes)
     }
 
     private static let progressPrefix = Array(#"{"type":"progress","#.utf8)

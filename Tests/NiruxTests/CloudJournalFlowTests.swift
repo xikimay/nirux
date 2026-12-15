@@ -59,6 +59,12 @@ final class CloudJournalFlowTests: XCTestCase {
             task.isResident = false
             sync(harness, until: "the agent is a regular task again") { roles().last is NSNull }
             XCTAssertEqual(roles().count, 3)
+            task.isResident = true
+            sync(harness, until: "the same task is promoted again") { roles().count == 4 }
+            let promoted = try XCTUnwrap(roles().last as? [String: Any])
+            XCTAssertEqual(promoted["kind"] as? String, "agent")
+            XCTAssertEqual(promoted["character"] as? [String: String], ["shape": "round", "light": "mint"])
+            XCTAssertEqual(cloud.started.count, 1)
         }
     }
 

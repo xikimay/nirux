@@ -621,8 +621,7 @@ enum SidebarHitRegion {
     case planAdd
     /// The Archived row: folds and unfolds the archived list.
     case archivedToggle
-    /// The Board row, under the space's header: opens or brings up the
-    /// space's Board column.
+    case product
     case board
     /// The History row, at the bottom: Session History.
     case history
@@ -755,6 +754,7 @@ enum SidebarHoverTarget: Hashable {
     case archivedToggle
     case finishedToggle
     case finishedClose
+    case product
     case board
     case history
     case workspaceCard(Int)
@@ -766,7 +766,7 @@ enum SidebarHoverTarget: Hashable {
     /// whole card lit. Nil for targets outside the workspace list.
     var workspaceIndex: Int? {
         switch self {
-        case .spacePicker, .feature, .newTask, .planAdd, .archivedToggle, .finishedToggle, .finishedClose, .board, .history: return nil
+        case .spacePicker, .feature, .newTask, .planAdd, .archivedToggle, .finishedToggle, .finishedClose, .product, .board, .history: return nil
         case .workspaceCard(let index), .menuBadge(let index): return index
         case .columnRow(let workspaceIndex, _), .approvalButton(let workspaceIndex, _): return workspaceIndex
         }
@@ -880,6 +880,7 @@ enum SidebarTurnAnswer: String, Hashable {
 /// beside one). Board and History show once they have something
 /// (`NiruxShellView.showsBoard`, `hasSessionHistory`).
 struct SidebarNavigation: Hashable {
+    var productShown = false
     var boardShown = false
     var boardAvailable = true
     var hasBoard = true

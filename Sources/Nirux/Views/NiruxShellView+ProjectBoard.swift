@@ -38,6 +38,7 @@ extension NiruxShellView {
     /// board: if it has one already, that one comes to the front. None in a
     /// space without its team.
     func openProjectBoard() {
+        dismissProduct()
         guard let workspace = activeWorkspace, !workspace.isClosing, hasTeam(inSpace: workspace.profileID) else { return }
         let projectID = workspace.profileID
         if let existing = projectBoardLocation(projectID: projectID) {

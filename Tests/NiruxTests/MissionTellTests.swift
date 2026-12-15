@@ -189,8 +189,8 @@ final class MissionTellTests: XCTestCase {
     /// refusal says so.
     func testAMessageOfManyScalarsSaysWhy() {
         let family = String(repeating: "👨‍👩‍👧", count: 2_000)
-        XCTAssertTrue(family.count <= MissionEventCLI.maxInstructionLength && family.unicodeScalars.count > MissionEventCLI.maxScalars)
-        XCTAssertTrue(MissionEventCLI.problem(with: family, limit: MissionEventCLI.maxInstructionLength)?.contains("Unicode scalars") == true)
+        XCTAssertTrue(family.count <= MissionEventCLI.maxMessageLength && family.unicodeScalars.count > MissionEventCLI.maxScalars)
+        XCTAssertTrue(MissionEventCLI.problem(with: family, limit: MissionEventCLI.maxMessageLength)?.contains("Unicode scalars") == true)
         XCTAssertEqual(MissionEventCLI.problem(with: "", limit: 10), "message must hold 1 to 10 characters.")
         XCTAssertNil(MissionEventCLI.problem(with: "Go.", limit: 10))
     }
@@ -239,7 +239,7 @@ final class MissionTellTests: XCTestCase {
         XCTAssertEqual(try queuedEvents(in: codex).map(\.kind), [.instruction])
 
         for arguments in [["--branch", "feat/mission"], ["--message", "Hi"],
-                          ["--branch", "feat/mission", "--message", String(repeating: "x", count: MissionEventCLI.maxInstructionLength + 1)]] {
+                          ["--branch", "feat/mission", "--message", String(repeating: "x", count: MissionEventCLI.maxMessageLength + 1)]] {
             XCTAssertEqual(MissionEventCLI.tell(
                 arguments: arguments,
                 environment: parentEnvironment(),
