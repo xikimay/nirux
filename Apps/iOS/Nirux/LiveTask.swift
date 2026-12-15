@@ -9,6 +9,7 @@ final class LiveTask {
     private(set) var journal: [NiruxCloud.Entry]
     private(set) var moments: [NiruxCloud.Moment]
     private(set) var digest: NiruxCloud.Digest
+    private(set) var history: ThreadHistory
     /// What keeps the server away, while it tries again.
     private(set) var trouble: String?
 
@@ -17,6 +18,7 @@ final class LiveTask {
         self.journal = journal
         moments = NiruxCloud.Moment.timeline(journal)
         digest = NiruxCloud.Digest(journal)
+        history = ThreadHistory(journal)
     }
 
     /// The status the journal says last.
@@ -63,6 +65,7 @@ final class LiveTask {
         journal += new
         moments = NiruxCloud.Moment.timeline(journal)
         digest = NiruxCloud.Digest(journal)
+        history = ThreadHistory(journal)
         trouble = nil
     }
 }

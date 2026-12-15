@@ -7,12 +7,13 @@ struct TaskView: View {
     let task: NiruxCloud.TaskSummary
     let list: TaskList
     @State private var live: LiveTask
-    @Binding private var draft: String
-    /// One key per message: sent again after a failure, it is written once.
-    @State private var key = UUID()
+    @State private var reading = ThreadReading.latest
+    @State private var position = ScrollPosition(edge: .bottom)
+    @State private var photos: [String?: ReplyPhotos] = [:]
     @State private var sending = false
-    @State private var photos = ReplyPhotos()
     @State private var refusal: String?
+    @State private var failed: ThreadSubmission?
+    @Environment(\.colorScheme) private var scheme
     @State private var confirmingStop = false
     @State private var showingDrafts = false
     @State private var reviewing: NiruxCloud.Wait?
@@ -26,95 +27,115 @@ struct TaskView: View {
         self.task = task
         self.list = list
         _live = State(initialValue: LiveTask(id: task.id, journal: list.journal(of: task)))
-        _draft = Binding(
-            get: { list.notes.value.text(task.id) },
-            set: { list.notes.value.edit($0, in: task.id) }
-        )
         _opening = opening
     }
 
-    var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 16) {
-                ForEach(live.moments) { moment in
-                    MomentRow(moment: moment, isLast: moment.id == live.moments.last?.id, task: task, list: list, live: live) { reviewing = $0 }
-                }
-            }
-            .padding()
+    private var state: ThreadState {
+        ThreadState(owner: task.owner, status: live.status ?? TaskList.status(task), waits: live.digest.waits) {
+            list.isAnswered($0, in: task)
         }
-        .defaultScrollAnchor(.bottom)
-        .defaultScrollAnchor(.bottom, for: .sizeChanges)
-        .overlay {
-            if live.moments.isEmpty {
-                ContentUnavailableView("Nothing Yet", systemImage: "text.bubble", description: Text("What the agent says and does shows here as it happens."))
-            }
+    }
+
+    private var drafts: [String?] {
+        let saved = list.notes.value
+        var waits = Set<String?>(saved.draftReplies(task.id))
+        if !saved.text(task.id).isEmpty { waits.insert(nil) }
+        for (wait, attached) in photos where !attached.pictures.isEmpty { waits.insert(wait) }
+        if state.input != .readOnly { waits.remove(state.reply?.id) }
+        return waits.sorted { ($0 ?? "") < ($1 ?? "") }
+    }
+
+    private var conversation: some View {
+        VStack(spacing: 0) {
+            ThreadView(task: task, list: list, live: live, state: state, reading: $reading, position: $position) { reviewing = $0 }
+            composer
         }
+        .tint(scheme == .dark ? Color(uiColor: Theme.Color.accent) : Color(red: 0.06, green: 0.31, blue: 0.66))
         .navigationTitle(task.title)
         .navigationBarTitleDisplayMode(.inline)
-        .navigationSubtitle(TaskTitle.line(task, status: live.status ?? TaskList.status(task)))
+        .toolbarBackground(.visible, for: .navigationBar)
+        .toolbarBackground(HomeBackground.top(scheme), for: .navigationBar)
         .toolbar {
-            if !list.notes.value.draftReplies(task.id).isEmpty {
-                Button("Draft Replies", systemImage: "square.and.pencil") { showingDrafts = true }
-            }
-            FollowButton(list: list, task: task)
-            if task.owner == .cloud, (live.status ?? TaskList.status(task)) == .working {
-                Button("Stop", systemImage: "stop.fill") { confirmingStop = true }
-            }
+            ToolbarItem(placement: .principal) { ThreadTitle(task: task, activity: state.activity) }
+            ToolbarItem(placement: .topBarTrailing) { actions }
         }
-        .safeAreaBar(edge: .bottom) { composer }
         .toolbarVisibility(.hidden, for: .tabBar)
-        .task { await live.follow(through: list) }
-        .onChange(of: draft) { key = UUID() }
-        .onChange(of: photos.pictures.map(\.id)) { key = UUID() }
-        .onChange(of: live.digest, initial: true) { review() }
-        .onChange(of: opening) { review() }
-        .onChange(of: visible) { review() }
-        .onAppear {
-            visible = true
-            markRead()
+    }
+
+    @ViewBuilder private var actions: some View {
+        let canStop = task.owner == .cloud && (live.status ?? TaskList.status(task)) == .working
+        if canStop || !drafts.isEmpty {
+            Menu("Session options", systemImage: "ellipsis") {
+                if !drafts.isEmpty {
+                    Button("Drafts", systemImage: "square.and.pencil") { showingDrafts = true }
+                }
+                FollowButton(list: list, task: task)
+                if canStop {
+                    Button("Stop", systemImage: "stop.fill", role: .destructive) { confirmingStop = true }
+                }
+            }
+        } else {
+            FollowButton(list: list, task: task)
         }
-        .onChange(of: live.journal.last?.seq) { markRead() }
-        .onChange(of: phase) { markRead() }
-        .onChange(of: list.notes.value.follows(task.id)) { markRead() }
-        .sheet(isPresented: $showingDrafts, onDismiss: review) {
-            NavigationStack {
-                List {
-                    ForEach(list.notes.value.draftReplies(task.id), id: \.self) { wait in
-                        Text(list.notes.value.text(task.id, wait: wait))
-                            .textSelection(.enabled)
-                            .swipeActions {
-                                Button("Delete Draft", role: .destructive) {
-                                    list.notes.value.edit("", in: task.id, wait: wait)
-                                    if list.notes.value.draftReplies(task.id).isEmpty { showingDrafts = false }
-                                }
-                            }
+    }
+
+    var body: some View {
+        conversation
+            .task { await live.follow(through: list) }
+            .onChange(of: reading) { markRead() }
+            .onChange(of: live.digest, initial: true) { review() }
+            .onChange(of: opening) { review() }
+            .onChange(of: visible) { review() }
+            .onAppear {
+                visible = true
+                markRead()
+            }
+            .onChange(of: live.journal.last?.seq) {
+                markRead()
+                reconcile()
+            }
+            .onChange(of: phase) { markRead() }
+            .onChange(of: list.notes.value.follows(task.id)) { markRead() }
+            .sheet(isPresented: $showingDrafts, onDismiss: review) {
+                draftList
+            }
+            .sheet(item: $reviewing) { PermissionSheet(task: task, wait: $0, list: list, waits: live.digest.waits) }
+            // Why: a task pushed over this one (a ring tapped) shows, not this one's sheet.
+            .onDisappear { (reviewing, confirmingStop, showingDrafts, visible) = (nil, false, false, false) }
+            .confirmationDialog("Stop this task?", isPresented: $confirmingStop, titleVisibility: .visible) {
+                Button("Stop", role: .destructive) {
+                    Task { refusal = await list.send(.stop, to: task, key: UUID()) }
+                }
+            } message: {
+                Text("The agent stops where it is. You can say more afterwards.")
+            }
+    }
+
+    private var draftList: some View {
+        NavigationStack {
+            List {
+                ForEach(drafts, id: \.self) { wait in
+                    VStack(alignment: .leading) {
+                        Text(wait == nil ? "Message" : "Reply").font(.headline)
+                        Text(list.notes.value.text(task.id, wait: wait)).textSelection(.enabled)
+                        ReplyPhotoPreviews(photos: attachments(wait))
+                    }
+                    .swipeActions {
+                        Button("Delete Draft", role: .destructive) {
+                            list.notes.value.edit("", in: task.id, wait: wait)
+                            photos[wait] = nil
+                            if drafts.isEmpty { showingDrafts = false }
+                        }
                     }
                 }
-                .navigationTitle("Draft Replies")
-                .toolbar { Button("Done") { showingDrafts = false } }
             }
-        }
-        .sheet(item: $reviewing) { PermissionSheet(task: task, wait: $0, list: list, waits: live.digest.waits) }
-        .onChange(of: live.moments.last) { _, last in
-            // A message whose answer got lost shows up in the journal.
-            if refusal != nil, case .said(_, .user, let text, let ids)? = last,
-               text == draft.trimmingCharacters(in: .whitespacesAndNewlines), ids == photos.pictures.map(\.id) {
-                photos = ReplyPhotos()
-                draft = ""
-                refusal = nil
-            }
-        }
-        // Why: a task pushed over this one (a ring tapped) shows, not this one's sheet.
-        .onDisappear { (reviewing, confirmingStop, showingDrafts, visible) = (nil, false, false, false) }
-        .confirmationDialog("Stop this task?", isPresented: $confirmingStop, titleVisibility: .visible) {
-            Button("Stop", role: .destructive) { Task { refusal = await list.send(.stop, to: task, key: UUID()) } }
-        } message: {
-            Text("The agent stops where it is. You can say more afterwards.")
+            .navigationTitle("Drafts")
+            .toolbar { Button("Done") { showingDrafts = false } }
         }
     }
 
     private func markRead() {
-        guard visible, phase == .active, let seq = live.journal.last?.seq else { return }
+        guard visible, reading == .latest, phase == .active, let seq = live.journal.last?.seq else { return }
         list.notes.value.read(task.id, through: seq)
     }
 
@@ -128,136 +149,75 @@ struct TaskView: View {
         if !found.answered { reviewing = found }
     }
 
-    /// The reply the agent waits for, if it waits for one.
-    private var replyWait: NiruxCloud.Wait? {
-        live.digest.waits.first { wait in
-            if case .reply = wait.ask { !list.isAnswered(wait, in: task) } else { false }
-        }
+    private func attachments(_ wait: String?) -> Binding<ReplyPhotos> {
+        Binding(get: { photos[wait] ?? ReplyPhotos() }, set: { photos[wait] = $0 })
     }
-
-    /// A task on the Mac takes a message only as the answer to a wait.
-    private var canSay: Bool { task.owner == .cloud || replyWait != nil }
 
     private var composer: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let note = refusal ?? live.trouble.map({ "Not live: \($0)" }) {
-                Text(note).font(.footnote).foregroundStyle(.orange).padding(.horizontal, 4)
-            }
-            ReplyPhotoPreviews(photos: $photos).disabled(sending)
-            HStack(alignment: .bottom, spacing: 8) {
-                ReplyPhotoPicker(photos: $photos, link: list.link).disabled(!canSay || sending)
-                TextField(canSay ? (replyWait == nil ? "Message" : "Reply") : "Answer when the agent asks", text: $draft, axis: .vertical)
-                    .lineLimit(1...5)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 11)
-                    .glassEffect(in: .rect(cornerRadius: 22))
-                    .disabled(!canSay)
-                Button("Send", systemImage: "arrow.up", action: send)
-                    .labelStyle(.iconOnly)
-                    .font(.body.weight(.semibold))
-                    .buttonStyle(.glassProminent)
-                    .buttonBorderShape(.circle)
-                    .controlSize(.large)
-                    .disabled(!canSay || sending || !photos.canSend(draft))
-            }
+        let state = state
+        let wait = state.reply?.id
+        let draft = Binding(
+            get: { list.notes.value.text(task.id, wait: wait) },
+            set: { list.notes.value.edit($0, in: task.id, wait: wait) }
+        )
+        let pictures = attachments(wait)
+        let question = wait.flatMap { live.history.questions[$0] }
+        return ThreadComposer(
+            state: state, reading: reading, note: refusal ?? live.trouble.map { "Not live: \($0)" },
+            draft: draft, photos: pictures,
+            viewQuestion: question.map { seq in { position.scrollTo(id: seq, anchor: .top) } },
+            latest: {
+                reading = .latest
+                position.scrollTo(edge: .bottom)
+            },
+            action: sending ? .sending : .send { send(state.input, draft: draft, photos: pictures) }
+        ) {
+            ReplyPhotoPicker(photos: pictures, link: list.link)
         }
-        .padding(.horizontal)
-        .padding(.bottom, 8)
     }
 
-    private func send() {
-        let typed = draft
-        let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
-        let target = replyWait.map(TaskList.ReplyTarget.wait) ?? .message(key)
-        let pictures = photos.pictures
+    private func send(_ input: ThreadState.Input, draft: Binding<String>, photos: Binding<ReplyPhotos>) {
+        guard !sending, input == state.input else { return }
+        let target: TaskList.ReplyTarget
+        switch input {
+        case .reply(let wait): target = .wait(wait)
+        case .message: target = .message
+        case .readOnly: return
+        }
+        let pictures = photos.wrappedValue.pictures
+        let submission = ThreadSubmission(
+            after: live.journal.last?.seq ?? 0, wait: state.reply?.id, text: draft.wrappedValue, images: pictures.map(\.id)
+        )
         sending = true
+        failed = nil
         Task {
-            refusal = await list.reply(text, pictures: pictures, to: task, target: target) { live.digest.waits }
+            refusal = await list.reply(submission.message, pictures: pictures, to: task, target: target) { live.digest.waits }
             if refusal == nil {
-                if draft.hasPrefix(typed) { draft = String(draft.dropFirst(typed.count)) }
-                photos = ReplyPhotos()
+                if draft.wrappedValue.hasPrefix(submission.text) { draft.wrappedValue.removeFirst(submission.text.count) }
+                if photos.wrappedValue.pictures.map(\.id) == submission.images { photos.wrappedValue = ReplyPhotos() }
+                if reading == .latest { position.scrollTo(edge: .bottom) }
+            } else {
+                failed = submission
+                reconcile()
             }
             sending = false
         }
     }
-}
 
-private struct MomentRow: View {
-    let moment: NiruxCloud.Moment
-    let isLast: Bool
-    let task: NiruxCloud.TaskSummary
-    let list: TaskList
-    let live: LiveTask
-    let review: (NiruxCloud.Wait) -> Void
-
-    var body: some View {
-        switch moment {
-        case .said(_, .user, let text, let images):
-            VStack(alignment: .trailing, spacing: 6) {
-                ForEach(images, id: \.self) { ReplyPhoto(id: $0, task: task.id, list: list) }
-                if !text.isEmpty { Text(text).textSelection(.enabled) }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(Color.accentColor.opacity(0.15), in: .rect(cornerRadius: 18))
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .padding(.leading, 48)
-        case .said(_, .agent, let text, _):
-            Text((try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .textSelection(.enabled)
-        case .run(_, let steps, let skipped):
-            StepRun(steps: steps, skipped: skipped, isLast: isLast)
-        case .asked(_, let wait, let tool, let summary, let allowed):
-            PermissionCard(
-                tool: tool, summary: summary, allowed: allowed, wait: live.digest.waits.first { $0.id == wait }, task: task, list: list,
-                waits: live.digest.waits, review: review
-            )
+    private func reconcile() {
+        guard let failed, failed.recorded(in: live.journal) else { return }
+        let wait = failed.wait
+        let draft = list.notes.value.text(task.id, wait: wait)
+        if failed.matches(draft: draft, images: photos[wait]?.pictures.map(\.id) ?? []) {
+            list.notes.value.edit("", in: task.id, wait: wait)
+            photos[wait] = nil
         }
+        self.failed = nil
+        refusal = nil
     }
 }
 
-/// Steps between two messages: open while they are the last, one line after.
-private struct StepRun: View {
-    let steps: [NiruxCloud.Step]
-    let skipped: Int
-    let isLast: Bool
-    @State private var opened: Bool?
-
-    var body: some View {
-        let open = opened ?? isLast
-        VStack(alignment: .leading, spacing: 6) {
-            Button {
-                withAnimation(.snappy) { opened = !open }
-            } label: {
-                Label("\(steps.count + skipped) steps", systemImage: open ? "chevron.down" : "chevron.right")
-                    .font(.footnote.weight(.semibold))
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            if open {
-                if skipped > 0 { Text("\(skipped) earlier ones not sent").font(.caption).foregroundStyle(.tertiary) }
-                ForEach(Array(steps.enumerated()), id: \.offset) { _, step in step.label }
-            } else if let step = steps.last {
-                step.label
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(.fill.quaternary, in: .rect(cornerRadius: 14))
-    }
-}
-
-private extension NiruxCloud.Step {
-    var label: some View {
-        Label(shown, systemImage: symbol)
-            .font(.footnote)
-            .lineLimit(2)
-            .foregroundStyle(.secondary)
-    }
-}
-
-private struct PermissionCard: View {
+struct PermissionCard: View {
     let tool: String
     let summary: String
     let allowed: Bool?

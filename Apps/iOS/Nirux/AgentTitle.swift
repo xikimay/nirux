@@ -4,11 +4,15 @@ import SwiftUI
 struct HomeBackground: View {
     @Environment(\.colorScheme) private var scheme
 
+    static let night = Color(red: 0.06, green: 0.06, blue: 0.09)
+
+    static func top(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 0.10, green: 0.12, blue: 0.21) : Color(red: 0.91, green: 0.93, blue: 1)
+    }
+
     var body: some View {
-        let dark = scheme == .dark
         LinearGradient(
-            colors: dark ? [Color(red: 0.10, green: 0.12, blue: 0.21), Color(red: 0.06, green: 0.06, blue: 0.09)]
-                : [Color(red: 0.91, green: 0.93, blue: 1), Color(uiColor: .systemGroupedBackground)],
+            colors: [Self.top(scheme), scheme == .dark ? Self.night : Color(uiColor: .systemGroupedBackground)],
             startPoint: .topLeading, endPoint: .center
         )
         .ignoresSafeArea()
