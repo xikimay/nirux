@@ -10,8 +10,8 @@ struct TasksView: View {
     @Binding var opened: Ringer.Opened?
     /// Why this iPhone won't ring, when it won't.
     let silence: String?
-    @State private var replying: Replying?
-    @State private var reviewing: Replying?
+    @State private var replying: TaskRequest?
+    @State private var reviewing: TaskRequest?
     @State private var confirmingUnpair = false
     @State private var path: [SessionRoute]
     /// The wait to show once its task opens, while that task is open.
@@ -38,13 +38,6 @@ struct TasksView: View {
         #else
         _path = State(initialValue: [])
         #endif
-    }
-
-    struct Replying: Identifiable {
-        let task: NiruxCloud.TaskSummary
-        let wait: NiruxCloud.Wait
-        let notes: LocalNotes
-        var id: Asked { Asked(task, wait) }
     }
 
     var body: some View {
@@ -129,9 +122,7 @@ struct TasksView: View {
                 if let reviewing, !ids.contains(reviewing.task.id) { self.reviewing = nil }
             }
             .sheet(item: $replying) { replying in
-                ReplySheet(replying: replying, refusal: list.refusal(replying.wait, in: replying.task), link: list.link) { text, pictures in
-                    await list.reply(text, pictures: pictures, to: replying.task, target: .wait(replying.wait)) { list.waits(replying.task) }
-                }
+                ReplySheet(request: replying, list: list)
             }
             .sheet(item: $reviewing) { reviewing in
                 PermissionSheet(
@@ -245,11 +236,11 @@ struct TasksView: View {
     }
 
     private func review(_ request: TaskRequest) {
-        reviewing = Replying(task: request.task, wait: request.wait, notes: list.notes)
+        reviewing = request
     }
 
     private func reply(_ request: TaskRequest) {
-        replying = Replying(task: request.task, wait: request.wait, notes: list.notes)
+        replying = request
     }
 
     @ViewBuilder
@@ -437,30 +428,31 @@ struct StepChips: View {
 }
 
 private struct ReplySheet: View {
-    let replying: TasksView.Replying
-    let refusal: String?
-    let link: PhoneLink
-    let send: (String, [NiruxCloud.Picture]) async -> String?
-    @State private var photos = ReplyPhotos()
-    @State private var text = ""
+    let request: TaskRequest
+    let list: TaskList
+    @State private var preparation: ReplyPhotos.Preparation?
     @State private var sending = false
     @State private var said: String?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        let task = request.task
+        let wait = request.wait
+        let text = list.notes.draftText(task.id, wait: wait.id)
+        let photos = list.notes.draftPhotos(task.id, wait: wait.id, preparing: $preparation)
         NavigationStack {
             Form {
-                if case .reply(let said?) = replying.wait.ask {
-                    Section("\(replying.task.title) asks") { Text(said) }
+                if case .reply(let said?) = wait.ask {
+                    Section("\(task.title) asks") { Text(said) }
                 }
                 Section {
-                    ReplyPhotoPreviews(photos: $photos)
-                    TextField("Reply", text: $text, axis: .vertical).lineLimit(3...8)
-                    ReplyPhotoPicker(photos: $photos, link: link)
+                    ReplyPhotoPreviews(photos: photos)
+                    TextField("Reply", text: text, axis: .vertical).lineLimit(3...8)
+                    ReplyPhotoPicker(photos: photos, link: list.link)
                 } header: {
                     Text("Your reply")
                 } footer: {
-                    if let refusal = said ?? refusal { Text(refusal).foregroundStyle(.orange) }
+                    if let refusal = said ?? list.refusal(wait, in: task) { Text(refusal).foregroundStyle(.orange) }
                 }
             }
             .disabled(sending)
@@ -470,24 +462,28 @@ private struct ReplySheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", role: .cancel) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Send") {
-                        let submitted = text
+                        let draft = text.wrappedValue
+                        let attachments = photos.wrappedValue
+                        guard !sending, attachments.canSend(draft) else { return }
+                        let submission = ThreadSubmission(
+                            after: list.journal(of: task).last?.seq ?? 0, wait: wait.id,
+                            text: draft, images: attachments.pictures.map(\.id)
+                        )
                         sending = true
                         Task {
-                            said = await send(text.trimmingCharacters(in: .whitespacesAndNewlines), photos.pictures)
-                            if said == nil { dismiss() }
-                            sending = false
-                            if said == nil, replying.notes.value.text(replying.task.id, wait: replying.wait.id) == submitted {
-                                replying.notes.value.edit("", in: replying.task.id, wait: replying.wait.id)
+                            said = await list.reply(submission.message, pictures: attachments.pictures, to: task, target: .wait(wait)) {
+                                list.waits(task)
                             }
+                            if said == nil {
+                                list.notes.clearSubmitted(submission, in: task.id)
+                                dismiss()
+                            }
+                            sending = false
                         }
                     }
-                    .disabled(sending || !photos.canSend(text))
+                    .disabled(sending || !photos.wrappedValue.canSend(text.wrappedValue))
                 }
             }
-        }
-        .onAppear { text = replying.notes.value.text(replying.task.id, wait: replying.wait.id) }
-        .onChange(of: text) {
-            replying.notes.value.edit(text, in: replying.task.id, wait: replying.wait.id)
         }
         .presentationDetents([.medium, .large])
     }

@@ -311,6 +311,44 @@ final class PhoneTaskListTests: XCTestCase {
         XCTAssertEqual(list.notes.value.text(task.id, wait: question.id), "Reply")
     }
 
+    func testReplyPhotosFollowTheQuestionAcrossCardThreadAndRelaunch() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = try list()
+        let photo = try XCTUnwrap(NiruxCloud.Picture(id: UUID(), format: .jpeg, bytes: Data([1])))
+        let other = try XCTUnwrap(NiruxCloud.Picture(id: UUID(), format: .jpeg, bytes: Data([2])))
+        first.notes.attach([photo], in: "a", wait: "q")
+        first.notes.attach([other], in: "a", wait: nil)
+        first.notes.attach([other], in: "b", wait: "q")
+        first.notes.finishSaving()
+        let restored = try list()
+        let notes = restored.notes
+        defer { notes.finishSaving() }
+        XCTAssertEqual(notes.value.draftReplies("a"), ["q"])
+        let draft = notes.draftPhotos("a", wait: "q")
+        XCTAssertEqual(draft.pictures, [photo])
+        XCTAssertTrue(draft.canSend(""))
+        XCTAssertFalse(notes.draftPhotos("a", wait: "q", preparation: .init(loading: true)).canSend("caption"))
+        XCTAssertTrue(notes.draftPhotos("a", wait: "next").pictures.isEmpty)
+        let submission = ThreadSubmission(after: 0, wait: "q", text: "", images: [photo.id])
+        let missing = UUID()
+        notes.attach([photo], in: "a", wait: "q", missing: [missing])
+        notes.clearSubmitted(submission, in: "a")
+        let incomplete = notes.draftPhotos("a", wait: "q")
+        XCTAssertEqual(incomplete.missing, [missing])
+        XCTAssertFalse(incomplete.canSend("caption"))
+        notes.attach([photo], in: "a", wait: "q")
+        notes.value.edit("new caption", in: "a", wait: "q")
+        notes.clearSubmitted(submission, in: "a")
+        XCTAssertEqual(notes.draftPhotos("a", wait: "q").pictures, [photo])
+        notes.clearSubmitted(.init(after: 0, wait: "q", text: "new caption", images: [photo.id]), in: "a")
+        notes.finishSaving()
+        let final = try list().notes
+        XCTAssertTrue(final.value.draftReplies("a").isEmpty)
+        XCTAssertTrue(final.pictures([photo.id]).isEmpty)
+        XCTAssertEqual(final.draftPhotos("a", wait: nil).pictures, [other])
+        XCTAssertEqual(final.draftPhotos("b", wait: "q").pictures, [other])
+    }
+
     func testReplacementQuestionCannotTakeAnInProgressReplyOrDirectDraft() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let target = UUID()
@@ -583,6 +621,10 @@ final class PhoneTaskListTests: XCTestCase {
             let lost = await list.reply(text, pictures: pictures, to: task, target: .message) { [] }
             XCTAssertNotNil(lost)
 
+            await server.list(.partial)
+            await list.load()
+            XCTAssertTrue(list.tasks.isEmpty)
+            await server.list(.all)
             await server.serve(["b": #"[{"seq":1,"type":"wait.opened","data":{"wait":"q"}}]"#])
             await list.load()
             let question = try XCTUnwrap(list.waits(task).first)
@@ -606,7 +648,7 @@ final class PhoneTaskListTests: XCTestCase {
         }
     }
 
-    func testCloudEditsChangeTheRetryKey() async throws {
+    func testCloudEditsAndCompleteRemovalChangeTheRetryKey() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let list = try list()
         defer { list.notes.finishSaving() }
@@ -617,8 +659,14 @@ final class PhoneTaskListTests: XCTestCase {
             let lost = await list.reply(text, pictures: pictures, to: task, target: .message) { [] }
             XCTAssertNotNil(lost)
         }
+        await server.list(.rows([]))
+        await list.load()
+        await server.list(.all)
+        await list.load()
+        let afterRemoval = await list.reply("Plan B", pictures: [], to: task, target: .message) { [] }
+        XCTAssertNotNil(afterRemoval)
         let keys = await server.messageKeys
-        XCTAssertEqual(Set(keys).count, 3)
+        XCTAssertEqual(Set(keys).count, 4)
     }
 
     func testRequestCardKeepsTheTaskAndWaitTogetherThroughFilteringAndAnswersFromElsewhere() async throws {

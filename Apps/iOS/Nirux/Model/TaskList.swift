@@ -228,6 +228,10 @@ final class TaskList {
         journals = [:]
         digests = [:]
         permissionConflicts = []
+        messageAttempts = [:]
+        sent = []
+        refusals = [:]
+        localFailures = [:]
         notes.erase()
     }
 
@@ -301,6 +305,29 @@ final class TaskList {
         }
     }
 
+    private func checkPairing() throws {
+        guard !unpaired else { throw CancellationError() }
+        try Task.checkCancellation()
+    }
+
+    private func write<Result: Sendable>(
+        _ operation: @Sendable (NiruxCloudClient) async throws -> Result
+    ) async throws -> Result {
+        try checkPairing()
+        let result = try await link.call { client in
+            try await self.checkPairing()
+            do {
+                return try await operation(client)
+            } catch {
+                // PhoneLink retries a 401 after signing in again.
+                try await self.checkPairing()
+                throw error
+            }
+        }
+        try checkPairing()
+        return result
+    }
+
     enum ReplyTarget {
         case wait(NiruxCloud.Wait)
         case message
@@ -309,6 +336,7 @@ final class TaskList {
     func reply(
         _ text: String, pictures: [NiruxCloud.Picture], to task: NiruxCloud.TaskSummary, target: ReplyTarget, waits: () -> [NiruxCloud.Wait]
     ) async -> String? {
+        guard !unpaired else { return "This iPhone is no longer paired." }
         if case .wait(let wait) = target, !asks(wait, in: task, among: waits()) || isAnswering(wait, in: task) {
             return "This wait already has an answer, or has closed."
         }
@@ -317,7 +345,7 @@ final class TaskList {
         }
         do {
             for picture in pictures {
-                try await link.call { try await $0.upload(picture, to: task.id) }
+                try await write { try await $0.upload(picture, to: task.id) }
             }
         } catch {
             return "The photos didn’t go. " + reading(error)
@@ -347,7 +375,7 @@ final class TaskList {
         _ task: NiruxCloud.TaskSummary, _ command: NiruxCloud.Command, wait: NiruxCloud.Wait, among waits: [NiruxCloud.Wait]
     ) async -> Bool {
         let asked = Asked(task, wait)
-        guard !answering.contains(asked) else { return false }
+        guard !unpaired, !answering.contains(asked) else { return false }
         // Why: a sheet holds the wait it opened with; one answered or closed since takes no answer the agent won't read.
         guard asks(wait, in: task, among: waits) else {
             refusals[asked] = "This wait already has an answer, or has closed."
@@ -366,8 +394,9 @@ final class TaskList {
         }
         let written: NiruxCloud.EntryData
         do {
-            written = try await link.call { try await $0.send(command, to: task.id, key: NiruxCloud.answerKey(task: task.id, wait: wait.id)) }.data
+            written = try await write { try await $0.send(command, to: task.id, key: NiruxCloud.answerKey(task: task.id, wait: wait.id)) }.data
         } catch {
+            guard !unpaired else { return false }
             if case .permission(let id, _) = command, let decision = PermissionConflict.decision(in: error) {
                 written = .permissionAnswered(wait: id, allow: decision)
             } else {
@@ -391,7 +420,7 @@ final class TaskList {
     /// Sends `command` to `task`, once per `key`; why it didn’t go.
     func send(_ command: NiruxCloud.Command, to task: NiruxCloud.TaskSummary, key: UUID) async -> String? {
         do {
-            _ = try await link.call { try await $0.send(command, to: task.id, key: key) }
+            _ = try await write { try await $0.send(command, to: task.id, key: key) }
         } catch {
             return "It didn’t go. " + reading(error)
         }
@@ -401,6 +430,7 @@ final class TaskList {
 
     /// What `error` means; one saying the Mac removed this iPhone unpairs it.
     func reading(_ error: Error) -> String {
+        guard !unpaired else { return "This iPhone is no longer paired." }
         if let refusal = error as? NiruxCloudClient.Failure, refusal.saysThePhoneIsGone {
             forget()
             gone("Your Mac removed this iPhone. Pair it again from Settings › Nirux Cloud › Devices.")
