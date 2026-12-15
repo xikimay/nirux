@@ -208,6 +208,17 @@ final class TaskList {
         return Self.status(task) == .needsYou && (waits.isEmpty || unread.contains(task.id))
     }
 
+    func binding(for agentID: String) -> AgentBinding? {
+        guard let taskID = identities.first(where: { $0.value == agentID })?.key else { return nil }
+        return AgentBinding(server: link.phone.server, device: link.phone.device, agentID: agentID, taskID: taskID)
+    }
+
+    func task(for binding: AgentBinding) -> NiruxCloud.TaskSummary? {
+        guard binding.server == link.phone.server, binding.device == link.phone.device,
+              identities[binding.taskID] == binding.agentID else { return nil }
+        return tasks.first { $0.id == binding.taskID }
+    }
+
     func forget() {
         unpaired = true
         loads += 1

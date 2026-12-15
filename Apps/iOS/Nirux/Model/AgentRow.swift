@@ -1,4 +1,12 @@
+import Foundation
 import NiruxCore
+
+struct AgentBinding: Hashable, Sendable {
+    let server: URL
+    let device: String
+    let agentID: String
+    let taskID: String
+}
 
 enum AgentRow: Identifiable {
     case journal(String, NiruxCloud.TaskSummary)

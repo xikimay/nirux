@@ -13,9 +13,9 @@ final class PhoneTaskListTests: XCTestCase {
         NoteFiles(root: root, defaults: UserDefaults(suiteName: root.lastPathComponent)!, protection: [])
     }
 
-    private func list(device: String = "one", storage: NoteFiles? = nil, gone: @escaping (String?) -> Void = { _ in }) throws -> TaskList {
+    private func list(device: String = "one", host: String = "example.invalid", storage: NoteFiles? = nil, gone: @escaping (String?) -> Void = { _ in }) throws -> TaskList {
         let phone = NiruxCloud.PairedPhone(.init(
-            server: URL(string: "https://example.invalid")!, device: device, secret: "unused",
+            server: URL(string: "https://\(host)")!, device: device, secret: "unused",
             token: .init(clientID: "test", clientSecret: "test")
         ))
         let token = try JSONDecoder().decode(NiruxCloud.DeviceToken.self, from: Data(#"{"token":"test","expiresAt":"2099-12-10T11:00:00.000Z"}"#.utf8))
@@ -90,6 +90,8 @@ final class PhoneTaskListTests: XCTestCase {
         XCTAssertEqual(Set(agents.map(\.id)).count, 2)
         XCTAssertEqual(agents.compactMap(\.task).map(\.id), ["one"])
         XCTAssertEqual(list.cards.first?.agentName, "Unknown CLI")
+        XCTAssertNil(list.binding(for: "agent:other:w"))
+        XCTAssertNil(list.binding(for: "agent:mac:lead"))
         let read = await server.read
         XCTAssertEqual(read, ["one"])
         list.notes.value.edit("draft", in: "one")
@@ -97,6 +99,7 @@ final class PhoneTaskListTests: XCTestCase {
         await list.load()
         XCTAssertEqual(list.notes.value.text("one"), "draft")
         XCTAssertEqual(list.cards.count, 2)
+        XCTAssertNil(list.binding(for: "agent:mac:w"))
         XCTAssertTrue(list.tasks.isEmpty)
         await server.list(.presence([task], [card("w", cli: "claude", task: "one")]))
         await list.load()
@@ -143,6 +146,70 @@ final class PhoneTaskListTests: XCTestCase {
             XCTAssertTrue(list.digests.isEmpty)
             XCTAssertEqual(list.notes.value.text("one"), "")
         }
+    }
+
+    func testAgentBindingExpiresWithoutTransferringTheThreadAcrossPairingsOrTasks() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let target = UUID()
+        let agent = "agent:mac:w"
+        let first = row("one", space: "s", order: 0, status: "stopped").replacingOccurrences(
+            of: #""agent":"codex""#, with: #""agent":"codex","directMessagesV1":{"target":"\#(target)","mode":"resume"}"#
+        )
+        let linked = TaskServer.Listing.presence([first], [card("w", cli: "codex", task: "one", status: "stopped")])
+        await server.list(linked)
+        let phone = try list()
+        await phone.load()
+        let original = try XCTUnwrap(phone.binding(for: agent))
+        XCTAssertEqual(original.taskID, "one")
+        let current = try XCTUnwrap(phone.task(for: original))
+        XCTAssertEqual(current.directMessagesV1?.target, target)
+        XCTAssertEqual(phone.destination(current.id)?.mode, .resume)
+        for other in [try list(device: "another"), try list(host: "other.invalid")] {
+            await other.load()
+            XCTAssertNil(other.task(for: original))
+            XCTAssertNotEqual(other.binding(for: agent), original)
+        }
+        let image = try XCTUnwrap(NiruxCloud.Picture(id: UUID(), format: .jpeg, bytes: Data([1])))
+        phone.toggleFollow(current)
+        phone.notes.value.edit("original draft", in: "one")
+        phone.notes.attach([image], in: "one", wait: nil)
+        await server.list(.partial)
+        await phone.load()
+        XCTAssertNil(phone.binding(for: agent))
+        XCTAssertNil(phone.task(for: original))
+        XCTAssertNil(phone.destination("one"))
+        phone.notes.finishSaving()
+        let reopened = try list()
+        await server.list(linked)
+        await reopened.load()
+        XCTAssertEqual(reopened.binding(for: agent), original)
+        XCTAssertTrue(reopened.notes.value.follows("one"))
+        XCTAssertEqual(reopened.notes.value.text("one"), "original draft")
+        XCTAssertEqual(reopened.notes.pictures(reopened.notes.value.pictures("one")), [image])
+        let second = row("two", space: "s", order: 0)
+        await server.list(.presence([first, second], [card("w", cli: "codex", task: "two")]))
+        await reopened.load()
+        let updated = try XCTUnwrap(reopened.binding(for: agent))
+        XCTAssertEqual(updated.taskID, "two")
+        XCTAssertNil(reopened.task(for: original))
+        XCTAssertEqual(reopened.task(for: updated)?.id, "two")
+        XCTAssertNil(reopened.destination("two"))
+        XCTAssertFalse(reopened.notes.value.follows("two"))
+        XCTAssertFalse(reopened.notes.value.hasDraft("two"))
+        XCTAssertTrue(reopened.notes.value.pictures("two").isEmpty)
+        let oldMessage = NiruxCloud.DirectMessage(id: UUID(), to: try XCTUnwrap(current.directMessagesV1), text: "original draft", images: [image.id])
+        XCTAssertNotNil(reopened.enqueue(oldMessage, in: "two"))
+        XCTAssertTrue(reopened.notes.value.letters.isEmpty)
+        await server.list(.presence([first, second], []))
+        await reopened.load()
+        XCTAssertNil(reopened.binding(for: agent))
+        XCTAssertNil(reopened.task(for: updated))
+        XCTAssertEqual(reopened.tasks.map(\.id), ["one", "two"])
+        await server.list(linked)
+        await reopened.load()
+        reopened.forget()
+        XCTAssertNil(reopened.binding(for: agent))
+        XCTAssertNil(reopened.task(for: original))
     }
 
     private func card(

@@ -10,10 +10,11 @@ extension NiruxCloud {
         public let status: String?
         public let journal: String?
         public let thread: Bool?
+        public let resumeTarget: UUID?
 
         public init(
             id: String, title: String, space: Space, character: AgentCharacter?, cli: String?, status: Status?,
-            journal: String?, thread: Bool
+            journal: String?, thread: Bool, resumeTarget: UUID? = nil
         ) {
             self.id = id
             self.title = taskTitle(title)
@@ -23,6 +24,7 @@ extension NiruxCloud {
             self.status = status?.rawValue
             self.journal = journal
             self.thread = thread && journal != nil ? true : nil
+            self.resumeTarget = journal != nil && status == .stopped && !thread ? resumeTarget : nil
         }
     }
 

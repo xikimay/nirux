@@ -137,12 +137,14 @@ struct NiruxCloudTests {
     }
 
     @Test func presenceDoesNotUpgradeVersionSevenOrChangeTheHandoffList() async throws {
-        for presence in [false, true] {
+        for (presence, direct) in [(false, false), (true, false), (false, true), (true, true)] {
             let client = NiruxCloudClient(server: Self.server, token: Self.token) { request in
                 let url = try #require(request.url)
                 let value: String
                 if url.path == "/protocol" {
-                    value = presence ? #"{"version":7,"agentPresence":1,"directMessagesV1":true}"# : #"{"version":7}"#
+                    let profiles = presence ? #","agentPresence":1"# : ""
+                    let messages = direct ? #","directMessagesV1":true"# : ""
+                    value = #"{"version":7\#(profiles)\#(messages)}"#
                 } else if url.query == "presence=1", presence {
                     value = #"{"tasks":[{"owner":"new"}],"agents":[{"source":"mac","id":"a","title":"A","space":{"id":"s","name":"S","order":0}}]}"#
                 } else {
@@ -153,6 +155,7 @@ struct NiruxCloudTests {
             let capabilities = try await client.capabilities()
             #expect(capabilities.version == 7)
             #expect((capabilities.agentPresence == 1) == presence)
+            #expect((capabilities.directMessagesV1 == true) == direct)
             let listing = try await client.phoneListing()
             #expect(listing.complete == !presence)
             #expect(listing.agents.count == (presence ? 1 : 0))

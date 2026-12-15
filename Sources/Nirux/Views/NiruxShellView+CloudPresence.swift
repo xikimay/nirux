@@ -103,9 +103,11 @@ extension NiruxShellView {
             }
             guard let space = cloudSpace(of: task) else { continue }
             let reading = presenceReading(of: task, online: online, snapshot: snapshot)
+            let resume = reading.status == .stopped ? stoppedConversation(of: task, snapshot: snapshot) : nil
             shown.agents.append(.init(
                 id: task.id, title: task.title, space: space, character: task.character,
-                cli: reading.cli, status: reading.status, journal: journal, thread: reading.thread
+                cli: reading.cli ?? resume?.cli, status: reading.status, journal: journal,
+                thread: reading.thread, resumeTarget: resume?.target
             ))
         }
         presence.publish(shown, client: client, now: now, retry: center.retryDelay) { [weak self] error in
@@ -115,6 +117,12 @@ extension NiruxShellView {
             }
             self?.followCloudJournalsAway(soon: true)
         }
+    }
+
+    private func stoppedConversation(of task: WorkspaceState, snapshot: ProcessSnapshot) -> (cli: String, target: UUID)? {
+        guard let journal = task.cloudJournal, let binding = journal.conversation,
+              stoppedWorker(task, binding: binding, journal: journal, snapshot: snapshot) != nil else { return nil }
+        return (journal.agent.rawValue, binding.target)
     }
 
     private func presenceReading(
@@ -150,7 +158,9 @@ extension NiruxShellView {
         let thread = task.cloudJournal.map { journal in
             guard !journal.line.isLost, journal.agent.rawValue == cli.rawValue,
                   let known = cloudJournalCenter.workers[journal.line.key] else { return false }
-            return known.column == worker.id && known.agent.instance == front.instance
+            guard known.column == worker.id && known.agent.instance == front.instance else { return false }
+            guard let binding = journal.conversation else { return true }
+            return worker.agentUUID == binding.worker && conversation(of: worker, foreground: front) == binding.session
         }
         return (cli.rawValue, status, thread == true)
     }

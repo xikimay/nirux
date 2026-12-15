@@ -13,7 +13,7 @@ struct TasksView: View {
     @State private var replying: Replying?
     @State private var reviewing: Replying?
     @State private var confirmingUnpair = false
-    @State private var path: [String]
+    @State private var path: [SessionRoute]
     /// The wait to show once its task opens, while that task is open.
     @State private var opening: Ringer.Opened?
     @State private var filter = TaskList.Filter.all
@@ -33,7 +33,7 @@ struct TasksView: View {
         self.silence = silence
         #if DEBUG && targetEnvironment(simulator)
         let task = UserDefaults.standard.string(forKey: "openTask")
-        _path = State(initialValue: task.map { [$0] } ?? [])
+        _path = State(initialValue: task.map { [SessionRoute(id: $0)] } ?? [])
         _opening = State(initialValue: task.map { Ringer.Opened(task: $0, review: UserDefaults.standard.string(forKey: "openWait")) })
         #else
         _path = State(initialValue: [])
@@ -63,7 +63,7 @@ struct TasksView: View {
                 if !inline, let page = list.page(in: home, selected: selected) {
                     RequestCard(
                         page: page, list: list, selected: $selected, folded: $folded,
-                        open: { path.append($0) }, review: review, reply: reply
+                        open: { path.append(SessionRoute(id: $0)) }, review: review, reply: reply
                     )
                     .background {
                         LinearGradient(colors: [.clear, Color(uiColor: .systemGroupedBackground)], startPoint: .top, endPoint: .bottom)
@@ -118,11 +118,11 @@ struct TasksView: View {
                 // underneath keeps its draft, one Back away.
                 (replying, reviewing, confirmingUnpair) = (nil, nil, false)
                 opening = ring
-                if path.last != ring.task { path.append(ring.task) }
+                if path.last?.id != ring.task { path.append(SessionRoute(id: ring.task)) }
                 opened = nil
             }
             .onChange(of: path) {
-                if let task = opening?.task, !path.contains(task) { opening = nil }
+                if let task = opening?.task, !path.contains(where: { $0.id == task }) { opening = nil }
             }
             .onChange(of: list.tasks.map(\.id)) { _, ids in
                 if let replying, !ids.contains(replying.task.id) { self.replying = nil }
@@ -257,7 +257,7 @@ struct TasksView: View {
         switch agent {
         case .journal(_, let task): row(task, agent: agent)
         case .card:
-            NavigationLink(value: agent.id) {
+            NavigationLink(value: SessionRoute(id: agent.id)) {
                 AgentTitle(agent: agent, activity: list.activity(agent), step: nil, animates: moves)
             }
         }
@@ -265,7 +265,7 @@ struct TasksView: View {
 
     private func row(_ task: NiruxCloud.TaskSummary, agent: AgentRow? = nil) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            NavigationLink(value: task.id) {
+            NavigationLink(value: SessionRoute(id: task.id, binding: agent.flatMap { list.binding(for: $0.id) })) {
                 if let agent {
                     AgentTitle(agent: agent, activity: list.activity(task), step: list.digests[task.id]?.steps.last, animates: moves)
                 } else {
@@ -313,13 +313,33 @@ struct TasksView: View {
     }
 }
 
+private struct SessionRoute: Hashable {
+    let id: String
+    var binding: AgentBinding?
+}
+
 extension View {
     /// Opens a task by its id from the list's tasks, and the wait of the
     /// ring `opening` over it.
     func taskDestinations(_ list: TaskList, opening: Binding<Ringer.Opened?> = .constant(nil)) -> some View {
-        navigationDestination(for: String.self) { id in
-            TaskDestination(id: id, list: list, opening: opening)
+        navigationDestination(for: SessionRoute.self) { route in
+            if let binding = route.binding {
+                if let task = list.task(for: binding), task.id == route.id {
+                    TaskView(task: task, list: list, opening: opening)
+                } else {
+                    AgentUnavailable()
+                }
+            } else {
+                TaskDestination(id: route.id, list: list, opening: opening)
+            }
         }
+    }
+}
+
+private struct AgentUnavailable: View {
+    var body: some View {
+        ContentUnavailableView("Agent Unavailable", systemImage: "person.crop.circle.badge.questionmark",
+                               description: Text("Return to Sessions to see the agents currently shared by your Mac."))
     }
 }
 
@@ -334,8 +354,7 @@ private struct TaskDestination: View {
         if let card = list.cards.first(where: { $0.id == id }) {
             AgentCard(card: card, activity: list.activity(.card(card)))
         } else if id.hasPrefix("agent:"), list.loaded {
-            ContentUnavailableView("Agent Unavailable", systemImage: "person.crop.circle.badge.questionmark",
-                                   description: Text("Return to Sessions to see the agents currently shared by your Mac."))
+            AgentUnavailable()
         } else if let task = list.tasks.first(where: { $0.id == id }) {
             TaskView(task: task, list: list, opening: $opening)
         } else if let asked, list.listed > asked {

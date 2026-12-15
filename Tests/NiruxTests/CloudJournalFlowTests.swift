@@ -89,11 +89,20 @@ final class CloudJournalFlowTests: XCTestCase {
             ), spaceID: task.profileID)
             cloud.version = 7
             cloud.direct = true
+            cloud.supportsPresence = true
+            task.isResident = true
+            try allowProfiles(task)
             try show(task, true)
             sync(harness, until: "the live conversation") { cloud.mode == "send" }
             let target = try XCTUnwrap(cloud.offered)
             XCTAssertEqual(kill(codex.instance.pid, SIGTERM), 0)
             sync(harness, until: "a stopped conversation offers only resume") { cloud.mode == "resume" }
+            sync(harness, until: "the stopped profile refers to the same resume offer") {
+                cloud.snapshots.last?.first?["resumeTarget"] as? String == target
+            }
+            XCTAssertNil(cloud.snapshots.last?.first?["thread"])
+            XCTAssertEqual(cloud.snapshots.last?.first?["cli"] as? String, "codex")
+            XCTAssertEqual(cloud.snapshots.last?.first?["status"] as? String, "stopped")
             XCTAssertEqual(cloud.offered, target)
             XCTAssertTrue(harness.terminalRestarts.isEmpty)
             harness.restartedAgent = worker.command(named: "codex", arguments: ["resume", rollout.thread])
