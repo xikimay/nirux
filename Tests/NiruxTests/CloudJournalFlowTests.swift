@@ -409,6 +409,8 @@ final class CloudJournalFlowTests: XCTestCase {
             XCTAssertEqual(box.state, .off)
             box.performClick(nil)
             sync(harness, until: "the task on the server, its space's switch off") { cloud.entries.contains { $0.type == "task.status" } }
+            let lead = try XCTUnwrap(shell.workspaces.first(where: \.isLead))
+            XCTAssertNil(lead.cloudJournal)
             XCTAssertEqual(Persistence.load()?.settings?.showsAllSpacesInCloud, true)
 
             shell.showSpaceSettings(profileID: task.profileID, tab: .defaults)
@@ -1428,6 +1430,65 @@ final class CloudJournalFlowTests: XCTestCase {
             waitForPeer("done")
             sync(harness, until: "the answer typed with a pipe-only peer") { worker.input.contains("Renew it") }
             try control.write(contentsOf: Data("exit\n".utf8))
+        }
+    }
+
+    func testARelaunchedJournalUpdatesItsRoleWithoutMovingTheQuestionToAnotherShell() throws {
+        try withClaudeTask { harness, task, cloud, worker in
+            cloud.version = 7
+            let shell = harness.shell
+            let wait = try question(in: task, harness, cloud)
+            harness.waitUntil("the question written") { shell.cloudJournalCenter.performing.isEmpty }
+            let column = try XCTUnwrap(task.columns.first)
+            let current = try XCTUnwrap(column.lastForegroundAgent)
+            let currentShell = try XCTUnwrap(column.pty?.shellPID)
+            let old = ForegroundProcess(instance: .init(pid: 999_998, startedAt: 1), name: "claude", arguments: ["claude"])
+            let owner = CloudJournal.QuestionOwner(shellPID: 999_997, process: old.instance, turnEndedAt: task.cloudJournal?.questionOwner?.turnEndedAt)
+            let both = terminal(owner.shellPID, claude: old, front: old.instance.pid)
+                + terminal(currentShell, claude: current, front: current.instance.pid)
+            shell.readsProcesses = { ProcessSnapshot(entries: both) }
+            task.cloudJournal?.questionOwner = owner
+            let saved = try JSONEncoder().encode(XCTUnwrap(task.cloudJournal))
+            task.cloudJournal = try JSONDecoder().decode(CloudJournal.self, from: saved).relaunched
+            XCTAssertEqual(task.cloudJournal?.line.step, .resume)
+            XCTAssertNil(task.cloudJournal?.pendingPaste)
+            cloud.answer("Original terminal only", to: wait)
+            let before = cloud.entries.count
+            task.isResident = true
+            task.character = .init(shape: .shield, light: .coral)
+
+            @MainActor func heartbeat() {
+                shell.syncCloudJournals(snapshot: shell.readsProcesses())
+                harness.waitUntil("the journal step finished") { shell.cloudJournalCenter.performing.isEmpty }
+            }
+            harness.waitUntil("the agent's role while its original terminal is away") {
+                if cloud.entries.count == before { shell.syncCloudJournals(snapshot: shell.readsProcesses()) }
+                return cloud.entries.count > before && shell.cloudJournalCenter.performing.isEmpty
+            }
+            let role = try XCTUnwrap(cloud.entries.dropFirst(before).first?.fields["role"] as? [String: Any])
+            XCTAssertEqual(role["kind"] as? String, "agent")
+            XCTAssertEqual(role["character"] as? [String: String], ["shape": "shield", "light": "coral"])
+            let requests = cloud.requests.count
+            heartbeat()
+            XCTAssertEqual(cloud.requests.count, requests)
+            task.character = .init(shape: .round, light: .mint)
+            heartbeat()
+            let changed = try XCTUnwrap(cloud.entries.last?.fields["role"] as? [String: Any])
+            XCTAssertEqual(changed["character"] as? [String: String], ["shape": "round", "light": "mint"])
+            task.isResident = false
+            heartbeat()
+            XCTAssertEqual(cloud.entries.dropFirst(before).map(\.type), ["task.role", "task.role", "task.role"])
+            XCTAssertTrue(cloud.entries.last?.fields["role"] is NSNull)
+            XCTAssertEqual(task.cloudJournal?.line.step, .resume)
+            XCTAssertNil(task.cloudJournal?.line.runner)
+            XCTAssertEqual(task.cloudJournal?.questionOwner, owner)
+            XCTAssertFalse(worker.input.contains("Original terminal only"))
+
+            try show(task, false)
+            task.isResident = true
+            heartbeat()
+            XCTAssertNil(task.cloudJournal)
+            XCTAssertEqual(cloud.entries.filter { $0.type == "task.role" }.count, 3)
         }
     }
 
