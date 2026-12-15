@@ -93,7 +93,7 @@ extension NiruxShellView {
     /// Whether `workspace` shows in Nirux Cloud: nil while its space's
     /// switch can't be read.
     func showsInCloud(_ workspace: WorkspaceState) -> Bool? {
-        if workspace.isClosing || cloudHolds(workspace) { return false }
+        if workspace.isLead || workspace.isClosing || cloudHolds(workspace) { return false }
         return cloudJournalCenter.showsAllSpaces ? true : showsTasksInCloud(inSpace: workspace.profileID)
     }
 
@@ -971,10 +971,14 @@ extension NiruxShellView {
                 guard let agent = cloudAgent(in: task, snapshot: snapshot) else { return nil }
                 pending = task.cloudJournal?.pendingPaste
                 switch agent {
-                case .away: if pending == nil { return nil }
-                case .returned:
-                    if let end = task.cloudJournal?.questionOwner?.turnEndedAt { stops = [.init(name: Self.cloudTurnStop(end))] }
-                    else if pending == nil { return nil }
+                case .away, .returned:
+                    if case .returned = agent, let end = task.cloudJournal?.questionOwner?.turnEndedAt {
+                        stops = [.init(name: Self.cloudTurnStop(end))]
+                    } else if pending == nil {
+                        guard task.cloudJournal?.line.needsRoleRead == true, showsInCloud(task) == true,
+                              (cloudJournalCenter.protocols[client.server] ?? 0) >= NiruxCloud.Role.firstProtocol else { return nil }
+                        return .readRole(try await client.wholeJournal(taskID))
+                    }
                 case .foreground(let column, let pty, let foreground):
                     stops = cloudTurnEnd(of: column, pty: pty, foreground: foreground, snapshot: snapshot).map { [.init(name: Self.cloudTurnStop($0.at))] } ?? []
                 case .stopped: pending = nil
