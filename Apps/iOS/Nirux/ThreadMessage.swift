@@ -35,12 +35,10 @@ struct ThreadMessage: View {
     }
 }
 
-struct ThreadReply: View {
+struct ThreadReply<Photos: View>: View {
     let text: String
-    let images: [UUID]
-    let receipt: ThreadHistory.Receipt?
-    let task: String
-    let list: TaskList
+    let delivery: ThreadDelivery?
+    @ViewBuilder let photos: () -> Photos
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
@@ -50,7 +48,7 @@ struct ThreadReply: View {
                 if !text.isEmpty { MessageMenu(text: text) }
             }
             VStack(alignment: .trailing, spacing: 8) {
-                ForEach(images, id: \.self) { ReplyPhoto(id: $0, task: task, list: list) }
+                photos()
                 if !text.isEmpty {
                     Text(text).lineSpacing(3).textSelection(.enabled)
                 }
@@ -58,17 +56,7 @@ struct ThreadReply: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
             .background(Color.accentColor.opacity(0.13), in: .rect(cornerRadius: 19))
-            if let receipt {
-                Group {
-                    switch receipt {
-                    case .sent: Label("Reply sent", systemImage: "checkmark")
-                    case .delivered: Label("Reply delivered", systemImage: "checkmark.circle")
-                    case .missed: Label("Closed without delivery", systemImage: "exclamationmark.circle")
-                    }
-                }
-                .font(.footnote)
-                .foregroundStyle(Color.primary.opacity(0.75))
-            }
+            delivery
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.leading, size.isAccessibilitySize ? 0 : 36)

@@ -88,7 +88,9 @@ struct ThreadView: View {
     @ViewBuilder private func row(_ moment: NiruxCloud.Moment) -> some View {
         switch moment {
         case .said(let seq, .user, let text, let images):
-            ThreadReply(text: text, images: images, receipt: live.history.receipts[seq], task: task.id, list: list)
+            ThreadReply(text: text, delivery: live.history.receipts[seq].map(ThreadDelivery.reply)) {
+                ForEach(images, id: \.self) { ReplyPhoto(id: $0, task: task.id, list: list) }
+            }
         case .said(let seq, .agent, let text, _):
             ThreadMessage(
                 author: task.role?.kind == .agent ? task.title : task.agentName, text: text,
