@@ -1,0 +1,127 @@
+import NiruxCore
+import SwiftUI
+
+struct HomeBackground: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let dark = scheme == .dark
+        LinearGradient(
+            colors: dark ? [Color(red: 0.10, green: 0.12, blue: 0.21), Color(red: 0.06, green: 0.06, blue: 0.09)]
+                : [Color(red: 0.91, green: 0.93, blue: 1), Color(uiColor: .systemGroupedBackground)],
+            startPoint: .topLeading, endPoint: .center
+        )
+        .ignoresSafeArea()
+    }
+}
+
+struct AgentPane: View {
+    let character: AgentCharacter?
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+
+    var body: some View {
+        LinearGradient(
+            colors: [Color(red: 0.17, green: 0.19, blue: 0.30), Color(red: 0.12, green: 0.13, blue: 0.20)],
+            startPoint: .leading, endPoint: .trailing
+        )
+        .overlay {
+            if let character, !opaque {
+                RadialGradient(
+                    colors: [Color(uiColor: Theme.Color.characterLight(character.light)).opacity(0.21), .clear],
+                    center: UnitPoint(x: 0.12, y: 0.5), startRadius: 0, endRadius: 64
+                )
+            }
+        }
+    }
+}
+
+struct AgentTitle: View {
+    let task: NiruxCloud.TaskSummary
+    let activity: TaskList.Activity
+    let step: NiruxCloud.Step?
+    let animates: Bool
+    @State private var visible = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 14))
+        layout {
+            AgentBadge(
+                character: task.role?.character, state: activity.pose, side: 60,
+                moves: animates && visible && activity != .unknown && activity != .stopped
+            )
+            VStack(alignment: .leading, spacing: 4) {
+                Text(task.title)
+                    .font(.title3.bold())
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                HStack(spacing: 5) {
+                    Image(systemName: "square.stack.3d.up").accessibilityHidden(true)
+                    Text("\(task.space?.name ?? "No Space") · \(task.agentName)")
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                    Image(systemName: task.owner == .mac ? "laptopcomputer" : "cloud")
+                        .accessibilityLabel(task.owner == .mac ? "on your Mac" : "online")
+                }
+                .font(.footnote)
+                .foregroundStyle(.white.opacity(0.76))
+                let details = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 5))
+                details {
+                    HStack(spacing: 5) {
+                        Image(systemName: activity.symbol).accessibilityHidden(true)
+                        Text(activity.title)
+                    }
+                    .foregroundStyle(activity.tint)
+                    .layoutPriority(1)
+                    if activity == .working, let step {
+                        Text((typeSize.isAccessibilitySize ? "" : "· ") + step.shown)
+                            .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                            .foregroundStyle(.white.opacity(0.76))
+                    }
+                }
+                .font(.subheadline.weight(.medium))
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .foregroundStyle(.white)
+        .onScrollVisibilityChange(threshold: 0.1) { visible = $0 }
+    }
+}
+
+extension TaskList.Activity {
+    var pose: CharacterState {
+        switch self {
+        case .asking: .asking
+        case .working: .working
+        case .received, .idle, .stopped, .unknown: .idle
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .asking: Color(uiColor: Theme.Color.waiting)
+        case .working: Color(uiColor: Theme.Color.working)
+        default: .white.opacity(0.8)
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .asking: "bubble.left.fill"
+        case .received: "checkmark.circle"
+        case .working: "waveform"
+        case .idle: "circle"
+        case .stopped: "stop.circle"
+        case .unknown: "questionmark.circle"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .asking: "Needs you"
+        case .received: "Answer received"
+        case .working: "Working"
+        case .idle: "Idle"
+        case .stopped: "Stopped"
+        case .unknown: "Status unknown"
+        }
+    }
+}

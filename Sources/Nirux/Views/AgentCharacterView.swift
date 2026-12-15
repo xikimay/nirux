@@ -1,4 +1,13 @@
+#if os(macOS)
 import AppKit
+typealias CharacterHost = NSView
+typealias CharacterColor = NSColor
+#else
+import NiruxCore
+import UIKit
+typealias CharacterHost = UIView
+typealias CharacterColor = UIColor
+#endif
 
 /// What a character shows of its agent.
 enum CharacterState: Hashable {
@@ -21,7 +30,7 @@ enum CharacterState: Hashable {
 // MARK: - The drawing
 
 extension GlassFigure {
-    var light: NSColor {
+    var light: CharacterColor {
         guard case .agent(let character) = self else { return Theme.Color.accent }
         return Theme.Color.characterLight(character.light)
     }
@@ -37,6 +46,7 @@ extension GlassFigure {
     }
 }
 
+#if os(macOS)
 extension GlassFigure {
     /// The character at rest as an image `side` points wide, for ⌘P.
     @MainActor
@@ -54,9 +64,10 @@ extension GlassFigure {
         return image
     }
 }
+#endif
 
 extension CharacterState {
-    var ringColour: NSColor? {
+    var ringColour: CharacterColor? {
         switch self {
         case .working: Theme.Color.working
         case .asking: Theme.Color.waiting
@@ -91,7 +102,7 @@ extension CharacterState {
 /// A glass character (docs/kept-agents.md): its outline in glass, the light
 /// inside, two eyes, and its state's ring. It takes no click: its row, its
 /// place on the rail or among the sleepers does.
-final class AgentCharacterView: NSView {
+final class AgentCharacterView: CharacterHost {
     let figure: GlassFigure
     /// Set alone, it shows at once; `play(from:since:)` plays the change.
     var state: CharacterState {
@@ -149,8 +160,12 @@ final class AgentCharacterView: NSView {
         self.state = state
         self.showsZ = showsZ
         self.moves = moves
-        super.init(frame: NSRect(x: 0, y: 0, width: side, height: side))
+        super.init(frame: CGRect(x: 0, y: 0, width: side, height: side))
+        #if os(macOS)
         wantsLayer = true
+        #else
+        isUserInteractionEnabled = false
+        #endif
         build(side: side)
         draw()
     }
@@ -158,12 +173,14 @@ final class AgentCharacterView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    #if os(macOS)
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         z.contentsScale = window?.backingScaleFactor ?? z.contentsScale
     }
+    #endif
 
     private func build(side: CGFloat) {
         let unit = GlassFigure.unit
@@ -172,7 +189,11 @@ final class AgentCharacterView: NSView {
         stage.bounds = CGRect(x: 0, y: 0, width: unit, height: unit)
         stage.position = CGPoint(x: side / 2, y: side / 2)
         // The drawing's y goes down.
+        #if os(macOS)
         stage.transform = CATransform3DMakeScale(side / unit, -side / unit, 1)
+        #else
+        stage.transform = CATransform3DMakeScale(side / unit, side / unit, 1)
+        #endif
         let square = stage.bounds
 
         ring.frame = square
@@ -206,7 +227,7 @@ final class AgentCharacterView: NSView {
         var toRim = CGAffineTransform(translationX: -rim.frame.minX, y: -rim.frame.minY)
         edge.path = outline.copy(using: &toRim)
         edge.fillColor = nil
-        edge.strokeColor = NSColor.white.cgColor
+        edge.strokeColor = CharacterColor.white.cgColor
         edge.lineWidth = 0.9
         rim.mask = edge
 
@@ -231,7 +252,7 @@ final class AgentCharacterView: NSView {
             holder.position = centre
             let open = CAShapeLayer()
             open.path = CGPath(ellipseIn: CGRect(x: box.midX - eye.radius, y: box.midY - eye.radius, width: eye.radius * 2, height: eye.radius * 2), transform: nil)
-            open.fillColor = NSColor.white.cgColor
+            open.fillColor = CharacterColor.white.cgColor
             let shut = CAShapeLayer()
             let lid = CGMutablePath()
             lid.move(to: CGPoint(x: box.midX - eye.shutHalfWidth, y: box.midY + 0.1))
@@ -251,6 +272,7 @@ final class AgentCharacterView: NSView {
         eyes.addSublayer(look)
         stage.addSublayer(eyes)
         body.addSublayer(stage)
+        #if os(macOS)
         layer?.addSublayer(body)
 
         guard showsZ else { return }
@@ -263,6 +285,9 @@ final class AgentCharacterView: NSView {
         z.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
         z.frame = CGRect(x: side - 4, y: side - 7, width: 8, height: ceil(font.boundingRectForFont.height))
         layer?.addSublayer(z)
+        #else
+        layer.addSublayer(body)
+        #endif
     }
 
     /// The state at rest, and its eyes reading while it works.
@@ -353,7 +378,11 @@ final class AgentCharacterView: NSView {
         }
         if state == .asking {
             // 6 points up in a row's 26.
+            #if os(macOS)
             let lift = bounds.height * 6 / 26
+            #else
+            let lift = -bounds.height * 6 / 26
+            #endif
             let hop = CAKeyframeAnimation(keyPath: "transform")
             hop.values = [
                 CATransform3DIdentity,
@@ -404,6 +433,7 @@ final class AgentCharacterView: NSView {
         }
     }
 
+    #if os(macOS)
     /// Its eyes turn to `point` (in this view), at most a point and a half
     /// of the drawing; nil: straight ahead. Not while it sleeps or reads.
     func look(at point: NSPoint?, animated: Bool = true) {
@@ -430,6 +460,7 @@ final class AgentCharacterView: NSView {
         turn.timingFunction = CAMediaTimingFunction(name: .easeOut)
         look.add(turn, forKey: Self.lookKey)
     }
+    #endif
 
     private func closeEyes(from opening: CGFloat, at start: CFTimeInterval) {
         let shutAt = Self.eyesShutAfter
