@@ -27,8 +27,9 @@ extension ProductRegisterView {
         }
         paragraph(item.brief.title, font: Theme.Font.display, color: Theme.Color.textPrimary)
         if !item.brief.detail.isEmpty { paragraph(item.brief.detail) }
-        page.label(item.stage.rawValue.capitalized, NSRect(x: 20, y: y + 5, width: body - 83, height: 18),
-                   font: Theme.Font.bodyEmphasized, color: editable ? Theme.Color.accent : Theme.Color.success)
+        let tint = item.isDropped ? Theme.Color.textSecondary : editable ? Theme.Color.accent : Theme.Color.success
+        page.label(item.isDropped ? "Dropped" : item.stage.rawValue.capitalized, NSRect(x: 20, y: y + 5, width: body - 140, height: 18),
+                   font: Theme.Font.bodyEmphasized, color: tint)
         if editable {
             page.button("Edit…", NSRect(x: w - 84, y: y, width: 68, height: 24)) { [weak self] in self?.edit(item) }
             page.button("Drop…", NSRect(x: w - 152, y: y, width: 68, height: 24)) { [weak self] in self?.drop(item) }
@@ -188,7 +189,7 @@ extension ProductRegisterView {
         let action: String
         if item.isClosed { action = item.isDropped ? "View history" : "View proof" }
         else if blocked { action = waiting(item) ? "Decision needed" : "Prerequisites" }
-        else if item.check?.passed == true { action = "Deliver…" }
+        else if item.isProven { action = "Deliver…" }
         else if item.check?.passed == false { action = "Retry…" }
         else if item.sessions.isEmpty { action = "Delegate…" }
         else { action = asked == nil ? "Add criterion…" : "Verify…" }
@@ -199,7 +200,6 @@ extension ProductRegisterView {
                 return
             }
             if item.isClosed { self?.history(item) }
-            else if item.check?.passed == true { self?.deliver(item) }
             else if item.sessions.isEmpty && item.check == nil { self?.delegate(item) }
             else { self?.verify(item) }
         }

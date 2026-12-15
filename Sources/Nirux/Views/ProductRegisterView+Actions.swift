@@ -132,8 +132,12 @@ extension ProductRegisterView {
         if let first = register.outstanding(for: item).first {
             return show(register, selecting: first.id)
         }
-        if item.check?.passed == true { return deliver(item) }
-        guard let criterion = item.unchecked else { return edit(item) }
+        if item.isProven { return deliver(item) }
+        guard let criterion = item.unchecked else {
+            guard let awaited = item.brief.criteria.first(where: { !item.holds($0) }) else { return edit(item) }
+            shell?.showToast("Waits for: \(awaited.text)")
+            return
+        }
         let form = ProductForm()
         let outcome = form.popup("Result", ["Choose a result", "Passed", "Failed"])
         let note = form.text("What did you observe?", "")

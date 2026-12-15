@@ -294,6 +294,8 @@ final class ProductRegisterTests: XCTestCase {
             try answer("Drop") { try field("Why", in: $0).stringValue = "Not this quarter" }
             XCTAssertEqual(view.group(try XCTUnwrap(view.selected)), "Dropped")
             XCTAssertTrue(shows("0 / 0 delivered"))
+            XCTAssertNotNil(UIFlowHarness.descendant(of: view.inspector, as: NSTextField.self) { $0.stringValue == "Dropped" })
+            XCTAssertNil(UIFlowHarness.descendant(of: view.inspector, as: NSTextField.self) { $0.stringValue == "Proof" })
             view.verify(try XCTUnwrap(view.selected))
             harness.waitUntil("the history opens") { harness.window.attachedSheet != nil }
             let history = try XCTUnwrap(harness.window.attachedSheet?.contentView)
