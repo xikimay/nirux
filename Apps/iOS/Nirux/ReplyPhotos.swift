@@ -6,11 +6,12 @@ import UniformTypeIdentifiers
 
 struct ReplyPhotos {
     var pictures: [NiruxCloud.Picture] = []
+    var missing: [UUID] = []
     var loading = false
     var failure: String?
 
     func canSend(_ text: String) -> Bool {
-        !loading && (!pictures.isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        !loading && missing.isEmpty && (!pictures.isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     enum Source: Equatable {
@@ -71,7 +72,7 @@ struct ReplyPhotoPicker: View {
                 } label: {
                     Label("Attach images", systemImage: "photo.on.rectangle").labelStyle(.iconOnly)
                 }
-                .disabled(supported != true)
+                .disabled(supported != true || !photos.missing.isEmpty)
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)
                 .controlSize(.large)
@@ -128,6 +129,12 @@ struct ReplyPhotoPreviews: View {
     @Binding var photos: ReplyPhotos
 
     var body: some View {
+        if !photos.missing.isEmpty {
+            Label("This draft has missing photos. Remove them to attach replacements or send without them.",
+                  systemImage: "exclamationmark.triangle")
+                .font(.footnote)
+            Button("Remove missing photos") { photos.missing = [] }
+        }
         if let failure = photos.failure {
             Text(failure).font(.footnote).foregroundStyle(.orange)
         }
@@ -190,6 +197,10 @@ struct ReplyPhoto: View {
         .task(id: attempt) {
             guard image == nil else { return }
             failure = nil
+            if let local = list.notes.pictures([id]).first, let decoded = UIImage(data: local.bytes) {
+                image = decoded
+                return
+            }
             do {
                 let picture = try await list.link.call { [id, task] in try await $0.image(id, of: task) }
                 guard let decoded = UIImage(data: picture.bytes) else { throw CocoaError(.fileReadCorruptFile) }
