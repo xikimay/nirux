@@ -79,6 +79,14 @@ extension ProductTask {
         apply(Event(time: time, by: author, change: change))
     }
 
+    /// A line this build writes: `record`'s by its author, `settle`'s by Nirux.
+    static func writes(_ author: Author, _ change: Change) -> Bool {
+        switch change {
+        case .session, .pullRequest, .fact, .again, .delivered, .resumed: author == .nirux
+        default: may(author, change)
+        }
+    }
+
     private static func may(_ author: Author, _ change: Change) -> Bool {
         switch change {
         case .created, .brief, .criterion: author == .user || author == .lead
@@ -92,7 +100,7 @@ extension ProductTask {
     /// Records what `evidence` changes and says how the task reads then, so a row asks for nothing the journal doesn't
     /// hold. A session, its pull request, a pull request's new standing; then, when the evidence says of each session
     /// whether it is open or closed: a fact that turned, an attestation older than the code, new work on a delivered
-    /// task, the delivery once the task is proven and its work stopped.
+    /// task, the delivery once the task is proven, its work stopped and its row can say so.
     @discardableResult
     public mutating func settle(_ evidence: Evidence, at time: TimeInterval) -> Reading {
         guard !isNewer else { return reading(evidence) }
@@ -117,7 +125,8 @@ extension ProductTask {
         }
         let hasStopped = sessions.isEmpty || isBuilt
         if deliveredAt != nil, !hasStopped { note(.resumed, at: time) }
-        if isProven, deliveredAt == nil, !isDropped, hasStopped { note(.delivered, at: time) }
+        let isQuiet = evidence.sessions.allSatisfy { $0.state == .idle }
+        if isProven, deliveredAt == nil, !isDropped, hasStopped, isQuiet { note(.delivered, at: time) }
         return reading(evidence)
     }
 

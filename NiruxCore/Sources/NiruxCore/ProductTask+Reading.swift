@@ -68,7 +68,8 @@ extension ProductTask {
         public let closed: Set<String>
         /// The titles of the sessions planned in its feature.
         public let planned: [String]
-        /// Its sessions' pull requests as last read, each once.
+        /// Its sessions' pull requests and those its journal holds, as last read, each once: the app reads one until a
+        /// nightly carries it.
         public let pullRequests: [PullRequest]
         /// Where the Lead read the brief it proposed.
         public let source: String?
@@ -112,13 +113,15 @@ extension ProductTask {
         public let since: TimeInterval?
     }
 
-    /// Its work stopped: no pull request is open, each session's own is read, and a session without one closed or
-    /// sent its result.
+    /// Its work stopped: no pull request is open, and each session merged its own or closed; one without any closed
+    /// or sent its result.
     func isBuilt(_ evidence: Evidence) -> Bool {
         !sessions.isEmpty && evidence.covers(sessions) && !pullRequests.contains { $0.standing == .open }
             && sessions.allSatisfy { session in
-                if let url = session.pullRequest { return pullRequests.contains { $0.url == url } }
-                return evidence.sessions.first { $0.workspaceID == session.workspaceID }?.hasReported ?? true
+                let live = evidence.sessions.first { $0.workspaceID == session.workspaceID }
+                guard let url = session.pullRequest else { return live?.hasReported ?? true }
+                guard let pullRequest = pullRequests.first(where: { $0.url == url }) else { return false }
+                return live == nil || pullRequest.mergedAt != nil
             }
     }
 

@@ -124,13 +124,14 @@ struct ProductTaskTests {
         var task = try tried()
         task.settle(mac(.merged), at: 4)
         try task.record(attested, by: .user, at: 6)
-        let delivered = task.settle(mac(.merged), at: 6)
-        #expect(delivered.state == .delivered && delivered.since == 6)
+        let talking = Evidence(sessions: [session("mac", .working, since: 5)], pullRequests: [pull(7, .merged)])
+        #expect(task.settle(talking, at: 6).state == .working)
+        let delivered = task.settle(mac(.merged), at: 7)
+        #expect(delivered.state == .delivered && delivered.since == 7, "delivered once its row can say so")
 
         let journal = task.events
-        let talking = task.settle(Evidence(sessions: [session("mac", .working, since: 7)], pullRequests: [pull(7, .merged)]), at: 7)
-        #expect(talking.state == .working && talking.station == .build)
-        #expect(task.settle(Evidence(sessions: [session("mac")]), at: 7) == delivered)
+        #expect(task.settle(talking, at: 8).station == .build)
+        #expect(task.settle(Evidence(sessions: [session("mac")]), at: 8) == delivered)
         #expect(task.events == journal, "its session talks again, or a read loses its pull request: the delivery stays")
 
         let more = { (pulls: [Evidence.PullRequest]) in
@@ -166,6 +167,8 @@ struct ProductTaskTests {
         try early.record(attested, by: .user, at: 3)
         #expect(early.settle(Evidence(sessions: [session("mac")]), at: 3).state == .unattended)
         #expect(early.settle(Evidence(sessions: [session("mac", pull: url(7))]), at: 4).state == .unattended, "its pull request isn't read")
+        #expect(early.settle(mac(.closed), at: 4).state == .unattended, "closed without a merge, its session still open")
+        #expect(read(early, Evidence(closed: ["mac"], pullRequests: [pull(7, .closed)])).state == .delivered)
         #expect(early.settle(mac(.merged), at: 5).phrase == attest, "signed before Nirux saw the merge")
     }
 
@@ -310,6 +313,10 @@ struct ProductTaskTests {
         #expect(task.events == journal, "a read that lost a session takes nothing back")
         task.settle(Evidence(sessions: two, closed: ["ios"], pullRequests: [pull(7, .carried), pull(8, .checksRunning)]), at: 9)
         #expect(task.criteria.allSatisfy { !$0.holds }, "the closed pull request was opened again")
+
+        var partial = try tried()
+        #expect(partial.settle(mac(.merged), at: 4).phrase == attest)
+        #expect(partial.settle(Evidence(pullRequests: [pull(7, .merged)]), at: 5).state == .unattended, "nothing asked of a read that lost it")
     }
 
     @Test func pullRequestsOfTwoRepositoriesWithOneNumberAreTwoAndEachIsReadOnce() throws {
@@ -368,6 +375,7 @@ struct ProductTaskTests {
         #expect(ProductTask(id: "pair", events: Array(read.dropFirst())) == nil, "a journal starts with its creation")
 
         let later = [
+            #"{"t":7,"by":"reviewer","change":{"attested":{"criterion":"tried","witness":{"build":"b","device":"d","note":"n"}}}}"#,
             #"{"t":7,"by":"user","change":{"criterion":{"id":"store","means":"testflight","text":"It is on TestFlight"}}}"#,
             #"{"t":7,"by":"user","change":{"withdrawn":{"criterion":"tried"}}}"#,
             #"{"t":7,"by":{"agent":"mac"},"change":{"note":{"text":"x"}}}"#,
@@ -380,6 +388,7 @@ struct ProductTaskTests {
             #expect(throws: Refusal.newer) { try kept.record(.note(text: "x"), by: .user, at: 8) }
             #expect(kept.settle(more, at: 8).phrase == "Kept by a newer Nirux")
             #expect(kept.isNewer && kept.events == events)
+            #expect(ProductTask(id: "pair", events: [events[events.count - 1]] + read)?.isNewer == true, "created by a later build")
         }
     }
 }

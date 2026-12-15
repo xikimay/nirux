@@ -46,19 +46,23 @@ a person's, the Lead's or an agent's change. `settle` adds what Nirux reads in
 asks the user for something the journal doesn't hold yet: a session, its pull
 request, a pull request's new standing, a fact that turned, an attestation the
 code outran, new work on a delivered task, the delivery once the task is
-proven and its work stopped.
+proven, its work stopped and its row can say so (no session works, asks or
+failed).
 
 Evidence is what the app reads when it looks, and it can be partial:
 
 - A session is open (listed with its state) or closed (named in `closed`). One
   the evidence names neither way is unknown, and nothing is concluded: the
   app names closed every session of the task that is open no more.
-- A session's work is over once its pull request is read and no longer open
-  or, with none, once it closed or sent its result. Its pull request stays in
-  the journal: a later read that misses it changes nothing.
+- A session's work is over once its pull request merged, or once it closed
+  with that pull request closed; with none, once it closed or sent its
+  result. Its pull request stays in the journal: a later read that misses it
+  changes nothing.
 - A pull request is told from the others by its URL: a space has several
   repositories. Merged and carried by a nightly are final; a read that says
-  otherwise changes nothing.
+  otherwise changes nothing. The app reads each one the journal holds until
+  a nightly carries it; one of a repository that ships no nightly counts as
+  carried once merged.
 - Times are this Mac's clock: a merge counts from when Nirux saw it. An
   attestation signed before that is asked again.
 
@@ -79,10 +83,11 @@ dropped task back as it was, and asks a delivered one's attestations again;
 it is refused on a task still in progress, and on a delivered one no person
 tried, since what is missing there is a criterion.
 
-A journal line this build can't read (a later build's change, means of proof,
-author or time) freezes the task here: no change, no `settle`, and its row
-says a newer Nirux keeps it. The file is only ever added to, so that line
-stays as written.
+A journal line this build wouldn't have written (a later build's change,
+means of proof, author or time, or a change that isn't its author's) freezes
+the task here: no change, no `settle`, and its row says a newer Nirux keeps
+it. A task a later build created is kept the same way. The file is only ever
+added to, so that line stays as written.
 
 ## The reading
 

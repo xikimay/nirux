@@ -26,9 +26,10 @@ public struct ProductTask: Hashable, Sendable, Identifiable {
     /// Its journal holds a change a later build wrote: this build leaves the task alone.
     public internal(set) var isNewer = false
 
-    /// The task as its journal tells it; nil for a journal that doesn't start with its creation.
+    /// The task as its journal tells it; nil when the journal starts with another line than its creation or a later
+    /// build's.
     public init?(id: String, events: [Event]) {
-        guard events.first?.change == .created else { return nil }
+        guard let first = events.first?.change, first == .created || first == .unread else { return nil }
         self.id = id
         for event in events { apply(event) }
     }
@@ -128,7 +129,7 @@ public struct ProductTask: Hashable, Sendable, Identifiable {
     public struct PullRequest: Hashable, Sendable {
         public enum Standing: String, Codable, Sendable {
             case open, closed, merged
-            /// A nightly carries it.
+            /// A nightly carries it; of a repository that ships none, as soon as merged.
             case carried
         }
 
@@ -208,13 +209,18 @@ extension ProductTask.Change {
 }
 
 extension ProductTask.Event {
-    /// Any line that is an object: what this build can't read of it makes it `unread`, so a later build's line is
-    /// never skipped like one a crash cut.
+    /// Any line that is an object. One this build wouldn't have written (a change, an author or a time it can't
+    /// read, a change that isn't its author's) is `unread`, so a later build's line is never skipped like one a
+    /// crash cut.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let time = try? container.decode(TimeInterval.self, forKey: .time)
         let author = try? container.decode(ProductTask.Author.self, forKey: .by)
         let change = try? container.decode(ProductTask.Change.self, forKey: .change)
-        self.init(time: time ?? 0, by: author ?? .nirux, change: time == nil || author == nil ? .unread : change ?? .unread)
+        guard let time, let author, let change, ProductTask.writes(author, change) else {
+            self.init(time: time ?? 0, by: author ?? .nirux, change: .unread)
+            return
+        }
+        self.init(time: time, by: author, change: change)
     }
 }
