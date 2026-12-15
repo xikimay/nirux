@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert'
 import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
+import { stripVTControlCharacters } from 'node:util'
 import { createServer } from 'node:http'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -34,7 +35,9 @@ async function checkCodex() {
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   const turns = []
+  let output = ''
   const terminals = new Terminals(workspace, [process.execPath, process.argv[1]], (key, id, data) => {
+    output = (output + data).slice(-6000)
     if (data.includes('\x1b[6n')) terminals.input(key, id, '\x1b[1;1R')
   }, () => {}, (task, message) => turns.push([task.thread, message]))
   try {
@@ -51,6 +54,7 @@ async function checkCodex() {
       NO_PROXY: '127.0.0.1', HTTPS_PROXY: 'http://127.0.0.1:1', HTTP_PROXY: 'http://127.0.0.1:1' })
     writeFileSync(join(dir, 'config.toml'), [
       'model_provider="fixture"', 'model="gpt-5.4"', 'check_for_update_on_startup=false',
+      ...(process.platform === 'win32' ? ['[windows]', 'sandbox="unelevated"'] : []),
       '[model_providers.fixture]', 'name="Fixture"', 'wire_api="responses"',
       'base_url="http://127.0.0.1:' + server.address().port + '/v1"',
       '[projects.' + JSON.stringify(task.path) + ']', 'trust_level="trusted"'
@@ -71,6 +75,9 @@ async function checkCodex() {
     await waitUntil(() => turns.length === 2)
     assert.deepEqual(turns, [[thread, 'Fixture answer.'], [thread, 'Fixture answer.']])
     console.log('Codex completed a prompt and a queued reply on the same thread using a local model fixture.')
+  } catch (error) {
+    console.error(stripVTControlCharacters(output).slice(-1500))
+    throw error
   } finally {
     for (const key of terminals.runs.keys()) terminals.stop(key)
     server.close()

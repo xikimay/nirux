@@ -129,9 +129,10 @@ function sidebar() {
         const row = button('', () => cloud ? remote(task) : select(task), 'row' + (current ? ' active' : ''))
         const phase = cloud ? task.status : state.runs[task.id]?.status || 'stopped'
         const text = node('span')
-        const info = cloud ? [machine(task), task.space?.name, task.readOnly ? 'Profile' : status(phase)] :
+        const info = cloud ? [machine(task), task.space?.name] :
           [task.agent, status(phase), task.private && 'Private']
         text.append(node('b', task.title), node('small', info.filter(Boolean).join(' · ')))
+        if (cloud) text.append(node('small', task.readOnly ? 'Read-only profile' : status(phase)))
         if (kept) row.append(avatar(task.character || task.role?.character || task.profile?.character))
         row.append(text, node('i', undefined, 'dot ' + phase))
         row.title = [task.title, text.lastChild.textContent].join(' · ')
@@ -156,7 +157,9 @@ function sidebar() {
 }
 
 function waiting() {
-  return state.tasks.filter(t => state.runs[t.id]?.status === 'needs-you')
+  const localTasks = state.tasks.filter(t => state.runs[t.id]?.status === 'needs-you')
+  const shared = (state.cloud.rows || []).filter(t => t.status === 'needs-you' && !t.here && !t.readOnly)
+  return [...localTasks, ...shared]
 }
 
 function render() {
@@ -206,7 +209,11 @@ $('#new').onclick = () => compose(spaceId)
 $('#open').onclick = $('#first').onclick = open
 $('#waiting').onclick = () => {
   const tasks = waiting()
-  if (tasks.length) select(tasks[(tasks.findIndex(t => t.id === local) + 1) % tasks.length])
+  if (!tasks.length) return
+  const current = thread.selected?.id || local
+  const next = tasks[(tasks.findIndex(t => t.id === current) + 1) % tasks.length]
+  if (next.owner) remote(next)
+  else select(next)
 }
 $('#search').oninput = sidebar
 $('#search').onkeydown = event => {

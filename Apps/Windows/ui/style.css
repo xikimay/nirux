@@ -28,7 +28,7 @@ kbd { font-family: inherit; float: right; opacity: .8; color: inherit }
 header, .brand, .heading, #tabs, .actions, .section, .row, .device { display: flex; align-items: center; gap: 10px }
 header { padding: 11px 18px; border-bottom: 1px solid var(--line); background: #20232a }
 .brand { font-weight: 650; font-size: 18px; width: 242px }
-.brand img { width: 32px }
+.brand img { width: 32px; border-radius: 8px }
 #search { margin: auto; width: min(33%, 430px); background: #1012188c; text-align: center }
 #waiting { color: var(--amber); border: none; background: transparent }
 #cloud.online { color: #98e3c2 }
@@ -89,3 +89,9 @@ label input:not([type=checkbox]), select, textarea { width: 100%; margin-top: 6p
 #offer img { width: min(100%, 320px); display: block; margin: 10px auto }
 #offer strong { font-size: 26px; letter-spacing: 3px; display: block }
 #notice { position: fixed; inset: auto 20px 24px auto; margin: 0; padding: 14px 18px; border: 1px solid #ffffff24; border-radius: 10px; max-width: 530px; overflow-wrap: anywhere; background: #373947; color: white; box-shadow: 0 8px 25px #0006 }
+
+@media (max-height: 740px) {
+  #compose { padding: 18px 24px }
+  #compose label { margin: 10px 0 }
+  #compose textarea { height: 96px }
+}

@@ -1,12 +1,46 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { createHash, createHmac, generateKeyPairSync, randomUUID, sign } from 'node:crypto'
+import jsQR from 'jsqr'
+import { PNG } from 'pngjs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Cloud, desktop } from '../src/cloud.mjs'
 import { Sharing, newSharing } from '../src/sharing.mjs'
 
 const source = process.env.NIRUX_CLOUD_FIXTURE
+
+async function pair(api, owner) {
+  const { id, qr } = await owner.offer({ id: 'phones', secret: 'phone-secret' })
+  const image = PNG.sync.read(Buffer.from(qr.split(',')[1], 'base64'))
+  const url = new URL(jsQR(new Uint8ClampedArray(image.data), image.width, image.height).data)
+  assert.equal(url.searchParams.get('device'), id)
+  const secret = Buffer.from(url.searchParams.get('secret'), 'base64url')
+  const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+  const { x, y } = publicKey.export({ format: 'jwk' })
+  const point = Buffer.concat([Buffer.of(4), Buffer.from(x, 'base64url'), Buffer.from(y, 'base64url')])
+  const proof = createHmac('sha256', secret).update(point).digest('base64url')
+  const code = String(createHash('sha256').update(point).digest().readUInt32BE() % 1000000).padStart(6, '0')
+  const post = async (action, body) => {
+    const result = await api.request('/devices/' + id + '/' + action, {
+      method: 'POST', headers: { authorization: 'Bearer unpaired' }, body: JSON.stringify(body)
+    })
+    assert.ok(result.ok, action + ' returned ' + result.status)
+    return result.json()
+  }
+  const claim = await post('claim', { name: 'Test phone', publicKey: point.toString('base64url'), proof })
+  assert.equal(claim.code, code)
+  assert.equal((await owner.device(id, 'read')).code, code)
+  await assert.rejects(owner.device(id, 'approve', code === '000000' ? '111111' : '000000'))
+  assert.equal((await owner.device(id, 'approve', code)).state, 'approved')
+  const { challenge } = await post('challenge')
+  const signed = Buffer.from('nirux device token\n' + id + '\n' + challenge)
+  const signature = sign('sha256', signed, privateKey).toString('base64url')
+  const { token } = await post('token', { challenge, signature })
+  const request = (path, body) => api.request(path, { headers: { authorization: 'Bearer ' + token },
+    method: body ? 'POST' : 'GET', body: JSON.stringify(body) })
+  return { id, request }
+}
 
 function pc(server, alias, previous) {
   const space = previous?.space || { name: 'Atlas', id: randomUUID() }
@@ -71,13 +105,16 @@ test('Cloud #40 with PGlite · one Mac, two PCs, phone, same names, restart and 
     await again.sharing.sync(caps)
     assert.equal(again.state.lines[0].id, first.id)
     assert.deepEqual(again.received, [])
-    const direct = (line, text) => f.post('/tasks/' + line.id + '/direct', { type: 'send',
-      message: { id: randomUUID(), target: line.target, mode: 'send', text, images: [] } }, true)
+    const phone = await pair(f.api, a)
+    assert.equal((await phone.request('/tasks')).status, 200)
+    const direct = (line, text) => phone.request('/tasks/' + line.id + '/direct', { type: 'send',
+      message: { id: randomUUID(), target: line.target, mode: 'send', text, images: [] } })
     assert.equal((await direct(first, 'From phone')).status, 200)
     await again.sharing.sync(caps)
     assert.deepEqual(again.received, [[one.task.thread, 'From phone']])
     assert.equal((await direct(second, 'Revoked')).status, 200)
-    await a.device(f.device, 'remove')
+    await a.device(phone.id, 'remove')
+    assert.equal((await phone.request('/tasks')).status, 401)
     await two.sharing.sync(caps)
     assert.deepEqual(two.received, [])
     assert.ok((await b.journal(second.id)).some(e => e.type === 'direct.receipt' && e.data.state === 'refused'))
