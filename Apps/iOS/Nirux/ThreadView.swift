@@ -125,7 +125,14 @@ struct ThreadView: View {
             if line.phase == .recorded(.cancelled), text.isEmpty, images.isEmpty {
                 ThreadDelivery.cancelled.frame(maxWidth: .infinity, alignment: .trailing)
             } else {
-                ThreadReply(text: text, delivery: delivery(line)) {
+                VStack(alignment: .trailing, spacing: 0) {
+                    ThreadReply(text: text, delivery: delivery(line)) {
+                        ForEach(images, id: \.self) { id in
+                            if line.phase != .local || list.notes.missing([id]).isEmpty {
+                                ReplyPhoto(id: id, task: task.id, list: list)
+                            }
+                        }
+                    }
                     if line.phase == .local, let id = line.message {
                         switch list.directProblem(id) {
                         case .held(let reason):
@@ -133,11 +140,6 @@ struct ThreadView: View {
                         case .retry(let reason):
                             ThreadDelivery.failed(reason: reason, retry: { list.retryDirect(id) })
                         case nil: EmptyView()
-                        }
-                    }
-                    ForEach(images, id: \.self) { id in
-                        if line.phase != .local || list.notes.missing([id]).isEmpty {
-                            ReplyPhoto(id: id, task: task.id, list: list)
                         }
                     }
                 }

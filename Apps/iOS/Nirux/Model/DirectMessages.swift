@@ -117,10 +117,9 @@ extension TaskList {
                     localFailures[letter.id] = nil
                     continue
                 }
-                let pending = letter.phase == .cancelling
-                    ? "Cancellation unconfirmed. The Mac may still receive this message."
-                    : "On this iPhone. Cloud hasn’t confirmed this message."
-                localFailures[letter.id] = pending + " " + why
+                localFailures[letter.id] = letter.phase == .cancelling
+                    ? "Cancellation unconfirmed. The Mac may still receive this message. " + why
+                    : why
                 return
             }
         }
