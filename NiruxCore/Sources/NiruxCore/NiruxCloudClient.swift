@@ -50,19 +50,20 @@ public struct NiruxCloudClient: Sendable {
         try await capabilities().version
     }
 
-    public func capabilities() async throws -> (version: Int, direct: Bool) {
-        struct Spoken: Decodable {
-            let version: Int
-            let directMessagesV1: Bool?
-        }
+    public struct Capabilities: Decodable, Sendable {
+        public let version: Int
+        public let agentPresence: Int?
+        public let directMessagesV1: Bool?
+    }
+
+    public func capabilities() async throws -> Capabilities {
         do {
-            let spoken: Spoken = try await send("GET", "protocol", timeout: 15)
-            return (spoken.version, spoken.directMessagesV1 == true)
+            return try await send("GET", "protocol", timeout: 15)
         } catch Failure.answered(status: 404, _) {
             // A 404 is also what any other site answers: only a server
             // that lists its tasks is an older nirux-cloud.
             _ = try await tasks()
-            return (1, false)
+            return Capabilities(version: 1, agentPresence: nil, directMessagesV1: nil)
         }
     }
 
@@ -285,7 +286,7 @@ public struct NiruxCloudClient: Sendable {
         }
     }
 
-    private struct Readable<Value: Decodable>: Decodable {
+    struct Readable<Value: Decodable>: Decodable {
         let value: Value?
         init(from decoder: Decoder) throws { value = try? Value(from: decoder) }
     }

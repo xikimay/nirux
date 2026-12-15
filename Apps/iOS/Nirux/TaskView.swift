@@ -9,7 +9,7 @@ struct TaskView: View {
     @State private var live: LiveTask
     @State private var reading = ThreadReading.latest
     @State private var position = ScrollPosition(edge: .bottom)
-    @State private var photos: [String?: ReplyPhotos] = [:]
+    @State private var preparations: [String?: ReplyPhotos.Preparation] = [:]
     @State private var selection: ThreadState.Input?
     @State private var sending = false
     @State private var refusal: String?
@@ -44,7 +44,6 @@ struct TaskView: View {
         let saved = list.notes.value
         var waits = Set<String?>(saved.draftReplies(task.id))
         if !saved.text(task.id).isEmpty || !saved.pictures(task.id).isEmpty { waits.insert(nil) }
-        for (wait, attached) in photos where !attached.pictures.isEmpty { waits.insert(wait) }
         if state.input != .readOnly { waits.remove(state.reply?.id) }
         return waits.sorted { ($0 ?? "") < ($1 ?? "") }
     }
@@ -156,23 +155,13 @@ struct TaskView: View {
     }
 
     private func attachments(_ wait: String?) -> Binding<ReplyPhotos> {
-        Binding(get: {
-            if let cached = photos[wait] { return cached }
-            let ids = list.notes.value.pictures(task.id, wait: wait)
-            return ReplyPhotos(pictures: list.notes.pictures(ids), missing: list.notes.missing(ids))
-        }, set: { updated in
-            photos[wait] = updated
-            list.notes.attach(updated.pictures, in: task.id, wait: wait, missing: updated.missing)
-        })
+        list.notes.draftPhotos(task.id, wait: wait, preparing: $preparations[wait])
     }
 
     private var composer: some View {
         let state = state
         let wait = state.reply?.id
-        let draft = Binding(
-            get: { list.notes.value.text(task.id, wait: wait) },
-            set: { list.notes.value.edit($0, in: task.id, wait: wait) }
-        )
+        let draft = list.notes.draftText(task.id, wait: wait)
         let pictures = attachments(wait)
         let question = wait.flatMap { live.history.questions[$0] }
         let submit = { send(state.input, draft: draft, photos: pictures) }
@@ -224,8 +213,13 @@ struct TaskView: View {
         Task {
             refusal = await list.reply(submission.message, pictures: pictures, to: task, target: target) { live.digest.waits }
             if refusal == nil {
-                if draft.wrappedValue.hasPrefix(submission.text) { draft.wrappedValue.removeFirst(submission.text.count) }
-                if photos.wrappedValue.pictures.map(\.id) == submission.images { photos.wrappedValue = ReplyPhotos() }
+                if let wait = submission.wait {
+                    list.notes.clearSubmitted(submission, in: task.id)
+                    preparations[wait] = nil
+                } else {
+                    if draft.wrappedValue.hasPrefix(submission.text) { draft.wrappedValue.removeFirst(submission.text.count) }
+                    if photos.wrappedValue.pictures.map(\.id) == submission.images { photos.wrappedValue = ReplyPhotos() }
+                }
                 if selection == input && draft.wrappedValue.isEmpty { selection = nil }
                 if reading == .latest { position.scrollTo(edge: .bottom) }
             } else {
@@ -238,12 +232,7 @@ struct TaskView: View {
 
     private func reconcile() {
         guard let failed, failed.recorded(in: live.journal) else { return }
-        let wait = failed.wait
-        let draft = list.notes.value.text(task.id, wait: wait)
-        if failed.matches(draft: draft, images: list.notes.value.pictures(task.id, wait: wait)) {
-            list.notes.value.edit("", in: task.id, wait: wait)
-            attachments(wait).wrappedValue = ReplyPhotos()
-        }
+        list.notes.clearSubmitted(failed, in: task.id)
         self.failed = nil
         refusal = nil
     }

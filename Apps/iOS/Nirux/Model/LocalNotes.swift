@@ -2,6 +2,21 @@ import Foundation
 import NiruxCore
 import Observation
 
+struct ReplyPhotos {
+    struct Preparation {
+        var loading = false
+        var failure: String?
+    }
+
+    var pictures: [NiruxCloud.Picture] = []
+    var missing: [UUID] = []
+    var preparation = Preparation()
+
+    func canSend(_ text: String) -> Bool {
+        !preparation.loading && missing.isEmpty && (!pictures.isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+}
+
 @MainActor @Observable
 final class LocalNotes {
     private enum File {
@@ -21,7 +36,22 @@ final class LocalNotes {
         }
     }
 
+    func draftPhotos(_ task: String, wait: String?, preparation: ReplyPhotos.Preparation = .init()) -> ReplyPhotos {
+        let ids = value.pictures(task, wait: wait)
+        return ReplyPhotos(pictures: pictures(ids), missing: missing(ids), preparation: preparation)
+    }
+
+    func clearSubmitted(_ submission: ThreadSubmission, in task: String) {
+        let wait = submission.wait
+        guard submission.matches(draft: value.text(task, wait: wait), images: value.pictures(task, wait: wait)) else { return }
+        var updated = value
+        updated.edit("", in: task, wait: wait)
+        updated.attach([], in: task, wait: wait)
+        value = updated
+    }
+
     func attach(_ pictures: [NiruxCloud.Picture], in task: String, wait: String?, missing: [UUID] = []) {
+        if case .erased = file { return }
         for picture in pictures { images[picture.id] = picture }
         value.attach(pictures.map(\.id) + missing, in: task, wait: wait)
     }

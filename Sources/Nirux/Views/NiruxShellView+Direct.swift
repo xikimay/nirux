@@ -263,8 +263,7 @@ extension NiruxShellView {
 }
 
 extension NiruxShellView {
-    private func stoppedWorker(_ task: WorkspaceState, binding: CloudJournal.Conversation, journal: CloudJournal) -> ColumnState? {
-        let snapshot = readsProcesses()
+    func stoppedWorker(_ task: WorkspaceState, binding: CloudJournal.Conversation, journal: CloudJournal, snapshot: ProcessSnapshot) -> ColumnState? {
         guard directAllowed(task, journal: journal), case .stopped? = cloudAgent(in: task, snapshot: snapshot),
               let column = taskWorker(task, snapshot: snapshot), column.agentUUID == binding.worker, let pty = column.pty,
               !column.isRestartingShell, !needsCodexModeConfirmation(column, in: task), pty.taskResumeDraft == nil,
@@ -277,7 +276,7 @@ extension NiruxShellView {
     }
 
     private func canResumeDirect(_ task: WorkspaceState, binding: CloudJournal.Conversation, journal: CloudJournal) async -> Bool {
-        guard stoppedWorker(task, binding: binding, journal: journal) != nil,
+        guard stoppedWorker(task, binding: binding, journal: journal, snapshot: readsProcesses()) != nil,
               let agent = CodingAgent(rawValue: journal.agent.rawValue),
               let record = sessionLedger.session(agent: agent, sessionID: binding.session),
               record.workspaceID == task.id, record.agentUUID == binding.worker else { return false }
@@ -288,7 +287,7 @@ extension NiruxShellView {
     }
 
     private func resumeDirect(_ task: WorkspaceState, binding: CloudJournal.Conversation, journal: CloudJournal) -> Bool {
-        guard let column = stoppedWorker(task, binding: binding, journal: journal),
+        guard let column = stoppedWorker(task, binding: binding, journal: journal, snapshot: readsProcesses()),
               let agent = CodingAgent(rawValue: journal.agent.rawValue) else { return false }
         if let launch = column.deferredAgent?.launch {
             let live = Self.liveSessionIDs(in: workspaces)

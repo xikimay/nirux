@@ -108,6 +108,32 @@ final class PhoneDirectTests: XCTestCase {
         XCTAssertTrue(list.notes.value.letters.isEmpty)
     }
 
+    func testUnpairDuringLegacyPhotoUploadStopsRetriesRemainingImagesAndCommands() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let question = NiruxCloud.Wait(id: "w", ask: .reply(said: "Ready?"), answered: false)
+        let photos = try (0..<2).map { _ in try XCTUnwrap(NiruxCloud.Picture(id: UUID(), format: .jpeg, bytes: Data([1]))) }
+        for target in [TaskList.ReplyTarget.message, .wait(question)] {
+            for count in [1, 2] {
+                for expired in [false, true] {
+                    let list = try list()
+                    let owner = if case .message = target { "cloud" } else { "mac" }
+                    try await load(list, rows: [#"{"id":"a","title":"A","owner":"\#(owner)","wanted":"\#(owner)"}"#])
+                    let task = try XCTUnwrap(list.tasks.first)
+                    server.requests = []
+                    server.expireToken = expired
+                    server.onUpload = { list.forget() }
+                    let failure = await list.reply("OK", pictures: Array(photos.prefix(count)), to: task, target: target) { [question] }
+                    XCTAssertNotNil(failure)
+                    let again = await list.reply("OK", pictures: [], to: task, target: target) { [question] }
+                    XCTAssertNotNil(again)
+                    XCTAssertEqual(server.requests, [.upload(photos[0].id)])
+                    XCTAssertEqual(server.renewals, 0)
+                    XCTAssertTrue(list.tasks.isEmpty)
+                }
+            }
+        }
+    }
+
     func testMissingOrDamagedPictureIsLocalToItsLetterAndDraft() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         for damage in [false, true] {
@@ -196,7 +222,7 @@ final class PhoneDirectTests: XCTestCase {
 
 @MainActor
 private final class DirectServer {
-    enum Request: Equatable { case upload(UUID), send(UUID), cancel(UUID) }
+    enum Request: Equatable { case upload(UUID), send(UUID), cancel(UUID), command }
     static let token = #"{"token":"test","expiresAt":"2099-12-10T11:00:00.000Z"}"#
     var rows: [String] = []
     var requests: [Request] = []
@@ -225,6 +251,9 @@ private final class DirectServer {
         switch url.lastPathComponent {
         case "tasks": return response("[" + rows.joined(separator: ",") + "]")
         case "journal": return response("[]")
+        case "commands":
+            requests.append(.command)
+            return response(#"{"seq":1,"type":"message","data":{"from":"user","text":"OK"}}"#)
         case "challenge": return response(#"{"challenge":"c1","expiresAt":"x"}"#)
         case "token":
             renewals += 1
