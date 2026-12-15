@@ -12,10 +12,8 @@ struct TaskView: View {
     @State private var photos: [String?: ReplyPhotos] = [:]
     @State private var key = UUID()
     @State private var sending = false
-    @FocusState private var typing: Bool
     @State private var refusal: String?
     @State private var failed: ThreadSubmission?
-    @Environment(\.dynamicTypeSize) private var size
     @Environment(\.colorScheme) private var scheme
     @State private var confirmingStop = false
     @State private var showingDrafts = false
@@ -85,7 +83,6 @@ struct TaskView: View {
     var body: some View {
         conversation
             .task { await live.follow(through: list) }
-            .onChange(of: state.input) { typing = false }
             .onChange(of: reading) { markRead() }
             .onChange(of: live.digest, initial: true) { review() }
             .onChange(of: opening) { review() }
@@ -158,142 +155,26 @@ struct TaskView: View {
     }
 
     private var composer: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let note = refusal ?? live.trouble.map({ "Not live: \($0)" }) {
-                ScrollView {
-                    Label(note, systemImage: "exclamationmark.triangle").font(.footnote)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(maxHeight: 90)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-            if state.input == .readOnly {
-                HStack {
-                    availability.frame(maxWidth: .infinity, alignment: .leading)
-                    jumpToLatest
-                }
-                .padding(.vertical, 4)
-            } else {
-                if state.activity == .received, !typing {
-                    availability
-                }
-                HStack {
-                    if let reply = state.reply, let seq = live.history.questions[reply.id] {
-                        Button {
-                            position.scrollTo(id: seq, anchor: .top)
-                        } label: {
-                            ViewThatFits(in: .horizontal) {
-                                Label("View question", systemImage: "arrowshape.turn.up.left")
-                                Image(systemName: "arrowshape.turn.up.left")
-                            }
-                            .font(.subheadline.weight(.medium))
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(.rect)
-                        }
-                        .accessibilityLabel("View question")
-                    }
-                    if reading != .latest || typing { Spacer(minLength: 0) }
-                    jumpToLatest
-                    if typing {
-                        Button("Hide keyboard", systemImage: "keyboard.chevron.compact.down") { typing = false }
-                            .labelStyle(.iconOnly)
-                            .frame(minWidth: 44, minHeight: 44)
-                    }
-                }
-                editor(state.input)
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(Color(uiColor: .secondarySystemGroupedBackground))
-        .overlay(alignment: .top) { Divider() }
-    }
-
-    @ViewBuilder private var jumpToLatest: some View {
-        if reading != .latest {
-            let recent = reading == .newActivity
-            Button {
-                reading = .latest
-                position.scrollTo(edge: .bottom)
-            } label: {
-                Image(systemName: recent ? "arrow.down.circle.fill" : "arrow.down.circle")
-                    .font(.title2)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(.rect)
-            }
-            .accessibilityLabel(recent ? "Go to new activity" : "Go to latest message")
-        }
-    }
-
-    private var availability: some View {
-        HStack(spacing: 12) {
-            Image(systemName: state.activity.symbol)
-                .font(.title3)
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                switch state.activity {
-                case .received:
-                    notice("Answer received", detail: "Waiting for the agent to read it.", compact: "Answer sent")
-                case .stopped:
-                    notice("Session stopped on your Mac", detail: "Resume on your Mac to continue.", compact: "Stopped on Mac")
-                case .asking:
-                    notice("Permission requested", detail: "Review the request in the conversation.", compact: "Review request")
-                default:
-                    notice(
-                        state.activity == .working ? "Working on your Mac" : "No open question",
-                        detail: "You can reply here when the agent asks.", compact: "No open question"
-                    )
-                }
-            }
-        }
-        .font(.subheadline)
-        .accessibilityElement(children: .combine)
-    }
-
-    @ViewBuilder private func notice(_ title: String, detail: String, compact: String) -> some View {
-        if size.isAccessibilitySize {
-            Text(compact).fontWeight(.semibold).fixedSize(horizontal: false, vertical: true)
-                .accessibilityLabel("\(title). \(detail)")
-        } else {
-            Text(title).fontWeight(.semibold)
-            Text(detail).foregroundStyle(Color.primary.opacity(0.75))
-        }
-    }
-
-    private func editor(_ input: ThreadState.Input) -> some View {
+        let state = state
         let wait = state.reply?.id
         let draft = Binding(
             get: { list.notes.value.text(task.id, wait: wait) },
             set: { list.notes.value.edit($0, in: task.id, wait: wait) }
         )
         let pictures = attachments(wait)
-        return VStack(spacing: 6) {
-            ReplyPhotoPreviews(photos: pictures).disabled(sending)
-            HStack(alignment: .bottom, spacing: 8) {
-                ReplyPhotoPicker(photos: pictures, link: list.link).disabled(sending)
-                TextField(wait == nil ? "New message" : "Reply", text: draft, axis: .vertical)
-                    .focused($typing)
-                    .lineLimit(1...(size.isAccessibilitySize ? 2 : 4))
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                    .glassEffect(in: .rect(cornerRadius: 22))
-                Button {
-                    send(input, draft: draft, photos: pictures)
-                } label: {
-                    if sending { ProgressView() } else { Image(systemName: "arrow.up") }
-                }
-                .accessibilityLabel(wait == nil ? "Send message" : "Send reply")
-                .font(.body.weight(.semibold))
-                .buttonStyle(.glassProminent)
-                .foregroundStyle(scheme == .dark ? Color.black : Color.white)
-                .buttonBorderShape(.circle)
-                .controlSize(.large)
-                .disabled(sending || !pictures.wrappedValue.canSend(draft.wrappedValue))
-            }
+        let question = wait.flatMap { live.history.questions[$0] }
+        return ThreadComposer(
+            state: state, reading: reading, note: refusal ?? live.trouble.map { "Not live: \($0)" },
+            draft: draft, photos: pictures,
+            viewQuestion: question.map { seq in { position.scrollTo(id: seq, anchor: .top) } },
+            latest: {
+                reading = .latest
+                position.scrollTo(edge: .bottom)
+            },
+            action: sending ? .sending : .send { send(state.input, draft: draft, photos: pictures) }
+        ) {
+            ReplyPhotoPicker(photos: pictures, link: list.link)
         }
-        .id(wait)
         .onChange(of: draft.wrappedValue) { if wait == nil { key = UUID() } }
         .onChange(of: pictures.wrappedValue.pictures.map(\.id)) { if wait == nil { key = UUID() } }
     }
