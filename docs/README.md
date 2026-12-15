@@ -46,6 +46,7 @@ A design record holds the decisions behind one feature, as they were taken. Reco
 | [Mission tell](design/mission-tell.md) | Shipped |
 | [Day plan](design/plan.md) | In progress: the model is built; nothing shows it yet |
 | [Task dependencies](design/task-dependencies.md) | In progress: messages held until a merge are built; waiting tasks and the Board's order are not |
+| [Product tasks](design/product-tasks.md) | In progress: the model is built; nothing shows it yet |
 | [Drafts](design/drafts.md) | Shipped as the `nirux-draft` skill |
 | [Second opinion](design/second-opinion.md) | Shipped as the `nirux-second-opinion` skill |
 | [Project memory](design/project-memory.md) | Shipped in part, as Space Memory |
