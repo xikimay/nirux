@@ -155,6 +155,42 @@ final class PhoneTaskListTests: XCTestCase {
         """#
     }
 
+    func testDirectRetryAfterLosingTheReceiptKeepsTheOrderAndTheSameKeysAcrossRelaunch() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let target = UUID()
+        let row = #"{"id":"a","title":"A","owner":"mac","wanted":"mac","agent":"codex","directMessagesV1":{"target":"\#(target)","mode":"send"}}"#
+        await server.list(.rows([row]))
+        let first = try list()
+        await first.load()
+        let address = try XCTUnwrap(first.destination("a"))
+        let photo = try XCTUnwrap(NiruxCloud.Picture(id: UUID(), format: .jpeg, bytes: Data([1])))
+        first.notes.attach([photo], in: "a", wait: "waiting")
+        let letters = [UUID(), UUID()]
+        for id in letters {
+            first.notes.value.edit("Same message", in: "a")
+            let message = NiruxCloud.DirectMessage(id: id, to: address, text: "Same message", images: [])
+            XCTAssertNil(first.enqueue(message, in: "a"))
+            XCTAssertNotNil(first.enqueue(message, in: "a"))
+        }
+        try await waitUntil("lost receipt") { first.sendingDirect.isEmpty }
+        first.notes.finishSaving()
+        let other = try list(device: "another")
+        XCTAssertTrue(other.notes.value.letters.isEmpty)
+        let second = try list()
+        XCTAssertEqual(second.notes.pictures(second.notes.value.pictures("a", wait: "waiting")), [photo])
+        XCTAssertEqual(second.notes.value.letters.map(\.id), letters)
+        await second.load()
+        try await waitUntil("resent with one stable key") { second.sendingDirect.isEmpty }
+        let requests = await server.directRequests
+        XCTAssertEqual(requests, [letters[0]] + letters)
+        XCTAssertEqual(second.notes.value.letters.map(\.phase), [.recorded(.queued), .recorded(.queued)])
+        second.cancelDirect(letters[0])
+        try await waitUntil("cancellation confirmed") { second.sendingDirect.isEmpty }
+        XCTAssertEqual(second.notes.value.letters.first?.phase, .recorded(.cancelled))
+        second.notes.erase()
+        XCTAssertTrue(try list().notes.value.imageIDs.isEmpty)
+    }
+
     func testBenchmarkTaskGroups() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["NIRUX_PERF_BENCH"] == "1")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -367,6 +403,58 @@ final class PhoneTaskListTests: XCTestCase {
         XCTAssertEqual(sent, 1)
     }
 
+    func testCloudRetryKeepsItsKeyAcrossAQuestionAndRetiresItAfterAcknowledgement() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let photo = try XCTUnwrap(NiruxCloud.Picture(id: UUID(), format: .jpeg, bytes: Data([1])))
+        for (text, pictures) in [("Plan", [photo]), ("Plan", []), ("", [photo])] {
+            let list = try list()
+            defer { list.notes.finishSaving() }
+            await server.serve(["b": "[]"])
+            await list.load()
+            let task = try XCTUnwrap(list.tasks.first { $0.id == "b" })
+            list.notes.value.edit(text, in: task.id)
+            let before = await server.messageKeys.count
+            let lost = await list.reply(text, pictures: pictures, to: task, target: .message) { [] }
+            XCTAssertNotNil(lost)
+
+            await server.serve(["b": #"[{"seq":1,"type":"wait.opened","data":{"wait":"q"}}]"#])
+            await list.load()
+            let question = try XCTUnwrap(list.waits(task).first)
+            XCTAssertEqual(list.notes.value.text(task.id, wait: question.id), "")
+            await server.serve(["b": #"[{"seq":2,"type":"wait.closed","data":{"wait":"q"}}]"#])
+            await list.load()
+            XCTAssertTrue(list.waits(task).isEmpty)
+            XCTAssertEqual(list.notes.value.text(task.id), text)
+            let attempts = await server.messageKeys.count
+            XCTAssertEqual(attempts, before + 1)
+
+            let retry = await list.reply(text, pictures: pictures, to: task, target: .message) { [] }
+            XCTAssertNil(retry)
+            let next = await list.reply(text, pictures: pictures, to: task, target: .message) { [] }
+            XCTAssertNotNil(next)
+            let keys = await Array(server.messageKeys.dropFirst(before))
+            guard keys.count == 3 else { return XCTFail("Expected three explicit attempts") }
+            XCTAssertEqual(keys[0], keys[1])
+            XCTAssertNotEqual(keys[0], NiruxCloud.answerKey(task: task.id, wait: question.id))
+            XCTAssertNotEqual(keys[1], keys[2])
+        }
+    }
+
+    func testCloudEditsChangeTheRetryKey() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let list = try list()
+        defer { list.notes.finishSaving() }
+        await list.load()
+        let task = try XCTUnwrap(list.tasks.first { $0.id == "b" })
+        let photo = try XCTUnwrap(NiruxCloud.Picture(id: UUID(), format: .jpeg, bytes: Data([1])))
+        for (text, pictures) in [("Plan", [photo]), ("Plan B", [photo]), ("Plan B", [])] {
+            let lost = await list.reply(text, pictures: pictures, to: task, target: .message) { [] }
+            XCTAssertNotNil(lost)
+        }
+        let keys = await server.messageKeys
+        XCTAssertEqual(Set(keys).count, 3)
+    }
+
     func testRequestCardKeepsTheTaskAndWaitTogetherThroughFilteringAndAnswersFromElsewhere() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let list = try list()
@@ -539,6 +627,7 @@ final class PhoneTaskListTests: XCTestCase {
 
 private actor TaskServer {
     enum Listing: Equatable { case all, unknownOwner, removed, revoked, offline, partial, rows([String]), presence([String], [String]) }
+    private(set) var messageKeys: [UUID] = []
     private(set) var read: Set<String> = []
     private var listing = Listing.all
     private var stopped = false
@@ -547,6 +636,7 @@ private actor TaskServer {
 
     private var recorded: (text: String, status: Int)?
     private(set) var commands = 0
+    private(set) var directRequests: [UUID] = []
 
     func record(_ answer: String, status: Int, then journal: String) {
         recorded = (answer, status)
@@ -565,9 +655,31 @@ private actor TaskServer {
         func response(_ text: String, _ status: Int = 200) -> (Data, URLResponse) {
             (Data(text.utf8), HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
         }
+        if request.httpMethod == "PUT", url.deletingLastPathComponent().lastPathComponent == "images" { return response("") }
         switch url.lastPathComponent {
+        case "direct":
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any])
+            let message = body["message"] as? [String: Any]
+            let id = try XCTUnwrap((message ?? body)["id"] as? String)
+            if message != nil {
+                directRequests.append(try XCTUnwrap(UUID(uuidString: id)))
+                if directRequests.count == 1 { throw URLError(.networkConnectionLost) }
+            }
+            let state = message == nil ? "cancelled" : "queued"
+            return response(#"{"id":"\#(id)","state":"\#(state)"}"#)
         case "commands":
             commands += 1
+            if recorded == nil {
+                let post = try XCTUnwrap(JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any])
+                let key = try XCTUnwrap((post["idempotencyKey"] as? String).flatMap(UUID.init(uuidString:)))
+                let first = !messageKeys.contains(key)
+                messageKeys.append(key)
+                if first { throw URLError(.networkConnectionLost) }
+                var message = try XCTUnwrap(post["body"] as? [String: Any])
+                message["from"] = "user"
+                let data = try JSONSerialization.data(withJSONObject: ["seq": 3, "type": "message", "data": message])
+                return response(String(decoding: data, as: UTF8.self))
+            }
             let result = try XCTUnwrap(recorded)
             return response(result.text, result.status)
         case "tasks":

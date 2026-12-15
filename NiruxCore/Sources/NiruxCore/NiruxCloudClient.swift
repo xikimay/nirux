@@ -53,6 +53,7 @@ public struct NiruxCloudClient: Sendable {
     public struct Capabilities: Decodable, Sendable {
         public let version: Int
         public let agentPresence: Int?
+        public let directMessagesV1: Bool?
     }
 
     public func capabilities() async throws -> Capabilities {
@@ -62,7 +63,7 @@ public struct NiruxCloudClient: Sendable {
             // A 404 is also what any other site answers: only a server
             // that lists its tasks is an older nirux-cloud.
             _ = try await tasks()
-            return Capabilities(version: 1, agentPresence: nil)
+            return Capabilities(version: 1, agentPresence: nil, directMessagesV1: nil)
         }
     }
 
@@ -395,7 +396,7 @@ final class StayOnServer: NSObject, URLSessionTaskDelegate, Sendable {
 }
 
 extension NiruxCloud {
-    public struct Picture: Identifiable, Equatable, Sendable {
+    public struct Picture: Codable, Identifiable, Equatable, Sendable {
         public static let firstProtocol = 7
         public static let perMessage = 4
         public static let maxBytes = 1_000_000
@@ -408,7 +409,7 @@ extension NiruxCloud {
             text.unicodeScalars.prefix(maxCaption + 1).count <= maxCaption
         }
 
-        public enum Format: String, Sendable {
+        public enum Format: String, Codable, Sendable {
             case jpeg = "image/jpeg"
             case png = "image/png"
             case gif = "image/gif"

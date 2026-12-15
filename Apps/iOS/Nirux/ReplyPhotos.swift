@@ -190,6 +190,10 @@ struct ReplyPhoto: View {
         .task(id: attempt) {
             guard image == nil else { return }
             failure = nil
+            if let local = list.notes.pictures([id]).first, let decoded = UIImage(data: local.bytes) {
+                image = decoded
+                return
+            }
             do {
                 let picture = try await list.link.call { [id, task] in try await $0.image(id, of: task) }
                 guard let decoded = UIImage(data: picture.bytes) else { throw CocoaError(.fileReadCorruptFile) }

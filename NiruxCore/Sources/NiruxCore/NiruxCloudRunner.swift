@@ -1,6 +1,25 @@
 import Foundation
 
 extension NiruxCloud {
+    struct PublishedRole: Equatable, Sendable {
+        private var value: Role?
+
+        init(in journal: [Entry] = []) {
+            for entry in journal.reversed() {
+                if case .role(let role) = entry.data {
+                    value = role
+                    break
+                }
+            }
+        }
+
+        mutating func update(_ role: Role?) -> [EntryData] {
+            guard role != value else { return [] }
+            value = role
+            return [.role(role)]
+        }
+    }
+
     /// The side that runs a task's agent in a terminal, as the task's
     /// journal sees it. Each wait goes through nirux-cloud's
     /// specs/Answers.tla on its own: the runner writes the waits the agent
@@ -118,7 +137,7 @@ extension NiruxCloud {
         /// agent still at (`resuming`).
         private var owed: [Answer] = []
         private var status: String?
-        private var role: Role?
+        private var role = PublishedRole()
         private var session: String?
         private var space: Space?
         private var announced: Int?
@@ -149,12 +168,7 @@ extension NiruxCloud {
             runner.status = journal.compactMap { if case .status(let status) = $0.data { status } else { nil } }.last
             runner.session = journal.compactMap { if case .session(let id) = $0.data { id } else { nil } }.last
             runner.space = journal.compactMap { if case .space(let space) = $0.data { space } else { nil } }.last
-            for entry in journal.reversed() {
-                if case .role(let role) = entry.data {
-                    runner.role = role
-                    break
-                }
-            }
+            runner.role = PublishedRole(in: journal)
             runner.closed = Set(journal.compactMap { if case .waitClosed(let wait, _) = $0.data { wait } else { nil } })
             runner.open = openWaits(journal).map { name in
                 let asksPermission = journal.contains { if case .permissionRequested(name, _, _) = $0.data { true } else { false } }
@@ -210,9 +224,8 @@ extension NiruxCloud {
             case .did(let steps):
                 return (self, steps.isEmpty ? [] : [.steps(steps, skipped: 0)])
             case .role(let role):
-                guard role != self.role else { return (self, []) }
-                next.role = role
-                return (next, [.role(role)])
+                let write = next.role.update(role)
+                return (next, write)
             case .session(let id):
                 guard id != session else { return (self, []) }
                 next.session = id

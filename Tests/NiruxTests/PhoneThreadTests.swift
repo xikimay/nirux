@@ -1,0 +1,194 @@
+import NiruxCore
+import XCTest
+@testable import NiruxPhoneModel
+
+final class PhoneThreadTests: XCTestCase {
+    private let question = NiruxCloud.Wait(id: "paper", ask: .reply(said: "Quel papier ?"), answered: false)
+    private let permission = NiruxCloud.Wait(id: "print", ask: .permission(tool: "Print", summary: "Carnet"), answered: false)
+
+    private func state(
+        _ status: NiruxCloud.Status?, owner: NiruxCloud.Side = .mac, waits: [NiruxCloud.Wait] = [], sent: Set<String> = []
+    ) -> ThreadState {
+        ThreadState(owner: owner, status: status, waits: waits) { $0.answered || sent.contains($0.id) }
+    }
+
+    func testPinnedMessageAndReplyNeverSwitchWhenQuestionsArriveOrClose() {
+        let target = NiruxCloud.DirectTarget(target: UUID(), mode: .send)
+        let active = ThreadState(owner: .mac, status: .working, waits: [permission, question], target: target) { $0.answered }
+        XCTAssertEqual(active.input, .direct(target))
+        XCTAssertEqual(active.question, question)
+        XCTAssertNil(active.reply)
+        let closed = ThreadState(owner: .mac, status: .idle, waits: [], target: target, selection: .reply(question)) { $0.answered }
+        XCTAssertEqual(closed.input, .reply(question))
+        XCTAssertFalse(closed.available)
+        XCTAssertEqual(closed.free, .direct(target))
+        let moved = ThreadState(owner: .cloud, status: .idle, waits: [question], selection: active.input) { $0.answered }
+        XCTAssertFalse(moved.available)
+        XCTAssertEqual(moved.input, .direct(target))
+        let changed = NiruxCloud.DirectTarget(target: UUID(), mode: .send)
+        let other = ThreadState(owner: .mac, status: .idle, waits: [], target: changed, selection: active.input) { $0.answered }
+        XCTAssertFalse(other.available)
+        XCTAssertEqual(other.input, active.input)
+    }
+
+    func testStoppedMacNeedsExplicitResumeOnTheProvenConversation() {
+        let target = NiruxCloud.DirectTarget(target: UUID(), mode: .send)
+        let stale = ThreadState(owner: .mac, status: .stopped, waits: [question], target: target) { $0.answered }
+        XCTAssertEqual(stale.input, .readOnly)
+        let resume = NiruxCloud.DirectTarget(target: target.target, mode: .resume)
+        let ready = ThreadState(owner: .mac, status: .stopped, waits: [], target: resume, selection: .direct(target)) { $0.answered }
+        XCTAssertEqual(ready.input, .direct(resume))
+        XCTAssertTrue(ready.available)
+    }
+
+    func testEqualMessagesKeepTheirTwoRowIDsWhenReceiptsAndJournalArriveOutOfOrder() {
+        let target = NiruxCloud.DirectTarget(target: UUID(), mode: .send)
+        let messages = [UUID(), UUID()].map { NiruxCloud.DirectMessage(id: $0, to: target, text: "Encore", images: []) }
+        var notes = PhoneNotes()
+        for message in messages {
+            notes.edit(message.text, in: "book")
+            XCTAssertTrue(notes.stage(message, in: "book"))
+        }
+        var journal: [NiruxCloud.Entry] = []
+        func lines() -> [ThreadHistory.Line] {
+            ThreadHistory(journal).lines(NiruxCloud.Moment.timeline(journal), including: notes.letters)
+        }
+        let ids = messages.map { ThreadHistory.Line.ID.direct($0.id) }
+        XCTAssertEqual(lines().map(\.id), ids)
+        notes.received(.init(messages[0].id, .queued), in: "book")
+        notes.cancel(messages[0].id)
+        journal.append(.init(seq: 1, data: .direct(messages[0])))
+        XCTAssertEqual(lines().first?.phase, .cancelling)
+        notes.received(.init(messages[0].id, .cancelled), in: "book")
+        XCTAssertEqual(lines().first?.phase, .recorded(.cancelled))
+        journal.append(.init(seq: 2, data: .direct(messages[1])))
+        journal.append(.init(seq: 3, data: .receipt(.init(messages[0].id, .cancelled))))
+        journal.append(.init(seq: 4, data: .receipt(.init(messages[1].id, .active))))
+        notes.reconcile("book", journal: journal)
+        XCTAssertTrue(notes.letters.isEmpty)
+        XCTAssertEqual(lines().map(\.id), ids)
+        XCTAssertEqual(lines().map(\.phase), [.recorded(.cancelled), .recorded(.active)])
+    }
+
+    func testMacRequiresAnOpenReplyAndNeverTreatsPermissionAsOne() {
+        for status: NiruxCloud.Status? in [.working, .idle, .needsYou, .stopped, nil] {
+            XCTAssertEqual(state(status).input, .readOnly)
+            XCTAssertEqual(state(status, waits: [permission]).input, .readOnly)
+        }
+        let stopped = state(.stopped, waits: [question])
+        XCTAssertEqual(stopped.activity, .stopped)
+        XCTAssertEqual(stopped.input, .readOnly)
+        let active = state(.working, waits: [permission, question])
+        XCTAssertEqual(active.input, .reply(question))
+        XCTAssertEqual(active.activity, .asking)
+        let sent = state(.needsYou, waits: [question], sent: [question.id])
+        XCTAssertEqual(sent.activity, .received)
+        XCTAssertEqual(sent.input, .readOnly)
+        XCTAssertEqual(state(.working).activity, .working)
+    }
+
+    func testCloudTargetsAQuestionOnlyUntilAnswered() {
+        XCTAssertEqual(state(.needsYou, owner: .cloud, waits: [question]).input, .reply(question))
+        let answered = NiruxCloud.Wait(id: question.id, ask: question.ask, answered: true)
+        let pending = state(.needsYou, owner: .cloud, waits: [answered])
+        XCTAssertEqual(pending.activity, .received)
+        XCTAssertEqual(pending.input, .message)
+        XCTAssertEqual(state(.working, owner: .cloud, waits: [permission]).input, .message)
+        XCTAssertEqual(state(.stopped, owner: .cloud).input, .message)
+    }
+
+    func testRepeatedQuestionsAndCompetingRepliesAreIdentifiedByWaitAndSequence() {
+        var journal: [NiruxCloud.Entry] = []
+        func add(_ data: NiruxCloud.EntryData) { journal.append(.init(seq: journal.count + 1, data: data)) }
+        add(.message(from: .agent, text: "Quel papier ?", answers: nil))
+        add(.steps([.text("Vérification")], skipped: 0))
+        add(.waitOpened("paper"))
+        add(.message(from: .user, text: "Mat", answers: "paper"))
+        XCTAssertEqual(ThreadHistory(journal).receipts[4], .sent)
+        XCTAssertEqual(ThreadHistory(journal).questions["paper"], 1)
+        add(.message(from: .user, text: "Satin", answers: "paper"))
+        add(.waitClosed("paper", by: 5))
+        add(.message(from: .agent, text: "Quel papier ?", answers: nil))
+        add(.waitOpened("cover"))
+        add(.message(from: .user, text: "Mat", answers: "cover"))
+        let history = ThreadHistory(journal)
+        XCTAssertEqual(history.questions, ["cover": 7])
+        XCTAssertEqual(history.receipts, [4: .missed, 5: .delivered, 9: .sent])
+        add(.waitClosed("cover", by: nil))
+        XCTAssertEqual(ThreadHistory(journal).receipts[9], .missed)
+        add(.waitOpened("empty"))
+        XCTAssertTrue(ThreadHistory(journal).questions.isEmpty)
+    }
+
+    func testLostResponseOnlyMatchesTheSubmittedWaitAndPhotosAfterSending() {
+        let photo = UUID()
+        let sent = ThreadSubmission(after: 3, wait: "cover", text: "Mat", images: [photo])
+        let message = NiruxCloud.EntryData.message(from: .user, text: "Mat", answers: "cover", images: [photo])
+        var journal: [NiruxCloud.Entry] = [
+            .init(seq: 3, data: message),
+            .init(seq: 4, data: .message(from: .user, text: "Mat", answers: nil, images: [photo])),
+            .init(seq: 5, data: .message(from: .user, text: "Mat", answers: "cover"))
+        ]
+        XCTAssertFalse(sent.recorded(in: journal))
+        journal.append(.init(seq: 6, data: message))
+        journal.append(.init(seq: 7, data: .waitClosed("cover", by: 6)))
+        XCTAssertTrue(sent.recorded(in: journal))
+    }
+
+    func testLateEchoOfIdenticalFreeMessageDoesNotConfirmTheNextOne() {
+        let second = ThreadSubmission(after: 10, wait: nil, text: "OK", images: [])
+        let first = NiruxCloud.Entry(seq: 11, data: .message(from: .user, text: "OK", answers: nil))
+        XCTAssertFalse(second.recorded(in: [first]))
+    }
+
+    func testRecoveredReplyOnlyClearsTheOriginalDraftIncludingWhitespaceAndPhotoOrder() {
+        let photos = [UUID(), UUID()]
+        let reply = ThreadSubmission(after: 2, wait: "paper", text: " Mat ", images: photos)
+        let echo = NiruxCloud.Entry(seq: 3, data: .message(from: .user, text: "Mat", answers: "paper", images: photos))
+        XCTAssertTrue(reply.recorded(in: [echo]))
+        XCTAssertTrue(reply.matches(draft: " Mat ", images: photos))
+        XCTAssertFalse(reply.matches(draft: "Mat", images: photos))
+        XCTAssertFalse(reply.matches(draft: " Mat et blanc", images: photos))
+        XCTAssertFalse(reply.matches(draft: " Mat ", images: photos.reversed()))
+    }
+
+    func testFormattingKeepsNumberingContinuationPathsLinksAndCode() throws {
+        let blocks = ThreadBlock.parse("""
+        ## Carnet
+
+        3. **La carte** du [port](https://example.org)
+           - Lire `Atlas/Port.swift`
+           - Vérifier
+
+        4. Le phare
+
+           Une autre ligne
+           à conserver.
+
+        ```swift
+        let paper = "Mat"
+            // - intact
+        ```
+        """)
+        XCTAssertEqual(blocks.count, 7)
+        guard blocks.count == 7 else { return }
+        XCTAssertEqual(blocks.first?.style, .heading(2))
+        XCTAssertEqual(blocks.map(\.marker), [nil, "3.", "•", "•", "4.", nil, nil])
+        XCTAssertEqual(blocks.map(\.depth), [0, 1, 2, 2, 1, 1, 0])
+        XCTAssertTrue(blocks[1].content.runs.contains { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true })
+        XCTAssertEqual(blocks[1].content.runs.compactMap(\.link).first?.absoluteString, "https://example.org")
+        XCTAssertTrue(blocks[2].content.runs.contains { $0.inlinePresentationIntent?.contains(.code) == true })
+        XCTAssertEqual(String(blocks[5].content.characters), "Une autre ligne\nà conserver.")
+        XCTAssertEqual(blocks[6].style, .code("swift"))
+        XCTAssertEqual(String(blocks[6].content.characters), "let paper = \"Mat\"\n    // - intact")
+    }
+
+    func testLocalLinksRemainCopyableAndLongTextIsNotTruncated() throws {
+        let path = "/Atelier/Planche%201/Port.swift"
+        let long = String(repeating: "longue légende ", count: 800)
+        let blocks = ThreadBlock.parse("[Port](\(path))\n\n\(long)fin")
+        XCTAssertEqual(String(try XCTUnwrap(blocks.first).content.characters), "Port (/Atelier/Planche 1/Port.swift)")
+        XCTAssertNil(blocks.first?.content.link)
+        XCTAssertEqual(String(try XCTUnwrap(blocks.last).content.characters), long + "fin")
+    }
+}

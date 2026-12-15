@@ -55,6 +55,16 @@ Turn off the profile switch to remove the profiles and keep sharing the same jou
 | --- | --- | --- | --- |
 | ![Four shared Claude journals](images/iphone-agents-before-consent.png) | ![Five promoted agents](images/iphone-agents-five.png) | ![Antigravity profile](images/iphone-agents-card.png) | ![The open profile disappears](images/iphone-agents-revoked.png) |
 
+### Messages from a paired iPhone
+
+On a server advertising `directMessagesV1`, a shared task can take messages between questions. The Mac publishes a random address after it identifies the worker and its Claude session or Codex thread. A Lead, a second terminal and an unconfirmed conversation have no address. Older servers and Macs keep their existing answer controls. A message never answers a question or a permission request.
+
+The iPhone keeps drafts and images separately for each conversation and each question. Sending moves a draft into the protected outbox for this pairing. A cut leaves the same ID in the outbox until the journal or a receipt confirms it. The Cloud keeps messages in order while the Mac is away or the worker is busy. Cancel takes effect once the Cloud confirms it. After the Mac claims a message the phone can no longer withdraw it.
+
+The Mac checks the conversation, sharing, terminal reader and prompt again before delivering. Codex receives the text through its own queue. Claude must have an empty prompt and accept the entire paste and Enter. A delivery receipt records that step. A separate update records activity observed in that conversation after delivery. If a paste stops partway, Codex times out or the Mac restarts with a claim outstanding, check that session before sending anything again. Nirux will not replay the message.
+
+A stopped worker offers **Resume and Send** only when the Mac can identify the saved session and its file. Nirux requests that session explicitly, then verifies it again before giving it the message. An unavailable or different session cannot receive it. A change of owner closes the old queue.
+
 ### Limits on answer delivery
 
 - The journal follows the Claude process that asked the question. If a second Claude finishes a turn in the same terminal, bring the original Claude back with `fg` and click **Paste it**. If Nirux can’t confirm the original process, turn or terminal reader, the row says what it is waiting for. Close an editor or finish an open dialog before pasting. If the returning Claude reports an idle prompt after another Claude’s Stop, the row says “Waiting to confirm Claude’s turn” until the original Claude reports its next Stop.

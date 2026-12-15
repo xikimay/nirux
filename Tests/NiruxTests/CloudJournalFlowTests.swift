@@ -11,6 +11,147 @@ import os
 final class CloudJournalFlowTests: XCTestCase {
     nonisolated private static let server = URL(string: "https://nirux.example.com")!
 
+    func testDirectClaudeWaitsForAnEmptyPromptAndReportsPartialPasteOnce() throws {
+        try withClaudeTask { harness, task, cloud, worker in
+            cloud.version = 7
+            cloud.direct = true
+            let shell = harness.shell
+            let column = try XCTUnwrap(task.columns.first)
+            let wait = try question(in: task, harness, cloud)
+            let key = try XCTUnwrap(task.cloudJournal?.line.key)
+            sync(harness, until: "the proven session") { cloud.offered != nil }
+            let target = try XCTUnwrap(cloud.offered)
+            let saved = try XCTUnwrap(Persistence.load()?.workspaces.first { $0.id == task.id }?.cloudJournal)
+            XCTAssertEqual(saved.conversation?.target.uuidString, target)
+            try hook(.userPromptSubmit, of: column, in: shell)
+            cloud.directText = "Please check again"
+            let before = cloud.polls
+            sync(harness, until: "the busy agent has consulted its inbox") { cloud.polls > before }
+            XCTAssertEqual(cloud.takes, 0)
+            var pastes: [String] = []
+            shell.sideEffects.pasteCloudAnswer = { _, text, _, done in
+                pastes.append(text)
+                done(.init(outcome: .cancelled, written: 1), 0)
+            }
+            try hook(.stop, of: column, in: shell, saying: "Finished")
+            sync(harness, until: "interrupted paste recorded") { cloud.outcomes == ["uncertain"] }
+            XCTAssertEqual(cloud.takes, 1)
+            XCTAssertEqual(pastes, [TypedPromptSanitizer.bracketedPaste(for: "Please check again")!])
+            XCTAssertFalse(worker.input.contains("Please check again"))
+            XCTAssertFalse(cloud.entries.contains { $0.type == "wait.closed" && $0.fields["wait"] as? String == wait && $0.fields["by"] != nil })
+            XCTAssertEqual(task.cloudJournal?.line.key, key)
+            try show(task, false)
+            sync(harness, until: "the next poll revoked the address") { cloud.offered == nil }
+        }
+    }
+
+    func testDirectClaudeDeliversOnlyAfterARealGrantAndObservesTheNextTurn() throws {
+        try withClaudeTask { harness, task, cloud, worker in
+            cloud.version = 7
+            cloud.direct = true
+            _ = try question(in: task, harness, cloud)
+            cloud.directText = "Check my notebook"
+            sync(harness, until: "the prompt was submitted") { cloud.outcomes == ["delivered"] && worker.input.contains("Check my notebook") }
+            let column = try XCTUnwrap(task.columns.first)
+            try hook(.userPromptSubmit, of: column, in: harness.shell)
+            sync(harness, until: "the agent started") { cloud.outcomes.last == "active" }
+            XCTAssertEqual(cloud.takes, 1)
+            XCTAssertEqual(worker.input.components(separatedBy: "Check my notebook").count, 2)
+        }
+    }
+
+    func testDirectRevokingSharingDuringTheClaimPreventsThePaste() throws {
+        try withClaudeTask { harness, task, cloud, worker in
+            cloud.version = 7
+            cloud.direct = true
+            _ = try question(in: task, harness, cloud)
+            cloud.onTake = { try self.show(task, false) }
+            cloud.directText = "Stay private"
+            sync(harness, until: "the claim was refused and retired") { cloud.outcomes == ["refused"] && cloud.offered == nil }
+            XCTAssertEqual(cloud.takes, 1)
+            XCTAssertFalse(worker.input.contains("Stay private"))
+        }
+    }
+
+    func testDirectResumeRestartsOnlyTheRecordedCodexThreadAndWaitsForItsPrompt() throws {
+        let rollout = RolloutFile(in: try rolloutFolder(), startedAt: "12-00-00")
+        try rollout.append([CodexRollout.user("Check the trail")])
+        try withTask(.codex, workerCommand: { $0.command(named: "codex", arguments: ["resume", rollout.thread]) }) { harness, task, cloud, worker in
+            let shell = harness.shell
+            let column = try XCTUnwrap(task.columns.first)
+            let pty = try XCTUnwrap(column.pty)
+            let codex = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot()))
+            shell.sessionLedger.record(AgentSessionObservation(
+                agent: .codex, sessionID: rollout.thread, event: .stop, source: nil, timestamp: Date().timeIntervalSince1970,
+                agentProcess: codex.instance, name: nil, cwd: task.cwd,
+                transcriptPath: rollout.url.path, checkout: nil, pullRequest: nil, workspaceID: task.id, workspaceTitle: task.title,
+                agentUUID: column.agentUUID, columnIndex: 0
+            ), spaceID: task.profileID)
+            cloud.version = 7
+            cloud.direct = true
+            try show(task, true)
+            sync(harness, until: "the live conversation") { cloud.mode == "send" }
+            let target = try XCTUnwrap(cloud.offered)
+            XCTAssertEqual(kill(codex.instance.pid, SIGTERM), 0)
+            sync(harness, until: "a stopped conversation offers only resume") { cloud.mode == "resume" }
+            XCTAssertEqual(cloud.offered, target)
+            XCTAssertTrue(harness.terminalRestarts.isEmpty)
+            harness.restartedAgent = worker.command(named: "codex", arguments: ["resume", rollout.thread])
+            var requests: [CodexQueue.Request] = []
+            shell.sideEffects.queueCodexMessage = { request, done in requests.append(request); done(.queued) }
+            cloud.directText = "Check the elevation"
+            sync(harness, until: "the exact conversation restarted") {
+                column.pty?.runningAgent(snapshot: harness.shownReading()) == .codex && !shell.resumingTasks.contains(task.id)
+            }
+            let launch = try XCTUnwrap(harness.terminalRestarts.last)
+            XCTAssertTrue(launch.contains("resume") && launch.contains(rollout.thread), launch)
+            XCTAssertFalse(launch.contains("Check the elevation"))
+            column.pty?.onProgramStatus?(.init(state: .idle, kind: nil, message: nil, agent: .codex))
+            sync(harness, until: "one submission to the resumed thread") { cloud.outcomes == ["delivered"] }
+            XCTAssertEqual(requests.map(\.thread), [rollout.thread])
+            XCTAssertEqual(requests.map(\.message), ["Check the elevation"])
+            XCTAssertEqual(cloud.takes, 1)
+            XCTAssertEqual(harness.terminalRestarts.count, 1)
+        }
+    }
+
+    func testDirectCodexUsesOnlyTheProvenQueueAndWaitsForActivity() throws {
+        try withCodexTask(prompt: "Review") { harness, task, cloud, worker in
+            cloud.version = 7
+            cloud.direct = true
+            let shell = harness.shell
+            try show(task, true)
+            AgentHookCenter.shared.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
+            let column = try XCTUnwrap(task.columns.first)
+            let pty = try XCTUnwrap(column.pty)
+            let codex = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot()))
+            let thread = UUID().uuidString.lowercased()
+            var requests: [CodexQueue.Request] = []
+            shell.sideEffects.queueCodexMessage = { request, done in
+                requests.append(request)
+                done(.queued)
+            }
+            sync(harness, until: "published") { cloud.started.count == 1 }
+            XCTAssertNil(cloud.offered)
+            pty.onProgramStatus?(.init(state: .working, kind: nil, message: nil, agent: .codex))
+            let event = try XCTUnwrap(AgentHookEvent(kind: .codex, payload: [
+                "type": "agent-turn-complete", "thread-id": thread, "input-messages": ["Review"], "last-assistant-message": "Done"
+            ], env: ["NIRUX_AGENT_UUID": try XCTUnwrap(column.agentUUID)], now: Date().timeIntervalSince1970, emitterProcess: codex.instance))
+            shell.applyAgentHookEvents([try XCTUnwrap(AgentHookCenter.shared.dispatch(event))])
+            cloud.directText = "Try once"
+            sync(harness, until: "Codex proved its thread") { cloud.offered != nil }
+            XCTAssertTrue(requests.isEmpty)
+            pty.onProgramStatus?(.init(state: .done, kind: nil, message: nil, agent: .codex))
+            sync(harness, until: "CLI delivery") { cloud.outcomes == ["delivered"] }
+            XCTAssertEqual(requests.map(\.thread), [thread])
+            XCTAssertEqual(requests.map(\.message), ["Try once"])
+            XCTAssertFalse(worker.input.contains("Try once"))
+            pty.onProgramStatus?(.init(state: .working, kind: nil, message: nil, agent: .codex))
+            sync(harness, until: "activity after delivery") { cloud.outcomes.last == "active" }
+            XCTAssertEqual(cloud.takes, 1)
+        }
+    }
+
     func testNothingLeavesTheMacUntilItsSpaceShowsItsTasks() throws {
         try withClaudeTask { harness, task, cloud, _ in
             let shell = harness.shell
@@ -593,6 +734,9 @@ final class CloudJournalFlowTests: XCTestCase {
             XCTAssertEqual(box.state, .off)
             box.performClick(nil)
             sync(harness, until: "the task on the server, its space's switch off") { cloud.entries.contains { $0.type == "task.status" } }
+            let lead = try XCTUnwrap(shell.workspaces.first(where: \.isLead))
+            XCTAssertNil(lead.cloudJournal)
+            XCTAssertEqual(shell.showsInCloud(lead), false)
             XCTAssertEqual(Persistence.load()?.settings?.showsAllSpacesInCloud, true)
 
             shell.showSpaceSettings(profileID: task.profileID, tab: .defaults)
@@ -1626,6 +1770,65 @@ final class CloudJournalFlowTests: XCTestCase {
         }
     }
 
+    func testARelaunchedJournalUpdatesItsRoleWithoutMovingTheQuestionToAnotherShell() throws {
+        try withClaudeTask { harness, task, cloud, worker in
+            cloud.version = 7
+            let shell = harness.shell
+            let wait = try question(in: task, harness, cloud)
+            harness.waitUntil("the question written") { shell.cloudJournalCenter.performing.isEmpty }
+            let column = try XCTUnwrap(task.columns.first)
+            let current = try XCTUnwrap(column.lastForegroundAgent)
+            let currentShell = try XCTUnwrap(column.pty?.shellPID)
+            let old = ForegroundProcess(instance: .init(pid: 999_998, startedAt: 1), name: "claude", arguments: ["claude"])
+            let owner = CloudJournal.QuestionOwner(shellPID: 999_997, process: old.instance, turnEndedAt: task.cloudJournal?.questionOwner?.turnEndedAt)
+            let both = terminal(owner.shellPID, claude: old, front: old.instance.pid)
+                + terminal(currentShell, claude: current, front: current.instance.pid)
+            shell.readsProcesses = { ProcessSnapshot(entries: both) }
+            task.cloudJournal?.questionOwner = owner
+            let saved = try JSONEncoder().encode(XCTUnwrap(task.cloudJournal))
+            task.cloudJournal = try JSONDecoder().decode(CloudJournal.self, from: saved).relaunched
+            XCTAssertEqual(task.cloudJournal?.line.step, .resume)
+            XCTAssertNil(task.cloudJournal?.pendingPaste)
+            cloud.answer("Original terminal only", to: wait)
+            let before = cloud.entries.count
+            task.isResident = true
+            task.character = .init(shape: .shield, light: .coral)
+
+            @MainActor func heartbeat() {
+                shell.syncCloudJournals(snapshot: shell.readsProcesses())
+                harness.waitUntil("the journal step finished") { shell.cloudJournalCenter.performing.isEmpty }
+            }
+            harness.waitUntil("the agent's role while its original terminal is away") {
+                if cloud.entries.count == before { shell.syncCloudJournals(snapshot: shell.readsProcesses()) }
+                return cloud.entries.count > before && shell.cloudJournalCenter.performing.isEmpty
+            }
+            let role = try XCTUnwrap(cloud.entries.dropFirst(before).first?.fields["role"] as? [String: Any])
+            XCTAssertEqual(role["kind"] as? String, "agent")
+            XCTAssertEqual(role["character"] as? [String: String], ["shape": "shield", "light": "coral"])
+            let requests = cloud.requests.count
+            heartbeat()
+            XCTAssertEqual(cloud.requests.count, requests)
+            task.character = .init(shape: .round, light: .mint)
+            heartbeat()
+            let changed = try XCTUnwrap(cloud.entries.last?.fields["role"] as? [String: Any])
+            XCTAssertEqual(changed["character"] as? [String: String], ["shape": "round", "light": "mint"])
+            task.isResident = false
+            heartbeat()
+            XCTAssertEqual(cloud.entries.dropFirst(before).map(\.type), ["task.role", "task.role", "task.role"])
+            XCTAssertTrue(cloud.entries.last?.fields["role"] is NSNull)
+            XCTAssertEqual(task.cloudJournal?.line.step, .resume)
+            XCTAssertNil(task.cloudJournal?.line.runner)
+            XCTAssertEqual(task.cloudJournal?.questionOwner, owner)
+            XCTAssertFalse(worker.input.contains("Original terminal only"))
+
+            try show(task, false)
+            task.isResident = true
+            heartbeat()
+            XCTAssertNil(task.cloudJournal)
+            XCTAssertEqual(cloud.entries.filter { $0.type == "task.role" }.count, 3)
+        }
+    }
+
     func testResumeWaitsForClaudeToReturnFromTheEditor() throws {
         try withClaudeTask { harness, task, cloud, worker in
             let wait = try question(in: task, harness, cloud)
@@ -2275,6 +2478,15 @@ private final class JournalCloud {
     private(set) var journalOnly: [String] = []
     private(set) var sources: [String] = []
     private(set) var revisions: [Int] = []
+    var direct = false
+    var mode: String?
+    var offered: String?
+    var directText: String?
+    var polls = 0
+    var onTake: (() throws -> Void)?
+    var takes = 0
+    var outcomes: [String] = []
+    private let directID = UUID().uuidString
     var pictures: [String: Data] = [:]
     /// Out: each request fails as a lost connection does.
     var isDown = false
@@ -2319,9 +2531,30 @@ private final class JournalCloud {
         if let picture = pictures[url.path], method == "GET" {
             return (picture, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "image/png"])!)
         }
+        if direct, url.path.hasSuffix("/direct/mac"), let body {
+            switch body["type"] as? String {
+            case "poll":
+                polls += 1
+                offered = (body["capability"] as? [String: Any])?["target"] as? String
+                mode = (body["capability"] as? [String: Any])?["mode"] as? String
+                guard let mode, let offered, let directText else { return try reply([:]) }
+                let message: [String: Any] = ["target": offered, "mode": mode, "id": directID, "text": directText, "images": []]
+                return try reply(["head": message])
+            case "take":
+                takes += 1
+                try onTake?()
+                directText = nil
+                return try reply(["granted": true, "receipt": ["id": directID, "state": "claimed"]])
+            case "finish":
+                let state = try XCTUnwrap(body["state"] as? String)
+                outcomes.append(state)
+                return try reply(["receipt": ["id": directID, "state": state]])
+            default: throw URLError(.badURL)
+            }
+        }
         switch (method, parts) {
         case ("GET", ["protocol"]):
-            return try reply(["version": version, "agentPresence": supportsPresence ? 1 : 0])
+            return try reply(["version": version, "agentPresence": supportsPresence ? 1 : 0, "directMessagesV1": direct])
         case ("PUT", _) where parts.first == "agents":
             let secret = try XCTUnwrap(body?["secret"] as? String)
             let source = try XCTUnwrap(parts.last)
