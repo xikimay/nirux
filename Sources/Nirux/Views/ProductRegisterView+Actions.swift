@@ -12,16 +12,14 @@ extension ProductRegisterView {
     }
 
     func cyclePriority(_ item: Item) {
-        guard item.delivery == nil else { return }
-        var brief = item.brief
-        brief.priority = brief.priority.next
+        guard !item.isClosed else { return }
         do {
-            try change(item) { try $0.edit(item.id, brief: brief) }
+            try change(item) { try $0.record(.priority(to: item.brief.priority.next), on: item.id, at: Date()) }
         } catch { shell?.showToast(error.localizedDescription, tone: .error) }
     }
 
     func today(_ item: Item) {
-        guard day != nil, item.delivery == nil, day?.line(item.dayID) == nil else { return }
+        guard day != nil, !item.isClosed, day?.line(item.dayID) == nil else { return }
         do {
             try shell?.planProduct(item, in: space.id, at: Date())
             refreshSessions(force: true)
@@ -43,12 +41,12 @@ extension ProductRegisterView {
     }
 
     func edit(_ item: Item?, link: Bool = false) {
-        guard item?.delivery == nil else { return }
+        guard item?.isClosed != true else { return }
         let brief = item?.brief ?? .init(title: "")
         let form = ProductForm()
         let title = form.field("Title", brief.title)
         let detail = form.text("Brief", brief.detail)
-        let criterion = form.text("Delivery criterion", brief.criterion)
+        let criteria = form.text("Delivery criteria  ·  one per line", brief.criteriaText)
         let priorities = ProductRegister.Priority.allCases
         let priority = form.popup("Priority", priorities.map { $0.rawValue.capitalized })
         priority.selectItem(at: priorities.firstIndex(of: brief.priority) ?? 1)
@@ -56,22 +54,23 @@ extension ProductRegisterView {
         present(form, title: item == nil ? "New product task" : "Edit \(item?.reference ?? "")",
                 action: item == nil ? "Create" : "Save", focus: link ? linear : title) { [weak self] in
             guard let self else { return }
-            let updated = ProductRegister.Brief(
-                title: title.stringValue, detail: detail.string, criterion: criterion.string,
+            var updated = ProductRegister.Brief(
+                title: title.stringValue, detail: detail.string, criteria: brief.criteria,
                 priority: priorities[priority.indexOfSelectedItem], linearURL: linear.stringValue
             )
+            updated.setCriteria(from: criteria.string)
             if let item {
-                try change(item) { try $0.edit(item.id, brief: updated) }
+                try change(item) { try $0.edit(item.id, brief: updated, at: Date()) }
             } else {
                 let id = UUID()
-                let saved = try store.update { try $0.add(updated, id: id) }
+                let saved = try store.update { try $0.add(updated, id: id, at: Date()) }
                 show(saved, selecting: id)
             }
         }
     }
 
     func linkSession(_ item: Item) {
-        guard let shell, item.delivery == nil else { return }
+        guard let shell, !item.isClosed else { return }
         let linked = Set(item.sessions.map(\.id))
         let candidates = shell.projectWorkspaces(of: space.id).filter { !$0.isLead && !$0.isWaitingTask && !linked.contains($0.id) }
         guard !candidates.isEmpty else { return shell.showToast("No other session to link in this space.") }
@@ -113,7 +112,7 @@ extension ProductRegisterView {
         present(form, title: "Prerequisites for \(item.reference)", action: "Apply", focus: menu) { [weak self] in
             let id = candidates[menu.indexOfSelectedItem].id
             let ids = item.prerequisites.contains(id) ? item.prerequisites.filter { $0 != id } : item.prerequisites + [id]
-            try self?.change(item) { try $0.setPrerequisites(ids, for: item.id) }
+            try self?.change(item) { try $0.record(.after(tasks: ids), on: item.id, at: Date()) }
         }
     }
 
@@ -126,7 +125,7 @@ extension ProductRegisterView {
     }
 
     func verify(_ item: Item) {
-        guard item.delivery == nil else { return history(item) }
+        guard !item.isClosed else { return history(item) }
         if let link = item.sessions.first(where: { sessions[$0.id]?.question != nil }), let question = sessions[link.id]?.question {
             return reply(question, in: link.id)
         }
@@ -134,27 +133,49 @@ extension ProductRegisterView {
             return show(register, selecting: first.id)
         }
         if item.check?.passed == true { return deliver(item) }
-        if item.brief.criterion.isEmpty { return edit(item) }
+        guard let criterion = item.unchecked else { return edit(item) }
         let form = ProductForm()
         let outcome = form.popup("Result", ["Choose a result", "Passed", "Failed"])
         let note = form.text("What did you observe?", "")
-        present(form, title: "Verify \(item.reference)", message: item.brief.criterion, action: "Record", focus: outcome) { [weak self] in
+        let build = form.field("Build  ·  optional", "")
+        let device = form.field("Device  ·  optional", "")
+        present(form, title: "Verify \(item.reference)", message: criterion.text, action: "Record", focus: outcome) { [weak self] in
             try self?.ready(item)
             guard outcome.indexOfSelectedItem > 0 else { throw ProductRegister.Problem("Choose Passed or Failed.") }
+            let seen = ProductTask.Witness(note: note.string, build: build.stringValue, device: device.stringValue)
             try self?.change(item) {
-                try $0.verify(item.id, passed: outcome.indexOfSelectedItem == 1, note: note.string, at: Date())
+                try $0.record(.checked(criterion: criterion.text, passed: outcome.indexOfSelectedItem == 1, seen: seen), on: item.id, at: Date())
             }
         }
     }
 
+    func drop(_ item: Item) {
+        let form = ProductForm()
+        let why = form.field("Why", "")
+        let message = "\(item.brief.title)\n\nIt moves to the end of the list and keeps its history. You can reopen it."
+        present(form, title: "Drop \(item.reference)", message: message, action: "Drop", focus: why) { [weak self] in
+            try self?.change(item) { try $0.record(.dropped(why: why.stringValue), on: item.id, at: Date()) }
+        }
+    }
+
+    func reopen(_ item: Item) {
+        let form = ProductForm()
+        let why = form.field("Why", "")
+        let message = item.isDropped ? "It comes back with its checks." : "Its criteria are checked again before another delivery."
+        present(form, title: "Reopen \(item.reference)", message: message, action: "Reopen", focus: why) { [weak self] in
+            try self?.change(item) { try $0.record(.reopened(why: why.stringValue), on: item.id, at: Date()) }
+        }
+    }
+
     func deliver(_ item: Item) {
-        guard let check = item.check, check.passed, item.delivery == nil else { return }
+        guard item.isProven, !item.isClosed else { return }
         let form = ProductForm()
         let release = form.field("Release or destination", "")
-        let message = "\(check.criterion)\n\n\(check.note)\n\nConfirm this has shipped. This closes the brief and keeps its proof."
+        let proofs = item.attestations.compactMap(item.verdict).map { "\($0.criterion)\n\($0.seen.note)" }.joined(separator: "\n\n")
+        let message = "\(proofs)\n\nConfirm this has shipped. This closes the brief and keeps its proof."
         present(form, title: "Deliver \(item.reference)", message: message, action: "Mark delivered", focus: release) { [weak self] in
             try self?.ready(item)
-            try self?.change(item) { try $0.deliver(item.id, version: release.stringValue, at: Date()) }
+            try self?.change(item) { try $0.record(.delivered(version: release.stringValue), on: item.id, at: Date()) }
         }
     }
 
@@ -180,13 +201,11 @@ extension ProductRegisterView {
     func history(_ item: Item) {
         guard let window else { return }
         let alert = NSAlert()
-        alert.messageText = "\(item.reference)  ·  Proof"
+        alert.messageText = "\(item.reference)  ·  History"
         alert.informativeText = item.delivery.map { "\($0.version)  ·  \($0.date.formatted())" } ?? item.brief.title
-        let checks = item.checks.reversed().map { check in
-            "\(check.passed ? "Passed" : "Failed")  ·  \(check.date.formatted())\n\(check.criterion)\n\(check.note)"
-        }
+        let events = item.events.reversed().map { [$0.when?.formatted(), $0.story].compactMap { $0 }.joined(separator: "\n") }
         let form = ProductForm()
-        form.text("Verification history", checks.joined(separator: "\n\n"), height: 224).isEditable = false
+        form.text("Newest first", events.joined(separator: "\n\n"), height: 224).isEditable = false
         alert.accessoryView = form
         alert.addButton(withTitle: "Done")
         alert.beginSheetModal(for: window)

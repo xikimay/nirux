@@ -1,0 +1,30 @@
+import Foundation
+
+extension ProductTask.Event {
+    /// Nil for what schema 1 kept without a date.
+    public var when: Date? { date == ProductTask.undated ? nil : date }
+
+    /// What happened, for the task's history.
+    public var story: String {
+        let who = [.user: "You", .lead: "The Lead", .agent: "Its agent", .nirux: "Nirux"][by] ?? by.rawValue
+        let what = switch change {
+        case .created: "created the task"
+        case .brief(let title, _, let criteria): "wrote the brief “\(title)”" + (criteria.isEmpty ? "" : ", \(criteria.count) to prove")
+        case .priority(let priority): "set the priority to \(priority.rawValue)"
+        case .linked(let url): url.isEmpty ? "unlinked the Linear issue" : "linked \(url)"
+        case .after(let tasks): tasks.isEmpty ? "removed its prerequisites" : "set \(tasks.count) to deliver first"
+        case .taken: "took the brief"
+        case .session(_, let title): "linked the session “\(title)”"
+        case .checked(let criterion, let passed, let seen):
+            ([(passed ? "checked" : "failed") + " “\(criterion)”", seen.note] + [seen.build, seen.device].filter { !$0.isEmpty })
+                .joined(separator: " · ")
+        case .pullRequest(let number, _, let standing, _): "read #\(number): \(standing == .carried ? "in a nightly" : standing.rawValue)"
+        case .again(let criterion): "asks “\(criterion)” again: it was checked before the last merge"
+        case .delivered(let version): "confirmed the delivery in \(version)"
+        case .reopened(let why): "reopened it: \(why)"
+        case .dropped(let why): "dropped it: \(why)"
+        case .note(let text), .learned(_, let text): "noted: \(text)"
+        }
+        return "\(who) \(what)"
+    }
+}

@@ -129,10 +129,11 @@ final class ProductRegisterView: NSView, NSSearchFieldDelegate {
     }
 
     func waiting(_ item: Item) -> Bool {
-        item.delivery == nil && item.sessions.contains { sessions[$0.id]?.question != nil }
+        !item.isClosed && item.sessions.contains { sessions[$0.id]?.question != nil }
     }
 
     func group(_ item: Item) -> String {
+        if item.isDropped { return "Dropped" }
         if selection.byPriority { return item.brief.priority.rawValue.capitalized }
         return waiting(item) ? "Yours" : item.stage.rawValue.capitalized
     }
@@ -141,6 +142,7 @@ final class ProductRegisterView: NSView, NSSearchFieldDelegate {
         let priorities = ProductRegister.Priority.allCases
         let stages: [Item.Stage] = [.proof, .build, .brief, .delivered]
         func rank(_ item: Item) -> Int {
+            if item.isDropped { return .max }
             if selection.byPriority { return priorities.firstIndex(of: item.brief.priority) ?? priorities.count }
             if waiting(item) { return -1 }
             return stages.firstIndex(of: item.stage) ?? stages.count

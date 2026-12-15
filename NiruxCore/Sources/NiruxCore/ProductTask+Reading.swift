@@ -1,40 +1,31 @@
 import Foundation
 
 extension ProductTask {
-    /// What Nirux reads around a task when it looks: its sessions, their pull requests, its place in the plan. Nobody
-    /// types any of it. A session it names neither open nor closed is unknown, and nothing is concluded: the app
-    /// names closed each of the task's sessions that is open no more.
-    public struct Evidence: Hashable, Sendable {
-        public struct Session: Hashable, Sendable {
-            public enum State: Hashable, Sendable {
+    /// What Nirux reads around a task when it looks. Nobody types any of it, and the journal keeps the pull requests alone.
+    public struct Evidence: Equatable, Sendable {
+        public struct Session: Equatable, Sendable {
+            public enum State: Equatable, Sendable {
                 case working, idle
                 case needsUser(question: String)
                 case failed(String)
             }
 
-            public var workspaceID: String
-            public var title: String
-            public var state: State
-            public var since: TimeInterval
-            /// Its pull request's URL.
-            public var pullRequest: String?
-            /// It sent its result: with no pull request, that ends it.
-            public var hasReported: Bool
+            public let title: String
+            public let state: State
+            /// When its state began, where the app knows.
+            public let since: Date?
 
-            public init(
-                workspaceID: String, title: String, state: State, since: TimeInterval, pullRequest: String? = nil, hasReported: Bool = false
-            ) {
-                self.workspaceID = workspaceID
+            public init(title: String, state: State, since: Date? = nil) {
                 self.title = title
                 self.state = state
                 self.since = since
-                self.pullRequest = pullRequest
-                self.hasReported = hasReported
             }
         }
 
-        public struct PullRequest: Hashable, Sendable {
-            public enum State: Hashable, Sendable {
+        public struct PullRequest: Equatable, Sendable {
+            public enum State: Equatable, Sendable {
+                /// Open, and none of the next four: a draft, one a review holds.
+                case open
                 case checksRunning, readyToMerge, inMergeTrain, conflicts
                 case checksFailed(String)
                 case merged, carried, closed
@@ -49,145 +40,112 @@ extension ProductTask {
                 }
             }
 
-            public var number: Int
-            public var url: String
-            public var state: State
-            public var since: TimeInterval
+            public let number: Int
+            public let url: String
+            public let state: State
+            public let mergedAt: Date?
 
-            public init(number: Int, url: String, state: State, since: TimeInterval) {
+            public init(number: Int, url: String, state: State, mergedAt: Date? = nil) {
                 self.number = number
                 self.url = url
                 self.state = state
-                self.since = since
+                self.mergedAt = mergedAt
             }
         }
 
-        /// The open tasks in its feature and those of its sessions still open elsewhere, each once.
+        /// The task's sessions that are open, in its order.
         public let sessions: [Session]
-        /// Its sessions whose task closed.
-        public let closed: Set<String>
-        /// The titles of the sessions planned in its feature.
-        public let planned: [String]
-        /// The pull requests its sessions and its journal name, as last read, each once: the app reads one until a
-        /// nightly carries it.
         public let pullRequests: [PullRequest]
-        /// Where the Lead read the brief it proposed.
-        public let source: String?
-        /// The title of the product task it comes after, until that one is delivered.
+        /// Its line is in the day plan, unchecked.
+        public let isPlanned: Bool
+        /// The reference of the first task it waits for.
         public let awaited: String?
 
-        public init(
-            sessions: [Session] = [], closed: Set<String> = [], planned: [String] = [], pullRequests: [PullRequest] = [],
-            source: String? = nil, awaited: String? = nil
-        ) {
-            var seen = Set<String>()
-            self.sessions = sessions.filter { seen.insert($0.workspaceID).inserted }
-            self.closed = closed
-            self.planned = planned
-            self.pullRequests = pullRequests.filter { seen.insert($0.url).inserted }
-            self.source = source
+        public init(sessions: [Session] = [], pullRequests: [PullRequest] = [], isPlanned: Bool = false, awaited: String? = nil) {
+            self.sessions = sessions
+            self.pullRequests = pullRequests
+            self.isPlanned = isPlanned
             self.awaited = awaited
         }
-
-        func covers(_ sessions: [ProductTask.Session]) -> Bool {
-            sessions.allSatisfy { session in
-                closed.contains(session.workspaceID) || self.sessions.contains { $0.workspaceID == session.workspaceID }
-            }
-        }
     }
 
-    public struct Reading: Hashable, Sendable {
-        public enum Station: Sendable {
-            case brief, build, proof
+    public struct Reading: Equatable, Sendable {
+        public enum State: CaseIterable, Sendable {
+            case dropped, delivered, needsUser, failed, working, yours, waiting, ready, unattended
         }
 
-        public enum State: Sendable {
-            case dropped, needsUser, failed, working, delivered, yours, waiting, ready, unattended
-        }
-
-        /// The station its phrase is about: the ones before are done, and so is this one once delivered.
-        public let station: Station
         public let state: State
+        /// For a row.
+        public let word: String
+        /// For the sheet.
         public let phrase: String
-        /// When the state began, for the row's clock.
-        public let since: TimeInterval?
+        public let since: Date?
+
+        init(_ state: State, _ word: String, _ phrase: String, since: Date? = nil) {
+            self.state = state
+            self.word = word
+            self.phrase = phrase
+            self.since = since
+        }
     }
 
-    /// Its work stopped: no pull request is open, and each session merged its own or closed; one without any closed
-    /// or sent its result.
-    func isBuilt(_ evidence: Evidence) -> Bool {
-        !sessions.isEmpty && evidence.covers(sessions) && !pullRequests.contains { $0.standing == .open }
-            && sessions.allSatisfy { session in
-                let live = evidence.sessions.first { $0.workspaceID == session.workspaceID }
-                guard let url = session.pullRequest else { return live?.hasReported ?? true }
-                guard let pullRequest = pullRequests.first(where: { $0.url == url }) else { return false }
-                return live == nil || pullRequest.mergedAt != nil
-            }
-    }
-
-    /// A nightly carries all it merged.
-    var isCarried: Bool { lastMerge != nil && !pullRequests.contains { $0.standing == .merged } }
-
-    var lastMerge: TimeInterval? { pullRequests.compactMap(\.mergedAt).max() }
-
-    /// How a task settled with `evidence` reads. One ladder: the first rung that fits gives the station, the state,
-    /// the phrase and the clock, so they can't disagree. What stops an agent comes first, then what failed, then
-    /// work in progress; what is the user's comes before what only waits.
-    func reading(_ evidence: Evidence) -> Reading {
-        let isBuilt = isBuilt(evidence)
-        let reads = { (state: Reading.State, phrase: String, since: TimeInterval?) in
-            Reading(station: hasBrief ? .build : .brief, state: state, phrase: phrase, since: since)
-        }
-        let proves = { (state: Reading.State, phrase: String, since: TimeInterval?) in
-            Reading(station: .proof, state: state, phrase: phrase, since: since)
-        }
-        if isNewer { return reads(.waiting, "Kept by a newer Nirux", nil) }
-        if isDropped { return reads(.dropped, "Dropped", nil) }
+    /// How the task reads with `evidence`. One ladder: the first rung that fits gives the state, its words and its
+    /// clock, so they can't disagree. What stops an agent comes first, then what failed, then work in progress; what
+    /// is the user's comes before what only waits.
+    public func reading(_ evidence: Evidence) -> Reading {
+        if isDropped { return Reading(.dropped, "Dropped", "Dropped", since: events.last?.date) }
+        if let delivery { return delivered(delivery) }
         for session in evidence.sessions {
-            if case .needsUser(let question) = session.state { return reads(.needsUser, "Needs you · “\(question)”", session.since) }
+            guard case .needsUser(let question) = session.state else { continue }
+            return Reading(.needsUser, "Decision", question.isEmpty ? "\(session.title) needs you" : question, since: session.since)
         }
         for session in evidence.sessions {
-            if case .failed(let failure) = session.state { return reads(.failed, failure, session.since) }
+            guard case .failed(let failure) = session.state else { continue }
+            return Reading(.failed, "Failed", "\(session.title) · \(failure)", since: session.since)
         }
         let open = evidence.pullRequests.filter { read in pullRequests.contains { $0.url == read.url && $0.standing == .open } }
-        for pullRequest in open {
-            switch pullRequest.state {
-            case .conflicts: return reads(.failed, "Conflicts with main · #\(pullRequest.number)", pullRequest.since)
-            case .checksFailed(let check): return reads(.failed, "Checks failed: \(check) · #\(pullRequest.number)", pullRequest.since)
+        for read in open {
+            switch read.state {
+            case .conflicts: return Reading(.failed, "Conflicts", "#\(read.number) conflicts with its base")
+            case .checksFailed(let check): return Reading(.failed, "Checks failed", "\(check) failed on #\(read.number)")
             default: continue
             }
         }
         let working = evidence.sessions.filter { $0.state == .working }
         if let first = working.first {
-            let phrase = working.count > 1 ? "Working · \(working.count) sessions" : "Working · \(first.title)"
-            return reads(.working, phrase, working.map(\.since).min())
+            let phrase = working.count > 1 ? "\(working.count) sessions are working" : "\(first.title) is working"
+            return Reading(.working, "Working", phrase, since: working.compactMap(\.since).min())
         }
-        for criterion in criteria {
-            if case .refuted(let witness, let time) = criterion.proof { return proves(.failed, "Doesn’t work · \(witness.note)", time) }
-        }
-        if !isTaken { return reads(.yours, "Yours · a brief from \(evidence.source ?? "the Lead") to take", nil) }
-        if !hasBrief { return reads(.yours, brief.isEmpty ? "Yours · write the brief" : "Yours · say what proves it", nil) }
-        if let waiting = open.first {
-            let words = switch waiting.state {
-            case .inMergeTrain: "In the merge train"
-            case .checksRunning: "Checks running"
-            default: "Ready to merge"
+        if !isTaken { return Reading(.yours, "To take", "The Lead proposes this brief") }
+        if let check, !check.passed { return Reading(.failed, "Retry", "Doesn’t work: \(check.seen.note)", since: check.date) }
+        if let waiting = pullRequests.first(where: { $0.standing == .open }) {
+            let (word, phrase) = switch open.first(where: { $0.url == waiting.url })?.state {
+            case .inMergeTrain: ("In a train", "#\(waiting.number) is in the merge train")
+            case .checksRunning: ("Checks", "Checks run on #\(waiting.number)")
+            case .readyToMerge: ("To merge", "#\(waiting.number) is ready to merge")
+            default: ("PR open", "#\(waiting.number) is open")
             }
-            return reads(.waiting, "\(words) · #\(waiting.number)", waiting.since)
+            return Reading(.waiting, word, phrase, since: waiting.firstSeen)
         }
-        if let deliveredAt { return proves(.delivered, "Delivered", deliveredAt) }
-        if isBuilt {
-            let asked = criteria.filter { $0.proof == nil }
-            if lastMerge != nil, !isCarried, asked.contains(where: { $0.means == .nightly }) {
-                return proves(.waiting, "Waiting for the nightly", lastMerge)
+        if let awaited = evidence.awaited { return Reading(.waiting, "After \(awaited)", "Waits for \(awaited)") }
+        if isProven { return Reading(.yours, "Verified", "Verified: confirm its delivery", since: check?.date) }
+        if check?.passed ?? isMerged {
+            guard !brief.criteria.isEmpty else { return Reading(.yours, "Merged", "Merged: say what proves it works", since: lastMerge) }
+            guard brief.criteria.allSatisfy({ $0.means == .attestation || holds($0) }) else {
+                return isMerged
+                    ? Reading(.waiting, "Nightly", "Merged: no nightly carries it yet", since: lastMerge)
+                    : Reading(.waiting, "Verified", "Verified: its code isn’t merged yet", since: check?.date)
             }
-            if let mine = asked.first, asked.allSatisfy({ $0.means == .attestation }) {
-                return proves(.yours, "Yours · attest “\(mine.text)”", lastMerge)
-            }
+            return Reading(.yours, "To verify", "Merged: verify it", since: lastMerge)
         }
-        if let awaited = evidence.awaited { return reads(.waiting, "After “\(awaited)”", nil) }
-        if let planned = evidence.planned.first { return reads(.yours, "Yours · start “\(planned)”", nil) }
-        if sessions.isEmpty { return reads(.ready, "Ready · not started", nil) }
-        return reads(.unattended, "No one on it", events.last?.time)
+        if evidence.isPlanned { return Reading(.ready, "Today", "In the day plan") }
+        if sessions.isEmpty { return Reading(.ready, "", "Not started") }
+        return Reading(.unattended, "Idle", evidence.sessions.isEmpty ? "No session is open" : "Nobody works on it", since: events.last?.date)
+    }
+
+    private func delivered(_ delivery: ProductRegister.Delivery) -> Reading {
+        let later = pullRequests.first { ($0.standing == .open ? $0.firstSeen : $0.mergedAt ?? .distantPast) > delivery.date }
+        let phrase = [delivery.version, later.map { "#\($0.number) came after" }].compactMap { $0 }.joined(separator: " · ")
+        return Reading(.delivered, "Delivered", phrase, since: delivery.date)
     }
 }

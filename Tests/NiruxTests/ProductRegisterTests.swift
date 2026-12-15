@@ -20,7 +20,7 @@ final class ProductRegisterTests: XCTestCase {
             let column = try XCTUnwrap(workspace.columns.first)
             let store = try XCTUnwrap(ProductRegister.Store(spaceID: shell.activeProfileID))
             let id = UUID()
-            try store.update { try $0.add(.init(title: "Pair two Macs", criterion: "Both reply"), id: id) }
+            try store.update { try $0.add(.init(title: "Pair two Macs", criteria: ["Both reply"]), id: id, at: Date()) }
             shell.attachProductSession(workspace.id, to: id, in: shell.activeProfileID)
             workspace.prInfo = Self.merged
             shell.requestsState.handedOff[column.id] = .init(workspaceID: workspace.id, question: Self.decision)
@@ -56,7 +56,7 @@ final class ProductRegisterTests: XCTestCase {
             }
             let id = UUID()
             let store = try XCTUnwrap(ProductRegister.Store(spaceID: space.id))
-            let saved = try store.update { try $0.add(.init(title: "Route replies", detail: "Keep both Macs paired"), id: id) }
+            let saved = try store.update { try $0.add(.init(title: "Route replies", detail: "Keep both Macs paired"), id: id, at: Date()) }
             let item = try XCTUnwrap(saved.item(id))
             shell.sidebar.onOpenProduct?()
             let view = try XCTUnwrap(shell.productRegister)
@@ -104,8 +104,8 @@ final class ProductRegisterTests: XCTestCase {
             let first = UUID()
             let other = UUID()
             try store.update {
-                try $0.add(.init(title: "One"), id: first)
-                try $0.add(.init(title: "Another"), id: other)
+                try $0.add(.init(title: "One"), id: first, at: Date())
+                try $0.add(.init(title: "Another"), id: other, at: Date())
             }
             shell.attachProductSession(workspace.id, to: first, in: shell.activeProfileID)
             shell.showProductRegister()
@@ -132,7 +132,7 @@ final class ProductRegisterTests: XCTestCase {
             let saved = try store.update { register in
                 for index in 1...72 {
                     let title = "Task \(index) " + String(repeating: "Very long title ", count: 10)
-                    try register.add(.init(title: title, priority: index.isMultiple(of: 3) ? .high : .normal), id: UUID())
+                    try register.add(.init(title: title, priority: index.isMultiple(of: 3) ? .high : .normal), id: UUID(), at: Date())
                 }
             }
             shell.showProductRegister()
@@ -161,8 +161,8 @@ final class ProductRegisterTests: XCTestCase {
             let second = UUID()
             let store = try XCTUnwrap(ProductRegister.Store(spaceID: shell.activeProfileID))
             try store.update {
-                try $0.add(.init(title: "Pair two Macs", priority: .high), id: first)
-                try $0.add(.init(title: "Reply on iPhone", priority: .low), id: second)
+                try $0.add(.init(title: "Pair two Macs", priority: .high), id: first, at: Date())
+                try $0.add(.init(title: "Reply on iPhone", priority: .low), id: second, at: Date())
             }
             shell.attachProductSession(workspace.id, to: first, in: shell.activeProfileID)
             shell.showProductRegister()
@@ -198,11 +198,12 @@ final class ProductRegisterTests: XCTestCase {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             let id = UUID()
+            let criterion = "Each reply arrives on the right Mac"
             let space = shell.activeProfileID
             let store = try XCTUnwrap(ProductRegister.Store(spaceID: space))
             try store.update {
-                try $0.add(.init(title: "Pair two Macs", criterion: "Each reply arrives on the right Mac"), id: id)
-                try $0.attach(.init(id: "closed", title: "Pairing"), to: id)
+                try $0.add(.init(title: "Pair two Macs", criteria: [.init(criterion)]), id: id, at: Date())
+                try $0.record(.session(id: "closed", title: "Pairing"), on: id, at: Date())
             }
             shell.showProductRegister()
             let view = try XCTUnwrap(shell.productRegister)
@@ -225,11 +226,13 @@ final class ProductRegisterTests: XCTestCase {
                 let observation = try XCTUnwrap(UIFlowHarness.descendant(of: root, as: NSTextView.self) { $0.isEditable })
                 observation.string = note
                 try submit("Record", on: root)
-                harness.waitUntil("the observation is recorded") { view.selected?.check?.note == note }
+                harness.waitUntil("the observation is recorded") { view.selected?.check?.seen.note == note }
             }
             try record("Failed", "Both arrived on A")
             XCTAssertTrue(try XCTUnwrap(view.selected).delegation.contains("Both arrived on A"))
-            XCTAssertThrowsError(try view.change(item) { try $0.verify(id, passed: true, note: "Stale", at: Date()) })
+            XCTAssertThrowsError(try view.change(item) {
+                try $0.record(.checked(criterion: criterion, passed: true, seen: .init(note: "Stale")), on: id, at: Date())
+             })
             try record("Passed", "A and B")
             XCTAssertEqual(view.selected?.stage, .proof)
             view.deliver(try XCTUnwrap(view.selected))
@@ -243,6 +246,64 @@ final class ProductRegisterTests: XCTestCase {
             XCTAssertEqual(shell.productRegister?.selected?.delivery?.version, "1.1")
             XCTAssertEqual(shell.productRegister?.selected?.checks.count, 2)
             XCTAssertEqual(shell.productRegister?.selected?.stage, .delivered)
+        }
+    }
+
+    func testCriteriaAreVerifiedOneByOneThenATaskIsDroppedAndReopenedWithItsHistory() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let id = UUID()
+            let store = try XCTUnwrap(ProductRegister.Store(spaceID: shell.activeProfileID))
+            try store.update { try $0.add(.init(title: "Pair two Macs", criteria: ["Both reply"]), id: id, at: Date()) }
+            shell.showProductRegister()
+            let view = try XCTUnwrap(shell.productRegister)
+            @MainActor func answer(_ action: String, _ fill: (NSView) throws -> Void) throws {
+                harness.waitUntil("the sheet opens") { harness.window.attachedSheet != nil }
+                let root = try XCTUnwrap(harness.window.attachedSheet?.contentView)
+                try fill(root)
+                try XCTUnwrap(UIFlowHarness.descendant(of: root, as: NSButton.self) { $0.title == action }).performClick(nil)
+                harness.waitUntil("the sheet closes") { harness.window.attachedSheet == nil }
+            }
+            @MainActor func field(_ label: String, in root: NSView) throws -> NSTextField {
+                try XCTUnwrap(UIFlowHarness.descendant(of: root, as: NSTextField.self) { $0.accessibilityLabel() == label })
+            }
+            @MainActor func shows(_ text: String) -> Bool {
+                UIFlowHarness.descendant(of: view, as: NSTextField.self) { $0.stringValue == text } != nil
+            }
+            view.edit(view.selected)
+            try answer("Save") { root in
+                let label = "Delivery criteria  ·  one per line"
+                let criteria = UIFlowHarness.descendant(of: root, as: NSTextView.self) { $0.accessibilityLabel() == label }
+                try XCTUnwrap(criteria).string = "Both reply\nThe list survives a restart"
+            }
+            for (criterion, device) in [("Both reply", "iPhone 16"), ("The list survives a restart", "Mac mini")] {
+                XCTAssertTrue(shows(criterion))
+                view.verify(try XCTUnwrap(view.selected))
+                try answer("Record") { root in
+                    XCTAssertNotNil(UIFlowHarness.descendant(of: root, as: NSTextField.self) { $0.stringValue == criterion })
+                    try XCTUnwrap(UIFlowHarness.descendant(of: root, as: NSPopUpButton.self)).selectItem(withTitle: "Passed")
+                    try XCTUnwrap(UIFlowHarness.descendant(of: root, as: NSTextView.self) { $0.isEditable }).string = "Seen"
+                    try field("Device  ·  optional", in: root).stringValue = device
+                }
+            }
+            XCTAssertEqual(view.selected?.checks.map(\.seen.device), ["iPhone 16", "Mac mini"])
+            XCTAssertEqual(view.selected?.isProven, true)
+            XCTAssertTrue(shows("Delivery criteria  ·  2 of 2"))
+
+            view.drop(try XCTUnwrap(view.selected))
+            try answer("Drop") { try field("Why", in: $0).stringValue = "Not this quarter" }
+            XCTAssertEqual(view.group(try XCTUnwrap(view.selected)), "Dropped")
+            XCTAssertTrue(shows("0 / 0 delivered"))
+            view.verify(try XCTUnwrap(view.selected))
+            harness.waitUntil("the history opens") { harness.window.attachedSheet != nil }
+            let history = try XCTUnwrap(harness.window.attachedSheet?.contentView)
+            let text = try XCTUnwrap(UIFlowHarness.descendant(of: history, as: NSTextView.self)).string
+            XCTAssertTrue(text.contains("You dropped it: Not this quarter"), text)
+            try answer("Done") { _ in }
+            view.reopen(try XCTUnwrap(view.selected))
+            try answer("Reopen") { try field("Why", in: $0).stringValue = "Back in scope" }
+            XCTAssertEqual(view.group(try XCTUnwrap(view.selected)), "Proof")
+            XCTAssertEqual(try store.load().item(id), view.selected)
         }
     }
 
