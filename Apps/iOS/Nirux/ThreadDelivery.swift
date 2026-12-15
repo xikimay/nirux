@@ -66,7 +66,7 @@ enum ThreadDelivery: View {
 
     private func control(_ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title).fontWeight(.semibold)
+            Text(title).fontWeight(.semibold).fixedSize()
                 .foregroundStyle(.tint)
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(.rect)
