@@ -10,7 +10,6 @@ struct TaskView: View {
     @State private var reading = ThreadReading.latest
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var photos: [String?: ReplyPhotos] = [:]
-    @State private var key = UUID()
     @State private var selection: ThreadState.Input?
     @State private var sending = false
     @State private var refusal: String?
@@ -195,42 +194,37 @@ struct TaskView: View {
         ) {
             ReplyPhotoPicker(photos: pictures, link: list.link)
         }
-        .onChange(of: draft.wrappedValue) { if wait == nil { key = UUID() } }
-        .onChange(of: pictures.wrappedValue.pictures.map(\.id)) { if wait == nil { key = UUID() } }
     }
 
     private func send(_ input: ThreadState.Input, draft: Binding<String>, photos: Binding<ReplyPhotos>) {
-        guard !sending, state.available, input == state.input else { return }
+        guard !sending, state.available, input == state.input, photos.wrappedValue.canSend(draft.wrappedValue) else { return }
         let target: TaskList.ReplyTarget
         switch input {
         case .reply(let wait): target = .wait(wait)
-        case .message:
-            target = .message(key)
+        case .message: target = .message
         case .direct(let address):
             let message = NiruxCloud.DirectMessage(
-                id: key, to: address, text: draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines),
+                id: UUID(), to: address, text: draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines),
                 images: photos.wrappedValue.pictures.map(\.id)
             )
             refusal = list.enqueue(message, in: task.id)
             guard refusal == nil else { return }
-            key = UUID()
             photos.wrappedValue = ReplyPhotos()
             return
         case .readOnly: return
         }
-        let typed = draft.wrappedValue
-        let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         let pictures = photos.wrappedValue.pictures
-        let submission = ThreadSubmission(after: live.journal.last?.seq ?? 0, wait: state.reply?.id, text: text, images: pictures.map(\.id))
+        let submission = ThreadSubmission(
+            after: live.journal.last?.seq ?? 0, wait: state.reply?.id, text: draft.wrappedValue, images: pictures.map(\.id)
+        )
         sending = true
         failed = nil
         Task {
-            refusal = await list.reply(text, pictures: pictures, to: task, target: target) { live.digest.waits }
+            refusal = await list.reply(submission.message, pictures: pictures, to: task, target: target) { live.digest.waits }
             if refusal == nil {
-                if draft.wrappedValue.hasPrefix(typed) { draft.wrappedValue.removeFirst(typed.count) }
-                photos.wrappedValue = ReplyPhotos()
-                key = UUID()
-                if selection == input { selection = nil }
+                if draft.wrappedValue.hasPrefix(submission.text) { draft.wrappedValue.removeFirst(submission.text.count) }
+                if photos.wrappedValue.pictures.map(\.id) == submission.images { photos.wrappedValue = ReplyPhotos() }
+                if selection == input && draft.wrappedValue.isEmpty { selection = nil }
                 if reading == .latest { position.scrollTo(edge: .bottom) }
             } else {
                 failed = submission
@@ -244,8 +238,7 @@ struct TaskView: View {
         guard let failed, failed.recorded(in: live.journal) else { return }
         let wait = failed.wait
         let draft = list.notes.value.text(task.id, wait: wait)
-        if draft.trimmingCharacters(in: .whitespacesAndNewlines) == failed.text,
-           (photos[wait]?.pictures.map(\.id) ?? []) == failed.images {
+        if failed.matches(draft: draft, images: list.notes.value.pictures(task.id, wait: wait)) {
             list.notes.value.edit("", in: task.id, wait: wait)
             attachments(wait).wrappedValue = ReplyPhotos()
         }
