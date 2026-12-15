@@ -50,7 +50,7 @@ extension MergeQueue {
                 return "#\(number) changes more than \(PullRequestDetails.maxFiles) files."
             }
             guard details.allPathsKnown else { return "GitHub didn’t identify every changed path for #\(number)." }
-            for path in details.files {
+            for path in details.paths {
                 let key = path.folding(options: .caseInsensitive, locale: Locale(identifier: "en_US_POSIX"))
                     .precomposedStringWithCanonicalMapping
                 if key.hasPrefix(".github/workflows/") { return "#\(number) changes \(path)." }

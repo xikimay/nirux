@@ -39,6 +39,8 @@ extension ProjectBoard {
         var additions: [Int] = []
         /// The running train's own pull request: never a rider.
         var trainNumber: Int?
+        /// The saved queue's train that Start takes up as it was confirmed, in place of a new queue.
+        var resumes: Int?
         /// Why board.json can't start a queue.
         var startProblems: [String] = []
         /// The confirmation sheet is open.
@@ -107,6 +109,7 @@ extension ProjectBoard {
         case .local: return "local changes"
         case .update: return "update failed"
         case .train: return "train"
+        case .runner: return "no runner"
         case .checks: return "checks"
         case .merge: return "merge failed"
         case .postMerge: return "\(GitHub.workflowLabel(workflow)) failed"

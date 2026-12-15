@@ -362,6 +362,42 @@ final class MergeQueueGitHubTests: XCTestCase {
         XCTAssertEqual(reset, Date(timeIntervalSince1970: 1790619350))
     }
 
+    func testRESTSaysWhereARenamedFileWasAndWhetherARunnerTookAJob() throws {
+        let gh = ScriptedGH()
+        let head = MQ.sha("a")
+        let rest = ["api", "--hostname", "github.com"]
+        gh.answer(prefix: ["api"], containing: "changedFiles", stdout: """
+        {"data":{"repository":{"pullRequest":{"title":"Follow","headRefOid":"\(head)","baseRefName":"main","changedFiles":1,
+        "files":{"pageInfo":{"hasNextPage":false},"nodes":[{"path":"Model/TaskList.swift","changeType":"RENAMED"}]}}}}}
+        """)
+        gh.answer(prefix: rest + ["repos/acme/widgets/pulls/14/files?per_page=100"],
+                  stdout: #"[{"filename":"Model/TaskList.swift","previous_filename":"TaskList.swift","status":"renamed"}]"#)
+        gh.answer(prefix: rest + ["repos/acme/widgets/pulls/14"], stdout: head + "\n")
+        let client = GitHubCLIQueueClient(gh: gh.run)
+        guard case .pullRequestDetails(let details) = try client.read(.pullRequestDetails(14), settings: MQ.settings()).get() else {
+            return XCTFail("no details")
+        }
+        XCTAssertTrue(details.allPathsKnown)
+        XCTAssertEqual(details.paths, ["Model/TaskList.swift", "TaskList.swift"])
+        // A list GitHub doesn't give leaves the rename unknown: its confirmation stays.
+        gh.answer(prefix: rest + ["repos/acme/widgets/pulls/14/files?per_page=100"], status: 1, stderr: "gh: Server Error (HTTP 502)\n")
+        guard case .pullRequestDetails(let unknown) = try client.read(.pullRequestDetails(14), settings: MQ.settings()).get() else {
+            return XCTFail("no details")
+        }
+        XCTAssertFalse(unknown.allPathsKnown)
+        XCTAssertEqual(unknown.movedFrom, [])
+
+        let notice = "The job was not acquired by Runner of type hosted even after multiple attempts"
+        gh.answer(prefix: rest + ["repos/acme/widgets/actions/jobs/9"], stdout: #"{"conclusion":"cancelled","steps":0,"runner":false}"#)
+        gh.answer(prefix: rest + ["repos/acme/widgets/check-runs/9/annotations?per_page=100"], stdout: #"["\#(notice)"]"#)
+        gh.answer(prefix: rest + ["repos/acme/widgets/actions/jobs/11"], status: 1,
+                  stdout: #"{"message":"Not Found","status":"404"}"#, stderr: "gh: Not Found (HTTP 404)\n")
+        let jobs = try client.read(.jobs([9, 11]), settings: MQ.settings()).get()
+        XCTAssertEqual(jobs, .jobs([9: MergeQueue.Job(conclusion: "cancelled", steps: 0, hasRunner: false, failures: [notice])]),
+                       "another app's check run has no job: nothing is known of it")
+        XCTAssertTrue(gh.forbidden.isEmpty)
+    }
+
     func testMutationResultsComeFromGhsExit() {
         let gh = ScriptedGH()
         gh.answer(prefix: ["pr", "merge"], stdout: "")

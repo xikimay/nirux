@@ -1041,6 +1041,32 @@ extension NiruxShellView {
         let controller = mergeQueue(projectID: space.id, repository: chosen.gitHub)
         controller.refreshSavedForLead()
         let automatic = controller.client.allowsLeadStart && enabled
+        // A train that waits to be resumed goes on as it was confirmed when the Lead asks for its pull requests again.
+        // With other Board Settings it isn't resumed: these go through a Start, as any others.
+        if cadence == .train, let train = controller.resumableTrain(with: settings), Set(train.parts.map(\.number)).isSubset(of: numbers) {
+            let named = { (numbers: [Int]) -> String in numbers.map { "#\($0)" }.joined(separator: ", ") }
+            let riding: [Int] = train.parts.map(\.number)
+            let waits: String = "\(chosen.name)'s \(train.name) waits to be resumed with \(named(riding))"
+            guard automatic else { return answer(waits + ": tell the user, who presses Resume on the Board.", false) }
+            guard train.resumes < MergeQueue.Limits.leadResumes else {
+                return answer(waits + ", and was \(train.resumes) times already: tell the user, who presses Resume on the Board.", true)
+            }
+            let waiting: [MergeQueue.Entry] = controller.saved?.entries.filter { $0.step == .waiting } ?? []
+            let behind: [Int] = waiting.map(\.number).filter(controller.selection.contains)
+            if let refusal = controller.resume(settings: settings, byLead: true) {
+                return answer("\(chosen.name)'s \(train.name) can't be resumed: \(refusal.message)", true)
+            }
+            dismissedMergeQueueNotices.remove(controller.key)
+            mergeQueueDidChange(projectID: space.id)
+            let others: [Int] = numbers.filter { !riding.contains($0) && !behind.contains($0) }
+            let resumed: String = "Resumed \(chosen.name)'s \(train.name) with \(named(riding)) on its commit: its jobs run again, "
+                + "nothing is composed anew."
+            let after: String = behind.isEmpty ? "" : " \(named(behind)) ride\(behind.count == 1 ? "s" : "") the train after."
+            let again: String = others.isEmpty ? ""
+                : others.count == 1 ? " \(named(others)) isn't in this queue: queue it again now, for the train after."
+                : " \(named(others)) aren't in this queue: queue them again now, for the train after."
+            return answer(resumed + after + again, false)
+        }
         if controller.takesAdditions, cadence == .train, let engine = controller.engine {
             // What rides or landed is the queue's own. One that waits for a later train, or left one, is read again:
             // it rides at the head it has now.
@@ -1116,6 +1142,7 @@ extension NiruxShellView {
             }
             let spaceDefaults = SpaceDefaultsStore.defaults(forSpace: key.projectID)
             controller.refreshSavedForLead()
+            let left = controller.saved?.resumableTrain?.leftBehind ?? ""
             guard mergeQueueQuit == nil, mergeQueueConfirmation == nil, controller.selection == previousSelection,
                   !controller.isRepositoryBusy(key.repository),
                   !controller.runsElsewhere, !controller.isRunning, controller.driver === previousDriver else {
@@ -1135,7 +1162,7 @@ extension NiruxShellView {
             dismissedMergeQueueNotices.remove(key)
             mergeQueueDidChange(projectID: key.projectID)
             answer("Started the " + cadence.title + " merge queue for " + settings.repository + " with "
-                + numbers.map { "#\($0)" }.joined(separator: ", ") + ". Stop is available on the Board and status bar.", false)
+                + numbers.map { "#\($0)" }.joined(separator: ", ") + ". Stop is available on the Board and status bar." + left, false)
         }
     }
 }

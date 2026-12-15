@@ -45,22 +45,28 @@ extension MergeQueue {
     /// `current`: the pull request it stopped on; `merged`: those that
     /// landed before; `left`: those that left it (an agent stayed busy). A
     /// stop that waiting can't fix (an agent busy, GitHub not answering) asks
-    /// for no new queue.
+    /// for no new queue. `resumes`: the stop left a train to resume
+    /// (`SavedQueue.resumableTrain`). A quit is the user's own, like a Stop.
     static func leadEndNotice(
-        repository: String, phase: Phase, isLeads: Bool, merged: [Int], left: [Int] = [], waiting: [Int] = [], current: Int?
+        repository: String, phase: Phase, isLeads: Bool, merged: [Int], left: [Int] = [], waiting: [Int] = [], current: Int?,
+        resumes: Bool = false
     ) -> String? {
         guard isLeads else { return nil }
         switch phase {
-        case .stopped(let reason) where reason.kind != .user:
+        case .stopped(let reason) where reason.kind != .user && reason.kind != .interrupted:
+            let resume = " its train stays open. Once that is over, queue_merge its pull requests again with cadence train: that resumes it."
             let next = switch reason.kind {
             case .agentBusy: " Its agent stayed busy: queue it again only once that agent is back at its prompt."
             case .dependency: " It holds another open pull request's commits: queue the two together, or it once that one landed."
-            case .github: " GitHub didn't answer: nothing to fix, merge_queue_status has the journal."
+            case .github: " GitHub didn't answer:" + (resumes ? resume : " nothing to fix, merge_queue_status has the journal.")
+            case .runner: " GitHub gave its jobs no runner and nothing failed:"
+                + (resumes ? resume : " queue_merge its pull requests again once runners are back.")
             default: " Read merge_queue_status, fix what stopped it, then queue_merge again."
             }
             let landed = merged.isEmpty ? "" : " " + merged.map { "#\($0)" }.joined(separator: ", ")
                 + " landed: close their tasks with close_task."
-            let waited = waiting.isEmpty ? "" : " " + waiting.map { "#\($0)" }.joined(separator: ", ")
+            // A resumed train takes those that waited behind it along.
+            let waited = waiting.isEmpty || resumes ? "" : " " + waiting.map { "#\($0)" }.joined(separator: ", ")
                 + " waited for the next train: queue \(waiting.count == 1 ? "it" : "them") again."
             return "The merge queue of \(repository) stopped" + (current.map { " on #\($0)" } ?? "")
                 + " (\(reason.kind.rawValue))." + next + landed + waited

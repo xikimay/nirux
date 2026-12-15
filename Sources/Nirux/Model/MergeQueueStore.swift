@@ -36,7 +36,8 @@ extension MergeQueue {
 extension MergeQueue {
     /// The queue as saved after each step, so the board can say where a
     /// queue was when Nirux quit. A queue never resumes by itself: a saved
-    /// running one reads as stopped, interrupted.
+    /// running one reads as stopped, interrupted. A Resume takes up its
+    /// train when that one only waited for its checks (`resumableTrain`).
     struct SavedQueue: Codable, Equatable, Sendable {
         enum Status: String, Codable, Sendable {
             case running
@@ -67,6 +68,13 @@ extension MergeQueue {
         var inFlight: String?
         /// The engine's `waited`, for the next Start.
         var waited: [Int]?
+        /// A train's queue as its engine held it, for a Resume.
+        var memory: Engine.Memory?
+        /// The rest of the settings it ran with: a Resume runs with the same ones only.
+        var requiredChecks: [String]?
+        var mergeMethod: String?
+        var checksTimeoutMinutes: Int?
+        var postMergeTimeoutMinutes: Int?
 
         init(engine: Engine, dryRun: Bool, savedAt: Date) {
             waited = engine.waited.isEmpty ? nil : engine.waited
@@ -75,11 +83,16 @@ extension MergeQueue {
             repository = engine.settings.repository
             baseBranch = engine.settings.baseBranch
             postMergeWorkflow = engine.settings.postMergeWorkflow
+            memory = engine.cadence == .train ? engine.memory : nil
+            requiredChecks = engine.settings.requiredChecks
+            mergeMethod = engine.settings.mergeMethod.rawValue
+            checksTimeoutMinutes = engine.settings.checksTimeoutMinutes
+            postMergeTimeoutMinutes = engine.settings.postMergeTimeoutMinutes
             self.dryRun = dryRun
             self.savedAt = savedAt
             entries = engine.entries
             current = engine.current
-            train = engine.train
+            train = engine.train?.saved
             inFlight = engine.unconfirmedMutation.map(Engine.describe)
             switch engine.phase {
             case .idle, .running, .paused: status = .running
@@ -92,6 +105,24 @@ extension MergeQueue {
         }
 
         var isRunning: Bool { status == .running || status == .stopping }
+
+        /// The stops that close nothing of a train: no runner, Nirux quitting, GitHub not answering.
+        static let resumableStops: Set<StopReason.Kind> = [.runner, .interrupted, .github]
+
+        /// The train a Resume takes up: left by such a stop while its open pull request waited for its checks, no
+        /// call to GitHub unanswered.
+        var resumableTrain: Train? {
+            guard status == .stopped, effectiveCadence == .train, !dryRun, inFlight == nil, memory != nil, let kind = stopReason?.kind,
+                  Self.resumableStops.contains(kind), let train, train.canResume else { return nil }
+            return train
+        }
+
+        /// Whether it ran with exactly these settings.
+        func ran(with settings: BoardConfig.QueueSettings) -> Bool {
+            repository == settings.repository && baseBranch == settings.baseBranch && postMergeWorkflow == settings.postMergeWorkflow
+                && requiredChecks == settings.requiredChecks && mergeMethod == settings.mergeMethod.rawValue
+                && checksTimeoutMinutes == settings.checksTimeoutMinutes && postMergeTimeoutMinutes == settings.postMergeTimeoutMinutes
+        }
 
         /// Where a running queue is: "waiting for the nightly of #52".
         var stepDescription: String {
@@ -116,6 +147,8 @@ extension MergeQueue {
             var message = "Interrupted while " + stepDescription + ": Nirux quit."
             if let inFlight {
                 message += " Its \(inFlight) was sent but not answered: check \(train?.name ?? entry.map { "#\($0.number)" } ?? "it") on GitHub."
+            } else if effectiveCadence == .train, !dryRun, memory != nil, let hint = train.flatMap({ $0.canResume ? $0.resumeHint : nil }) {
+                message += hint
             } else if let leftBehind = train?.leftBehind {
                 message += leftBehind
             }

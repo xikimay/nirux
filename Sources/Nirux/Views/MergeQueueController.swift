@@ -380,6 +380,61 @@ final class MergeQueueController {
         let settingsProblems = Self.problems(with: settings)
         guard settingsProblems.isEmpty else { return .invalidSettings(settingsProblems) }
         guard !isRepositoryBusy(settings.gitHubRepository) else { return .repositoryBusy }
+        // A train left to resume, which this Start takes the place of: nothing closes it.
+        let replaced = isDryRun ? nil : (loadSaved() ?? saved)?.resumableTrain
+        let launched = launch {
+            .success(MergeQueue.Engine(settings: settings, entries: entries, cadence: cadence, startedByLead: startedByLead,
+                                       trainBranch: MergeQueue.trainBranch(at: clock.date()), triagesFlakes: local.isTriageOn(),
+                                       waited: (loadSaved() ?? saved)?.waited ?? []))
+        }
+        guard case .success(let driver) = launched else { return launched.refusal }
+        // The list a sheet confirmed, in its order: what it left out leaves it.
+        setSelection(entries.map(\.number), isNewOrder: true)
+        if startedByLead { journal("Started by Lead") }
+        if let left = replaced?.leftBehind { journal("Started in place of \(replaced?.name ?? "a train") left to resume." + left) }
+        driver.start()
+        return nil
+    }
+
+    /// Takes up the saved train where a stop left it (`SavedQueue.resumableTrain`):
+    /// the same pull request, branch and batch, each read again before
+    /// anything else. Returns why not, if it can't. Other settings, or a
+    /// list its pull requests left, go through a Start again.
+    @discardableResult
+    func resume(settings: BoardConfig.QueueSettings, byLead: Bool = false) -> StartRefusal? {
+        guard !isRunning else { return .alreadyRunning }
+        guard settings.gitHubRepository == queueRepository else { return .otherRepository }
+        guard files != nil else { return .noProjectFolder }
+        let none = StartRefusal.invalidEntry("No train waits to be resumed.")
+        guard !isDryRun, !runsElsewhere else { return none }
+        guard !isRepositoryBusy(settings.gitHubRepository) else { return .repositoryBusy }
+        // Read with the lock held: what another Nirux did of this train is written by then.
+        let launched = launch {
+            guard let saved = loadSaved() ?? saved, let train = saved.resumableTrain else { return .failure(none) }
+            guard saved.ran(with: settings) else {
+                return .failure(.invalidSettings(["Board Settings changed since \(train.name) was confirmed: start a queue again."]))
+            }
+            guard Set(train.parts.map(\.number)).isSubset(of: selection) else {
+                return .failure(.invalidEntry("The list no longer holds every pull request of \(train.name): start a queue with "
+                        + "the list as it is."))
+            }
+            return MergeQueue.Engine(resuming: saved, settings: settings, selection: selection, byLead: byLead,
+                                     triagesFlakes: local.isTriageOn()).map { .success($0) } ?? .failure(none)
+        }
+        guard case .success(let driver) = launched else { return launched.refusal }
+        if byLead { journal("Resumed by Lead") }
+        driver.send(.resume)
+        return nil
+    }
+
+    /// `resumableTrain`, when its queue ran with these settings: a Resume goes on without a confirmation only then.
+    func resumableTrain(with settings: BoardConfig.QueueSettings) -> MergeQueue.Train? {
+        saved?.ran(with: settings) == true ? resumableTrain : nil
+    }
+
+    /// The driver of the engine `make` builds once the repository's lock is
+    /// held, ready to be sent its first event; `make`'s refusal lets go of it.
+    private func launch(_ make: () -> Result<MergeQueue.Engine, StartRefusal>) -> Result<MergeQueueDriver, StartRefusal> {
         // The project's folders at Start stay checked: a workspace closed or
         // moved away mid-queue must not turn the local checks off.
         var local = self.local
@@ -390,32 +445,40 @@ final class MergeQueueController {
             // A queue that just ended here lets go of its lock after its
             // last write.
             Self.waitForFiles()
-            guard let lock = MergeQueueLock.acquire(repository: settings.gitHubRepository, folder: lockFolder) else {
-                return .lockedElsewhere
+            guard let lock = MergeQueueLock.acquire(repository: queueRepository, folder: lockFolder) else {
+                return .failure(.lockedElsewhere)
             }
             self.lock = lock
         }
+        let engine: MergeQueue.Engine
+        switch make() {
+        case .success(let made): engine = made
+        case .failure(let refusal):
+            lock?.release()
+            lock = nil
+            return .failure(refusal)
+        }
         runsElsewhere = false
-        let driver = MergeQueueDriver(
-            engine: MergeQueue.Engine(settings: settings, entries: entries, cadence: cadence, startedByLead: startedByLead,
-                                      trainBranch: MergeQueue.trainBranch(at: clock.date()), triagesFlakes: local.isTriageOn(),
-                                      waited: (loadSaved() ?? saved)?.waited ?? []),
-            client: client, local: local, clock: clock
-        )
+        let driver = MergeQueueDriver(engine: engine, client: client, local: local, clock: clock)
         driver.onUpdate = { [weak self] engine, notes in self?.update(engine, notes: notes) }
         driver.onMutation = { [weak self] mutation, command, result in
             self?.journal(mutation, command: command, result: result)
         }
         self.driver = driver
-        // The list a sheet confirmed, in its order: what it left out leaves it.
-        setSelection(entries.map(\.number), isNewOrder: true)
         activity = beginActivity()
-        if startedByLead {
-            let note = MergeQueue.Note(number: nil, step: "queue", message: "Started by Lead")
-            write(lines: [MergeQueue.Journal.line(note, at: clock.date())], saved: nil)
-        }
-        driver.start()
-        return nil
+        return .success(driver)
+    }
+
+    private func journal(_ message: String) {
+        let note = MergeQueue.Note(number: nil, step: "queue", message: message)
+        write(lines: [MergeQueue.Journal.line(note, at: clock.date())], saved: nil)
+    }
+
+    /// The saved queue's train a Resume would take up, when this queue's list still holds its pull requests.
+    var resumableTrain: MergeQueue.Train? {
+        guard !isRunning, !isDryRun, !runsElsewhere, let train = saved?.resumableTrain,
+              Set(train.parts.map(\.number)).isSubset(of: selection) else { return nil }
+        return train
     }
 
     /// Keep a live Start in another Nirux out until the draft reaches its agent.
@@ -429,9 +492,10 @@ final class MergeQueueController {
         return .success(lock)
     }
 
-    /// Stops before the next command; a call already sent finishes.
-    func stop(byLead: Bool = false) {
-        driver?.stop(byLead: byLead)
+    /// Stops before the next command; a call already sent finishes. When
+    /// Nirux quits, a train that only waits for its checks is left to resume.
+    func stop(byLead: Bool = false, quitting: Bool = false) {
+        if quitting { driver?.send(.quit) } else { driver?.stop(byLead: byLead) }
     }
 
     /// `queueSettings` only makes valid settings; this checks them again
@@ -546,5 +610,12 @@ final class MergeQueueController {
     /// Returns once everything asked so far is written (tests).
     nonisolated static func waitForFiles() {
         fileQueue.sync {}
+    }
+}
+
+private extension Result where Failure == MergeQueueController.StartRefusal {
+    var refusal: Failure? {
+        if case .failure(let refusal) = self { return refusal }
+        return nil
     }
 }
