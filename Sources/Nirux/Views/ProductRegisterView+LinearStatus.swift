@@ -171,9 +171,11 @@ extension ProductRegisterView {
             var sync = linear.sync
             change(&sync)
             try sync.write(to: linearSyncFile)
+            let refused = linear.refusals.keys.compactMap(register.item).map { (item: $0, step: linearStep($0)) }
             // What it was about to send no longer holds.
             linear.asking?.cancel()
-            (linear.asking, linear.sync, linear.refusals, linear.next) = (nil, sync, [:], .distantPast)
+            (linear.asking, linear.sync, linear.next) = (nil, sync, .distantPast)
+            for (item, step) in refused where linearStep(item) != step { linear.refusals[item.id] = nil }
             readLinear()
             render()
         } catch { shell?.showToast(error.localizedDescription, tone: .error) }

@@ -825,6 +825,7 @@ final class ProductLinearTests: XCTestCase {
             let reopened = try XCTUnwrap(harness.shell.productRegister)
             harness.waitUntil("it is open again") { shows("Linear can’t be reached.", in: reopened) && reopened.linear.asking == nil }
             try press("Stop sending", in: reopened)
+            harness.waitUntil("nothing is being read") { reopened.linear.asking == nil }
             linear.goOffline(false)
             waitFor { [gate] in
                 await gate.open()
@@ -876,6 +877,25 @@ final class ProductLinearTests: XCTestCase {
             }
             harness.waitUntil("a person moved it") { shows("Linear says In Progress. This stage says In Review.", in: view) }
             XCTAssertEqual(linear.writesAsked, 1)
+        }
+    }
+
+    func testSettlingOneTaskInsistsOnNoStatusLinearRefusedForAnother() throws {
+        try withStatusSent(links: ["DEM-12", "DEM-13"]) { harness, store, view in
+            linear.write(.refused)
+            linear.move("b2", to: "Canceled")
+            try buildBoth(view, store)
+            let other = view.register.items.map(\.id)[1]
+            harness.waitUntil("one is refused, the other differs") { view.linearConflicts == [other] && view.linear.refusals.count == 1 }
+            view.select(other)
+            try press("Keep Canceled", in: view)
+            readAgain(harness, view)
+            XCTAssertEqual(view.linearConflicts, [])
+            XCTAssertEqual(linear.writesAsked, 1)
+            view.select(view.register.items[0].id)
+            XCTAssertTrue(shows("This key can’t change the issue", in: view))
+            try press("Stop sending", in: view)
+            XCTAssertFalse(shows("This key can’t change the issue", in: view))
         }
     }
 
