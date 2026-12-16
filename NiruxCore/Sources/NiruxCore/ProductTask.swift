@@ -1,132 +1,100 @@
 import Foundation
 
-/// A product task (docs/design/product-tasks.md): a promise and what proves it kept, carried by a feature of the
-/// plan. The task is its journal: every change is an event added at its end, by `record` for the user, the Lead or
-/// an agent, by `settle` for what Nirux reads, and what the task says of itself is read from them in order. Nobody
-/// sets a status.
-public struct ProductTask: Hashable, Sendable, Identifiable {
+/// A product task (docs/design/product.md): a promise and what proves it kept. The task is its journal: every change
+/// is an event added at its end, by `ProductRegister.record` for a person, the Lead or an agent, by `settle` for what
+/// Nirux reads. What the task says of itself is read from them in order, and nobody sets a status.
+public struct ProductTask: Identifiable, Equatable, Sendable {
     public typealias Author = TaskThread.Author
+    public typealias Problem = ProductRegister.Problem
+    public typealias Brief = ProductRegister.Brief
+    public typealias Check = ProductRegister.Check
 
-    /// Its feature's id in the plan.
-    public let id: String
-    public internal(set) var events: [Event] = []
+    public let id: UUID
+    public let number: Int
+    public private(set) var events: [Event] = []
 
-    public internal(set) var brief = ""
-    public internal(set) var criteria: [Criterion] = []
-    /// The tasks that worked on it, first seen first; a closed one stays.
-    public internal(set) var sessions: [Session] = []
-    public internal(set) var pullRequests: [PullRequest] = []
+    public private(set) var brief = Brief(title: "")
     /// False for a brief the Lead proposed, until the user takes it or writes in it.
-    public internal(set) var isTaken = false
-    public internal(set) var isDropped = false
-    /// Set only while the task has its brief and every criterion holds.
-    var deliveredAt: TimeInterval?
-    /// The product task it comes after.
-    public internal(set) var after: String?
-    /// Its journal holds a change a later build wrote: this build leaves the task alone.
-    public internal(set) var isNewer = false
+    public private(set) var isTaken = false
+    public private(set) var prerequisites: [UUID] = []
+    public private(set) var sessions: [ProductRegister.Session] = []
+    public private(set) var pullRequests: [PullRequest] = []
+    public private(set) var delivery: ProductRegister.Delivery?
+    public private(set) var isDropped = false
+    /// What a person last said of each criterion's text, while it speaks for the task as it is.
+    private(set) var verdicts: [String: Check] = [:]
 
-    /// The task as its journal tells it; nil when the journal starts with another line than its creation or a later
-    /// build's.
-    public init?(id: String, events: [Event]) {
-        guard let first = events.first?.change, first == .created || first == .unread else { return nil }
+    init(id: UUID, number: Int, events: [Event]) {
         self.id = id
+        self.number = number
         for event in events { apply(event) }
     }
 
-    public struct Event: Codable, Hashable, Sendable {
-        public var time: TimeInterval
-        public var by: Author
-        public var change: Change
-
-        enum CodingKeys: String, CodingKey {
-            case time = "t", by, change
-        }
+    public struct Event: Codable, Equatable, Sendable {
+        public let date: Date
+        public let by: Author
+        public let change: Change
     }
 
-    public enum Change: Codable, Hashable, Sendable {
+    public enum Change: Codable, Equatable, Sendable {
         case created
-        case brief(text: String)
-        case criterion(id: String, text: String, means: Criterion.Means)
+        case brief(title: String, detail: String, criteria: [Criterion])
+        case priority(to: ProductRegister.Priority)
+        /// Empty once unlinked.
+        case linked(url: String)
+        case after(tasks: [UUID])
         case taken
-        /// Seen for the first time, or its pull request is.
-        case session(workspaceID: String, title: String, pullRequest: String?)
+        case session(id: String, title: String)
+        case checked(criterion: String, passed: Bool, seen: Witness)
         /// Seen for the first time, or its standing changed.
-        case pullRequest(number: Int, url: String, standing: PullRequest.Standing)
-        case fact(criterion: String, holds: Bool)
-        case attested(criterion: String, witness: Witness)
-        case refuted(criterion: String, witness: Witness)
-        /// Code merged after the attestation: it is asked again.
+        case pullRequest(number: Int, url: String, standing: PullRequest.Standing, mergedAt: Date?)
+        /// Code merged after the check: the criterion is asked again.
         case again(criterion: String)
-        case delivered
-        /// Work started again on a delivered task.
-        case resumed
-        /// A dropped task comes back with its proofs; a delivered one has every attestation asked again.
+        case delivered(version: String)
+        /// A dropped task comes back with its proofs; a delivered one has every criterion asked again.
         case reopened(why: String)
         case dropped(why: String)
-        case after(task: String?)
         case note(text: String)
-        /// What the session of `workspaceID` learned, from its agent.
-        case learned(workspaceID: String, text: String)
-        /// A change a later build wrote.
-        case unread
+        /// What the session's agent learned.
+        case learned(session: String, text: String)
     }
 
-    public struct Session: Hashable, Sendable {
-        public let workspaceID: String
-        /// Its pull request's URL, kept once read.
-        public internal(set) var pullRequest: String?
-    }
-
-    public struct Criterion: Hashable, Sendable, Identifiable {
-        public enum Means: String, Codable, Sendable {
+    public struct Criterion: Codable, Equatable, Sendable, ExpressibleByStringLiteral {
+        public enum Means: String, Codable, CaseIterable, Sendable {
             /// A person says what they saw.
             case attestation
-            /// Nirux reads it: the task's sessions are over and a pull request of theirs is on main.
+            /// Nirux reads it: a pull request of its sessions merged and none is open.
             case merged
             /// Nirux reads it: a nightly carries all they merged.
             case nightly
         }
 
-        public let id: String
-        public let text: String
-        public let means: Means
-        public internal(set) var proof: Proof?
+        /// What tells it from the task's others.
+        public var text: String
+        public var means: Means
 
-        public var holds: Bool { proof?.holds == true }
-    }
-
-    public enum Proof: Hashable, Sendable {
-        /// Nirux read the fact.
-        case read(at: TimeInterval)
-        case attested(Witness, at: TimeInterval)
-        case refuted(Witness, at: TimeInterval)
-
-        public var holds: Bool {
-            if case .refuted = self { false } else { true }
+        public init(_ text: String, means: Means = .attestation) {
+            self.text = text
+            self.means = means
         }
 
-        public var time: TimeInterval {
-            switch self {
-            case .read(let time), .attested(_, let time), .refuted(_, let time): time
-            }
-        }
+        public init(stringLiteral text: String) { self.init(text) }
     }
 
     /// What a person saw, and on what.
-    public struct Witness: Codable, Hashable, Sendable {
+    public struct Witness: Codable, Equatable, Sendable {
+        public var note: String
         public var build: String
         public var device: String
-        public var note: String
 
-        public init(build: String, device: String, note: String) {
+        public init(note: String, build: String = "", device: String = "") {
+            self.note = note
             self.build = build
             self.device = device
-            self.note = note
         }
     }
 
-    public struct PullRequest: Hashable, Sendable {
+    public struct PullRequest: Equatable, Sendable {
         public enum Standing: String, Codable, Sendable {
             case open, closed, merged
             /// A nightly carries it; of a repository that ships none, as soon as merged.
@@ -136,9 +104,12 @@ public struct ProductTask: Hashable, Sendable, Identifiable {
         public let number: Int
         /// What tells it from the others: a space has several repositories.
         public let url: String
+        public let firstSeen: Date
         public internal(set) var standing: Standing
-        /// When Nirux saw it merged, on this Mac's clock like the proofs.
-        public internal(set) var mergedAt: TimeInterval?
+        /// GitHub's word; without it, when Nirux saw an open one merged. Nil for one first seen merged at no known time.
+        public internal(set) var mergedAt: Date?
+
+        public var isMerged: Bool { standing == .merged || standing == .carried }
 
         /// A merge is final: nothing but a nightly follows it.
         func takes(_ next: Standing) -> Bool {
@@ -150,77 +121,163 @@ public struct ProductTask: Hashable, Sendable, Identifiable {
         }
     }
 
-    /// It says what is promised and what proves it, and the user took it.
-    public var hasBrief: Bool { isTaken && !brief.isEmpty && !criteria.isEmpty }
-
-    var isProven: Bool { hasBrief && criteria.allSatisfy(\.holds) }
-
-    mutating func apply(_ event: Event) {
-        events.append(event)
-        switch event.change {
-        case .created, .taken: break
-        case .brief(let text): brief = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        case .criterion(let id, let text, let means):
-            if !criteria.contains(where: { $0.id == id }) { criteria.append(Criterion(id: id, text: text, means: means)) }
-        case .session(let workspaceID, _, let pullRequest):
-            let index = sessions.firstIndex { $0.workspaceID == workspaceID } ?? sessions.endIndex
-            if index == sessions.endIndex { sessions.append(Session(workspaceID: workspaceID)) }
-            sessions[index].pullRequest = pullRequest
-        case .pullRequest(let number, let url, let standing):
-            let index = pullRequests.firstIndex { $0.url == url } ?? pullRequests.endIndex
-            if index == pullRequests.endIndex { pullRequests.append(PullRequest(number: number, url: url, standing: .open)) }
-            guard pullRequests[index].takes(standing) else { break }
-            pullRequests[index].standing = standing
-            if standing == .merged || standing == .carried { pullRequests[index].mergedAt = pullRequests[index].mergedAt ?? event.time }
-        case .fact(let id, let holds): prove(id, holds ? .read(at: event.time) : nil)
-        case .attested(let id, let witness): prove(id, .attested(witness, at: event.time))
-        case .refuted(let id, let witness): prove(id, .refuted(witness, at: event.time))
-        case .again(let id): prove(id, nil)
-        case .delivered: deliveredAt = event.time
-        case .resumed: deliveredAt = nil
-        case .reopened:
-            if !isDropped {
-                for index in criteria.indices where criteria[index].means == .attestation { criteria[index].proof = nil }
-            }
-            isDropped = false
-        case .dropped: isDropped = true
-        case .after(let task): after = task
-        case .note, .learned: break
-        case .unread: isNewer = true
-        }
-        if event.by == .user, event.change.writesBrief { isTaken = true }
-        if !isProven { deliveredAt = nil }
+    public enum Stage: String, Sendable, CaseIterable {
+        case brief, build, proof, delivered
     }
 
-    private mutating func prove(_ id: String, _ proof: Proof?) {
-        guard let index = criteria.firstIndex(where: { $0.id == id }) else { return }
-        criteria[index].proof = proof
+    /// The date of what schema 1 kept without one.
+    static let undated = Date(timeIntervalSince1970: 0)
+
+    private mutating func apply(_ event: Event) {
+        events.append(event)
+        switch event.change {
+        case .created: break
+        case .brief(let title, let detail, let criteria):
+            (brief.title, brief.detail, brief.criteria) = (title, detail, criteria)
+            verdicts = [:]
+        case .priority(let priority): brief.priority = priority
+        case .linked(let url): brief.linearURL = url
+        case .after(let tasks):
+            prerequisites = tasks
+            verdicts = [:]
+        case .taken: isTaken = true
+        case .session(let id, let title):
+            sessions.append(.init(id: id, title: title))
+            verdicts = [:]
+        case .checked(let criterion, let passed, let seen):
+            verdicts[criterion] = Check(criterion: criterion, passed: passed, seen: seen, date: event.date)
+        case .pullRequest(let number, let url, let standing, let mergedAt):
+            let index = pullRequests.firstIndex { $0.url == url } ?? pullRequests.endIndex
+            let isNew = index == pullRequests.endIndex
+            if isNew { pullRequests.append(PullRequest(number: number, url: url, firstSeen: event.date, standing: standing)) }
+            pullRequests[index].standing = standing
+            if pullRequests[index].isMerged {
+                pullRequests[index].mergedAt = pullRequests[index].mergedAt ?? mergedAt ?? (isNew ? nil : event.date)
+            }
+        case .again(let criterion): verdicts[criterion] = nil
+        case .delivered(let version): delivery = .init(version: version, date: event.date)
+        case .reopened:
+            if delivery != nil { verdicts = [:] }
+            (delivery, isDropped) = (nil, false)
+        case .dropped: isDropped = true
+        case .note, .learned: break
+        }
+        if event.by == .user, event.change.isWriting { isTaken = true }
+    }
+
+    mutating func add(_ change: Change, by author: Author, at date: Date) {
+        apply(Event(date: date, by: author, change: change))
     }
 }
 
 extension ProductTask.Change {
     /// The user's own makes the brief theirs.
-    var writesBrief: Bool {
+    fileprivate var isWriting: Bool {
         switch self {
-        case .created, .taken, .brief, .criterion: true
+        case .created, .brief: true
         default: false
         }
     }
 }
 
-extension ProductTask.Event {
-    /// Any line that is an object. One this build wouldn't have written (a change, an author or a time it can't
-    /// read, a change that isn't its author's) is `unread`, so a later build's line is never skipped like one a
-    /// crash cut.
+extension ProductTask: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case id, number, events
+    }
+
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        let time = try? container.decode(TimeInterval.self, forKey: .time)
-        let author = try? container.decode(ProductTask.Author.self, forKey: .by)
-        let change = try? container.decode(ProductTask.Change.self, forKey: .change)
-        guard let time, let author, let change, ProductTask.writes(author, change) else {
-            self.init(time: time ?? 0, by: author ?? .nirux, change: .unread)
-            return
+        let events = try container.decode([Event].self, forKey: .events)
+        guard events.first?.change == .created else {
+            throw DecodingError.dataCorruptedError(forKey: .events, in: container, debugDescription: "A journal starts with its creation.")
         }
-        self.init(time: time, by: author, change: change)
+        self.init(id: try container.decode(UUID.self, forKey: .id), number: try container.decode(Int.self, forKey: .number), events: events)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(number, forKey: .number)
+        try container.encode(events, forKey: .events)
+    }
+}
+
+// MARK: - What it says of itself
+
+extension ProductTask {
+    public var reference: String { "P-\(number)" }
+    private static let dayPrefix = "product-"
+    public var dayID: String { Self.dayPrefix + id.uuidString }
+    public static func productID(forDayID id: String) -> UUID? {
+        guard id.hasPrefix(dayPrefix) else { return nil }
+        return UUID(uuidString: String(id.dropFirst(dayPrefix.count)))
+    }
+
+    public var isClosed: Bool { delivery != nil || isDropped }
+
+    /// The criteria a person checks.
+    public var attestations: [Criterion] { brief.criteria.filter { $0.means == .attestation } }
+
+    /// Every check, whatever it says of the task today.
+    public var checks: [Check] {
+        events.compactMap { event in
+            guard case .checked(let criterion, let passed, let seen) = event.change else { return nil }
+            return Check(criterion: criterion, passed: passed, seen: seen, date: event.date)
+        }
+    }
+
+    /// What a person's checks say together: the failed one, or the last once every attestation passed.
+    public var check: Check? {
+        let said = attestations.map(verdict)
+        if let failed = said.compactMap({ $0 }).first(where: { !$0.passed }) { return failed }
+        return said.contains(nil) ? nil : said.compactMap { $0 }.max { $0.date < $1.date }
+    }
+
+    /// The criterion to check next: one that failed, then one nobody checked.
+    public var unchecked: Criterion? {
+        attestations.first { verdict(on: $0)?.passed == false } ?? attestations.first { verdict(on: $0) == nil }
+    }
+
+    /// Its sessions' pull requests merged, and none is open.
+    public var isMerged: Bool { pullRequests.contains(where: \.isMerged) && !pullRequests.contains { $0.standing == .open } }
+
+    public func verdict(on criterion: Criterion) -> Check? { verdicts[criterion.text] }
+
+    public func holds(_ criterion: Criterion) -> Bool {
+        switch criterion.means {
+        case .attestation: verdict(on: criterion)?.passed == true
+        case .merged: isMerged
+        case .nightly: isMerged && !pullRequests.contains { $0.standing == .merged }
+        }
+    }
+
+    /// Everything the brief asks for holds: a person may confirm the delivery.
+    public var isProven: Bool { !brief.criteria.isEmpty && brief.criteria.allSatisfy(holds) }
+
+    /// A merge leads to Proof, a failed check back to Build.
+    public var stage: Stage {
+        if delivery != nil { return .delivered }
+        if check?.passed ?? isMerged { return .proof }
+        return sessions.isEmpty && checks.isEmpty ? .brief : .build
+    }
+
+    public var delegation: String {
+        [brief.title, delegationDetail].compactMap { $0 }.joined(separator: "\n\n")
+    }
+
+    public var delegationDetail: String? {
+        var parts = [brief.detail]
+        let asked = brief.criteria.map(\.text)
+        if !asked.isEmpty { parts.append((asked.count == 1 ? "Delivery criterion\n" : "Delivery criteria\n") + asked.joined(separator: "\n")) }
+        let failed = attestations.compactMap(verdict).filter { !$0.passed }
+        if !failed.isEmpty { parts.append("Failed verification\n" + failed.map(\.seen.note).joined(separator: "\n")) }
+        let text = parts.filter { !$0.isEmpty }.joined(separator: "\n\n")
+        return text.isEmpty ? nil : text
+    }
+
+    public func matches(_ query: String) -> Bool {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return term.isEmpty || ([reference, brief.title, brief.detail, brief.linearURL] + brief.criteria.map(\.text))
+            .contains { $0.localizedCaseInsensitiveContains(term) }
     }
 }

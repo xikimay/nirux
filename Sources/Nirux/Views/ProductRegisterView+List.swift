@@ -98,8 +98,9 @@ private final class ProductRow: NSButton {
         let text = ProductPane(frame: bounds)
         addSubview(text)
         let tint = item.stage == .delivered ? Theme.Color.success : Theme.Color.accent
-        let color = item.stage == .brief ? Theme.Color.textSecondary : tint
+        let color = item.stage == .brief || item.isDropped ? Theme.Color.textSecondary : tint
         let symbol = switch item.stage {
+        case _ where item.isDropped: "slash.circle"
         case .brief: "circle"
         case .build: "circle.lefthalf.filled"
         case .proof: "checkmark.circle"
@@ -168,9 +169,10 @@ extension ProductRegisterView {
     }
 
     func drawList(width: CGFloat, top: CGFloat, bottom: CGFloat, reveal: Bool) {
-        let shipped = register.items.count { $0.delivery != nil }
+        let kept = register.items.filter { !$0.isDropped }
+        let shipped = kept.count { $0.delivery != nil }
         content.label(space.name, NSRect(x: 20, y: 68, width: max(60, width - 171), height: 23), font: Theme.Font.display)
-        content.label("\(shipped) / \(register.items.count) delivered", NSRect(x: width - 145, y: 70, width: 125, height: 18),
+        content.label("\(shipped) / \(kept.count) delivered", NSRect(x: width - 145, y: 70, width: 125, height: 18),
                       font: Theme.Font.captionDigits, color: Theme.Color.textSecondary, alignment: .right)
         let heading = selection.query.isEmpty ? "All tasks" : "\(visible.count) results"
         content.label(heading, NSRect(x: 20, y: top + 9, width: width - 150, height: 19), font: Theme.Font.bodyEmphasized)
@@ -218,6 +220,7 @@ extension ProductRegisterView {
 
     func status(_ item: Item) -> String {
         if waiting(item) { return "Decision" }
+        if item.isDropped { return "Dropped" }
         if item.delivery != nil { return "Delivered" }
         if let check = item.check { return check.passed ? "Verified" : "Retry" }
         if day?.line(item.dayID) != nil { return "Today" }

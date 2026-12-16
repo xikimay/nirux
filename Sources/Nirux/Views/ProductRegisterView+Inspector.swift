@@ -8,7 +8,7 @@ extension ProductRegisterView {
         let w = inspector.prepare(NSRect(x: x + 1, y: 52, width: width - 1, height: max(1, foot - 52)))
         let page = inspector.page
         let body = w - 42
-        let editable = item.delivery == nil
+        let editable = !item.isClosed
         page.label(item.reference, NSRect(x: 20, y: 24, width: 50, height: 17), font: Theme.Font.mono, color: Theme.Color.textSecondary)
         page.button(item.brief.priority.rawValue.capitalized + (editable ? " ↕" : ""), NSRect(x: 68, y: 18, width: 84, height: 24)) {
             [weak self] in self?.cyclePriority(item)
@@ -27,10 +27,14 @@ extension ProductRegisterView {
         }
         paragraph(item.brief.title, font: Theme.Font.display, color: Theme.Color.textPrimary)
         if !item.brief.detail.isEmpty { paragraph(item.brief.detail) }
-        page.label(item.stage.rawValue.capitalized, NSRect(x: 20, y: y + 5, width: body - 83, height: 18),
-                   font: Theme.Font.bodyEmphasized, color: editable ? Theme.Color.accent : Theme.Color.success)
+        let tint = item.isDropped ? Theme.Color.textSecondary : editable ? Theme.Color.accent : Theme.Color.success
+        page.label(item.isDropped ? "Dropped" : item.stage.rawValue.capitalized, NSRect(x: 20, y: y + 5, width: body - 140, height: 18),
+                   font: Theme.Font.bodyEmphasized, color: tint)
         if editable {
             page.button("Edit…", NSRect(x: w - 84, y: y, width: 68, height: 24)) { [weak self] in self?.edit(item) }
+            page.button("Drop…", NSRect(x: w - 152, y: y, width: 68, height: 24)) { [weak self] in self?.drop(item) }
+        } else {
+            page.button("Reopen…", NSRect(x: w - 100, y: y, width: 84, height: 24)) { [weak self] in self?.reopen(item) }
         }
         y += 40
         if let delivery = item.delivery {
@@ -39,19 +43,26 @@ extension ProductRegisterView {
         if let check = item.check {
             paragraph((check.passed ? "Passed" : "Failed") + "  ·  " + check.date.formatted(), font: Theme.Font.captionEmphasized,
                       color: check.passed ? Theme.Color.success : Theme.Color.error)
-            paragraph(check.note, color: Theme.Color.textPrimary)
+            paragraph([check.seen.note, check.seen.build, check.seen.device].filter { !$0.isEmpty }.joined(separator: "  ·  "),
+                      color: Theme.Color.textPrimary)
         }
-        if !item.checks.isEmpty && editable {
-            page.button("Proof history  ·  \(item.checks.count)", NSRect(x: 14, y: y, width: 132, height: 24)) { [weak self] in self?.history(item) }
-            y += 37
+        if item.brief.criteria.count > 1 {
+            for criterion in item.brief.criteria {
+                let holds = item.holds(criterion)
+                let failed = item.verdict(on: criterion)?.passed == false
+                paragraph((holds ? "✓  " : failed ? "✗  " : "○  ") + criterion.text,
+                          color: holds ? Theme.Color.success : failed ? Theme.Color.error : Theme.Color.textSecondary)
+            }
         }
+        page.button("History  ·  \(item.events.count)", NSRect(x: 14, y: y, width: 110, height: 24)) { [weak self] in self?.history(item) }
+        y += 37
         let waitingOn = register.outstanding(for: item)
         let following = register.items.filter { $0.prerequisites.contains(item.id) }
         if editable {
             page.button("Prerequisites  ·  \(item.prerequisites.count)", NSRect(x: 14, y: y, width: 140, height: 22), small: true) {
                 [weak self] in self?.prerequisites(item)
             }
-            if item.sessions.isEmpty && item.check == nil && !item.brief.criterion.isEmpty {
+            if item.sessions.isEmpty && item.check == nil && item.unchecked != nil {
                 page.button("Verify myself…", NSRect(x: w - 134, y: y, width: 120, height: 22), small: true) {
                     [weak self] in self?.verify(item)
                 }
@@ -152,20 +163,22 @@ extension ProductRegisterView {
     }
 
     private func drawCriterion(_ item: Item, x: CGFloat, width: CGFloat, bottom: CGFloat) -> CGFloat {
-        let missing = item.brief.criterion.isEmpty
+        let asked = item.unchecked ?? item.attestations.last
         let foot = bottom - (bounds.height < 500 ? 104 : 135)
         let inner = width - 40
         content.fill(NSRect(x: x, y: foot, width: width, height: bottom - foot), Theme.Color.surface)
         content.fill(NSRect(x: x, y: foot, width: width, height: 1), Theme.Color.lineStrong)
-        content.label("Delivery criterion", NSRect(x: x + 20, y: foot + 13, width: inner - 100, height: 17), font: Theme.Font.bodyEmphasized)
+        let proven = item.brief.criteria.count(where: item.holds)
+        let title = item.brief.criteria.count > 1 ? "Delivery criteria  ·  \(proven) of \(item.brief.criteria.count)" : "Delivery criterion"
+        content.label(title, NSRect(x: x + 20, y: foot + 13, width: inner - 100, height: 17), font: Theme.Font.bodyEmphasized)
         let verdict = item.check.map { $0.passed ? "Verified" : "Failed" } ?? "Unverified"
         content.label(verdict, NSRect(x: x + width - 110, y: foot + 13, width: 90, height: 17), font: Theme.Font.caption,
                       color: item.check.map { $0.passed ? Theme.Color.success : Theme.Color.error } ?? Theme.Color.textSecondary, alignment: .right)
-        content.label(missing ? "Add a criterion before delivery." : item.brief.criterion,
+        content.label(asked?.text ?? "Add a criterion before delivery.",
                       NSRect(x: x + 20, y: foot + 36, width: inner, height: bottom - foot - 82),
-                      color: missing ? Theme.Color.textSecondary : Theme.Color.textPrimary, wrap: true)
+                      color: asked == nil ? Theme.Color.textSecondary : Theme.Color.textPrimary, wrap: true)
         let planned = day?.line(item.dayID) != nil
-        let showToday = day != nil && item.delivery == nil
+        let showToday = day != nil && !item.isClosed
         let half = floor((inner - 8) / 2)
         if showToday {
             let button = content.button(planned ? "✓  Today" : "Today", NSRect(x: x + 20, y: bottom - 39, width: half, height: 25),
@@ -174,20 +187,19 @@ extension ProductRegisterView {
         }
         let blocked = waiting(item) || !register.outstanding(for: item).isEmpty
         let action: String
-        if item.delivery != nil { action = "View proof" }
+        if item.isClosed { action = item.isDropped ? "View history" : "View proof" }
         else if blocked { action = waiting(item) ? "Decision needed" : "Prerequisites" }
-        else if item.check?.passed == true { action = "Deliver…" }
+        else if item.isProven { action = "Deliver…" }
         else if item.check?.passed == false { action = "Retry…" }
         else if item.sessions.isEmpty { action = "Delegate…" }
-        else { action = missing ? "Add criterion…" : "Verify…" }
+        else { action = asked == nil ? "Add criterion…" : "Verify…" }
         let rect = NSRect(x: x + 20 + (showToday ? half + 8 : 0), y: bottom - 39, width: showToday ? inner - half - 8 : inner, height: 25)
         content.button(action, rect, kind: blocked ? .secondary : .primary) { [weak self] in
             if blocked {
                 self?.verify(item)
                 return
             }
-            if item.delivery != nil { self?.history(item) }
-            else if item.check?.passed == true { self?.deliver(item) }
+            if item.isClosed { self?.history(item) }
             else if item.sessions.isEmpty && item.check == nil { self?.delegate(item) }
             else { self?.verify(item) }
         }

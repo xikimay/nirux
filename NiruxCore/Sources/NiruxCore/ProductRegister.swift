@@ -1,10 +1,14 @@
 import Foundation
 
+/// A space's product tasks (docs/design/product.md), and the rules that hold between them.
 public struct ProductRegister: Codable, Equatable, Sendable {
-    public struct Problem: LocalizedError, Equatable, Sendable {
+    public typealias Item = ProductTask
+
+    public struct Problem: LocalizedError, Equatable, Sendable, CustomStringConvertible {
         public let message: String
         public init(_ message: String) { self.message = message }
         public var errorDescription: String? { message }
+        public var description: String { message }
     }
 
     public enum Priority: String, Codable, CaseIterable, Sendable {
@@ -19,17 +23,19 @@ public struct ProductRegister: Codable, Equatable, Sendable {
         }
     }
 
-    public struct Brief: Codable, Equatable, Sendable {
+    public struct Brief: Equatable, Sendable {
         public var title: String
         public var detail: String
-        public var criterion: String
+        public var criteria: [ProductTask.Criterion]
         public var priority: Priority
         public var linearURL: String
 
-        public init(title: String, detail: String = "", criterion: String = "", priority: Priority = .normal, linearURL: String = "") {
+        public init(
+            title: String, detail: String = "", criteria: [ProductTask.Criterion] = [], priority: Priority = .normal, linearURL: String = ""
+        ) {
             self.title = title
             self.detail = detail
-            self.criterion = criterion
+            self.criteria = criteria
             self.priority = priority
             self.linearURL = linearURL
         }
@@ -43,14 +49,27 @@ public struct ProductRegister: Codable, Equatable, Sendable {
             return key
         }
 
+        /// The criteria a person checks, as they edit them: one per line.
+        public var criteriaText: String { criteria.filter { $0.means == .attestation }.map(\.text).joined(separator: "\n") }
+
+        /// `text` as criteria. Left as it was, it keeps each criterion whole, with its own lines.
+        public mutating func setCriteria(from text: String) {
+            guard text != criteriaText else { return }
+            let lines = text.split(whereSeparator: \.isNewline).map { ProductTask.Criterion($0.trimmingCharacters(in: .whitespaces)) }
+            criteria = lines.filter { !$0.text.isEmpty } + criteria.filter { $0.means != .attestation }
+        }
+
         fileprivate func validated() throws -> Self {
             let clean = Self(
                 title: title.trimmingCharacters(in: .whitespacesAndNewlines),
                 detail: detail.trimmingCharacters(in: .whitespacesAndNewlines),
-                criterion: criterion.trimmingCharacters(in: .whitespacesAndNewlines),
+                criteria: criteria
+                    .map { .init($0.text.trimmingCharacters(in: .whitespacesAndNewlines), means: $0.means) }
+                    .filter { !$0.text.isEmpty },
                 priority: priority, linearURL: linearURL.trimmingCharacters(in: .whitespacesAndNewlines)
             )
             guard !clean.title.isEmpty else { throw Problem("Enter a title.") }
+            guard Set(clean.criteria.map(\.text)).count == clean.criteria.count else { throw Problem("Write each criterion once.") }
             guard clean.linearURL.isEmpty || clean.linearKey != nil else {
                 throw Problem("Use an issue link like https://linear.app/team/issue/ABC-123.")
             }
@@ -58,7 +77,7 @@ public struct ProductRegister: Codable, Equatable, Sendable {
         }
     }
 
-    public struct Session: Codable, Equatable, Sendable {
+    public struct Session: Equatable, Sendable {
         public let id: String
         public let title: String
         public init(id: String, title: String) {
@@ -67,68 +86,22 @@ public struct ProductRegister: Codable, Equatable, Sendable {
         }
     }
 
-    public struct Check: Codable, Equatable, Sendable {
+    /// What a person saw of one criterion.
+    public struct Check: Equatable, Sendable {
         public let criterion: String
         public let passed: Bool
-        public let note: String
+        public let seen: ProductTask.Witness
         public let date: Date
     }
 
-    public struct Delivery: Codable, Equatable, Sendable {
+    public struct Delivery: Equatable, Sendable {
         public let version: String
         public let date: Date
     }
 
-    public struct Item: Identifiable, Codable, Equatable, Sendable {
-        public let id: UUID
-        public let number: Int
-        public fileprivate(set) var brief: Brief
-        public fileprivate(set) var prerequisites: [UUID] = []
-        public fileprivate(set) var sessions: [Session] = []
-        public fileprivate(set) var checks: [Check] = []
-        public fileprivate(set) var needsCheck = true
-        public fileprivate(set) var delivery: Delivery?
-
-        public enum Stage: String, Sendable, CaseIterable {
-            case brief, build, proof, delivered
-        }
-
-        public var reference: String { "P-\(number)" }
-        private static let dayPrefix = "product-"
-        public var dayID: String { Self.dayPrefix + id.uuidString }
-        public static func productID(forDayID id: String) -> UUID? {
-            guard id.hasPrefix(dayPrefix) else { return nil }
-            return UUID(uuidString: String(id.dropFirst(dayPrefix.count)))
-        }
-        public var check: Check? { needsCheck ? nil : checks.last }
-
-        public var stage: Stage {
-            if delivery != nil { return .delivered }
-            if check?.passed == true { return .proof }
-            return sessions.isEmpty && checks.isEmpty ? .brief : .build
-        }
-
-        public var delegation: String {
-            [brief.title, delegationDetail].compactMap { $0 }.joined(separator: "\n\n")
-        }
-
-        public var delegationDetail: String? {
-            var parts = [brief.detail]
-            if !brief.criterion.isEmpty { parts.append("Delivery criterion\n\(brief.criterion)") }
-            if let check, !check.passed { parts.append("Failed verification\n\(check.note)") }
-            let text = parts.filter { !$0.isEmpty }.joined(separator: "\n\n")
-            return text.isEmpty ? nil : text
-        }
-
-        public func matches(_ query: String) -> Bool {
-            let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            return term.isEmpty || [reference, brief.title, brief.detail, brief.criterion, brief.linearURL]
-                .contains { $0.localizedCaseInsensitiveContains(term) }
-        }
-    }
-
     public private(set) var items: [Item] = []
     public init() {}
+    init(items: [Item]) { self.items = items }
 
     public func item(_ id: UUID) -> Item? { items.first { $0.id == id } }
 
@@ -160,35 +133,54 @@ public struct ProductRegister: Codable, Equatable, Sendable {
         return clean
     }
 
-    public mutating func add(_ brief: Brief, id: UUID) throws {
+    public mutating func add(_ brief: Brief, id: UUID, by author: Item.Author = .user, at date: Date) throws {
         guard item(id) == nil else { throw Problem("This task already exists.") }
-        items.append(Item(id: id, number: items.count + 1, brief: try unique(brief, except: id)))
+        guard author == .user || author == .lead else { throw Problem("An agent proposes a brief through the Lead.") }
+        var item = Item(id: id, number: items.count + 1, events: [.init(date: date, by: author, change: .created)])
+        let clean = try unique(brief, except: id)
+        try item.write(clean, by: author, at: date)
+        items.append(item)
     }
 
-    private func editableIndex(_ id: UUID) throws -> Int {
+    private func index(_ id: UUID) throws -> Int {
         guard let index = items.firstIndex(where: { $0.id == id }) else { throw Problem("This task is missing.") }
-        guard items[index].delivery == nil else { throw Problem("This task has already been delivered.") }
         return index
     }
 
-    public mutating func edit(_ id: UUID, brief: Brief) throws {
-        let index = try editableIndex(id)
-        let clean = try unique(brief, except: id)
-        let old = items[index].brief
-        if clean.criterion != old.criterion || clean.detail != old.detail || clean.title != old.title {
-            items[index].needsCheck = true
-        }
-        items[index].brief = clean
+    private func editableIndex(_ id: UUID) throws -> Int {
+        let index = try index(id)
+        try items[index].requireOpen()
+        return index
     }
 
+    public mutating func edit(_ id: UUID, brief: Brief, by author: Item.Author = .user, at date: Date) throws {
+        let index = try editableIndex(id)
+        var item = items[index]
+        try item.write(try unique(brief, except: id), by: author, at: date)
+        items[index] = item
+    }
+
+    /// The tasks `item` waits for: neither delivered nor dropped.
     public func outstanding(for item: Item) -> [Item] {
         let ids = Set(item.prerequisites)
-        return items.filter { ids.contains($0.id) && $0.delivery == nil }
+        return items.filter { ids.contains($0.id) && $0.delivery == nil && !$0.isDropped }
     }
 
-    public mutating func setPrerequisites(_ ids: [UUID], for id: UUID) throws {
-        let index = try editableIndex(id)
-        guard items[index].prerequisites != ids else { return }
+    /// A change to one task, once it fits the others.
+    public mutating func record(_ change: Item.Change, on id: UUID, by author: Item.Author = .user, at date: Date) throws {
+        let index = try index(id)
+        switch change {
+        case .brief, .linked: throw Problem("Edit the brief.")
+        case .after(let tasks) where tasks != items[index].prerequisites: try checkPrerequisites(tasks, of: id)
+        case .checked, .delivered:
+            try items[index].requireOpen()
+            if let first = outstanding(for: items[index]).first { throw Problem("Deliver \(first.reference) first.") }
+        default: break
+        }
+        try items[index].record(change, by: author, at: date)
+    }
+
+    private func checkPrerequisites(_ ids: [UUID], of id: UUID) throws {
         guard Set(ids).count == ids.count else { throw Problem("Choose each prerequisite once.") }
         let links = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0.prerequisites) })
         var seen = Set<UUID>()
@@ -198,38 +190,17 @@ public struct ProductRegister: Codable, Equatable, Sendable {
             guard let parents = links[next] else { throw Problem("A prerequisite is missing.") }
             if seen.insert(next).inserted { queue += parents }
         }
-        items[index].prerequisites = ids
-        items[index].needsCheck = true
     }
 
-    private func readyIndex(_ id: UUID) throws -> Int {
-        let index = try editableIndex(id)
-        if let first = outstanding(for: items[index]).first { throw Problem("Deliver \(first.reference) first.") }
-        return index
+    /// Notes what is read of a task's pull requests (`ProductTask.settle`).
+    public mutating func settle(_ id: UUID, _ found: [Item.Evidence.PullRequest], at date: Date) throws {
+        try items[index(id)].settle(found, at: date)
     }
+}
 
-    public mutating func attach(_ session: Session, to id: UUID) throws {
-        let index = try editableIndex(id)
-        guard !items[index].sessions.contains(where: { $0.id == session.id }) else { return }
-        items[index].sessions.append(session)
-        items[index].needsCheck = true
-    }
-
-    public mutating func verify(_ id: UUID, passed: Bool, note: String, at date: Date) throws {
-        let index = try readyIndex(id)
-        let criterion = items[index].brief.criterion
-        guard !criterion.isEmpty else { throw Problem("Add a delivery criterion first.") }
-        let evidence = note.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !evidence.isEmpty else { throw Problem("Record what you observed.") }
-        items[index].checks.append(Check(criterion: criterion, passed: passed, note: evidence, date: date))
-        items[index].needsCheck = false
-    }
-
-    public mutating func deliver(_ id: UUID, version: String, at date: Date) throws {
-        let index = try readyIndex(id)
-        guard items[index].check?.passed == true else { throw Problem("Verify the current brief before delivery.") }
-        let release = version.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !release.isEmpty else { throw Problem("Enter the release or destination.") }
-        items[index].delivery = Delivery(version: release, date: date)
+extension ProductTask {
+    fileprivate mutating func write(_ brief: Brief, by author: Author, at date: Date) throws {
+        try record(.brief(title: brief.title, detail: brief.detail, criteria: brief.criteria), by: author, at: date)
+        for change in [Change.priority(to: brief.priority), .linked(url: brief.linearURL)] { try record(change, by: author, at: date) }
     }
 }
