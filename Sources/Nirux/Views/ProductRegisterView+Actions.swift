@@ -1,10 +1,10 @@
 import AppKit
 
 extension ProductRegisterView {
-    /// `whole`: what Nirux noted since counts too.
+    /// `whole`: what Nirux noted of the work since counts too.
     func change(_ item: Item, whole: Bool = false, _ apply: (inout ProductRegister) throws -> Void) throws {
         let saved = try store.update { register in
-            guard let latest = register.item(item.id), whole ? latest == item : !latest.isRewritten(since: item) else {
+            guard let latest = register.item(item.id), whole ? latest.course == item.course : !latest.isRewritten(since: item) else {
                 throw ProductRegister.Problem("This task changed. Reopen Product and review the current brief.")
             }
             try apply(&register)
@@ -16,6 +16,13 @@ extension ProductRegisterView {
         guard !item.isClosed else { return }
         do {
             try change(item) { try $0.record(.priority(to: item.brief.priority.next), on: item.id, at: Date()) }
+        } catch { shell?.showToast(error.localizedDescription, tone: .error) }
+    }
+
+    /// The brief the Lead proposed becomes the user's.
+    func take(_ item: Item) {
+        do {
+            try change(item) { try $0.record(.taken, on: item.id, at: Date()) }
         } catch { shell?.showToast(error.localizedDescription, tone: .error) }
     }
 
@@ -133,14 +140,15 @@ extension ProductRegisterView {
     /// Refuses once when the task changed under the open form, and says how: the next try speaks for what it says.
     private func confirm(_ read: inout Item) throws {
         try ready(read)
-        guard let latest = register.item(read.id), latest != read else { return }
-        let news = latest.events.dropFirst(read.events.count).map(\.story)
+        guard let latest = register.item(read.id), latest.course != read.course else { return }
+        let news = latest.course.dropFirst(read.course.count).map(\.story)
         read = latest
         throw ProductRegister.Problem("Since you opened this:\n\(news.joined(separator: "\n"))\n\nConfirm again if it still holds.")
     }
 
     func verify(_ item: Item) {
         guard !item.isClosed else { return history(item) }
+        guard item.isTaken else { return take(item) }
         if let link = item.sessions.first(where: { sessions[$0.id]?.question != nil }), let question = sessions[link.id]?.question {
             return reply(question, in: link.id)
         }
@@ -234,7 +242,7 @@ extension ProductRegisterView {
         alert.beginSheetModal(for: window)
     }
 
-    private func present(
+    func present(
         _ form: ProductForm, title: String, message: String = "", action: String, focus: NSView,
         error: String? = nil, submit: @escaping () throws -> Void
     ) {
@@ -280,6 +288,12 @@ final class ProductForm: NSView {
 
     func field(_ title: String, _ value: String) -> NSTextField {
         let field = NSTextField(string: value)
+        add(field, title: title, height: 24)
+        return field
+    }
+
+    func secret(_ title: String) -> NSSecureTextField {
+        let field = NSSecureTextField(string: "")
         add(field, title: title, height: 24)
         return field
     }

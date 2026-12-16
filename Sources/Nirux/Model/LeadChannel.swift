@@ -30,6 +30,8 @@ enum LeadChannel {
         /// Epoch seconds.
         let createdAt: TimeInterval
         var callerThreadID: String?
+        /// The space its workspace was in as it asked.
+        var spaceID: String?
 
         /// The arguments as an object; empty when they aren't one.
         var argumentObject: [String: Any] {

@@ -79,7 +79,8 @@ extension UIFlowHarness {
         let json = try XCTUnwrap(String(data: JSONSerialization.data(withJSONObject: arguments), encoding: .utf8))
         let request = LeadChannel.Request(
             id: UUID().uuidString, tool: tool, arguments: json,
-            workspaceID: workspace.id, agentUUID: agentUUID, createdAt: Date().timeIntervalSince1970, callerThreadID: callerThreadID
+            workspaceID: workspace.id, agentUUID: agentUUID, createdAt: Date().timeIntervalSince1970, callerThreadID: callerThreadID,
+            spaceID: workspace.profileID
         )
         final class Answer: @unchecked Sendable {
             var value: (text: String, isError: Bool)?

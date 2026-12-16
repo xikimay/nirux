@@ -24,6 +24,7 @@ extension ProductTask.Event {
         case .reopened(let why): "reopened it: \(why)"
         case .dropped(let why): "dropped it: \(why)"
         case .note(let text), .learned(_, let text): "noted: \(text)"
+        case .identified(_, let key, _): "read its Linear issue, \(key)"
         }
         return "\(who) \(what)"
     }

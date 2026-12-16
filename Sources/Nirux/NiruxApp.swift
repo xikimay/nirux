@@ -203,6 +203,7 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
         window.contentView = MainWindowContent(shell: shellView)
         shell = shellView
         connect(shellView, to: NiruxNotifier.shared)
+        shellView.linearKeys = LinearKeychain()
         shellView.applyInterfaceTransparency()
         shellView.installCommandBar(in: window)
         // The frame the screen leaves, now that the toolbar set the title

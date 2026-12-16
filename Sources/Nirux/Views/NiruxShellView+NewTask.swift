@@ -661,11 +661,12 @@ extension NiruxShellView {
                 }
                 if let error { return completion(request, .fetchFailed(error)) }
             }
-            let named = request.applying(await names?.value)
+            let applied = request.applying(await names?.value)
+            let named: NewTask.Request
             do {
-                try validateProductBeforeCreation(named)
+                named = try briefed(applied)
             } catch {
-                return completion(named, .failed(error.localizedDescription))
+                return completion(applied, .failed(error.localizedDescription))
             }
             let destination = named.target.map { $0.repository + "." + named.name.replacingOccurrences(of: "/", with: "-").lowercased() }
             if let destination, !taskWorktreesBeingCreated.insert(destination).inserted {
@@ -700,7 +701,7 @@ extension NiruxShellView {
         // Checked before the folder is made, with the longest name it may
         // get: a refusal leaves nothing behind.
         let longest = NewTask.folderHandover(
-            description: request.description, title: request.title, template: request.template,
+            description: request.asked, title: request.title, template: request.template,
             folder: (parent as NSString).appendingPathComponent("\(name) \(NewTask.maxFolderAttempts)")
         )
         guard longest.utf8.count <= HandoverFile.maxBytes else {
@@ -724,7 +725,7 @@ extension NiruxShellView {
         case .failure(let error): return .failed(error.message)
         }
         let handover = NewTask.folderHandover(
-            description: request.description, title: request.title, template: request.template, folder: folder
+            description: request.asked, title: request.title, template: request.template, folder: folder
         )
         var handoverError: HandoverFile.TransferError?
         if case .failure(let failure) = HandoverFile.deliver(handover, toDirectory: folder, filename: handoverFilename) {
@@ -746,7 +747,7 @@ extension NiruxShellView {
             start = .checkoutHead(repository: target.repository, branch: target.checkoutBranch)
         }
         let handover = NewTask.handover(
-            description: request.description, title: request.title, template: request.template, branch: branch,
+            description: request.asked, title: request.title, template: request.template, branch: branch,
             start: start, subdirectory: target.subdirectory
         )
         guard handover.utf8.count <= HandoverFile.maxBytes else {

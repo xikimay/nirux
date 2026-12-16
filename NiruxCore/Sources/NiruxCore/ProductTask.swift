@@ -21,6 +21,8 @@ public struct ProductTask: Identifiable, Equatable, Sendable {
     public private(set) var pullRequests: [PullRequest] = []
     public private(set) var delivery: ProductRegister.Delivery?
     public private(set) var isDropped = false
+    /// The Linear issue its link names, once Nirux read it there.
+    public private(set) var issue: Issue?
     /// What a person last said of each criterion's text, while it speaks for the task as it is.
     private(set) var verdicts: [String: Check] = [:]
 
@@ -57,6 +59,14 @@ public struct ProductTask: Identifiable, Equatable, Sendable {
         case note(text: String)
         /// What the session's agent learned.
         case learned(session: String, text: String)
+        /// The issue the link names. Its id stays when its key and address change.
+        case identified(id: String, key: String, url: String)
+    }
+
+    public struct Issue: Equatable, Sendable {
+        public let id: String
+        public let key: String
+        public let url: String
     }
 
     public struct Criterion: Codable, Equatable, Sendable, ExpressibleByStringLiteral {
@@ -137,7 +147,10 @@ public struct ProductTask: Identifiable, Equatable, Sendable {
             (brief.title, brief.detail, brief.criteria) = (title, detail, criteria)
             verdicts = [:]
         case .priority(let priority): brief.priority = priority
-        case .linked(let url): brief.linearURL = url
+        case .linked(let url):
+            brief.linearURL = url
+            issue = nil
+        case .identified(let id, let key, let url): issue = Issue(id: id, key: key, url: url)
         case .after(let tasks):
             prerequisites = tasks
             verdicts = [:]
@@ -168,6 +181,16 @@ public struct ProductTask: Identifiable, Equatable, Sendable {
 
     mutating func add(_ change: Change, by author: Author, at date: Date) {
         apply(Event(date: date, by: author, change: change))
+    }
+}
+
+extension ProductTask.Event {
+    /// A note changes nothing of the task.
+    fileprivate var rewrites: Bool {
+        switch change {
+        case .note, .learned: false
+        default: by != .nirux
+        }
     }
 }
 
@@ -245,9 +268,14 @@ extension ProductTask {
     /// What Nirux still has to read, once a person checked the rest.
     public var awaited: Criterion? { unchecked == nil ? brief.criteria.first { !holds($0) } : nil }
 
+    /// What happened to the work: which Linear issue its link names says nothing of it.
+    public var course: [Event] {
+        events.filter { if case .identified = $0.change { false } else { true } }
+    }
+
     /// Whether someone changed it since `read`: what Nirux notes of its pull requests is nobody's change.
     public func isRewritten(since read: Self) -> Bool {
-        events.filter { $0.by != .nirux } != read.events.filter { $0.by != .nirux }
+        events.filter(\.rewrites) != read.events.filter(\.rewrites)
     }
 
     public func verdict(on criterion: Criterion) -> Check? { verdicts[criterion.text] }
@@ -296,7 +324,7 @@ extension ProductTask {
 
     public func matches(_ query: String) -> Bool {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return term.isEmpty || ([reference, brief.title, brief.detail, brief.linearURL] + brief.criteria.map(\.text))
+        return term.isEmpty || ([reference, brief.title, brief.detail, brief.linearURL, issue?.key ?? ""] + brief.criteria.map(\.text))
             .contains { $0.localizedCaseInsensitiveContains(term) }
     }
 }
