@@ -338,7 +338,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
         }
     }
 
-    /// A train paused for want of a runner goes on from the Board's button, or when the Lead asks for its pull
+    /// A train paused for want of a runner, or with its checks not done, goes on from the Board's button, or when the Lead asks for its pull
     /// requests again: no second confirmation, and nothing composed, opened or run again.
     @MainActor
     func testAPausedTrainIsResumedFromTheBoardAndByTheLeadWithoutASheet() throws {
@@ -347,13 +347,10 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             let queue = shell.mergeQueue(projectID: board.projectID, repository: MQ.widgets)
             let settings = try XCTUnwrap(board.sections.first.flatMap { board.loaded(for: $0)?.queueSettings })
             let head = MQ.sha("9")
-            let reason = MergeQueue.StopReason(kind: .runner, message: "GitHub gave no runner to Tests / test of train #900.")
             let engine = MergeQueue.Engine(settings: settings, entries: [MQ.entry(12, head: Self.a), MQ.entry(14, head: Self.b)],
                                            cadence: .train)
             var paused = MergeQueue.SavedQueue(engine: engine, dryRun: false, savedAt: Date())
             paused.status = .stopped
-            paused.stopReason = reason
-            for index in paused.entries.indices { paused.entries[index].step = .stopped(reason) }
             paused.train = MergeQueue.Train(
                 branch: "nirux-train/paused", base: MQ.sha("0"), head: head,
                 parts: [.init(number: 12, commit: MQ.sha("7")), .init(number: 14, commit: head)],
@@ -366,8 +363,11 @@ final class MergeQueueBoardFlowTests: XCTestCase {
                 $0.checks[head] = MQ.checks(MQ.checkRun(id: 1, status: "IN_PROGRESS", conclusion: nil))
             }
             let header = try self.header(of: board)
-            @MainActor func pause() throws {
+            @MainActor func pause(_ kind: MergeQueue.StopReason.Kind = .runner) throws {
                 MergeQueueController.waitForFiles()
+                let reason = MergeQueue.StopReason(kind: kind, message: "Train #900 waits.")
+                paused.stopReason = reason
+                for index in paused.entries.indices { paused.entries[index].step = .stopped(reason) }
                 paused.save(to: try XCTUnwrap(queue.files?.state))
                 queue.reloadSaved()
                 queue.onChange?()
@@ -382,7 +382,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             }
             let ask = #"{"prs":[12,14],"cadence":"train"}"#
 
-            try pause()
+            try pause(.checksUnfinished)
             XCTAssertEqual(queue.selection, [12, 14])
             // A Lead that may not start queues leaves it to the user.
             let told = try callQueueTool(ask, shell: shell)
@@ -395,7 +395,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             waitUntil("the queue stopped") { !queue.isRunning }
             XCTAssertNil(queue.resumableTrain, "a queue the user stopped is never resumed")
 
-            try pause()
+            try pause(.checksUnfinished)
             shell.changeSpaceDefaults(spaceID: board.projectID) { $0.leadStartsMergeQueue = true }
             let answer = try callQueueTool(ask, shell: shell)
             XCTAssertFalse(answer.isError, answer.text)

@@ -106,8 +106,8 @@ extension MergeQueue {
 
         var isRunning: Bool { status == .running || status == .stopping }
 
-        /// The stops that close nothing of a train: no runner, Nirux quitting, GitHub not answering.
-        static let resumableStops: Set<StopReason.Kind> = [.runner, .interrupted, .github]
+        /// The stops that close nothing of a train: no runner, checks not done, Nirux quitting, GitHub not answering.
+        static let resumableStops: Set<StopReason.Kind> = [.runner, .checksUnfinished, .interrupted, .github]
 
         /// The train a Resume takes up: left by such a stop while its open pull request waited for its checks, no
         /// call to GitHub unanswered.
