@@ -23,6 +23,9 @@ public struct PhoneNotes: Codable, Equatable, Sendable {
     private var positions: [String: Position] = [:]
     private var drafts: [String: [String: String]] = [:]
 
+    var pending: [Letter]?
+    var attachments: [String: [String: [UUID]]]?
+
     public init() {}
 
     public func follows(_ task: String) -> Bool { positions[task] != nil }
@@ -59,10 +62,11 @@ public struct PhoneNotes: Codable, Equatable, Sendable {
         drafts[task]?[wait ?? ""] ?? ""
     }
 
-    public func hasDraft(_ task: String) -> Bool { drafts[task] != nil }
+    public func hasDraft(_ task: String) -> Bool { drafts[task] != nil || attachments?[task] != nil }
 
     public func draftReplies(_ task: String) -> [String] {
-        drafts[task]?.keys.filter { !$0.isEmpty }.sorted() ?? []
+        let keys = (drafts[task]?.keys.map { $0 } ?? []) + (attachments?[task]?.keys.map { $0 } ?? [])
+        return Set(keys).filter { !$0.isEmpty }.sorted()
     }
 
     public mutating func edit(_ text: String, in task: String, wait: String? = nil) {
@@ -72,6 +76,7 @@ public struct PhoneNotes: Codable, Equatable, Sendable {
 
     public mutating func keep(_ tasks: Set<String>) {
         positions = positions.filter { tasks.contains($0.key) }
+        attachments = attachments?.filter { tasks.contains($0.key) }
         drafts = drafts.filter { tasks.contains($0.key) }
     }
 }

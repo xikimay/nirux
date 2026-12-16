@@ -21,15 +21,17 @@ struct AgentConversationFile: Equatable, Sendable {
     }
 
     /// An unreadable store leaves the resume to its CLI.
-    var isMissing: Bool {
+    var isMissing: Bool { exists == false }
+
+    var exists: Bool? {
         let files = FileManager.default
-        if let recordedPath, files.fileExists(atPath: recordedPath) { return false }
-        guard store.hasPrefix("/") else { return false }
+        if let recordedPath, files.fileExists(atPath: recordedPath) { return true }
+        guard store.hasPrefix("/") else { return nil }
         if agent == .claude {
             do {
-                return try !Self.claudeTranscriptExists(sessionID: session, in: store)
+                return try Self.claudeTranscriptExists(sessionID: session, in: store)
             } catch {
-                return Self.fileNotFound(error)
+                return Self.fileNotFound(error) ? false : nil
             }
         }
         var readable = true
@@ -41,10 +43,10 @@ struct AgentConversationFile: Equatable, Sendable {
             }
             while let file = entries?.nextObject() as? URL {
                 let name = file.lastPathComponent.lowercased()
-                if name.hasPrefix("rollout-"), name.hasSuffix("-" + session + ".jsonl") { return false }
+                if name.hasPrefix("rollout-"), name.hasSuffix("-" + session + ".jsonl") { return true }
             }
         }
-        return readable
+        return readable ? false : nil
     }
 
     private static func fileNotFound(_ error: Error) -> Bool {

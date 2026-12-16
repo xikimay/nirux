@@ -578,20 +578,22 @@ final class PtySession: @unchecked Sendable {
         }
     }
 
-    func submitPastedPrompt(keepingInFront process: ProcessInstance) {
+    @discardableResult
+    func submitPastedPrompt(keepingInFront process: ProcessInstance) -> Bool {
         // The prompt check applies now. A full input queue leaves Enter to the user.
-        guard !hasExited, !isPasting, !dialogWaitsForKeys, let fd = state.duplicateDescriptor() else { return }
+        guard !hasExited, !isPasting, !dialogWaitsForKeys, let fd = state.duplicateDescriptor() else { return false }
         defer { close(fd) }
         let group = getpgid(process.pid)
-        guard group > 0, tcgetpgrp(fd) == group else { return }
+        guard group > 0, tcgetpgrp(fd) == group else { return false }
         let flags = fcntl(fd, F_GETFL)
-        guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else { return }
+        guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else { return false }
         defer { _ = fcntl(fd, F_SETFL, flags) }
         var enter: UInt8 = 13
-        guard write(fd, &enter, 1) == 1 else { return }
+        guard write(fd, &enter, 1) == 1 else { return false }
         state.machine.notePromptFromUser()
         state.noteTypedInput(Data([enter]))
         state.machine.noteUserInput(now: state.now)
+        return true
     }
 
     /// A long paste is still being written: anything typed now would land

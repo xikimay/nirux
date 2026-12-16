@@ -84,6 +84,7 @@ struct SpaceDefaults: Equatable, Sendable {
     /// Space Settings › Defaults, "Show tasks in Nirux Cloud"
     /// (docs/nirux-cloud.md). Nil: off.
     var cloudJournal: Bool?
+    var cloudAgentProfiles: Bool?
 
     var keepsConversationCopies: Bool { keepsConversations ?? true }
 
@@ -200,7 +201,8 @@ struct SpaceDefaults: Equatable, Sendable {
             (\.claudeDeniesIrreversible, .claudeDeniesIrreversible, true),
             (\.claudeSandbox, .claudeSandbox, true),
             (\.keepsConversations, .keepsConversations, false),
-            (\.cloudJournal, .cloudJournal, false)
+            (\.cloudJournal, .cloudJournal, false),
+            (\.cloudAgentProfiles, .cloudAgentProfiles, false)
         ]
     }
 
@@ -315,7 +317,7 @@ extension SpaceDefaults: Codable {
         case leadFreshStart, tasksManageSpaces, dayPlan, team
         case claudeModelSplit, taskBudget, knowledgeBricks
         case claudeTrustsRepositories, claudeDeniesIrreversible, claudeSandbox, claudeAllow, claudeEnvironment
-        case keepsConversations, cloudJournal
+        case keepsConversations, cloudJournal, cloudAgentProfiles
     }
 
     private struct StoredVariable: Codable {
@@ -357,6 +359,7 @@ extension SpaceDefaults: Codable {
         claudeEnvironment = ((try? container.decodeIfPresent([String].self, forKey: .claudeEnvironment)) ?? nil) ?? []
         keepsConversations = (try? container.decodeIfPresent(Bool.self, forKey: .keepsConversations)) ?? nil
         cloudJournal = (try? container.decodeIfPresent(Bool.self, forKey: .cloudJournal)) ?? nil
+        cloudAgentProfiles = try? container.decodeIfPresent(Bool.self, forKey: .cloudAgentProfiles)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -395,5 +398,6 @@ extension SpaceDefaults: Codable {
         if !claudeEnvironment.isEmpty { try container.encode(claudeEnvironment, forKey: .claudeEnvironment) }
         try container.encodeIfPresent(keepsConversations, forKey: .keepsConversations)
         try container.encodeIfPresent(cloudJournal, forKey: .cloudJournal)
+        try container.encodeIfPresent(cloudAgentProfiles, forKey: .cloudAgentProfiles)
     }
 }

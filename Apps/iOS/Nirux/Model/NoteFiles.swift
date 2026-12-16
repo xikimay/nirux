@@ -43,6 +43,11 @@ final class NoteFiles {
     }
 
     private func remove(_ file: URL) -> Bool {
+        let photos = delete(file.appendingPathExtension("images"))
+        return delete(file) && photos
+    }
+
+    private func delete(_ file: URL) -> Bool {
         do {
             try FileManager.default.removeItem(at: file)
             return true

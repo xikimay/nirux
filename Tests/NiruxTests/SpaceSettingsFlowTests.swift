@@ -468,11 +468,22 @@ final class SpaceSettingsFlowTests: XCTestCase {
                 XCTAssertEqual(shell.followsUpPullRequests(inSpace: space.id), on)
             }
             XCTAssertEqual(pane.cloudSwitch.state, .off, "off by default")
+            XCTAssertFalse(pane.profilesSwitch.isEnabled)
             for on in [true, false] {
                 pane.cloudSwitch.state = on ? .on : .off
                 pane.cloudSwitch.sendAction(pane.cloudSwitch.action, to: pane.cloudSwitch.target)
                 XCTAssertEqual(store.load().defaults.cloudJournal, on ? true : nil, "off writes nothing")
                 XCTAssertEqual(shell.showsTasksInCloud(inSpace: space.id), on)
+                XCTAssertEqual(pane.profilesSwitch.isEnabled, on)
+                XCTAssertEqual(pane.profilesSwitch.state, .off)
+                XCTAssertNil(store.load().defaults.cloudAgentProfiles)
+                if on {
+                    pane.profilesSwitch.state = .on
+                    pane.profilesSwitch.sendAction(pane.profilesSwitch.action, to: pane.profilesSwitch.target)
+                    pane.show(store.load())
+                    XCTAssertEqual(pane.profilesSwitch.state, .on)
+                    XCTAssertTrue(shell.cloudSharing(inSpace: space.id).profiles)
+                }
             }
             XCTAssertEqual(pane.manageSpacesSwitch.state, .off, "off outside General")
             for on in [true, false] {

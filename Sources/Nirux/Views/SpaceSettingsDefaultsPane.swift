@@ -45,6 +45,7 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
     let modelsSwitch = NSSwitch()
     let knowledgeSwitch = NSSwitch()
     let cloudSwitch = NSSwitch()
+    let profilesSwitch = NSSwitch()
     let tableView = NSTableView()
     let addButton = NSButton(title: "Add Variable", target: nil, action: nil)
     let removeButton = NSButton(title: "Remove", target: nil, action: nil)
@@ -99,6 +100,8 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         cloudSwitch.state = everySpace || loaded.defaults.showsTasksInCloud ? .on : .off
         cloudSwitch.isEnabled = loaded.isWritable && !everySpace
         cloudSwitch.toolTip = everySpace ? "On for every space: Settings › Nirux Cloud › Show all my spaces" : nil
+        profilesSwitch.isEnabled = loaded.isWritable && cloudSwitch.state == .on
+        profilesSwitch.state = cloudSwitch.state == .on && loaded.defaults.cloudAgentProfiles == true ? .on : .off
         refreshCloudProblem()
     }
 
@@ -245,7 +248,16 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         var defaults = loaded.defaults
         // Off is the default: nothing is written for it.
         defaults.cloudJournal = sender.state == .on ? true : nil
+        if sender.state == .off { defaults.cloudAgentProfiles = nil }
         guard defaults != loaded.defaults else { return }
+        write(defaults)
+        refreshCloudSwitch()
+    }
+
+    @objc func profilesChanged(_ sender: NSSwitch) {
+        guard sender.isEnabled, cloudSwitch.state == .on else { return }
+        var defaults = loaded.defaults
+        defaults.cloudAgentProfiles = sender.state == .on ? true : nil
         write(defaults)
     }
 
@@ -451,14 +463,17 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         )
         let cloud = switchRow(
             cloudSwitch, action: #selector(cloudChanged(_:)), title: "Show tasks in Nirux Cloud",
-            hint: "Each Claude task of this space appears on the server of Settings › Nirux Cloud: its title, its status, "
-                + "its repository’s address and branch, the space’s name, Claude’s conversation ID, each tool Claude calls with its target "
-                + "(a path, a search, a command’s program) and what it writes between calls, what Claude says at the end of a turn, and that turn’s end as a question any screen "
-                + "can answer. A clean prompt takes the answer automatically. After Ctrl-G or Ctrl-Z, or with a draft, click Paste it "
-                + "on the task row, then press Enter in Claude when ready. Needs a server "
-                + "and its token in Settings › Nirux Cloud, on a nirux-cloud that runs tasks from a Mac. Settings › Nirux Cloud › Show all my spaces keeps it on for every space. "
-                + "Off by default.",
+            hint: "Claude and Codex tasks share their title, repository address, branch, status, space, Claude conversation ID, "
+                + "tools and targets, updates between calls and final messages. Any screen can answer a turn. A clean prompt takes the answer automatically. "
+                + "After Ctrl-G or Ctrl-Z, or with a draft, click Paste it on the task row, then press Enter in Claude when ready. "
+                + "Requires a server and token in Settings › Nirux Cloud. Show all my spaces keeps this on for every space. Off by default.",
             note: cloudProblemLabel
+        )
+
+        let profiles = switchRow(
+            profilesSwitch, action: #selector(profilesChanged(_:)), title: "Include read-only agent profiles on iPhone",
+            hint: "In this shared space, show promoted agents even without a conversation. Paired iPhones see the name, space, "
+                + "appearance, CLI and status. Profiles share no messages or terminal history and allow no commands. Leads stay private."
         )
 
         let header = NSTextField(labelWithString: "Environment")
@@ -512,7 +527,7 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         environment.alignment = .leading
         environment.spacing = 8
 
-        let stack = NSStackView(views: [bannerLabel, form, formHint, followUp, relaunch, manageSpaces, models, knowledge, cloud, environment])
+        let stack = NSStackView(views: [bannerLabel, form, formHint, followUp, relaunch, manageSpaces, models, knowledge, cloud, profiles, environment])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 14

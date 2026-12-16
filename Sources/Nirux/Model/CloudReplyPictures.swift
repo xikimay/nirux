@@ -68,10 +68,14 @@ enum CloudReplyPictures {
     }
 
     static func prompt(_ answer: NiruxCloud.Runner.Answer, pictures: Self?) -> String? {
-        guard let text = words(answer.reply), case .text(let raw, let ids) = answer.reply else { return nil }
+        prompt(answer.reply, seq: answer.seq, pictures: pictures)
+    }
+
+    static func prompt(_ reply: NiruxCloud.Runner.Reply, seq: Int, pictures: Self?) -> String? {
+        guard let text = words(reply), case .text(let raw, let ids) = reply else { return nil }
         guard !ids.isEmpty else { return text }
         guard NiruxCloud.Picture.captionFits(raw),
-              case .ready(answer.seq, let paths) = pictures, paths.count == ids.count,
+              case .ready(seq, let paths) = pictures, paths.count == ids.count,
               let first = paths.first, readable(paths) else { return nil }
         let files = paths.map(\.path).joined(separator: "\n")
         let full = "Images attached to this reply (open each file):\n\(files)\n\n\(text)"

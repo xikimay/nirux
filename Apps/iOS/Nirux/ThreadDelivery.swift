@@ -1,0 +1,75 @@
+import SwiftUI
+
+enum ThreadDelivery: View {
+    case reply(ThreadHistory.Receipt)
+    case pending(cancel: (() -> Void)?)
+    case queued(cancel: (() -> Void)?)
+    case deferred(cancel: (() -> Void)?)
+    case cancelling, cancelled
+    case claimed, delivered, active
+    case refused, uncertain
+    case failed(reason: String, retry: () -> Void)
+
+    var body: some View {
+        Group {
+            if case .reply(let receipt) = self {
+                switch receipt {
+                case .sent: Label("Reply sent", systemImage: "checkmark")
+                case .delivered: Label("Reply delivered", systemImage: "checkmark.circle")
+                case .missed: Label("Closed without delivery", systemImage: "exclamationmark.circle")
+                }
+            } else {
+                message.frame(minHeight: 44)
+            }
+        }
+        .font(.footnote)
+        .foregroundStyle(Color.primary.opacity(0.75))
+    }
+
+    @ViewBuilder private var message: some View {
+        switch self {
+        case .reply: EmptyView()
+        case .pending(let cancel):
+            status("On iPhone · waiting for Cloud", symbol: "iphone", button: "Cancel", action: cancel)
+        case .queued(let cancel):
+            status("Queued in Cloud", symbol: "clock", button: "Cancel", action: cancel)
+        case .deferred(let cancel):
+            status("In Cloud · waiting for Mac to reconnect", symbol: "wifi.slash", button: "Cancel", action: cancel)
+        case .cancelling: Label("Cancelling", systemImage: "clock")
+        case .cancelled: Label("Cancelled", systemImage: "xmark.circle")
+        case .claimed: Label("Received by Mac", systemImage: "laptopcomputer")
+        case .delivered: Label("Delivered to agent", systemImage: "checkmark.circle")
+        case .active: Label("Agent resumed work", systemImage: "play.circle")
+        case .refused: Label("Message declined", systemImage: "exclamationmark.circle")
+        case .uncertain: Label("Delivery unconfirmed · check on Mac before resending", systemImage: "questionmark.circle")
+        case .failed(let reason, let retry):
+            status(reason, symbol: "exclamationmark.circle", button: "Retry", action: retry)
+        }
+    }
+
+    @ViewBuilder private func status(_ text: String, symbol: String, button: String, action: (() -> Void)?) -> some View {
+        if let action {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    Label(text, systemImage: symbol).fixedSize()
+                    control(button, action: action)
+                }
+                VStack(alignment: .trailing, spacing: 0) {
+                    Label(text, systemImage: symbol).fixedSize(horizontal: false, vertical: true)
+                    control(button, action: action)
+                }
+            }
+        } else {
+            Label(text, systemImage: symbol)
+        }
+    }
+
+    private func control(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).fontWeight(.semibold).fixedSize()
+                .foregroundStyle(.tint)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(.rect)
+        }
+    }
+}
