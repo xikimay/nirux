@@ -1,12 +1,5 @@
 import AppKit
 
-extension ProductRegister.Store {
-    init?(spaceID: String, stateDirectory: URL = Persistence.stateDirectory) {
-        guard let folder = SpaceBrief.directory(spaceID: spaceID, stateDirectory: stateDirectory) else { return nil }
-        self.init(fileURL: folder.appendingPathComponent("product.json"))
-    }
-}
-
 extension NiruxShellView {
     func showProductRegister() {
         if let productRegister { return productRegister.takeFocus() }
@@ -47,6 +40,7 @@ extension NiruxShellView {
 
     func planProduct(_ item: ProductRegister.Item, in spaceID: String, at date: Date) throws {
         guard let store = planStore(ofSpace: spaceID) else { throw ProductRegister.Problem(Self.dayPlanIsOff) }
+        try item.requireTaken()
         try updatePlanShown(store, inSpace: spaceID) { plan in
             guard plan.line(item.dayID) == nil else { return }
             let source = Plan.Source(name: "Product", why: item.reference)
@@ -109,12 +103,17 @@ extension NiruxShellView {
         return false
     }
 
-    func validateProductBeforeCreation(_ request: NewTask.Request) throws {
-        guard let id = request.product?.id ?? request.planLine.flatMap(ProductRegister.Item.productID(forDayID:)) else { return }
+    /// `request` with what the sessions before noted on its product task, if it has one. Refused when Product or the day
+    /// plan changed since the sheet showed them.
+    func briefed(_ request: NewTask.Request) throws -> NewTask.Request {
+        guard let id = request.product?.id ?? request.planLine.flatMap(ProductRegister.Item.productID(forDayID:)) else { return request }
         let latest = try reloadProduct(id, inSpace: request.projectID, lineID: request.planLine)
         guard latest == request.product else {
             throw ProductRegister.Problem("Product or the day plan changed. Review the brief before starting.")
         }
+        var briefed = request
+        briefed.briefing = try ProductRegister.Store(spaceID: request.projectID)?.load().item(id)?.briefing
+        return briefed
     }
 
     func attachProductSession(_ workspaceID: String, to id: UUID, in spaceID: String) {

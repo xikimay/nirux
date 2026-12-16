@@ -184,6 +184,16 @@ public struct ProductTask: Identifiable, Equatable, Sendable {
     }
 }
 
+extension ProductTask.Event {
+    /// A note changes nothing of the task.
+    fileprivate var rewrites: Bool {
+        switch change {
+        case .note, .learned: false
+        default: by != .nirux
+        }
+    }
+}
+
 extension ProductTask.Change {
     /// The user's own makes the brief theirs.
     fileprivate var isWriting: Bool {
@@ -265,7 +275,7 @@ extension ProductTask {
 
     /// Whether someone changed it since `read`: what Nirux notes of its pull requests is nobody's change.
     public func isRewritten(since read: Self) -> Bool {
-        events.filter { $0.by != .nirux } != read.events.filter { $0.by != .nirux }
+        events.filter(\.rewrites) != read.events.filter(\.rewrites)
     }
 
     public func verdict(on criterion: Criterion) -> Check? { verdicts[criterion.text] }

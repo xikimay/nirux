@@ -19,6 +19,13 @@ extension ProductRegisterView {
         } catch { shell?.showToast(error.localizedDescription, tone: .error) }
     }
 
+    /// The brief the Lead proposed becomes the user's.
+    func take(_ item: Item) {
+        do {
+            try change(item) { try $0.record(.taken, on: item.id, at: Date()) }
+        } catch { shell?.showToast(error.localizedDescription, tone: .error) }
+    }
+
     func today(_ item: Item) {
         guard day != nil, !item.isClosed, day?.line(item.dayID) == nil else { return }
         do {
@@ -141,6 +148,7 @@ extension ProductRegisterView {
 
     func verify(_ item: Item) {
         guard !item.isClosed else { return history(item) }
+        guard item.isTaken else { return take(item) }
         if let link = item.sessions.first(where: { sessions[$0.id]?.question != nil }), let question = sessions[link.id]?.question {
             return reply(question, in: link.id)
         }
