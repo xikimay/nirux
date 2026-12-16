@@ -129,6 +129,7 @@ public struct ProductRegister: Codable, Equatable, Sendable {
     /// The plan may carry the original brief or the user's own wording. Keep both choices with the same open steps.
     public func delegation(for id: UUID, from line: Plan.Line? = nil) throws -> Delegation {
         let item = try items[editableIndex(id)]
+        try item.requireTaken()
         guard var line else {
             return Delegation(id: id, reference: item.reference, current: item.delegation, planned: nil)
         }

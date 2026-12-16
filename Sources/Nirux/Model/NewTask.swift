@@ -77,6 +77,10 @@ enum NewTask {
         /// The day plan's line it starts from: its row takes the line's place.
         var planLine: String?
         var product: ProductRegister.Delegation?
+        /// What the sessions before noted on its product task.
+        var briefing: String?
+        /// What the handover asks.
+        var asked: String { [description, briefing ?? ""].filter { !$0.isEmpty }.joined(separator: "\n\n") }
         /// The day plan's feature it goes in, at its end, without a line to start from.
         var planFeature: String?
         /// The sheet's Use Chrome, for a Claude Code task (see

@@ -32,7 +32,8 @@ extension NiruxShellView {
             }
         }
         let managesSpaces = LeadTools.isSpaceCall(request.tool, arguments)
-        guard TaskTools.names.contains(request.tool) || PlanTools.taskNames.contains(request.tool) || managesSpaces else {
+        let notesProduct = ProductTools.taskNames.contains(request.tool)
+        guard TaskTools.names.contains(request.tool) || PlanTools.taskNames.contains(request.tool) || notesProduct || managesSpaces else {
             return answer("Only a space's Lead can use \(request.tool).", true)
         }
         // Its agents act for whoever sent the link, not for the user: no
@@ -40,11 +41,13 @@ extension NiruxShellView {
         guard !caller.startedOutsideNirux else {
             let refused = managesSpaces ? "manage spaces."
                 : PlanTools.taskNames.contains(request.tool) ? "write the day plan."
+                : notesProduct ? "note on a product task."
                 : "start or follow sub-tasks. The user starts tasks with ⌘N."
             return answer("This workspace was opened by a link from outside Nirux: its agents can't " + refused, true)
         }
         if managesSpaces { return taskSpaceTool(request.tool, arguments, from: caller, answer: answer) }
         if PlanTools.taskNames.contains(request.tool) { return taskSteps(arguments, from: caller, answer: answer) }
+        if notesProduct { return taskProductNote(arguments, from: caller, answer: answer) }
         if let problem = LeadTools.problem(tool: request.tool, arguments: arguments, subtask: true) { return answer(problem, true) }
         let subtasks = subtasks(of: caller)
         let place = subtaskPlace(of: caller)

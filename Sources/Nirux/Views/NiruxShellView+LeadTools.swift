@@ -23,6 +23,7 @@ extension NiruxShellView {
         }
         let arguments = request.argumentObject
         if PlanTools.leadNames.contains(request.tool) { return leadPlanTool(request.tool, arguments, in: space, answer: answer) }
+        if ProductTools.names.contains(request.tool) { return leadProductTool(request.tool, arguments, in: space, answer: answer) }
         if let problem = LeadTools.problem(tool: request.tool, arguments: arguments) { return answer(problem, true) }
         if LeadTools.isSpaceCall(request.tool, arguments) {
             return handleSpaceTool(request.tool, arguments, caller: spaceToolCaller(lead), in: space, answer: answer)

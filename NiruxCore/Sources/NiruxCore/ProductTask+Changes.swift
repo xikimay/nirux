@@ -21,6 +21,10 @@ extension ProductTask {
             guard author == .user || !isTaken else { throw Problem("The user took this brief: say the rest in a note.") }
         }
         switch change {
+        case .session, .checked, .delivered: try requireTaken()
+        default: break
+        }
+        switch change {
         case .brief(let title, let detail, let criteria) where (brief.title, brief.detail) == (title, detail) && brief.criteria == criteria: return
         case .priority(brief.priority), .linked(brief.linearURL), .after(prerequisites): return
         case .taken where isTaken: return
@@ -38,6 +42,10 @@ extension ProductTask {
         default: break
         }
         add(change, by: author, at: date)
+    }
+
+    public func requireTaken() throws {
+        guard isTaken else { throw Problem("Take \(reference) first: the Lead proposed it.") }
     }
 
     func requireOpen() throws {

@@ -133,7 +133,7 @@ enum NiruxMCPServer {
     /// Every tool, pre-allowed for every Claude Nirux launches; the Lead's
     /// are listed to a Lead only, a task's (the same names) to the agent of
     /// any other Nirux workspace, and the app checks each call.
-    static let toolNames = localToolNames + LeadTools.names + PlanTools.names + ResidentTools.names
+    static let toolNames = localToolNames + LeadTools.names + PlanTools.names + ProductTools.names + ResidentTools.names
 
     /// Who runs the server, and where.
     struct Context: Sendable {
@@ -200,24 +200,40 @@ enum NiruxMCPServer {
             return SpaceDefaultsStore.defaults(forSpace: space, stateDirectory: stateDirectory).plansTheDay
         }
 
+        /// Its space's `product.json`.
+        var product: ProductRegister.Store? {
+            guard isLead || isWorkspaceAgent else { return nil }
+            return workspaceSpaceID.flatMap { ProductRegister.Store(spaceID: $0, stateDirectory: stateDirectory) }
+        }
+
+        /// The product tools are listed: to a Lead once Product holds a task, to an agent whose session works for one.
+        var worksOnProduct: Bool {
+            guard let register = try? product?.load() else { return false }
+            return isLead ? !register.items.isEmpty : nonEmpty("NIRUX_WORKSPACE_ID").map { !register.tasks(ofSession: $0).isEmpty } ?? false
+        }
+
         /// The tools the app answers for this agent: the Lead's, or a task's.
         /// The app refuses a task's space tools unless the space the task
         /// is in when it calls lets its tasks manage spaces, and the plan's
         /// while the space's day plan is off; this server refuses those
         /// that start new work while its space's team is off.
         var appToolNames: [String] {
-            if isLead { return LeadTools.names + PlanTools.leadNames }
-            return isWorkspaceAgent ? TaskTools.callableNames + PlanTools.taskNames + ResidentTools.names : []
+            if isLead { return LeadTools.names + PlanTools.leadNames + ProductTools.names }
+            return isWorkspaceAgent ? TaskTools.callableNames + PlanTools.taskNames + ProductTools.taskNames + ResidentTools.names : []
         }
 
         /// Their definitions, for `tools/list`.
         var appToolDefinitions: [[String: Any]] {
-            if isLead { return LeadTools.definitions + (plansTheDay ? PlanTools.leadDefinitions : []) }
+            if isLead {
+                return LeadTools.definitions + (plansTheDay ? PlanTools.leadDefinitions : []) + (worksOnProduct ? ProductTools.leadDefinitions : [])
+            }
             guard isWorkspaceAgent else { return [] }
             let listing = listing
-            let resident = listing.isResident ? ResidentTools.definitions(answering: listing.isAsked) : []
-            guard hasTeam else { return resident }
-            return TaskTools.definitions(managingSpaces: tasksManageSpaces) + (plansTheDay ? PlanTools.taskDefinitions : []) + resident
+            // Neither needs the team.
+            let own = (worksOnProduct ? ProductTools.taskDefinitions : [])
+                + (listing.isResident ? ResidentTools.definitions(answering: listing.isAsked) : [])
+            guard hasTeam else { return own }
+            return TaskTools.definitions(managingSpaces: tasksManageSpaces) + (plansTheDay ? PlanTools.taskDefinitions : []) + own
         }
         /// Tests shorten the Lead's calls' wait for the app.
         var leadTimeout: TimeInterval?
@@ -250,8 +266,11 @@ enum NiruxMCPServer {
         signal(SIGPIPE, SIG_IGN)
         let output = ServerOutput()
         // Claude Code lists them again at its next turn.
-        let residence = context.isWorkspaceAgent && !context.isLead ? watchListing(context) { _ in output.write(toolsChanged) } : nil
-        defer { residence?.cancel() }
+        let watches = [
+            context.isWorkspaceAgent && !context.isLead ? watchListing(context) { _ in output.write(toolsChanged) } : nil,
+            context.product.flatMap { watch($0.fileURL, reading: { context.worksOnProduct }) { _ in output.write(toolsChanged) } }
+        ]
+        defer { watches.forEach { $0?.cancel() } }
         // An app tool's call can wait minutes for the app, ci_status for
         // GitHub: each answers on its own, so pings and other calls are read
         // and answered meanwhile.
@@ -338,7 +357,7 @@ enum NiruxMCPServer {
     static func callAppTool(_ name: String, arguments: [String: Any], context: Context, callerThreadID: String? = nil) -> ToolResult {
         // An agent started while the team was on still lists them. A kept
         // task's tools don't need the team.
-        if !context.isLead, !ResidentTools.names.contains(name), !context.hasTeam,
+        if !context.isLead, !(ResidentTools.names + ProductTools.taskNames).contains(name), !context.hasTeam,
            !TaskTools.followUpNames.contains(name) || LeadTools.isSpaceCall(name, arguments) {
             return ToolResult(text: teamOffAnswer(name), isError: true)
         }
@@ -381,16 +400,21 @@ enum NiruxMCPServer {
     /// question to it opens or ends (answer_agent). The state folder's
     /// entries change as state.json is saved; nothing runs in between.
     static func watchListing(_ context: Context, changed: @escaping @Sendable (Context.Listing) -> Void) -> DispatchSourceFileSystemObject? {
-        let descriptor = open(context.stateDirectory.path, O_EVTONLY | O_CLOEXEC)
+        watch(context.stateDirectory.appendingPathComponent("state.json"), reading: { context.listing }, changed: changed)
+    }
+
+    /// Calls `changed` each time what `read` gives of `file` changes. Nil without the file's folder.
+    static func watch<Listing: Equatable & Sendable>(
+        _ file: URL, reading read: @escaping @Sendable () -> Listing, changed: @escaping @Sendable (Listing) -> Void
+    ) -> DispatchSourceFileSystemObject? {
+        let descriptor = open(file.deletingLastPathComponent().path, O_EVTONLY | O_CLOEXEC)
         guard descriptor >= 0 else { return nil }
-        let reading = OSAllocatedUnfairLock(initialState: ListingReading(
-            file: context.stateDirectory.appendingPathComponent("state.json"), listing: context.listing
-        ))
+        let reading = OSAllocatedUnfairLock(initialState: ListingReading(file: file, listing: read()))
         let source = DispatchSource.makeFileSystemObjectSource(
             fileDescriptor: descriptor, eventMask: .write, queue: DispatchQueue(label: "nirux.mcp.residence")
         )
         source.setEventHandler {
-            if let listing = reading.withLock({ $0.reread { context.listing } }) { changed(listing) }
+            if let listing = reading.withLock({ $0.reread(read) }) { changed(listing) }
         }
         source.setCancelHandler { close(descriptor) }
         source.resume()
@@ -602,8 +626,8 @@ private final class ServerOutput: @unchecked Sendable {
     }
 }
 
-/// A kept task's tools as its MCP server last read them: read again only
-/// once state.json itself changed (its inode, time or size), as every save,
+/// An agent's tools as its MCP server last read them: read again only
+/// once their file itself changed (its inode, time or size), as every save,
 /// backup and Mission file stirs the folder.
 struct ListingReading<Listing: Equatable & Sendable>: Sendable {
     private struct Stamp: Equatable {

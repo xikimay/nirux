@@ -59,6 +59,7 @@ final class ProductRegisterTests: XCTestCase {
             let store = try XCTUnwrap(ProductRegister.Store(spaceID: space.id))
             let saved = try store.update { try $0.add(.init(title: "Route replies", detail: "Keep both Macs paired"), id: id, at: Date()) }
             let item = try XCTUnwrap(saved.item(id))
+            try store.update { try $0.record(.note(text: "Keys rotate every day"), on: id, at: Date()) }
             shell.sidebar.onOpenProduct?()
             let view = try XCTUnwrap(shell.productRegister)
             view.today(item)
@@ -78,6 +79,10 @@ final class ProductRegisterTests: XCTestCase {
             let session = try XCTUnwrap(store.load().item(id)?.sessions.first)
             XCTAssertEqual(plan.load().plan.line(item.dayID)?.workspaceID, session.id)
             XCTAssertEqual(shell.activeWorkspace?.id, session.id)
+            let folder = try XCTUnwrap(shell.activeWorkspace?.cwd)
+            let handovers = HandoverFile.filenames.compactMap { try? String(contentsOfFile: folder + "/" + $0, encoding: .utf8) }
+            let briefing = "Keep both Macs paired\n\nNoted on P-1 so far\n- The user: Keys rotate every day"
+            XCTAssertTrue(handovers.contains { $0.contains(briefing) }, "\(handovers)")
             XCTAssertNil(shell.productRegister)
             shell.showProductRegister()
             let reopened = try XCTUnwrap(shell.productRegister)

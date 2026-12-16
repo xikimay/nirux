@@ -28,21 +28,21 @@ extension Plan {
 
     /// add_to_plan. A step for `task` goes under its line, made at the end of the plan if it has none.
     public mutating func add(_ arguments: [String: Any], task: Task?, newID: () -> String, at now: TimeInterval) throws -> String {
-        let kind = Line.Kind(rawValue: Self.string(arguments, "kind") ?? "")
+        let kind = Line.Kind(rawValue: ToolArguments.string(arguments, "kind") ?? "")
         guard [Line.Kind.todo, .lead, .session, .step].contains(kind) else { throw Problem("kind must be todo, lead, session or step.") }
         guard task == nil || kind == .session || kind == .step else { throw Problem("task goes with a session or a step.") }
-        let proposes = try Self.flag(arguments, "propose")
+        let proposes = try ToolArguments.flag(arguments, "propose")
         guard !proposes || kind != .session || task == nil else {
             throw Problem("Propose new work only: put a running task's line in the plan without propose.")
         }
         if kind == .session, let task, let line = line(ofWorkspace: task.workspaceID) {
             throw Problem("\(task.title) is in the plan already, as \(line.id): only the user moves lines.")
         }
-        guard let title = try Self.text(arguments, "title", limit: Self.maxTitleLength) ?? (kind == .session ? task?.title : nil) else {
+        guard let title = try ToolArguments.text(arguments, "title", limit: Self.maxTitleLength) ?? (kind == .session ? task?.title : nil) else {
             throw Problem("title must say what the line is, in at most \(Self.maxTitleLength) characters.")
         }
         let under = try Self.lineID(arguments, "under")
-        let feature = try Self.text(arguments, "feature", limit: Self.maxTitleLength)
+        let feature = try ToolArguments.text(arguments, "feature", limit: Self.maxTitleLength)
         guard under == nil || feature == nil else { throw Problem("Pass under or feature, not both.") }
         var next = self
         let id = next.unusedID(newID)
@@ -56,7 +56,8 @@ extension Plan {
         }
         let line = Line(
             id: id, kind: kind, title: title, by: .lead, at: now, source: try Self.source(arguments),
-            detail: try Self.lines(arguments, "detail", limit: Self.maxDetailLength), isForUser: try Self.flag(arguments, "for_user"),
+            detail: try ToolArguments.lines(arguments, "detail", limit: Self.maxDetailLength),
+            isForUser: try ToolArguments.flag(arguments, "for_user"),
             workspaceID: kind == .session ? task?.workspaceID : nil, after: try Self.lineID(arguments, "after")
         )
         if proposes { try next.propose(line, to: place) } else { try next.add(line, to: place) }
@@ -68,8 +69,8 @@ extension Plan {
 
     /// check_plan_line.
     public mutating func check(_ arguments: [String: Any], by author: Author, at now: TimeInterval) throws -> String {
-        guard let id = Self.string(arguments, "line") else { throw Problem("line must be a line's id, as read_plan shows it.") }
-        let done = try Self.flag(arguments, "done", default: true)
+        guard let id = ToolArguments.string(arguments, "line") else { throw Problem("line must be a line's id, as read_plan shows it.") }
+        let done = try ToolArguments.flag(arguments, "done", default: true)
         try check(id, done, by: author, at: now)
         return (done ? "Checked" : "Unchecked") + " “\(line(id)?.title ?? id)”."
     }
@@ -96,9 +97,9 @@ extension Plan {
     public mutating func steps(
         _ arguments: [String: Any], of task: Task, tasks: (String) -> String?, newID: () -> String, at now: TimeInterval
     ) throws -> String {
-        let adds = try Self.texts(arguments, "add", limit: Self.maxTitleLength)
-        let checks = try Self.texts(arguments, "check", limit: Self.maxTitleLength)
-        let forUser = try Self.flag(arguments, "for_user")
+        let adds = try ToolArguments.texts(arguments, "add", limit: Self.maxTitleLength)
+        let checks = try ToolArguments.texts(arguments, "check", limit: Self.maxTitleLength)
+        let forUser = try ToolArguments.flag(arguments, "for_user")
         var next = self
         if !adds.isEmpty || !checks.isEmpty {
             let lineID = try next.lineID(of: task, at: now, newID: newID)
@@ -193,7 +194,8 @@ extension Plan {
         }
     }
 
-    private static func cut(_ rows: [String]) -> String {
+    /// A tool's answer in at most `maxTextLength` characters, saying how many rows it leaves out.
+    static func cut(_ rows: [String]) -> String {
         var text = ""
         for (index, row) in rows.enumerated() {
             guard text.count + row.count < maxTextLength else { return text + "\n… and \(rows.count - index) more lines." }
@@ -204,65 +206,23 @@ extension Plan {
 
     // MARK: - Arguments
 
-    private static func string(_ arguments: [String: Any], _ key: String) -> String? {
-        (arguments[key] as? String).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
-    }
-
-    /// Nil when left out or blank.
-    private static func text(_ arguments: [String: Any], _ key: String, limit: Int) throws -> String? {
-        guard let value = arguments[key], !(value is NSNull) else { return nil }
-        return try text(value, key, limit: limit)
-    }
-
-    private static func text(_ value: Any, _ key: String, limit: Int) throws -> String? {
-        guard let raw = value as? String else { throw Problem("\(key) must be a string.") }
-        guard let text = AgentText.clean(raw, maxLength: limit * 4) else { return nil }
-        guard text.count <= limit else { throw Problem("\(key) must hold at most \(limit) characters.") }
-        return text
-    }
-
-    /// Text kept on its lines, each cleaned: what a planned session's agent starts with.
-    private static func lines(_ arguments: [String: Any], _ key: String, limit: Int) throws -> String? {
-        guard let value = arguments[key], !(value is NSNull) else { return nil }
-        guard let raw = value as? String else { throw Problem("\(key) must be a string.") }
-        let text = raw.components(separatedBy: .newlines).map { AgentText.clean($0, maxLength: limit * 4) ?? "" }
-            .joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard text.count <= limit else { throw Problem("\(key) must hold at most \(limit) characters.") }
-        return text.isEmpty ? nil : text
-    }
-
     /// A line's id; nil when left out or blank.
     private static func lineID(_ arguments: [String: Any], _ key: String) throws -> String? {
         guard let value = arguments[key], !(value is NSNull) else { return nil }
         guard value is String else { throw Problem("\(key) must be a line's id, as read_plan shows it.") }
-        return string(arguments, key)
-    }
-
-    private static func texts(_ arguments: [String: Any], _ key: String, limit: Int) throws -> [String] {
-        guard let value = arguments[key], !(value is NSNull) else { return [] }
-        guard let items = value as? [Any] else { throw Problem("\(key) must list strings.") }
-        return try items.map { item in
-            guard let text = try Self.text(item as Any, key, limit: limit) else { throw Problem("\(key) must list strings, none blank.") }
-            return text
-        }
+        return ToolArguments.string(arguments, key)
     }
 
     /// Lines' ids, each once, in order.
     private static func ids(_ arguments: [String: Any], _ key: String) throws -> [String] {
         var seen = Set<String>()
-        return try texts(arguments, key, limit: maxTitleLength).filter { seen.insert($0).inserted }
-    }
-
-    private static func flag(_ arguments: [String: Any], _ key: String, default fallback: Bool = false) throws -> Bool {
-        guard let value = arguments[key], !(value is NSNull) else { return fallback }
-        guard let flag = value as? Bool else { throw Problem("\(key) must be true or false.") }
-        return flag
+        return try ToolArguments.texts(arguments, key, limit: maxTitleLength).filter { seen.insert($0).inserted }
     }
 
     private static func source(_ arguments: [String: Any]) throws -> Source? {
-        let url = try text(arguments, "url", limit: 500)
-        let why = try text(arguments, "why", limit: maxTitleLength)
-        guard let name = try text(arguments, "source", limit: 40) else {
+        let url = try ToolArguments.text(arguments, "url", limit: 500)
+        let why = try ToolArguments.text(arguments, "why", limit: maxTitleLength)
+        guard let name = try ToolArguments.text(arguments, "source", limit: 40) else {
             guard url == nil, why == nil else { throw Problem("source must name where you read it (GitHub, Linear, Slack, Mail, Figma).") }
             return nil
         }

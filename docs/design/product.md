@@ -75,6 +75,20 @@ Agents are read as the sidebar reads them. The pull request of an open session i
 
 Nirux adds two events of its own: a pull request’s new standing, and a check asked again.
 
+A brief the Lead proposed is the user’s to take. Until then nothing works on it: it can’t be planned, delegated, checked or delivered. The user takes it with **Take** (`V`) or by rewriting it, and refuses it with **Drop**.
+
+## The tools
+
+| Tool | For | What it does |
+| --- | --- | --- |
+| `read_product` | the Lead | the open tasks, one line each, or one in full |
+| `propose_product` | the Lead | a new brief, or another one for a task not taken yet |
+| `product_note` | the Lead, a linked session’s agent | a note: a decision, or what the session learned |
+
+They are listed to the Lead once the space’s Product holds a task, and to an agent while its session is linked to one. No tool checks a criterion, moves a stage or confirms a delivery. `read_product` tells what the journal holds: it asks GitHub nothing.
+
+The next session of a task reads its latest ten notes in its handover, under the brief. They stay out of the task sheet and of the day plan, so a new note never makes a planned brief look changed.
+
 ## Storage
 
 Nirux writes a private `product.json` in the space directory beside its plan. Terminal contents and drafts stay out of this file. The optional Linear link is a reference. A given issue key can appear once per space. Nirux contacts no Linear API.
