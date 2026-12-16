@@ -290,6 +290,7 @@ final class TaskList {
             guard !Task.isCancelled, load == loads else { return }
             let sessions = PhoneSessions(listing)
             (tasks, cards, identities) = (sessions.tasks, sessions.cards, sessions.identities)
+            notes.readings.reconcile(tasks: tasks, identities: identities)
             incomplete = !listing.complete
             if listing.complete {
                 let ids = Set(listing.tasks.filter { $0.role?.kind != .lead }.map(\.id))
@@ -354,6 +355,7 @@ final class TaskList {
                 digests[id] = nil
             }
             identities = [:]
+            notes.readings.reconcile(tasks: tasks, identities: identities)
             failure = reading(error)
             landed = load
         }

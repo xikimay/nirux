@@ -62,8 +62,8 @@ struct RecoveredEditor: View {
             if failure == nil { finished() }
         }
         return ThreadComposer(
-            state: state, reading: .latest, note: failure ?? list.notes.failure, draft: text, photos: photos,
-            choose: { _ in }, viewQuestion: nil, latest: {},
+            state: state, note: failure ?? list.notes.failure, draft: text, photos: photos,
+            choose: { _ in }, viewQuestion: nil,
             action: draft.address.mode == .resume ? .resumeAndSend(submit) : .send(submit)
         ) {
             ReplyPhotoPicker(photos: photos, support: .localDraft, notes: list.notes, activation: message.activation)

@@ -143,6 +143,33 @@ final class PhoneThreadTests: XCTestCase {
         XCTAssertEqual(state(.stopped, owner: .cloud).input, .message)
     }
 
+    func testPassagesUseMessageAndBlockEvenWhenTheQuestionIDReturns() async throws {
+        let journal: [NiruxCloud.Entry] = [
+            .init(seq: 1, data: .message(from: .agent, text: "## Carnet\n\n> Les **marées**", answers: nil)),
+            .init(seq: 2, data: .waitOpened("paper")),
+            .init(seq: 3, data: .waitClosed("paper", by: nil)),
+            .init(seq: 4, data: .message(from: .agent, text: "**Marées**\n\nUne voile", answers: nil)),
+            .init(seq: 5, data: .waitOpened("paper")),
+            .init(seq: 6, data: .message(from: .user, text: "Marées du soir", answers: "paper"))
+        ]
+        let history = ThreadHistory(journal)
+        let before = try XCTUnwrap(NiruxCloud.Digest(Array(journal.prefix(2))).current.first)
+        let after = NiruxCloud.Wait(id: "paper", ask: .reply(said: "Marées"), answered: false, opened: 5)
+        XCTAssertEqual(history.sequence(for: before), 1)
+        XCTAssertEqual(history.sequence(for: after), 4)
+        let wrong = NiruxCloud.Wait(id: "other", ask: after.ask, answered: false, opened: after.opened)
+        XCTAssertNil(history.sequence(for: wrong))
+        XCTAssertEqual(history.latestReply, 4)
+        let lines = history.lines(NiruxCloud.Moment.timeline(journal), including: [])
+        let hits = await ThreadPassage.find("  marees ", in: lines)
+        XCTAssertEqual(hits.map(\.id), [.init(line: .journal(6), block: nil), .init(line: .journal(4), block: 0),
+                                       .init(line: .journal(1), block: 1)])
+        XCTAssertEqual(hits.map(\.excerpt), ["Marées du soir", "Marées", "Les marées"])
+        XCTAssertEqual(hits.map(\.mine), [true, false, false])
+        let quote = await ThreadPassage.find("les marees", in: lines)
+        XCTAssertEqual(quote.map(\.id), [.init(line: .journal(1), block: 1)])
+    }
+
     func testRepeatedQuestionsAndCompetingRepliesAreIdentifiedByWaitAndSequence() {
         var journal: [NiruxCloud.Entry] = []
         func add(_ data: NiruxCloud.EntryData) { journal.append(.init(seq: journal.count + 1, data: data)) }
@@ -281,6 +308,7 @@ final class PhoneThreadTests: XCTestCase {
         | 1 |   | 3 |
         | 4 | 5 |   |
         """)
+        XCTAssertEqual(rows.map { $0.cells.map { String($0.characters) } }, [["A", "B", "C"], ["1", "—", "3"], ["4", "5", "—"]])
         XCTAssertEqual(rows.map { String($0.content.characters) }, ["A  │  B  │  C", "1  │  —  │  3", "4  │  5  │  —"])
     }
 

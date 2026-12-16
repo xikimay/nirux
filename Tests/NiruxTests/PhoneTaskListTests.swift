@@ -577,6 +577,60 @@ final class PhoneTaskListTests: XCTestCase {
         XCTAssertEqual(final.draftPhotos("b", wait: "q").pictures, [other])
     }
 
+    func testReadingBelongsToOneContinuousVisitAndNeverGrantsAccess() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let list = try list()
+        let readings = list.notes.readings
+        let paper = row("one", space: "s", order: 0)
+        let first = card("w", cli: "codex", task: "one")
+        let second = card("z", cli: "codex", task: "one")
+        await server.list(.presence([paper], [first]))
+        await list.load()
+        let visit = try XCTUnwrap(readings.visit("one"))
+        let mark = ThreadMark(line: .journal(67), offset: 812, through: 73)
+        readings.remember(mark, in: "one", visit: visit)
+        readings.remember(nil, in: "one", visit: nil)
+        await list.load()
+        XCTAssertEqual(readings.mark("one"), mark)
+        XCTAssertNil(readings.mark("other"))
+
+        await server.list(.presence([paper], [second]))
+        await list.load()
+        XCTAssertNil(readings.mark("one"))
+        XCTAssertNotEqual(visit, readings.visit("one"))
+        readings.remember(mark, in: "one", visit: visit)
+        XCTAssertNil(readings.mark("one"))
+        readings.remember(mark, in: "one", visit: readings.visit("one"))
+        await server.list(.offline)
+        await list.load()
+        XCTAssertNil(readings.visit("one"))
+        XCTAssertNil(readings.mark("one"))
+
+        await server.list(.rows([paper]))
+        await list.load()
+        let ordinary = try XCTUnwrap(readings.visit("one"))
+        readings.remember(mark, in: "one", visit: ordinary)
+        await server.list(.rows([]))
+        await list.load()
+        await server.list(.rows([paper]))
+        await list.load()
+        XCTAssertNil(readings.mark("one"))
+        XCTAssertNotEqual(ordinary, readings.visit("one"))
+
+        readings.remember(mark, in: "one", visit: readings.visit("one"))
+        list.setSelected(false)
+        XCTAssertNil(readings.mark("one"))
+        list.setSelected(true)
+        await list.load()
+        XCTAssertNil(readings.mark("one"))
+        readings.remember(mark, in: "one", visit: readings.visit("one"))
+        list.forget()
+        XCTAssertNil(readings.visit("one"))
+        XCTAssertNil(readings.mark("one"))
+        let calls = await server.commands
+        XCTAssertEqual(calls, 0)
+    }
+
     func testReplyFromFollowedTaskThatStopsWithWaitStillInJournal() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let list = try list()

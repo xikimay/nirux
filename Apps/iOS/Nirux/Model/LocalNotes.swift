@@ -23,11 +23,13 @@ final class LocalNotes {
         case unopened, readOnly(NoteFiles, URL), writable(NoteFiles, URL), erased
     }
 
+    let readings = ThreadReadings()
     private(set) var activation: UUID? = UUID()
 
     func setActive(_ active: Bool) {
         if case .erased = file { return }
         guard active != (activation != nil) else { return }
+        if !active { readings.reconcile(tasks: [], identities: [:]) }
         activation = active ? UUID() : nil
     }
 
@@ -200,6 +202,7 @@ final class LocalNotes {
     func erase() {
         let previous = file
         file = .erased
+        readings.reconcile(tasks: [], identities: [:])
         activation = nil
         stored = PhoneNotes()
         images = [:]
