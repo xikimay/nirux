@@ -216,6 +216,10 @@ struct ProductTaskTests {
         #expect(register.item(id)?.isProven == false, "#8 is in no nightly yet")
         _ = try read(&register, [pull(8, .carried)], at: 6)
         #expect(register.item(id)?.isProven == true, "the web repository has no nightly to wait for")
+        _ = try read(&register, [pull(9, .merged, merged: 7)], at: 8)
+        #expect(register.item(id)?.isProven == false)
+        _ = try read(&register, [pull(10, .carried, merged: 9)], at: 10)
+        #expect(register.item(id)?.isProven == true, "#9 merged into #10's branch: no changelog lists it")
     }
 
     @Test func whatNiruxNotesIsNobodysChange() throws {

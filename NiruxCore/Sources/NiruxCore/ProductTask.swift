@@ -260,10 +260,12 @@ extension ProductTask {
         }
     }
 
-    /// A nightly carries all they merged in the repository it ships.
+    /// A nightly carries the last merge in the repository it ships, so all the ones before: one merged into another
+    /// pull request's branch is in no changelog.
     private var isCarried: Bool {
         let shipped = Set(pullRequests.filter { $0.standing == .carried }.map(\.repository))
-        return !shipped.isEmpty && !pullRequests.contains { $0.standing == .merged && shipped.contains($0.repository) }
+        return pullRequests.filter { $0.isMerged && shipped.contains($0.repository) }
+            .max { ($0.mergedAt ?? .distantPast) < ($1.mergedAt ?? .distantPast) }?.standing == .carried
     }
 
     /// Everything the brief asks for holds: a person may confirm the delivery.

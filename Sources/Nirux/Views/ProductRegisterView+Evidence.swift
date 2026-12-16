@@ -3,11 +3,10 @@ import AppKit
 // What Nirux reads around the tasks shown. What became of a pull request is noted in its task's journal; the rest is
 // only drawn.
 extension ProductRegisterView {
-    /// What GitHub last said of the pull requests no open session follows.
+    /// When GitHub is asked about the pull requests no open session follows.
     struct LookUps {
         static let interval: TimeInterval = 60
 
-        var found: [String: MergeWait.LookedUp] = [:]
         /// Those the ledger keeps of each session.
         var past: [String: [AgentSessionRecord.PullRequest]] = [:]
         /// Far away while GitHub is asked.
@@ -21,14 +20,24 @@ extension ProductRegisterView {
         ))
     }
 
-    /// The news of its pull requests: from its open sessions, from GitHub, from the nightlies.
-    func pullRequests(_ item: Item) -> [Item.Evidence.PullRequest] {
+    /// The news of its pull requests: from its open sessions, from the nightlies, and what GitHub just `found`. That
+    /// answer is noted at once and not kept: a session may say more since.
+    func pullRequests(_ item: Item, found: [String: MergeWait.LookedUp] = [:]) -> [Item.Evidence.PullRequest] {
+        func isCarried(_ url: String, _ mergedAt: Date?) -> Bool {
+            shell?.changelogStore?.carries(pullRequestAt: url, mergedAt: mergedAt) == true
+        }
         let live = item.sessions.compactMap { sessions[$0.id]?.pullRequest }
-        let found = Set(item.pullRequests.map(\.url) + pastPullRequests(item).map(\.url)).subtracting(live.map(\.url)).sorted()
-            .compactMap { url in lookUps.found[url].flatMap { Item.Evidence.PullRequest($0, at: url, isCarried: isCarried(url)) } }
-        let shipped = item.pullRequests.filter { $0.standing == .merged && isCarried($0.url) }
+        let asked = asksAbout(item).subtracting(live.map(\.url)).sorted().compactMap { url in
+            found[url].flatMap { Item.Evidence.PullRequest($0, at: url, isCarried: isCarried(url, $0.mergedAt)) }
+        }
+        let shipped = item.pullRequests.filter { $0.standing == .merged && isCarried($0.url, $0.mergedAt) }
             .map { Item.Evidence.PullRequest(number: $0.number, url: $0.url, state: .carried, mergedAt: $0.mergedAt) }
-        return live.map { .init($0, isCarried: isCarried($0.url)) } + found + shipped
+        return live.map { .init($0, isCarried: isCarried($0.url, $0.mergedAt.map(Date.init(timeIntervalSince1970:)))) } + asked + shipped
+    }
+
+    /// Its pull requests that may still move: a merge is final.
+    private func asksAbout(_ item: Item) -> Set<String> {
+        Set(item.pullRequests.map(\.url) + pastPullRequests(item).map(\.url)).subtracting(item.pullRequests.filter(\.isMerged).map(\.url))
     }
 
     /// Each of its pull requests with its state: those the journal doesn't have yet, as the ledger kept them.
@@ -44,18 +53,16 @@ extension ProductRegisterView {
         item.sessions.flatMap { lookUps.past[$0.id] ?? [] }
     }
 
-    private func isCarried(_ url: String) -> Bool { shell?.changelogStore?.carries(pullRequestAt: url) == true }
-
     /// Whether the nightlies come from the repository of one of its pull requests.
     func canWaitForANightly(_ item: Item) -> Bool {
         item.pullRequests.contains { shell?.changelogStore?.carries(pullRequestAt: $0.url) != nil }
     }
 
     /// Notes in each journal what became of its pull requests. What can't be saved isn't shown either.
-    func notePullRequests() {
+    func notePullRequests(found: [String: MergeWait.LookedUp] = [:]) {
         let at = Date()
         func settle(_ register: inout ProductRegister) throws {
-            for item in register.items where !item.isDropped { try register.settle(item.id, pullRequests(item), at: at) }
+            for item in register.items where !item.isDropped { try register.settle(item.id, pullRequests(item, found: found), at: at) }
         }
         do {
             var settled = register
@@ -77,9 +84,7 @@ extension ProductRegisterView {
         lookUps.past = Dictionary(grouping: records.filter { $0.workspaceID != nil }) { $0.workspaceID ?? "" }
             .mapValues { $0.compactMap(\.pullRequest) }
         let tasks = register.items.filter { !$0.isClosed }
-        let settled = tasks.flatMap { $0.pullRequests.filter { $0.standing != .open }.map(\.url) }
-        let asked = Set(tasks.flatMap { $0.pullRequests.map(\.url) + pastPullRequests($0).map(\.url) })
-            .subtracting(settled).subtracting(sessions.values.compactMap(\.pullRequest?.url))
+        let asked = Set(tasks.flatMap(asksAbout)).subtracting(sessions.values.compactMap(\.pullRequest?.url))
         let waitsForANightly = tasks.contains { task in task.isMerged && task.brief.criteria.contains { $0.means == .nightly && !task.holds($0) } }
         if waitsForANightly { shell.changelogStore?.refresh() }
         lookUps.next = .distantFuture
@@ -89,9 +94,8 @@ extension ProductRegisterView {
             }
         }) { [weak self] found in
             guard let self, self.shell?.productRegister === self else { return }
-            lookUps.found.merge(found) { $1 }
             lookUps.next = Date().addingTimeInterval(LookUps.interval)
-            notePullRequests()
+            notePullRequests(found: found)
             rebuild(reveal: false)
         }
     }

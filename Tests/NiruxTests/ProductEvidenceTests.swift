@@ -123,6 +123,11 @@ final class ProductEvidenceTests: XCTestCase {
             gitHub.set(7, .merged, mergedAt: date.addingTimeInterval(60))
             view.lookUpPullRequests()
             XCTAssertEqual(gitHub.asked.count, 1, "asked a moment ago")
+            shell.sideEffects.appIsActive = { false }
+            let next = view.lookUps.next
+            view.lookUpPullRequests(at: next)
+            XCTAssertEqual(view.lookUps.next, next, "behind another app, it asks nothing")
+            shell.sideEffects.appIsActive = { true }
             view.lookUpPullRequests(at: view.lookUps.next)
             harness.waitUntil("the merge is noted") { view.selected?.isMerged == true }
             let item = try XCTUnwrap(view.selected)
@@ -135,6 +140,34 @@ final class ProductEvidenceTests: XCTestCase {
             view.lookUpPullRequests(at: view.lookUps.next)
             harness.waitUntil("nothing left to ask") { view.lookUps.next < .distantFuture }
             XCTAssertEqual(gitHub.asked.count, 2, "a merge is final")
+        }
+    }
+
+    func testAClosedPullRequestIsStillAskedAboutAndAnOldAnswerNeverComesBack() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let workspace = try XCTUnwrap(shell.activeWorkspace)
+            let gitHub = GitHubStandIn()
+            shell.mergeWaitLookUp = gitHub.answer
+            shell.sideEffects.appIsActive = { true }
+            let store = try XCTUnwrap(ProductRegister.Store(spaceID: shell.activeProfileID))
+            let id = try checked(store, at: Date(timeIntervalSinceNow: -600))
+            gitHub.set(7, .closed)
+            shell.attachProductSession(workspace.id, to: id, in: shell.activeProfileID)
+            shell.showProductRegister()
+            let view = try XCTUnwrap(shell.productRegister)
+            var standing: ProductTask.PullRequest.Standing? { view.selected?.pullRequests.first?.standing }
+            harness.waitUntil("closed on GitHub") { standing == .closed }
+            gitHub.set(7, .open)
+            view.lookUpPullRequests(at: view.lookUps.next)
+            harness.waitUntil("opened again") { standing == .open && view.lookUps.next < .distantFuture }
+
+            workspace.prInfo = info(7, .closed)
+            view.refreshSessions()
+            XCTAssertEqual(standing, .closed, "its session follows it")
+            workspace.prInfo = nil
+            view.refreshSessions()
+            XCTAssertEqual(standing, .closed, "what GitHub said before is past")
         }
     }
 
@@ -177,6 +210,7 @@ final class ProductEvidenceTests: XCTestCase {
             let shell = harness.shell
             let gitHub = GitHubStandIn()
             shell.mergeWaitLookUp = gitHub.answer
+            shell.sideEffects.appIsActive = { true }
             let store = try XCTUnwrap(ProductRegister.Store(spaceID: shell.activeProfileID))
             _ = try checked(store, at: Date(timeIntervalSinceNow: -600))
             gitHub.set(7, .merged, mergedAt: Date(timeIntervalSinceNow: -60))
@@ -189,11 +223,12 @@ final class ProductEvidenceTests: XCTestCase {
             XCTAssertEqual(view.selected?.isMerged, false)
             XCTAssertEqual(view.selected?.check?.passed, true)
             shell.toast = nil
-            view.notePullRequests()
+            view.lookUpPullRequests(at: view.lookUps.next)
+            harness.waitUntil("GitHub is asked again") { gitHub.asked.count == 2 && view.lookUps.next < .distantFuture }
             XCTAssertNil(shell.toast, "said once")
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder)
-            view.notePullRequests()
-            XCTAssertEqual(view.selected?.isMerged, true)
+            view.lookUpPullRequests(at: view.lookUps.next)
+            harness.waitUntil("the merge is noted") { view.selected?.isMerged == true }
         }
     }
 

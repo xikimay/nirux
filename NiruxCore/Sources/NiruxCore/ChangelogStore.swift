@@ -56,8 +56,13 @@ public final class ChangelogStore {
     }
 
     /// Whether a nightly holds the pull request, whatever build runs; nil for another repository's, which none will.
-    public func carries(pullRequestAt url: String) -> Bool? {
-        number(ofPullRequestAt: url).map { number in changelog?.entries.contains { $0.pullRequest == number } ?? false }
+    /// One merged before the oldest build listed has left the changelog, not the nightlies.
+    public func carries(pullRequestAt url: String, mergedAt: Date? = nil) -> Bool? {
+        number(ofPullRequestAt: url).map { number in
+            let entries = changelog?.entries ?? []
+            let oldest = entries.map(\.build).min().flatMap(Changelog.date(ofBuild:))
+            return entries.contains { $0.pullRequest == number } || (mergedAt ?? .distantFuture) < (oldest ?? .distantPast)
+        }
     }
 
     /// Nil for a pull request of another repository than the nightlies'.
