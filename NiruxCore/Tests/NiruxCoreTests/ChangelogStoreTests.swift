@@ -32,6 +32,9 @@ struct ChangelogStoreTests {
         #expect(store.shipping(ofPullRequestAt: url, installedBuild: 0) == nil, "a development build")
         #expect(store.shipping(ofPullRequestAt: "https://github.com/xikimay/nirux/pull/914", installedBuild: 202611251854) == nil)
         #expect(store.shipping(ofPullRequestAt: "https://github.com/acme/nirux/pull/913", installedBuild: 202611251854) == nil)
+        #expect(store.carries(pullRequestAt: url) == true, "a development build reads the nightlies too")
+        #expect(store.carries(pullRequestAt: "https://github.com/xikimay/nirux/pull/914") == false)
+        #expect(store.carries(pullRequestAt: "https://github.com/acme/nirux/pull/913") == nil)
     }
 
     @Test func aFetchIsKeptForTheNextLaunch() async throws {

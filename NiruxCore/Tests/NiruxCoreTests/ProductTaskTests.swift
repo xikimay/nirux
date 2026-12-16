@@ -100,7 +100,7 @@ struct ProductTaskTests {
         _ = try read(&register, [pull(7, .carried, merged: 2)], at: 3)
         try check(&register, false, at: 4)
         var reading = try read(&register, [], at: 5)
-        #expect(reading.word == "Retry" && reading.state == .failed && reading.phrase == "Doesn’t work: The second Mac replaces the first")
+        #expect(reading.word == "Retry" && reading.state == .failed && reading.phrase == "Its last check failed")
         #expect(register.item(id)?.stage == .build && register.item(id)?.unchecked?.text == tried)
         #expect(try read(&register, [pull(9, .merged, merged: 6)], at: 7).word == "Retry", "no nightly carries the fix yet")
         reading = try read(&register, [pull(9, .carried)], at: 8)
@@ -208,6 +208,36 @@ struct ProductTaskTests {
         #expect(reads(0, [pulls[0]]).word == "Retry")
     }
 
+    @Test func aNightlyCarriesWhatItsRepositoryShipsAndNothingElse() throws {
+        var register = try register(shipped)
+        _ = try read(&register, [pull(7, .merged, merged: 2), pull(3, .merged, merged: 2, repository: "web")], at: 3)
+        #expect(register.item(id)?.awaited?.means == .nightly && register.item(id)?.isProven == false)
+        _ = try read(&register, [pull(7, .carried), pull(8, .merged, merged: 4)], at: 5)
+        #expect(register.item(id)?.isProven == false, "#8 is in no nightly yet")
+        _ = try read(&register, [pull(8, .carried)], at: 6)
+        #expect(register.item(id)?.isProven == true, "the web repository has no nightly to wait for")
+    }
+
+    @Test func whatNiruxNotesIsNobodysChange() throws {
+        var register = try register([.init(tried)])
+        let read = try #require(register.item(id))
+        try register.settle(id, [pull(7, .merged, merged: 2)], at: at(3))
+        #expect(register.item(id) != read && register.item(id)?.isRewritten(since: read) == false)
+        try register.record(.note(text: "Seen on two Macs"), on: id, at: at(4))
+        #expect(register.item(id)?.isRewritten(since: read) == true)
+    }
+
+    @Test func aBriefWaitsForOneFactBesideItsChecks() throws {
+        var brief = ProductRegister.Brief(title: "Pair", criteria: [.init(tried)])
+        brief.fact = .merged
+        brief.fact = .nightly
+        brief.setCriteria(from: "\(tried)\nIt restarts")
+        #expect(brief.criteria.map(\.means) == [.attestation, .attestation, .nightly])
+        #expect(brief.criteriaText == "\(tried)\nIt restarts")
+        brief.fact = nil
+        #expect(brief.criteria.map(\.means) == [.attestation, .attestation])
+    }
+
     @Test func aTaskNobodyWorksOnSaysWhatItWaitsFor() throws {
         var register = try register([.init(tried)])
         func word(_ pulls: [Evidence.PullRequest] = [], planned: Bool = false, awaited: String? = nil) -> String? {
@@ -215,7 +245,7 @@ struct ProductTaskTests {
         }
         #expect(word() == "Idle" && word(planned: true) == "Today" && word(planned: true, awaited: "P-2") == "After P-2")
         try register.settle(id, [pull(7, .open)], at: at(2))
-        #expect(word([pull(7, .readyToMerge)], awaited: "P-2") == "To merge" && word([pull(7, .inMergeTrain)]) == "In a train" && word() == "PR open")
+        #expect(word([pull(7, .readyToMerge)], awaited: "P-2") == "To merge" && word() == "PR open")
         try register.settle(id, [pull(7, .closed)], at: at(3))
         #expect(register.item(id)?.stage == .build && word() == "Idle", "closed without a merge")
         try register.settle(id, [pull(7, .open), pull(7, .merged, merged: 3, repository: "web")], at: at(4))

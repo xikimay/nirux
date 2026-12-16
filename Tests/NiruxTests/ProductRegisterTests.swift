@@ -29,12 +29,13 @@ final class ProductRegisterTests: XCTestCase {
             let selected = try XCTUnwrap(view.selected)
             XCTAssertEqual(view.group(selected), "Yours")
             XCTAssertEqual(view.sessions[workspace.id]?.pullRequest?.state, .merged)
-            XCTAssertEqual(selected.stage, .build)
+            XCTAssertEqual(selected.stage, .proof)
             XCTAssertNil(selected.check)
             XCTAssertNil(selected.delivery)
             shell.requestsState.handedOff = [:]
             view.refreshSessions()
-            XCTAssertEqual(view.group(selected), "Build")
+            XCTAssertEqual(view.group(selected), "Proof")
+            XCTAssertEqual(view.status(selected).word, "To verify")
             XCTAssertEqual(try store.load().item(id), selected)
         }
     }

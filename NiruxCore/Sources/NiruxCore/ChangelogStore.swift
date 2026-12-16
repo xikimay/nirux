@@ -49,11 +49,21 @@ public final class ChangelogStore {
     /// Nil for a pull request of another repository, one the changelog
     /// doesn't list (yet), or a build that isn't a nightly.
     public func shipping(ofPullRequestAt url: String, installedBuild: Int) -> Shipping? {
-        let prefix = repository.absoluteString + "/pull/"
-        guard Changelog.date(ofBuild: installedBuild) != nil, url.hasPrefix(prefix), let number = Int(url.dropFirst(prefix.count)),
+        guard Changelog.date(ofBuild: installedBuild) != nil, let number = number(ofPullRequestAt: url),
               let build = changelog?.entries.first(where: { $0.pullRequest == number })?.build
         else { return nil }
         return build <= installedBuild ? .inYourBuild : .inNewerNightly
+    }
+
+    /// Whether a nightly holds the pull request, whatever build runs; nil for another repository's, which none will.
+    public func carries(pullRequestAt url: String) -> Bool? {
+        number(ofPullRequestAt: url).map { number in changelog?.entries.contains { $0.pullRequest == number } ?? false }
+    }
+
+    /// Nil for a pull request of another repository than the nightlies'.
+    private func number(ofPullRequestAt url: String) -> Int? {
+        let prefix = repository.absoluteString + "/pull/"
+        return url.hasPrefix(prefix) ? Int(url.dropFirst(prefix.count)) : nil
     }
 
     /// Fetches the published changelog, one fetch at a time, and keeps it on

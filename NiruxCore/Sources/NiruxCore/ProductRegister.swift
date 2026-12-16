@@ -59,6 +59,20 @@ public struct ProductRegister: Codable, Equatable, Sendable {
             criteria = lines.filter { !$0.text.isEmpty } + criteria.filter { $0.means != .attestation }
         }
 
+        /// What Nirux reads for itself before a delivery, beside what a person checks.
+        public var fact: ProductTask.Criterion.Means? {
+            get { criteria.map(\.means).first { $0 != .attestation } }
+            set {
+                guard newValue != fact else { return }
+                criteria.removeAll { $0.means != .attestation }
+                switch newValue {
+                case .merged: criteria.append(.init("Its pull requests are merged", means: .merged))
+                case .nightly: criteria.append(.init("A nightly carries it", means: .nightly))
+                case .attestation, nil: break
+                }
+            }
+        }
+
         fileprivate func validated() throws -> Self {
             let clean = Self(
                 title: title.trimmingCharacters(in: .whitespacesAndNewlines),

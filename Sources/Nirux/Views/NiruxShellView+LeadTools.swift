@@ -585,9 +585,18 @@ extension NiruxShellView {
         /// Stopped without saying why: an agent without hooks may be waiting
         /// on the user in its terminal, or done.
         var isQuiet = false
+        /// Since when it reads so (see `clock`), where Nirux knows.
+        var since: TimeInterval?
 
         /// A failure needs the user too, but says what broke instead.
         var needsUser: Bool { dialog != nil || (status == .needsAttention && failure == nil) }
+
+        /// One that waits on the user or failed, since it got blocked; one at work, since its turn started; one at
+        /// rest, since its last turn ended.
+        func clock(blockedSince: TimeInterval?, turnStartedAt: TimeInterval?, lastTurnEndedAt: TimeInterval?) -> TimeInterval? {
+            if needsUser || failure != nil { return blockedSince }
+            return status == .working ? turnStartedAt : lastTurnEndedAt
+        }
     }
 
     /// The agents in front of `workspace`'s columns, and those that exited
@@ -600,8 +609,11 @@ extension NiruxShellView {
             let foreground = pty.foregroundProcess(snapshot: snapshot)
             let stuck = sidebarStuckState(of: column, foregroundProcess: foreground, snapshot: snapshot, now: now)
             let failure = stuck.flatMap(Self.leadFailure)
+            let wait = pty.agentBlockedWait(now: now, waitThreshold: nil, foreground: foreground)
             // The agent that died, not the shell that took its place in front.
-            if let name = stuck?.agentName { return AgentReading(name: name, status: .idle, dialog: nil, failure: failure) }
+            if let name = stuck?.agentName {
+                return AgentReading(name: name, status: .idle, dialog: nil, failure: failure, since: wait?.since)
+            }
             guard let foreground, let agent = foreground.agent else { return nil }
             // A question its last turn ended on waits on the user too.
             let activity = pty.taskActivity(foreground: foreground, status: pty.cachedAgentState)
@@ -610,8 +622,7 @@ extension NiruxShellView {
                 ?? pty.agentTrustPrompt(foreground: foreground).map { _ in "whether to trust its folder (in its terminal)" }
                 // What agy reported it waits on (OSC 7501); a failure is
                 // `failure`'s.
-                ?? pty.agentBlockedWait(now: now, waitThreshold: nil, foreground: foreground)
-                    .flatMap { $0.reason.isFailure ? nil : $0.reason.shortLabel }
+                ?? wait.flatMap { $0.reason.isFailure ? nil : $0.reason.shortLabel }
             // A turn end found done (or still being read), or one an agent
             // without hooks reported, asks nothing. One that stopped without
             // saying why is quiet: maybe waiting in its terminal (the row
@@ -621,7 +632,12 @@ extension NiruxShellView {
             let finished = pty.agentAttentionReason == .turnFinished
             let status = pty.isQuietTurnEnd || quiet || (finished && activity.status != .working) ? AgentStatus.idle : activity.status
             let name = column.taskAgentSelection(foreground: foreground).flatMap { $0.model == nil ? nil : $0.label } ?? foreground.name
-            return AgentReading(name: name, status: status, dialog: dialog, failure: failure, isQuiet: quiet)
+            var reading = AgentReading(name: name, status: status, dialog: dialog, failure: failure, isQuiet: quiet)
+            reading.since = reading.clock(
+                blockedSince: wait?.since, turnStartedAt: pty.agentTurnStartedAt?.timeIntervalSince1970,
+                lastTurnEndedAt: pty.agentLastTurnEndedAt > 0 ? pty.agentLastTurnEndedAt : nil
+            )
+            return reading
         }
     }
 
