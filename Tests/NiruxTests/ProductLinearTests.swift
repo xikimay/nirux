@@ -899,21 +899,22 @@ final class ProductLinearTests: XCTestCase {
         }
     }
 
-    private enum Moment { case atRest, whileItIsRead, whileItsStatusIsSent }
+    private enum Moment { case atRest, whileItIsRead, whileItsStatusIsSent, beforeThatIsAnswered }
 
     private func linkAgain(_ moment: Moment) throws {
         try withStatusSent { harness, store, view in
-            if moment == .whileItsStatusIsSent { waitFor { [gate] in await gate.holdWrites() } }
+            let isHeld = moment == .whileItsStatusIsSent || moment == .beforeThatIsAnswered
+            if isHeld { waitFor { [gate] in await gate.holdWrites() } }
             let brief = try XCTUnwrap(view.selected?.brief)
             try link(view, store)
-            harness.waitUntil("it leaves") { linear.writesAsked == 1 && (view.linear.asking == nil) == (moment != .whileItsStatusIsSent) }
+            harness.waitUntil("it leaves") { linear.writesAsked == 1 && (view.linear.asking == nil) != isHeld }
             if moment == .whileItIsRead {
                 waitFor { [gate] in await gate.close() }
                 view.readLinear(at: view.linear.next)
                 XCTAssertNotNil(view.linear.asking)
             }
             try change(view, store) { try $0.edit($1, brief: .init(title: "Here alone", criteria: ["Both reply"]), at: Date()) }
-            if moment != .whileItIsRead {
+            if moment == .atRest || moment == .whileItsStatusIsSent {
                 waitFor { [gate] in await gate.open() }
                 readAgain(harness, view)
             }
@@ -933,6 +934,7 @@ final class ProductLinearTests: XCTestCase {
     func testAnIssueLinkedAgainStartsAgain() throws { try linkAgain(.atRest) }
     func testAnIssueLinkedAgainWhileItIsReadStartsAgain() throws { try linkAgain(.whileItIsRead) }
     func testAnIssueUnlinkedWhileItsStatusIsSentStartsAgain() throws { try linkAgain(.whileItsStatusIsSent) }
+    func testAnIssueLinkedAgainBeforeItsStatusIsAnsweredStartsAgain() throws { try linkAgain(.beforeThatIsAnswered) }
 
     func testEachWorkspaceKeepsItsOwnKeyInTheKeychain() throws {
         let service = "com.xikimay.nirux.tests.linear-\(UUID().uuidString)"

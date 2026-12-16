@@ -83,6 +83,8 @@ extension ProductRegisterView {
     private func hears(_ answer: Result<LinearIssue, any Error>, to word: LinearWord, at date: Date) -> Bool {
         switch answer {
         case .success(let issue):
+            // A link removed meanwhile, even made again since, names no issue until the next reading.
+            guard register.item(word.item)?.issue?.id == word.issue else { return true }
             linear.readings.issues[issue.id] = .init(issue: issue, date: date, access: word.access)
             linear.sync.agree(on: issue, at: word.stage)
             try? linear.readings.write(to: linearCopy)
