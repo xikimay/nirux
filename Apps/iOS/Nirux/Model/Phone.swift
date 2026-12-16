@@ -74,12 +74,12 @@ final class Phone {
 
     private func apply(_ updated: PhonePairings, lists next: [String: TaskList]) {
         for (id, list) in lists where next[id] !== list || (id == pairings.selected && id != updated.selected) {
-            list.deactivate()
+            list.setSelected(false)
         }
         lists = next
         pairings = updated
         for (id, list) in lists {
-            list.notes.setActive(id == pairings.selected)
+            list.setSelected(id == pairings.selected)
         }
     }
 

@@ -115,6 +115,48 @@ final class PhonePairingTests: XCTestCase {
         XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: restarted.noteFiles.directory.path).isEmpty)
     }
 
+    func testSelectionSuspendsOldGesturesIncludingABA() async throws {
+        defer { fixture.clean() }
+        try fixture.installLegacy()
+        let phone = fixture.launch()
+        let first = try fixture.open(phone)
+        let token = try XCTUnwrap(first.notes.activation)
+        try await fixture.addB(phone)
+        let second = try fixture.open(phone)
+        XCTAssertNil(first.notes.activation)
+        XCTAssertTrue(phone.select(first.link.pairingID))
+        XCTAssertNil(second.notes.activation)
+        XCTAssertNotNil(first.notes.activation)
+        XCTAssertNotEqual(first.notes.activation, token)
+    }
+
+    func testReplyFromPreviousVisitDoesNotStartANewPost() async throws {
+        defer { fixture.clean() }
+        try fixture.installLegacy()
+        let phone = fixture.launch()
+        let first = try fixture.open(phone)
+        await first.load()
+        let task = try XCTUnwrap(first.tasks.first)
+        try await fixture.addB(phone)
+        XCTAssertTrue(phone.select(first.link.pairingID))
+        let image = try XCTUnwrap(NiruxCloud.Picture(id: UUID(), format: .jpeg, bytes: Data([2])))
+        first.notes.value.edit("A", in: task.id)
+        first.notes.attach([image], in: task.id, wait: nil)
+        fixture.hold = .upload
+        let reply = Task { await first.reply("A", pictures: [image], to: task, target: .message, waits: { [] }) }
+        try await waitUntil("image upload") { self.fixture.held != nil }
+        XCTAssertTrue(phone.select(try XCTUnwrap(phone.pairings.saved.last?.id)))
+        XCTAssertTrue(phone.select(first.link.pairingID))
+        fixture.release()
+        let error = await reply.value
+        XCTAssertNotNil(error)
+        XCTAssertEqual(fixture.uploads, ["a.invalid"])
+        XCTAssertTrue(fixture.commandKeys.isEmpty)
+        XCTAssertEqual(first.notes.value.text(task.id), "A")
+        XCTAssertEqual(first.notes.draftPhotos(task.id, wait: nil).pictures, [image])
+        XCTAssertTrue(fixture.commands.isEmpty, "unexpected POST \(fixture.commands)")
+    }
+
     func testRingFromAWhileImageReplyToBIsInFlightAndLateRevocationOfA() async throws {
         defer { fixture.clean() }
         try fixture.installLegacy()
@@ -150,6 +192,7 @@ final class PhonePairingTests: XCTestCase {
         XCTAssertNotNil(error)
         XCTAssertEqual(fixture.uploads, ["b.invalid"])
         XCTAssertEqual(fixture.commands, ["a.invalid A"])
+        XCTAssertEqual(fixture.commandKeys.count, 1)
         XCTAssertTrue(phone.active === first)
         XCTAssertEqual(first.notes.value.text(task.id), "")
         fixture.hold = .revocation
@@ -273,6 +316,7 @@ final class PhonePairingTests: XCTestCase {
         fixture.hold = .command
         let reply = Task { await a.reply("old", pictures: [], to: task, target: .message) { [] } }
         try await waitUntil("command in flight") { self.fixture.held != nil }
+        let posted = try XCTUnwrap(fixture.commandKeys.first)
         XCTAssertTrue(phone.select(b.link.pairingID))
         XCTAssertTrue(phone.select(a.link.pairingID))
         let duplicate = await a.reply("old", pictures: [], to: task, target: .message) { [] }
@@ -284,11 +328,11 @@ final class PhonePairingTests: XCTestCase {
         XCTAssertNotNil(failure)
         XCTAssertEqual(a.loads, loads)
         XCTAssertEqual(fixture.commands, ["a.invalid old"])
+        XCTAssertEqual(fixture.commandKeys, [posted])
         XCTAssertEqual(a.notes.value.text(task.id), "new")
         let retry = await a.reply("old", pictures: [], to: task, target: .message) { [] }
         XCTAssertNil(retry)
-        XCTAssertEqual(fixture.commandKeys.count, 2)
-        XCTAssertEqual(Set(fixture.commandKeys).count, 1)
+        XCTAssertEqual(fixture.commandKeys, [posted, posted])
         a.notes.finishSaving()
     }
 

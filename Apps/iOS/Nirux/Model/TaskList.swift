@@ -228,8 +228,10 @@ final class TaskList {
         return tasks.first { $0.id == binding.taskID }
     }
 
-    func deactivate() {
-        notes.setActive(false)
+    func setSelected(_ selected: Bool) {
+        let leaving = !selected && notes.activation != nil
+        notes.setActive(selected)
+        guard leaving else { return }
         loads += 1
         landed = 0
         listed = 0
