@@ -6,7 +6,7 @@ import XCTest
 /// item of the app (docs/design/product.md).
 @MainActor
 final class ProductLinearTests: XCTestCase {
-    private final class Keys: LinearKeyStore, @unchecked Sendable {
+    final class Keys: LinearKeyStore, @unchecked Sendable {
         private let lock = NSLock()
         private var kept: [String: (key: String, access: String)]
         private var trouble: (reads: Bool, renewals: Bool) = (false, false)
@@ -49,7 +49,7 @@ final class ProductLinearTests: XCTestCase {
     }
 
     /// One workspace, "demo", that a key opens.
-    private final class LinearStandIn: @unchecked Sendable {
+    final class LinearStandIn: @unchecked Sendable {
         struct Issue {
             var id, key, title, state: String
             var isOffLimits = false
@@ -151,7 +151,7 @@ final class ProductLinearTests: XCTestCase {
     }
 
     /// Holds the answers of Linear while it is closed.
-    private actor Gate {
+    actor Gate {
         private var isOpen = true
         private var holdsWrites = false
         private var held: [CheckedContinuation<Void, Never>] = []
@@ -168,10 +168,10 @@ final class ProductLinearTests: XCTestCase {
         }
     }
 
-    private let linear = LinearStandIn()
-    private let gate = Gate()
+    let linear = LinearStandIn()
+    let gate = Gate()
 
-    private func waitFor(_ work: @escaping @Sendable () async -> Void) {
+    func waitFor(_ work: @escaping @Sendable () async -> Void) {
         let done = expectation(description: "done")
         Task {
             await work()
@@ -203,11 +203,11 @@ final class ProductLinearTests: XCTestCase {
         }
     }
 
-    private func shows(_ text: String, in view: NSView) -> Bool {
+    func shows(_ text: String, in view: NSView) -> Bool {
         UIFlowHarness.descendant(of: view, as: NSTextField.self) { $0.stringValue.hasPrefix(text) } != nil
     }
 
-    private func press(_ title: String, in view: NSView) throws {
+    func press(_ title: String, in view: NSView) throws {
         try XCTUnwrap(UIFlowHarness.descendant(of: view, as: NSButton.self) { $0.title == title }, title).performClick(nil)
     }
 
@@ -552,7 +552,7 @@ final class ProductLinearTests: XCTestCase {
     }
 
     /// Product on the issue DEM-12, “Todo”, with its stage sent to Linear.
-    private func withStatusSent(
+    func withStatusSent(
         _ keys: Keys = Keys(["demo": "lin_api_made_up"]), links: [String] = ["DEM-12"],
         _ body: (UIFlowHarness, ProductRegister.Store, ProductRegisterView) throws -> Void
     ) throws {
@@ -580,11 +580,11 @@ final class ProductLinearTests: XCTestCase {
         view.show(try store.update { try change(&$0, id) }, selecting: id)
     }
 
-    private func link(_ view: ProductRegisterView, _ store: ProductRegister.Store) throws {
+    func link(_ view: ProductRegisterView, _ store: ProductRegister.Store) throws {
         try change(view, store) { try $0.record(.session(id: "mac", title: "Mac"), on: $1, at: Date()) }
     }
 
-    private func readAgain(_ harness: UIFlowHarness, _ view: ProductRegisterView) {
+    func readAgain(_ harness: UIFlowHarness, _ view: ProductRegisterView) {
         harness.waitUntil("it is done") { view.linear.asking == nil }
         view.readLinear(at: max(Date(), view.linear.next))
         harness.waitUntil("it is read again") { view.linear.asking == nil }
@@ -796,7 +796,7 @@ final class ProductLinearTests: XCTestCase {
         }
     }
 
-    private func reachProof(_ view: ProductRegisterView, _ store: ProductRegister.Store) throws {
+    func reachProof(_ view: ProductRegisterView, _ store: ProductRegister.Store) throws {
         try change(view, store) { register, id in
             try register.record(.checked(criterion: "Both reply", passed: true, seen: .init(note: "On two Macs")), on: id, at: Date())
         }

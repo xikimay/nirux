@@ -131,14 +131,6 @@ extension ProductRegisterView {
         do { return try shell?.linearKeys?.access(for: ask.workspace) == ask.access } catch { return true }
     }
 
-    /// Removing and restoring the same URL starts a new link in the task's journal.
-    func linkedItem(_ asked: Item) -> Item? {
-        guard let item = register.item(asked.id), let link = item.brief.linear, link == asked.brief.linear,
-              !item.events.dropFirst(asked.events.count).contains(where: { if case .linked = $0.change { true } else { false } })
-        else { return nil }
-        return item
-    }
-
     private func take(_ answers: [(LinearAsk, Result<LinearAnswer, any Error>)], started: Date, at date: Date) {
         guard let shell else { return }
         let shown = (register, selected.map(linearLines), linearConflicts)
@@ -155,7 +147,7 @@ extension ProductRegisterView {
         for case (let ask, .success(let found)) in answers {
             shell.linearFailures[ask.workspace] = nil
             for asked in ask.items {
-                guard let item = linkedItem(asked), let link = item.brief.linear,
+                guard let item = register.linkedItem(asked), let link = item.brief.linear,
                       let answer = found[item.id] else { continue }
                 do {
                     let issue = try answer.get()
@@ -304,5 +296,13 @@ extension ProductRegisterView {
         (linear.troubles, linear.refusals) = ([:], [:])
         readLinear()
         render()
+    }
+}
+
+extension ProductRegister {
+    func linkedItem(_ asked: Item) -> Item? {
+        guard let item = item(asked.id), let link = item.brief.linear, link == asked.brief.linear,
+              item.linearLinkGeneration == asked.linearLinkGeneration else { return nil }
+        return item
     }
 }

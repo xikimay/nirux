@@ -13,6 +13,19 @@ public struct LinearSync: Codable, Equatable, Sendable {
         public let says: [Stage: Status]
     }
 
+    /// The access and the particular link that may rely on an unanswered write.
+    public struct Source: Codable, Equatable, Sendable {
+        let task: UUID
+        let generation: Int?
+        public let access: String
+
+        public init(_ task: ProductTask, access: String) {
+            self.task = task.id
+            generation = task.linearLinkGeneration
+            self.access = access
+        }
+    }
+
     struct Agreement: Codable, Equatable, Sendable {
         let team: String
         let stage: Stage
@@ -20,6 +33,8 @@ public struct LinearSync: Codable, Equatable, Sendable {
         let status: String
         /// The one Nirux last asked for, which Linear may have set without Nirux hearing of it.
         var asked: String?
+        var requestID: UUID?
+        var source: Source?
     }
 
     public enum Step: Equatable, Sendable {
@@ -61,13 +76,15 @@ public struct LinearSync: Codable, Equatable, Sendable {
         teams.filter { $0.value.workspace == workspace }.keys.forEach { turnOff(team: $0) }
     }
 
-    public func step(for issue: LinearIssue, at stage: Stage) -> Step {
+    public func step(for issue: LinearIssue, at stage: Stage, from source: Source? = nil) -> Step {
         guard let team = teams[issue.team.id], issue.archivedAt == nil, issue.trashed != true else { return .none }
         // Statuses belong to a team: an issue that changed team starts again.
         guard let last = agreements[issue.id], last.team == issue.team.id else { return .agree }
+        if let old = last.source, let source, (old.task, old.generation) != (source.task, source.generation) { return .agree }
         guard last.stage != stage, let status = team.says[stage] else { return .none }
         if status.id == issue.state.id { return .agree }
-        return [last.status, last.asked].contains(issue.state.id) ? .send(status) : .conflict(status)
+        let possiblySent = last.source == source && last.asked == issue.state.id
+        return last.status == issue.state.id || possiblySent ? .send(status) : .conflict(status)
     }
 
     public mutating func agree(on issue: LinearIssue, at stage: Stage) {
@@ -75,9 +92,19 @@ public struct LinearSync: Codable, Equatable, Sendable {
     }
 
     /// To keep before the request leaves: its answer can be lost.
-    public mutating func ask(_ status: Status, of issue: LinearIssue) {
-        overrule(issue)
-        agreements[issue.id]?.asked = status.id
+    public mutating func ask(_ status: Status, of issue: LinearIssue, requestID: UUID, from source: Source) {
+        guard let last = agreements[issue.id], last.team == issue.team.id else { return }
+        agreements[issue.id] = Agreement(
+            team: last.team, stage: last.stage, status: issue.state.id, asked: status.id, requestID: requestID, source: source
+        )
+    }
+
+    /// Two attempts can have the same issue, status and stage. A refusal settles only its own attempt.
+    public mutating func refuse(_ requestID: UUID, of issue: LinearIssue, from source: Source) -> Bool {
+        guard let last = agreements[issue.id], last.team == issue.team.id,
+              last.requestID == requestID, last.source == source else { return false }
+        agreements[issue.id] = Agreement(team: last.team, stage: last.stage, status: last.status)
+        return true
     }
 
     /// What Linear says of `issue` may be replaced by the stage reached since.
@@ -99,6 +126,13 @@ extension LinearSync {
         says[.proof] = started.dropFirst().last?.state
         says[.delivered] = statuses.first { $0.type == "completed" }?.state
         return says
+    }
+}
+
+extension ProductTask {
+    /// Removing and restoring the same URL starts a new link in the task's journal.
+    public var linearLinkGeneration: Int? {
+        events.lastIndex { if case .linked = $0.change { true } else { false } }
     }
 }
 
