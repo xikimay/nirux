@@ -78,34 +78,39 @@ final class ProductToolsTests: XCTestCase {
                 "NIRUX_PROFILE_ID": lead.space, "NIRUX_WORKSPACE_ID": session, "NIRUX_AGENT_UUID": agent,
                 NiruxLaunchAuthorization.environmentKey: "launch"
             ], in: folder)
-            let call = try JSONSerialization.data(withJSONObject: [
-                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                "params": ["name": ProductTools.productNote, "arguments": ["task": "P-1", "text": "Keys rotate"]]
-            ] as [String: Any])
-            let reply = OSAllocatedUnfairLock(initialState: Data?.none)
-            DispatchQueue.global().async {
-                let data = NiruxMCPServer.reply(to: call, context: server)
-                reply.withLock { $0 = data }
-            }
-            harness.waitUntil("the answer to a note asked before the move") {
-                for request in LeadChannel.takeRequests(stateDirectory: folder) {
-                    XCTAssertEqual(request.spaceID, lead.space)
-                    workspace.profileID = other
-                    shell.handleLeadRequest(request) { text, isError in
-                        LeadChannel.respond(.init(id: request.id, text: text, isError: isError), stateDirectory: folder)
-                    }
+            @MainActor func note(_ text: String, meanwhile: () -> Void = {}) throws -> String {
+                let call = try JSONSerialization.data(withJSONObject: [
+                    "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                    "params": ["name": ProductTools.productNote, "arguments": ["task": "P-1", "text": text]]
+                ] as [String: Any])
+                let reply = OSAllocatedUnfairLock(initialState: Data?.none)
+                DispatchQueue.global().async {
+                    let data = NiruxMCPServer.reply(to: call, context: server)
+                    reply.withLock { $0 = data }
                 }
-                return reply.withLock { $0 != nil }
+                harness.waitUntil("the answer to “\(text)”") {
+                    for request in LeadChannel.takeRequests(stateDirectory: folder) {
+                        meanwhile()
+                        shell.handleLeadRequest(request) { text, isError in
+                            LeadChannel.respond(.init(id: request.id, text: text, isError: isError), stateDirectory: folder)
+                        }
+                    }
+                    return reply.withLock { $0 != nil }
+                }
+                return String(decoding: try XCTUnwrap(reply.withLock { $0 }), as: UTF8.self)
             }
-            let answer = String(decoding: try XCTUnwrap(reply.withLock { $0 }), as: UTF8.self)
-            XCTAssertTrue(answer.contains("your session changed space since it asked"), answer)
+            let refused = try note("Keys rotate") { workspace.profileID = other }
+            XCTAssertTrue(refused.contains("your session changed space since it asked"), refused)
             XCTAssertEqual(try stores.map { try $0.load() }, before)
 
-            let fresh = try harness.callLeadTool(ProductTools.productNote, ["task": "P-1", "text": "Codes expire"], from: workspace, agentUUID: agent)
-            XCTAssertFalse(fresh.isError, fresh.text)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data(#"{"workspaces": [{"id": "\#(session)", "profileID": "\#(other)"}]}"#.utf8)
+                .write(to: folder.appendingPathComponent("state.json"), options: .atomic)
+            let noted = try note("Codes expire")
+            XCTAssertTrue(noted.contains("Noted on P-1"), noted)
             XCTAssertEqual(try stores[0].load(), before[0])
-            let noted = try stores[1].load().tasks(ofSession: session).first?.events.last?.change
-            XCTAssertEqual(noted, .learned(session: session, text: "Codes expire"))
+            let last = try stores[1].load().tasks(ofSession: session).first?.events.last?.change
+            XCTAssertEqual(last, .learned(session: session, text: "Codes expire"))
         }
     }
 
