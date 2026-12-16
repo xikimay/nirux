@@ -32,6 +32,7 @@ final class ProductLinearTests: XCTestCase {
         private var isOffline = false
         private var queries: [String] = []
         private var written: [String] = []
+        private var attempts = 0
         private var writing: Writing = .allowed
 
         enum Writing {
@@ -42,6 +43,13 @@ final class ProductLinearTests: XCTestCase {
 
         /// What was asked, oldest first.
         var asked: [String] { lock.withLock { queries } }
+        /// Whether `request` writes; it isn't answered yet.
+        func sees(_ request: URLRequest) -> Bool {
+            let isWrite = String(decoding: request.httpBody ?? Data(), as: UTF8.self).contains("issueUpdate")
+            if isWrite { lock.withLock { attempts += 1 } }
+            return isWrite
+        }
+        var writesAsked: Int { lock.withLock { attempts } }
         /// The statuses set, oldest first.
         var sent: [String] { lock.withLock { written } }
         func write(_ writing: Writing) { lock.withLock { self.writing = writing } }
@@ -104,15 +112,19 @@ final class ProductLinearTests: XCTestCase {
     /// Holds the answers of Linear while it is closed.
     private actor Gate {
         private var isOpen = true
+        private var holdsWrites = false
         private var held: [CheckedContinuation<Void, Never>] = []
 
         func close() { isOpen = false }
+        func holdWrites() { holdsWrites = true }
         func open() {
-            isOpen = true
+            (isOpen, holdsWrites) = (true, false)
             held.forEach { $0.resume() }
             held = []
         }
-        func pass() async { if !isOpen { await withCheckedContinuation { held.append($0) } } }
+        func pass(isWrite: Bool) async {
+            if !isOpen || holdsWrites && isWrite { await withCheckedContinuation { held.append($0) } }
+        }
     }
 
     private let linear = LinearStandIn()
@@ -134,7 +146,7 @@ final class ProductLinearTests: XCTestCase {
             let shell = harness.shell
             shell.linearKeys = keys
             shell.linearTransport = { [linear, gate] in
-                await gate.pass()
+                await gate.pass(isWrite: linear.sees($0))
                 return try linear.answer($0)
             }
             shell.sideEffects.appIsActive = { true }
@@ -460,6 +472,13 @@ final class ProductLinearTests: XCTestCase {
             linear.move("a1", to: "Canceled")
             view.show(saved, selecting: try XCTUnwrap(saved.items.last?.id))
             harness.waitUntil("the list says so") { differs() }
+            linear.refuse(401)
+            readAgain(harness, view)
+            XCTAssertFalse(differs(), "nothing to settle it with")
+            linear.refuse(nil)
+            try press("Connect…", in: view)
+            try answer(harness, "Connect", key: "lin_api_made_up_2")
+            harness.waitUntil("with another key, it says so again") { differs() }
             linear.move("a1", to: "In Progress")
             readAgain(harness, view)
             XCTAssertFalse(differs(), "settled in Linear")
@@ -482,7 +501,40 @@ final class ProductLinearTests: XCTestCase {
             readAgain(harness, view)
             XCTAssertTrue(shows("In Progress  ·  Ana", in: view))
             XCTAssertEqual(linear.sent, ["In Progress"])
-            XCTAssertEqual(view.linearConflicts, [])
+
+            try change(view, store) { register, id in
+                try register.record(.checked(criterion: "Both reply", passed: true, seen: .init(note: "On two Macs")), on: id, at: Date())
+            }
+            harness.waitUntil("Proof is sent") { linear.sent.last == "In Review" && view.linear.asking == nil }
+            linear.goOffline()
+            harness.shell.dismissProduct()
+            harness.shell.showProductRegister()
+            let reopened = try XCTUnwrap(harness.shell.productRegister)
+            harness.waitUntil("offline again") { shows("Linear can’t be reached.", in: reopened) }
+            XCTAssertTrue(shows("In Review  ·  Ana  ·  read ", in: reopened))
+            try change(reopened, store) { try $0.record(.delivered(version: "1.2"), on: $1, at: Date()) }
+            XCTAssertEqual(reopened.linearConflicts, [], "what it sent itself is no one else’s change")
+        }
+    }
+
+    func testStoppedWhileItSendsItSendsNoMore() throws {
+        try withStatusSent(links: ["DEM-12", "DEM-13"]) { harness, store, view in
+            waitFor { [gate] in await gate.holdWrites() }
+            let ids = view.register.items.map(\.id)
+            let saved = try store.update { register in
+                for id in ids { try register.record(.session(id: "mac", title: "Mac"), on: id, at: Date()) }
+            }
+            view.show(saved, selecting: ids[0])
+            harness.waitUntil("the first one leaves") { linear.writesAsked == 1 }
+            let sending = try XCTUnwrap(view.linear.asking)
+            try press("Stop sending", in: view)
+            waitFor { [gate] in
+                await gate.open()
+                await sending.value
+            }
+            readAgain(harness, view)
+            XCTAssertEqual(linear.sent, ["In Progress"], "the one that had left")
+            XCTAssertEqual(LinearSync(contentsOf: view.linearSyncFile), LinearSync())
         }
     }
 
@@ -491,9 +543,8 @@ final class ProductLinearTests: XCTestCase {
             linear.write(.refused)
             try link(view, store)
             harness.waitUntil("it says why") { shows("This key can’t change the issue", in: view) }
-            let writes = { self.linear.asked.count { $0.hasPrefix("mutation") } }
             readAgain(harness, view)
-            XCTAssertEqual(writes(), 1, "not insisted on")
+            XCTAssertEqual(linear.writesAsked, 1, "not insisted on")
             XCTAssertNotNil(UIFlowHarness.descendant(of: view, as: NSButton.self) { $0.title == "Disconnect…" }, "it still reads")
             linear.move("a1", to: "Done")
             readAgain(harness, view)

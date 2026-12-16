@@ -70,14 +70,11 @@ extension ProductRegisterView {
 
     private typealias LinearAnswer = [UUID: Result<LinearIssue, LinearClient.Failure>]
 
-    private var linearCopy: URL { store.fileURL.deletingLastPathComponent().appendingPathComponent("linear.json") }
+    var linearCopy: URL { store.fileURL.deletingLastPathComponent().appendingPathComponent("linear.json") }
 
     func readLinear(at date: Date = Date()) {
         guard let shell, let keys = shell.linearKeys, linear.asking == nil, date >= linear.next,
               linear.next == .distantPast || shell.sideEffects.appIsActive() else { return }
-        if linear.next == .distantPast {
-            (linear.readings, linear.sync) = (LinearReadings(contentsOf: linearCopy), LinearSync(contentsOf: linearSyncFile))
-        }
         linear.next = date.addingTimeInterval(LinearSight.interval)
         let linked = Dictionary(grouping: register.items.filter { $0.brief.linear != nil }) { $0.brief.linear?.workspace ?? "" }
         let connected = Set(linked.keys.filter(keys.hasKey))
@@ -137,11 +134,16 @@ extension ProductRegisterView {
         linear.readings.issues[issue.id] = .init(issue: issue, date: date)
     }
 
+    /// Its key reads: the workspace is connected, and Linear didn't refuse the key.
+    func opensLinear(_ workspace: String) -> Bool {
+        linear.connected.contains(workspace) && shell?.linearFailures[workspace]?.isRefusedKey != true
+    }
+
     /// The issue's section in the sheet; where it ends.
     func drawLinear(_ item: Item, at top: CGFloat, width: CGFloat) -> CGFloat {
-        guard let shell, shell.linearKeys != nil, let workspace = item.brief.linear?.workspace else { return top }
+        guard shell?.linearKeys != nil, let workspace = item.brief.linear?.workspace else { return top }
         let page = inspector.page
-        let connected = linear.connected.contains(workspace) && shell.linearFailures[workspace]?.isRefusedKey != true
+        let connected = opensLinear(workspace)
         page.label("Linear", NSRect(x: 20, y: top + 4, width: width - 190, height: 18), font: Theme.Font.bodyEmphasized)
         page.button(connected ? "Disconnect…" : "Connect…", NSRect(x: width - 111, y: top, width: 96, height: 22), small: true) { [weak self] in
             connected ? self?.disconnectLinear(workspace) : self?.connectLinear(workspace)

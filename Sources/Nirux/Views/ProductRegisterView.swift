@@ -79,6 +79,7 @@ final class ProductRegisterView: NSView, NSSearchFieldDelegate {
         prompt.action = #selector(sendPrompt)
         prompt.cell?.sendsActionOnEndEditing = false
         [content, search, list, inspector, terminalText, prompt].forEach { addSubview($0) }
+        (linear.readings, linear.sync) = (LinearReadings(contentsOf: linearCopy), LinearSync(contentsOf: linearSyncFile))
         refreshSessions(force: true)
     }
 

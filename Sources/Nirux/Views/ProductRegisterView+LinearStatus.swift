@@ -60,6 +60,7 @@ extension ProductRegisterView {
         case .success(let issue):
             linear.readings.issues[issue.id] = .init(issue: issue, date: date)
             linear.sync.agree(on: issue, at: word.stage)
+            try? linear.readings.write(to: linearCopy)
             try? linear.sync.write(to: linearSyncFile)
         case .failure(let error):
             let refusal: String? = switch error {
@@ -78,9 +79,12 @@ extension ProductRegisterView {
         return true
     }
 
-    /// The tasks whose issue waits for the user, in the order of the list.
+    /// The tasks whose issue waits for the user.
     var linearConflicts: [UUID] {
-        register.items.filter { if case .conflict = linearStep($0) { true } else { false } }.map(\.id)
+        register.items.filter { item in
+            guard case .conflict = linearStep(item) else { return false }
+            return item.brief.linear.map { opensLinear($0.workspace) } == true
+        }.map(\.id)
     }
 
     func selectNextLinearConflict() {
@@ -135,7 +139,9 @@ extension ProductRegisterView {
             var sync = linear.sync
             change(&sync)
             try sync.write(to: linearSyncFile)
-            (linear.sync, linear.refusals, linear.next) = (sync, [:], .distantPast)
+            // What it was about to send no longer holds.
+            linear.asking?.cancel()
+            (linear.asking, linear.sync, linear.refusals, linear.next) = (nil, sync, [:], .distantPast)
             readLinear()
             render()
         } catch { shell?.showToast(error.localizedDescription, tone: .error) }
