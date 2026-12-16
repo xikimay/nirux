@@ -218,6 +218,7 @@ struct ProductTaskTests {
         #expect(try isProven(carried, pull(2, .merged, merged: 3)) == false, "one train, the same second")
         #expect(try isProven(pull(2, .merged, merged: 3), carried) == false, "in either order")
         #expect(try isProven(carried, pull(2, .merged)) == false, "merged nobody knows when")
+        #expect(try isProven(pull(2, .merged), pull(4, .carried, merged: 10)) == true, "before it was seen at least")
         #expect(try isProven(carried, pull(2, .merged, merged: 4), pull(3, .carried, merged: 5, repository: "web")) == false)
         #expect(try isProven(carried, pull(2, .merged, merged: 4), pull(4, .carried, merged: 5)) == true)
     }

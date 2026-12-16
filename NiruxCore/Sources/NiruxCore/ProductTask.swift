@@ -266,7 +266,7 @@ extension ProductTask {
         let shipped = Dictionary(grouping: pullRequests.filter { $0.standing == .carried }, by: \.repository)
             .mapValues { $0.compactMap(\.mergedAt).max() ?? .distantPast }
         return !shipped.isEmpty && pullRequests.filter { $0.standing == .merged }.allSatisfy { merged in
-            shipped[merged.repository].map { (merged.mergedAt ?? .distantFuture) < $0 } ?? true
+            shipped[merged.repository].map { (merged.mergedAt ?? merged.firstSeen) < $0 } ?? true
         }
     }
 
