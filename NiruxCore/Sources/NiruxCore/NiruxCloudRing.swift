@@ -28,11 +28,6 @@ extension NiruxCloud {
         payload["opened"] as? Int
     }
 
-    /// A payload that reads as a ring of `task`, for a notification the phone writes itself.
-    public static func ringingPayload(task: String) -> [String: String] {
-        ["taskId": task]
-    }
-
     /// What a ring shows once the phone has read its task: APNs carries none
     /// of it, so a task's words stay between the server and the phone.
     public struct Ringing: Equatable, Sendable {
@@ -51,10 +46,16 @@ extension NiruxCloud {
         public let answers: Answers
     }
 
+    fileprivate static func ringingWait(_ wait: String, in journal: [Entry]) -> Wait? {
+        let matches = Digest(journal).waits.filter { $0.id == wait }
+        guard matches.count == 1, let open = matches.first, !open.answered else { return nil }
+        return open
+    }
+
     /// The ring of `wait` in `task` while it waits: nil once it has an answer
     /// or has closed, and the ring stays as APNs brought it.
     public static func ringing(of wait: String, in task: TaskSummary?, journal: [Entry]) -> Ringing? {
-        guard let open = Digest(journal).waits.first(where: { $0.id == wait && !$0.answered }) else { return nil }
+        guard task?.role?.kind != .lead, let open = ringingWait(wait, in: journal) else { return nil }
         let title = task?.title ?? "A task needs you"
         return switch open.ask {
         case .permission(let tool, let summary):
@@ -86,15 +87,46 @@ extension PhoneLink {
         case needsOwner
     }
 
-    /// Gives `command` to `task` while `wait`, opened at `opened`, waits for it.
-    public func answer(_ command: NiruxCloud.Command, toRing wait: String, openedAt opened: Int?, of task: String) async throws -> RingAnswer {
-        let journal = try await call { try await $0.journal(of: task, ringOpenedAt: opened) }
-        guard let open = NiruxCloud.Digest(journal).waits.first(where: { $0.id == wait && !$0.answered }) else { return .closed }
+    private func read(_ ring: PhoneRing, current: @Sendable () -> Bool) async throws -> (NiruxCloud.TaskSummary, [NiruxCloud.Entry])? {
+        guard ring.pairing == pairingID, let wait = ring.wait, current() else { return nil }
+        let tasks = try await call { try await $0.phoneListing() }.tasks.filter { $0.id == ring.task }
+        guard tasks.count == 1, let task = tasks.first, task.role?.kind != .lead, current() else { return nil }
+        let journal = try await call { try await $0.journal(of: ring.task, ringOpenedAt: ring.opened) }
+        guard current() else { return nil }
+        if let opened = ring.opened {
+            switch journal.first(where: { $0.seq == opened })?.data {
+            case .waitOpened(wait), .permissionRequested(wait, _, _): break
+            default: return nil
+            }
+        }
+        return (task, journal)
+    }
+
+    public func preview(_ ring: PhoneRing, current: @Sendable () -> Bool) async throws -> NiruxCloud.Ringing? {
+        guard let wait = ring.wait, let (task, journal) = try await read(ring, current: current) else { return nil }
+        return NiruxCloud.ringing(of: wait, in: task, journal: journal)
+    }
+
+    public func answer(_ command: NiruxCloud.Command, ring: PhoneRing, current: @escaping @Sendable () -> Bool) async throws -> RingAnswer {
+        guard let wait = ring.wait, let (_, journal) = try await read(ring, current: current) else { return .closed }
+        let task = ring.task
+        let opened = ring.opened
+
+        guard let open = NiruxCloud.ringingWait(wait, in: journal) else { return .closed }
+        switch (open.ask, command) {
+        case (.permission, .permission(wait, _)), (.reply, .message(_, wait?, _)): break
+        default: return .closed
+        }
         guard !command.needsOwner(of: open) else { return .needsOwner }
-        let written = try await call { try await $0.send(command, to: task, key: NiruxCloud.answerKey(task: task, wait: wait)) }
+        let written = try await call {
+            guard current() else { throw CancellationError() }
+            return try await $0.send(command, to: task, key: NiruxCloud.answerKey(task: task, wait: wait))
+        }
+        guard current() else { return .closed }
         // Why: the server takes every answer while the wait is open, and the agent the first: one given
         // elsewhere while this read the journal stands. This one went, even when the check can't be read.
         let after = (try? await call { try await $0.journal(of: task, ringOpenedAt: opened) }) ?? []
+        guard current() else { return .closed }
         let first = after.first { $0.data.answers(wait) } ?? written
         return first.data.answer(otherThan: command).map(RingAnswer.answeredBefore) ?? .sent
     }

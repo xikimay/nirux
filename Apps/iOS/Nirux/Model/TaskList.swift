@@ -29,6 +29,7 @@ final class TaskList {
     private var refusals: [Asked: String] = [:]
     /// A question can temporarily replace the free draft in the composer.
     private var messageAttempts: [String: (command: NiruxCloud.Command, key: UUID)] = [:]
+    private var sendingMessages: Set<String> = []
     private(set) var permissionConflicts: [PermissionConflict] = []
 
     func acknowledge(_ conflict: PermissionConflict) {
@@ -36,12 +37,16 @@ final class TaskList {
     }
 
     /// The space picked: nil for all of them.
-    var space: String?
+    var space: String? {
+        get { notes.value.space }
+        set { notes.value.space = newValue }
+    }
 
     let notes = LocalNotes()
     var sendingDirect: Set<String> = []
     var localFailures: [UUID: String] = [:]
     let link: PhoneLink
+    private let checkOwner: @MainActor (String) async -> OwnerCheck
     private let gone: (String?) -> Void
     private var journals: [String: [NiruxCloud.Entry]] = [:]
     /// Tasks whose journal the last load couldn't read: their waits may be old.
@@ -49,7 +54,11 @@ final class TaskList {
     /// The loads started, the newest one's number: an older one ending later is dropped.
     private(set) var loads = 0
 
-    init(link: PhoneLink, gone: @escaping (String?) -> Void) {
+    init(
+        link: PhoneLink, checkOwner: @escaping @MainActor (String) async -> OwnerCheck = OwnerCheck.run,
+        gone: @escaping (String?) -> Void
+    ) {
+        self.checkOwner = checkOwner
         self.link = link
         self.gone = gone
     }
@@ -219,6 +228,19 @@ final class TaskList {
         return tasks.first { $0.id == binding.taskID }
     }
 
+    func setSelected(_ selected: Bool) {
+        let leaving = !selected && notes.activation != nil
+        notes.setActive(selected)
+        guard leaving else { return }
+        loads += 1
+        landed = 0
+        listed = 0
+        cards = []
+        identities = [:]
+        tasks = []
+        notes.finishSaving()
+    }
+
     func forget() {
         unpaired = true
         loads += 1
@@ -236,7 +258,7 @@ final class TaskList {
     }
 
     func load() async {
-        guard !unpaired else { return }
+        guard notes.activation != nil, !unpaired else { return }
         loads += 1
         let load = loads
         do {
@@ -267,12 +289,13 @@ final class TaskList {
                         }
                     }
                 }
-                for await read in group where load == loads {
+                for await read in group {
                     if let failure = read.error as? NiruxCloudClient.Failure, failure.saysThePhoneIsGone {
                         group.cancelAll()
                         self.failure = reading(failure)
                         return
                     }
+                    guard !Task.isCancelled, load == loads else { continue }
                     reconcileDirect(read.id, journal: read.journal)
                     journals[read.id] = read.journal
                     digests[read.id] = NiruxCloud.Digest(read.journal)
@@ -291,6 +314,8 @@ final class TaskList {
             refusals = refusals.filter { open.contains($0.key) }
             unread.formIntersection(kept)
             failure = trouble.map(reading)
+        } catch let failure as NiruxCloudClient.Failure where failure.saysThePhoneIsGone {
+            _ = reading(failure)
         } catch {
             guard !Task.isCancelled, load == loads else { return }
             cards = []
@@ -305,28 +330,34 @@ final class TaskList {
         }
     }
 
-    private func checkPairing() throws {
-        guard !unpaired else { throw CancellationError() }
-        try Task.checkCancellation()
+    private func isCurrent(_ activation: UUID) -> Bool {
+        !unpaired && !Task.isCancelled && notes.activation == activation
+    }
+
+    private func check(_ activation: UUID) throws {
+        guard isCurrent(activation) else { throw CancellationError() }
     }
 
     private func write<Result: Sendable>(
+        _ activation: UUID,
         _ operation: @Sendable (NiruxCloudClient) async throws -> Result
     ) async throws -> Result {
-        try checkPairing()
-        let result = try await link.call { client in
-            try await self.checkPairing()
-            do {
-                return try await operation(client)
-            } catch {
-                // PhoneLink retries a 401 after signing in again.
-                try await self.checkPairing()
-                throw error
-            }
-        }
-        try checkPairing()
+        try check(activation)
+        let result = try await link.call(checking: { try await self.check(activation) }, operation)
+        // A receipt still confirms the original command after a switch.
+        guard !unpaired else { throw CancellationError() }
+        try Task.checkCancellation()
         return result
     }
+
+    private func refresh(after activation: UUID) {
+        Task {
+            guard isCurrent(activation) else { return }
+            await load()
+        }
+    }
+
+    private static let interrupted = "The session changed. Check the original task before trying again."
 
     enum ReplyTarget {
         case wait(NiruxCloud.Wait)
@@ -337,19 +368,24 @@ final class TaskList {
         _ text: String, pictures: [NiruxCloud.Picture], to task: NiruxCloud.TaskSummary, target: ReplyTarget, waits: () -> [NiruxCloud.Wait]
     ) async -> String? {
         guard !unpaired else { return "This iPhone is no longer paired." }
+        guard let activation = notes.activation, isCurrent(activation) else { return Self.interrupted }
         if case .wait(let wait) = target, !asks(wait, in: task, among: waits()) || isAnswering(wait, in: task) {
             return "This wait already has an answer, or has closed."
         }
         if !pictures.isEmpty, !NiruxCloud.Picture.captionFits(text) {
             return "This reply is too long to include images. Shorten it or remove the images. Your draft is still here."
         }
+        if case .message = target, !sendingMessages.insert(task.id).inserted { return "A message is already on its way." }
+        defer { if case .message = target { sendingMessages.remove(task.id) } }
         do {
             for picture in pictures {
-                try await write { try await $0.upload(picture, to: task.id) }
+                try await write(activation) { try await $0.upload(picture, to: task.id) }
             }
         } catch {
-            return "The photos didn’t go. " + reading(error)
+            let why = reading(error)
+            return isCurrent(activation) ? "The photos didn’t go. " + why : Self.interrupted
         }
+        guard isCurrent(activation) else { return Self.interrupted }
         let ids = pictures.map(\.id)
         switch target {
         case .message:
@@ -357,12 +393,14 @@ final class TaskList {
             let prior = messageAttempts[task.id]
             let key = prior.flatMap { $0.command == command ? $0.key : nil } ?? UUID()
             messageAttempts[task.id] = (command, key)
-            let failure = await send(command, to: task, key: key)
-            if failure == nil, messageAttempts[task.id]?.key == key { messageAttempts[task.id] = nil }
+            let failure = await send(command, to: task, key: key, activation: activation)
+            if failure == nil, isCurrent(activation), messageAttempts[task.id]?.key == key { messageAttempts[task.id] = nil }
             return failure
         case .wait(let wait):
             let message = NiruxCloud.Command.message(text, answers: wait.id, images: ids)
-            if await answer(task, message, wait: wait, among: waits()) { return nil }
+            let accepted = await answer(task, message, wait: wait, among: waits(), activation: activation)
+            if accepted { return nil }
+            guard isCurrent(activation) else { return Self.interrupted }
             return refusal(wait, in: task) ?? "An answer is already on its way."
         }
     }
@@ -374,8 +412,15 @@ final class TaskList {
     func answer(
         _ task: NiruxCloud.TaskSummary, _ command: NiruxCloud.Command, wait: NiruxCloud.Wait, among waits: [NiruxCloud.Wait]
     ) async -> Bool {
+        guard let activation = notes.activation else { return false }
+        return await answer(task, command, wait: wait, among: waits, activation: activation)
+    }
+
+    private func answer(
+        _ task: NiruxCloud.TaskSummary, _ command: NiruxCloud.Command, wait: NiruxCloud.Wait, among waits: [NiruxCloud.Wait], activation: UUID
+    ) async -> Bool {
         let asked = Asked(task, wait)
-        guard !unpaired, !answering.contains(asked) else { return false }
+        guard isCurrent(activation), !answering.contains(asked) else { return false }
         // Why: a sheet holds the wait it opened with; one answered or closed since takes no answer the agent won't read.
         guard asks(wait, in: task, among: waits) else {
             refusals[asked] = "This wait already has an answer, or has closed."
@@ -384,7 +429,11 @@ final class TaskList {
         answering.insert(asked)
         defer { answering.remove(asked) }
         if command.needsOwner(of: wait) {
-            switch await OwnerCheck.run(reason: "Let the agent of “\(task.title)” push or merge.") {
+            let listed = self.waits(task).contains(wait)
+            let decision = await checkOwner("Let the agent of “\(task.title)” on \(NiruxCloud.name(link.phone.server)) push or merge.")
+            guard isCurrent(activation), !isAnswered(wait, in: task),
+                  !listed || self.waits(task).contains(wait) else { return false }
+            switch decision {
             case .confirmed: break
             case .cancelled: return false
             case .failed(let why):
@@ -394,16 +443,21 @@ final class TaskList {
         }
         let written: NiruxCloud.EntryData
         do {
-            written = try await write { try await $0.send(command, to: task.id, key: NiruxCloud.answerKey(task: task.id, wait: wait.id)) }.data
+            written = try await write(activation) {
+                try await $0.send(command, to: task.id, key: NiruxCloud.answerKey(task: task.id, wait: wait.id))
+            }.data
         } catch {
-            guard !unpaired else { return false }
+            let why = reading(error)
+            guard isCurrent(activation) else { return false }
             if case .permission(let id, _) = command, let decision = PermissionConflict.decision(in: error) {
                 written = .permissionAnswered(wait: id, allow: decision)
             } else {
-                refusals[asked] = "The answer didn’t go. " + reading(error)
+                refusals[asked] = "The answer didn’t go. " + why
                 return false
             }
         }
+        let earlier = written.answer(otherThan: command)
+        guard isCurrent(activation) else { return earlier == nil }
         sent.insert(asked)
         if case .permission(let id, let chosen) = command,
            case .permissionAnswered(id, let recorded) = written, chosen != recorded,
@@ -412,8 +466,8 @@ final class TaskList {
                 id: asked, title: task.title, tool: tool, summary: summary, chosen: chosen, recorded: recorded
             ))
         }
-        refusals[asked] = written.answer(otherThan: command).map { "This wait already had your answer: \($0)." }
-        Task { await load() }
+        refusals[asked] = earlier.map { "This wait already had your answer: \($0)." }
+        refresh(after: activation)
         return refusals[asked] == nil
     }
 
@@ -426,17 +480,20 @@ final class TaskList {
     }
 
     func send(_ command: NiruxCloud.Command, to task: NiruxCloud.TaskSummary, key: UUID) async -> String? {
+        guard let activation = notes.activation else { return Self.interrupted }
+        return await send(command, to: task, key: key, activation: activation)
+    }
+
+    private func send(_ command: NiruxCloud.Command, to task: NiruxCloud.TaskSummary, key: UUID, activation: UUID) async -> String? {
         do {
-            _ = try await write { try await $0.send(command, to: task.id, key: key) }
+            _ = try await write(activation) { try await $0.send(command, to: task.id, key: key) }
         } catch {
             let why = reading(error)
-            if case .message(_, nil, _) = command {
-                if unpaired { return why }
-                if Self.deliveryUnconfirmed(error) { return "Delivery unconfirmed. " + why }
-            }
+            guard isCurrent(activation) else { return unpaired ? why : Self.interrupted }
+            if case .message(_, nil, _) = command, Self.deliveryUnconfirmed(error) { return "Delivery unconfirmed. " + why }
             return "It didn’t go. " + why
         }
-        Task { await load() }
+        if isCurrent(activation) { refresh(after: activation) }
         return nil
     }
 
