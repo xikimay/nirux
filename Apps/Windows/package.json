@@ -1,0 +1,30 @@
+{
+  "name": "nirux-windows",
+  "productName": "Nirux",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Nirux desktop for Windows",
+  "main": "dist/main.cjs",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "npm run build && electron .",
+    "test": "node --test test/*.test.mjs",
+    "smoke": "npm run build && node scripts/smoke.mjs",
+    "package": "npm run build && node scripts/package.mjs"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
+    "node-pty": "1.1.0",
+    "qrcode": "1.5.4"
+  },
+  "devDependencies": {
+    "@electron-internal/extract-zip": "1.0.11",
+    "@electron/get": "5.1.0",
+    "electron": "45.7.0",
+    "esbuild": "0.28.2",
+    "jsqr": "1.4.0",
+    "playwright-core": "1.66.0",
+    "pngjs": "7.0.0"
+  }
+}
