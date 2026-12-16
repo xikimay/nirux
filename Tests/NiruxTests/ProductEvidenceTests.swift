@@ -335,23 +335,24 @@ final class ProductEvidenceTests: XCTestCase {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             let workspace = try XCTUnwrap(shell.activeWorkspace)
-            let agent = AgentStandIn()
-            defer { agent.remove() }
-            workspace.addColumn(command: agent.command(), agentUUID: UUID().uuidString, cwd: harness.repo)
-            let pty = try XCTUnwrap(workspace.columns.last?.pty)
-            harness.waitUntil("the test agent starts") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
+            harness.waitForShells(of: [workspace])
+            let column = try XCTUnwrap(workspace.columns.first)
+            let pty = try XCTUnwrap(column.pty), pid = try XCTUnwrap(pty.shellPID)
+            let table = ProcessSnapshot(entries: [.init(
+                pid: pid, parentPID: 1, processGroupID: pid, terminalForegroundProcessGroupID: pid, name: "claude", startedAt: 1,
+                arguments: ["claude"]
+            )])
             let store = try XCTUnwrap(ProductRegister.Store(spaceID: shell.activeProfileID))
             let id = UUID()
             try store.update { try $0.add(.init(title: "Pair two Macs"), id: id, at: Date()) }
             shell.attachProductSession(workspace.id, to: id, in: shell.activeProfileID)
             shell.showProductRegister()
             let view = try XCTUnwrap(shell.productRegister)
-            let agentProcess = try XCTUnwrap(pty.foregroundProcess(snapshot: harness.shownReading()))
             _ = pty.applyAgentHook(AgentHookEvent(
-                kind: .claude, name: .userPromptSubmit, agentUUID: workspace.columns.last?.agentUUID, sessionID: "pairing",
-                emitterProcess: agentProcess.instance, timestamp: Date().timeIntervalSince1970
+                kind: .claude, name: .userPromptSubmit, agentUUID: column.agentUUID, sessionID: "pairing",
+                emitterProcess: pty.foregroundProcess(snapshot: table)?.instance, timestamp: Date().timeIntervalSince1970
             ), isUserFocused: false)
-            view.refreshSessions(snapshot: harness.shownReading())
+            view.refreshSessions(snapshot: table)
             let read = try XCTUnwrap(view.sessions[workspace.id]?.standing)
             XCTAssertEqual(read.state, .working)
             view.refreshSessions(snapshot: ProcessSnapshot(entries: []))
