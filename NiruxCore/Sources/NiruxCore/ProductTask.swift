@@ -258,6 +258,11 @@ extension ProductTask {
     /// What Nirux still has to read, once a person checked the rest.
     public var awaited: Criterion? { unchecked == nil ? brief.criteria.first { !holds($0) } : nil }
 
+    /// What happened to the work: which Linear issue its link names says nothing of it.
+    public var course: [Event] {
+        events.filter { if case .identified = $0.change { false } else { true } }
+    }
+
     /// Whether someone changed it since `read`: what Nirux notes of its pull requests is nobody's change.
     public func isRewritten(since read: Self) -> Bool {
         events.filter { $0.by != .nirux } != read.events.filter { $0.by != .nirux }

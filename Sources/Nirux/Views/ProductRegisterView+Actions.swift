@@ -1,10 +1,10 @@
 import AppKit
 
 extension ProductRegisterView {
-    /// `whole`: what Nirux noted since counts too.
+    /// `whole`: what Nirux noted of the work since counts too.
     func change(_ item: Item, whole: Bool = false, _ apply: (inout ProductRegister) throws -> Void) throws {
         let saved = try store.update { register in
-            guard let latest = register.item(item.id), whole ? latest == item : !latest.isRewritten(since: item) else {
+            guard let latest = register.item(item.id), whole ? latest.course == item.course : !latest.isRewritten(since: item) else {
                 throw ProductRegister.Problem("This task changed. Reopen Product and review the current brief.")
             }
             try apply(&register)
@@ -133,8 +133,8 @@ extension ProductRegisterView {
     /// Refuses once when the task changed under the open form, and says how: the next try speaks for what it says.
     private func confirm(_ read: inout Item) throws {
         try ready(read)
-        guard let latest = register.item(read.id), latest != read else { return }
-        let news = latest.events.dropFirst(read.events.count).map(\.story)
+        guard let latest = register.item(read.id), latest.course != read.course else { return }
+        let news = latest.course.dropFirst(read.course.count).map(\.story)
         read = latest
         throw ProductRegister.Problem("Since you opened this:\n\(news.joined(separator: "\n"))\n\nConfirm again if it still holds.")
     }

@@ -273,6 +273,8 @@ final class NiruxShellView: NSView {
     /// Where the keys of the user's Linear workspaces are. Nil, as in tests: Product reads nothing in Linear.
     var linearKeys: (any LinearKeyStore)?
     var linearTransport: NiruxCloudClient.Transport = NiruxCloudClient.network
+    /// By workspace. Here, so that opening Product again doesn't insist.
+    var linearFailures: [String: ProductRegisterView.LinearFailure] = [:]
     var mergeWaitLookUp: @Sendable (String) -> Result<MergeWait.LookedUp?, MergeWait.LookUpFailure> = MergeWait.lookUp
     /// How a workspace's pull request is read; tests answer for it.
     var fetchPullRequest: @MainActor (

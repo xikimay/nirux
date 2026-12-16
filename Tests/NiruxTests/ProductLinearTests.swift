@@ -111,7 +111,7 @@ final class ProductLinearTests: XCTestCase {
             let store = try XCTUnwrap(ProductRegister.Store(spaceID: shell.activeProfileID))
             try store.update { register in
                 for key in links {
-                    let brief = ProductRegister.Brief(title: "Task of \(key)", linearURL: "https://linear.app/demo/issue/\(key)")
+                    let brief = ProductRegister.Brief(title: "Task of \(key)", criteria: ["Both reply"], linearURL: "https://linear.app/demo/issue/\(key)")
                     try register.add(brief, id: UUID(), at: Date(timeIntervalSinceNow: -600))
                 }
             }
@@ -218,20 +218,32 @@ final class ProductLinearTests: XCTestCase {
         linear.refuse(429, ["Retry-After": "900"])
         try withProduct(Keys(["demo": "lin_api_made_up"])) { harness, _, view in
             harness.waitUntil("Linear asks to wait") { shows("Linear asks to wait", in: view) }
-            XCTAssertGreaterThan(view.linear.next.timeIntervalSinceNow, 800)
-            linear.refuse(401)
-            harness.shell.sideEffects.appIsActive = { false }
-            view.readLinear(at: view.linear.next)
-            XCTAssertNil(view.linear.asking, "behind another app, it asks nothing")
-            harness.shell.sideEffects.appIsActive = { true }
-            view.readLinear(at: view.linear.next)
-            harness.waitUntil("the key is refused") { shows("Linear refused the key", in: view) }
             let asked = linear.asked.count
-            view.readLinear(at: view.linear.next)
-            XCTAssertNil(view.linear.asking, "a refused key waits for another one")
-            XCTAssertEqual(linear.asked.count, asked)
-            linear.refuse(nil)
+            let shell = harness.shell
+            shell.dismissProduct()
+            shell.showProductRegister()
+            let view = try XCTUnwrap(shell.productRegister)
+            XCTAssertNil(view.linear.asking)
+            XCTAssertTrue(shows("Linear asks to wait", in: view), "opened again, it still waits")
+            view.readLinear(at: Date(timeIntervalSinceNow: 800))
+            XCTAssertNil(view.linear.asking, "it was told 900 seconds")
+
+            linear.refuse(401)
+            let later = Date(timeIntervalSinceNow: 1000)
+            shell.sideEffects.appIsActive = { false }
+            view.readLinear(at: later)
+            XCTAssertNil(view.linear.asking, "behind another app, it asks nothing")
+            shell.sideEffects.appIsActive = { true }
+            view.readLinear(at: later)
+            harness.waitUntil("the key is refused") { shows("Linear refused the key", in: view) }
+            XCTAssertEqual(linear.asked.count, asked + 1)
             try press("Connect…", in: view)
+            try answer(harness, "Connect", key: "wrong")
+            saysInSheet(harness, "Linear refused the key")
+            view.readLinear(at: .distantFuture.addingTimeInterval(-1))
+            XCTAssertNil(view.linear.asking, "a refused key waits for another one")
+            XCTAssertEqual(linear.asked.count, asked + 2, "only the new one was tried")
+            linear.refuse(nil)
             try answer(harness, "Connect", key: "lin_api_made_up_2")
             harness.waitUntil("the new key reads") { shows("Todo  ·  Ana", in: view) }
         }
@@ -286,6 +298,26 @@ final class ProductLinearTests: XCTestCase {
             }
             XCTAssertEqual(view.linear.readings, LinearReadings())
             XCTAssertTrue(shows("Connect to read its status here", in: view))
+        }
+    }
+
+    func testACheckBeingWrittenIsNotHeldUpByWhatLinearSays() throws {
+        linear.set(.init(id: "a1", key: "DEM-12", title: "Pair two Macs", state: "Todo"))
+        waitFor { [gate] in await gate.close() }
+        try withProduct(Keys(["demo": "lin_api_made_up"])) { harness, _, view in
+            view.verify(try XCTUnwrap(view.selected))
+            harness.waitUntil("the sheet opens") { harness.window.attachedSheet != nil }
+            let asking = try XCTUnwrap(view.linear.asking)
+            waitFor { [gate] in
+                await gate.open()
+                await asking.value
+            }
+            XCTAssertEqual(view.selected?.issue?.id, "a1")
+            let root = try XCTUnwrap(harness.window.attachedSheet?.contentView)
+            try XCTUnwrap(UIFlowHarness.descendant(of: root, as: NSPopUpButton.self)).selectItem(withTitle: "Passed")
+            try XCTUnwrap(UIFlowHarness.descendant(of: root, as: NSTextView.self) { $0.isEditable }).string = "On two Macs"
+            try answer(harness, "Record")
+            XCTAssertEqual(view.selected?.check?.passed, true)
         }
     }
 

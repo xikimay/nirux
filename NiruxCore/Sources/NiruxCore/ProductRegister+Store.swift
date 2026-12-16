@@ -51,7 +51,7 @@ extension ProductRegister {
             var register = saved
             try change(&register)
             guard register != saved else { return saved }
-            let data = try JSONEncoder().encode(File(schemaVersion: register.items.contains(where: \.readLinear) ? 3 : 2, register: register))
+            let data = try JSONEncoder().encode(File(schemaVersion: register.items.contains { $0.course != $0.events } ? 3 : 2, register: register))
             guard data.count <= maxBytes else { throw Problem("The product register is full.") }
             if let v1 { try PrivateFileWrite.write(v1, to: backupURL) }
             try PrivateFileWrite.write(data, to: fileURL)

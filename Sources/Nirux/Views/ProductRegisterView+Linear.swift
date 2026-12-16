@@ -11,12 +11,27 @@ extension ProductRegisterView {
         var connected: Set<String> = []
         /// The one whose new key is being tried.
         var checking: String?
-        /// Why a workspace couldn't be read last time.
-        var failures: [String: any Error] = [:]
         /// Why a task's link can't be followed.
         var troubles: [UUID: String] = [:]
         var next: Date = .distantPast
         var asking: Task<Void, Never>?
+    }
+
+    /// Why a workspace couldn't be read last time, and when it may be asked again.
+    struct LinearFailure {
+        let words: String
+        let retry: Date
+        var isRefusedKey: Bool { retry == .distantFuture }
+
+        init(_ error: any Error, at date: Date) {
+            words = ProductRegisterView.words(for: error)
+            retry = switch error {
+            case LinearClient.Failure.keyRefused: .distantFuture
+            // Linear counts by the hour.
+            case LinearClient.Failure.rateLimited(let wait): date.addingTimeInterval(min(wait ?? LinearSight.interval, 3600))
+            default: date
+            }
+        }
     }
 
     /// The open tasks linked to one workspace.
@@ -50,7 +65,7 @@ extension ProductRegisterView {
         linear.next = date.addingTimeInterval(LinearSight.interval)
         let linked = Dictionary(grouping: register.items.filter { $0.brief.linear != nil }) { $0.brief.linear?.workspace ?? "" }
         linear.connected = Set(linked.keys.filter(keys.hasKey))
-        let asks = linear.connected.filter { !isRefused($0) }.sorted().compactMap { workspace -> LinearAsk? in
+        let asks = linear.connected.filter { shell.linearFailures[$0].map { $0.retry <= date } ?? true }.sorted().compactMap { workspace -> LinearAsk? in
             // A link that led nowhere is asked about again only once Product reopens or a link changes.
             let items = linked[workspace, default: []].filter { !$0.isClosed && ($0.issue != nil || linear.troubles[$0.id] == nil) }
             return items.isEmpty ? nil : LinearAsk(workspace: workspace, items: items)
@@ -67,25 +82,16 @@ extension ProductRegisterView {
         }
     }
 
-    /// Linear refuses it again: it waits for another key.
-    private func isRefused(_ workspace: String) -> Bool {
-        linear.failures[workspace] as? LinearClient.Failure == .keyRefused
-    }
-
     private func take(_ answers: [(LinearAsk, Result<[UUID: LinearIssue], any Error>)], at date: Date) {
-        guard shell?.productRegister === self else { return }
+        guard let shell else { return }
         let shown = (register, selected.map(linearLines))
-        for (ask, answer) in answers {
-            switch answer {
-            case .success(let found):
-                linear.failures[ask.workspace] = nil
-                for asked in ask.items {
-                    guard let item = register.item(asked.id), item.brief.linear == asked.brief.linear else { continue }
-                    linear.troubles[item.id] = follow(found[item.id], for: item, at: date)
-                }
-            case .failure(let error):
-                linear.failures[ask.workspace] = error
-                if case LinearClient.Failure.rateLimited(let wait?) = error { linear.next = max(linear.next, date.addingTimeInterval(wait)) }
+        for case (let ask, .failure(let error)) in answers { shell.linearFailures[ask.workspace] = LinearFailure(error, at: date) }
+        guard shell.productRegister === self else { return }
+        for case (let ask, .success(let found)) in answers {
+            shell.linearFailures[ask.workspace] = nil
+            for asked in ask.items {
+                guard let item = register.item(asked.id), let link = item.brief.linear, link == asked.brief.linear else { continue }
+                linear.troubles[item.id] = follow(found[item.id], through: link, for: item, at: date)
             }
         }
         let issues = Set(register.items.compactMap(\.issue?.id))
@@ -95,12 +101,12 @@ extension ProductRegisterView {
     }
 
     /// Why it can't be followed, if so.
-    private func follow(_ issue: LinearIssue?, for item: Item, at date: Date) -> String? {
-        guard let issue else { return "Linear shows no \(item.issue?.key ?? item.brief.linearKey ?? "") to this key." }
+    private func follow(_ issue: LinearIssue?, through link: LinearLink, for item: Item, at date: Date) -> String? {
+        guard let issue else { return "Linear shows no \(item.issue?.key ?? link.key) to this key." }
         do {
             var read = register
-            try read.identify(item.id, as: issue, at: date)
-            if read != register { accept(try store.update { try $0.identify(item.id, as: issue, at: date) }) }
+            try read.identify(item.id, as: issue, through: link, at: date)
+            if read != register { accept(try store.update { try $0.identify(item.id, as: issue, through: link, at: date) }) }
             linear.readings.issues[issue.id] = .init(issue: issue, date: date)
             return nil
         } catch { return error.localizedDescription }
@@ -108,9 +114,9 @@ extension ProductRegisterView {
 
     /// The issue's section in the sheet; where it ends.
     func drawLinear(_ item: Item, at top: CGFloat, width: CGFloat) -> CGFloat {
-        guard shell?.linearKeys != nil, let workspace = item.brief.linear?.workspace else { return top }
+        guard let shell, shell.linearKeys != nil, let workspace = item.brief.linear?.workspace else { return top }
         let page = inspector.page
-        let connected = linear.connected.contains(workspace) && !isRefused(workspace)
+        let connected = linear.connected.contains(workspace) && shell.linearFailures[workspace]?.isRefusedKey != true
         page.label("Linear", NSRect(x: 20, y: top + 4, width: width - 190, height: 18), font: Theme.Font.bodyEmphasized)
         page.button(connected ? "Disconnect…" : "Connect…", NSRect(x: width - 111, y: top, width: 96, height: 22), small: true) { [weak self] in
             connected ? self?.disconnectLinear(workspace) : self?.connectLinear(workspace)
@@ -125,7 +131,7 @@ extension ProductRegisterView {
         let workspace = item.brief.linear?.workspace ?? ""
         let reading = item.issue.flatMap { linear.readings.issues[$0.id] }
         let trouble: String? = if linear.checking == workspace { "Checking the key…" }
-            else if let trouble = linear.troubles[item.id] ?? linear.failures[workspace].map(Self.words) { trouble }
+            else if let trouble = shell?.linearFailures[workspace]?.words ?? linear.troubles[item.id] { trouble }
             else if !linear.connected.contains(workspace) { "Connect to read its status here. Nirux changes nothing in Linear." }
             else if reading == nil { item.isClosed ? "Not read: the task is closed." : "Reading…" }
             else { nil }
@@ -138,7 +144,7 @@ extension ProductRegisterView {
         return [reading?.issue.title, words, trouble].compactMap { $0 }
     }
 
-    private static func words(for error: any Error) -> String {
+    nonisolated private static func words(for error: any Error) -> String {
         switch error {
         case LinearClient.Failure.keyRefused: "Linear refused the key: connect with another one."
         case LinearClient.Failure.notFound: "Linear shows no such issue to this key."
@@ -172,8 +178,11 @@ extension ProductRegisterView {
                         try keys.save(key, for: workspace)
                         self?.relinkLinear(workspace)
                     } catch {
-                        self?.relinkLinear(workspace)
-                        ask(error: Self.words(for: error))
+                        guard let self else { return }
+                        linear.checking = nil
+                        render()
+                        let words = Self.words(for: error)
+                        if window?.attachedSheet == nil, self.window != nil { ask(error: words) } else { self.shell?.showToast(words, tone: .error) }
                     }
                 }
             }
@@ -196,7 +205,8 @@ extension ProductRegisterView {
     /// Reads with the keys as they are now; an answer to an older one is dropped.
     private func relinkLinear(_ workspace: String) {
         linear.asking?.cancel()
-        (linear.asking, linear.checking, linear.failures[workspace], linear.troubles, linear.next) = (nil, nil, nil, [:], .distantPast)
+        shell?.linearFailures[workspace] = nil
+        (linear.asking, linear.checking, linear.troubles, linear.next) = (nil, nil, [:], .distantPast)
         readLinear()
         render()
     }

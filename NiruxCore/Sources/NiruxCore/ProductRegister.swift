@@ -143,9 +143,11 @@ public struct ProductRegister: Codable, Equatable, Sendable {
 
     private func taken(_ key: String, by other: Item) -> Problem { Problem("\(key) already belongs to \(other.reference) · \(other.brief.title).") }
 
-    /// Notes which Linear issue a task's link names (`ProductTask.identify`): two keys can name the same one.
-    public mutating func identify(_ id: UUID, as issue: LinearIssue, at date: Date) throws {
+    /// Notes which Linear issue a task's `link` names (`ProductTask.identify`): two keys can name the same one. What was
+    /// read through a link the task has no more is dropped.
+    public mutating func identify(_ id: UUID, as issue: LinearIssue, through link: LinearLink, at date: Date) throws {
         let index = try index(id)
+        guard items[index].brief.linear == link else { return }
         if let other = items.first(where: { $0.id != id && $0.issue?.id == issue.id }) { throw taken(issue.identifier, by: other) }
         items[index].identify(issue, at: date)
     }

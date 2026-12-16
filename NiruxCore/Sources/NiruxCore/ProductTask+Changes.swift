@@ -59,15 +59,11 @@ extension ProductTask {
         }
     }
 
-    var readLinear: Bool {
-        events.contains { if case .identified = $0.change { true } else { false } }
-    }
-
-    /// Notes the issue its link names, and again when its key or address changed.
+    /// Notes the issue its link names, and again when its key changed. A new title changes the address too, and the
+    /// old one still opens it.
     mutating func identify(_ issue: LinearIssue, at date: Date) {
-        guard brief.linear != nil, LinearLink(issue.url) != nil else { return }
-        let read = Issue(id: issue.id, key: issue.identifier, url: issue.url)
-        if read != self.issue { add(.identified(id: read.id, key: read.key, url: read.url), by: .nirux, at: date) }
+        guard LinearLink(issue.url) != nil, self.issue?.id != issue.id || self.issue?.key != issue.identifier else { return }
+        add(.identified(id: issue.id, key: issue.identifier, url: issue.url), by: .nirux, at: date)
     }
 
     var lastMerge: Date? { pullRequests.compactMap(\.mergedAt).max() }
