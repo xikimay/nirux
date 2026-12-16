@@ -13,10 +13,10 @@ extension ProductRegisterView {
         page.button(item.brief.priority.rawValue.capitalized + (editable ? " ↕" : ""), NSRect(x: 68, y: 18, width: 84, height: 24)) {
             [weak self] in self?.cyclePriority(item)
         }.isEnabled = editable
-        if let key = item.brief.linearKey, let link = URL(string: item.brief.linearURL) {
+        if let key = item.issue?.key ?? item.brief.linearKey, let link = URL(string: item.issue?.url ?? item.brief.linearURL) {
             page.button("↗  \(key)", NSRect(x: w - 134, y: 18, width: 116, height: 24)) { [weak self] in
                 self?.shell?.sideEffects.openURL(link)
-            }.toolTip = item.brief.linearURL
+            }.toolTip = link.absoluteString
         } else if editable {
             page.button("Link Linear…", NSRect(x: w - 126, y: 18, width: 110, height: 24)) { [weak self] in self?.edit(item, link: true) }
         }
@@ -142,6 +142,7 @@ extension ProductRegisterView {
             button.toolTip = pull.url
             y += 30
         }
+        y = drawLinear(item, at: y, width: w)
         if shell?.showsBoard(inSpace: space.id) == true {
             page.button("GitHub Board  ›", NSRect(x: w - 144, y: y, width: 128, height: 24)) { [weak self] in self?.shell?.openProjectBoard() }
             y += 30

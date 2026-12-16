@@ -222,6 +222,46 @@ struct ProductTaskTests {
         #expect(register.item(id)?.isProven == true, "#9 merged into #10's branch: no changelog lists it")
     }
 
+    @Test func aLinkFollowsItsLinearIssueByTheIdThatNeverChanges() throws {
+        func issue(_ id: String, _ key: String) throws -> LinearIssue {
+            let json = #"{"id":"\#(id)","identifier":"\#(key)","url":"https://linear.app/demo/issue/\#(key)/pair","title":"Pair","state":{"name":"Todo"}}"#
+            return try JSONDecoder().decode(LinearIssue.self, from: Data(json.utf8))
+        }
+        let link = "https://linear.app/Demo/issue/dem-12"
+        var register = ProductRegister()
+        let other = UUID()
+        try register.add(.init(title: "Pair", linearURL: link), id: id, at: at(1))
+        try register.add(.init(title: "Other", linearURL: "https://linear.app/demo/issue/DEM-13"), id: other, at: at(1))
+        #expect(register.item(id)?.brief.linear?.workspace == "demo" && register.item(id)?.issue == nil)
+        try register.identify(id, as: issue("a1", "DEM-12"), at: at(2))
+        let followed = register
+        try register.identify(id, as: issue("a1", "DEM-12"), at: at(3))
+        #expect(register == followed, "nothing new")
+        try register.identify(id, as: issue("a1", "OPS-4"), at: at(4))
+        #expect(register.item(id)?.issue?.key == "OPS-4" && register.item(id)?.brief.linearURL == link, "it changed team")
+        #expect(register.item(id)?.events.last?.by == .nirux && register.item(id)?.isRewritten(since: followed.items[0]) == false)
+
+        #expect(throws: Problem("OPS-4 already belongs to P-1 · Pair.")) { try register.identify(other, as: issue("a1", "OPS-4"), at: at(5)) }
+        #expect(throws: Problem.self, "under its new key too") {
+            try register.edit(other, brief: .init(title: "Other", linearURL: "https://linear.app/demo/issue/OPS-4"), at: at(5))
+        }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = ProductRegister.Store(fileURL: folder.appendingPathComponent("product.json"))
+        func schema() throws -> Int? {
+            (try JSONSerialization.jsonObject(with: Data(contentsOf: store.fileURL)) as? [String: Any])?["schemaVersion"] as? Int
+        }
+        try store.update { try $0.add(.init(title: "Pair", linearURL: link), id: id, at: at(1)) }
+        #expect(try schema() == 2, "a build that doesn't know Linear still reads it")
+        try store.update { $0 = register }
+        #expect(try schema() == 3 && store.load() == register)
+        try register.edit(id, brief: .init(title: "Pair", linearURL: "https://linear.app/demo/issue/DEM-14"), at: at(6))
+        #expect(register.item(id)?.issue == nil, "another link, another issue")
+        try register.edit(id, brief: .init(title: "Pair"), at: at(7))
+        try register.identify(id, as: issue("a1", "OPS-4"), at: at(8))
+        #expect(register.item(id)?.issue == nil, "no link, no issue")
+    }
+
     @Test func whatNiruxNotesIsNobodysChange() throws {
         var register = try register([.init(tried)])
         let read = try #require(register.item(id))

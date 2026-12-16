@@ -59,6 +59,17 @@ extension ProductTask {
         }
     }
 
+    var readLinear: Bool {
+        events.contains { if case .identified = $0.change { true } else { false } }
+    }
+
+    /// Notes the issue its link names, and again when its key or address changed.
+    mutating func identify(_ issue: LinearIssue, at date: Date) {
+        guard brief.linear != nil, LinearLink(issue.url) != nil else { return }
+        let read = Issue(id: issue.id, key: issue.identifier, url: issue.url)
+        if read != self.issue { add(.identified(id: read.id, key: read.key, url: read.url), by: .nirux, at: date) }
+    }
+
     var lastMerge: Date? { pullRequests.compactMap(\.mergedAt).max() }
 }
 
@@ -70,7 +81,7 @@ extension ProductTask.Author {
             self == .user || self == .lead ? nil : "An agent proposes a brief through the Lead."
         case .note: self == .user || self == .lead ? nil : "An agent says what its session learned."
         case .learned: self == .agent ? nil : "Only a session’s agent says what it learned."
-        case .pullRequest, .again: "Nirux notes what it reads itself."
+        case .pullRequest, .again, .identified: "Nirux notes what it reads itself."
         case .checked: self == .user ? nil : "Only a person checks a delivery criterion."
         case .delivered: self == .user ? nil : "Only a person confirms a delivery."
         case .after, .taken, .session, .reopened, .dropped: self == .user ? nil : "Only the user changes this."

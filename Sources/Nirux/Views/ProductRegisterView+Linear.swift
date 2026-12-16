@@ -1,0 +1,203 @@
+import AppKit
+
+// What Linear says of the issues linked here, read with a key the user gives. Nothing is sent to Linear, and nothing it
+// says moves a task.
+extension ProductRegisterView {
+    struct LinearSight {
+        static let interval: TimeInterval = 60
+
+        var readings = LinearReadings()
+        /// The workspaces a key opens.
+        var connected: Set<String> = []
+        /// The one whose new key is being tried.
+        var checking: String?
+        /// Why a workspace couldn't be read last time.
+        var failures: [String: any Error] = [:]
+        /// Why a task's link can't be followed.
+        var troubles: [UUID: String] = [:]
+        var next: Date = .distantPast
+        var asking: Task<Void, Never>?
+    }
+
+    /// The open tasks linked to one workspace.
+    private struct LinearAsk: Sendable {
+        let workspace: String
+        let items: [Item]
+
+        /// Each task's issue: by its id or, the first time, by the key in the link.
+        func answer(_ keys: any LinearKeyStore, _ transport: @escaping NiruxCloudClient.Transport) async throws -> [UUID: LinearIssue] {
+            guard let key = try keys.key(for: workspace) else { throw LinearClient.Failure.keyRefused }
+            let client = LinearClient(key: key, transport: transport)
+            let known = try await client.issues(items.compactMap(\.issue?.id))
+            var found: [UUID: LinearIssue] = [:]
+            for item in items {
+                if let id = item.issue?.id {
+                    found[item.id] = known.first { $0.id == id }
+                } else if let key = item.brief.linearKey {
+                    found[item.id] = try await client.issue(key)
+                }
+            }
+            return found
+        }
+    }
+
+    private var linearCopy: URL { store.fileURL.deletingLastPathComponent().appendingPathComponent("linear.json") }
+
+    func readLinear(at date: Date = Date()) {
+        guard let shell, let keys = shell.linearKeys, linear.asking == nil, date >= linear.next,
+              linear.next == .distantPast || shell.sideEffects.appIsActive() else { return }
+        if linear.next == .distantPast { linear.readings = LinearReadings(contentsOf: linearCopy) }
+        linear.next = date.addingTimeInterval(LinearSight.interval)
+        let linked = Dictionary(grouping: register.items.filter { $0.brief.linear != nil }) { $0.brief.linear?.workspace ?? "" }
+        linear.connected = Set(linked.keys.filter(keys.hasKey))
+        let asks = linear.connected.filter { !isRefused($0) }.sorted().compactMap { workspace -> LinearAsk? in
+            // A link that led nowhere is asked about again only once Product reopens or a link changes.
+            let items = linked[workspace, default: []].filter { !$0.isClosed && ($0.issue != nil || linear.troubles[$0.id] == nil) }
+            return items.isEmpty ? nil : LinearAsk(workspace: workspace, items: items)
+        }
+        guard !asks.isEmpty else { return }
+        linear.asking = Task { [weak self, transport = shell.linearTransport] in
+            var answers: [(LinearAsk, Result<[UUID: LinearIssue], any Error>)] = []
+            for ask in asks {
+                do { answers.append((ask, .success(try await ask.answer(keys, transport)))) } catch { answers.append((ask, .failure(error))) }
+            }
+            guard !Task.isCancelled, let self else { return }
+            linear.asking = nil
+            take(answers, at: Date())
+        }
+    }
+
+    /// Linear refuses it again: it waits for another key.
+    private func isRefused(_ workspace: String) -> Bool {
+        linear.failures[workspace] as? LinearClient.Failure == .keyRefused
+    }
+
+    private func take(_ answers: [(LinearAsk, Result<[UUID: LinearIssue], any Error>)], at date: Date) {
+        guard shell?.productRegister === self else { return }
+        let shown = (register, selected.map(linearLines))
+        for (ask, answer) in answers {
+            switch answer {
+            case .success(let found):
+                linear.failures[ask.workspace] = nil
+                for asked in ask.items {
+                    guard let item = register.item(asked.id), item.brief.linear == asked.brief.linear else { continue }
+                    linear.troubles[item.id] = follow(found[item.id], for: item, at: date)
+                }
+            case .failure(let error):
+                linear.failures[ask.workspace] = error
+                if case LinearClient.Failure.rateLimited(let wait?) = error { linear.next = max(linear.next, date.addingTimeInterval(wait)) }
+            }
+        }
+        let issues = Set(register.items.compactMap(\.issue?.id))
+        linear.readings.issues = linear.readings.issues.filter { issues.contains($0.key) }
+        try? linear.readings.write(to: linearCopy)
+        if shown != (register, selected.map(linearLines)) { rebuild(reveal: false) }
+    }
+
+    /// Why it can't be followed, if so.
+    private func follow(_ issue: LinearIssue?, for item: Item, at date: Date) -> String? {
+        guard let issue else { return "Linear shows no \(item.issue?.key ?? item.brief.linearKey ?? "") to this key." }
+        do {
+            var read = register
+            try read.identify(item.id, as: issue, at: date)
+            if read != register { accept(try store.update { try $0.identify(item.id, as: issue, at: date) }) }
+            linear.readings.issues[issue.id] = .init(issue: issue, date: date)
+            return nil
+        } catch { return error.localizedDescription }
+    }
+
+    /// The issue's section in the sheet; where it ends.
+    func drawLinear(_ item: Item, at top: CGFloat, width: CGFloat) -> CGFloat {
+        guard shell?.linearKeys != nil, let workspace = item.brief.linear?.workspace else { return top }
+        let page = inspector.page
+        let connected = linear.connected.contains(workspace) && !isRefused(workspace)
+        page.label("Linear", NSRect(x: 20, y: top + 4, width: width - 190, height: 18), font: Theme.Font.bodyEmphasized)
+        page.button(connected ? "Disconnect…" : "Connect…", NSRect(x: width - 111, y: top, width: 96, height: 22), small: true) { [weak self] in
+            connected ? self?.disconnectLinear(workspace) : self?.connectLinear(workspace)
+        }.isEnabled = linear.checking != workspace
+        return linearLines(item).reduce(top + 30) { y, line in
+            page.label(line, NSRect(x: 20, y: y, width: width - 42, height: 200), color: Theme.Color.textSecondary, wrap: true).frame.maxY + 6
+        } + 8
+    }
+
+    /// The issue as last read, then what keeps Nirux from reading it now.
+    private func linearLines(_ item: Item) -> [String] {
+        let workspace = item.brief.linear?.workspace ?? ""
+        let reading = item.issue.flatMap { linear.readings.issues[$0.id] }
+        let trouble: String? = if linear.checking == workspace { "Checking the key…" }
+            else if let trouble = linear.troubles[item.id] ?? linear.failures[workspace].map(Self.words) { trouble }
+            else if !linear.connected.contains(workspace) { "Connect to read its status here. Nirux changes nothing in Linear." }
+            else if reading == nil { item.isClosed ? "Not read: the task is closed." : "Reading…" }
+            else { nil }
+        let isFresh = trouble == nil && !item.isClosed
+        let words = reading.map { reading in
+            let day = Date.FormatStyle.DateStyle.abbreviated
+            let read = reading.date.formatted(date: Calendar.current.isDateInToday(reading.date) ? .omitted : day, time: .shortened)
+            return (reading.issue.facts + (isFresh ? [] : ["read \(read)"])).joined(separator: "  ·  ")
+        }
+        return [reading?.issue.title, words, trouble].compactMap { $0 }
+    }
+
+    private static func words(for error: any Error) -> String {
+        switch error {
+        case LinearClient.Failure.keyRefused: "Linear refused the key: connect with another one."
+        case LinearClient.Failure.notFound: "Linear shows no such issue to this key."
+        case LinearClient.Failure.rateLimited: "Linear asks to wait before reading again."
+        case LinearClient.Failure.answered(let message): "Linear answered: \(message)"
+        case LinearClient.Failure.unreadable: "Linear gave an answer Nirux can’t read."
+        case is URLError: "Linear can’t be reached."
+        default: error.localizedDescription
+        }
+    }
+
+    func connectLinear(_ workspace: String) {
+        let form = ProductForm()
+        let field = form.secret("Personal API key")
+        let message = "Nirux reads the issues linked here and changes nothing in Linear. Make a personal API key in Linear’s security "
+            + "settings, with the Read permission alone. It stays in this Mac’s Keychain."
+        @MainActor func ask(error: String? = nil) {
+            present(form, title: "Connect Linear  ·  \(workspace)", message: message, action: "Connect", focus: field, error: error) { [weak self] in
+                let key = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !key.isEmpty else { throw ProductRegister.Problem("Paste a key.") }
+                guard let self, let shell, let keys = shell.linearKeys else { return }
+                let client = LinearClient(key: key, transport: shell.linearTransport)
+                linear.checking = workspace
+                render()
+                Task { [weak self] in
+                    do {
+                        let account = try await client.account()
+                        guard account.workspace.lowercased() == workspace else {
+                            throw ProductRegister.Problem("This key opens “\(account.name)”, not “\(workspace)”.")
+                        }
+                        try keys.save(key, for: workspace)
+                        self?.relinkLinear(workspace)
+                    } catch {
+                        self?.relinkLinear(workspace)
+                        ask(error: Self.words(for: error))
+                    }
+                }
+            }
+        }
+        ask()
+    }
+
+    func disconnectLinear(_ workspace: String) {
+        let form = ProductForm()
+        let message = "Nirux forgets this key and what it read in “\(workspace)”. The links stay. If nothing else uses the key, revoke it in Linear."
+        present(form, title: "Disconnect Linear  ·  \(workspace)", message: message, action: "Disconnect", focus: form) { [weak self] in
+            guard let self else { return }
+            try shell?.linearKeys?.deleteKey(for: workspace)
+            linear.readings.issues = linear.readings.issues.filter { LinearLink($0.value.issue.url)?.workspace != workspace }
+            try linear.readings.write(to: linearCopy)
+            relinkLinear(workspace)
+        }
+    }
+
+    /// Reads with the keys as they are now; an answer to an older one is dropped.
+    private func relinkLinear(_ workspace: String) {
+        linear.asking?.cancel()
+        (linear.asking, linear.checking, linear.failures[workspace], linear.troubles, linear.next) = (nil, nil, nil, [:], .distantPast)
+        readLinear()
+        render()
+    }
+}

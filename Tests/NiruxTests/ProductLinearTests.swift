@@ -1,0 +1,305 @@
+import AppKit
+import XCTest
+@testable import Nirux
+
+/// The Linear section of a Product task against a stand-in for Linear: a made-up workspace, no network, no Keychain
+/// item of the app (docs/design/product.md).
+@MainActor
+final class ProductLinearTests: XCTestCase {
+    private final class Keys: LinearKeyStore, @unchecked Sendable {
+        private let lock = NSLock()
+        private var kept: [String: String]
+
+        init(_ kept: [String: String] = [:]) { self.kept = kept }
+        func hasKey(for workspace: String) -> Bool { key(for: workspace) != nil }
+        func key(for workspace: String) -> String? { lock.withLock { kept[workspace] } }
+        func save(_ key: String, for workspace: String) { lock.withLock { kept[workspace] = key } }
+        func deleteKey(for workspace: String) { lock.withLock { kept[workspace] = nil } }
+    }
+
+    /// One workspace, "demo", that a key opens.
+    private final class LinearStandIn: @unchecked Sendable {
+        struct Issue { var id, key, title, state: String }
+
+        private let lock = NSLock()
+        private var issues: [Issue] = []
+        private var refusal: (status: Int, headers: [String: String])?
+        private var isOffline = false
+        private var queries: [String] = []
+
+        /// What was asked, oldest first.
+        var asked: [String] { lock.withLock { queries } }
+        func set(_ issues: Issue...) { lock.withLock { self.issues = issues } }
+        func refuse(_ status: Int?, _ headers: [String: String] = [:]) { lock.withLock { refusal = status.map { ($0, headers) } } }
+        func goOffline(_ offline: Bool = true) { lock.withLock { isOffline = offline } }
+
+        func answer(_ request: URLRequest) throws -> (Data, URLResponse) {
+            try lock.withLock {
+                let body = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]
+                let query = body?["query"] as? String ?? ""
+                let variables = body?["variables"] as? [String: Any]
+                queries.append(query)
+                if isOffline { throw URLError(.notConnectedToInternet) }
+                let key = request.value(forHTTPHeaderField: "Authorization") ?? ""
+                let refused = refusal ?? (key.hasPrefix("lin_api_made_up") ? nil : (401, [:]))
+                let url = try XCTUnwrap(request.url)
+                let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: refused?.status ?? 200, httpVersion: nil, headerFields: refused?.headers))
+                if refused != nil { return (Data(), response) }
+                let data: [String: Any]
+                if query.contains("organization") {
+                    let name = key.hasSuffix("elsewhere") ? "Elsewhere" : "Demo"
+                    data = ["viewer": ["name": "Ana"], "organization": ["name": name, "urlKey": name.lowercased()]]
+                } else if let wanted = variables?["id"] as? String {
+                    guard let issue = issues.first(where: { $0.key == wanted }) else {
+                        let error: [String: Any] = ["message": "Entity not found: Issue", "extensions": ["type": "invalid input"]]
+                        return (try JSONSerialization.data(withJSONObject: ["errors": [error]]), response)
+                    }
+                    data = ["issue": Self.json(issue)]
+                } else {
+                    let ids = ((variables?["filter"] as? [String: Any])?["id"] as? [String: Any])?["in"] as? [String] ?? []
+                    data = ["issues": ["nodes": issues.filter { ids.contains($0.id) }.map(Self.json)]]
+                }
+                return (try JSONSerialization.data(withJSONObject: ["data": data]), response)
+            }
+        }
+
+        private static func json(_ issue: Issue) -> [String: Any] {
+            [
+                "id": issue.id, "identifier": issue.key, "url": "https://linear.app/demo/issue/\(issue.key)/pair", "title": issue.title,
+                "state": ["name": issue.state], "assignee": ["displayName": "Ana"]
+            ]
+        }
+    }
+
+    /// Holds the answers of Linear while it is closed.
+    private actor Gate {
+        private var isOpen = true
+        private var held: [CheckedContinuation<Void, Never>] = []
+
+        func close() { isOpen = false }
+        func open() {
+            isOpen = true
+            held.forEach { $0.resume() }
+            held = []
+        }
+        func pass() async { if !isOpen { await withCheckedContinuation { held.append($0) } } }
+    }
+
+    private let linear = LinearStandIn()
+    private let gate = Gate()
+
+    private func waitFor(_ work: @escaping @Sendable () async -> Void) {
+        let done = expectation(description: "done")
+        Task {
+            await work()
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 10)
+    }
+
+    private func withProduct(
+        _ keys: Keys, links: [String] = ["DEM-12"], _ body: (UIFlowHarness, ProductRegister.Store, ProductRegisterView) throws -> Void
+    ) throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            shell.linearKeys = keys
+            shell.linearTransport = { [linear, gate] in
+                await gate.pass()
+                return try linear.answer($0)
+            }
+            shell.sideEffects.appIsActive = { true }
+            let store = try XCTUnwrap(ProductRegister.Store(spaceID: shell.activeProfileID))
+            try store.update { register in
+                for key in links {
+                    let brief = ProductRegister.Brief(title: "Task of \(key)", linearURL: "https://linear.app/demo/issue/\(key)")
+                    try register.add(brief, id: UUID(), at: Date(timeIntervalSinceNow: -600))
+                }
+            }
+            shell.showProductRegister()
+            try body(harness, store, try XCTUnwrap(shell.productRegister))
+        }
+    }
+
+    private func shows(_ text: String, in view: NSView) -> Bool {
+        UIFlowHarness.descendant(of: view, as: NSTextField.self) { $0.stringValue.hasPrefix(text) } != nil
+    }
+
+    private func press(_ title: String, in view: NSView) throws {
+        try XCTUnwrap(UIFlowHarness.descendant(of: view, as: NSButton.self) { $0.title == title }, title).performClick(nil)
+    }
+
+    /// Answers the sheet the section opened.
+    private func answer(_ harness: UIFlowHarness, _ action: String, key: String? = nil) throws {
+        harness.waitUntil("the sheet opens") { harness.window.attachedSheet != nil }
+        let sheet = try XCTUnwrap(harness.window.attachedSheet)
+        let root = try XCTUnwrap(sheet.contentView)
+        if let key { try XCTUnwrap(UIFlowHarness.descendant(of: root, as: NSSecureTextField.self) { _ in true }).stringValue = key }
+        try press(action, in: root)
+        harness.waitUntil("the sheet is answered") { harness.window.attachedSheet !== sheet }
+    }
+
+    private func saysInSheet(_ harness: UIFlowHarness, _ text: String) {
+        harness.waitUntil("the form opens again: \(text)") {
+            harness.window.attachedSheet?.contentView.map { root in
+                UIFlowHarness.descendant(of: root, as: NSTextField.self) { $0.stringValue.contains(text) } != nil
+            } == true
+        }
+    }
+
+    func testNothingIsAskedUntilAKeyOfThatWorkspaceConnectsIt() throws {
+        linear.set(.init(id: "a1", key: "DEM-12", title: "Pair two Macs", state: "Done"))
+        let keys = Keys()
+        try withProduct(keys) { harness, store, view in
+            let before = try store.load()
+            view.readLinear(at: view.linear.next)
+            XCTAssertTrue(shows("Connect to read its status here", in: view))
+            XCTAssertEqual(linear.asked, [])
+
+            try press("Connect…", in: view)
+            try answer(harness, "Connect", key: "wrong")
+            saysInSheet(harness, "Linear refused the key")
+            try answer(harness, "Connect", key: "lin_api_made_up_elsewhere")
+            saysInSheet(harness, "This key opens “Elsewhere”, not “demo”.")
+            XCTAssertFalse(keys.hasKey(for: "demo"))
+            XCTAssertEqual(try store.load(), before)
+            try answer(harness, "Connect", key: " lin_api_made_up\n")
+            harness.waitUntil("the issue is read") { shows("Done  ·  Ana", in: view) && shows("Pair two Macs", in: view) }
+            XCTAssertEqual(keys.key(for: "demo"), "lin_api_made_up")
+
+            let item = try XCTUnwrap(view.selected)
+            XCTAssertEqual(item.issue?.id, "a1")
+            XCTAssertEqual(item.stage, .brief, "done in Linear proves nothing here")
+            XCTAssertEqual(item.events.dropLast(), before.items.first?.events[...])
+            XCTAssertTrue(linear.asked.allSatisfy { $0.hasPrefix("query") }, "nothing is written")
+            let folder = store.fileURL.deletingLastPathComponent()
+            for name in try FileManager.default.contentsOfDirectory(atPath: folder.path) {
+                let data = try? Data(contentsOf: folder.appendingPathComponent(name))
+                XCTAssertNil(data?.range(of: Data("lin_api".utf8)), name)
+            }
+        }
+    }
+
+    func testOfflineKeepsTheLastReadingAndDisconnectForgetsItButNotTheLink() throws {
+        linear.set(.init(id: "a1", key: "DEM-12", title: "Pair two Macs", state: "Todo"))
+        let keys = Keys(["demo": "lin_api_made_up"])
+        try withProduct(keys) { harness, store, view in
+            harness.waitUntil("the issue is read") { shows("Todo  ·  Ana", in: view) }
+            linear.goOffline()
+            harness.shell.dismissProduct()
+            harness.shell.showProductRegister()
+            let view = try XCTUnwrap(harness.shell.productRegister)
+            harness.waitUntil("offline is said") { shows("Linear can’t be reached.", in: view) }
+            XCTAssertTrue(shows("Todo  ·  Ana  ·  read ", in: view))
+
+            linear.goOffline(false)
+            linear.set(.init(id: "a1", key: "OPS-4", title: "Pair two Macs", state: "In Progress"))
+            view.readLinear(at: view.linear.next)
+            harness.waitUntil("it reads again, under its new key") { shows("In Progress  ·  Ana", in: view) }
+            XCTAssertFalse(shows("Linear can’t be reached.", in: view))
+            XCTAssertNotNil(UIFlowHarness.descendant(of: view, as: NSButton.self) { $0.title == "↗  OPS-4" })
+
+            try press("Disconnect…", in: view)
+            try answer(harness, "Disconnect")
+            harness.waitUntil("it is disconnected") { shows("Connect to read its status here", in: view) }
+            XCTAssertFalse(keys.hasKey(for: "demo"))
+            XCTAssertFalse(shows("In Progress", in: view))
+            let copy = store.fileURL.deletingLastPathComponent().appendingPathComponent("linear.json")
+            XCTAssertEqual(LinearReadings(contentsOf: copy), LinearReadings())
+            XCTAssertEqual(try store.load().items.first?.brief.linearURL, "https://linear.app/demo/issue/DEM-12")
+            let asked = linear.asked.count
+            view.readLinear(at: view.linear.next)
+            XCTAssertNil(view.linear.asking)
+            XCTAssertEqual(linear.asked.count, asked)
+        }
+    }
+
+    func testARefusalIsNotInsistedOn() throws {
+        linear.set(.init(id: "a1", key: "DEM-12", title: "Pair two Macs", state: "Todo"))
+        linear.refuse(429, ["Retry-After": "900"])
+        try withProduct(Keys(["demo": "lin_api_made_up"])) { harness, _, view in
+            harness.waitUntil("Linear asks to wait") { shows("Linear asks to wait", in: view) }
+            XCTAssertGreaterThan(view.linear.next.timeIntervalSinceNow, 800)
+            linear.refuse(401)
+            harness.shell.sideEffects.appIsActive = { false }
+            view.readLinear(at: view.linear.next)
+            XCTAssertNil(view.linear.asking, "behind another app, it asks nothing")
+            harness.shell.sideEffects.appIsActive = { true }
+            view.readLinear(at: view.linear.next)
+            harness.waitUntil("the key is refused") { shows("Linear refused the key", in: view) }
+            let asked = linear.asked.count
+            view.readLinear(at: view.linear.next)
+            XCTAssertNil(view.linear.asking, "a refused key waits for another one")
+            XCTAssertEqual(linear.asked.count, asked)
+            linear.refuse(nil)
+            try press("Connect…", in: view)
+            try answer(harness, "Connect", key: "lin_api_made_up_2")
+            harness.waitUntil("the new key reads") { shows("Todo  ·  Ana", in: view) }
+        }
+    }
+
+    func testALinkThatLeadsNowhereOrToAnotherTasksIssueSaysSo() throws {
+        linear.set(.init(id: "a1", key: "DEM-12", title: "Pair two Macs", state: "Todo"))
+        try withProduct(Keys(["demo": "lin_api_made_up"]), links: ["DEM-12", "DEM-13"]) { harness, store, view in
+            let other = try XCTUnwrap(view.register.items.last)
+            view.select(other.id)
+            harness.waitUntil("no such issue") { shows("Linear shows no DEM-13 to this key.", in: view) }
+            let asked = linear.asked.count
+            view.readLinear(at: view.linear.next)
+            harness.waitUntil("the minute after") { view.linear.asking == nil }
+            XCTAssertEqual(linear.asked.count, asked + 1, "only the issue it knows")
+            linear.set(.init(id: "a1", key: "DEM-12", title: "Pair two Macs", state: "Todo"), .init(id: "a1", key: "DEM-14", title: "Pair", state: "Todo"))
+            let saved = try store.update {
+                try $0.edit(other.id, brief: .init(title: "Other", linearURL: "https://linear.app/demo/issue/DEM-14"), at: Date())
+            }
+            view.show(saved, selecting: other.id)
+            harness.waitUntil("the same issue under an old key") { shows("DEM-14 already belongs to P-1 · Task of DEM-12.", in: view) }
+            XCTAssertNil(try store.load().items.last?.issue)
+        }
+    }
+
+    func testAnAnswerToAnOldLinkOrAForgottenKeyIsDropped() throws {
+        linear.set(.init(id: "a1", key: "DEM-12", title: "Pair two Macs", state: "Todo"), .init(id: "b2", key: "DEM-14", title: "Route", state: "Todo"))
+        waitFor { [gate] in await gate.close() }
+        try withProduct(Keys(["demo": "lin_api_made_up"])) { harness, store, view in
+            let id = try XCTUnwrap(view.selected?.id)
+            let saved = try store.update {
+                try $0.edit(id, brief: .init(title: "Route", linearURL: "https://linear.app/demo/issue/DEM-14"), at: Date())
+            }
+            let first = try XCTUnwrap(view.linear.asking)
+            view.show(saved, selecting: id)
+            waitFor { [gate] in
+                await gate.open()
+                await first.value
+            }
+            XCTAssertNil(view.selected?.issue, "that was DEM-12’s")
+            view.readLinear()
+            harness.waitUntil("the new link is read") { view.selected?.issue?.id == "b2" && view.linear.asking == nil }
+
+            waitFor { [gate] in await gate.close() }
+            view.readLinear(at: view.linear.next)
+            let second = try XCTUnwrap(view.linear.asking)
+            try press("Disconnect…", in: view)
+            try answer(harness, "Disconnect")
+            waitFor { [gate] in
+                await gate.open()
+                await second.value
+            }
+            XCTAssertEqual(view.linear.readings, LinearReadings())
+            XCTAssertTrue(shows("Connect to read its status here", in: view))
+        }
+    }
+
+    func testEachWorkspaceKeepsItsOwnKeyInTheKeychain() throws {
+        let service = "com.xikimay.nirux.tests.linear-\(UUID().uuidString)"
+        let keychain = LinearKeychain(service: service)
+        addTeardownBlock { for workspace in ["demo", "other"] { try? keychain.deleteKey(for: workspace) } }
+        XCTAssertNil(try keychain.key(for: "demo"))
+        try keychain.save("one", for: "demo")
+        try keychain.save("two", for: "other")
+        try keychain.save("three", for: "demo")
+        XCTAssertEqual([try keychain.key(for: "demo"), try keychain.key(for: "other")], ["three", "two"])
+        try keychain.deleteKey(for: "demo")
+        XCTAssertFalse(keychain.hasKey(for: "demo"))
+        XCTAssertTrue(keychain.hasKey(for: "other"))
+    }
+}

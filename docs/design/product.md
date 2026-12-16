@@ -61,6 +61,17 @@ Agents are read as the sidebar reads them. The pull request of an open session i
 
 **Drop** takes a task out of the stages with a reason; tasks that waited for it wait no more. **Reopen** brings a dropped task back with its checks. On a delivered one, it asks every criterion again.
 
+## Linear
+
+A task can carry the link of a Linear issue. Nothing else is needed, and Product works the same without it.
+
+**Connect…** in the inspector takes a personal API key of that Linear workspace, made with the **Read** permission alone. It is checked, then kept in this Mac’s Keychain, one per workspace. From then on the inspector shows the issue’s title, state and assignee, read when Product opens and once a minute while Nirux is in front. Nirux has no request that writes to Linear.
+
+- **Linear says, Nirux shows.** An issue done in Linear checks nothing, moves nothing and delivers nothing here.
+- The link is followed by the issue’s id, so it holds when the issue changes team and key. Two tasks whose keys name the same issue say so, and the second one isn’t followed.
+- Offline, the last reading stays with its time. When Linear asks to wait, Nirux waits that long. A refused key is not tried again.
+- **Disconnect…** deletes the key and what was read with it. The links stay.
+
 ## The journal
 
 `ProductTask` is its journal: a list of events, each with its date and author (`TaskThread.Author`), added at the end and never changed. The brief, stage, checks, sessions, pull requests and delivery are read from them in order. **History** shows them all, newest first.
@@ -73,12 +84,12 @@ Agents are read as the sidebar reads them. The pull request of an open session i
 | Lead | until the user takes it | | | yes |
 | A linked session’s agent | | | | what it learned |
 
-Nirux adds two events of its own: a pull request’s new standing, and a check asked again.
+Nirux adds three events of its own: a pull request’s new standing, a check asked again, and the Linear issue a link names.
 
 ## Storage
 
-Nirux writes a private `product.json` in the space directory beside its plan. Terminal contents and drafts stay out of this file. The optional Linear link is a reference. A given issue key can appear once per space. Nirux contacts no Linear API.
+Nirux writes a private `product.json` in the space directory beside its plan. Terminal contents and drafts stay out of this file. A given Linear issue can appear once per space. What Linear last said is in `linear.json` beside it: a copy that can be deleted.
 
-Schema 2 keeps the journals. Schema 1 kept each task’s state: it is read as the journal that tells the same state, and refused when the two would differ. Reading writes nothing. The first change, a person’s or a pull request Nirux notes, writes schema 2 and keeps the old bytes in `product.v1.json`. A build that reads schema 1 refuses schema 2, so two builds never write side by side. To go back, quit Nirux and put `product.v1.json` in place of `product.json`: what changed since is lost.
+Schema 2 keeps the journals. Schema 1 kept each task’s state: it is read as the journal that tells the same state, and refused when the two would differ. Reading writes nothing. The first change, a person’s or a pull request Nirux notes, writes schema 2 and keeps the old bytes in `product.v1.json`. A build that reads schema 1 refuses schema 2, so two builds never write side by side. To go back, quit Nirux and put `product.v1.json` in place of `product.json`: what changed since is lost. Schema 3 is schema 2 once a Linear issue was read: a build without Linear refuses it.
 
 A file this build can’t read is left alone, with the reason on screen.

@@ -234,7 +234,7 @@ extension ProductRegisterView {
         alert.beginSheetModal(for: window)
     }
 
-    private func present(
+    func present(
         _ form: ProductForm, title: String, message: String = "", action: String, focus: NSView,
         error: String? = nil, submit: @escaping () throws -> Void
     ) {
@@ -280,6 +280,12 @@ final class ProductForm: NSView {
 
     func field(_ title: String, _ value: String) -> NSTextField {
         let field = NSTextField(string: value)
+        add(field, title: title, height: 24)
+        return field
+    }
+
+    func secret(_ title: String) -> NSSecureTextField {
+        let field = NSSecureTextField(string: "")
         add(field, title: title, height: 24)
         return field
     }
