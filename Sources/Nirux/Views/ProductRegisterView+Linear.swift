@@ -177,9 +177,9 @@ extension ProductRegisterView {
         shell?.linearFailures[workspace]?.isRefusedKey == true ? nil : linear.access[workspace]
     }
 
-    /// The issue as last read with the key there now.
+    /// The issue as last read with the key there now; nil while the Keychain doesn't say which that is.
     func linearReading(_ item: Item) -> LinearReadings.Reading? {
-        guard let workspace = item.brief.linear?.workspace, let access = linearAccess(workspace),
+        guard linear.keychain == nil, let workspace = item.brief.linear?.workspace, let access = linearAccess(workspace),
               let reading = item.issue.flatMap({ linear.readings.issues[$0.id] }) else { return nil }
         return reading.access == access ? reading : nil
     }
