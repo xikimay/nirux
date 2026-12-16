@@ -12,6 +12,7 @@ final class PhonePairingTests: XCTestCase {
         let legacy = try fixture.installLegacy()
         let phone = fixture.launch()
         let first = try fixture.open(phone)
+        let session = try XCTUnwrap(first.notes.activation)
         first.notes.value.edit("original", in: fixture.task)
         first.notes.finishSaving()
         phone.scan()
@@ -31,6 +32,7 @@ final class PhonePairingTests: XCTestCase {
             try await waitUntil("scan ended") { phone.stage == .ready }
             XCTAssertNotNil(phone.notice)
             XCTAssertTrue(phone.active === first)
+            XCTAssertEqual(first.notes.activation, session)
             XCTAssertEqual(fixture.data, legacy)
             XCTAssertEqual(try fixture.open(fixture.launch()).notes.value.text(fixture.task), "original")
         }
@@ -61,6 +63,8 @@ final class PhonePairingTests: XCTestCase {
         XCTAssertNotNil(first.failure)
         try await fixture.addB(phone)
         let second = try fixture.open(phone)
+        XCTAssertNil(first.notes.activation)
+        let session = try XCTUnwrap(second.notes.activation)
         await second.load()
         XCTAssertEqual(second.tasks.first?.title, "Same task")
         XCTAssertFalse(second.notes.value.follows(task))
@@ -72,15 +76,21 @@ final class PhonePairingTests: XCTestCase {
         let a = try XCTUnwrap(phone.pairings.saved.first)
         let b = try XCTUnwrap(phone.pairings.saved.last)
         XCTAssertNotEqual(phone.pairings.label(for: a), phone.pairings.label(for: b))
+        XCTAssertTrue(phone.select(b.id))
+        XCTAssertEqual(second.notes.activation, session)
         fixture.failWrites = true
         XCTAssertFalse(phone.select(a.id))
         await phone.unpair(b)
         XCTAssertTrue(phone.active === second)
+        XCTAssertEqual(second.notes.activation, session)
+        XCTAssertNil(first.notes.activation)
         XCTAssertTrue(fixture.deleted.isEmpty)
         fixture.failWrites = false
         XCTAssertTrue(phone.select(a.id))
         let restarted = fixture.launch()
         let original = try fixture.open(restarted)
+        XCTAssertNotNil(original.notes.activation)
+        XCTAssertNil(restarted.lists[b.id]?.notes.activation)
         XCTAssertEqual(original.link.pairingID, a.id)
         XCTAssertEqual(original.space, "A")
         XCTAssertTrue(original.notes.value.follows(task))
@@ -88,13 +98,17 @@ final class PhonePairingTests: XCTestCase {
         XCTAssertEqual(original.notes.draftPhotos(task, wait: nil).pictures, [imageA])
         XCTAssertTrue(restarted.select(b.id))
         let remaining = try fixture.open(restarted)
+        let remainingSession = try XCTUnwrap(remaining.notes.activation)
         XCTAssertEqual(remaining.space, "B")
         XCTAssertEqual(remaining.notes.draftPhotos(task, wait: nil).pictures, [imageB])
         await restarted.unpair(a)
         XCTAssertTrue(restarted.active === remaining)
+        XCTAssertEqual(remaining.notes.activation, remainingSession)
+        XCTAssertNil(original.notes.activation)
         XCTAssertFalse(FileManager.default.fileExists(atPath: restarted.noteFiles.file(for: a.phone).path))
         XCTAssertEqual(try fixture.open(fixture.launch()).notes.value.text(task), "B")
         await restarted.unpair(b)
+        XCTAssertNil(remaining.notes.activation)
         XCTAssertEqual(fixture.deleted, ["b.invalid"])
         XCTAssertTrue(fixture.launch().pairings.saved.isEmpty)
         XCTAssertNil(restarted.active)
@@ -119,12 +133,18 @@ final class PhonePairingTests: XCTestCase {
         let reply = Task { await second.reply("B", pictures: [image], to: task, target: .message, waits: { [] }) }
         try await waitUntil("image upload") { self.fixture.held != nil }
         let ring = try XCTUnwrap(phone.pairings.ring(["pairing": a, "taskId": task.id, "wait": "w", "opened": 1]))
-        let destination = try XCTUnwrap(phone.pairings.destination(for: ring))
-        let link = try XCTUnwrap(phone.lists[destination.id]?.link)
+        let link = try XCTUnwrap(phone.list(for: ring)?.link)
+        let session = try XCTUnwrap(second.notes.activation)
+        let wrong = try await second.link.answer(.message("A", answers: "w"), ring: ring, current: { true })
+        XCTAssertEqual(wrong, .closed)
         let sent = try await link.answer(.message("A", answers: "w"), ring: ring, current: { true })
         XCTAssertEqual(sent, .sent)
         XCTAssertTrue(phone.active === second)
+        XCTAssertEqual(second.notes.activation, session)
+        XCTAssertNil(first.notes.activation)
         XCTAssertTrue(phone.open(ring))
+        XCTAssertNotNil(first.notes.activation)
+        XCTAssertNil(second.notes.activation)
         fixture.release()
         let error = await reply.value
         XCTAssertNil(error)
@@ -137,62 +157,146 @@ final class PhonePairingTests: XCTestCase {
         try await waitUntil("A reading") { self.fixture.held != nil }
         read.cancel()
         XCTAssertTrue(phone.select(b))
+        let returned = try XCTUnwrap(second.notes.activation)
+        XCTAssertNotEqual(returned, session)
         fixture.release()
         await read.value
         XCTAssertTrue(phone.active === second)
-        XCTAssertNil(phone.pairings.destination(for: ring))
+        XCTAssertEqual(second.notes.activation, returned)
+        XCTAssertNil(first.notes.activation)
+        XCTAssertNil(phone.list(for: ring))
         XCTAssertFalse(phone.open(ring))
         XCTAssertEqual(phone.pairings.saved.map(\.id), [b])
         second.notes.finishSaving()
         XCTAssertEqual(try fixture.open(fixture.launch()).notes.value.text(task.id), "B private")
     }
 
-    func testAKeyThatCannotOpenDoesNotLockTheOtherPairing() async throws {
+    func testReadPublishesAllListsTogetherAfterEveryKeyOpens() async throws {
         defer { fixture.clean() }
         try fixture.installLegacy()
         let phone = fixture.launch()
         try await fixture.addB(phone)
         let first = try XCTUnwrap(phone.pairings.saved.first)
         let second = try XCTUnwrap(phone.pairings.saved.last)
-        fixture.locked = second.keyData
-        let restored = fixture.launch()
-        XCTAssertNil(restored.active)
-        XCTAssertEqual(restored.pairings.selected, second.id)
-        XCTAssertTrue(restored.select(first.id))
-        XCTAssertEqual(restored.active?.link.pairingID, first.id)
-        fixture.locked = nil
-        restored.reread()
-        XCTAssertTrue(restored.select(second.id))
-        XCTAssertEqual(restored.active?.link.pairingID, second.id)
+        let persisted = fixture.data
+        let previous = try XCTUnwrap(phone.active?.notes.activation)
+        for item in [second, first] {
+            fixture.locked = item.keyData
+            let restored = fixture.launch()
+            guard case .unread = restored.stage else { return XCTFail("Expected a retry after the key failed to open") }
+            XCTAssertTrue(restored.lists.isEmpty)
+            XCTAssertTrue(restored.pairings.saved.isEmpty)
+            XCTAssertNil(restored.active)
+            XCTAssertFalse(restored.select(first.id))
+            XCTAssertEqual(fixture.data, persisted)
+            fixture.locked = nil
+            restored.reread()
+            XCTAssertEqual(restored.stage, .ready)
+            XCTAssertEqual(restored.lists.count, 2)
+            XCTAssertEqual(restored.active?.link.pairingID, second.id)
+            XCTAssertNil(restored.lists[first.id]?.notes.activation)
+            let session = try XCTUnwrap(restored.active?.notes.activation)
+            XCTAssertNotEqual(session, previous)
+            restored.reread()
+            XCTAssertEqual(restored.active?.notes.activation, session)
+        }
     }
 
-    func testFaceIDCannotAuthorizeAcrossSwitchOrRemoval() async throws {
+    func testFaceIDCannotAuthorizeAfterReturningToTheSameTaskOrRemovingItsPairing() async throws {
         defer { fixture.clean() }
         try fixture.installLegacy()
         let phone = fixture.launch()
         try await fixture.addB(phone)
         let first = try XCTUnwrap(phone.pairings.saved.first)
         let second = try XCTUnwrap(phone.pairings.saved.last)
+        let fallback = try fixture.open(phone)
+        XCTAssertTrue(phone.select(first.id))
         let list = try fixture.open(phone)
         for remove in [false, true] {
             await list.load()
+            let session = try XCTUnwrap(list.notes.activation)
             let task = try XCTUnwrap(list.tasks.first)
             let wait = try XCTUnwrap(list.waits(task).first(where: { $0.pushesOrMerges }))
-            let answer = Task { await list.answer(task, .permission(wait: wait.id, allow: true), wait: wait, among: [wait]) }
-            try await waitUntil("owner prompt") { self.fixture.owner != nil }
+            let answer = try await fixture.requestApproval(list, task: task, wait: wait)
             if remove {
-                await phone.unpair(second)
+                await phone.unpair(first)
+                XCTAssertNil(list.notes.activation)
+                XCTAssertNotNil(fallback.notes.activation)
             } else {
-                XCTAssertTrue(phone.select(first.id))
                 XCTAssertTrue(phone.select(second.id))
+                XCTAssertNil(list.notes.activation)
+                XCTAssertNotNil(fallback.notes.activation)
+                await fallback.load()
+                XCTAssertEqual(fallback.tasks.first?.id, task.id)
+                XCTAssertTrue(phone.select(first.id))
+                XCTAssertNil(fallback.notes.activation)
+                XCTAssertNotEqual(try XCTUnwrap(list.notes.activation), session)
+                await list.load()
+                XCTAssertTrue(list.waits(task).contains(wait))
             }
-            fixture.owner?.resume(returning: .confirmed)
-            fixture.owner = nil
+            fixture.confirm()
             let sent = await answer.value
             XCTAssertFalse(sent)
             XCTAssertTrue(fixture.commands.isEmpty)
         }
-        XCTAssertEqual(phone.active?.link.pairingID, first.id)
+        XCTAssertTrue(phone.active === fallback)
+        XCTAssertEqual(fixture.launch().active?.link.pairingID, second.id)
+    }
+
+    func testFailedSelectionKeepsThePendingOwnerCheckOnItsOriginalPairing() async throws {
+        defer { fixture.clean() }
+        try fixture.installLegacy()
+        let phone = fixture.launch()
+        let first = try fixture.open(phone)
+        try await fixture.addB(phone)
+        let second = try fixture.open(phone)
+        await second.load()
+        let task = try XCTUnwrap(second.tasks.first)
+        let wait = try XCTUnwrap(second.waits(task).first(where: { $0.pushesOrMerges }))
+        let answer = try await fixture.requestApproval(second, task: task, wait: wait)
+        phone.rename(second.link.pairingID, to: "Studio")
+        XCTAssertTrue(phone.select(second.link.pairingID))
+        fixture.failWrites = true
+        let ring = try XCTUnwrap(phone.pairings.ring(["pairing": first.link.pairingID, "taskId": task.id]))
+        XCTAssertFalse(phone.open(ring))
+        XCTAssertTrue(phone.list(for: ring) === first)
+        XCTAssertTrue(phone.active === second)
+        fixture.confirm()
+        let sent = await answer.value
+        XCTAssertTrue(sent)
+        XCTAssertEqual(fixture.commands, ["b.invalid permission"])
+    }
+
+    func testRevocationActivatesFallbackEvenIfSavingFailsAndRetryKeepsItsSession() async throws {
+        defer { fixture.clean() }
+        try fixture.installLegacy()
+        let phone = fixture.launch()
+        let first = try fixture.open(phone)
+        try await fixture.addB(phone)
+        let second = try fixture.open(phone)
+        let session = try XCTUnwrap(second.notes.activation)
+        let a = first.link.pairingID
+        XCTAssertTrue(phone.select(a))
+        let ring = try XCTUnwrap(phone.pairings.ring(["pairing": a, "taskId": fixture.task]))
+        let persisted = fixture.data
+        fixture.failWrites = true
+        _ = first.reading(NiruxCloudClient.Failure.answered(status: 404, reason: "device not found"))
+        XCTAssertEqual(fixture.data, persisted)
+        XCTAssertNotNil(phone.notice)
+        XCTAssertNil(first.notes.activation)
+        XCTAssertNil(phone.lists[a])
+        XCTAssertNil(phone.list(for: ring))
+        XCTAssertFalse(phone.open(ring))
+        XCTAssertTrue(phone.active === second)
+        let returned = try XCTUnwrap(second.notes.activation)
+        XCTAssertNotEqual(returned, session)
+        fixture.failWrites = false
+        phone.reread()
+        XCTAssertEqual(second.notes.activation, returned)
+        let restarted = fixture.launch()
+        XCTAssertEqual(restarted.pairings.saved.map(\.id), [second.link.pairingID])
+        XCTAssertNotNil(restarted.active?.notes.activation)
+        XCTAssertFalse(restarted.open(ring))
     }
 }
 
@@ -279,6 +383,17 @@ private final class PairingFixture {
         held = nil
     }
 
+    func requestApproval(_ list: TaskList, task: NiruxCloud.TaskSummary, wait: NiruxCloud.Wait) async throws -> Task<Bool, Never> {
+        let answer = Task { await list.answer(task, .permission(wait: wait.id, allow: true), wait: wait, among: [wait]) }
+        try await waitUntil("owner prompt") { self.owner != nil }
+        return answer
+    }
+
+    func confirm() {
+        owner?.resume(returning: .confirmed)
+        owner = nil
+    }
+
     private func respond(_ request: URLRequest) async throws -> (Data, URLResponse) {
         let url = try XCTUnwrap(request.url)
         requests.append(url)
@@ -321,8 +436,10 @@ private final class PairingFixture {
             let body = try XCTUnwrap(JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any])
             var message = try XCTUnwrap(body["body"] as? [String: Any])
             commands.append(host + " " + (message["text"] as? String ?? "permission"))
-            message["from"] = "user"
-            let data = try JSONSerialization.data(withJSONObject: ["seq": 3, "type": "message", "data": message])
+            let permission = message["type"] as? String == "permission.answer"
+            if !permission { message["from"] = "user" }
+            let type = permission ? "permission.answered" : "message"
+            let data = try JSONSerialization.data(withJSONObject: ["seq": 3, "type": type, "data": message])
             return response(String(decoding: data, as: UTF8.self))
         default: throw URLError(.badURL)
         }

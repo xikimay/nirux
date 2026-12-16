@@ -11,13 +11,9 @@ struct RootView: View {
         Group {
             switch phone.stage {
             case .ready:
-                if let pairing = phone.pairings.saved.first(where: { $0.id == phone.pairings.selected }) {
-                    if let list = phone.active {
-                        PairedView(phone: phone, pairing: pairing, list: list, ringer: ringer)
-                            .id(pairing.id)
-                    } else {
-                        UnavailablePairing(phone: phone, item: pairing)
-                    }
+                if let list = phone.active, let pairing = phone.pairings.saved.first(where: { $0.id == list.link.pairingID }) {
+                    PairedView(phone: phone, pairing: pairing, list: list, ringer: ringer)
+                        .id(pairing.id)
                 } else {
                     UnpairedView(scan: phone.scan)
                 }
@@ -63,31 +59,6 @@ struct RootView: View {
         .onChange(of: phone.stage == .ready ? ringer.tapped : nil, initial: true) { _, tap in
             guard let tap else { return }
             if !phone.open(tap.ring) { ringer.tapped = nil }
-        }
-    }
-}
-
-private struct UnavailablePairing: View {
-    let phone: Phone
-    let item: PhonePairings.Saved
-    @State private var choosing = false
-    @State private var removing = false
-
-    var body: some View {
-        ContentUnavailableView {
-            Label("Pairing Unavailable", systemImage: "lock")
-        } description: {
-            Text("Couldn’t open the key for \(item.address).")
-        } actions: {
-            Button("Try Again", action: phone.reread)
-            Button("Choose a Nirux") { choosing = true }
-            Button("Unpair This iPhone", role: .destructive) { removing = true }
-        }
-        .sheet(isPresented: $choosing) { PairingPicker(phone: phone) }
-        .confirmationDialog("Unpair from \(item.address)?", isPresented: $removing, titleVisibility: .visible) {
-            Button("Unpair", role: .destructive) { Task { await phone.unpair(item) } }
-        } message: {
-            Text("This removes its local data. You’ll also need to remove this iPhone on your Mac.")
         }
     }
 }

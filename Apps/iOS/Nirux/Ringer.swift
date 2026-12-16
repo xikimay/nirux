@@ -118,7 +118,7 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
         let awake = Awake { Self.note("Nirux may not have answered. Open the task to check.", for: command, ring: ring) }
         defer { awake.end() }
         let store = PhoneStore()
-        guard let list = phone.lists[ring.pairing] else { return }
+        guard let list = phone.list(for: ring) else { return }
         let said: String
         do {
             switch try await list.link.answer(command, ring: ring, current: { store.contains(ring) }) {
@@ -130,7 +130,7 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
         } catch {
             said = "Nirux couldn’t answer: \(list.reading(error))"
         }
-        guard phone.lists[ring.pairing] === list else { return }
+        guard phone.list(for: ring) === list else { return }
         if let note = Self.note(said, for: command, ring: ring) {
             try? await UNUserNotificationCenter.current().add(note)
         }

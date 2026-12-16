@@ -47,47 +47,50 @@ final class Phone {
 
     func reread() {
         noteFiles.retry()
-        if case .unread = stage { read() } else { restoreKeys() }
+        if case .unread = stage { read() }
         if retryRemoval { _ = commit(pairings) }
     }
 
     private func read() {
         do {
-            pairings = try store.load()
-            restoreKeys()
+            let loaded = try store.load()
+            var restored: [String: TaskList] = [:]
+            for item in loaded.saved {
+                let key = try item.restore(using: store.restore)
+                restored[item.id] = makeList(PhoneLink(item.phone, key: key, transport: transport))
+            }
+            apply(loaded, lists: restored)
             stage = .ready
         } catch {
             stage = .unread("Nirux couldn’t read this iPhone’s pairings. \(error.localizedDescription)")
         }
     }
 
-    private func restoreKeys() {
-        for item in pairings.saved where lists[item.id] == nil {
-            guard let key = try? item.restore(using: store.restore) else { continue }
-            attach(PhoneLink(item.phone, key: key, transport: transport))
-        }
-    }
-
-    private func attach(_ link: PhoneLink) {
-        let list = TaskList(link: link, checkOwner: checkOwner) { [weak self] note in
+    private func makeList(_ link: PhoneLink) -> TaskList {
+        TaskList(link: link, checkOwner: checkOwner) { [weak self] note in
             self?.revoked(link, note: note)
         }
-        list.setSelected(pairings.selected == link.pairingID)
-        lists[link.pairingID] = list
     }
 
-    private func apply(_ updated: PhonePairings) {
-        if updated.selected != pairings.selected {
-            active?.setSelected(false)
-            updated.selected.flatMap { lists[$0] }?.setSelected(true)
+    private func apply(_ updated: PhonePairings, lists next: [String: TaskList]) {
+        for (id, list) in lists where next[id] !== list || (id == pairings.selected && id != updated.selected) {
+            list.deactivate()
         }
+        lists = next
         pairings = updated
+        for (id, list) in lists {
+            list.notes.setActive(id == pairings.selected)
+        }
     }
 
-    private func commit(_ updated: PhonePairings) -> Bool {
+    private func commit(_ updated: PhonePairings, lists next: [String: TaskList]? = nil) -> Bool {
         do {
             try store.save(updated)
-            apply(updated)
+            if next != nil || updated.selected != pairings.selected {
+                apply(updated, lists: next ?? lists)
+            } else {
+                pairings = updated
+            }
             retryRemoval = false
             return true
         } catch {
@@ -104,9 +107,13 @@ final class Phone {
         return updated.selected == id && commit(updated)
     }
 
+    func list(for ring: PhoneRing) -> TaskList? {
+        guard let origin = pairings.destination(for: ring) else { return nil }
+        return lists[origin.id]
+    }
+
     func open(_ ring: PhoneRing) -> Bool {
-        guard pairings.destination(for: ring) != nil, lists[ring.pairing] != nil else { return false }
-        return select(ring.pairing)
+        list(for: ring) != nil && select(ring.pairing)
     }
 
     func rename(_ id: String, to name: String) {
@@ -145,15 +152,13 @@ final class Phone {
     private static let deny = "If your Mac asks to allow this iPhone, choose Deny. If it lists the new pairing under Devices, remove it there."
 
     func unpair(_ item: PhonePairings.Saved) async {
-        guard pairings.saved.contains(where: { $0.id == item.id }) else { return }
+        guard let list = lists[item.id] else { return }
         var updated = pairings
         updated.remove(item.id)
-        guard commit(updated) else { return }
-        let list = lists.removeValue(forKey: item.id)
-        list?.forget()
+        guard commit(updated, lists: lists.filter { $0.key != item.id }) else { return }
+        list.forget()
         noteFiles.retire(noteFiles.file(for: item.phone))
         do {
-            guard let list else { throw CocoaError(.fileReadNoPermission) }
             _ = try await list.link.call { try await $0.removeDevice(item.phone.device) }
         } catch let failure as NiruxCloudClient.Failure where failure.saysThePhoneIsGone {
         } catch {
@@ -164,17 +169,17 @@ final class Phone {
     private func revoked(_ link: PhoneLink, note: String?) {
         let id = link.pairingID
         guard lists[id]?.link === link else { return }
-        lists[id] = nil
-        // Token registration can discover revocation before this list ever opened its notes.
-        noteFiles.retire(noteFiles.file(for: link.phone))
         var updated = pairings
         updated.remove(id)
-        if commit(updated) {
+        let remaining = lists.filter { $0.key != id }
+        if commit(updated, lists: remaining) {
             notice = note.map { "\(NiruxCloud.name(link.phone.server)) · \($0)" }
         } else {
-            apply(updated)
+            apply(updated, lists: remaining)
             retryRemoval = true
         }
+        // Token registration can discover revocation before this list ever opened its notes.
+        noteFiles.retire(noteFiles.file(for: link.phone))
     }
 
     private func pair(_ code: NiruxCloud.PairingCode) {
@@ -204,12 +209,13 @@ final class Phone {
                     let item = PhonePairings.Saved(phone: phone, keyData: key.data, key: key.signer)
                     var updated = pairings
                     try updated.add(item)
-                    guard commit(updated) else {
+                    var added = lists
+                    added[item.id] = makeList(link)
+                    guard commit(updated, lists: added) else {
                         abandon()
                         notice = [notice, Self.deny].compactMap { $0 }.joined(separator: " ")
                         return
                     }
-                    attach(link)
                 case .denied: notice = "Your Mac denied this pairing."
                 case .expired: notice = "The code ran out, or your Mac cancelled it. Show a new code on your Mac, then scan it."
                 }

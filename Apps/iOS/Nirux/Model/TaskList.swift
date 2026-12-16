@@ -10,8 +10,6 @@ final class TaskList {
     private(set) var cards: [NiruxCloud.AgentPresence] = []
     private var identities: [String: String] = [:]
     private var unpaired = false
-    private var visit = 0
-    private(set) var selected = true
     private(set) var digests: [String: NiruxCloud.Digest] = [:]
     /// Nil until the first load ends.
     private(set) var failure: String?
@@ -229,19 +227,15 @@ final class TaskList {
         return tasks.first { $0.id == binding.taskID }
     }
 
-    func setSelected(_ selected: Bool) {
-        guard selected != self.selected else { return }
-        self.selected = selected
-        visit += 1
-        if !selected {
-            loads += 1
-            landed = 0
-            listed = 0
-            cards = []
-            identities = [:]
-            tasks = []
-            notes.finishSaving()
-        }
+    func deactivate() {
+        notes.setActive(false)
+        loads += 1
+        landed = 0
+        listed = 0
+        cards = []
+        identities = [:]
+        tasks = []
+        notes.finishSaving()
     }
 
     func forget() {
@@ -261,7 +255,7 @@ final class TaskList {
     }
 
     func load() async {
-        guard selected, !unpaired else { return }
+        guard notes.activation != nil, !unpaired else { return }
         loads += 1
         let load = loads
         do {
@@ -412,11 +406,10 @@ final class TaskList {
         answering.insert(asked)
         defer { answering.remove(asked) }
         if command.needsOwner(of: wait) {
-            guard selected else { return false }
-            let started = visit
+            guard let started = notes.activation else { return false }
             let listed = self.waits(task).contains(wait)
             let decision = await checkOwner("Let the agent of “\(task.title)” on \(NiruxCloud.name(link.phone.server)) push or merge.")
-            guard !unpaired, !Task.isCancelled, started == visit, !isAnswered(wait, in: task),
+            guard !unpaired, !Task.isCancelled, started == notes.activation, !isAnswered(wait, in: task),
                   !listed || self.waits(task).contains(wait) else { return false }
             switch decision {
             case .confirmed: break
