@@ -23,6 +23,7 @@ public struct PhoneNotes: Codable, Equatable, Sendable {
     private var positions: [String: Position] = [:]
     private var drafts: [String: [String: String]] = [:]
 
+    public var space: String?
     var pending: [Letter]?
     var attachments: [String: [String: [UUID]]]?
     var recovered: [RecoveredDraft]?

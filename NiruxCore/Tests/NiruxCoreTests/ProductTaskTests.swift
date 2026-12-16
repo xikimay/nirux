@@ -100,7 +100,7 @@ struct ProductTaskTests {
         _ = try read(&register, [pull(7, .carried, merged: 2)], at: 3)
         try check(&register, false, at: 4)
         var reading = try read(&register, [], at: 5)
-        #expect(reading.word == "Retry" && reading.state == .failed && reading.phrase == "Doesn’t work: The second Mac replaces the first")
+        #expect(reading.word == "Retry" && reading.state == .failed && reading.phrase == "Its last check failed")
         #expect(register.item(id)?.stage == .build && register.item(id)?.unchecked?.text == tried)
         #expect(try read(&register, [pull(9, .merged, merged: 6)], at: 7).word == "Retry", "no nightly carries the fix yet")
         reading = try read(&register, [pull(9, .carried)], at: 8)
@@ -208,6 +208,55 @@ struct ProductTaskTests {
         #expect(reads(0, [pulls[0]]).word == "Retry")
     }
 
+    @Test func aNightlyProvesOnlyWhatItsRepositoryMergedBefore() throws {
+        func isProven(_ pulls: Evidence.PullRequest...) throws -> Bool? {
+            var register = try register(shipped)
+            _ = try read(&register, pulls, at: 9)
+            return register.item(id)?.isProven
+        }
+        let carried = pull(1, .carried, merged: 3)
+        #expect(try isProven(carried, pull(2, .merged, merged: 3)) == false, "one train, the same second")
+        #expect(try isProven(pull(2, .merged, merged: 3), carried) == false, "in either order")
+        #expect(try isProven(carried, pull(2, .merged)) == false, "merged nobody knows when")
+        #expect(try isProven(pull(2, .merged), pull(4, .carried, merged: 10)) == true, "before it was seen at least")
+        #expect(try isProven(carried, pull(2, .merged, merged: 4), pull(3, .carried, merged: 5, repository: "web")) == false)
+        #expect(try isProven(carried, pull(2, .merged, merged: 4), pull(4, .carried, merged: 5)) == true)
+    }
+
+    @Test func aNightlyCarriesWhatItsRepositoryShipsAndNothingElse() throws {
+        var register = try register(shipped)
+        _ = try read(&register, [pull(7, .merged, merged: 2), pull(3, .merged, merged: 2, repository: "web")], at: 3)
+        #expect(register.item(id)?.awaited?.means == .nightly && register.item(id)?.isProven == false)
+        _ = try read(&register, [pull(7, .carried), pull(8, .merged, merged: 4)], at: 5)
+        #expect(register.item(id)?.isProven == false, "#8 is in no nightly yet")
+        _ = try read(&register, [pull(8, .carried)], at: 6)
+        #expect(register.item(id)?.isProven == true, "the web repository has no nightly to wait for")
+        _ = try read(&register, [pull(9, .merged, merged: 7)], at: 8)
+        #expect(register.item(id)?.isProven == false)
+        _ = try read(&register, [pull(10, .carried, merged: 9)], at: 10)
+        #expect(register.item(id)?.isProven == true, "#9 merged into #10's branch: no changelog lists it")
+    }
+
+    @Test func whatNiruxNotesIsNobodysChange() throws {
+        var register = try register([.init(tried)])
+        let read = try #require(register.item(id))
+        try register.settle(id, [pull(7, .merged, merged: 2)], at: at(3))
+        #expect(register.item(id) != read && register.item(id)?.isRewritten(since: read) == false)
+        try register.record(.note(text: "Seen on two Macs"), on: id, at: at(4))
+        #expect(register.item(id)?.isRewritten(since: read) == true)
+    }
+
+    @Test func aBriefWaitsForOneFactBesideItsChecks() throws {
+        var brief = ProductRegister.Brief(title: "Pair", criteria: [.init(tried)])
+        brief.fact = .merged
+        brief.fact = .nightly
+        brief.setCriteria(from: "\(tried)\nIt restarts")
+        #expect(brief.criteria.map(\.means) == [.attestation, .attestation, .nightly])
+        #expect(brief.criteriaText == "\(tried)\nIt restarts")
+        brief.fact = nil
+        #expect(brief.criteria.map(\.means) == [.attestation, .attestation])
+    }
+
     @Test func aTaskNobodyWorksOnSaysWhatItWaitsFor() throws {
         var register = try register([.init(tried)])
         func word(_ pulls: [Evidence.PullRequest] = [], planned: Bool = false, awaited: String? = nil) -> String? {
@@ -215,7 +264,7 @@ struct ProductTaskTests {
         }
         #expect(word() == "Idle" && word(planned: true) == "Today" && word(planned: true, awaited: "P-2") == "After P-2")
         try register.settle(id, [pull(7, .open)], at: at(2))
-        #expect(word([pull(7, .readyToMerge)], awaited: "P-2") == "To merge" && word([pull(7, .inMergeTrain)]) == "In a train" && word() == "PR open")
+        #expect(word([pull(7, .readyToMerge)], awaited: "P-2") == "To merge" && word() == "PR open")
         try register.settle(id, [pull(7, .closed)], at: at(3))
         #expect(register.item(id)?.stage == .build && word() == "Idle", "closed without a merge")
         try register.settle(id, [pull(7, .open), pull(7, .merged, merged: 3, repository: "web")], at: at(4))

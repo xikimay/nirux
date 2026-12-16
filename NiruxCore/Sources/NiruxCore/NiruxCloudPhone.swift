@@ -138,6 +138,7 @@ extension NiruxCloudClient {
 /// when it runs out or the server turns it down.
 public actor PhoneLink {
     public nonisolated let phone: NiruxCloud.PairedPhone
+    public nonisolated let pairingID: String
     private let key: any DeviceKey
     private let transport: NiruxCloudClient.Transport
     private let now: @Sendable () -> Date
@@ -151,51 +152,61 @@ public actor PhoneLink {
         transport: @escaping NiruxCloudClient.Transport = NiruxCloudClient.network, now: @escaping @Sendable () -> Date = Date.init
     ) {
         self.phone = phone
+        self.pairingID = NiruxCloud.Pairing.identifier(key)
         self.key = key
         self.held = token
         self.transport = transport
         self.now = now
     }
 
-    /// Runs `body` signed in; a token the server refuses is replaced once.
-    public func call<Answer: Sendable>(_ body: @Sendable (NiruxCloudClient) async throws -> Answer) async throws -> Answer {
-        let used = try await current()
+    /// Recheck the caller before signing in and before each attempt, including the retry after a 401.
+    public func call<Answer: Sendable>(
+        checking check: (@Sendable () async throws -> Void)? = nil,
+        _ body: @Sendable (NiruxCloudClient) async throws -> Answer
+    ) async throws -> Answer {
+        let used = if let fresh { fresh } else { try await signIn(checking: check) }
+        try await check?()
         do {
             return try await body(client(used))
         } catch NiruxCloudClient.Failure.answered(401, _) {
-            if let held, held != used { return try await body(client(held)) }
-            return try await body(client(try await signIn()))
+            let renewed = if let held, held != used { held } else { try await signIn(checking: check) }
+            try await check?()
+            return try await body(client(renewed))
         }
     }
 
-    private func current() async throws -> NiruxCloud.DeviceToken {
+    private var fresh: NiruxCloud.DeviceToken? {
         let ends = held.flatMap { try? Date($0.expiresAt, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) }
-        let fresh = ends.map { $0.addingTimeInterval(-60) > now() }
-        if fresh == true, let held { return held }
-        return try await signIn()
+        guard let ends, ends.addingTimeInterval(-60) > now() else { return nil }
+        return held
     }
 
-    private func signIn() async throws -> NiruxCloud.DeviceToken {
+    private func signIn(checking check: (@Sendable () async throws -> Void)?) async throws -> NiruxCloud.DeviceToken {
         if waiting != nil {
             if let token = try await withCheckedThrowingContinuation({ waiting?.append($0) }) { return token }
-            return try await signIn()
+            return try await signIn(checking: check)
         }
         waiting = []
         let token: Result<NiruxCloud.DeviceToken, any Error>
-        do { token = .success(try await askToken()) } catch { token = .failure(error) }
+        do { token = .success(try await askToken(checking: check)) } catch { token = .failure(error) }
         if case .success(let fresh) = token { held = fresh }
         // Why: a sign-in cancelled with its caller fails no other call: each waiting one signs in again (nil).
-        let shared: Result<NiruxCloud.DeviceToken?, any Error> = if case .failure = token, Task.isCancelled { .success(nil) } else { token.map { $0 } }
+        let shared: Result<NiruxCloud.DeviceToken?, any Error>
+        if case .failure(let error) = token, Task.isCancelled || error is CancellationError {
+            shared = .success(nil)
+        } else {
+            shared = token.map { $0 }
+        }
         for waiter in waiting ?? [] { waiter.resume(with: shared) }
         waiting = nil
         return try token.get()
     }
 
-    private func askToken() async throws -> NiruxCloud.DeviceToken {
+    private func askToken(checking check: (@Sendable () async throws -> Void)?) async throws -> NiruxCloud.DeviceToken {
         do {
-            return try await client(nil).signIn(phone.device, key: key)
+            return try await client(nil).signIn(phone.device, key: key, checking: check)
         } catch let failure as NiruxCloudClient.Failure where failure.saysTheChallengeExpired {
-            return try await client(nil).signIn(phone.device, key: key)
+            return try await client(nil).signIn(phone.device, key: key, checking: check)
         }
     }
 

@@ -97,7 +97,7 @@ public struct ProductTask: Identifiable, Equatable, Sendable {
     public struct PullRequest: Equatable, Sendable {
         public enum Standing: String, Codable, Sendable {
             case open, closed, merged
-            /// A nightly carries it; of a repository that ships none, as soon as merged.
+            /// A nightly carries it.
             case carried
         }
 
@@ -110,6 +110,7 @@ public struct ProductTask: Identifiable, Equatable, Sendable {
         public internal(set) var mergedAt: Date?
 
         public var isMerged: Bool { standing == .merged || standing == .carried }
+        var repository: Substring { url.prefix(upTo: url.range(of: "/pull/")?.lowerBound ?? url.endIndex) }
 
         /// A merge is final: nothing but a nightly follows it.
         func takes(_ next: Standing) -> Bool {
@@ -241,13 +242,31 @@ extension ProductTask {
     /// Its sessions' pull requests merged, and none is open.
     public var isMerged: Bool { pullRequests.contains(where: \.isMerged) && !pullRequests.contains { $0.standing == .open } }
 
+    /// What Nirux still has to read, once a person checked the rest.
+    public var awaited: Criterion? { unchecked == nil ? brief.criteria.first { !holds($0) } : nil }
+
+    /// Whether someone changed it since `read`: what Nirux notes of its pull requests is nobody's change.
+    public func isRewritten(since read: Self) -> Bool {
+        events.filter { $0.by != .nirux } != read.events.filter { $0.by != .nirux }
+    }
+
     public func verdict(on criterion: Criterion) -> Check? { verdicts[criterion.text] }
 
     public func holds(_ criterion: Criterion) -> Bool {
         switch criterion.means {
         case .attestation: verdict(on: criterion)?.passed == true
         case .merged: isMerged
-        case .nightly: isMerged && !pullRequests.contains { $0.standing == .merged }
+        case .nightly: isMerged && isCarried
+        }
+    }
+
+    /// A nightly carries all its repository merged before: one merged into another pull request's branch is in no
+    /// changelog. A train can merge several in the same second, which doesn't say which came first.
+    private var isCarried: Bool {
+        let shipped = Dictionary(grouping: pullRequests.filter { $0.standing == .carried }, by: \.repository)
+            .mapValues { $0.compactMap(\.mergedAt).max() ?? .distantPast }
+        return !shipped.isEmpty && pullRequests.filter { $0.standing == .merged }.allSatisfy { merged in
+            shipped[merged.repository].map { (merged.mergedAt ?? merged.firstSeen) < $0 } ?? true
         }
     }
 
