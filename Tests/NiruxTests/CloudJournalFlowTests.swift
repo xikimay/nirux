@@ -124,6 +124,52 @@ final class CloudJournalFlowTests: XCTestCase {
         }
     }
 
+    func testDirectOfflineOfferSurvivesOnlyTheSameCodexProcess() throws {
+        for replace in [false, true] {
+            let session = UUID().uuidString.lowercased()
+            let args = ["resume", session]
+            try withTask(.codex, workerCommand: { $0.command(named: "codex", arguments: args) }) { harness, task, cloud, worker in
+                let shell = harness.shell
+                shell.cloudJournalCenter.retryDelay = 0
+                let pty = try XCTUnwrap(task.columns.first?.pty)
+                let original = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot()))
+                var requests: [String] = []
+                shell.sideEffects.queueCodexMessage = { request, done in requests.append(request.message); done(.queued) }
+                cloud.version = 7
+                cloud.direct = true
+                try show(task, true)
+                sync(harness, until: "first process offers send") { cloud.mode == "send" }
+                let target = try XCTUnwrap(cloud.offered)
+                let line = try XCTUnwrap(task.cloudJournal?.line.key)
+                let box = try XCTUnwrap(shell.cloudJournalCenter.mail[line])
+                harness.waitUntil("poll returned") { !box.busy }
+                cloud.queuedTarget = target
+                cloud.directText = "Only for the first process"
+                cloud.isDown = true
+                let polls = cloud.polls
+                if replace {
+                    XCTAssertEqual(kill(original.instance.pid, SIGTERM), 0)
+                    harness.waitUntil("original exited") { !ProcessSnapshot().contains(original.instance) }
+                    pty.sendRaw("(" + worker.command(named: "codex", arguments: args) + ")\r")
+                    harness.waitUntil("another process resumed the same thread") {
+                        guard let next = pty.foregroundProcess(snapshot: harness.shownReading()) else { return false }
+                        return next.name == "codex" && next.instance != original.instance
+                    }
+                }
+                pty.onProgramStatus?(.init(state: .idle, kind: nil, message: nil, agent: .codex))
+                sync(harness, until: "offline request") { cloud.missed > 0 }
+                XCTAssertEqual(cloud.polls, polls)
+                cloud.isDown = false
+                box.next = .distantPast
+                sync(harness, until: "back online") { cloud.polls > polls && cloud.mode == "send" }
+                harness.waitUntil("delivery settled") { !box.busy }
+                XCTAssertEqual(cloud.offered == target, !replace)
+                XCTAssertEqual(cloud.takes, replace ? 0 : 1)
+                XCTAssertEqual(requests, replace ? [] : ["Only for the first process"])
+            }
+        }
+    }
+
     func testDirectCodexUsesOnlyTheProvenQueueAndWaitsForActivity() throws {
         try withCodexTask(prompt: "Review") { harness, task, cloud, worker in
             cloud.version = 7
@@ -2491,6 +2537,7 @@ private final class JournalCloud {
     var mode: String?
     var offered: String?
     var directText: String?
+    var queuedTarget: String?
     var polls = 0
     var onTake: (() throws -> Void)?
     var takes = 0
@@ -2546,6 +2593,7 @@ private final class JournalCloud {
                 polls += 1
                 offered = (body["capability"] as? [String: Any])?["target"] as? String
                 mode = (body["capability"] as? [String: Any])?["mode"] as? String
+                if let queuedTarget, offered != queuedTarget || mode != "send" { directText = nil }
                 guard let mode, let offered, let directText else { return try reply([:]) }
                 let message: [String: Any] = ["target": offered, "mode": mode, "id": directID, "text": directText, "images": []]
                 return try reply(["head": message])

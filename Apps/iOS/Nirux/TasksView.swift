@@ -438,6 +438,7 @@ private struct ReplySheet: View {
     var body: some View {
         let task = request.task
         let wait = request.wait
+        let activation = list.notes.activation
         let text = list.notes.draftText(task.id, wait: wait.id)
         let photos = list.notes.draftPhotos(task.id, wait: wait.id, preparing: $preparation)
         NavigationStack {
@@ -448,7 +449,7 @@ private struct ReplySheet: View {
                 Section {
                     ReplyPhotoPreviews(photos: photos)
                     TextField("Reply", text: text, axis: .vertical).lineLimit(3...8)
-                    ReplyPhotoPicker(photos: photos, link: list.link)
+                    ReplyPhotoPicker(photos: photos, support: .check(list.link), notes: list.notes, activation: activation)
                 } header: {
                     Text("Your reply")
                 } footer: {
@@ -464,16 +465,19 @@ private struct ReplySheet: View {
                     Button("Send") {
                         let draft = text.wrappedValue
                         let attachments = photos.wrappedValue
-                        guard !sending, attachments.canSend(draft) else { return }
+                        guard list.notes.isActive(activation), !sending, attachments.canSend(draft) else { return }
                         let submission = ThreadSubmission(
                             after: list.journal(of: task).last?.seq ?? 0, wait: wait.id,
                             text: draft, images: attachments.pictures.map(\.id)
                         )
                         sending = true
                         Task {
-                            said = await list.reply(submission.message, pictures: attachments.pictures, to: task, target: .wait(wait)) {
+                            guard list.notes.isActive(activation) else { return }
+                            let result = await list.reply(submission.message, pictures: attachments.pictures, to: task, target: .wait(wait)) {
                                 list.waits(task)
                             }
+                            guard list.notes.isActive(activation) else { return }
+                            said = result
                             if said == nil {
                                 list.notes.clearSubmitted(submission, in: task.id)
                                 dismiss()
