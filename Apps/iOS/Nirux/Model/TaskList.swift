@@ -2,8 +2,7 @@ import Foundation
 import NiruxCore
 import Observation
 
-/// The server's tasks as the phone shows them: each one not stopped read
-/// with its journal, which is kept and read on from its end.
+/// A pairing's sessions and the journals read incrementally for them.
 @MainActor @Observable
 final class TaskList {
     private(set) var tasks: [NiruxCloud.TaskSummary] = []
@@ -96,8 +95,10 @@ final class TaskList {
     struct Home {
         let agents: [AgentRow]
         let groups: [Group]
+        let history: [Group]
         var taskCount: Int { groups.reduce(0) { $0 + $1.tasks.count } }
-        var isEmpty: Bool { agents.isEmpty && groups.isEmpty }
+        var historyCount: Int { history.reduce(0) { $0 + $1.tasks.count } }
+        var isEmpty: Bool { agents.isEmpty && groups.isEmpty && history.isEmpty }
         var ordered: [NiruxCloud.TaskSummary] { agents.compactMap(\.task) + groups.flatMap(\.tasks) }
     }
 
@@ -120,6 +121,19 @@ final class TaskList {
         return cards.filter { $0.space.id == shownSpace.id }
     }
 
+    /// A resume can still be queued while the listing says "stopped".
+    private var pendingSends: Set<String> {
+        var pending = sendingDirect.union(sendingMessages).union(messageAttempts.keys)
+        pending.formUnion(answering.map(\.task))
+        for letter in notes.value.letters where letter.message != nil {
+            switch letter.phase {
+            case .recorded(.cancelled), .recorded(.delivered), .recorded(.active): break
+            default: pending.insert(letter.task)
+            }
+        }
+        return pending
+    }
+
     func home(_ filter: Filter, matching query: String) -> Home {
         let kept = found(query).filter { task in
             switch filter {
@@ -137,18 +151,29 @@ final class TaskList {
             }
         }
         let cardsBySpace = Dictionary(grouping: visible, by: { $0.space.id })
+        let pending = pendingSends
         var agents: [AgentRow] = []
         var groups: [Group] = []
+        var history: [Group] = []
         for space in spaces.map(Optional.some) + [nil] {
             let rows = bySpace[space?.id] ?? []
             agents += rows.filter { $0.role?.kind == .agent }.map { .journal(identities[$0.id] ?? $0.id, $0) }
             if let space { agents += (cardsBySpace[space.id] ?? []).map(AgentRow.card) }
-            let ordinary = rows.filter { $0.role == nil }
+            var ordinary: [NiruxCloud.TaskSummary] = []
+            var stopped: [NiruxCloud.TaskSummary] = []
+            for task in rows where task.role == nil {
+                if Self.status(task) == .stopped, task.owner == task.wanted, !pending.contains(task.id) {
+                    stopped.append(task)
+                } else {
+                    ordinary.append(task)
+                }
+            }
             if !ordinary.isEmpty {
                 groups.append(Group(space: space, tasks: ordinary.sorted { activity($0).priority < activity($1).priority }))
             }
+            if !stopped.isEmpty { history.append(Group(space: space, tasks: stopped)) }
         }
-        return Home(agents: agents.sorted { activity($0).priority < activity($1).priority }, groups: groups)
+        return Home(agents: agents.sorted { activity($0).priority < activity($1).priority }, groups: groups, history: history)
     }
 
     enum Activity {
@@ -188,6 +213,7 @@ final class TaskList {
     }
 
     func activity(_ task: NiruxCloud.TaskSummary) -> Activity {
+        if task.role == nil, Self.status(task) == .stopped { return .stopped }
         if needsYou(task) { return .asking }
         if waits(task).contains(where: { isAnswered($0, in: task) }) { return .received }
         if Self.status(task) == .needsYou, !unread.contains(task.id) { return .idle }
@@ -300,7 +326,10 @@ final class TaskList {
             }
             flushOutbox()
             (landed, self.listed, readAt) = (load, load, .now)
-            let followed = tasks.filter { Self.status($0) != .stopped || notes.value.follows($0.id) }.map { ($0.id, journals[$0.id] ?? []) }
+            let pending = pendingSends
+            let followed = tasks.filter {
+                Self.status($0) != .stopped || notes.value.follows($0.id) || pending.contains($0.id)
+            }.map { ($0.id, journals[$0.id] ?? []) }
             let kept = Set(followed.map(\.0))
             journals = journals.filter { kept.contains($0.key) }
             digests = digests.filter { kept.contains($0.key) }

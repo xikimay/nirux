@@ -1,8 +1,6 @@
 import NiruxCore
 import SwiftUI
 
-/// Every task of the space picked, or of all, in one list: filtered to
-/// what needs the user, or searched by pulling down or with the magnifier.
 struct TasksView: View {
     @Bindable var list: TaskList
     let phone: Phone
@@ -23,6 +21,7 @@ struct TasksView: View {
     @State private var filter = TaskList.Filter.all
     @State private var query = ""
     @State private var searching = false
+    @State private var historyExpanded = false
     @State private var selected: Asked?
     @State private var folded = false
     @AppStorage("animatesInterface") private var animates = true
@@ -100,7 +99,7 @@ struct TasksView: View {
                     ProgressView()
                 } else if home.isEmpty && list.failure == nil && !list.incomplete {
                     Group {
-                        if !query.isEmpty {
+                        if hasQuery {
                             ContentUnavailableView.search(text: query)
                         } else if filter == .followed {
                             ContentUnavailableView(
@@ -121,7 +120,9 @@ struct TasksView: View {
             }
             .navigationTitle("Sessions")
             .navigationBarTitleDisplayMode(multiple ? .inline : .automatic)
-            .searchable(text: $query, isPresented: $searching, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Tasks, spaces, agents")
+            .searchable(text: $query, isPresented: $searching, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "All spaces, including history")
+            .onChange(of: list.shownSpace?.id) { historyExpanded = false }
+            .onChange(of: filter) { historyExpanded = false }
             .toolbar {
                 if !multiple {
                     ToolbarItem(placement: .topBarLeading) { spaceMenu }
@@ -211,6 +212,12 @@ struct TasksView: View {
             filters
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
+            if foldsHistory && !home.history.isEmpty {
+                historyButton(home)
+                if historyExpanded {
+                    taskSections(home.history, history: true)
+                }
+            }
             if !home.agents.isEmpty {
                 Section {
                     ForEach(home.agents) { agent in
@@ -224,15 +231,64 @@ struct TasksView: View {
                     agentHeader(home, scroll: scroll)
                 }
             }
-            ForEach(home.groups) { group in
-                Section {
-                    ForEach(group.tasks, id: \.id) { task in row(task) }
-                } header: {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        if group.id == home.groups.first?.id {
-                            Text("Tasks").font(.title2.bold()).foregroundStyle(Color.primary)
+            taskSections(home.groups, history: false)
+            if !foldsHistory {
+                taskSections(home.history, history: true)
+            }
+        }
+        .animation(moves && !searching ? .snappy(duration: 0.4) : nil, value: home.agents.map(\.id))
+        .listSectionSpacing(12)
+        .scrollContentBackground(.hidden)
+        .background(HomeBackground())
+    }
+
+    private var hasQuery: Bool { query.contains { !$0.isWhitespace } }
+    private var foldsHistory: Bool { filter == .all && !hasQuery }
+
+    private func historyButton(_ home: TaskList.Home) -> some View {
+        Button {
+            historyExpanded.toggle()
+        } label: {
+            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+            layout {
+                if home.groups.isEmpty && home.agents.isEmpty && !list.incomplete && list.failure == nil {
+                    Text("No current tasks").foregroundStyle(.secondary)
+                } else if historyExpanded && !home.groups.isEmpty {
+                    Text("Tasks · \(home.taskCount)").foregroundStyle(.secondary)
+                }
+                if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+                HStack(spacing: 6) {
+                    Label("History · \(home.historyCount)", systemImage: "clock.arrow.circlepath")
+                    Image(systemName: historyExpanded ? "chevron.up" : "chevron.down")
+                        .font(.caption.bold()).accessibilityHidden(true)
+                }
+                .foregroundStyle(.tint)
+            }
+            .font(.subheadline.weight(.medium))
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(historyExpanded ? "Expanded" : "Collapsed")
+        .listRowBackground(Color.clear)
+        .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+    }
+
+    private func taskSections(_ groups: [TaskList.Group], history: Bool) -> some View {
+        ForEach(groups) { group in
+            Section {
+                ForEach(group.tasks, id: \.id) { task in row(task, history: history) }
+            } header: {
+                let showTitle = (!history || !foldsHistory) && group.id == groups.first?.id
+                let showSpace = list.shownSpace == nil || hasQuery
+                if showTitle || showSpace {
+                    let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) :
+                        AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+                    layout {
+                        if showTitle {
+                            Text(history ? "History" : "Tasks").font(.title2.bold()).foregroundStyle(Color.primary)
                         }
-                        if list.shownSpace == nil || group.id != list.shownSpace?.id || !query.isEmpty {
+                        if showSpace {
                             Label(group.space?.name ?? "No Space", systemImage: "square.stack.3d.up")
                                 .font(.subheadline.weight(.medium)).foregroundStyle(Color.secondary)
                         }
@@ -241,10 +297,6 @@ struct TasksView: View {
                 }
             }
         }
-        .animation(moves && !searching ? .snappy(duration: 0.4) : nil, value: home.agents.map(\.id))
-        .listSectionSpacing(12)
-        .scrollContentBackground(.hidden)
-        .background(HomeBackground())
     }
 
     private func agentHeader(_ home: TaskList.Home, scroll: ScrollViewProxy) -> some View {
@@ -311,13 +363,13 @@ struct TasksView: View {
         }
     }
 
-    private func row(_ task: NiruxCloud.TaskSummary, agent: AgentRow? = nil) -> some View {
+    private func row(_ task: NiruxCloud.TaskSummary, agent: AgentRow? = nil, history: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             NavigationLink(value: SessionRoute(id: task.id, binding: agent.flatMap { list.binding(for: $0.id) })) {
                 if let agent {
                     AgentTitle(agent: agent, activity: list.activity(task), step: list.digests[task.id]?.steps.last, animates: moves)
                 } else {
-                    TaskTitle(task: task, activity: list.activity(task))
+                    TaskTitle(task: task, activity: list.activity(task), history: history)
                 }
                 Spacer(minLength: 4)
                 if list.notes.value.hasDraft(task.id) {
@@ -420,6 +472,7 @@ private struct TaskDestination: View {
 struct TaskTitle: View {
     let task: NiruxCloud.TaskSummary
     let activity: TaskList.Activity
+    let history: Bool
 
     var body: some View {
         HStack(spacing: 10) {
@@ -432,6 +485,11 @@ struct TaskTitle: View {
                 Text(task.title).font(.headline)
                 Text(Self.line(task, status: nil) + " · " + activity.title)
                     .font(.footnote).foregroundStyle(.secondary)
+                if task.owner != task.wanted {
+                    Text("Transfer pending").font(.footnote)
+                } else if activity == .stopped && !history {
+                    Text("Check delivery").font(.footnote)
+                }
             }
         }
     }
