@@ -48,15 +48,53 @@ struct LinearSyncTests {
         #expect(sync.step(for: try issue("duplicate"), at: .build) == .conflict(status("doing")), "changed again since")
     }
 
+    private func linkedTask() throws -> ProductTask {
+        var register = ProductRegister()
+        let id = UUID()
+        try register.add(.init(title: "Pair", linearURL: "https://linear.app/demo/issue/DEM-12"), id: id, at: Date())
+        return try #require(register.item(id))
+    }
+
     @Test func aStatusSetWithoutAnAnswerIsNoOneElsesChange() throws {
+        let task = try linkedTask()
+        let source = LinearSync.Source(task, access: "first")
         var sync = sync
         sync.agree(on: try issue("todo"), at: .brief)
-        sync.ask(status("doing"), of: try issue("todo"))
-        #expect(sync.step(for: try issue("doing"), at: .delivered) == .send(status("done")))
+        sync.ask(status("doing"), of: try issue("todo"), requestID: UUID(), from: source)
+        #expect(sync.step(for: try issue("doing"), at: .delivered, from: source) == .send(status("done")))
+        #expect(sync.step(for: try issue("doing"), at: .delivered, from: .init(task, access: "second")) == .conflict(status("done")))
         #expect(sync.step(for: try issue("todo"), at: .delivered) == .send(status("done")), "it never arrived")
         #expect(sync.step(for: try issue("canceled"), at: .delivered) == .conflict(status("done")))
         sync.agree(on: try issue("doing"), at: .build)
         #expect(sync.step(for: try issue("todo"), at: .delivered) == .conflict(status("done")))
+    }
+
+    @Test func aRefusalOnlyClearsTheMatchingAttempt() throws {
+        let todo = try issue("todo"), doing = try issue("doing")
+        let first = UUID(), second = UUID()
+        let task = try linkedTask()
+        let source = LinearSync.Source(task, access: "one")
+        var sync = sync
+        sync.agree(on: todo, at: .brief)
+        let agreed = sync
+        sync.ask(status("doing"), of: todo, requestID: first, from: source)
+        sync.ask(status("doing"), of: todo, requestID: second, from: source)
+        var current = try JSONDecoder().decode(LinearSync.self, from: JSONEncoder().encode(sync))
+        let stale = current.refuse(first, of: todo, from: source)
+        let otherTeam = current.refuse(second, of: try issue("todo", team: "t2"), from: source)
+        let otherIssue = current.refuse(second, of: try issue("todo", id: "b2"), from: source)
+        let otherAccess = current.refuse(second, of: todo, from: .init(task, access: "two"))
+        #expect(!stale && !otherTeam && !otherIssue && !otherAccess)
+        #expect(current == sync)
+        let refused = current.refuse(second, of: todo, from: source)
+        #expect(refused)
+        #expect(current == agreed)
+        #expect(current.step(for: doing, at: .delivered, from: source) == .conflict(status("done")))
+        let repeated = current.refuse(second, of: todo, from: source)
+        sync.turnOff(team: "t1")
+        let stopped = sync.refuse(second, of: todo, from: source)
+        #expect(!repeated && !stopped)
+        #expect(sync == LinearSync())
     }
 
     @Test func anIssuePutAwayIsLeftAloneAndOneThatChangedTeamStartsAgain() throws {
