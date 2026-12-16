@@ -47,6 +47,7 @@ extension ProductTask {
             public let state: State
             public let mergedAt: Date?
 
+            public var sources: Set<String> = []
             public let head: String?
             public let tests: [TestRun]?
             public let build: Int?
@@ -135,7 +136,9 @@ extension ProductTask {
         if !isEngaged { return Reading(.yours, "To take", "The Lead proposes this brief") }
         if let check, !check.passed { return Reading(.failed, "Retry", "Its last check failed", since: check.date) }
         for result in [TestRun.Result.pending, .cancelled, .skipped, .neutral] {
-            if let pull = active.first(where: { pull in pull.tests.contains { $0.result == result } }) {
+            if let pull = active.first(where: { pull in
+                (!pull.isMerged || result.blocksAfterMerge) && pull.tests.contains { $0.result == result }
+            }) {
                 let action = result == .pending ? "CI pending" : "CI \(result.rawValue)"
                 return Reading(.waiting, action, "#\(pull.number) · \(action) · \(pull.head?.prefix(8) ?? "")")
             }

@@ -27,7 +27,7 @@ extension ProductTask.Event {
         case .checked(let criterion, let passed, let seen):
             ([(passed ? "checked" : "failed") + " “\(criterion)”", seen.note] + [seen.build, seen.device].filter { !$0.isEmpty })
                 .joined(separator: " · ")
-        case .pullRequest(let number, _, let standing, _): "read #\(number): \(standing == .carried ? "in a nightly" : standing.rawValue)"
+        case .pullRequest(let number, _, let standing, _, _): "read #\(number): \(standing == .carried ? "in a nightly" : standing.rawValue)"
         case .again(let criterion): "asks “\(criterion)” again: it was checked before the last merge"
         case .headChanged(let criterion): "asks “\(criterion)” again after a new commit"
         case .delivered(let version): "confirmed the delivery in \(version)"

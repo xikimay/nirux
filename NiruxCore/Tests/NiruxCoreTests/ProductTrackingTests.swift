@@ -64,6 +64,39 @@ struct ProductTrackingTests {
         #expect(try Data(contentsOf: store.previousURL) == bytes)
     }
 
+    @Test func undoKeepsUnattributedNewMergesAndRequiresFreshVerification() throws {
+        var register = ProductRegister()
+        let launch = try register.reserve(request, signature: "work", taskID: id, workspace: "mac", at: at)
+        try register.started(.init(id: launch.workspace, title: "Mac"), on: id, at: at)
+        func pull(_ number: Int, after seconds: Double) -> ProductTask.Evidence.PullRequest {
+            .init(number: number, url: "https://github.com/o/r/pull/\(number)", state: .merged,
+                  mergedAt: at.addingTimeInterval(seconds), head: String(repeating: String(number), count: 40))
+        }
+        let first = pull(7, after: 1)
+        try register.settle(id, [first], at: at.addingTimeInterval(2))
+        let check = ProductTask.Change.checked(criterion: "The reply arrives", passed: true, seen: .init(note: "On the phone"))
+        try register.record(check, on: id, at: at.addingTimeInterval(3))
+        try register.associate([.init(id: "extra", title: "Notes only")], on: id, by: .lead, at: at.addingTimeInterval(4))
+        var unchanged = register
+        try unchanged.undoLinks(on: id, at: at.addingTimeInterval(5))
+        #expect(unchanged.item(id)?.isProven == true)
+        try register.settle(id, [first, pull(8, after: 5)], at: at.addingTimeInterval(6))
+        try register.undoLinks(on: id, at: at.addingTimeInterval(7))
+        let deliver = ProductTask.Change.delivered(version: "1.0")
+        let reopened = try JSONDecoder().decode(ProductRegister.self, from: JSONEncoder().encode(register))
+        for state in [register, reopened] {
+            var attempt = state
+            let item = try #require(state.item(id))
+            #expect(item.sessions.map(\.id) == ["mac"])
+            #expect(item.pullRequests.map(\.number) == [7, 8])
+            #expect(!item.isProven)
+            #expect(throws: ProductRegister.Problem.self) { try attempt.record(deliver, on: id, at: at.addingTimeInterval(8)) }
+        }
+        try register.record(check, on: id, at: at.addingTimeInterval(9))
+        try register.record(deliver, on: id, at: at.addingTimeInterval(10))
+        #expect(register.item(id)?.stage == .delivered)
+    }
+
     @Test func onlyAPersonCanResolveSuggestedLinks() throws {
         var register = ProductRegister()
         try register.add(.init(title: "History"), id: id, by: .lead, at: at)

@@ -62,8 +62,13 @@ extension ProductTask {
         for read in found {
             let prior = pullRequests.first { $0.url == read.url }
             if prior?.isMerged == true && !read.state.isMerged { continue }
-            if prior?.takes(read.state.standing) ?? true {
-                add(.pullRequest(number: read.number, url: read.url, standing: read.state.standing, mergedAt: read.mergedAt), by: .nirux, at: date)
+            let known = prior?.sources ?? []
+            let track = canUndoLinks && (prior == nil || !known.isEmpty)
+            let sources = track ? read.sources.subtracting(known) : []
+            if !sources.isEmpty || (prior?.takes(read.state.standing) ?? true) {
+                let standing = prior?.standing == .carried ? .carried : read.state.standing
+                add(.pullRequest(number: read.number, url: read.url, standing: standing, mergedAt: read.mergedAt,
+                                 sources: sources.isEmpty ? nil : sources), by: .nirux, at: date)
             }
             if let sha = read.head, prior?.head != sha || (read.tests != nil && prior?.tests != read.tests) {
                 if let head = prior?.head, head != sha, !isClosed {

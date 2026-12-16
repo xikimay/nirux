@@ -48,7 +48,7 @@ The row points to the next action, such as **Reply**, **Fix CI**, **To verify** 
 
 Nirux uses the workspace’s PR while it is open. Once a session closes it follows the PR URLs in the journal and session history. Product reads on opening and Nirux refreshes open tasks about once a minute while the app is active, even with Product closed. If neither source ever recorded the PR, Nirux has no URL to follow. Offline, the last saved evidence remains.
 
-GitHub check runs and commit statuses are read for the PR’s head SHA. A rerun replaces the previous run of that job. Pending, skipped, neutral, cancelled and failed checks remain distinct from passed checks. A result for an earlier SHA cannot fill a new head. The nightly build number comes from a changelog entry matching both repository and PR number. A merge alone supplies neither a build number nor a delivery confirmation.
+GitHub check runs and commit statuses are read for the PR’s head SHA. A retry replaces the earlier attempt of that job. If a separate workflow run skips every job, Product also shows the result it would hide. After merge, skipped and neutral jobs stay in the details while the row shows the next action. Pending, skipped, neutral, cancelled and failed checks remain distinct from passed checks. A result for an earlier SHA cannot fill a new head. The nightly build number comes from a changelog entry matching both repository and PR number. A merge alone supplies neither a build number nor a delivery confirmation.
 
 ### Example in a test space
 
@@ -119,7 +119,7 @@ The Lead sees Product tools even when the register is empty. The Lead chooses th
 
 Call `link_product` without arguments for the space’s open and archived workspace IDs. For known work, pass e.g. `{"task":"P-8","sessions":["mac-id","web-id"]}`. Nirux rechecks every ID in this space at write time. Repeating the same links adds nothing. Titles and conversation text never select a match.
 
-For uncertain links, add `"suggest":true`. A session already attached to another brief also goes to review. Choose **Link** or **Dismiss** in Product. **Undo links** reverses the most recent association while preserving history and notes. New work, verification or a change to the brief can end that option. After a dismissal or undo, only the user can link those sessions again to that brief.
+For uncertain links, add `"suggest":true`. A session already attached to another brief also goes to review. Choose **Link** or **Dismiss** in Product. **Undo links** reverses the most recent association while preserving history and notes. A new PR stays if a remaining session brought it or could have brought it. Changed evidence requires fresh verification. New work, verification or a change to the brief can end that option. After a dismissal or undo, only the user can link those sessions again to that brief.
 
 ## Storage
 

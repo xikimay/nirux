@@ -295,9 +295,10 @@ final class ProductEvidenceTests: XCTestCase {
             var pr = info(7, .merged, mergedAt: Date().timeIntervalSince1970)
             pr.headRefOid = head
             workspace.prInfo = pr
-            shell.productCheck = { url, sha in
-                url == Self.url(7) && sha == head ? [.init("Tests", .passed, run: 123)] : nil
-            }
+            let tests = ProductEvidence.tests(.init(runs: [
+                run(1, 101, "test (selected)", "SUCCESS"), run(2, 101, "riders", "SKIPPED")
+            ]))
+            shell.productCheck = { url, sha in url == Self.url(7) && sha == head ? tests : nil }
             let cache = URL(fileURLWithPath: harness.root).appendingPathComponent("changelog.json")
             let published = try JSONEncoder().encode(Changelog(entries: [
                 .init(pullRequest: 7, title: "Phone replies", why: nil, kind: .new, build: 202612160100)
@@ -307,19 +308,24 @@ final class ProductEvidenceTests: XCTestCase {
                                                    cache: cache, load: { _ in published }, onChange: {})
             shell.showProductRegister()
             let view = try XCTUnwrap(shell.productRegister)
-            harness.waitUntil("Commit checks reach the inspector") { view.selected?.pullRequests.first?.tests.first?.run == 123 }
+            harness.waitUntil("Commit checks reach the inspector") { view.selected?.pullRequests.first?.tests == tests }
             let ready = try XCTUnwrap(view.selected)
             XCTAssertEqual(ready.stage, .proof)
             XCTAssertEqual(ready.pullRequests.first?.build, 202612160100)
             XCTAssertNil(ready.delivery)
+            XCTAssertEqual(tests.map(\.result), [.skipped, .passed])
+            XCTAssertEqual(view.status(ready).word, "To verify")
             XCTAssertFalse(ready.events.contains { $0.by == .user })
             view.verify(ready)
             try answer(harness, "Record") { root in
                 try XCTUnwrap(UIFlowHarness.descendant(of: root, as: NSPopUpButton.self)).selectItem(withTitle: "Passed")
                 try XCTUnwrap(UIFlowHarness.descendant(of: root, as: NSTextView.self) { $0.isEditable }).string = "Both devices received a reply"
             }
-            XCTAssertNil(view.selected?.delivery)
-            view.verify(try XCTUnwrap(view.selected))
+            let verified = try XCTUnwrap(view.selected)
+            XCTAssertNil(verified.delivery)
+            XCTAssertEqual(verified.reading(.init()).word, "Verified")
+            XCTAssertEqual(view.status(verified).word, "Deliver")
+            view.verify(verified)
             try answer(harness, "Mark delivered") { root in
                 try XCTUnwrap(UIFlowHarness.descendant(of: root, as: NSTextField.self) { $0.isEditable }).stringValue = "1.2"
             }
@@ -330,21 +336,98 @@ final class ProductEvidenceTests: XCTestCase {
         }
     }
 
-    func testOnlyLatestRunsForTheCurrentHeadCanAppear() {
-        func run(_ id: Int, _ result: String?) -> MergeQueue.CommitChecks.CheckRun {
-            .init(id: id, name: "Test", workflow: "CI", workflowID: 1, app: "github-actions", workflowRunID: id,
-                  status: result == nil ? "QUEUED" : "COMPLETED", conclusion: result)
-        }
+    private func run(_ job: Int, _ run: Int, _ name: String, _ result: String?) -> MergeQueue.CommitChecks.CheckRun {
+        .init(id: job, name: name, workflow: "Tests", workflowID: 1, app: "github-actions", workflowRunID: run,
+              status: result == nil ? "QUEUED" : "COMPLETED", conclusion: result)
+    }
+
+    func testSeparateSkippedRunPreservesTheRunThatTestedTheCommit() {
+        let first = [run(1, 101, "core", "FAILURE"), run(2, 101, "test (selected)", "SUCCESS")]
+        let empty = [run(3, 102, "core", "SKIPPED"), run(4, 102, "test (selected)", "SKIPPED")]
+        let tests = ProductEvidence.tests(.init(runs: empty + first))
+        XCTAssertEqual(tests.filter { $0.run == 101 }.map(\.result), [.failed, .passed])
+        XCTAssertEqual(tests.filter { $0.run == 102 }.map(\.result), [.skipped, .skipped])
+        let retry = run(5, 101, "core", "SUCCESS")
+        let updated = ProductEvidence.tests(.init(runs: first + empty + [retry]))
+        XCTAssertEqual(updated.filter { $0.name == "Tests / core" }.map(\.result), [.passed])
+        let mixed = ProductEvidence.tests(.init(runs: first + [empty[0], run(4, 102, "test (selected)", "SUCCESS")]))
+        XCTAssertEqual(mixed.map(\.result), [.skipped, .passed])
+    }
+
+    func testOnlyLatestAttemptOfTheSameRunForTheCurrentHeadCanAppear() {
         let url = Self.url(7)
         var news = ProductEvidence.News()
         for (result, expected) in [(nil, ProductTask.TestRun.Result.pending), ("SKIPPED", .skipped), ("CANCELLED", .cancelled),
                                    ("NEUTRAL", .neutral), ("FAILURE", .failed), ("SUCCESS", .passed)] {
-            let runs = ProductEvidence.tests(.init(runs: [run(2, result), run(1, "SUCCESS")]))
+            let runs = ProductEvidence.tests(.init(runs: [run(2, 101, "core", result), run(1, 101, "core", "FAILURE")]))
             news.tested[url] = ("old", runs)
             XCTAssertEqual(news.tests(url, "old")?.map(\.result), [expected])
-            XCTAssertEqual(runs.first?.run, 2)
+            XCTAssertEqual(runs.first?.run, 101)
             XCTAssertNil(news.tests(url, "new"))
         }
+    }
+
+    func testMergedCommitStopsPollingTerminalChecksWithoutInventingSuccess() throws {
+        let id = UUID(), now = Date(), head = String(repeating: "a", count: 40)
+        var register = ProductRegister()
+        try register.add(.init(title: "Replies", criteria: ["Visible"]), id: id, at: now)
+        try register.started(.init(id: "mac", title: "Mac"), on: id, at: now)
+        var merged = info(7, .merged)
+        merged.headRefOid = head
+        let live = ProductEvidence(live: ["mac": merged], past: [:])
+        let archived = ProductEvidence(live: [:], past: ["mac": [.init(number: 7, url: Self.url(7), state: "MERGED")]])
+        for (result, word, refresh) in [(ProductTask.TestRun.Result.pending, "CI pending", true), (.failed, "Fix CI", true),
+                                        (.cancelled, "CI cancelled", true), (.skipped, "To verify", false), (.neutral, "To verify", false)] {
+            try register.settle(id, [.init(merged, build: 202612160100, tests: [.init("Tests", result)])], at: now)
+            let task = try XCTUnwrap(register.item(id))
+            XCTAssertEqual(task.reading(.init()).word, word)
+            XCTAssertFalse(task.isProven)
+            XCTAssertEqual(task.pullRequests.first?.tests.map(\.result), [result])
+            for snapshot in [live, archived] {
+                let news = snapshot.read([task], lookup: { _ in
+                    XCTFail("Already merged")
+                    return .success(nil)
+                }, check: { _, _ in [] })
+                XCTAssertEqual(news.tests(Self.url(7), head) != nil, refresh)
+            }
+        }
+    }
+
+    func testUndoOnlyRemovesPullsExclusiveToTheAddedSessions() throws {
+        let id = UUID(), now = Date()
+        var register = ProductRegister()
+        try register.add(.init(title: "History", criteria: ["Visible"]), id: id, at: now)
+        try register.started(.init(id: "mac", title: "Mac"), on: id, at: now)
+        try register.settle(id, [.init(info(7, .merged))], at: now)
+        try register.record(.checked(criterion: "Visible", passed: true, seen: .init(note: "On #7")), on: id, at: now)
+        try register.associate([.init(id: "web", title: "Web")], on: id, by: .lead, at: now)
+        let web = "https://github.com/o/web/pull/8"
+        let snapshot = ProductEvidence(live: ["mac": info(8, .merged, mergedAt: now.timeIntervalSince1970 + 1)],
+                                       past: ["web": [.init(number: 8, url: web, state: "MERGED")]])
+        let news = ProductEvidence.News(found: [web: .init(number: 8, state: .merged, url: web, head: String(repeating: "b", count: 40))])
+        let reads = snapshot.pulls(try XCTUnwrap(register.item(id)), changelog: nil, news: news)
+        let later = now.addingTimeInterval(2)
+        for macChanged in [false, true] {
+            var current = register
+            try current.settle(id, reads.filter { macChanged || $0.url == web }, at: later)
+            current = try JSONDecoder().decode(ProductRegister.self, from: JSONEncoder().encode(current))
+            try current.undoLinks(on: id, at: later)
+            let task = try XCTUnwrap(current.item(id))
+            XCTAssertEqual(task.sessions.map(\.id), ["mac"])
+            XCTAssertEqual(task.pullRequests.map(\.url), macChanged ? [Self.url(7), Self.url(8)] : [Self.url(7)])
+            XCTAssertEqual(task.isProven, !macChanged)
+            XCTAssertEqual(try JSONDecoder().decode(ProductRegister.self, from: JSONEncoder().encode(current)), current)
+        }
+
+        try register.settle(id, reads.filter { $0.url == web }, at: later)
+        let shared = ProductEvidence(live: [:], past: ["mac": [.init(number: 8, url: web, state: "MERGED")]])
+        let updates = shared.pulls(try XCTUnwrap(register.item(id)), changelog: nil)
+        try register.settle(id, updates, at: later)
+        try register.undoLinks(on: id, at: later)
+        let kept = try XCTUnwrap(register.item(id))
+        XCTAssertEqual(kept.pullRequests.map(\.url), [Self.url(7), web])
+        XCTAssertNil(kept.pullRequests.last?.mergedAt)
+        XCTAssertFalse(kept.isProven)
     }
 
     func testADeliveryWaitsForTheMergeAndAPersonConfirmsWhatChangedUnderTheForm() throws {

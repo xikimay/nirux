@@ -68,8 +68,7 @@ public struct ProductTask: Identifiable, Equatable, Sendable {
         case revision(url: String, sha: String, checks: [TestRun])
         case nightly(url: String, build: Int)
         case checked(criterion: String, passed: Bool, seen: Witness)
-        /// Seen for the first time, or its standing changed.
-        case pullRequest(number: Int, url: String, standing: PullRequest.Standing, mergedAt: Date?)
+        case pullRequest(number: Int, url: String, standing: PullRequest.Standing, mergedAt: Date?, sources: Set<String>? = nil)
         /// Code merged after the check: the criterion is asked again.
         case again(criterion: String)
         case headChanged(criterion: String)
@@ -91,7 +90,16 @@ public struct ProductTask: Identifiable, Equatable, Sendable {
     }
 
     public struct TestRun: Codable, Equatable, Sendable {
-        public enum Result: String, Codable, Sendable { case pending, failed, skipped, passed, cancelled, neutral }
+        public enum Result: String, Codable, Sendable {
+            case pending, failed, skipped, passed, cancelled, neutral
+
+            public var blocksAfterMerge: Bool {
+                switch self {
+                case .pending, .failed, .cancelled: true
+                case .passed, .skipped, .neutral: false
+                }
+            }
+        }
         public let name: String
         public let result: Result
         public let run: Int?
@@ -155,6 +163,7 @@ public struct ProductTask: Identifiable, Equatable, Sendable {
         /// What tells it from the others: a space has several repositories.
         public let url: String
         public let firstSeen: Date
+        var sources: Set<String> = []
         public internal(set) var standing: Standing
         /// GitHub's word; without it, when Nirux saw an open one merged. Nil for one first seen merged at no known time.
         public internal(set) var mergedAt: Date?
@@ -216,9 +225,14 @@ public struct ProductTask: Identifiable, Equatable, Sendable {
         case .revertedLinks:
             if let previous = beforeLinks.popLast() {
                 sessions = previous.sessions
-                let retained = previous.pulls.map { old in pullRequests.first(where: { $0.url == old.url }) ?? old }
-                verdicts = retained == previous.pulls ? previous.verdicts : [:]
-                pullRequests = retained
+                let kept = Set(sessions.map(\.id))
+                let original = Set(previous.pulls.map(\.url))
+                // With no recorded source, any remaining session could have brought the new PR.
+                pullRequests.removeAll { pull in
+                    guard !original.contains(pull.url) else { return false }
+                    return pull.sources.isEmpty ? kept.isEmpty : pull.sources.isDisjoint(with: kept)
+                }
+                verdicts = pullRequests == previous.pulls ? previous.verdicts : [:]
             }
         case .revision(let url, let sha, let checks):
             if let index = pullRequests.firstIndex(where: { $0.url == url }) {
@@ -233,10 +247,12 @@ public struct ProductTask: Identifiable, Equatable, Sendable {
             verdicts = [:]
         case .checked(let criterion, let passed, let seen):
             verdicts[criterion] = Check(criterion: criterion, passed: passed, seen: seen, date: event.date)
-        case .pullRequest(let number, let url, let standing, let mergedAt):
+        case .pullRequest(let number, let url, let standing, let mergedAt, let sources):
             let index = pullRequests.firstIndex { $0.url == url } ?? pullRequests.endIndex
             let isNew = index == pullRequests.endIndex
             if isNew { pullRequests.append(PullRequest(number: number, url: url, firstSeen: event.date, standing: standing)) }
+            if let sources { pullRequests[index].sources.formUnion(sources) }
+            guard isNew || pullRequests[index].standing != standing else { break }
             pullRequests[index].standing = standing
             if pullRequests[index].isMerged {
                 pullRequests[index].mergedAt = pullRequests[index].mergedAt ?? mergedAt ?? (isNew ? nil : event.date)
