@@ -1,22 +1,30 @@
 import Foundation
 
 extension NiruxCloud {
-    struct PublishedRole: Equatable, Sendable {
-        private var value: Role?
+    struct TaskMetadata: Equatable, Sendable {
+        private var role: Role?
+        private var space: Space?
 
         init(in journal: [Entry] = []) {
-            for entry in journal.reversed() {
-                if case .role(let role) = entry.data {
-                    value = role
-                    break
+            for entry in journal {
+                switch entry.data {
+                case .role(let value): role = value
+                case .space(let value): space = value
+                default: break
                 }
             }
         }
 
-        mutating func update(_ role: Role?) -> [EntryData] {
-            guard role != value else { return [] }
-            value = role
+        mutating func update(role: Role?) -> [EntryData] {
+            guard role != self.role else { return [] }
+            self.role = role
             return [.role(role)]
+        }
+
+        mutating func update(space: Space) -> [EntryData] {
+            guard space != self.space else { return [] }
+            self.space = space
+            return [.space(space)]
         }
     }
 
@@ -137,9 +145,8 @@ extension NiruxCloud {
         /// agent still at (`resuming`).
         private var owed: [Answer] = []
         private var status: String?
-        private var role = PublishedRole()
+        private var metadata = TaskMetadata()
         private var session: String?
-        private var space: Space?
         private var announced: Int?
 
         public init() {}
@@ -167,8 +174,7 @@ extension NiruxCloud {
             runner.seen = journal.last?.seq ?? 0
             runner.status = journal.compactMap { if case .status(let status) = $0.data { status } else { nil } }.last
             runner.session = journal.compactMap { if case .session(let id) = $0.data { id } else { nil } }.last
-            runner.space = journal.compactMap { if case .space(let space) = $0.data { space } else { nil } }.last
-            runner.role = PublishedRole(in: journal)
+            runner.metadata = TaskMetadata(in: journal)
             runner.closed = Set(journal.compactMap { if case .waitClosed(let wait, _) = $0.data { wait } else { nil } })
             runner.open = openWaits(journal).map { name in
                 let asksPermission = journal.contains { if case .permissionRequested(name, _, _) = $0.data { true } else { false } }
@@ -224,7 +230,7 @@ extension NiruxCloud {
             case .did(let steps):
                 return (self, steps.isEmpty ? [] : [.steps(steps, skipped: 0)])
             case .role(let role):
-                let write = next.role.update(role)
+                let write = next.metadata.update(role: role)
                 return (next, write)
             case .session(let id):
                 guard id != session else { return (self, []) }
@@ -235,9 +241,8 @@ extension NiruxCloud {
                 next.announced = version
                 return (next, [.speaks(.mac, version: version)])
             case .space(let space):
-                guard space != self.space else { return (self, []) }
-                next.space = space
-                return (next, [.space(space)])
+                let write = next.metadata.update(space: space)
+                return (next, write)
             }
         }
     }
