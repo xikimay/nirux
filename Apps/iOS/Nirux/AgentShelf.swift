@@ -12,19 +12,19 @@ struct AgentShelf: View {
     var body: some View {
         VStack(spacing: 0) {
             Button { expanded.toggle() } label: {
-                HStack(spacing: 6) {
-                    Text("Agents").font(.headline)
-                    Text(agents.count, format: .number).monospacedDigit()
-                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                    if !expanded && agents.count > columns {
-                        Image(systemName: "arrow.left.and.right").accessibilityLabel("Scroll for more agents")
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) {
+                        heading
+                        Spacer(minLength: 0)
+                        legend
                     }
-                    Spacer(minLength: 0)
-                    if agents.contains(where: { $0.task == nil }) {
-                        Image(systemName: "lock").accessibilityHidden(true)
-                        Text("Profile only")
+                    VStack(alignment: .leading, spacing: 4) {
+                        heading
+                        legend
                     }
+                    .padding(.vertical, 6)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .font(.caption.weight(.medium))
                 .frame(minHeight: 44)
                 .contentShape(.rect)
@@ -51,6 +51,26 @@ struct AgentShelf: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(.white)
+    }
+
+    private var heading: some View {
+        HStack(spacing: 6) {
+            Text("Agents").font(.headline)
+            Text(agents.count, format: .number).monospacedDigit()
+            Image(systemName: expanded ? "chevron.up" : "chevron.down")
+            if !expanded && agents.count > columns {
+                Image(systemName: "arrow.left.and.right").accessibilityLabel("Scroll for more agents")
+            }
+        }
+    }
+
+    @ViewBuilder private var legend: some View {
+        if agents.contains(where: { $0.task == nil }) {
+            HStack(spacing: 6) {
+                Image(systemName: "lock").accessibilityHidden(true)
+                Text("Profile only")
+            }
+        }
     }
 
     private var columns: Int {
