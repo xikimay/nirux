@@ -148,6 +148,75 @@ final class PhoneTaskListTests: XCTestCase {
         }
     }
 
+    func testRestoredClaudeProfilesKeepTheSameThreadsAndOnlyTheirExistingRequests() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let phone = try list()
+        let ids = ["one", "two", "three", "four"]
+        let rows = ids.map {
+            row($0, space: "s", order: 0, status: "idle", role: #"{"kind":"agent"}"#).replacingOccurrences(of: "codex", with: "claude")
+        }
+        let question = #"{"seq":2,"type":"wait.opened","data":{"wait":"turn-10000"}}"#
+        let permission = #"{"seq":2,"type":"permission.requested","data":{"requestId":"p","tool":"Bash","summary":"git push"}}"#
+        let requestsByID = ["one": [question], "two": [permission]]
+        var pages = [String: String]()
+        for id in ids {
+            let message = #"{"seq":1,"type":"message","data":{"from":"agent","text":"\#(id)"}}"#
+            pages[id] = "[" + ([message] + requestsByID[id, default: []]).joined(separator: ",") + "]"
+        }
+        await server.serve(pages)
+        await server.list(.presence(rows, []))
+        await phone.load()
+        func state(_ task: NiruxCloud.TaskSummary) -> ThreadState {
+            ThreadState(owner: task.owner, status: TaskList.status(task), waits: phone.waits(task), target: phone.destination(task.id)) {
+                phone.isAnswered($0, in: task)
+            }
+        }
+        let original = Dictionary(uniqueKeysWithValues: phone.tasks.map { ($0.id, state($0)) })
+        let requests = Set(phone.tasks.flatMap { phone.requests($0) }.map(\.id))
+        let profiles = ids.map { card("w-\($0)", cli: "claude", task: $0) } + [card("w-five", cli: "agy")]
+        await server.list(.presence(rows, profiles))
+        await phone.load()
+        let home = phone.home(.all, matching: "")
+        XCTAssertEqual(home.agents.count, 5)
+        XCTAssertEqual(phone.cards.map(\.cli), ["agy"])
+        XCTAssertEqual(Set(home.ordered.flatMap { phone.requests($0) }.map(\.id)), requests)
+        for id in ids {
+            let binding = try XCTUnwrap(phone.binding(for: "agent:mac:w-\(id)"))
+            let task = try XCTUnwrap(phone.task(for: binding))
+            XCTAssertEqual(task.id, id)
+            let journal = phone.journal(of: task)
+            let lines = ThreadHistory(journal).lines(NiruxCloud.Moment.timeline(journal), including: [])
+            XCTAssertEqual(lines.first?.moment, .said(seq: 1, by: .agent, text: id))
+            XCTAssertEqual(state(task), original[id])
+            XCTAssertNil(state(task).free)
+        }
+        let binding = try XCTUnwrap(phone.binding(for: "agent:mac:w-one"))
+        let first = try XCTUnwrap(phone.task(for: binding))
+        let reply = try XCTUnwrap(state(first).reply)
+        let second = try XCTUnwrap(phone.tasks.first { $0.id == "two" })
+        let approval = try XCTUnwrap(phone.waits(second).first)
+        XCTAssertTrue(approval.pushesOrMerges)
+        let other = NiruxCloud.DirectMessage(id: UUID(), to: .init(target: UUID(), mode: .send), text: "Other", images: [])
+        XCTAssertNotNil(phone.enqueue(other, in: first.id))
+        pages["one"] = #"[{"seq":3,"type":"wait.closed","data":{"wait":"turn-10000"}}]"#
+        pages["two"] = #"[{"seq":3,"type":"permission.answered","data":{"requestId":"p","allow":false}}]"#
+        await server.serve(pages)
+        await phone.load()
+        XCTAssertEqual(state(first).input, .readOnly)
+        let refusal = await phone.reply("Late", pictures: [], to: first, target: .wait(reply)) { phone.waits(first) }
+        XCTAssertNotNil(refusal)
+        guard !phone.asks(approval, in: second, among: phone.waits(second)) else { return XCTFail("Permission still open") }
+        let accepted = await phone.answer(second, .permission(wait: approval.id, allow: true), wait: approval, among: phone.waits(second))
+        XCTAssertFalse(accepted)
+        phone.forget()
+        XCTAssertNil(phone.task(for: binding))
+        XCTAssertTrue(phone.journal(of: first).isEmpty)
+        let commands = await server.commands
+        let sent = await server.directRequests
+        XCTAssertEqual(commands, 0)
+        XCTAssertTrue(sent.isEmpty)
+    }
+
     func testAgentBindingExpiresWithoutTransferringTheThreadAcrossPairingsOrTasks() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let target = UUID()
