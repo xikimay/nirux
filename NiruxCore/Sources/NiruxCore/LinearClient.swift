@@ -6,7 +6,7 @@ public struct LinearClient: Sendable {
     public enum Failure: Error, Equatable {
         /// Revoked, or never a key.
         case keyRefused
-        /// The key isn't allowed that.
+        /// The key isn't allowed what was asked.
         case forbidden
         case notFound
         case rateLimited(retryAfter: TimeInterval?)
@@ -114,8 +114,8 @@ public struct LinearClient: Sendable {
         if http?.statusCode == 429 || problem?.means("ratelimited") == true {
             throw Failure.rateLimited(retryAfter: http.flatMap(Self.wait))
         }
-        if http?.statusCode == 401 || problem?.means("authentication") == true { throw Failure.keyRefused }
-        if http?.statusCode == 403 || problem?.means("forbidden") == true { throw Failure.forbidden }
+        if [401, 403].contains(http?.statusCode) || problem?.means("authentication") == true { throw Failure.keyRefused }
+        if problem?.means("forbidden") == true { throw Failure.forbidden }
         guard let status = http?.statusCode, status < 500 else { throw Failure.unavailable(status: http?.statusCode ?? 0) }
         if let problem {
             throw problem.message.hasPrefix("Entity not found") ? .notFound

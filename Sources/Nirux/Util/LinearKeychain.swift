@@ -9,7 +9,7 @@ struct LinearKeychain: LinearKeyStore {
         secrets = KeychainSecrets(service: service, label: "Nirux Linear key")
     }
 
-    func access(for workspace: String) -> String? { secrets.tag(of: workspace) }
+    func access(for workspace: String) throws -> String? { try secrets.tag(of: workspace) }
     func renewAccess(for workspace: String) throws { try secrets.setTag(UUID().uuidString, of: workspace) }
     func key(for workspace: String) throws -> String? { try secrets.read(workspace).map { String(decoding: $0, as: UTF8.self) } }
     func save(_ key: String, for workspace: String) throws {
@@ -22,7 +22,7 @@ struct LinearKeychain: LinearKeyStore {
 protocol LinearKeyStore: Sendable {
     /// Names what the saved key opens, nil without one: each key saved has its own. Doesn't read the key, so doesn't
     /// ask for access to it.
-    func access(for workspace: String) -> String?
+    func access(for workspace: String) throws -> String?
     /// Another name for the same key: what was read before isn't its any more.
     func renewAccess(for workspace: String) throws
     func key(for workspace: String) throws -> String?

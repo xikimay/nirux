@@ -40,14 +40,14 @@ struct KeychainSecrets: Sendable {
         return secret
     }
 
-    /// What `account`'s item was tagged with, without reading its secret.
-    func tag(of account: String) -> String? {
+    /// What `account`'s item was tagged with, without reading its secret; nil without an item.
+    func tag(of account: String) throws -> String? {
         var query = item(account)
         query[kSecReturnAttributes as String] = true
         var found: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &found) == errSecSuccess,
-              let tag = (found as? [String: Any])?[kSecAttrGeneric as String] as? Data else { return nil }
-        return String(decoding: tag, as: UTF8.self)
+        let status = SecItemCopyMatching(query as CFDictionary, &found)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw Failure(status: status) }
+        return ((found as? [String: Any])?[kSecAttrGeneric as String] as? Data).map { String(decoding: $0, as: UTF8.self) }
     }
 
     func setTag(_ tag: String, of account: String) throws {
