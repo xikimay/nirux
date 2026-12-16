@@ -28,7 +28,7 @@ struct LinearClientTests {
 
     private static func issue(_ id: String, _ key: String, more: String = "") -> String {
         #"{"id":"\#(id)","identifier":"\#(key)","url":"https://linear.app/demo/issue/\#(key)/pair","title":"Pair","#
-            + #""state":{"name":"In Progress"},"assignee":{"displayName":"Ana"},"archivedAt":null,"trashed":null\#(more)}"#
+            + #""state":{"id":"s1","name":"In Progress"},"team":{"id":"t1","name":"Demo"},"assignee":{"displayName":"Ana"},"archivedAt":null,"trashed":null\#(more)}"#
     }
 
     @Test func aKeySaysWhichWorkspaceItOpens() async throws {
@@ -57,6 +57,29 @@ struct LinearClientTests {
         #expect(try requests.body(1)["query"] as? String == requests.body(2)["query"] as? String)
         #expect(try await client { _ in "" }.issues([]).isEmpty && requests.all.count == 3, "nothing to ask")
         for index in requests.all.indices { #expect((try requests.body(index)["query"] as? String)?.hasPrefix("query") == true) }
+    }
+
+    @Test func theOnlyWriteSetsAStatus() async throws {
+        let set = try await client { _ in #"{"data":{"issueUpdate":{"issue":\#(Self.issue("a1", "DEM-12"))}}}"# }.set(status: "s1", onIssue: "a1")
+        #expect(set.id == "a1" && set.state == .init(id: "s1", name: "In Progress"))
+        let body = try requests.body(0)
+        #expect((body["query"] as? String)?.hasPrefix("mutation($id: String!, $status: String!) { issueUpdate(id: $id, input: { stateId: $status })") == true)
+        #expect(body["variables"] as? [String: String] == ["id": "a1", "status": "s1"])
+    }
+
+    @Test func aTeamsStatusesComeInTheOrderOfItsWorkflow() async throws {
+        func status(_ name: String, _ type: String, _ position: Double) -> String {
+            #"{"id":"\#(name)","name":"\#(name)","type":"\#(type)","position":\#(position)}"#
+        }
+        let nodes = [
+            status("Done", "completed", 1), status("In Review", "started", 1002), status("Odd", "new", 0), status("Todo", "unstarted", 9),
+            status("In Progress", "started", 2), status("Shipped", "completed", 3)
+        ].joined(separator: ",")
+        let statuses = try await client { _ in #"{"data":{"team":{"states":{"nodes":[\#(nodes)]}}}}"# }.statuses(ofTeam: "t1")
+        #expect(statuses.map(\.name) == ["Todo", "In Progress", "In Review", "Done", "Shipped", "Odd"])
+        #expect(LinearSync.suggestion(among: statuses).mapValues(\.name) == [.build: "In Progress", .proof: "In Review", .delivered: "Done"])
+        #expect(LinearSync.suggestion(among: statuses.filter { $0.name == "In Progress" }).keys.map(\.rawValue) == ["build"])
+        #expect(try requests.body(0)["variables"] as? [String: String] == ["id": "t1"])
     }
 
     @Test func anArchivedOrTrashedIssueSaysSo() throws {
