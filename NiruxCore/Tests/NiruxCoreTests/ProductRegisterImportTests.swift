@@ -40,6 +40,7 @@ struct ProductRegisterImportTests {
             #expect(items[4].checks.map(\.criterion) == ["Old words"])
             #expect(pair.events.first?.when == nil, "schema 1 gave its creation no date")
             #expect(try store.load().items == items, "reading again tells the same journals")
+            try store.update { try $0.record(.priority(to: .high), on: pair.id, at: Date()) }
             #expect(try Data(contentsOf: url) == Data(Self.v1.utf8))
             #expect(!FileManager.default.fileExists(atPath: store.backupURL.path))
         }
