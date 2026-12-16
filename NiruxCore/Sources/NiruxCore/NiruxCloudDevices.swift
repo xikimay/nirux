@@ -239,8 +239,12 @@ extension NiruxCloudClient {
     }
 
     /// A device token for an allowed phone: a fresh challenge, signed with the key that claimed.
-    public func signIn(_ device: String, key: any DeviceKey) async throws -> NiruxCloud.DeviceToken {
+    public func signIn(
+        _ device: String, key: any DeviceKey, checking check: (@Sendable () async throws -> Void)? = nil
+    ) async throws -> NiruxCloud.DeviceToken {
+        try await check?()
         let asked = try await deviceChallenge(device)
+        try await check?()
         let signature = try key.sign(NiruxCloud.Pairing.signedText(device: device, challenge: asked.challenge))
         return try await deviceToken(device, challenge: asked.challenge, signature: signature)
     }

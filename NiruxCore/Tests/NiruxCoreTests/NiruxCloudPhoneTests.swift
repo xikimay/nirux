@@ -124,6 +124,33 @@ struct NiruxCloudPhoneTests {
         await #expect(throws: CancellationError.self) { try await leader.value }
     }
 
+    @Test func anExpiredThreadGestureDoesNotCancelANotificationWaitingForSignIn() async throws {
+        let challenge = Script.Answer.ok(#"{"challenge":"c1","expiresAt":"x"}"#)
+        let server = Script([
+            "challenge": [challenge, challenge], "token": [.ok(Self.token)],
+            "tasks": [.ok(#"[{"id":"task_0000000001","title":"Test","owner":"cloud","wanted":"cloud"}]"#)],
+            "journal": [.ok(NiruxCloudRingTests.journal), .ok("[]"), .ok("[]")],
+            "commands": [.ok(#"{"seq":8,"type":"message","data":{"from":"user","text":"yes","answers":"w1"}}"#)]
+        ])
+        let link = PhoneLink(.init(Self.pairing), key: Self.key, transport: server.answer) { Self.tokenNow }
+        var pairs = PhonePairings()
+        try pairs.add(.init(phone: link.phone, keyData: Data(), key: Self.key))
+        let ring = try #require(pairs.ring(["pairing": link.pairingID, "taskId": "task_0000000001", "wait": "w1"]))
+        let gesture = Stall()
+        let leader = Task {
+            try await link.call(checking: {
+                if await gesture.take() { return }
+                while await link.waiting?.isEmpty == true { await Task.yield() }
+                throw CancellationError()
+            }) { try await $0.tasks() }
+        }
+        while await !gesture.taken { await Task.yield() }
+        let sent = try await link.answer(.message("yes", answers: "w1"), ring: ring, current: { true })
+        #expect(sent == .sent)
+        await #expect(throws: CancellationError.self) { try await leader.value }
+        #expect(server.asked == ["challenge", "challenge", "token", "tasks", "journal", "journal", "commands", "journal"])
+    }
+
     @Test func aSlowSignInAsksForANewChallenge() async throws {
         let server = Script([
             "tasks": [.ok("[]")],

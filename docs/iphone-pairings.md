@@ -12,7 +12,9 @@ The app is the writer of the shared, device-only Keychain item `paired`. Both ap
 
 Each pairing owns its signing key, authenticated connection and task list. The app opens all saved keys before publishing any lists. If one fails, the user can retry with the saved collection intact. The note file and images retain the existing namespace derived from server URL and device ID.
 
-Only the selected list has an active notes session. A saved switch replaces the navigation stack and invalidates the previous refresh and pending owner check. Returning to the same task on the first installation starts a fresh session. Renaming, reselecting and failed writes leave a pending check valid. A remote revocation retires the affected list immediately, even if the app must retry saving the removal. In-flight replies and explicit notification actions stay on the original connection.
+Only the selected list has an active notes session. A saved switch replaces the navigation stack and invalidates the previous refresh and pending owner check. Returning to the same task on the first installation starts a fresh session. Renaming, reselecting and a failed selection leave a pending check valid. A remote revocation retires the affected list immediately, even if the app must retry saving the removal.
+
+A thread action keeps its original session through Face ID, photo uploads and token renewal. Switching stops the next upload or command. A command already posted may still arrive. Its late receipt cannot clear a draft in the new session, and an explicit retry of the same message reuses the original key. A reply from a notification uses its own verified pairing even while another installation is selected.
 
 ## Required Cloud change
 
@@ -48,6 +50,6 @@ Use a development-signed build with the app and extension sharing their Keychain
 - Upgrade with A already paired. Before adding B, check an unmarked alert and the existing draft. Scan a new QR from a second Mac on A’s service. Verify no second device is claimed and A still rings.
 - Deny and cancel B, then approve it by comparing the codes on both screens. Pick the same nickname, task ID, title and wait ID on both installations. Check addresses, spaces, agent avatars and sharing. Confirm an unshared Lead never appears in a preview.
 - With B selected, bring A offline. Verify B loads and receives its own alerts. Restore A and rotate the phone’s push token. Verify both registrations. Deliver A and B alerts together, then resend A. Verify B remains visible and the two threads stay separate.
-- While replying to B with a photo, answer A from its alert. Inspect both journals. Tap A’s alert from a cold start and from B’s session. Review a push or merge, cancel Face ID, then retry. Switch from A to B and back to A during the owner prompt and confirm no approval goes through. Repeat with A revoked.
+- While replying to B with a photo, answer A from its alert. Inspect both journals. Repeat with two photos and tap A’s alert during the first upload. Verify B keeps its draft and sends no further photo or command. Tap A’s alert from a cold start. Review a push or merge, cancel Face ID, then retry. Switch from A to B and back to A during the owner prompt and confirm no approval goes through. Repeat with A revoked.
 - Test locked previews, first unlock after restart, extension timeout, stale and malformed identifiers and legacy alerts after adding and removing B. No ambiguous alert should expose a task or offer actions. Verify a failed reply notice reopens its own installation.
 - Remove A from its Mac during a request, then return to B and relaunch. Check B’s drafts, photos, follows, outbox and space. Remove the last pairing. Re-pair and confirm delayed legacy alerts are still inert.

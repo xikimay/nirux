@@ -129,7 +129,7 @@ final class PhonePairingTests: XCTestCase {
         let task = try XCTUnwrap(second.tasks.first)
         second.notes.value.edit("B private", in: task.id)
         let image = try XCTUnwrap(NiruxCloud.Picture(id: UUID(), format: .jpeg, bytes: Data([2])))
-        fixture.holdImage = true
+        fixture.hold = .upload
         let reply = Task { await second.reply("B", pictures: [image], to: task, target: .message, waits: { [] }) }
         try await waitUntil("image upload") { self.fixture.held != nil }
         let ring = try XCTUnwrap(phone.pairings.ring(["pairing": a, "taskId": task.id, "wait": "w", "opened": 1]))
@@ -147,12 +147,12 @@ final class PhonePairingTests: XCTestCase {
         XCTAssertNil(second.notes.activation)
         fixture.release()
         let error = await reply.value
-        XCTAssertNil(error)
+        XCTAssertNotNil(error)
         XCTAssertEqual(fixture.uploads, ["b.invalid"])
-        XCTAssertEqual(fixture.commands, ["a.invalid A", "b.invalid B"])
+        XCTAssertEqual(fixture.commands, ["a.invalid A"])
         XCTAssertTrue(phone.active === first)
         XCTAssertEqual(first.notes.value.text(task.id), "")
-        fixture.holdRevocation = true
+        fixture.hold = .revocation
         let read = Task { await first.load() }
         try await waitUntil("A reading") { self.fixture.held != nil }
         read.cancel()
@@ -169,6 +169,154 @@ final class PhonePairingTests: XCTestCase {
         XCTAssertEqual(phone.pairings.saved.map(\.id), [b])
         second.notes.finishSaving()
         XCTAssertEqual(try fixture.open(fixture.launch()).notes.value.text(task.id), "B private")
+    }
+
+    func testExplicitNotificationKeepsItsOriginDuringASwitchWhileThreadActionsRequireAnActiveList() async throws {
+        defer { fixture.clean() }
+        let (phone, a, b, task) = try await fixture.twoLists()
+        let wait = try XCTUnwrap(a.waits(task).first { $0.id == "w" })
+        let ring = try XCTUnwrap(phone.pairings.ring(["pairing": a.link.pairingID, "taskId": task.id, "wait": wait.id, "opened": 1]))
+        let origin = try XCTUnwrap(phone.list(for: ring))
+        a.notes.value.edit("A draft", in: task.id, wait: wait.id)
+        fixture.hold = .journal
+        let action = Task { try await origin.link.answer(.message("A", answers: wait.id), ring: ring, current: { true }) }
+        try await waitUntil("A reading the notification") { self.fixture.held != nil }
+        XCTAssertTrue(phone.select(b.link.pairingID))
+        await b.load()
+        let other = try XCTUnwrap(b.tasks.first)
+        XCTAssertEqual(other.id, task.id)
+        b.notes.value.edit("B draft", in: task.id)
+        let session = try XCTUnwrap(b.notes.activation)
+        XCTAssertNil(a.notes.activation)
+        let count = fixture.requests.count
+        let reply = await a.reply("stale", pictures: [], to: task, target: .wait(wait)) { [wait] }
+        let answer = await a.answer(task, .message("stale", answers: wait.id), wait: wait, among: [wait])
+        let stop = await a.send(.stop, to: task, key: UUID())
+        XCTAssertNotNil(reply)
+        XCTAssertFalse(answer)
+        XCTAssertNotNil(stop)
+        XCTAssertEqual(fixture.requests.count, count)
+        let image = try XCTUnwrap(NiruxCloud.Picture(id: UUID(), format: .jpeg, bytes: Data([2])))
+        let failure = await b.reply("B", pictures: [image], to: other, target: .message) { [] }
+        XCTAssertNil(failure)
+        fixture.release()
+        let result = try await action.value
+        XCTAssertEqual(result, .sent)
+        XCTAssertEqual(fixture.uploads, ["b.invalid"])
+        XCTAssertEqual(fixture.commands, ["b.invalid B", "a.invalid A"])
+        XCTAssertEqual(b.notes.activation, session)
+        XCTAssertNil(a.notes.activation)
+        XCTAssertEqual(a.notes.value.text(task.id, wait: wait.id), "A draft")
+        XCTAssertEqual(b.notes.value.text(task.id), "B draft")
+        b.notes.finishSaving()
+    }
+
+    func testReturningDuringAPhotoStopsFurtherUploadsRenewalAndBothKindsOfReply() async throws {
+        defer { fixture.clean() }
+        let (phone, a, b, task) = try await fixture.twoLists()
+        let wait = try XCTUnwrap(a.waits(task).first { $0.id == "w" })
+        let images = try [1, 2].map { try XCTUnwrap(NiruxCloud.Picture(id: UUID(), format: .jpeg, bytes: Data([$0]))) }
+        for (target, id) in [(TaskList.ReplyTarget.message, nil as String?), (.wait(wait), wait.id)] {
+            for expired in [false, true] {
+                a.notes.value.edit("old", in: task.id, wait: id)
+                a.notes.attach(images, in: task.id, wait: id)
+                fixture.hold = .upload
+                fixture.expire = expired ? .upload : nil
+                let count = fixture.requests.count
+                let reply = Task { await a.reply("old", pictures: images, to: task, target: target) { [wait] } }
+                try await waitUntil("first photo") { self.fixture.held != nil }
+                XCTAssertTrue(phone.select(b.link.pairingID))
+                XCTAssertTrue(phone.select(a.link.pairingID))
+                a.notes.value.edit("new", in: task.id, wait: id)
+                fixture.release()
+                let failure = await reply.value
+                XCTAssertNotNil(failure)
+                XCTAssertEqual(fixture.requests.count, count + 1)
+                XCTAssertEqual(fixture.requests.last?.lastPathComponent, images[0].id.uuidString.lowercased())
+                XCTAssertTrue(fixture.commands.isEmpty)
+                XCTAssertEqual(a.notes.value.text(task.id, wait: id), "new")
+                XCTAssertEqual(a.notes.draftPhotos(task.id, wait: id).pictures, images)
+            }
+        }
+        a.notes.finishSaving()
+    }
+
+    func testPermissionCannotResumeOnReturnDuringAChallengeOrTokenRenewal() async throws {
+        defer { fixture.clean() }
+        let (phone, a, b, task) = try await fixture.twoLists()
+        let wait = try XCTUnwrap(a.waits(task).first { $0.pushesOrMerges })
+        for call in [PairingFixture.Call.command, .challenge, .token] {
+            fixture.hold = call
+            fixture.expire = .command
+            let answer = try await fixture.requestApproval(a, task: task, wait: wait)
+            fixture.confirm()
+            try await waitUntil("permission request or renewal") { self.fixture.held != nil }
+            let count = fixture.requests.count
+            XCTAssertTrue(phone.select(b.link.pairingID))
+            XCTAssertTrue(phone.select(a.link.pairingID))
+            fixture.release()
+            let sent = await answer.value
+            XCTAssertFalse(sent)
+            XCTAssertEqual(fixture.requests.count, count)
+            XCTAssertTrue(fixture.commands.isEmpty)
+            XCTAssertFalse(a.isAnswered(wait, in: task))
+            XCTAssertFalse(a.isAnswering(wait, in: task))
+            XCTAssertNil(a.refusal(wait, in: task))
+            XCTAssertTrue(a.permissionConflicts.isEmpty)
+        }
+    }
+
+    func testLateMessageReceiptKeepsTheDraftAndRetryKeyWithoutPostingTwice() async throws {
+        defer { fixture.clean() }
+        let (phone, a, b, task) = try await fixture.twoLists()
+        a.notes.value.edit("old", in: task.id)
+        fixture.hold = .command
+        let reply = Task { await a.reply("old", pictures: [], to: task, target: .message) { [] } }
+        try await waitUntil("command in flight") { self.fixture.held != nil }
+        XCTAssertTrue(phone.select(b.link.pairingID))
+        XCTAssertTrue(phone.select(a.link.pairingID))
+        let duplicate = await a.reply("old", pictures: [], to: task, target: .message) { [] }
+        XCTAssertNotNil(duplicate)
+        a.notes.value.edit("new", in: task.id)
+        let loads = a.loads
+        fixture.release()
+        let failure = await reply.value
+        XCTAssertNotNil(failure)
+        XCTAssertEqual(a.loads, loads)
+        XCTAssertEqual(fixture.commands, ["a.invalid old"])
+        XCTAssertEqual(a.notes.value.text(task.id), "new")
+        let retry = await a.reply("old", pictures: [], to: task, target: .message) { [] }
+        XCTAssertNil(retry)
+        XCTAssertEqual(fixture.commandKeys.count, 2)
+        XCTAssertEqual(Set(fixture.commandKeys).count, 1)
+        a.notes.finishSaving()
+    }
+
+    func testLateWaitReplyCannotFinishANewSessionButRevocationStillRetiresItsOrigin() async throws {
+        defer { fixture.clean() }
+        let (phone, a, b, task) = try await fixture.twoLists()
+        let wait = try XCTUnwrap(a.waits(task).first { $0.id == "w" })
+        a.notes.value.edit("A", in: task.id, wait: wait.id)
+        for revoked in [false, true] {
+            fixture.hold = revoked ? .revocation : .command
+            let reply = Task { await a.reply("A", pictures: [], to: task, target: .wait(wait)) { [wait] } }
+            try await waitUntil("reply posted") { self.fixture.held != nil }
+            XCTAssertTrue(phone.select(b.link.pairingID))
+            let session = try XCTUnwrap(b.notes.activation)
+            if !revoked { XCTAssertTrue(phone.select(a.link.pairingID)) }
+            fixture.release()
+            let failure = await reply.value
+            XCTAssertNotNil(failure)
+            XCTAssertFalse(a.isAnswered(wait, in: task))
+            XCTAssertNil(a.refusal(wait, in: task))
+            if revoked {
+                XCTAssertNil(phone.lists[a.link.pairingID])
+                XCTAssertEqual(b.notes.activation, session)
+            } else {
+                XCTAssertEqual(a.notes.value.text(task.id, wait: wait.id), "A")
+            }
+        }
+        XCTAssertEqual(fixture.commands, ["a.invalid A"])
     }
 
     func testReadPublishesAllListsTogetherAfterEveryKeyOpens() async throws {
@@ -261,10 +409,13 @@ final class PhonePairingTests: XCTestCase {
         XCTAssertFalse(phone.open(ring))
         XCTAssertTrue(phone.list(for: ring) === first)
         XCTAssertTrue(phone.active === second)
+        fixture.expire = .command
         fixture.confirm()
         let sent = await answer.value
         XCTAssertTrue(sent)
         XCTAssertEqual(fixture.commands, ["b.invalid permission"])
+        XCTAssertEqual(fixture.commandKeys.count, 2)
+        XCTAssertEqual(Set(fixture.commandKeys).count, 1)
     }
 
     func testRevocationActivatesFallbackEvenIfSavingFailsAndRetryKeepsItsSession() async throws {
@@ -302,6 +453,7 @@ final class PhonePairingTests: XCTestCase {
 
 @MainActor
 private final class PairingFixture {
+    enum Call { case upload, command, challenge, token, journal, revocation }
     private let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let task = "task_0000000001"
     var data: Data?
@@ -311,10 +463,11 @@ private final class PairingFixture {
     var claim = "approved"
     var requests: [URL] = []
     var commands: [String] = []
+    var commandKeys: [String] = []
     var deleted: [String] = []
     var uploads: [String] = []
-    var holdImage = false
-    var holdRevocation = false
+    var hold: Call?
+    var expire: Call?
     var held: CheckedContinuation<Void, Never>?
     var owner: CheckedContinuation<OwnerCheck, Never>?
 
@@ -378,6 +531,24 @@ private final class PairingFixture {
         XCTAssertEqual(phone.active?.link.phone.server.host, "b.invalid")
     }
 
+    func twoLists() async throws -> (Phone, TaskList, TaskList, NiruxCloud.TaskSummary) {
+        try installLegacy()
+        let phone = launch()
+        let a = try open(phone)
+        try await addB(phone)
+        let b = try open(phone)
+        await b.load()
+        XCTAssertTrue(phone.select(a.link.pairingID))
+        await a.load()
+        return (phone, a, b, try XCTUnwrap(a.tasks.first))
+    }
+
+    private func pause(_ call: Call) async {
+        guard hold == call else { return }
+        hold = nil
+        await withCheckedContinuation { held = $0 }
+    }
+
     func release() {
         held?.resume()
         held = nil
@@ -408,7 +579,11 @@ private final class PairingFixture {
         }
         if request.httpMethod == "PUT" {
             uploads.append(host)
-            if holdImage { await withCheckedContinuation { held = $0 } }
+            await pause(.upload)
+            if expire == .upload {
+                expire = nil
+                return response(#"{"error":"sign this device in again"}"#, 401)
+            }
             return response("")
         }
         switch url.lastPathComponent {
@@ -417,15 +592,20 @@ private final class PairingFixture {
             let point = try XCTUnwrap(body["publicKey"].flatMap(Data.init(base64URL:)))
             let code = NiruxCloud.Pairing.code(publicKey: point)
             return response(#"{"state":"\#(claim)","code":"\#(code)"}"#)
-        case "challenge": return response(#"{"challenge":"test","expiresAt":"x"}"#)
-        case "token": return response(#"{"token":"\#(host)","expiresAt":"2099-12-10T11:00:00.000Z"}"#)
+        case "challenge":
+            await pause(.challenge)
+            return response(#"{"challenge":"test","expiresAt":"x"}"#)
+        case "token":
+            await pause(.token)
+            return response(#"{"token":"\#(host)","expiresAt":"2099-12-10T11:00:00.000Z"}"#)
         case "tasks":
-            if holdRevocation && host == "a.invalid" {
-                await withCheckedContinuation { held = $0 }
+            if hold == .revocation && host == "a.invalid" {
+                await pause(.revocation)
                 return response(#"{"error":"device not found"}"#, 404)
             }
             return response(#"[{"id":"\#(task)","title":"Same task","owner":"cloud","wanted":"cloud","status":"working"}]"#)
         case "journal":
+            await pause(.journal)
             guard url.query == "after=0" else { return response("[]") }
             return response(#"""
             [{"seq":1,"type":"wait.opened","data":{"wait":"w"}},
@@ -435,6 +615,16 @@ private final class PairingFixture {
             XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer " + host)
             let body = try XCTUnwrap(JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any])
             var message = try XCTUnwrap(body["body"] as? [String: Any])
+            commandKeys.append(try XCTUnwrap(body["idempotencyKey"] as? String))
+            if hold == .revocation {
+                await pause(.revocation)
+                return response(#"{"error":"device not found"}"#, 404)
+            }
+            await pause(.command)
+            if expire == .command {
+                expire = nil
+                return response(#"{"error":"sign this device in again"}"#, 401)
+            }
             commands.append(host + " " + (message["text"] as? String ?? "permission"))
             let permission = message["type"] as? String == "permission.answer"
             if !permission { message["from"] = "user" }
