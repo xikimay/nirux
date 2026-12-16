@@ -156,9 +156,21 @@ extension NiruxShellView {
         case .idle: .idle
         }
         let thread = task.cloudJournal.map { journal in
-            guard !journal.line.isLost, journal.agent.rawValue == cli.rawValue,
-                  let known = cloudJournalCenter.workers[journal.line.key] else { return false }
-            guard known.column == worker.id && known.agent.instance == front.instance else { return false }
+            guard !journal.line.isLost, journal.agent.rawValue == cli.rawValue else { return false }
+            if let known = cloudJournalCenter.workers[journal.line.key] {
+                guard known.column == worker.id && known.agent.instance == front.instance else { return false }
+            } else {
+                // Before the next turn hook, the restored owner proves the thread only.
+                guard cli == .claude, journal.line.taskID != nil, journal.pendingPaste == nil,
+                      !pty.hasExited, pty.agentTurnEmitter == nil,
+                      let owner = journal.questionOwner, owner.process == front.instance,
+                      owner.process.startedAt > 0, snapshot.hasExecuted(owner.process.pid),
+                      pty.isProcessInForegroundJob(owner.process, snapshot: snapshot),
+                      case .returned(let original, _, _)? = cloudAgent(in: task, snapshot: snapshot),
+                      original === worker else { return false }
+                guard let binding = journal.conversation else { return !worker.claudeHooksFired(by: front.instance) }
+                guard binding.process == front.instance else { return false }
+            }
             guard let binding = journal.conversation else { return true }
             return worker.agentUUID == binding.worker && conversation(of: worker, foreground: front) == binding.session
         }
