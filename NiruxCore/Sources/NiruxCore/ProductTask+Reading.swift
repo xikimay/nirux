@@ -26,7 +26,7 @@ extension ProductTask {
             public enum State: Equatable, Sendable {
                 /// Open, and none of the next four: a draft, one a review holds.
                 case open
-                case checksRunning, readyToMerge, inMergeTrain, conflicts
+                case checksRunning, readyToMerge, conflicts
                 case checksFailed(String)
                 case merged, carried, closed
 
@@ -93,7 +93,7 @@ extension ProductTask {
     /// clock, so they can't disagree. What stops an agent comes first, then what failed, then work in progress; what
     /// is the user's comes before what only waits.
     public func reading(_ evidence: Evidence) -> Reading {
-        if isDropped { return Reading(.dropped, "Dropped", "Dropped", since: events.last?.date) }
+        if isDropped { return Reading(.dropped, "Dropped", "Dropped", since: events.last?.when) }
         if let delivery { return delivered(delivery) }
         for session in evidence.sessions {
             guard case .needsUser(let question) = session.state else { continue }
@@ -117,10 +117,9 @@ extension ProductTask {
             return Reading(.working, "Working", phrase, since: working.compactMap(\.since).min())
         }
         if !isTaken { return Reading(.yours, "To take", "The Lead proposes this brief") }
-        if let check, !check.passed { return Reading(.failed, "Retry", "Doesn’t work: \(check.seen.note)", since: check.date) }
+        if let check, !check.passed { return Reading(.failed, "Retry", "Its last check failed", since: check.date) }
         if let waiting = pullRequests.first(where: { $0.standing == .open }) {
             let (word, phrase) = switch open.first(where: { $0.url == waiting.url })?.state {
-            case .inMergeTrain: ("In a train", "#\(waiting.number) is in the merge train")
             case .checksRunning: ("Checks", "Checks run on #\(waiting.number)")
             case .readyToMerge: ("To merge", "#\(waiting.number) is ready to merge")
             default: ("PR open", "#\(waiting.number) is open")
@@ -136,11 +135,18 @@ extension ProductTask {
                     ? Reading(.waiting, "Nightly", "Merged: no nightly carries it yet", since: lastMerge)
                     : Reading(.waiting, "Verified", "Verified: its code isn’t merged yet", since: check?.date)
             }
-            return Reading(.yours, "To verify", "Merged: verify it", since: lastMerge)
+            return Reading(.yours, "To verify", isAskedAgain ? "Merged since your check: verify it again" : "Merged: verify it", since: lastMerge)
         }
         if evidence.isPlanned { return Reading(.ready, "Today", "In the day plan") }
         if sessions.isEmpty { return Reading(.ready, "", "Not started") }
-        return Reading(.unattended, "Idle", evidence.sessions.isEmpty ? "No session is open" : "Nobody works on it", since: events.last?.date)
+        return Reading(.unattended, "Idle", evidence.sessions.isEmpty ? "No session is open" : "Nobody works on it", since: events.last?.when)
+    }
+
+    private var isAskedAgain: Bool {
+        events.contains { event in
+            guard case .again(let criterion) = event.change else { return false }
+            return attestations.contains { $0.text == criterion && verdict(on: $0) == nil }
+        }
     }
 
     private func delivered(_ delivery: ProductRegister.Delivery) -> Reading {

@@ -1,9 +1,10 @@
 import AppKit
 
 extension ProductRegisterView {
-    func change(_ item: Item, _ apply: (inout ProductRegister) throws -> Void) throws {
+    /// `whole`: what Nirux noted since counts too.
+    func change(_ item: Item, whole: Bool = false, _ apply: (inout ProductRegister) throws -> Void) throws {
         let saved = try store.update { register in
-            guard register.item(item.id) == item else {
+            guard let latest = register.item(item.id), whole ? latest == item : !latest.isRewritten(since: item) else {
                 throw ProductRegister.Problem("This task changed. Reopen Product and review the current brief.")
             }
             try apply(&register)
@@ -50,6 +51,10 @@ extension ProductRegisterView {
         let priorities = ProductRegister.Priority.allCases
         let priority = form.popup("Priority", priorities.map { $0.rawValue.capitalized })
         priority.selectItem(at: priorities.firstIndex(of: brief.priority) ?? 1)
+        let facts: [ProductTask.Criterion.Means?] = [nil, .merged]
+            + (brief.fact == .nightly || item.map(canWaitForANightly) == true ? [.nightly] : [])
+        let fact = form.popup("Before delivery, also wait for", facts.map { $0 == nil ? "Nothing else" : $0 == .merged ? "The merge" : "A nightly" })
+        fact.selectItem(at: facts.firstIndex(of: brief.fact) ?? 0)
         let linear = form.field("Linear issue link  ·  optional, stored locally", brief.linearURL)
         present(form, title: item == nil ? "New product task" : "Edit \(item?.reference ?? "")",
                 action: item == nil ? "Create" : "Save", focus: link ? linear : title) { [weak self] in
@@ -59,6 +64,7 @@ extension ProductRegisterView {
                 priority: priorities[priority.indexOfSelectedItem], linearURL: linear.stringValue
             )
             updated.setCriteria(from: criteria.string)
+            updated.fact = facts[fact.indexOfSelectedItem]
             if let item {
                 try change(item) { try $0.edit(item.id, brief: updated, at: Date()) }
             } else {
@@ -124,6 +130,15 @@ extension ProductRegisterView {
         if let first = register.outstanding(for: item).first { throw ProductRegister.Problem("Deliver \(first.reference) first.") }
     }
 
+    /// Refuses once when the task changed under the open form, and says how: the next try speaks for what it says.
+    private func confirm(_ read: inout Item) throws {
+        try ready(read)
+        guard let latest = register.item(read.id), latest != read else { return }
+        let news = latest.events.dropFirst(read.events.count).map(\.story)
+        read = latest
+        throw ProductRegister.Problem("Since you opened this:\n\(news.joined(separator: "\n"))\n\nConfirm again if it still holds.")
+    }
+
     func verify(_ item: Item) {
         guard !item.isClosed else { return history(item) }
         if let link = item.sessions.first(where: { sessions[$0.id]?.question != nil }), let question = sessions[link.id]?.question {
@@ -134,20 +149,20 @@ extension ProductRegisterView {
         }
         if item.isProven { return deliver(item) }
         guard let criterion = item.unchecked else {
-            guard let awaited = item.brief.criteria.first(where: { !item.holds($0) }) else { return edit(item) }
-            shell?.showToast("Waits for: \(awaited.text)")
+            if item.awaited == nil { edit(item) } else { shell?.showToast(reading(item).phrase) }
             return
         }
+        var read = item
         let form = ProductForm()
         let outcome = form.popup("Result", ["Choose a result", "Passed", "Failed"])
         let note = form.text("What did you observe?", "")
         let build = form.field("Build  ·  optional", "")
         let device = form.field("Device  ·  optional", "")
         present(form, title: "Verify \(item.reference)", message: criterion.text, action: "Record", focus: outcome) { [weak self] in
-            try self?.ready(item)
+            try self?.confirm(&read)
             guard outcome.indexOfSelectedItem > 0 else { throw ProductRegister.Problem("Choose Passed or Failed.") }
             let seen = ProductTask.Witness(note: note.string, build: build.stringValue, device: device.stringValue)
-            try self?.change(item) {
+            try self?.change(read, whole: true) {
                 try $0.record(.checked(criterion: criterion.text, passed: outcome.indexOfSelectedItem == 1, seen: seen), on: item.id, at: Date())
             }
         }
@@ -175,11 +190,15 @@ extension ProductRegisterView {
         guard item.isProven, !item.isClosed else { return }
         let form = ProductForm()
         let release = form.field("Release or destination", "")
-        let proofs = item.attestations.compactMap(item.verdict).map { "\($0.criterion)\n\($0.seen.note)" }.joined(separator: "\n\n")
-        let message = "\(proofs)\n\nConfirm this has shipped. This closes the brief and keeps its proof."
+        let proofs = item.brief.criteria.map { [$0.text, item.verdict(on: $0)?.seen.note].compactMap { $0 }.joined(separator: "\n") }
+        let left = item.pullRequests.filter { $0.standing == .open }.map { "#\($0.number) is still open." }
+            + item.sessions.compactMap { sessions[$0.id]?.standing }.filter { $0.state == .working }.map { "\($0.title) is still working." }
+        let message = (proofs + [left.joined(separator: "\n"), "Confirm this has shipped. This closes the brief and keeps its proof."])
+            .filter { !$0.isEmpty }.joined(separator: "\n\n")
+        var read = item
         present(form, title: "Deliver \(item.reference)", message: message, action: "Mark delivered", focus: release) { [weak self] in
-            try self?.ready(item)
-            try self?.change(item) { try $0.record(.delivered(version: release.stringValue), on: item.id, at: Date()) }
+            try self?.confirm(&read)
+            try self?.change(read, whole: true) { try $0.record(.delivered(version: release.stringValue), on: item.id, at: Date()) }
         }
     }
 

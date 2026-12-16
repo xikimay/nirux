@@ -21,7 +21,7 @@ Open **Product** in the sidebar, choose **Space → Product** (⌃⌘P), or run 
 
 If the plan text differs from the current brief, choose which to use in New Task. Both include the open steps in plan order. If either changes while the sheet is open, you can keep your draft or use the updated text. Review the result and press **Start** again. A delivered or dropped brief can’t start another session from its line.
 
-**Delegate** uses the space’s usual repository and agent choices. A task may have several sessions. **Link** adds an existing session from this space. The inspector lists pull requests from live workspaces and the space’s session history. A closed session keeps its title and can show its [saved thread](task-thread.md) when available.
+**Delegate** uses the space’s usual repository and agent choices. A task may have several sessions. **Link** adds an existing session from this space. The inspector lists the pull requests of its sessions, open or closed. A closed session keeps its title and can show its [saved thread](task-thread.md) when available.
 
 The preview follows the selected task. **Pin** keeps a particular terminal in view while browsing. Drafts belong to individual terminals. Send uses the same agent prompt checks as Address PR Feedback. Use the full terminal for shell commands and ⌃⌘P to return. Selection, search, pins and drafts stay in memory for the current app session.
 
@@ -40,7 +40,24 @@ A brief holds one or several **delivery criteria**. Each is checked on its own, 
 
 A check speaks for what it saw. It is asked again when the title, brief, criteria or prerequisites change, when a session is added, and when newer code merged after it, judged by GitHub’s merge time. A pull request first seen merged at no known time asks nothing again.
 
-A handed-off Mission question puts a task in **Yours** until it is answered. Answer it and deliver the prerequisites before verifying.
+A brief can also wait for a fact Nirux reads itself: the **merge** of its sessions’ pull requests or, when they go to the repository of the nightlies, a **nightly** that carries them. The delivery is offered once every criterion holds. If Nirux reads something new while a check or a delivery is being written, it says so and asks to confirm again.
+
+An agent that waits on the user puts its task in **Yours**. A handed-off Mission question also holds the verification until it is answered, and so do prerequisites not delivered yet.
+
+## What a row says
+
+Each row ends with one word, and the inspector with one sentence and since when. Both come from the first of these that fits:
+
+1. an agent waits on the user, or stopped on a failure;
+2. an open pull request conflicts, or fails its checks;
+3. a session works;
+4. the last check failed;
+5. an open pull request waits: for its checks, for its merge, for a review;
+6. a prerequisite isn’t delivered;
+7. the criteria wait for a person, for the merge or for a nightly;
+8. nobody works on it.
+
+Agents are read as the sidebar reads them. The pull request of an open session is the one its workspace follows. With no session open, Nirux asks GitHub when Product opens, then once a minute while it is in front. What became of a pull request is noted in the task’s journal. What the agents do is only drawn.
 
 **Drop** takes a task out of the stages with a reason; tasks that waited for it wait no more. **Reopen** brings a dropped task back with its checks. On a delivered one, it asks every criterion again.
 
@@ -62,6 +79,6 @@ Nirux adds two events of its own: a pull request’s new standing, and a check a
 
 Nirux writes a private `product.json` in the space directory beside its plan. Terminal contents and drafts stay out of this file. The optional Linear link is a reference. A given issue key can appear once per space. Nirux contacts no Linear API.
 
-Schema 2 keeps the journals. Schema 1 kept each task’s state: it is read as the journal that tells the same state, and refused when the two would differ. Reading writes nothing. The first change writes schema 2 and keeps the old bytes in `product.v1.json`. A build that reads schema 1 refuses schema 2, so two builds never write side by side. To go back, quit Nirux and put `product.v1.json` in place of `product.json`: what changed since is lost.
+Schema 2 keeps the journals. Schema 1 kept each task’s state: it is read as the journal that tells the same state, and refused when the two would differ. Reading writes nothing. The first change, a person’s or a pull request Nirux notes, writes schema 2 and keeps the old bytes in `product.v1.json`. A build that reads schema 1 refuses schema 2, so two builds never write side by side. To go back, quit Nirux and put `product.v1.json` in place of `product.json`: what changed since is lost.
 
 A file this build can’t read is left alone, with the reason on screen.

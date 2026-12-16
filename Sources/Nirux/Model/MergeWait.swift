@@ -64,6 +64,8 @@ struct MergeWait: Codable, Equatable, Sendable {
         let number: Int
         let state: GitHub.PullRequestState?
         let url: String
+        /// When GitHub merged it.
+        var mergedAt: Date?
     }
 
     enum Reading: Equatable, Sendable {
@@ -140,7 +142,7 @@ struct MergeWait: Codable, Equatable, Sendable {
     /// The pull request at `url`, nil when GitHub has none there, or why it
     /// couldn't say. Runs gh: call it off the main thread.
     static func lookUp(_ url: String) -> Result<LookedUp?, LookUpFailure> {
-        let call = GitHub.CLI.Call(["pr", "view", url, "--json", "number,state,url"])
+        let call = GitHub.CLI.Call(["pr", "view", url, "--json", "number,state,url,mergedAt"])
         let data: Data
         switch GitHub.CLI.run(call).flatMap(\.result) {
         case .success(let output): data = output
@@ -151,7 +153,8 @@ struct MergeWait: Codable, Equatable, Sendable {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let number = json["number"] as? Int, let state = json["state"] as? String, let url = json["url"] as? String
         else { return .failure(LookUpFailure(reason: "gh gave an answer Nirux couldn't read")) }
-        return .success(LookedUp(number: number, state: GitHub.PullRequestState(state), url: url))
+        let mergedAt = (json["mergedAt"] as? String).flatMap { try? Date($0, strategy: .iso8601) }
+        return .success(LookedUp(number: number, state: GitHub.PullRequestState(state), url: url, mergedAt: mergedAt))
     }
 
     struct LookUpFailure: Error, Equatable, Sendable {

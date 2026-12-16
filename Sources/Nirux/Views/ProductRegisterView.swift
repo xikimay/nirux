@@ -23,6 +23,7 @@ final class ProductRegisterView: NSView, NSSearchFieldDelegate {
         let question: SidebarMissionQuestion?
         let blocker: String?
         let pullRequest: PRInfo?
+        let standing: Item.Evidence.Session
     }
 
     weak var shell: NiruxShellView?
@@ -35,6 +36,9 @@ final class ProductRegisterView: NSView, NSSearchFieldDelegate {
     private(set) var visible: [Item] = []
     private(set) var sessions: [String: Session] = [:]
     private(set) var day: Plan?
+    var lookUps = LookUps()
+    /// Why the last note of a pull request couldn't be saved.
+    var unsaved: String?
     private var lastSize: NSSize = .zero
     var compactDetail = false
     let search = NSSearchField()
@@ -91,8 +95,11 @@ final class ProductRegisterView: NSView, NSSearchFieldDelegate {
         window.makeFirstResponder(self)
     }
 
+    func accept(_ saved: ProductRegister) { register = saved }
+
     func show(_ saved: ProductRegister, selecting id: UUID) {
-        register = saved
+        if linked(in: saved) != linked(in: register), lookUps.next != .distantFuture { lookUps.next = .distantPast }
+        accept(saved)
         if let item = register.item(id), !item.matches(selection.query) {
             search.stringValue = ""
             selection.query = ""
@@ -102,10 +109,12 @@ final class ProductRegisterView: NSView, NSSearchFieldDelegate {
         refreshSessions(force: true)
     }
 
+    private func linked(in register: ProductRegister) -> Set<String> { Set(register.items.flatMap { $0.sessions.map(\.id) }) }
+
     func refreshSessions(force: Bool = false, snapshot: ProcessSnapshot = ProcessSnapshot()) {
         guard let shell, shell.activeProfileID == space.id else { return }
         let day = shell.dayPlans.reading(ofSpace: space.id)?.active
-        let linked = Set(register.items.flatMap { $0.sessions.map(\.id) })
+        let linked = linked(in: register)
         var current: [String: Session] = [:]
         for task in shell.workspaces where linked.contains(task.id) && task.profileID == space.id && !task.isClosing {
             let question = task.columns.lazy.compactMap { shell.requestsState.handedOff[$0.id] }
@@ -116,16 +125,26 @@ final class ProductRegisterView: NSView, NSSearchFieldDelegate {
             let target = columns.first { $0 === focused } ?? columns.first
             current[task.id] = Session(
                 title: task.title, terminal: target.map { Terminal(workspace: task.id, column: $0.id) },
-                agentColumns: Set(agents.map(\.id)), question: question, blocker: task.blocker, pullRequest: task.prInfo
+                agentColumns: Set(agents.map(\.id)), question: question, blocker: task.blocker, pullRequest: task.prInfo,
+                standing: standing(of: task, question: question, snapshot: snapshot)
             )
         }
         if force || current != sessions || day != self.day {
             sessions = current
             self.day = day
+            notePullRequests()
             rebuild(reveal: force)
         } else {
             readPreview()
         }
+        lookUpPullRequests()
+    }
+
+    /// An empty process table tells nothing of the agents: they stay as last read.
+    private func standing(of task: WorkspaceState, question: SidebarMissionQuestion?, snapshot: ProcessSnapshot) -> Item.Evidence.Session {
+        if let question { return .init(title: task.title, state: .needsUser(question: question.text)) }
+        if snapshot.isEmpty, let last = sessions[task.id]?.standing { return last }
+        return .init(title: task.title, agents: shell?.agentReadings(of: task, snapshot: snapshot) ?? [])
     }
 
     func waiting(_ item: Item) -> Bool {
@@ -135,7 +154,7 @@ final class ProductRegisterView: NSView, NSSearchFieldDelegate {
     func group(_ item: Item) -> String {
         if item.isDropped { return "Dropped" }
         if selection.byPriority { return item.brief.priority.rawValue.capitalized }
-        return waiting(item) ? "Yours" : item.stage.rawValue.capitalized
+        return reading(item).state == .needsUser ? "Yours" : item.stage.rawValue.capitalized
     }
 
     func rebuild(reveal: Bool = true) {
@@ -144,10 +163,10 @@ final class ProductRegisterView: NSView, NSSearchFieldDelegate {
         func rank(_ item: Item) -> Int {
             if item.isDropped { return .max }
             if selection.byPriority { return priorities.firstIndex(of: item.brief.priority) ?? priorities.count }
-            if waiting(item) { return -1 }
+            if reading(item).state == .needsUser { return -1 }
             return stages.firstIndex(of: item.stage) ?? stages.count
         }
-        visible = register.items.filter { $0.matches(selection.query) }.sorted { rank($0) < rank($1) }
+        visible = register.items.filter { $0.matches(selection.query) }.map { ($0, rank($0)) }.sorted { $0.1 < $1.1 }.map(\.0)
         if !visible.contains(where: { $0.id == selection.id }) { selection.id = visible.first?.id }
         render(reveal: reveal)
     }

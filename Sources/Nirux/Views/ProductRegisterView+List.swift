@@ -81,7 +81,7 @@ private final class ProductRow: NSButton {
     var choose: (() -> Void)?
     private var tracking: NSTrackingArea?
 
-    init(item: ProductRegister.Item, selected: Bool, status: String, frame: NSRect) {
+    init(item: ProductRegister.Item, selected: Bool, status: (word: String, color: NSColor), frame: NSRect) {
         self.selected = selected
         super.init(frame: frame)
         wantsLayer = true
@@ -91,7 +91,7 @@ private final class ProductRow: NSButton {
         action = #selector(press)
         refusesFirstResponder = true
         toolTip = item.brief.title
-        setAccessibilityLabel([item.reference, item.brief.title, status, item.brief.priority.rawValue].joined(separator: ", "))
+        setAccessibilityLabel([item.reference, item.brief.title, status.word, item.brief.priority.rawValue].joined(separator: ", "))
         setAccessibilitySelected(selected)
         layer?.cornerRadius = Theme.Radius.control
         paint(hover: false)
@@ -111,13 +111,13 @@ private final class ProductRow: NSButton {
         icon.contentTintColor = color
         text.addSubview(icon)
         let w = bounds.width
-        let labelWidth: CGFloat = w < 345 ? 0 : 76
+        let labelWidth: CGFloat = w < 345 ? 0 : 88
         text.label(item.reference, NSRect(x: 34, y: 12, width: 45, height: 16), font: Theme.Font.mono, color: selected ? tint : Theme.Color.textSecondary)
         text.label(item.brief.title, NSRect(x: 80, y: 10, width: max(10, w - 118 - labelWidth), height: 19),
                    font: selected ? Theme.Font.title : Theme.Font.listTitle)
         if labelWidth > 0 {
-            text.label(status, NSRect(x: w - 36 - labelWidth, y: 11, width: labelWidth, height: 16), font: Theme.Font.captionEmphasized,
-                       color: item.check?.passed == false ? Theme.Color.error : color, alignment: .right)
+            text.label(status.word, NSRect(x: w - 36 - labelWidth, y: 11, width: labelWidth, height: 16), font: Theme.Font.captionEmphasized,
+                       color: status.color, alignment: .right)
         }
         let bars = (ProductRegister.Priority.allCases.firstIndex(of: item.brief.priority) ?? 1)
         for i in 0..<3 {
@@ -218,12 +218,9 @@ extension ProductRegisterView {
         if reveal, let id = selection.id, let rect = rowFrames[id] { page.scrollToVisible(rect) }
     }
 
-    func status(_ item: Item) -> String {
-        if waiting(item) { return "Decision" }
-        if item.isDropped { return "Dropped" }
-        if item.delivery != nil { return "Delivered" }
-        if let check = item.check { return check.passed ? "Verified" : "Retry" }
-        if day?.line(item.dayID) != nil { return "Today" }
-        return selection.byPriority ? item.stage.rawValue.capitalized : ""
+    func status(_ item: Item) -> (word: String, color: NSColor) {
+        let reading = reading(item)
+        let word = reading.word.isEmpty && selection.byPriority ? item.stage.rawValue.capitalized : reading.word
+        return (word, Self.tone(of: reading.state))
     }
 }
