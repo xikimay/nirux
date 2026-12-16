@@ -13,7 +13,10 @@ final class TaskList {
             !card.isLead || !visits.values.contains { $0.scope.access.identity == card.id && $0.scope.space == card.space.id }
         }
     }
-    private(set) var visits: [String: LeadVisit] = [:]
+    @ObservationIgnored private var leadExpiry: Task<Void, Never>?
+    private(set) var visits: [String: LeadVisit] = [:] {
+        didSet { if visits.isEmpty { leadExpiry?.cancel() } }
+    }
     private var identities: [String: String] = [:]
     private var unpaired = false
     private var hidden: [String: PhonePairings.HiddenReply]
@@ -75,6 +78,8 @@ final class TaskList {
         self.link = link
         self.gone = gone
     }
+
+    deinit { leadExpiry?.cancel() }
 
     /// The tasks' spaces, in the sidebar's order.
     var spaces: [NiruxCloud.Space] {
@@ -363,11 +368,12 @@ final class TaskList {
             }
             notes.value.rememberLeads(sessions.scopes, listed: leads.map { Set($0.map(\.id)) })
             for task in sessions.tasks where task.requiresLeadAccess {
-                if destination(task.id) == nil || task.directMessagesV1.map(link.offersLeadDelivery) != true {
+                if destination(task.id) == nil || task.directMessagesV1 == nil {
                     notes.value.holdLeadDrafts(in: task.id)
                 }
             }
             (tasks, profiles, identities) = (sessions.tasks, sessions.cards, sessions.identities)
+            refreshLeadOffers()
             incomplete = listing?.complete != true
             if let listing, listing.complete {
                 var ids = Set(listing.tasks.filter { !$0.requiresLeadAccess }.map(\.id)).union(visits.keys)
@@ -442,6 +448,25 @@ final class TaskList {
             visits = [:]
             failure = reading(error)
             landed = load
+        }
+    }
+
+    /// Wake open composers even if the next foreground refresh is still in flight.
+    private func refreshLeadOffers() {
+        leadExpiry?.cancel()
+        guard !visits.isEmpty else { return }
+        var delay = TimeInterval.infinity
+        for task in tasks where task.requiresLeadAccess {
+            guard let offer = task.directMessagesV1 else { continue }
+            let remaining = link.leadOfferTimeLeft(offer)
+            if remaining > 0 { delay = min(delay, remaining) }
+            else { pauseLeadDelivery(task.id) }
+        }
+        guard delay.isFinite else { return }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(delay))
+        leadExpiry = Task { [weak self] in
+            try? await Task.sleep(until: deadline, clock: .continuous)
+            if !Task.isCancelled { self?.refreshLeadOffers() }
         }
     }
 

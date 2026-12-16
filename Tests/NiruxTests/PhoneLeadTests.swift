@@ -1,4 +1,5 @@
 import CryptoKit
+import Observation
 import os
 import NiruxCore
 import XCTest
@@ -364,6 +365,33 @@ final class PhoneLeadTests: XCTestCase {
         cloud.leads = []
         await list.load()
         XCTAssertFalse(list.asks(wait, in: lead, among: [wait]))
+    }
+
+    func testOpenReplyObservesOfferExpiryWithoutAnotherLoad() async throws {
+        let cloud = try LeadFixture()
+        cloud.clock.withLock { $0.addTimeInterval(119.99) }
+        let list = try phone(cloud)
+        await list.load()
+        let lead = try XCTUnwrap(list.tasks.first)
+        let wait = try XCTUnwrap(list.requests(lead).first?.wait)
+        let journal = list.journal(of: lead)
+        list.notes.value.edit("Oui", in: task, wait: wait.id)
+
+        let changed = OSAllocatedUnfairLock(initialState: false)
+        let open = withObservationTracking {
+            list.asks(wait, in: lead, among: list.waits(lead))
+        } onChange: {
+            changed.withLock { $0 = true }
+        }
+        XCTAssertTrue(open)
+        cloud.clock.withLock { $0.addTimeInterval(0.01) }
+        try await waitUntil("Reply observes the expired Lead offer", timeout: 5) { changed.withLock { $0 } }
+        XCTAssertFalse(list.asks(wait, in: lead, among: list.waits(lead)))
+        XCTAssertTrue(list.currentLead(lead))
+        XCTAssertEqual(list.journal(of: lead), journal)
+        XCTAssertEqual(list.notes.value.text(task, wait: wait.id), "Oui")
+        XCTAssertEqual(cloud.leadReads, 1)
+        XCTAssertTrue(cloud.writes.isEmpty)
     }
 
     func testTwoMinuteOfferExpiresWithoutClosingTheThreadOrReplayingDrafts() async throws {

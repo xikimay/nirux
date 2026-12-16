@@ -6,7 +6,7 @@ extension TaskList {
         guard let task = tasks.first(where: { $0.id == id }), !task.requiresLeadAccess || currentLead(task), task.owner == .mac, task.wanted == .mac,
               task.agent == "claude" || task.agent == "codex",
               Self.status(task) != .stopped || task.directMessagesV1?.mode == .resume else { return nil }
-        guard let address = task.directMessagesV1, !task.requiresLeadAccess || link.offersLeadDelivery(address) else { return nil }
+        guard let address = task.directMessagesV1, !task.requiresLeadAccess || link.leadOfferTimeLeft(address) > 0 else { return nil }
         return address
     }
 

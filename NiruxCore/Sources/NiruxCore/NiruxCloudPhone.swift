@@ -159,10 +159,11 @@ public actor PhoneLink {
         self.now = now
     }
 
-    public nonisolated func offersLeadDelivery(_ target: NiruxCloud.DirectTarget) -> Bool {
+    public nonisolated func leadOfferTimeLeft(_ target: NiruxCloud.DirectTarget) -> TimeInterval {
         guard target.mode == .send, let stamp = target.seenAt,
-              let seen = try? Date(stamp, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) else { return false }
-        return (0..<120).contains(now().timeIntervalSince(seen))
+              let seen = try? Date(stamp, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) else { return 0 }
+        let age = now().timeIntervalSince(seen)
+        return age < 0 ? 0 : max(0, 120 - age)
     }
 
     /// Recheck the caller before signing in and before each attempt, including the retry after a 401.
