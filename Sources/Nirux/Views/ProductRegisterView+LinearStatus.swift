@@ -1,0 +1,187 @@
+import AppKit
+
+// The one thing Nirux writes in Linear: the status of an issue whose task reached another stage, for the teams the user
+// turned it on for. `LinearSync` says when.
+extension ProductRegisterView {
+    struct LinearRefusal {
+        let stage: Item.Stage
+        let words: String
+    }
+
+    private struct LinearWord: Sendable {
+        let workspace: String
+        let item: UUID
+        let issue: String
+        let stage: Item.Stage
+        let status: LinearIssue.State
+    }
+
+    var linearSyncFile: URL { store.fileURL.deletingLastPathComponent().appendingPathComponent("linear-sync.json") }
+
+    private func linearIssue(_ item: Item) -> LinearIssue? { item.issue.flatMap { linear.readings.issues[$0.id]?.issue } }
+
+    func linearStep(_ item: Item) -> LinearSync.Step {
+        guard !item.isDropped, let issue = linearIssue(item) else { return .none }
+        return linear.sync.step(for: issue, at: item.stage)
+    }
+
+    /// Those just read, and only over what Linear said then.
+    func tellLinear(of ids: [UUID]) {
+        var words: [LinearWord] = []
+        for item in ids.compactMap(register.item) {
+            guard let issue = linearIssue(item), let workspace = item.brief.linear?.workspace else { continue }
+            switch linearStep(item) {
+            case .agree: linear.sync.agree(on: issue, at: item.stage)
+            case .send(let status) where linear.refusals[item.id]?.stage != item.stage:
+                words.append(LinearWord(workspace: workspace, item: item.id, issue: issue.id, stage: item.stage, status: status))
+            default: break
+            }
+        }
+        try? linear.sync.write(to: linearSyncFile)
+        guard !words.isEmpty, let shell, let keys = shell.linearKeys else { return }
+        linear.asking = Task { [weak self, transport = shell.linearTransport] in
+            for word in words {
+                let answer: Result<LinearIssue, any Error>
+                do {
+                    guard let key = try keys.key(for: word.workspace) else { throw LinearClient.Failure.keyRefused }
+                    answer = .success(try await LinearClient(key: key, transport: transport).set(status: word.status.id, onIssue: word.issue))
+                } catch { answer = .failure(error) }
+                guard !Task.isCancelled, let self, hears(answer, to: word, at: Date()) else { break }
+            }
+            guard !Task.isCancelled, let self else { return }
+            linear.asking = nil
+            render()
+        }
+    }
+
+    /// Whether the next word can follow.
+    private func hears(_ answer: Result<LinearIssue, any Error>, to word: LinearWord, at date: Date) -> Bool {
+        switch answer {
+        case .success(let issue):
+            linear.readings.issues[issue.id] = .init(issue: issue, date: date)
+            linear.sync.agree(on: issue, at: word.stage)
+            try? linear.sync.write(to: linearSyncFile)
+        case .failure(let error):
+            let refusal: String? = switch error {
+            // It has just read with this key.
+            case LinearClient.Failure.keyRefused: "This key can’t change the issue: connect with one that has the Write permission."
+            case LinearClient.Failure.notFound: "Linear has no status “\(word.status.name)” for this issue anymore: choose again."
+            case LinearClient.Failure.answered(let message): "Linear kept its status: \(message)"
+            default: nil
+            }
+            guard let refusal else {
+                shell?.linearFailures[word.workspace] = LinearFailure(error, at: date)
+                return false
+            }
+            linear.refusals[word.item] = LinearRefusal(stage: word.stage, words: refusal)
+        }
+        return true
+    }
+
+    /// The tasks whose issue waits for the user, in the order of the list.
+    var linearConflicts: [UUID] {
+        register.items.filter { if case .conflict = linearStep($0) { true } else { false } }.map(\.id)
+    }
+
+    func selectNextLinearConflict() {
+        let conflicts = linearConflicts
+        let next = selection.id.flatMap(conflicts.firstIndex).map { conflicts[($0 + 1) % conflicts.count] } ?? conflicts.first
+        guard let next else { return }
+        show(register, selecting: next)
+        // Linear is at the end of the sheet.
+        let page = inspector.page
+        page.scrollToVisible(NSRect(x: 0, y: page.frame.height - 1, width: 1, height: 1))
+    }
+
+    func drawLinearStatus(_ item: Item, at top: CGFloat, width: CGFloat) -> CGFloat {
+        guard !item.isDropped, let issue = linearIssue(item), let workspace = item.brief.linear?.workspace else { return top }
+        let page = inspector.page
+        let inner = width - 42
+        func line(_ text: String, _ color: NSColor, at y: CGFloat) -> CGFloat {
+            page.label(text, NSRect(x: 20, y: y, width: inner, height: 200), color: color, wrap: true).frame.maxY + 6
+        }
+        var y = top
+        if let refusal = linear.refusals[item.id], refusal.stage == item.stage { y = line(refusal.words, Theme.Color.error, at: y) }
+        if case .conflict(let status) = linearStep(item) {
+            y = line("Linear says \(issue.state.name). This stage says \(status.name).", Theme.Color.accent, at: y)
+            let half = floor((inner - 8) / 2)
+            for (index, choice) in [("Keep \(issue.state.name)", false), ("Send \(status.name)", true)].enumerated() {
+                let button = page.button(choice.0, NSRect(x: 20 + CGFloat(index) * (half + 8), y: y, width: half, height: 24), kind: .secondary) {
+                    [weak self] in self?.settleLinear(item, sending: choice.1)
+                }
+                button.lineBreakMode = .byTruncatingTail
+            }
+            y += 32
+        }
+        if let team = linear.sync.teams[issue.team.id] {
+            let says = Item.Stage.allCases.compactMap { stage in team.says[stage].map { "\(stage.rawValue.capitalized) → \($0.name)" } }
+            y = line("Nirux sends  " + says.joined(separator: "  ·  "), Theme.Color.textSecondary, at: y)
+            page.button("Stop sending", NSRect(x: 14, y: y, width: 102, height: 22), small: true) { [weak self] in
+                self?.changeLinearSync { $0.turnOff(team: issue.team.id) }
+            }
+        } else if item.isClosed {
+            return y
+        } else {
+            let title = linear.choosing == nil ? "Send its stage…" : "Reading…"
+            page.button(title, NSRect(x: 14, y: y, width: 118, height: 22), small: true) { [weak self] in
+                self?.chooseLinearStatuses(for: issue.team, in: workspace)
+            }.isEnabled = linear.choosing == nil
+        }
+        return y + 26
+    }
+
+    private func changeLinearSync(_ change: (inout LinearSync) -> Void) {
+        do {
+            var sync = linear.sync
+            change(&sync)
+            try sync.write(to: linearSyncFile)
+            (linear.sync, linear.refusals, linear.next) = (sync, [:], .distantPast)
+            readLinear()
+            render()
+        } catch { shell?.showToast(error.localizedDescription, tone: .error) }
+    }
+
+    private func settleLinear(_ item: Item, sending: Bool) {
+        guard let issue = linearIssue(item) else { return }
+        changeLinearSync { sending ? $0.overrule(issue) : $0.agree(on: issue, at: item.stage) }
+    }
+
+    private func chooseLinearStatuses(for team: LinearIssue.Team, in workspace: String) {
+        guard linear.choosing == nil, let shell, let keys = shell.linearKeys else { return }
+        linear.choosing = Task { [weak self, transport = shell.linearTransport] in
+            let answer: Result<[LinearStatus], any Error>
+            do {
+                guard let key = try keys.key(for: workspace) else { throw LinearClient.Failure.keyRefused }
+                answer = .success(try await LinearClient(key: key, transport: transport).statuses(ofTeam: team.id))
+            } catch { answer = .failure(error) }
+            guard !Task.isCancelled, let self else { return }
+            linear.choosing = nil
+            render()
+            switch answer {
+            case .success(let statuses): choose(among: statuses, for: team, in: workspace)
+            case .failure(let error): self.shell?.showToast(Self.words(for: error), tone: .error)
+            }
+        }
+        render()
+    }
+
+    private func choose(among statuses: [LinearStatus], for team: LinearIssue.Team, in workspace: String) {
+        let form = ProductForm()
+        let suggested = LinearSync.suggestion(among: statuses)
+        let choices = [Item.Stage.build, .proof, .delivered].map { stage in
+            let popup = form.popup(stage.rawValue.capitalized, ["Send nothing"] + statuses.enumerated().map { "\($0.offset + 1)   \($0.element.name)" })
+            popup.selectItem(at: statuses.firstIndex { $0.id == suggested[stage]?.id }.map { $0 + 1 } ?? 0)
+            return (stage, popup)
+        }
+        let message = "When a task linked to a “\(team.name)” issue changes stage here, Nirux sets the status of the issue. It sends nothing "
+            + "now, and asks you first when someone changed that status in Linear. What Linear says still moves nothing here. The key needs "
+            + "the Write permission."
+        present(form, title: "Send the stage to Linear  ·  \(team.name)", message: message, action: "Turn on", focus: form) { [weak self] in
+            let says = Dictionary(uniqueKeysWithValues: choices.compactMap { stage, popup in
+                popup.indexOfSelectedItem > 0 ? (stage, statuses[popup.indexOfSelectedItem - 1].state) : nil
+            })
+            guard !says.isEmpty else { throw ProductRegister.Problem("Choose the status of one stage at least.") }
+            self?.changeLinearSync { $0.turnOn(says, forTeam: team.id, in: workspace) }
+        }
+    }
+}

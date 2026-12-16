@@ -224,7 +224,8 @@ struct ProductTaskTests {
 
     @Test func aLinkFollowsItsLinearIssueByTheIdThatNeverChanges() throws {
         func issue(_ id: String, _ key: String, slug: String = "pair") throws -> LinearIssue {
-            let json = #"{"id":"\#(id)","identifier":"\#(key)","url":"https://linear.app/demo/issue/\#(key)/\#(slug)","title":"Pair","state":{"name":"Todo"}}"#
+            let json = #"{"id":"\#(id)","identifier":"\#(key)","url":"https://linear.app/demo/issue/\#(key)/\#(slug)","title":"Pair","#
+                + #""state":{"id":"s1","name":"Todo"},"team":{"id":"t1","name":"Demo"}}"#
             return try JSONDecoder().decode(LinearIssue.self, from: Data(json.utf8))
         }
         func brief(_ title: String, _ key: String) -> ProductRegister.Brief { .init(title: title, linearURL: "https://linear.app/Demo/issue/\(key)") }

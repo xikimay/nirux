@@ -1,7 +1,7 @@
 import Foundation
 
-/// Reads issues from Linear with a personal API key (https://linear.app/developers/graphql). It has no request that
-/// writes.
+/// Reads issues from Linear with a personal API key (https://linear.app/developers/graphql). The one thing it writes is
+/// an issue's status.
 public struct LinearClient: Sendable {
     public enum Failure: Error, Equatable {
         /// Revoked, or never a key.
@@ -67,6 +67,30 @@ public struct LinearClient: Sendable {
         return found
     }
 
+    /// A team's statuses, in the order the team shows them.
+    public func statuses(ofTeam id: String) async throws -> [LinearStatus] {
+        struct Read: Decodable {
+            struct Team: Decodable { let states: States }
+            struct States: Decodable { let nodes: [LinearStatus] }
+            let team: Team
+        }
+        let query = "query($id: String!) { team(id: $id) { states(first: \(Self.pageSize)) { nodes { id name type position } } } }"
+        let read: Read = try await send(query, ["id": id])
+        return read.team.states.nodes.sorted { ($0.rank, $0.position) < ($1.rank, $1.position) }
+    }
+
+    /// The issue as it is then.
+    public func set(status: String, onIssue id: String) async throws -> LinearIssue {
+        struct Read: Decodable {
+            struct Update: Decodable { let issue: LinearIssue }
+            let issueUpdate: Update
+        }
+        let mutation = "mutation($id: String!, $status: String!) { issueUpdate(id: $id, input: { stateId: $status }) "
+            + "{ issue { \(LinearIssue.fields) } } }"
+        let read: Read = try await send(mutation, ["id": id, "status": status])
+        return read.issueUpdate.issue
+    }
+
     private struct Answer<Value: Decodable>: Decodable {
         struct Problem: Decodable {
             struct Extensions: Decodable {
@@ -130,9 +154,15 @@ public struct LinearLink: Equatable, Sendable {
 
 /// An issue as Linear last told it, in the shape it tells it.
 public struct LinearIssue: Codable, Equatable, Sendable {
-    static let fields = "id identifier url title archivedAt trashed state { name } assignee { displayName }"
+    static let fields = "id identifier url title archivedAt trashed state { id name } team { id name } assignee { displayName }"
 
-    public struct State: Codable, Equatable, Sendable { public let name: String }
+    public struct State: Codable, Equatable, Sendable {
+        public let id: String, name: String
+
+        public init(id: String, name: String) { (self.id, self.name) = (id, name) }
+    }
+
+    public struct Team: Codable, Equatable, Sendable { public let id: String, name: String }
     public struct Person: Codable, Equatable, Sendable { public let displayName: String }
 
     /// Stays the same when the issue changes team; the identifier doesn't.
@@ -141,6 +171,7 @@ public struct LinearIssue: Codable, Equatable, Sendable {
     public let url: String
     public let title: String
     public let state: State
+    public let team: Team
     public let assignee: Person?
     public let archivedAt: String?
     public let trashed: Bool?
@@ -150,6 +181,19 @@ public struct LinearIssue: Codable, Equatable, Sendable {
         let end = trashed == true ? "in Linear’s trash" : archivedAt == nil ? nil : "archived"
         return [state.name, assignee?.displayName, end].compactMap { $0 }
     }
+}
+
+/// One of a team's statuses.
+public struct LinearStatus: Decodable, Equatable, Sendable {
+    private static let order = ["triage", "backlog", "unstarted", "started", "completed", "canceled", "duplicate"]
+
+    public let id: String
+    public let name: String
+    public let type: String
+    let position: Double
+
+    public var state: LinearIssue.State { .init(id: id, name: name) }
+    fileprivate var rank: Int { Self.order.firstIndex(of: type) ?? Self.order.count }
 }
 
 /// What Linear last said of a space's linked issues: a copy to read without a network, never a source.

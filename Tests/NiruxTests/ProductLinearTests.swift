@@ -24,14 +24,30 @@ final class ProductLinearTests: XCTestCase {
             var isOffLimits = false
         }
 
+        static let statuses = [("Todo", "unstarted"), ("In Progress", "started"), ("In Review", "started"), ("Done", "completed"), ("Canceled", "canceled")]
+
         private let lock = NSLock()
         private var issues: [Issue] = []
         private var refusal: (status: Int, headers: [String: String])?
         private var isOffline = false
         private var queries: [String] = []
+        private var written: [String] = []
+        private var writing: Writing = .allowed
+
+        enum Writing {
+            case allowed, refused
+            /// Linear does it, and its answer never comes.
+            case unanswered
+        }
 
         /// What was asked, oldest first.
         var asked: [String] { lock.withLock { queries } }
+        /// The statuses set, oldest first.
+        var sent: [String] { lock.withLock { written } }
+        func write(_ writing: Writing) { lock.withLock { self.writing = writing } }
+        func move(_ id: String, to state: String) {
+            lock.withLock { issues = issues.map { issue in issue.id == id ? .init(id: id, key: issue.key, title: issue.title, state: state) : issue } }
+        }
         func set(_ issues: Issue...) { lock.withLock { self.issues = issues } }
         func refuse(_ status: Int?, _ headers: [String: String] = [:]) { lock.withLock { refusal = status.map { ($0, headers) } } }
         func goOffline(_ offline: Bool = true) { lock.withLock { isOffline = offline } }
@@ -52,6 +68,17 @@ final class ProductLinearTests: XCTestCase {
                 if query.contains("organization") {
                     let name = key.hasSuffix("elsewhere") ? "Elsewhere" : "Demo"
                     data = ["viewer": ["name": "Ana"], "organization": ["name": name, "urlKey": name.lowercased()]]
+                } else if query.hasPrefix("mutation") {
+                    if writing == .refused { return (Data(), try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 401, httpVersion: nil, headerFields: nil))) }
+                    let index = try XCTUnwrap(issues.firstIndex { $0.id == variables?["id"] as? String })
+                    issues[index].state = try XCTUnwrap(variables?["status"] as? String)
+                    written.append(issues[index].state)
+                    if writing == .unanswered { throw URLError(.networkConnectionLost) }
+                    data = ["issueUpdate": ["issue": Self.json(issues[index])]]
+                } else if query.contains("states(") {
+                    data = ["team": ["states": ["nodes": Self.statuses.enumerated().map { index, status in
+                        ["id": status.0, "name": status.0, "type": status.1, "position": index]
+                    }]]]
                 } else if let wanted = variables?["id"] as? String {
                     guard let issue = issues.first(where: { $0.key == wanted }) else {
                         return (try JSONSerialization.data(withJSONObject: ["errors": [["message": "Entity not found: Issue"]]]), response)
@@ -69,7 +96,7 @@ final class ProductLinearTests: XCTestCase {
         private static func json(_ issue: Issue) -> [String: Any] {
             [
                 "id": issue.id, "identifier": issue.key, "url": "https://linear.app/demo/issue/\(issue.key)/pair", "title": issue.title,
-                "state": ["name": issue.state], "assignee": ["displayName": "Ana"]
+                "state": ["id": issue.state, "name": issue.state], "team": ["id": "t1", "name": "Demo"], "assignee": ["displayName": "Ana"]
             ]
         }
     }
@@ -327,6 +354,155 @@ final class ProductLinearTests: XCTestCase {
             try XCTUnwrap(UIFlowHarness.descendant(of: root, as: NSTextView.self) { $0.isEditable }).string = "On two Macs"
             try answer(harness, "Record")
             XCTAssertEqual(view.selected?.check?.passed, true)
+        }
+    }
+
+    /// Product on the issue DEM-12, “Todo”, with its stage sent to Linear.
+    private func withStatusSent(
+        links: [String] = ["DEM-12"], _ body: (UIFlowHarness, ProductRegister.Store, ProductRegisterView) throws -> Void
+    ) throws {
+        linear.set(
+            .init(id: "a1", key: "DEM-12", title: "Pair two Macs", state: "Todo"), .init(id: "b2", key: "DEM-13", title: "Route", state: "Todo")
+        )
+        try withProduct(Keys(["demo": "lin_api_made_up"]), links: links) { harness, store, view in
+            harness.waitUntil("the issue is read") { shows("Todo  ·  Ana", in: view) }
+            try press("Send its stage…", in: view)
+            try answer(harness, "Turn on")
+            harness.waitUntil("it says what it sends") {
+                shows("Nirux sends  Build → In Progress  ·  Proof → In Review  ·  Delivered → Done", in: view) && view.linear.asking == nil
+            }
+            XCTAssertEqual(linear.sent, [], "turning it on sends nothing")
+            try body(harness, store, view)
+        }
+    }
+
+    private func change(_ view: ProductRegisterView, _ store: ProductRegister.Store, _ change: (inout ProductRegister, UUID) throws -> Void) throws {
+        let id = try XCTUnwrap(view.selected?.id)
+        view.show(try store.update { try change(&$0, id) }, selecting: id)
+    }
+
+    private func link(_ view: ProductRegisterView, _ store: ProductRegister.Store) throws {
+        try change(view, store) { try $0.record(.session(id: "mac", title: "Mac"), on: $1, at: Date()) }
+    }
+
+    private func readAgain(_ harness: UIFlowHarness, _ view: ProductRegisterView) {
+        harness.waitUntil("it is done") { view.linear.asking == nil }
+        view.readLinear(at: max(Date(), view.linear.next))
+        harness.waitUntil("it is read again") { view.linear.asking == nil }
+    }
+
+    func testEachStageIsSentOnceUpToTheDeliveryAndStopsWhenAsked() throws {
+        try withStatusSent { harness, store, view in
+            try link(view, store)
+            harness.waitUntil("Build is sent at once") { shows("In Progress  ·  Ana", in: view) }
+            readAgain(harness, view)
+            XCTAssertEqual(linear.sent, ["In Progress"])
+
+            try change(view, store) { register, id in
+                try register.record(.checked(criterion: "Both reply", passed: true, seen: .init(note: "On two Macs")), on: id, at: Date())
+                try register.record(.delivered(version: "1.2"), on: id, at: Date())
+            }
+            harness.waitUntil("the delivery is sent, though the task is closed") { linear.sent == ["In Progress", "Done"] && view.linear.asking == nil }
+            let asked = linear.asked.count
+            view.readLinear(at: view.linear.next)
+            XCTAssertNil(view.linear.asking, "a closed task has nothing more to say")
+            XCTAssertEqual(linear.asked.count, asked)
+
+            try press("Stop sending", in: view)
+            try change(view, store) { try $0.record(.reopened(why: "One Mac lost it"), on: $1, at: Date()) }
+            readAgain(harness, view)
+            XCTAssertEqual(linear.sent.count, 2)
+            XCTAssertFalse(shows("Nirux sends", in: view))
+            XCTAssertEqual(LinearSync(contentsOf: view.linearSyncFile), LinearSync())
+        }
+    }
+
+    func testAStatusChangedInLinearWaitsForTheUser() throws {
+        try withStatusSent { harness, store, view in
+            linear.move("a1", to: "Canceled")
+            try link(view, store)
+            harness.waitUntil("it asks") { shows("Linear says Canceled. This stage says In Progress.", in: view) }
+            XCTAssertEqual(linear.sent, [])
+            view.selection.id = nil
+            view.setFrameSize(NSSize(width: view.frame.width, height: 420))
+            view.layoutSubtreeIfNeeded()
+            try press("Linear differs  ·  1", in: view)
+            XCTAssertNotNil(view.selected, "found from the list")
+            let keep = try XCTUnwrap(UIFlowHarness.descendant(of: view, as: NSButton.self) { $0.title == "Keep Canceled" })
+            XCTAssertTrue(view.inspector.documentVisibleRect.contains(keep.frame), "in sight")
+
+            linear.move("a1", to: "Todo")
+            try press("Send In Progress", in: view)
+            harness.waitUntil("it changed again since: it asks again") { shows("Linear says Todo. This stage says In Progress.", in: view) }
+            XCTAssertEqual(linear.sent, [])
+            try press("Keep Todo", in: view)
+            readAgain(harness, view)
+            XCTAssertEqual(linear.sent, [])
+            XCTAssertFalse(shows("Linear says", in: view))
+
+            linear.move("a1", to: "Canceled")
+            try change(view, store) { register, id in
+                try register.record(.checked(criterion: "Both reply", passed: true, seen: .init(note: "On two Macs")), on: id, at: Date())
+            }
+            harness.waitUntil("it asks") { shows("Linear says Canceled. This stage says In Review.", in: view) }
+            try press("Send In Review", in: view)
+            harness.waitUntil("the user’s word goes") { shows("In Review  ·  Ana", in: view) }
+            XCTAssertEqual(linear.sent, ["In Review"])
+            XCTAssertNil(UIFlowHarness.descendant(of: view, as: NSButton.self) { $0.title.hasPrefix("Linear differs") })
+        }
+    }
+
+    func testTheListFollowsWhatDiffersInAnotherTask() throws {
+        try withStatusSent(links: ["DEM-12", "DEM-13"]) { harness, store, view in
+            @MainActor func differs() -> Bool { UIFlowHarness.descendant(of: view, as: NSButton.self) { $0.title == "Linear differs  ·  1" } != nil }
+            let first = try XCTUnwrap(view.selected?.id)
+            let saved = try store.update { try $0.record(.session(id: "mac", title: "Mac"), on: first, at: Date()) }
+            linear.move("a1", to: "Canceled")
+            view.show(saved, selecting: try XCTUnwrap(saved.items.last?.id))
+            harness.waitUntil("the list says so") { differs() }
+            linear.move("a1", to: "In Progress")
+            readAgain(harness, view)
+            XCTAssertFalse(differs(), "settled in Linear")
+            XCTAssertEqual(linear.sent, [])
+        }
+    }
+
+    func testOfflineItWaitsAndALostAnswerIsNotSentTwice() throws {
+        try withStatusSent { harness, store, view in
+            linear.goOffline()
+            try link(view, store)
+            harness.waitUntil("offline is said") { shows("Linear can’t be reached.", in: view) }
+            harness.shell.dismissProduct()
+            linear.goOffline(false)
+            linear.write(.unanswered)
+            harness.shell.showProductRegister()
+            let view = try XCTUnwrap(harness.shell.productRegister)
+            harness.waitUntil("sent once back, without an answer") { linear.sent == ["In Progress"] && view.linear.asking == nil }
+            linear.write(.allowed)
+            readAgain(harness, view)
+            XCTAssertTrue(shows("In Progress  ·  Ana", in: view))
+            XCTAssertEqual(linear.sent, ["In Progress"])
+            XCTAssertEqual(view.linearConflicts, [])
+        }
+    }
+
+    func testAKeyThatOnlyReadsSaysSoAndKeepsReading() throws {
+        try withStatusSent { harness, store, view in
+            linear.write(.refused)
+            try link(view, store)
+            harness.waitUntil("it says why") { shows("This key can’t change the issue", in: view) }
+            let writes = { self.linear.asked.count { $0.hasPrefix("mutation") } }
+            readAgain(harness, view)
+            XCTAssertEqual(writes(), 1, "not insisted on")
+            XCTAssertNotNil(UIFlowHarness.descendant(of: view, as: NSButton.self) { $0.title == "Disconnect…" }, "it still reads")
+            linear.move("a1", to: "Done")
+            readAgain(harness, view)
+            XCTAssertTrue(shows("Done  ·  Ana", in: view))
+
+            try press("Disconnect…", in: view)
+            try answer(harness, "Disconnect")
+            harness.waitUntil("it is disconnected") { shows("Connect to read its status here", in: view) }
+            XCTAssertEqual(LinearSync(contentsOf: view.linearSyncFile), LinearSync(), "connected again, it sends nothing by itself")
         }
     }
 

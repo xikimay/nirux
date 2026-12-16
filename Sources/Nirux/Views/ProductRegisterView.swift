@@ -101,6 +101,7 @@ final class ProductRegisterView: NSView, NSSearchFieldDelegate {
     func show(_ saved: ProductRegister, selecting id: UUID) {
         if linked(in: saved) != linked(in: register), lookUps.next != .distantFuture { lookUps.next = .distantPast }
         if saved.items.map(\.brief.linear) != register.items.map(\.brief.linear) { (linear.troubles, linear.next) = ([:], .distantPast) }
+        if !linear.sync.teams.isEmpty, saved.items.map(\.stage) != register.items.map(\.stage) { linear.next = .distantPast }
         accept(saved)
         if let item = register.item(id), !item.matches(selection.query) {
             search.stringValue = ""
