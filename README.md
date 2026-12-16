@@ -2,6 +2,8 @@
 
 Nirux is a macOS app for running coding agents such as Claude Code, Codex, Antigravity and Grok Build on several tasks at once.
 
+The [Windows 11 x64 preview](Apps/Windows/README.md) runs local agents in Git worktrees and connects to Nirux Cloud.
+
 ![Nirux with demo data at the Glass level: the command bar at the top, the sidebar on glass with each task's state icon, an agent's terminal, and the diff of the file it changed](docs/images/nirux.png)
 
 Each task runs in its own git worktree, a separate checkout of the repository, so agents don't touch each other's files. Nirux is alpha software and changes often.
