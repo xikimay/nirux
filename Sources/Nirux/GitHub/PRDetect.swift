@@ -164,10 +164,12 @@ enum PRDetect {
         (lhs["number"] as? Int ?? 0) > (rhs["number"] as? Int ?? 0)
     }
 
-    static func pullRequestInfo(from candidate: [String: Any]) -> PRInfo? {
+    static func pullRequestInfo(
+        from candidate: [String: Any], selectingChecks: ([GitHub.Check]) -> [GitHub.Check] = GitHub.latest
+    ) -> PRInfo? {
         guard let state = GitHub.PullRequestState(candidate["state"] as? String) else { return nil }
         let rollup = candidate["statusCheckRollup"] as? [[String: Any]] ?? []
-        let checks = GitHub.latest(rollup.compactMap(GitHub.check(from:)))
+        let checks = selectingChecks(rollup.compactMap(GitHub.check(from:)))
         let unnamed = rollup.filter { $0["name"] == nil && $0["context"] == nil }
         let ciStatus: String? = switch (checks.map(\.result) + unnamed.map(GitHub.checkResult(from:))).max() {
         case .failure: "FAILURE"
