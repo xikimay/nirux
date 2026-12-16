@@ -133,7 +133,11 @@ struct RequestBody: View {
     private func decide(_ allow: Bool) {
         let task = request.task
         let wait = request.wait
-        Task { await list.answer(task, .permission(wait: wait.id, allow: allow), wait: wait, among: list.waits(task)) }
+        let activation = list.notes.activation
+        Task {
+            guard list.notes.isActive(activation) else { return }
+            await list.answer(task, .permission(wait: wait.id, allow: allow), wait: wait, among: list.waits(task))
+        }
     }
 }
 

@@ -849,17 +849,24 @@ final class MergeQueueTrainTests: XCTestCase {
                                                 current: 14)?.hasSuffix(" #16, #18 waited for the next train: queue them again."), true)
         // A stop that leaves its train to resume: the train stays, and those behind it with it.
         let resume = " its train stays open. Once that is over, queue_merge its pull requests again with cadence train: that resumes it."
-        let notice = { (kind: MergeQueue.StopReason.Kind, resumes: Bool) in
+        let notice = { (kind: MergeQueue.StopReason.Kind, resumes: Int?) in
             MergeQueue.leadEndNotice(repository: "acme/widgets", phase: .stopped(MergeQueue.StopReason(kind: kind, message: "Stopped.")),
-                                     isLeads: true, merged: [], waiting: [16], current: nil, resumes: resumes)
+                                     isLeads: true, merged: [], waiting: [16], current: nil,
+                                     resumable: resumes.map { MergeQueue.Train(branch: "train", base: "0", head: "1", resumes: $0) })
         }
-        XCTAssertEqual(notice(.runner, true), "The merge queue of acme/widgets stopped (runner). GitHub gave its jobs no runner and nothing "
+        XCTAssertEqual(notice(.runner, 0), "The merge queue of acme/widgets stopped (runner). GitHub gave its jobs no runner and nothing "
             + "failed:" + resume)
-        XCTAssertEqual(notice(.github, true), "The merge queue of acme/widgets stopped (github). GitHub didn't answer:" + resume)
+        XCTAssertEqual(notice(.github, 2), "The merge queue of acme/widgets stopped (github). GitHub didn't answer:" + resume)
+        let late = "The merge queue of acme/widgets stopped (checksUnfinished). Its checks weren't done at the checks timeout and nothing "
+            + "failed: its train stays open"
+        XCTAssertEqual(notice(.checksUnfinished, 0), late + ". Now, or once they are done, queue_merge its pull requests again with "
+            + "cadence train: that resumes it.")
+        XCTAssertEqual(notice(.checksUnfinished, MergeQueue.Limits.leadResumes), late + ", resumed 3 times already: tell the user, who "
+            + "presses Resume on the Board.", "the Lead's call would be refused")
         // One that leaves none: the Lead queues again, those that waited too.
-        XCTAssertEqual(notice(.runner, false), "The merge queue of acme/widgets stopped (runner). GitHub gave its jobs no runner and nothing "
+        XCTAssertEqual(notice(.runner, nil), "The merge queue of acme/widgets stopped (runner). GitHub gave its jobs no runner and nothing "
             + "failed: queue_merge its pull requests again once runners are back. #16 waited for the next train: queue it again.")
-        XCTAssertNil(notice(.interrupted, true), "a quit is the user's own, like a Stop")
+        XCTAssertNil(notice(.interrupted, 0), "a quit is the user's own, like a Stop")
     }
 
     func testOnlyARunningTrainTakesPullRequestsAndAHeadThatMovedLeavesItsTrain() throws {
@@ -1228,7 +1235,6 @@ final class MergeQueueTrainTests: XCTestCase {
         let cases: [(MergeQueue.CommitChecks, String)] = [
             (MQ.checks(MQ.checkRun(id: 9, conclusion: "FAILURE")), "Required check Tests / test failed on train #900 at 0000001."),
             (MQ.checks(MQ.checkRun(id: 9, conclusion: "SKIPPED")), "Required check test (skipped) isn’t green on train #900"),
-            (MQ.checks(MQ.checkRun(id: 9, status: "IN_PROGRESS", conclusion: nil)), "The checks of train #900 timed out after 30 minutes"),
             (MergeQueue.CommitChecks(), "The checks of train #900 timed out after 30 minutes: test (not started)"),
         ]
         for (checks, message) in cases {
@@ -1387,6 +1393,35 @@ final class MergeQueueTrainTests: XCTestCase {
         ])
     }
 
+    /// The queue as a launch of Nirux finds it in `root`.
+    @MainActor
+    private func launch(
+        _ client: TrainClient, root: URL, time: MergeQueueFlowTests.VirtualClock, waits: HeldWaits
+    ) -> MergeQueueController {
+        let queue = MergeQueueController(
+            projectID: "project", repository: MQ.widgets, client: client,
+            local: MergeQueueLocalAccess(folders: { [] }, busyAgents: { _, _ in [] }, reviewTasks: { [] }),
+            stateDirectory: root.appendingPathComponent("state"), lockFolder: root.appendingPathComponent("locks")
+        )
+        queue.beginActivity = { NSObject() }
+        queue.endActivity = { _ in }
+        queue.clock.now = { time.now }
+        queue.clock.after = { delay, work in
+            time.advance(delay)
+            waits.hold(work)
+        }
+        return queue
+    }
+
+    @MainActor
+    private func advance(_ waits: HeldWaits, to state: String, _ isThere: () -> Bool) {
+        waitUntil(state) {
+            if isThere() { return true }
+            waits.end()
+            return false
+        }
+    }
+
     /// The pause outlives Nirux: the next launch finds the train where it was.
     @MainActor
     func testAPausedTrainIsResumedAfterARestartWithTheSameSettingsAndList() throws {
@@ -1404,28 +1439,8 @@ final class MergeQueueTrainTests: XCTestCase {
         let client = TrainClient(github)
         let time = MergeQueueFlowTests.VirtualClock()
         let waits = HeldWaits()
-        func launch() -> MergeQueueController {
-            let queue = MergeQueueController(
-                projectID: "project", repository: MQ.widgets, client: client,
-                local: MergeQueueLocalAccess(folders: { [] }, busyAgents: { _, _ in [] }, reviewTasks: { [] }),
-                stateDirectory: root.appendingPathComponent("state"), lockFolder: root.appendingPathComponent("locks")
-            )
-            queue.beginActivity = { NSObject() }
-            queue.endActivity = { _ in }
-            queue.clock.now = { time.now }
-            queue.clock.after = { delay, work in
-                time.advance(delay)
-                waits.hold(work)
-            }
-            return queue
-        }
-        func advance(to state: String, _ isThere: () -> Bool) {
-            waitUntil(state) {
-                if isThere() { return true }
-                waits.end()
-                return false
-            }
-        }
+        func launch() -> MergeQueueController { self.launch(client, root: root, time: time, waits: waits) }
+        func advance(to state: String, _ isThere: () -> Bool) { self.advance(waits, to: state, isThere) }
         func count(_ isOne: (MergeQueue.Mutation) -> Bool) -> Int { client.mutations.filter(isOne).count }
 
         let first = launch()
@@ -1725,6 +1740,165 @@ final class MergeQueueTrainTests: XCTestCase {
         XCTAssertEqual(denying.world.pullRequests[900]?.state, .closed)
     }
 
+    // MARK: Checks not done at the timeout
+
+    private func running(_ id: Int, name: String = "test", status: String = "IN_PROGRESS") -> MergeQueue.CommitChecks.CheckRun {
+        MQ.checkRun(id: id, name: name, status: status, conclusion: nil)
+    }
+
+    func testATrainWhoseChecksAreNotDoneAtTheTimeoutPausesAsItIsAndResumes() throws {
+        let head = TrainGitHub.commit(2)
+        // PENDING: behind a concurrency group.
+        for (status, named) in [("IN_PROGRESS", "test"), ("QUEUED", "test (queued)"), ("PENDING", "test (queued)")] {
+            var world = world()
+            world.checks[head] = MQ.checks(running(9, status: status))
+            var github = TrainGitHub(world: world)
+            var queue = queue()
+            queue.run(&github) { $0.engine.train?.step == .waitingForChecks }
+            let start = queue.now
+            queue.drive(&github)
+
+            XCTAssertEqual(queue.now - start, 30 * 60, accuracy: MergeQueue.Limits.pollInterval, "the timeout of the Board Settings")
+            XCTAssertEqual(queue.stopReason, MergeQueue.StopReason(
+                kind: .checksUnfinished, message: "The checks of train #900 weren’t done after 30 minutes: \(named) on 0000002. Nothing failed. "
+                    + "Resume needs the same Board Settings: raise the checks timeout once the train landed." + Self.resumeHint,
+                url: "https://github.com/acme/widgets/actions/runs/900"
+            ))
+            XCTAssertEqual(queue.mutations.map(MergeQueue.Engine.describe),
+                           ["push of the new branch \(branch) at 0000002", "pull request of \(branch) into main"],
+                           "nothing closed, deleted or run again")
+            XCTAssertEqual(github.world.pullRequests[900]?.state, .open)
+
+            // Still running the next time: the same wait again, then the same pause.
+            let saved = MergeQueue.SavedQueue(engine: queue.engine, dryRun: false, savedAt: Date())
+            var again = try resume(saved)
+            let resumedAt = again.now
+            again.drive(&github)
+            XCTAssertEqual(again.stopReason?.kind, .checksUnfinished)
+            XCTAssertEqual(again.now - resumedAt, 30 * 60, accuracy: MergeQueue.Limits.pollInterval)
+
+            github.world.checks[head] = MQ.checks(MQ.checkRun(id: 9))
+            var landed = try resume(MergeQueue.SavedQueue(engine: again.engine, dryRun: false, savedAt: Date()))
+            XCTAssertEqual(landed.engine.train?.resumes, 2, "what the Lead’s own resumes are counted by")
+            landed.drive(&github)
+            XCTAssertEqual(landed.phase, .finished)
+            XCTAssertEqual(again.mutations + landed.mutations, [
+                .merge(number: 900, head: head, method: .merge), .deleteBranch(name: branch),
+            ])
+        }
+    }
+
+    /// What changed while it was paused stops a resumed train as it would have stopped it mid-train.
+    func testATrainResumedAfterTheTimeoutIsCheckedAgainBeforeItsMerge() throws {
+        let head = TrainGitHub.commit(2)
+        var world = world()
+        world.checks[head] = MQ.checks(running(9))
+        var github = TrainGitHub(world: world)
+        var queue = queue()
+        queue.drive(&github)
+        let saved = MergeQueue.SavedQueue(engine: queue.engine, dryRun: false, savedAt: Date())
+
+        let green = MQ.checks(MQ.checkRun(id: 9))
+        let changes: [(String, MergeQueue.StopReason.Kind?, (inout MQ.World) -> Void)] = [
+            ("the base moved", .train, { $0.behind[head] = 1 }),
+            ("a pull request was pushed to", .changed, { $0.checks[head] = green; $0.push(14, head: MQ.sha("e")) }),
+            ("the train was pushed to", .changed, { $0.checks[head] = green; $0.push(900, head: MQ.sha("e")) }),
+            // A red train's halves ride on their own, and land here.
+            ("its check failed", nil, { $0.checks[head] = MQ.checks(MQ.checkRun(id: 9, conclusion: "FAILURE")) }),
+            ("its check was skipped", .checks, { $0.checks[head] = MQ.checks(MQ.checkRun(id: 9, conclusion: "SKIPPED")) }),
+        ]
+        for (name, kind, change) in changes {
+            var changed = github
+            change(&changed.world)
+            var resumed = try resume(saved)
+            let start = resumed.now
+            resumed.drive(&changed)
+            if kind != nil { XCTAssertEqual(resumed.now, start, "\(name): at the first look, not a timeout later") }
+            XCTAssertEqual(resumed.stopReason?.kind, kind, name)
+            XCTAssertEqual(changed.world.pullRequests[900]?.state, .closed, name)
+            XCTAssertFalse(resumed.mutations.contains { if case .merge(900, _, _) = $0 { true } else { false } }, name)
+        }
+    }
+
+    /// Anything but time in the way at the timeout: the train closes, as it did before.
+    func testATrainThatTimesOutForAnotherReasonThanAnUnfinishedCheckCloses() {
+        let head = TrainGitHub.commit(2)
+        let lint = MQ.checkRun(id: 10, name: "lint")
+        let twin = { (conclusion: String) in MQ.checkRun(id: 11, workflow: "Other", conclusion: conclusion) }
+        var pendingStatus = MQ.checks(running(9), lint)
+        pendingStatus.statuses = [.init(context: "test", state: "PENDING")]
+        let cases: [(String, MergeQueue.CommitChecks)] = [
+            ("no check at all", MergeQueue.CommitChecks()),
+            ("a required check never started", MQ.checks(running(9))),
+            ("it waits for an approval", MQ.checks(running(9, status: "WAITING"), lint)),
+            ("another workflow's check of that name was skipped", MQ.checks(running(9), lint, twin("SKIPPED"))),
+            ("another workflow's check of that name is neutral", MQ.checks(running(9), lint, twin("NEUTRAL"))),
+            ("a commit status of that name is pending", pendingStatus),
+            ("a check that isn't required failed", MQ.checks(running(9), lint, MQ.checkRun(id: 12, name: "audit", conclusion: "FAILURE"))),
+        ]
+        func timesOut(_ name: String, _ world: MQ.World, reruns: [MergeQueue.CommitChecks] = [], grown: Bool = false) {
+            var github = TrainGitHub(world: world)
+            github.reruns = reruns
+            var queue = MQ.Harness(entries: [], cadence: .train)
+            queue.engine = MergeQueue.Engine(settings: MQ.settings(requiredChecks: ["test", "lint"]),
+                                             entries: [MQ.entry(12, head: a), MQ.entry(14, head: b)], cadence: .train, triagesFlakes: false)
+            queue.start()
+            queue.run(&github) { $0.engine.train?.number == 900 }
+            if grown { queue.engine.train?.commits.formUnion((0...MergeQueue.Train.maxSavedCommits).map(String.init)) }
+            queue.drive(&github)
+            XCTAssertEqual(queue.stopReason?.isChecksTimeout, true, "\(name): \(queue.stopReason?.message ?? "")")
+            XCTAssertEqual(github.world.pullRequests[900]?.state, .closed, name)
+            XCTAssertNil(MergeQueue.SavedQueue(engine: queue.engine, dryRun: false, savedAt: Date()).resumableTrain, name)
+        }
+        for (name, checks) in cases {
+            var world = world()
+            world.checks[head] = checks
+            timesOut(name, world)
+        }
+        // Both were sent to run again, and only the required one shows.
+        let audit = MQ.checkRun(id: 12, name: "audit", conclusion: "CANCELLED")
+        var world = world()
+        world.checks[head] = MQ.checks(MQ.checkRun(id: 9, conclusion: "CANCELLED"), lint, audit)
+        timesOut("a rerun didn't show", world, reruns: [MQ.checks(running(19), lint, audit)])
+        // A train with more commits than the saved queue keeps has no Resume to wait for.
+        world.checks[head] = MQ.checks(running(9), lint)
+        timesOut("too large to resume", world, grown: true)
+    }
+
+    @MainActor
+    func testATrainPausedAtTheTimeoutLandsAfterARestartOnTheSameCommitWithoutARerun() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-train-timeout-\(UUID().uuidString)")
+        defer {
+            MergeQueueController.waitForFiles()
+            try? FileManager.default.removeItem(at: root)
+        }
+        let head = TrainGitHub.commit(2)
+        var world = world()
+        world.checks[head] = MQ.checks(running(9))
+        let client = TrainClient(TrainGitHub(world: world))
+        let time = MergeQueueFlowTests.VirtualClock()
+        let waits = HeldWaits()
+
+        let first = launch(client, root: root, time: time, waits: waits)
+        XCTAssertNil(first.start(settings: MQ.settings(), entries: [MQ.entry(12, head: a), MQ.entry(14, head: b)], cadence: .train))
+        advance(waits, to: "the pause") { !first.isRunning }
+        XCTAssertEqual(first.saved?.stopReason?.kind, .checksUnfinished)
+        let sent = client.mutations
+        XCTAssertEqual(sent.count, 2, "the train and its pull request: \(sent)")
+
+        MergeQueueController.waitForFiles()
+        let second = launch(client, root: root, time: time, waits: waits)
+        XCTAssertFalse(second.isRunning, "never by itself")
+        XCTAssertEqual(second.resumableTrain(with: MQ.settings())?.number, 900)
+        client.update { $0.world.checks[head] = MQ.checks(MQ.checkRun(id: 9)) }
+        XCTAssertNil(second.resume(settings: MQ.settings(), byLead: true))
+        advance(waits, to: "the train on the base") { !second.isRunning }
+        XCTAssertEqual(second.engine?.phase, .finished)
+        XCTAssertEqual(client.mutations.dropFirst(2).map(MergeQueue.Engine.describe).first, "merge of #900 at 0000002")
+        XCTAssertFalse(client.mutations.contains { if case .rerun = $0 { true } else { false } })
+        XCTAssertEqual(client.mutations.filter { if case .publishTrain = $0 { true } else { false } }.count, 1, "nothing composed anew")
+    }
+
     /// A resumed queue is the one that stopped: what its Start saw of the base, whose it is, who waits behind its train.
     func testAResumedQueueKeepsWhatItKnewAndThoseBehindItsTrainTheListStillHolds() throws {
         let head = TrainGitHub.commit(2)
@@ -1794,8 +1968,8 @@ final class MergeQueueTrainTests: XCTestCase {
         XCTAssertEqual(resumed.phase, .finished)
 
         // Only a stop that closes nothing leaves a train to resume: never the user's, never a red train's.
-        let kinds: [(MergeQueue.StopReason.Kind, Bool)] = [(.runner, true), (.interrupted, true), (.github, true), (.user, false),
-                                                           (.checks, false), (.changed, false), (.train, false)]
+        let kinds: [(MergeQueue.StopReason.Kind, Bool)] = [(.runner, true), (.checksUnfinished, true), (.interrupted, true), (.github, true),
+                                                           (.user, false), (.checks, false), (.changed, false), (.train, false)]
         for (kind, resumes) in kinds {
             var stopped = saved
             stopped.stopReason = MergeQueue.StopReason(kind: kind, message: "Stopped.")

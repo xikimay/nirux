@@ -63,9 +63,15 @@ On a server advertising `directMessagesV1`, a shared task can take messages betw
 
 The iPhone keeps drafts and images separately for each conversation and each question. Sending moves a draft into the protected outbox for this pairing. A cut leaves the same ID in the outbox until the journal or a receipt confirms it. The Cloud keeps messages in order while the Mac is away or the worker is busy. Cancel takes effect once the Cloud confirms it. After the Mac claims a message the phone can no longer withdraw it.
 
+If **Message declined** appears for a message that never entered the journal, choose **Save as Draft** to keep its text and photos on this iPhone. Find it again under **… › Drafts › Recovered messages**. Your other drafts and replies stay separate. Replace or remove any missing photo before sending. Only pressing Send creates a new message, and the original conversation and send mode must still be available.
+
+To clear the declined message instead, tap the trash icon and confirm **Delete from This iPhone**. The iPhone keeps the final receipt and any photos used elsewhere. This leaves the server journal alone.
+
 The Mac checks the conversation, sharing, terminal reader and prompt again before delivering. Codex receives the text through its own queue. Claude must have an empty prompt and accept the entire paste and Enter. A delivery receipt records that step. A separate update records activity observed in that conversation after delivery. If a paste stops partway, Codex times out or the Mac restarts with a claim outstanding, check that session before sending anything again. Nirux will not replay the message.
 
 A stopped worker offers **Resume and Send** only when the Mac can identify the saved session and its file. Nirux requests that session explicitly, then verifies it again before giving it the message. An unavailable or different session cannot receive it. A change of owner closes the old queue.
+
+The Mac keeps its address across a network outage while the same process runs. If a replacement process opens the same session, the Mac saves a new address before offering delivery. This protects queued messages even when the server missed the stop.
 
 ### Limits on answer delivery
 

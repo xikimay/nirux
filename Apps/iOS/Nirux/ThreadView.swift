@@ -44,7 +44,9 @@ struct ThreadView: View {
     let state: ThreadState
     @Binding var reading: ThreadReading
     @Binding var position: ScrollPosition
+    let recovered: (TaskList.LocalMessage) -> Void
     let review: (NiruxCloud.Wait) -> Void
+    @State private var deleting: TaskList.LocalMessage?
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -88,6 +90,17 @@ struct ThreadView: View {
             }
         }
         .background(scheme == .dark ? HomeBackground.night : Color(uiColor: .systemBackground))
+        .confirmationDialog("Delete this declined message from this iPhone?", isPresented: Binding(
+            get: { deleting != nil }, set: { if !$0 { deleting = nil } }
+        ), titleVisibility: .visible, presenting: deleting) { message in
+            Button("Delete from This iPhone", role: .destructive) {
+                if message.task == task.id, live.history.deliveries[message.id] == nil {
+                    _ = list.resolve(message, action: .delete)
+                }
+            }
+        } message: { _ in
+            Text("This removes the local text and any photos that aren’t used elsewhere.")
+        }
     }
 
     private var waitingForMac: Bool {
@@ -100,15 +113,17 @@ struct ThreadView: View {
         guard let id = line.message, let phase = line.phase else {
             return live.history.receipts[line.moment.id].map(ThreadDelivery.reply)
         }
-        let cancel: (() -> Void)? = line.mine ? { list.cancelDirect(id) } : nil
+        let activation = list.notes.activation
+        let cancel: (() -> Void)? = line.mine ? { if list.notes.isActive(activation) { list.cancelDirect(id) } } : nil
+        let retry = { if list.notes.isActive(activation) { list.retryDirect(id) } }
         switch phase {
         case .local: return .pending(cancel: cancel)
         case .cancelling:
             if case .retry(let reason) = list.directProblem(id) {
-                return .failed(reason: reason, retry: { list.retryDirect(id) })
+                return .failed(reason: reason, retry: retry)
             }
             return .cancelling
-        case .failed(let reason): return .failed(reason: reason, retry: { list.retryDirect(id) })
+        case .failed(let reason): return .failed(reason: reason, retry: retry)
         case .recorded(.queued): return waitingForMac ? .deferred(cancel: cancel) : .queued(cancel: cancel)
         case .recorded(.claimed): return .claimed
         case .recorded(.delivered): return .delivered
@@ -122,23 +137,43 @@ struct ThreadView: View {
     @ViewBuilder private func row(_ line: ThreadHistory.Line) -> some View {
         switch line.moment {
         case .said(_, .user, let text, let images):
+            let declined = line.phase == .recorded(.refused) && line.message.map { live.history.deliveries[$0] == nil } == true
             if line.phase == .recorded(.cancelled), text.isEmpty, images.isEmpty {
                 ThreadDelivery.cancelled.frame(maxWidth: .infinity, alignment: .trailing)
             } else {
                 VStack(alignment: .trailing, spacing: 0) {
                     ThreadReply(text: text, delivery: delivery(line)) {
                         ForEach(images, id: \.self) { id in
-                            if line.phase != .local || list.notes.missing([id]).isEmpty {
+                            if line.phase != .local && !declined || list.notes.missing([id]).isEmpty {
                                 ReplyPhoto(id: id, task: task.id, list: list)
                             }
                         }
+                    }
+                    if declined, let id = line.message {
+                        let message = list.localMessage(id, in: task.id)
+                        if !list.notes.missing(images).isEmpty {
+                            Label("A photo is missing on this iPhone.", systemImage: "exclamationmark.triangle")
+                                .font(.footnote)
+                        }
+                        HStack(spacing: 16) {
+                            Button("Save as Draft", systemImage: "square.and.pencil") {
+                                if live.history.deliveries[id] == nil, list.resolve(message, action: .recover) { recovered(message) }
+                            }
+                            Button("Delete from This iPhone", systemImage: "trash", role: .destructive) { deleting = message }
+                                .labelStyle(.iconOnly)
+                                .frame(minWidth: 44, minHeight: 44)
+                        }
+                        .font(.footnote.weight(.semibold))
                     }
                     if line.phase == .local, let id = line.message {
                         switch list.directProblem(id) {
                         case .held(let reason):
                             Label(reason, systemImage: "exclamationmark.triangle").font(.footnote)
                         case .retry(let reason):
-                            ThreadDelivery.failed(reason: reason, retry: { list.retryDirect(id) })
+                            let activation = list.notes.activation
+                            ThreadDelivery.failed(reason: reason, retry: {
+                                if list.notes.isActive(activation) { list.retryDirect(id) }
+                            })
                         case nil: EmptyView()
                         }
                     }

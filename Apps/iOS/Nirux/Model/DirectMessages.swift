@@ -4,17 +4,73 @@ import NiruxCore
 extension TaskList {
     func destination(_ id: String) -> NiruxCloud.DirectTarget? {
         guard let task = tasks.first(where: { $0.id == id }), task.role?.kind != .lead, task.owner == .mac, task.wanted == .mac,
-              task.agent == "claude" || task.agent == "codex" else { return nil }
+              task.agent == "claude" || task.agent == "codex",
+              Self.status(task) != .stopped || task.directMessagesV1?.mode == .resume else { return nil }
         return task.directMessagesV1
     }
 
     func enqueue(_ message: NiruxCloud.DirectMessage, in task: String) -> String? {
-        guard message.matches(destination(task)) else { return "The conversation changed. Check the Mac before sending." }
+        enqueue(message, in: task, from: nil)
+    }
+
+    private func enqueue(_ message: NiruxCloud.DirectMessage, in task: String, from draft: PhoneNotes.RecoveredDraft?) -> String? {
+        guard notes.activation != nil, message.matches(destination(task)) else { return "The conversation changed. Check the Mac before sending." }
         guard !NiruxCloud.DirectMessage.readsAsCommand(message.text) else { return "Send a message here. Commands must be run on your Mac." }
         guard message.valid else { return "Shorten this message or remove an attachment. Your draft is still here." }
-        guard notes.value.stage(message, in: task) else { return "The draft changed. Check it before sending." }
+        guard notes.value.stage(message, in: task, from: draft) else { return "The draft changed. Check it before sending." }
         flushOutbox()
         return nil
+    }
+
+    struct LocalMessage: Identifiable {
+        let link: PhoneLink
+        let activation: UUID?
+        let task: String
+        let id: UUID
+    }
+
+    func localMessage(_ id: UUID, in task: String) -> LocalMessage {
+        LocalMessage(link: link, activation: notes.activation, task: task, id: id)
+    }
+
+    private func localTask(_ message: LocalMessage) -> NiruxCloud.TaskSummary? {
+        guard message.link === link, notes.isActive(message.activation), notes.belongs(to: link.phone) else { return nil }
+        return tasks.first { $0.id == message.task && $0.role?.kind != .lead }
+    }
+
+    func resolve(_ message: LocalMessage, action: PhoneNotes.RefusalAction) -> Bool {
+        guard let task = localTask(message),
+              let letter = notes.value.letters.first(where: { $0.id == message.id && $0.task == task.id }),
+              !journal(of: task).contains(where: {
+                  if case .direct(let recorded) = $0.data { return recorded.id == message.id }
+                  return false
+              }) else { return false }
+        return notes.commit { $0.resolve(letter, action: action) }
+    }
+
+    func recovered(_ message: LocalMessage) -> PhoneNotes.RecoveredDraft? {
+        guard localTask(message) != nil else { return nil }
+        return notes.value.recoveredDrafts.first { $0.task == message.task && $0.id == message.id }
+    }
+
+    func discardDraft(_ message: LocalMessage) -> Bool {
+        guard let draft = recovered(message) else { return false }
+        return notes.commit { $0.discard(draft) }
+    }
+
+    func recoveredTarget(_ message: LocalMessage) -> NiruxCloud.DirectTarget? {
+        guard let draft = recovered(message), let address = destination(message.task),
+              address.target == draft.address.target, address.mode == draft.address.mode else { return nil }
+        return address
+    }
+
+    func sendDraft(_ message: LocalMessage, draft: PhoneNotes.RecoveredDraft) -> String? {
+        guard recovered(message) == draft, let address = recoveredTarget(message),
+              notes.missing(draft.images).isEmpty else { return "Check the conversation and photos before sending." }
+        let submission = NiruxCloud.DirectMessage(
+            id: UUID(), to: address, text: draft.text.trimmingCharacters(in: .whitespacesAndNewlines), images: draft.images
+        )
+        return enqueue(submission, in: message.task, from: draft)
     }
 
     enum DirectProblem: Equatable {
@@ -53,12 +109,14 @@ extension TaskList {
     }
 
     func cancelDirect(_ id: UUID) {
+        guard notes.activation != nil else { return }
         notes.value.cancel(id)
         localFailures[id] = nil
         flushOutbox()
     }
 
     func retryDirect(_ id: UUID) {
+        guard notes.activation != nil else { return }
         notes.value.retry(id)
         flushOutbox()
     }
@@ -68,28 +126,40 @@ extension TaskList {
     }
 
     func flushOutbox() {
+        guard let activation = notes.activation, notes.belongs(to: link.phone) else { return }
         for task in Set(notes.value.letters.map(\.task)) {
             guard !sendingDirect.contains(task), nextDirect(task) != nil else { continue }
             sendingDirect.insert(task)
-            Task { [weak self] in await self?.flush(task) }
+            Task { [weak self] in await self?.flush(task, activation: activation) }
         }
     }
 
     // PhoneLink can renew the token and invoke the operation again.
     private func callDirect<Result: Sendable>(
-        _ letter: PhoneNotes.Letter, _ operation: @Sendable (NiruxCloudClient) async throws -> Result
+        _ letter: PhoneNotes.Letter, activation: UUID, _ operation: @Sendable (NiruxCloudClient) async throws -> Result
     ) async throws -> Result {
-        try await link.call { client in
+        guard notes.isActive(activation) else { throw CancellationError() }
+        return try await link.call { client in
             try Task.checkCancellation()
-            guard await self.nextDirect(letter.task) == letter else { throw CancellationError() }
-            return try await operation(client)
+            guard await self.canTransfer(letter, activation: activation) else { throw CancellationError() }
+            do {
+                return try await operation(client)
+            } catch let failure as NiruxCloudClient.Failure where !failure.saysThePhoneIsGone {
+                guard await self.notes.isActive(activation) else { throw CancellationError() }
+                throw failure
+            }
         }
     }
 
-    private func flush(_ task: String) async {
+    private func canTransfer(_ letter: PhoneNotes.Letter, activation: UUID) -> Bool {
+        notes.isActive(activation) && notes.belongs(to: link.phone) && nextDirect(letter.task) == letter
+    }
+
+    private func flush(_ task: String, activation: UUID) async {
         defer { sendingDirect.remove(task) }
-        while !Task.isCancelled, let letter = nextDirect(task) {
+        while !Task.isCancelled, notes.isActive(activation), let letter = nextDirect(task) {
             let saved = await notes.checkpoint()
+            guard notes.isActive(activation) else { return }
             guard nextDirect(task) == letter else { continue }
             guard saved else {
                 localFailures[letter.id] = "Couldn’t save on this iPhone. Retry before closing."
@@ -98,17 +168,23 @@ extension TaskList {
             do {
                 let receipt: NiruxCloud.DirectReceipt
                 if letter.phase == .cancelling {
-                    receipt = try await callDirect(letter) { try await $0.cancelDirect(letter.id, in: task) }
+                    receipt = try await callDirect(letter, activation: activation) { try await $0.cancelDirect(letter.id, in: task) }
                 } else {
                     guard let message = letter.message else { return }
                     for picture in notes.pictures(message.images) {
-                        try await callDirect(letter) { try await $0.upload(picture, to: task) }
+                        try await callDirect(letter, activation: activation) { try await $0.upload(picture, to: task) }
                     }
-                    receipt = try await callDirect(letter) { try await $0.direct(message, to: task) }
+                    receipt = try await callDirect(letter, activation: activation) { try await $0.direct(message, to: task) }
                 }
+                // A completed POST belongs to its original storage even if the user switched away.
+                guard notes.belongs(to: link.phone), receipt.id == letter.id else { return }
                 notes.value.received(receipt, in: task)
                 localFailures[letter.id] = nil
+            } catch let failure as NiruxCloudClient.Failure where failure.saysThePhoneIsGone {
+                if notes.belongs(to: link.phone) { _ = reading(failure) }
+                return
             } catch {
+                guard notes.isActive(activation) else { return }
                 let why = reading(error)
                 guard nextDirect(task) == letter else { continue }
                 if letter.phase == .local, case NiruxCloudClient.Failure.answered(let status, _) = error,

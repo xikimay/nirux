@@ -9,14 +9,16 @@ final class PhoneDirectTests: XCTestCase {
     private let server = DirectServer()
     private let target = UUID()
 
-    private func list() throws -> TaskList {
+    private func list(
+        host: String = "example.invalid", device: String = "phone", gone: @escaping (String?) -> Void = { _ in XCTFail("Unexpected unpair") }
+    ) throws -> TaskList {
         let phone = NiruxCloud.PairedPhone(.init(
-            server: URL(string: "https://example.invalid")!, device: "phone", secret: "unused",
+            server: URL(string: "https://\(host)")!, device: device, secret: "unused",
             token: .init(clientID: "test", clientSecret: "test")
         ))
         let token = try JSONDecoder().decode(NiruxCloud.DeviceToken.self, from: Data(DirectServer.token.utf8))
         let link = PhoneLink(phone, key: P256.Signing.PrivateKey(), token: token, transport: { [server] in try await server.answer($0) })
-        let list = TaskList(link: link) { _ in XCTFail("Unexpected unpair") }
+        let list = TaskList(link: link, gone: gone)
         list.notes.restore(phone, in: files())
         return list
     }
@@ -55,7 +57,8 @@ final class PhoneDirectTests: XCTestCase {
         let other = row().replacingOccurrences(of: target.uuidString, with: UUID().uuidString)
         let lead = row().replacingOccurrences(of: #""title":"Test""#, with: #""title":"Test","role":{"kind":"lead"}"#)
         let legacy = row().replacingOccurrences(of: "directMessagesV1", with: "legacy")
-        for rows in [[], ["{}"], [row("b")], [other], [legacy], [lead], [row(mode: "resume")], [row(wanted: "cloud")], [row(agent: "other")]] {
+        let stopped = row().replacingOccurrences(of: #""title":"Test""#, with: #""title":"Test","status":"stopped""#)
+        for rows in [[], ["{}"], [row("b")], [other], [legacy], [lead], [stopped], [row(mode: "resume")], [row(wanted: "cloud")], [row(agent: "other")]] {
             try await load(list, rows: rows)
             XCTAssertTrue(server.requests.isEmpty)
             XCTAssertEqual(list.notes.value.letters.first?.message, message)
@@ -218,6 +221,284 @@ final class PhoneDirectTests: XCTestCase {
         XCTAssertTrue(list.sendingDirect.isEmpty)
         XCTAssertEqual(server.requests, [.send(a.id), .send(a.id), .cancel(a.id), .cancel(a.id), .send(b.id)])
     }
+
+    func testDeclinedMessageBecomesASeparateDraftAndOnlyAnExplicitSendUsesANewUUID() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = try list()
+        let original = try stage(first, photos: 1)
+        server.delivery = .refused
+        try await load(first, rows: [row()])
+        XCTAssertEqual(server.requests, [.upload(original.images[0]), .send(original.id)])
+        server.requests = []
+        let existing = try XCTUnwrap(NiruxCloud.Picture(id: UUID(), format: .jpeg, bytes: Data([2])))
+        first.notes.value.edit("Unsent", in: "a")
+        first.notes.attach([existing], in: "a", wait: nil)
+        first.notes.value.edit("Answer", in: "a", wait: "question")
+        first.notes.value.attach(original.images, in: "a", wait: "question")
+        let action = first.localMessage(original.id, in: "a")
+        XCTAssertTrue(first.resolve(action, action: .recover))
+        XCTAssertFalse(first.resolve(action, action: .recover))
+        XCTAssertTrue(ThreadHistory([]).lines([], including: first.notes.value.letters).isEmpty)
+        first.notes.finishSaving()
+
+        let restored = try list()
+        defer { restored.notes.finishSaving() }
+        let changed = row().replacingOccurrences(of: target.uuidString, with: UUID().uuidString)
+        let message = restored.localMessage(original.id, in: "a")
+        for rows in [[changed], [row(mode: "resume")], [row(wanted: "cloud")]] {
+            try await load(restored, rows: rows)
+            let draft = try XCTUnwrap(restored.recovered(message))
+            XCTAssertNil(restored.recoveredTarget(message))
+            XCTAssertNotNil(restored.sendDraft(message, draft: draft))
+        }
+        try await load(restored, rows: [row()])
+        let draft = try XCTUnwrap(restored.recovered(message))
+        XCTAssertEqual(draft.text, original.text)
+        XCTAssertEqual(draft.images, original.images)
+        XCTAssertNil(restored.recovered(action))
+        restored.notes.value.received(.init(original.id, .queued), in: "a")
+        restored.retryDirect(original.id)
+        XCTAssertTrue(restored.sendingDirect.isEmpty)
+        XCTAssertTrue(server.requests.isEmpty)
+        XCTAssertEqual(restored.notes.value.text("a", wait: "question"), "Answer")
+        XCTAssertEqual(restored.notes.value.pictures("a", wait: "question"), original.images)
+        restored.notes.value.editRecovered(draft, text: "edited", images: draft.images)
+        XCTAssertNotNil(restored.sendDraft(message, draft: draft))
+        let edited = try XCTUnwrap(restored.recovered(message))
+        server.delivery = .queued
+        XCTAssertNil(restored.sendDraft(message, draft: edited))
+        XCTAssertNotNil(restored.sendDraft(message, draft: edited))
+        try await waitUntil("new submission recorded") { restored.sendingDirect.isEmpty }
+        let fresh = try XCTUnwrap(restored.notes.value.letters.last?.message)
+        XCTAssertNotEqual(fresh.id, original.id)
+        XCTAssertEqual(fresh.text, edited.text)
+        XCTAssertEqual(server.requests, [.upload(original.images[0]), .send(fresh.id)])
+        XCTAssertEqual(restored.notes.value.text("a"), "Unsent")
+        XCTAssertEqual(restored.notes.value.pictures("a"), [existing.id])
+        XCTAssertTrue(restored.notes.value.recoveredDrafts.isEmpty)
+    }
+
+    func testLocalDeletionPreservesSharedPhotoAndTerminalReceiptThroughRestart() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = try list()
+        let original = try stage(source, photos: 2)
+        source.notes.value.attach([original.images[0]], in: "b")
+        source.notes.value.received(.init(original.id, .refused), in: "a")
+        try await load(source, rows: [row(), row("b")])
+        let url = files().file(for: source.link.phone)
+        let folder = url.appendingPathExtension("images")
+        let message = source.localMessage(original.id, in: "a")
+        XCTAssertTrue(source.resolve(message, action: .delete))
+        XCTAssertFalse(source.resolve(message, action: .recover))
+        XCTAssertFalse(try String(contentsOf: url, encoding: .utf8).contains(original.text))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [original.images[0].uuidString])
+        let restored = try list()
+        defer { restored.notes.finishSaving() }
+        try await load(restored, rows: [row(), row("b")])
+        restored.notes.value.received(.init(original.id, .refused), in: "a")
+        XCTAssertNil(restored.notes.value.letters.first?.message)
+        XCTAssertEqual(restored.notes.value.letters.first?.phase, .recorded(.refused))
+        XCTAssertEqual(restored.notes.pictures(original.images).map(\.id), [original.images[0]])
+        XCTAssertTrue(server.requests.isEmpty)
+    }
+
+    func testRecoveryDoesNotCrossTaskServerDeviceOrRevocation() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = try list()
+        let original = try stage(first, photos: 1)
+        first.notes.value.received(.init(original.id, .refused), in: "a")
+        let message = first.localMessage(original.id, in: "a")
+        try await load(first, rows: [row(), row("b")])
+        XCTAssertFalse(first.resolve(first.localMessage(original.id, in: "b"), action: .delete))
+        for other in [try list(host: "other.invalid"), try list(device: "other")] {
+            other.notes.value = first.notes.value
+            try await load(other, rows: [row(), row("b")])
+            XCTAssertFalse(other.resolve(message, action: .delete))
+            XCTAssertEqual(other.notes.value.letters.first?.message, original)
+            other.forget()
+        }
+        XCTAssertTrue(first.resolve(message, action: .recover))
+        let draft = try XCTUnwrap(first.recovered(message))
+        first.forget()
+        XCTAssertNil(first.recovered(message))
+        XCTAssertFalse(first.discardDraft(message))
+        XCTAssertNotNil(first.sendDraft(message, draft: draft))
+        XCTAssertTrue(server.requests.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: files().file(for: first.link.phone).path))
+    }
+
+    func testMissingPhotoAndFailedCommitLeaveRefusalRecoverable() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = try list()
+        let original = try stage(source, photos: 2)
+        source.notes.value.received(.init(original.id, .refused), in: "a")
+        source.notes.finishSaving()
+        let url = files().file(for: source.link.phone)
+        let folder = url.appendingPathExtension("images")
+        let manager = FileManager.default
+        try manager.removeItem(at: folder.appending(path: original.images[0].uuidString))
+        let restored = try list()
+        defer { restored.notes.finishSaving() }
+        try await load(restored, rows: [row()])
+        let message = restored.localMessage(original.id, in: "a")
+        let backup = url.appendingPathExtension("saved")
+        try manager.moveItem(at: url, to: backup)
+        try manager.createDirectory(at: url, withIntermediateDirectories: false)
+        for choice in [PhoneNotes.RefusalAction.delete, .recover] {
+            XCTAssertFalse(restored.resolve(message, action: choice))
+            XCTAssertNotNil(restored.notes.failure)
+            XCTAssertEqual(restored.notes.value.letters.first?.message, original)
+            XCTAssertNil(restored.recovered(message))
+        }
+        try manager.removeItem(at: url)
+        try manager.moveItem(at: backup, to: url)
+        XCTAssertTrue(restored.resolve(message, action: .recover))
+        let draft = try XCTUnwrap(restored.recovered(message))
+        XCTAssertNil(restored.notes.failure)
+        XCTAssertEqual(restored.notes.missing(draft.images), [original.images[0]])
+        XCTAssertNotNil(restored.sendDraft(message, draft: draft))
+        XCTAssertTrue(restored.discardDraft(message))
+        XCTAssertEqual(try manager.contentsOfDirectory(atPath: folder.path), [])
+        XCTAssertTrue(server.requests.isEmpty)
+    }
+
+    func testSwitchAwayAndBackInvalidatesCheckpointAndStaleRefusalActions() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let list = try list()
+        let original = try stage(list, photos: 1)
+        list.notes.value.received(.init(original.id, .refused), in: "a")
+        try await load(list, rows: [row()])
+        let action = list.localMessage(original.id, in: "a")
+        list.notes.setActive(true)
+        XCTAssertTrue(list.notes.isActive(action.activation))
+        list.notes.setActive(false)
+        list.notes.setActive(true)
+        XCTAssertFalse(list.resolve(action, action: .delete))
+        XCTAssertFalse(list.resolve(action, action: .recover))
+        let current = list.localMessage(original.id, in: "a")
+        XCTAssertTrue(list.resolve(current, action: .recover))
+        let draft = try XCTUnwrap(list.recovered(current))
+        list.notes.setActive(false)
+        list.notes.setActive(true)
+        XCTAssertNotNil(list.sendDraft(current, draft: draft))
+        XCTAssertFalse(list.discardDraft(current))
+        XCTAssertTrue(server.requests.isEmpty)
+        list.notes.finishSaving()
+
+        let queue = DispatchQueue(label: "test.suspended.checkpoint")
+        let notes = LocalNotes(saves: queue)
+        notes.restore(list.link.phone, in: files())
+        queue.suspend()
+        Task { @MainActor in
+            notes.setActive(false)
+            notes.setActive(true)
+            queue.resume()
+        }
+        let saved = await notes.checkpoint()
+        XCTAssertFalse(saved)
+        XCTAssertEqual(notes.value.recoveredDrafts, [draft])
+        notes.erase()
+        notes.setActive(true)
+        notes.value = list.notes.value
+        XCTAssertNil(notes.activation)
+        XCTAssertEqual(notes.value, PhoneNotes())
+        XCTAssertTrue(notes.pictures(draft.images).isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: files().file(for: list.link.phone).path))
+    }
+
+    func testSwitchAwayAndBackDuringUploadStopsTheGestureEvenIfTheTokenExpires() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        for expired in [false, true] {
+            let list = try list()
+            let message = try stage(list, photos: 2)
+            server.requests = []
+            server.expireToken = expired
+            server.onUpload = {
+                list.notes.setActive(false)
+                list.notes.setActive(true)
+            }
+            try await load(list, rows: [row()])
+            XCTAssertEqual(server.requests, [.upload(message.images[0])])
+            XCTAssertEqual(server.renewals, 0)
+            XCTAssertEqual(list.notes.value.letters.first?.phase, .local)
+            XCTAssertNil(list.directProblem(message.id))
+            list.forget()
+        }
+    }
+
+    func testPhotoPreparationKeepsTheOriginalActivationEvenWhenThePairingReturns() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = try list()
+        defer { source.notes.finishSaving() }
+        let photo = try XCTUnwrap(NiruxCloud.Picture(id: UUID(), format: .jpeg, bytes: Data([2])))
+        let token = source.notes.activation
+        let attach = { (photo: NiruxCloud.Picture) in source.notes.attach([photo], in: "a", wait: nil) }
+        do {
+            try await source.notes.addPhoto(for: token) {
+                await Task { @MainActor in
+                    source.notes.setActive(false)
+                    source.notes.setActive(true)
+                }.value
+                return photo
+            } attach: { attach($0) }
+            XCTFail("The stale selection completed")
+        } catch is CancellationError {}
+        XCTAssertTrue(source.notes.value.pictures("a").isEmpty)
+        try await source.notes.addPhoto(for: source.notes.activation, prepare: { photo }, attach: attach)
+        XCTAssertEqual(source.notes.value.pictures("a"), [photo.id])
+        XCTAssertTrue(server.requests.isEmpty)
+    }
+
+    func testRevocationDuringPostErasesOnlyTheOriginEvenAfterSwitchingAway() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        for removedHere in [true, false] {
+            var revoked = false
+            let source = try list { _ in revoked = true }
+            let other = try list(device: "alternate")
+            let a = try stage(source, photos: 1)
+            let b = try stage(other)
+            server.requests = []
+            server.revoked = !removedHere
+            server.delivery = .refused
+            server.onSend = {
+                source.notes.setActive(false)
+                if removedHere { source.forget() }
+            }
+            try await load(source, rows: [row()])
+            XCTAssertEqual(server.requests, [.upload(a.images[0]), .send(a.id)])
+            XCTAssertEqual(revoked, !removedHere)
+            XCTAssertEqual(source.notes.value, PhoneNotes())
+            XCTAssertNil(source.notes.activation)
+            let url = files().file(for: source.link.phone)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: url.appendingPathExtension("images").path))
+            XCTAssertEqual(other.notes.value.letters.first?.message, b)
+            other.forget()
+        }
+    }
+
+    func testSwitchDuringPostKeepsOnlyTheOriginalReceiptAndDoesNotAdvanceTheQueue() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = try list()
+        let other = try list(device: "alternate")
+        defer { source.notes.finishSaving(); other.notes.finishSaving() }
+        let a = try stage(source)
+        let b = try stage(source)
+        other.notes.value = source.notes.value
+        server.delivery = .uncertain
+        server.onSend = {
+            source.notes.setActive(false)
+            source.notes.setActive(true)
+        }
+        try await load(source, rows: [row()])
+        XCTAssertEqual(server.requests, [.send(a.id)])
+        XCTAssertEqual(source.notes.value.letters.map(\.phase), [.recorded(.uncertain), .local])
+        XCTAssertEqual(other.notes.value.letters.map(\.phase), [.local, .local])
+        XCTAssertEqual(source.notes.value.nextLetter("a")?.id, b.id)
+        let message = source.localMessage(a.id, in: "a")
+        XCTAssertFalse(source.resolve(message, action: .recover))
+        XCTAssertFalse(source.resolve(message, action: .delete))
+    }
 }
 
 @MainActor
@@ -227,10 +508,13 @@ private final class DirectServer {
     var rows: [String] = []
     var requests: [Request] = []
     var onUpload: (() async -> Void)?
+    var onSend: (() -> Void)?
     var expireToken = false
+    var revoked = false
     var renewals = 0
     var offline = false
     var cancellation = NiruxCloud.DirectReceipt.State.cancelled
+    var delivery = NiruxCloud.DirectReceipt.State.queued
 
     func answer(_ request: URLRequest) async throws -> (Data, URLResponse) {
         let url = try XCTUnwrap(request.url)
@@ -263,8 +547,11 @@ private final class DirectServer {
             let message = body["message"] as? [String: Any]
             let id = try XCTUnwrap(((message ?? body)["id"] as? String).flatMap(UUID.init(uuidString:)))
             requests.append(message == nil ? .cancel(id) : .send(id))
+            onSend?()
+            onSend = nil
+            if revoked { return response(#"{"error":"this device is not allowed"}"#, 409) }
             if offline { throw URLError(.notConnectedToInternet) }
-            let state = message == nil ? cancellation : .queued
+            let state = message == nil ? cancellation : delivery
             return response(#"{"id":"\#(id)","state":"\#(state.rawValue)"}"#)
         default: throw URLError(.badURL)
         }

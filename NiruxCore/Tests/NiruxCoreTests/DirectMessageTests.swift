@@ -98,6 +98,43 @@ struct DirectMessageTests {
         #expect(notes.nextLetter("other") == nil)
     }
 
+    @Test func recoveredDraftCannotReuseTheRefusedKeyOrChangeDestination() throws {
+        var notes = PhoneNotes()
+        let photo = UUID()
+        let original = NiruxCloud.DirectMessage(id: UUID(), to: target, text: "OK", images: [photo])
+        notes.edit(original.text, in: task)
+        notes.attach(original.images, in: task)
+        let staged = notes.stage(original, in: task)
+        try #require(staged)
+        let local = try #require(notes.letters.first)
+        let rejected = NiruxCloud.DirectReceipt(original.id, .refused)
+        notes.received(rejected, in: task)
+        let refused = try #require(notes.letters.first)
+        let stale = notes.resolve(local, action: .delete)
+        let saved = notes.resolve(refused, action: .recover)
+        #expect(!stale && saved)
+        notes = try JSONDecoder().decode(PhoneNotes.self, from: JSONEncoder().encode(notes))
+        notes.received(rejected, in: task)
+        notes.reconcile(task, journal: [.init(seq: 1, data: .direct(original)), .init(seq: 2, data: .receipt(rejected))])
+        let draft = try #require(notes.recoveredDrafts.first)
+        #expect(notes.hasDraft(task))
+        #expect(notes.letters.first?.message == nil)
+        #expect(notes.nextLetter(task) == nil)
+        let oldKey = notes.stage(original, in: task, from: draft)
+        #expect(!oldKey)
+        for address in [NiruxCloud.DirectTarget(target: UUID(), mode: .send), .init(target: target.target, mode: .resume)] {
+            let other = NiruxCloud.DirectMessage(id: UUID(), to: address, text: original.text, images: [photo])
+            let redirected = notes.stage(other, in: task, from: draft)
+            #expect(!redirected)
+        }
+        let fresh = NiruxCloud.DirectMessage(id: UUID(), to: target, text: original.text, images: [photo])
+        let wrongTask = notes.stage(fresh, in: "other", from: draft)
+        let sent = notes.stage(fresh, in: task, from: draft)
+        #expect(!wrongTask && sent)
+        #expect(notes.recoveredDrafts.isEmpty)
+        #expect(notes.nextLetter(task)?.message == fresh)
+    }
+
     @Test func directTransportRejectsWrongRecipientAndReplayedGrants() async throws {
         let id = UUID()
         let message = NiruxCloud.DirectMessage(id: id, to: target, text: "continue", images: [])
