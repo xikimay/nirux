@@ -8,6 +8,7 @@ public struct LinearClient: Sendable {
         case keyRefused
         case notFound
         case rateLimited(retryAfter: TimeInterval?)
+        case unavailable(status: Int)
         case answered(String)
         case unreadable
     }
@@ -43,14 +44,10 @@ public struct LinearClient: Sendable {
     }
 
     /// The issue a key like "ENG-123" names today, also one it named before the issue changed team.
-    public func issue(_ reference: String) async throws -> LinearIssue? {
+    public func issue(_ reference: String) async throws -> LinearIssue {
         struct Read: Decodable { let issue: LinearIssue }
-        do {
-            let read: Read = try await send("query($id: String!) { issue(id: $id) { \(LinearIssue.fields) } }", ["id": reference])
-            return read.issue
-        } catch Failure.notFound {
-            return nil
-        }
+        let read: Read = try await send("query($id: String!) { issue(id: $id) { \(LinearIssue.fields) } }", ["id": reference])
+        return read.issue
     }
 
     /// The issues with these ids, archived ones too. One this key can't read is left out.
@@ -104,13 +101,12 @@ public struct LinearClient: Sendable {
             throw Failure.rateLimited(retryAfter: http?.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init))
         }
         if http?.statusCode == 401 || problem?.means("authentication") == true { throw Failure.keyRefused }
+        guard let status = http?.statusCode, status < 500 else { throw Failure.unavailable(status: http?.statusCode ?? 0) }
         if let problem {
             throw problem.message.hasPrefix("Entity not found") ? .notFound
                 : Failure.answered(problem.extensions?.userPresentableMessage ?? problem.message)
         }
-        guard let status = http?.statusCode, (200..<300).contains(status) else {
-            throw Failure.answered("HTTP \(http?.statusCode ?? 0)")
-        }
+        guard (200..<300).contains(status) else { throw Failure.unavailable(status: status) }
         guard let value = (try? JSONDecoder().decode(Answer<Value>.self, from: data))?.data else { throw Failure.unreadable }
         return value
     }

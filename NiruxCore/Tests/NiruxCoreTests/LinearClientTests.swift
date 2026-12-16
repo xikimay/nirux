@@ -42,7 +42,7 @@ struct LinearClientTests {
     }
 
     @Test func anIssueIsFoundByItsKeyThenReadByItsId() async throws {
-        let one = try #require(try await client { _ in #"{"data":{"issue":\#(Self.issue("a1", "DEM-12"))}}"# }.issue("DEM-12"))
+        let one = try await client { _ in #"{"data":{"issue":\#(Self.issue("a1", "DEM-12"))}}"# }.issue("DEM-12")
         #expect(one.id == "a1" && one.identifier == "DEM-12" && one.facts == ["In Progress", "Ana"])
         #expect(try requests.body(0)["variables"] as? [String: String] == ["id": "DEM-12"])
 
@@ -82,10 +82,9 @@ struct LinearClientTests {
         #expect(await failure(status: 400, error("Entity not found: Issue", #""code":"INPUT_ERROR""#)) == .notFound)
         #expect(await failure(error("Boom", #""userPresentableMessage":"Try later""#)) == .answered("Try later"))
         #expect(await failure(#"{"data":{"viewer":{"name":"Ana"}},"errors":[{"message":"Half"}]}"#) == .answered("Half"), "half an answer is none")
-        #expect(await failure(status: 503, "<html>") == .answered("HTTP 503"))
+        #expect(await failure(status: 503, error("Down", "")) == .unavailable(status: 503))
+        #expect(await failure(status: 302, "") == .unavailable(status: 302))
         #expect(await failure("<html>") == .unreadable)
-        let missing = client { _ in error("Entity not found: Issue", #""code":"INPUT_ERROR""#) }
-        #expect(try await missing.issue("DEM-99") == nil)
     }
 
     @Test func whatLinearSaidIsKeptAndAnUnreadableCopyStartsOver() throws {

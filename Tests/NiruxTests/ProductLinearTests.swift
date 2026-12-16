@@ -19,7 +19,10 @@ final class ProductLinearTests: XCTestCase {
 
     /// One workspace, "demo", that a key opens.
     private final class LinearStandIn: @unchecked Sendable {
-        struct Issue { var id, key, title, state: String }
+        struct Issue {
+            var id, key, title, state: String
+            var isOffLimits = false
+        }
 
         private let lock = NSLock()
         private var issues: [Issue] = []
@@ -51,9 +54,9 @@ final class ProductLinearTests: XCTestCase {
                     data = ["viewer": ["name": "Ana"], "organization": ["name": name, "urlKey": name.lowercased()]]
                 } else if let wanted = variables?["id"] as? String {
                     guard let issue = issues.first(where: { $0.key == wanted }) else {
-                        let error: [String: Any] = ["message": "Entity not found: Issue", "extensions": ["type": "invalid input"]]
-                        return (try JSONSerialization.data(withJSONObject: ["errors": [error]]), response)
+                        return (try JSONSerialization.data(withJSONObject: ["errors": [["message": "Entity not found: Issue"]]]), response)
                     }
+                    if issue.isOffLimits { return (try JSONSerialization.data(withJSONObject: ["errors": [["message": "Not yours"]]]), response) }
                     data = ["issue": Self.json(issue)]
                 } else {
                     let ids = ((variables?["filter"] as? [String: Any])?["id"] as? [String: Any])?["in"] as? [String] ?? []
@@ -225,6 +228,7 @@ final class ProductLinearTests: XCTestCase {
             let view = try XCTUnwrap(shell.productRegister)
             XCTAssertNil(view.linear.asking)
             XCTAssertTrue(shows("Linear asks to wait", in: view), "opened again, it still waits")
+            XCTAssertNotNil(UIFlowHarness.descendant(of: view, as: NSButton.self) { $0.title == "Disconnect…" })
             view.readLinear(at: Date(timeIntervalSinceNow: 800))
             XCTAssertNil(view.linear.asking, "it was told 900 seconds")
 
@@ -250,11 +254,16 @@ final class ProductLinearTests: XCTestCase {
     }
 
     func testALinkThatLeadsNowhereOrToAnotherTasksIssueSaysSo() throws {
-        linear.set(.init(id: "a1", key: "DEM-12", title: "Pair two Macs", state: "Todo"))
-        try withProduct(Keys(["demo": "lin_api_made_up"]), links: ["DEM-12", "DEM-13"]) { harness, store, view in
+        linear.set(
+            .init(id: "a1", key: "DEM-12", title: "Pair two Macs", state: "Todo"), .init(id: "c3", key: "DEM-15", title: "", state: "", isOffLimits: true)
+        )
+        try withProduct(Keys(["demo": "lin_api_made_up"]), links: ["DEM-15", "DEM-12", "DEM-13"]) { harness, store, view in
+            harness.waitUntil("one is off limits") { shows("Linear answered: Not yours", in: view) }
+            view.select(view.register.items[1].id)
+            XCTAssertTrue(shows("Todo  ·  Ana", in: view), "the others are read")
             let other = try XCTUnwrap(view.register.items.last)
             view.select(other.id)
-            harness.waitUntil("no such issue") { shows("Linear shows no DEM-13 to this key.", in: view) }
+            XCTAssertTrue(shows("Linear shows no such issue to this key.", in: view))
             let asked = linear.asked.count
             view.readLinear(at: view.linear.next)
             harness.waitUntil("the minute after") { view.linear.asking == nil }
@@ -264,7 +273,7 @@ final class ProductLinearTests: XCTestCase {
                 try $0.edit(other.id, brief: .init(title: "Other", linearURL: "https://linear.app/demo/issue/DEM-14"), at: Date())
             }
             view.show(saved, selecting: other.id)
-            harness.waitUntil("the same issue under an old key") { shows("DEM-14 already belongs to P-1 · Task of DEM-12.", in: view) }
+            harness.waitUntil("the same issue under an old key") { shows("DEM-14 already belongs to P-2 · Task of DEM-12.", in: view) }
             XCTAssertNil(try store.load().items.last?.issue)
         }
     }

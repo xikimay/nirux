@@ -39,22 +39,32 @@ extension ProductRegisterView {
         let workspace: String
         let items: [Item]
 
-        /// Each task's issue: by its id or, the first time, by the key in the link.
-        func answer(_ keys: any LinearKeyStore, _ transport: @escaping NiruxCloudClient.Transport) async throws -> [UUID: LinearIssue] {
+        /// Each task's issue: by its id or, the first time, by the key in the link. What Linear refuses about one issue
+        /// keeps none of the others from being read.
+        func answer(_ keys: any LinearKeyStore, _ transport: @escaping NiruxCloudClient.Transport) async throws -> LinearAnswer {
             guard let key = try keys.key(for: workspace) else { throw LinearClient.Failure.keyRefused }
             let client = LinearClient(key: key, transport: transport)
             let known = try await client.issues(items.compactMap(\.issue?.id))
-            var found: [UUID: LinearIssue] = [:]
+            var found: LinearAnswer = [:]
             for item in items {
                 if let id = item.issue?.id {
-                    found[item.id] = known.first { $0.id == id }
+                    found[item.id] = known.first { $0.id == id }.map(Result.success) ?? .failure(.notFound)
                 } else if let key = item.brief.linearKey {
-                    found[item.id] = try await client.issue(key)
+                    do {
+                        found[item.id] = .success(try await client.issue(key))
+                    } catch let failure as LinearClient.Failure {
+                        switch failure {
+                        case .notFound, .answered, .unreadable: found[item.id] = .failure(failure)
+                        case .keyRefused, .rateLimited, .unavailable: throw failure
+                        }
+                    }
                 }
             }
             return found
         }
     }
+
+    private typealias LinearAnswer = [UUID: Result<LinearIssue, LinearClient.Failure>]
 
     private var linearCopy: URL { store.fileURL.deletingLastPathComponent().appendingPathComponent("linear.json") }
 
@@ -64,7 +74,11 @@ extension ProductRegisterView {
         if linear.next == .distantPast { linear.readings = LinearReadings(contentsOf: linearCopy) }
         linear.next = date.addingTimeInterval(LinearSight.interval)
         let linked = Dictionary(grouping: register.items.filter { $0.brief.linear != nil }) { $0.brief.linear?.workspace ?? "" }
-        linear.connected = Set(linked.keys.filter(keys.hasKey))
+        let connected = Set(linked.keys.filter(keys.hasKey))
+        if connected != linear.connected {
+            linear.connected = connected
+            render()
+        }
         let asks = linear.connected.filter { shell.linearFailures[$0].map { $0.retry <= date } ?? true }.sorted().compactMap { workspace -> LinearAsk? in
             // A link that led nowhere is asked about again only once Product reopens or a link changes.
             let items = linked[workspace, default: []].filter { !$0.isClosed && ($0.issue != nil || linear.troubles[$0.id] == nil) }
@@ -72,7 +86,7 @@ extension ProductRegisterView {
         }
         guard !asks.isEmpty else { return }
         linear.asking = Task { [weak self, transport = shell.linearTransport] in
-            var answers: [(LinearAsk, Result<[UUID: LinearIssue], any Error>)] = []
+            var answers: [(LinearAsk, Result<LinearAnswer, any Error>)] = []
             for ask in asks {
                 do { answers.append((ask, .success(try await ask.answer(keys, transport)))) } catch { answers.append((ask, .failure(error))) }
             }
@@ -82,7 +96,7 @@ extension ProductRegisterView {
         }
     }
 
-    private func take(_ answers: [(LinearAsk, Result<[UUID: LinearIssue], any Error>)], at date: Date) {
+    private func take(_ answers: [(LinearAsk, Result<LinearAnswer, any Error>)], at date: Date) {
         guard let shell else { return }
         let shown = (register, selected.map(linearLines))
         for case (let ask, .failure(let error)) in answers { shell.linearFailures[ask.workspace] = LinearFailure(error, at: date) }
@@ -90,8 +104,12 @@ extension ProductRegisterView {
         for case (let ask, .success(let found)) in answers {
             shell.linearFailures[ask.workspace] = nil
             for asked in ask.items {
-                guard let item = register.item(asked.id), let link = item.brief.linear, link == asked.brief.linear else { continue }
-                linear.troubles[item.id] = follow(found[item.id], through: link, for: item, at: date)
+                guard let item = register.item(asked.id), let link = item.brief.linear, link == asked.brief.linear,
+                      let answer = found[item.id] else { continue }
+                do {
+                    try follow(answer.get(), through: link, for: item, at: date)
+                    linear.troubles[item.id] = nil
+                } catch { linear.troubles[item.id] = Self.words(for: error) }
             }
         }
         let issues = Set(register.items.compactMap(\.issue?.id))
@@ -100,16 +118,11 @@ extension ProductRegisterView {
         if shown != (register, selected.map(linearLines)) { rebuild(reveal: false) }
     }
 
-    /// Why it can't be followed, if so.
-    private func follow(_ issue: LinearIssue?, through link: LinearLink, for item: Item, at date: Date) -> String? {
-        guard let issue else { return "Linear shows no \(item.issue?.key ?? link.key) to this key." }
-        do {
-            var read = register
-            try read.identify(item.id, as: issue, through: link, at: date)
-            if read != register { accept(try store.update { try $0.identify(item.id, as: issue, through: link, at: date) }) }
-            linear.readings.issues[issue.id] = .init(issue: issue, date: date)
-            return nil
-        } catch { return error.localizedDescription }
+    private func follow(_ issue: LinearIssue, through link: LinearLink, for item: Item, at date: Date) throws {
+        var read = register
+        try read.identify(item.id, as: issue, through: link, at: date)
+        if read != register { accept(try store.update { try $0.identify(item.id, as: issue, through: link, at: date) }) }
+        linear.readings.issues[issue.id] = .init(issue: issue, date: date)
     }
 
     /// The issue's section in the sheet; where it ends.
@@ -149,6 +162,7 @@ extension ProductRegisterView {
         case LinearClient.Failure.keyRefused: "Linear refused the key: connect with another one."
         case LinearClient.Failure.notFound: "Linear shows no such issue to this key."
         case LinearClient.Failure.rateLimited: "Linear asks to wait before reading again."
+        case LinearClient.Failure.unavailable(let status): "Linear is unavailable (HTTP \(status))."
         case LinearClient.Failure.answered(let message): "Linear answered: \(message)"
         case LinearClient.Failure.unreadable: "Linear gave an answer Nirux can’t read."
         case is URLError: "Linear can’t be reached."
