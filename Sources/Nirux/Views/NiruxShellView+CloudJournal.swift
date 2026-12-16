@@ -11,6 +11,7 @@ final class CloudJournalCenter {
     struct Sharing: Equatable {
         let tasks: Bool?
         let profiles: Bool
+        let leadID: String?
     }
     var settings: [String: FileBackedValue<Sharing>] = [:]
     /// Settings › Nirux Cloud's server, read again each minute: it is in
@@ -85,7 +86,7 @@ extension NiruxShellView {
 
     func cloudSharing(inSpace spaceID: String) -> CloudJournalCenter.Sharing {
         if let setting = cloudJournalCenter.settings[spaceID] { return setting.value }
-        guard let store = SpaceDefaultsStore(spaceID: spaceID) else { return .init(tasks: false, profiles: false) }
+        guard let store = SpaceDefaultsStore(spaceID: spaceID) else { return .init(tasks: false, profiles: false, leadID: nil) }
         let setting = FileBackedValue<CloudJournalCenter.Sharing>(url: store.fileURL, read: { _ in
             let loaded = store.load()
             let hasUnknownValue = if case .readOnly(.unknownSettings(let names)) = loaded.status {
@@ -93,7 +94,8 @@ extension NiruxShellView {
             } else { false }
             return .init(
                 tasks: loaded.isRead && !hasUnknownValue ? loaded.defaults.showsTasksInCloud : nil,
-                profiles: loaded.isRead && loaded.defaults.cloudAgentProfiles == true
+                profiles: loaded.isRead && loaded.defaults.cloudAgentProfiles == true,
+                leadID: loaded.status == .loaded && loaded.defaults.hasTeam ? loaded.defaults.cloudLeadProfileID : nil
             )
         }, write: { _, _ in })
         cloudJournalCenter.settings[spaceID] = setting
@@ -113,11 +115,7 @@ extension NiruxShellView {
         let now = Date()
         let shown = workspaces.filter { showsInCloud($0) == true }
         // Unknown while the state can't be read: nothing moves.
-        let needsPresence = cloudJournalCenter.presence.values.contains(where: \.pending)
-            || workspaces.contains { $0.isResident && !$0.isLead && !$0.isClosing && cloudHolds($0)
-                && cloudSharing(inSpace: $0.profileID).profiles
-                && (cloudJournalCenter.showsAllSpaces || showsTasksInCloud(inSpace: $0.profileID) == true) }
-        guard let server = shown.isEmpty && !needsPresence ? .some(nil) : cloudJournalServer(now: now) else { return }
+        guard let server = shown.isEmpty && !needsCloudPresence ? .some(nil) : cloudJournalServer(now: now) else { return }
         // Another server set, or none: the task starts over there. A switch
         // that can't be read leaves it as it is.
         for workspace in workspaces {
@@ -477,7 +475,7 @@ extension NiruxShellView {
                 return awayDue(journal, works: works, now: now)
             }
         } + center.retiring.compactMap { awayDue($0, works: false, now: now) }
-        let shows = !center.retiring.isEmpty || workspaces.contains { showsInCloud($0) == true }
+        let shows = !center.retiring.isEmpty || workspaces.contains { showsInCloud($0) == true } || needsCloudPresence
         guard stuckWatchTimer != nil,
               let due = (dues + (soon && shows ? [now.addingTimeInterval(Self.heartbeatInterval)] : [])).min(),
               center.awayTick.map({ due < $0.at || $0.at <= now }) ?? true
@@ -571,7 +569,7 @@ extension NiruxShellView {
         guard let state = Persistence.load() else { return center.server.map(\.url) }
         let url = state.settings?.cloudServer.flatMap(NiruxCloud.serverURL)
         if let previous = center.server, previous.url != url, let settings = spaceSettings, settings.selectedTab == .defaults {
-            settings.defaults.refreshCloudProblem()
+            settings.defaults.refreshCloudSwitch()
         }
         center.server = (url, now)
         return url

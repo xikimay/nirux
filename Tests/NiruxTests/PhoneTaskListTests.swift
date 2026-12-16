@@ -77,6 +77,84 @@ final class PhoneTaskListTests: XCTestCase {
         XCTAssertEqual(list.home(.all, matching: "").agents.count, 4)
     }
 
+    func testLeadMakesSixWithoutGivingThePhoneAnotherTask() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let phone = try list()
+        let rows = (1...4).map { index in
+            row("t\(index)", space: "s", order: 0, role: #"{"kind":"agent"}"#).replacingOccurrences(of: "codex", with: "claude")
+        }
+        let five = (1...4).map { card("w\($0)", cli: "claude", task: "t\($0)") } + [card("w5", cli: "agy")]
+        let lead = #"{"source":"mac","id":"lead-123","title":"Lead","space":{"id":"s","name":"Studio","order":0}}"#
+        let id = "agent:mac:lead-123"
+        for enabled in [false, true, false] {
+            await server.list(.presence(rows, enabled ? five + [lead] : five))
+            await phone.load()
+            let home = phone.home(.all, matching: "")
+            XCTAssertEqual(home.agents.count, enabled ? 6 : 5)
+            XCTAssertEqual(home.agents.filter(\.isLead).map(\.id), enabled ? [id] : [])
+            XCTAssertEqual(home.ordered.map(\.id), ["t1", "t2", "t3", "t4"])
+            XCTAssertEqual(phone.home(.all, matching: "Studio Lead").agents.count, enabled ? 1 : 0)
+            XCTAssertTrue(phone.home(.needsYou, matching: "Lead").isEmpty)
+            XCTAssertTrue(phone.home(.followed, matching: "Lead").isEmpty)
+            XCTAssertNil(phone.binding(for: id))
+            XCTAssertNil(phone.destination(id))
+            XCTAssertNil(phone.page(in: home, selected: nil))
+            XCTAssertNil(phone.digests[id])
+        }
+        let read = await server.read
+        XCTAssertEqual(read, ["t1", "t2", "t3", "t4"])
+        let sends = await server.commands
+        let direct = await server.directRequests
+        XCTAssertEqual(sends, 0)
+        XCTAssertTrue(direct.isEmpty)
+    }
+
+    func testLeadIdentityCannotAcquireActivityOrALinkOnReassociation() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let phone = try list()
+        let id = "agent:mac:lead-123"
+        let ordinary = card("w", cli: "codex", task: "one", title: "Lead")
+        let task = row("one", space: "s", order: 0)
+        let forged = card("lead-123", cli: "codex", task: "one", title: "Private draft", status: "needs-you")
+        await server.list(.presence([task], [ordinary, forged]))
+        await phone.load()
+        let profile = try XCTUnwrap(phone.cards.first)
+        XCTAssertEqual(profile.id, id)
+        XCTAssertEqual(profile.title, "Lead")
+        XCTAssertTrue(profile.isLead)
+        XCTAssertNil(profile.taskId)
+        XCTAssertNil(profile.status)
+        XCTAssertNil(profile.cli)
+        XCTAssertNil(profile.character)
+        XCTAssertNil(phone.binding(for: id))
+        XCTAssertNil(phone.destination(id))
+        XCTAssertTrue(phone.home(.all, matching: "private").isEmpty)
+        XCTAssertTrue(phone.home(.needsYou, matching: "").isEmpty)
+        XCTAssertEqual(phone.binding(for: "agent:mac:w")?.taskID, "one", "a title alone does not identify a Lead")
+        let otherSpace = row("other", space: "b", order: 1)
+        await server.list(.presence([task, otherSpace], [forged]))
+        await phone.load()
+        XCTAssertNil(phone.binding(for: id))
+        XCTAssertNil(phone.destination(id))
+        phone.space = "b"
+        XCTAssertTrue(phone.home(.all, matching: "").agents.isEmpty)
+        phone.space = "s"
+        XCTAssertEqual(phone.home(.all, matching: "").agents.map(\.id), [id])
+        await server.list(.presence([task], []))
+        await phone.load()
+        XCTAssertTrue(phone.cards.isEmpty, "expired presence")
+        await server.list(.presence([], [forged]))
+        await phone.load()
+        phone.setSelected(false)
+        XCTAssertTrue(phone.cards.isEmpty)
+        phone.setSelected(true)
+        await phone.load()
+        XCTAssertEqual(phone.cards.map(\.id), [id])
+        await server.list(.revoked)
+        await phone.load()
+        XCTAssertTrue(phone.cards.isEmpty)
+    }
+
     func testPresenceIsScopedToItsSourceAndNeverGuessesAJournal() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let list = try list()

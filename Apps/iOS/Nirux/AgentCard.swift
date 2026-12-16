@@ -13,11 +13,15 @@ struct AgentCard: View {
                 VStack(spacing: 12) {
                     AgentBadge(
                         character: card.character, state: activity.pose, side: 112,
-                        moves: animates && !reduceMotion && activity != .unknown && activity != .stopped
+                        moves: animates && !reduceMotion && activity != .unknown && activity != .stopped, isLead: card.isLead
                     )
                     Text(card.title).font(.title.bold())
                     Label(card.space.name, systemImage: "square.stack.3d.up").foregroundStyle(.secondary)
-                    Label(activity.title, systemImage: activity.symbol).foregroundStyle(activity.tint)
+                    if card.isLead {
+                        Label("Read-only", systemImage: "lock")
+                    } else {
+                        Label(activity.title, systemImage: activity.symbol).foregroundStyle(activity.tint)
+                    }
                 }
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.white)
@@ -27,7 +31,7 @@ struct AgentCard: View {
                 .clipShape(.rect(cornerRadius: 28))
                 .environment(\.colorScheme, .dark)
                 VStack(alignment: .leading, spacing: 10) {
-                    Label(card.agentName, systemImage: "laptopcomputer").font(.headline)
+                    Label(card.isLead ? "On your Mac" : card.agentName, systemImage: "laptopcomputer").font(.headline)
                     Text(reason).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -36,11 +40,12 @@ struct AgentCard: View {
             .padding()
         }
         .background(HomeBackground())
-        .navigationTitle("Agent")
+        .navigationTitle(card.isLead ? "Lead" : "Agent")
         .navigationBarTitleDisplayMode(.inline)
     }
 
     private var reason: String {
+        if card.isLead { return "Only your Mac shows the Lead’s activity and conversation. Open this space on your Mac to talk to the Lead." }
         if activity == .stopped { return "This agent is stopped. Resume it on your Mac." }
         switch card.cli {
         case "claude", "codex":

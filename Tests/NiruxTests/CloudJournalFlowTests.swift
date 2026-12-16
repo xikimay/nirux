@@ -421,7 +421,166 @@ final class CloudJournalFlowTests: XCTestCase {
         }
     }
 
-    func testPresenceRetriesOnlyTheLatestSharingDecisionAndNeverPublishesTheLead() throws {
+    private func set(_ control: NSSwitch, _ on: Bool) {
+        XCTAssertTrue(control.isEnabled)
+        control.state = on ? .on : .off
+        control.sendAction(control.action, to: control.target)
+    }
+
+    func testLeadAloneSharesOnlyItsCardWithExplicitConsentAndRenewsWhileAway() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let center = shell.cloudJournalCenter
+            let lead = try harness.makeLead()
+            let workspace = lead.workspace
+            workspace.title = "Private conversation and permission"
+            workspace.character = .init(shape: .shield, light: .coral)
+            let store = try XCTUnwrap(SpaceDefaultsStore(spaceID: lead.space))
+            let cloud = JournalCloud()
+            cloud.version = 7
+            cloud.direct = true
+            let token = NiruxCloud.ServiceToken(clientID: "test", clientSecret: "test")
+            shell.sideEffects.cloudToken = { _ in token }
+            shell.sideEffects.cloudTransport = { request in try await MainActor.run { try cloud.answer(request) } }
+            let app = NiruxApp()
+            app.shell = shell
+            defer { app.shell = nil }
+
+            shell.showSpaceSettings(profileID: lead.space, tab: .defaults)
+            let pane = try XCTUnwrap(shell.spaceSettings).defaults
+            let toggle = pane.leadProfileSwitch
+            XCTAssertFalse(toggle.isEnabled)
+            XCTAssertTrue(app.writeCloudServer(Self.server))
+            XCTAssertFalse(toggle.isEnabled)
+            set(pane.cloudSwitch, true)
+            XCTAssertEqual(toggle.state, .off)
+            XCTAssertFalse(shell.workspaces.contains { shell.showsInCloud($0) == true })
+            XCTAssertFalse(shell.needsCloudPresence)
+            set(toggle, true)
+            let id = try XCTUnwrap(store.load().defaults.cloudLeadProfileID)
+            XCTAssertNil(store.load().defaults.cloudAgentProfiles)
+            XCTAssertTrue(id.hasPrefix("lead-"))
+            XCTAssertFalse(id.contains(workspace.id))
+            XCTAssertTrue(shell.needsCloudPresence)
+            XCTAssertFalse(NiruxShellView.isTask(workspace))
+            XCTAssertEqual(shell.showsInCloud(workspace), false)
+            shell.startStuckWatch()
+            defer {
+                shell.stopStuckWatch()
+                shell.stopCloudJournalsAway()
+            }
+            shell.followCloudJournalsAway(soon: true)
+            XCTAssertNotNil(center.awayTick)
+            let empty = ProcessSnapshot(entries: [])
+            harness.waitUntil("the older server has no profiles") {
+                shell.syncCloudJournalsAway(snapshot: empty)
+                return center.protocols[Self.server] == 7
+            }
+            XCTAssertTrue(cloud.snapshots.isEmpty)
+            cloud.supportsPresence = true
+            center.recheck(Self.server)
+            harness.waitUntil("the Lead alone is visible without a process table") {
+                shell.syncCloudJournalsAway(snapshot: empty)
+                return cloud.snapshots.last?.count == 1
+            }
+            let row = try XCTUnwrap(cloud.snapshots.last?.first)
+            XCTAssertEqual(Set(row.allKeys.compactMap { $0 as? String }), ["id", "title", "space"])
+            XCTAssertEqual(row["id"] as? String, id)
+            XCTAssertEqual(row["title"] as? String, "Lead")
+            let space = try XCTUnwrap(row["space"] as? NSDictionary)
+            XCTAssertEqual(Set(space.allKeys.compactMap { $0 as? String }), ["id", "name", "order"])
+            XCTAssertEqual(space["id"] as? String, lead.space)
+            XCTAssertEqual(space["name"] as? String, "Tools")
+            let presence = try XCTUnwrap(center.presence[Self.server])
+            XCTAssertTrue(presence.journals.isEmpty)
+            XCTAssertTrue(cloud.journalOnly.isEmpty)
+            let client = NiruxCloudClient(server: Self.server, token: token, transport: shell.sideEffects.cloudTransport)
+            let later = Date().addingTimeInterval(60)
+            harness.waitUntil("the same card renewed before the two-minute expiry") {
+                shell.syncCloudPresence(server: Self.server, client: client, snapshot: empty, now: later)
+                return cloud.snapshots.count == 2
+            }
+            XCTAssertEqual(cloud.snapshots.first, cloud.snapshots.last)
+            XCTAssertEqual(cloud.sources.first, cloud.sources.last)
+            XCTAssertEqual(cloud.revisions, [1, 2])
+
+            set(toggle, false)
+            harness.waitUntil("the last card withdrawn") {
+                shell.syncCloudJournalsAway(snapshot: empty)
+                return cloud.snapshots.last?.isEmpty == true && !presence.pending
+            }
+            XCTAssertFalse(shell.needsCloudPresence)
+            XCTAssertNil(store.load().defaults.cloudLeadProfileID)
+            set(toggle, true)
+            sync(harness, until: "the same card back") { cloud.snapshots.last == [row] }
+            set(pane.cloudSwitch, false)
+            sync(harness, until: "space sharing withdrawn") { !presence.pending }
+            XCTAssertNil(store.load().defaults.cloudLeadProfileID)
+            XCTAssertTrue(cloud.snapshots.last?.isEmpty == true)
+            XCTAssertTrue(cloud.requests.allSatisfy { $0 == "GET /protocol" || $0.hasPrefix("PUT /agents/") })
+            XCTAssertTrue(cloud.started.isEmpty && cloud.entries.isEmpty && cloud.polls == 0)
+            XCTAssertNil(workspace.cloudJournal)
+        }
+    }
+
+    func testAgentProfilesAndShowAllDoNotGrantOrTransferLeadConsent() throws {
+        try withTask(.agy, workerCommand: { $0.command(named: "agy") }) { harness, task, cloud, _ in
+            let shell = harness.shell
+            let app = NiruxApp()
+            app.shell = shell
+            defer { app.shell = nil }
+            let lead = try XCTUnwrap(shell.leadWorkspace(inSpace: task.profileID))
+            lead.isResident = true
+            task.isResident = true
+            cloud.version = 7
+            cloud.supportsPresence = true
+            XCTAssertTrue(app.writeCloudAllSpaces(true))
+            try allowProfiles(task)
+            shell.showSpaceSettings(profileID: task.profileID, tab: .defaults)
+            let pane = try XCTUnwrap(shell.spaceSettings).defaults
+            let toggle = pane.leadProfileSwitch
+            XCTAssertEqual(pane.profilesSwitch.state, .on)
+            XCTAssertTrue(toggle.isEnabled && toggle.state == .off)
+            sync(harness, until: "only Antigravity") { cloud.snapshots.last?.count == 1 }
+            XCTAssertEqual(cloud.snapshots.last?.first?["id"] as? String, task.id)
+            set(toggle, true)
+            sync(harness, until: "the Lead too") { cloud.snapshots.last?.count == 2 }
+            let id = try XCTUnwrap(shell.cloudSharing(inSpace: task.profileID).leadID)
+            let otherSpace = shell.workspaceStore.createProfile(named: "Other", select: false)
+            lead.profileID = otherSpace.id
+            defer { lead.profileID = task.profileID }
+            sync(harness, until: "another space did not inherit the card") { cloud.snapshots.last?.count == 1 }
+            lead.profileID = task.profileID
+            sync(harness, until: "back in the shared space") { cloud.snapshots.last?.count == 2 }
+            lead.isClosing = true
+            defer { lead.isClosing = false }
+            sync(harness, until: "the closing Lead withdrawn") { cloud.snapshots.last?.count == 1 }
+            lead.isClosing = false
+            let other = URL(string: "https://other.invalid")!
+            let next = JournalCloud()
+            next.version = 7
+            next.supportsPresence = true
+            shell.sideEffects.cloudToken = { _ in .init(clientID: "test", clientSecret: "test") }
+            shell.sideEffects.cloudTransport = { request in try await MainActor.run { try next.answer(request) } }
+            XCTAssertTrue(app.writeCloudServer(other))
+            XCTAssertEqual(toggle.state, .off)
+            sync(harness, until: "only ordinary profiles on the new server") { next.snapshots.last?.count == 1 }
+            XCTAssertEqual(next.snapshots.last?.first?["id"] as? String, task.id)
+            set(toggle, true)
+            sync(harness, until: "new server explicitly enabled") { next.snapshots.last?.count == 2 }
+            XCTAssertNotEqual(shell.cloudSharing(inSpace: task.profileID).leadID, id)
+            XCTAssertTrue(app.writeCloudAllSpaces(false))
+            sync(harness, until: "the space hidden") { next.snapshots.last?.isEmpty == true }
+            XCTAssertTrue(toggle.isEnabled, "the permission can still be revoked while paused")
+            set(toggle, false)
+            XCTAssertNil(shell.cloudSharing(inSpace: task.profileID).leadID)
+            XCTAssertTrue(app.writeCloudAllSpaces(true))
+            sync(harness, until: "the Lead stays private") { next.snapshots.last?.count == 1 }
+            XCTAssertEqual(next.snapshots.last?.first?["id"] as? String, task.id)
+        }
+    }
+
+    func testPresenceRetriesOnlyTheLatestSharingDecisionAndKeepsTheLeadPrivateByDefault() throws {
         try withTask(.agy, workerCommand: { $0.command(named: "agy") }) { harness, task, cloud, _ in
             let center = harness.shell.cloudJournalCenter
             center.showsAllSpaces = true

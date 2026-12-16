@@ -28,14 +28,15 @@ struct AgentBadge: View {
     let state: CharacterState
     let side: CGFloat
     var moves = false
+    var isLead = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
         Group {
-            if let character {
-                Portrait(character: character, state: state, side: side, moves: moves && !reduceMotion && phase == .active)
-                    .id(character)
+            if let figure = isLead ? .lead : character.map(GlassFigure.agent) {
+                Portrait(figure: figure, state: state, side: side, moves: moves && !reduceMotion && phase == .active)
+                    .id(figure)
             } else {
                 Image(systemName: "person.crop.circle")
                     .resizable().scaledToFit().padding(side * 0.12)
@@ -43,12 +44,12 @@ struct AgentBadge: View {
             }
         }
         .frame(width: side, height: side)
-        .accessibilityLabel("Agent")
+        .accessibilityLabel(isLead ? "Lead" : "Agent")
     }
 }
 
 private struct Portrait: UIViewRepresentable {
-    let character: AgentCharacter
+    let figure: GlassFigure
     let state: CharacterState
     let side: CGFloat
     let moves: Bool
@@ -60,7 +61,7 @@ private struct Portrait: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> AgentCharacterView {
-        AgentCharacterView(.agent(character), state: state, side: side, moves: moves)
+        AgentCharacterView(figure, state: state, side: side, moves: moves)
     }
 
     func updateUIView(_ view: AgentCharacterView, context: Context) {

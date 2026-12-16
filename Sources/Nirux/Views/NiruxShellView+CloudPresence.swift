@@ -3,6 +3,10 @@ import NiruxCore
 
 @MainActor
 final class CloudPresence {
+    static func leadID(spaceID: String, server: URL) -> String {
+        NiruxCloud.SharedAgent.leadPrefix + CloudTask.digest(server.absoluteString + "\n" + spaceID)
+    }
+
     struct Snapshot: Equatable, Sendable {
         var agents: [NiruxCloud.SharedAgent] = []
         var ordinary: [String] = []
@@ -82,13 +86,31 @@ final class CloudPresence {
 }
 
 extension NiruxShellView {
+    var needsCloudPresence: Bool {
+        let center = cloudJournalCenter
+        return center.presence.values.contains(where: \.pending) || workspaces.contains { task in
+            guard !task.isClosing, task.isLead || (task.isResident && cloudHolds(task)) else { return false }
+            let sharing = cloudSharing(inSpace: task.profileID)
+            guard center.showsAllSpaces || sharing.tasks == true else { return false }
+            return task.isLead ? sharing.leadID != nil : sharing.profiles
+        }
+    }
+
     func syncCloudPresence(server: URL, client: NiruxCloudClient, snapshot: ProcessSnapshot, now: Date) {
         let center = cloudJournalCenter
         guard let presence = center.presence[server], presence.supported else { return }
         var shown = CloudPresence.Snapshot()
-        for task in workspaces where !task.isLead && !task.isClosing {
+        for task in workspaces where !task.isClosing {
             let sharing = cloudSharing(inSpace: task.profileID)
             guard center.showsAllSpaces || sharing.tasks == true else { continue }
+            if task.isLead {
+                guard let id = sharing.leadID, id == CloudPresence.leadID(spaceID: task.profileID, server: server),
+                      leadWorkspace(inSpace: task.profileID) === task, let space = cloudSpace(of: task) else { continue }
+                shown.agents.append(.init(
+                    id: id, title: Self.leadTitle, space: space, character: nil, cli: nil, status: nil, journal: nil, thread: false
+                ))
+                continue
+            }
             if let online = task.cloudTask, online.server != server { continue }
             let online = task.cloudTask?.id
             let line = task.cloudJournal.flatMap { $0.server == server ? $0.line : nil }
