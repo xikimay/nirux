@@ -46,10 +46,11 @@ struct TasksView: View {
 
     var body: some View {
         let home = list.home(filter, matching: query)
-        NavigationStack(path: $path) {
-            ScrollViewReader { scroll in
-                sessions(home, scroll: scroll)
-            }
+        NavigationStack(path: $path) { navigation(home) }
+    }
+
+    private func sessionList(_ home: TaskList.Home) -> some View {
+        ScrollViewReader { scroll in sessions(home, scroll: scroll) }
             .safeAreaInset(edge: .top, spacing: 0) {
                 if multiple && !searching {
                     HStack {
@@ -70,18 +71,7 @@ struct TasksView: View {
                         .id(conflict.id)
                 }
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if !inline, let page = list.page(in: home, selected: selected) {
-                    RequestCard(
-                        page: page, list: list, selected: $selected, folded: $folded,
-                        open: { path.append(SessionRoute(id: $0, binding: list.leadBinding(for: $0))) }, review: review, reply: reply
-                    )
-                    .background {
-                        LinearGradient(colors: [.clear, Color(uiColor: .systemGroupedBackground)], startPoint: .top, endPoint: .bottom)
-                            .ignoresSafeArea(edges: .bottom)
-                    }
-                }
-            }
+            .safeAreaInset(edge: .bottom, spacing: 0) { requestCard(home) }
             .navigationDestination(for: SessionRoute.self) { route in
                 TaskDestination(route: route, list: list, opening: $opening)
                     .safeAreaInset(edge: .top, spacing: 0) {
@@ -118,6 +108,10 @@ struct TasksView: View {
                     .allowsHitTesting(false)
                 }
             }
+    }
+
+    private func searchableSessions(_ home: TaskList.Home) -> some View {
+        sessionList(home)
             .navigationTitle("Sessions")
             .navigationBarTitleDisplayMode(multiple ? .inline : .automatic)
             .searchable(text: $query, isPresented: $searching, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "All spaces, including history")
@@ -146,21 +140,11 @@ struct TasksView: View {
                     }
                 }
             }
-            .onChange(of: opened, initial: true) {
-                guard let ring = opened else { return }
-                guard list.notes.value.leadScopes?[ring.task] == nil else {
-                    opened = nil
-                    return
-                }
-                choosing = false
-                renaming = false
-                // Why: the ring tapped is what the user asked to see: what's up over the list closes, and a task open
-                // underneath keeps its draft, one Back away.
-                (replying, reviewing, confirmingUnpair) = (nil, nil, false)
-                opening = ring
-                if path.last?.id != ring.task { path.append(SessionRoute(id: ring.task)) }
-                opened = nil
-            }
+    }
+
+    private func navigation(_ home: TaskList.Home) -> some View {
+        searchableSessions(home)
+            .onChange(of: opened, initial: true) { _, ring in openRing(ring) }
             .onChange(of: path) {
                 if let task = opening?.task, !path.contains(where: { $0.id == task }) { opening = nil }
             }
@@ -191,7 +175,36 @@ struct TasksView: View {
             } message: {
                 Text("This removes its drafts, photos, queued messages and follows from this iPhone. To reconnect, pair again from your Mac.")
             }
+    }
+
+    @ViewBuilder
+    private func requestCard(_ home: TaskList.Home) -> some View {
+        if !inline, let page = list.page(in: home, selected: selected) {
+            RequestCard(
+                page: page, list: list, selected: $selected, folded: $folded,
+                open: openRequest, review: review, reply: reply
+            )
+            .background {
+                LinearGradient(colors: [.clear, Color(uiColor: .systemGroupedBackground)], startPoint: .top, endPoint: .bottom)
+                    .ignoresSafeArea(edges: .bottom)
+            }
         }
+    }
+
+    private func openRequest(_ task: String) {
+        path.append(SessionRoute(id: task, binding: list.leadBinding(for: task)))
+    }
+
+    private func openRing(_ ring: Ringer.Opened?) {
+        guard let ring else { return }
+        defer { opened = nil }
+        guard list.notes.value.leadScopes?[ring.task] == nil else { return }
+        choosing = false
+        renaming = false
+        // Keep the previous task and its draft one Back away.
+        (replying, reviewing, confirmingUnpair) = (nil, nil, false)
+        opening = ring
+        if path.last?.id != ring.task { path.append(SessionRoute(id: ring.task)) }
     }
 
     private func sessions(_ home: TaskList.Home, scroll: ScrollViewProxy) -> some View {
