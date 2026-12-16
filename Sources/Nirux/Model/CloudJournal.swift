@@ -31,6 +31,7 @@ struct CloudJournal: Codable, Equatable {
         let worker: String
         let session: String
         let target: UUID
+        var process: ProcessInstance?
     }
     var conversation: Conversation?
 

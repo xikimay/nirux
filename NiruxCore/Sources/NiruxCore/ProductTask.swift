@@ -270,12 +270,14 @@ extension ProductTask {
         }
     }
 
-    /// A nightly carries the last merge in the repository it ships, so all the ones before: one merged into another
-    /// pull request's branch is in no changelog.
+    /// A nightly carries all its repository merged before: one merged into another pull request's branch is in no
+    /// changelog. A train can merge several in the same second, which doesn't say which came first.
     private var isCarried: Bool {
-        let shipped = Set(pullRequests.filter { $0.standing == .carried }.map(\.repository))
-        return pullRequests.filter { $0.isMerged && shipped.contains($0.repository) }
-            .max { ($0.mergedAt ?? .distantPast) < ($1.mergedAt ?? .distantPast) }?.standing == .carried
+        let shipped = Dictionary(grouping: pullRequests.filter { $0.standing == .carried }, by: \.repository)
+            .mapValues { $0.compactMap(\.mergedAt).max() ?? .distantPast }
+        return !shipped.isEmpty && pullRequests.filter { $0.standing == .merged }.allSatisfy { merged in
+            shipped[merged.repository].map { (merged.mergedAt ?? merged.firstSeen) < $0 } ?? true
+        }
     }
 
     /// Everything the brief asks for holds: a person may confirm the delivery.

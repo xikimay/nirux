@@ -12,16 +12,13 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
     override func didReceive(_ request: UNNotificationRequest, withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void) {
         let ring = Ring(deliver: contentHandler, shown: request.content)
         lock.withLock { rings.append(ring) }
-        let payload = request.content.userInfo
-        let opened = NiruxCloud.ringingOpened(payload)
-        guard let task = NiruxCloud.ringingTask(payload), let wait = NiruxCloud.ringingWait(payload),
-              let saved = try? PhoneStore().load()
-        else { return ring.hand(nil) }
-        let link = PhoneLink(saved.phone, key: saved.key)
+        let store = PhoneStore()
+        guard let route = try? store.load().ring(request.content.userInfo),
+              let link = try? store.link(for: route) else { return ring.hand(nil) }
         Task {
-            async let summary = try? link.call { try await $0.tasks() }.first { $0.id == task }
-            async let journal = try? link.call { try await $0.journal(of: task, ringOpenedAt: opened) }
-            ring.hand(await NiruxCloud.ringing(of: wait, in: summary, journal: journal ?? []))
+            let preview = try? await link.preview(route, current: { store.contains(route) })
+            guard let pairs = try? store.load(), let item = pairs.destination(for: route) else { return ring.hand(nil) }
+            ring.hand(preview, thread: route.thread, origin: pairs.saved.count > 1 ? pairs.label(for: item) : nil)
         }
     }
 
@@ -41,11 +38,13 @@ private final class Ring: @unchecked Sendable {
         (self.deliver, self.shown) = (deliver, shown)
     }
 
-    /// Hands iOS the ring, written as `ringing` says, or as it came.
-    func hand(_ ringing: NiruxCloud.Ringing?) {
+    func hand(_ ringing: NiruxCloud.Ringing?, thread: String? = nil, origin: String? = nil) {
         guard let deliver = lock.withLock({ defer { self.deliver = nil }; return self.deliver }) else { return }
-        guard let ringing, let content = shown.mutableCopy() as? UNMutableNotificationContent else { return deliver(shown) }
-        content.title = ringing.title
+        guard let content = shown.mutableCopy() as? UNMutableNotificationContent else { return deliver(shown) }
+        content.categoryIdentifier = ""
+        content.threadIdentifier = thread ?? ""
+        guard let ringing else { return deliver(content) }
+        content.title = origin.map { "\($0) · \(ringing.title)" } ?? ringing.title
         content.body = ringing.body
         content.categoryIdentifier = ringing.answers.rawValue
         deliver(content)

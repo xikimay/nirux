@@ -110,6 +110,7 @@ extension ProjectBoard {
         case .update: return "update failed"
         case .train: return "train"
         case .runner: return "no runner"
+        case .checksUnfinished: return "checks not done"
         case .checks: return "checks"
         case .merge: return "merge failed"
         case .postMerge: return "\(GitHub.workflowLabel(workflow)) failed"

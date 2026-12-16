@@ -1076,7 +1076,7 @@ extension NiruxShellView {
             dismissedMergeQueueNotices.remove(controller.key)
             mergeQueueDidChange(projectID: space.id)
             let others: [Int] = numbers.filter { !riding.contains($0) && !behind.contains($0) }
-            let resumed: String = "Resumed \(chosen.name)'s \(train.name) with \(named(riding)) on its commit: its jobs run again, "
+            let resumed: String = "Resumed \(chosen.name)'s \(train.name) with \(named(riding)) on its commit: its checks are read again, "
                 + "nothing is composed anew."
             let after: String = behind.isEmpty ? "" : " \(named(behind)) ride\(behind.count == 1 ? "s" : "") the train after."
             let again: String = others.isEmpty ? ""

@@ -12,8 +12,11 @@ final class ProductEvidenceTests: XCTestCase {
         private let lock = NSLock()
         private var answers: [String: MergeWait.LookedUp] = [:]
         private var askedFor: [String] = []
+        private var isOffline = false
 
         var asked: [String] { lock.withLock { askedFor } }
+
+        func goOffline(_ offline: Bool = true) { lock.withLock { isOffline = offline } }
 
         func set(_ number: Int, _ state: GitHub.PullRequestState, mergedAt: Date? = nil) {
             let url = ProductEvidenceTests.url(number)
@@ -23,7 +26,7 @@ final class ProductEvidenceTests: XCTestCase {
         func answer(_ url: String) -> Result<MergeWait.LookedUp?, MergeWait.LookUpFailure> {
             lock.withLock {
                 askedFor.append(url)
-                return .success(answers[url])
+                return isOffline ? .failure(.init(reason: "offline")) : .success(answers[url])
             }
         }
     }
@@ -162,12 +165,54 @@ final class ProductEvidenceTests: XCTestCase {
             view.lookUpPullRequests(at: view.lookUps.next)
             harness.waitUntil("opened again") { standing == .open && view.lookUps.next < .distantFuture }
 
+            view.lookUpPullRequests(at: view.lookUps.next)
             workspace.prInfo = info(7, .closed)
             view.refreshSessions()
             XCTAssertEqual(standing, .closed, "its session follows it")
+            harness.waitUntil("GitHub answers after its session") { view.lookUps.next < .distantFuture }
+            XCTAssertEqual(standing, .closed, "what its session says is more recent")
             workspace.prInfo = nil
             view.refreshSessions()
             XCTAssertEqual(standing, .closed, "what GitHub said before is past")
+        }
+    }
+
+    func testAClosedPullRequestIsFollowedUntilItMergesWithNoSessionOpen() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let gitHub = GitHubStandIn()
+            shell.mergeWaitLookUp = gitHub.answer
+            shell.sideEffects.appIsActive = { true }
+            let store = try XCTUnwrap(ProductRegister.Store(spaceID: shell.activeProfileID))
+            let date = Date(timeIntervalSinceNow: -600)
+            let id = try checked(store, at: date)
+            try store.update { try $0.settle(id, [.init(number: 8, url: Self.url(8), state: .merged, mergedAt: date)], at: date) }
+            gitHub.set(7, .closed)
+            shell.showProductRegister()
+            let view = try XCTUnwrap(shell.productRegister)
+            @MainActor func standing() throws -> ProductTask.PullRequest.Standing? {
+                harness.waitUntil("GitHub answered") { view.lookUps.next > .distantPast && view.lookUps.next < .distantFuture }
+                return try store.load().item(id)?.pullRequests.first { $0.number == 7 }?.standing
+            }
+            @MainActor func standingAskedAgain() throws -> ProductTask.PullRequest.Standing? {
+                view.lookUpPullRequests(at: view.lookUps.next)
+                return try standing()
+            }
+            XCTAssertEqual(try standing(), .closed)
+            XCTAssertEqual(view.selected?.isMerged, true, "#8 is all it has")
+
+            gitHub.set(7, .open)
+            XCTAssertEqual(try standingAskedAgain(), .open)
+            XCTAssertEqual(view.selected?.isMerged, false)
+            gitHub.goOffline()
+            XCTAssertEqual(try standingAskedAgain(), .open, "no answer changes nothing")
+
+            gitHub.goOffline(false)
+            gitHub.set(7, .merged, mergedAt: Date(timeIntervalSinceNow: -60))
+            XCTAssertEqual(try standingAskedAgain(), .merged)
+            XCTAssertEqual(view.selected?.isMerged, true)
+            XCTAssertEqual(try standingAskedAgain(), .merged)
+            XCTAssertEqual(gitHub.asked, Array(repeating: Self.url(7), count: 4), "a merge is final")
         }
     }
 
@@ -290,23 +335,24 @@ final class ProductEvidenceTests: XCTestCase {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             let workspace = try XCTUnwrap(shell.activeWorkspace)
-            let agent = AgentStandIn()
-            defer { agent.remove() }
-            workspace.addColumn(command: agent.command(), agentUUID: UUID().uuidString, cwd: harness.repo)
-            let pty = try XCTUnwrap(workspace.columns.last?.pty)
-            harness.waitUntil("the test agent starts") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
+            harness.waitForShells(of: [workspace])
+            let column = try XCTUnwrap(workspace.columns.first)
+            let pty = try XCTUnwrap(column.pty), pid = try XCTUnwrap(pty.shellPID)
+            let table = ProcessSnapshot(entries: [.init(
+                pid: pid, parentPID: 1, processGroupID: pid, terminalForegroundProcessGroupID: pid, name: "claude", startedAt: 1,
+                arguments: ["claude"]
+            )])
             let store = try XCTUnwrap(ProductRegister.Store(spaceID: shell.activeProfileID))
             let id = UUID()
             try store.update { try $0.add(.init(title: "Pair two Macs"), id: id, at: Date()) }
             shell.attachProductSession(workspace.id, to: id, in: shell.activeProfileID)
             shell.showProductRegister()
             let view = try XCTUnwrap(shell.productRegister)
-            let agentProcess = try XCTUnwrap(pty.foregroundProcess(snapshot: harness.shownReading()))
             _ = pty.applyAgentHook(AgentHookEvent(
-                kind: .claude, name: .userPromptSubmit, agentUUID: workspace.columns.last?.agentUUID, sessionID: "pairing",
-                emitterProcess: agentProcess.instance, timestamp: Date().timeIntervalSince1970
+                kind: .claude, name: .userPromptSubmit, agentUUID: column.agentUUID, sessionID: "pairing",
+                emitterProcess: pty.foregroundProcess(snapshot: table)?.instance, timestamp: Date().timeIntervalSince1970
             ), isUserFocused: false)
-            view.refreshSessions(snapshot: harness.shownReading())
+            view.refreshSessions(snapshot: table)
             let read = try XCTUnwrap(view.sessions[workspace.id]?.standing)
             XCTAssertEqual(read.state, .working)
             view.refreshSessions(snapshot: ProcessSnapshot(entries: []))

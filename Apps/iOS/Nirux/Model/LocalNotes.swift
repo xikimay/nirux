@@ -23,17 +23,62 @@ final class LocalNotes {
         case unopened, readOnly(NoteFiles, URL), writable(NoteFiles, URL), erased
     }
 
+    private(set) var activation: UUID? = UUID()
+
+    func setActive(_ active: Bool) {
+        if case .erased = file { return }
+        guard active != (activation != nil) else { return }
+        activation = active ? UUID() : nil
+    }
+
+    func isActive(_ token: UUID?) -> Bool { token != nil && token == activation }
+
     private var file = File.unopened
-    private let saves = DispatchQueue(label: "com.xikimay.nirux.task-notes", qos: .utility)
+    private let saves: DispatchQueue
+    @ObservationIgnored private var latestSave = 0
     private var images: [UUID: NiruxCloud.Picture] = [:]
     private(set) var failure: String?
-    var value = PhoneNotes() {
+
+    init(saves: DispatchQueue = DispatchQueue(label: "com.xikimay.nirux.task-notes", qos: .utility)) {
+        self.saves = saves
+    }
+
+    private var stored = PhoneNotes() {
         didSet {
-            guard case .writable = file, value != oldValue else { return }
-            let kept = value.imageIDs
+            let kept = stored.imageIDs
             if kept != oldValue.imageIDs { images = images.filter { kept.contains($0.key) } }
-            save()
         }
+    }
+
+    var value: PhoneNotes {
+        get { stored }
+        set {
+            guard newValue != stored else { return }
+            if case .erased = file { return }
+            stored = newValue
+            if case .writable = file { save() }
+        }
+    }
+
+    func belongs(to phone: NiruxCloud.PairedPhone) -> Bool {
+        guard case .writable(let files, let url) = file else { return false }
+        return files.file(for: phone) == url
+    }
+
+    func addPhoto(
+        for token: UUID?, prepare: () async throws -> NiruxCloud.Picture, attach: (NiruxCloud.Picture) -> Void
+    ) async throws {
+        guard isActive(token) else { throw CancellationError() }
+        let photo = try await prepare()
+        try Task.checkCancellation()
+        guard isActive(token) else { throw CancellationError() }
+        attach(photo)
+    }
+
+    func update(_ draft: PhoneNotes.RecoveredDraft, with photos: ReplyPhotos) {
+        guard activation != nil, case .writable = file, value.recoveredDrafts.contains(draft) else { return }
+        for picture in photos.pictures { images[picture.id] = picture }
+        value.editRecovered(draft, text: draft.text, images: photos.pictures.map(\.id) + photos.missing)
     }
 
     func draftPhotos(_ task: String, wait: String?, preparation: ReplyPhotos.Preparation = .init()) -> ReplyPhotos {
@@ -51,7 +96,7 @@ final class LocalNotes {
     }
 
     func attach(_ pictures: [NiruxCloud.Picture], in task: String, wait: String?, missing: [UUID] = []) {
-        if case .erased = file { return }
+        guard activation != nil else { return }
         for picture in pictures { images[picture.id] = picture }
         value.attach(pictures.map(\.id) + missing, in: task, wait: wait)
     }
@@ -64,43 +109,63 @@ final class LocalNotes {
         ids.filter { images[$0] == nil }
     }
 
+    nonisolated private static func write(
+        _ value: PhoneNotes, images: [UUID: NiruxCloud.Picture], to url: URL, options: Data.WritingOptions
+    ) throws {
+        let folder = url.appendingPathExtension("images")
+        let manager = FileManager.default
+        let referenced = value.imageIDs
+        if !referenced.isEmpty { try manager.createDirectory(at: folder, withIntermediateDirectories: true) }
+        for (id, picture) in images where referenced.contains(id) {
+            let path = folder.appending(path: id.uuidString)
+            if !manager.fileExists(atPath: path.path) { try JSONEncoder().encode(picture).write(to: path, options: options) }
+        }
+        try JSONEncoder().encode(value).write(to: url, options: options)
+        for name in (try? manager.contentsOfDirectory(atPath: folder.path)) ?? [] {
+            if let id = UUID(uuidString: name), !referenced.contains(id) { try? manager.removeItem(at: folder.appending(path: name)) }
+        }
+    }
+
+    // Only release the last local copy once the replacement is on disk.
+    func commit(_ change: (inout PhoneNotes) -> Bool) -> Bool {
+        guard activation != nil, case .writable(let files, let url) = file else { return false }
+        var updated = value
+        guard change(&updated) else { return false }
+        latestSave += 1
+        do {
+            try saves.sync { try Self.write(updated, images: images, to: url, options: files.writeOptions) }
+            stored = updated
+            failure = nil
+            return true
+        } catch {
+            failure = "Couldn’t save changes. The original is still on this iPhone."
+            return false
+        }
+    }
+
     private func save(done: (@MainActor @Sendable (Bool) -> Void)? = nil) {
         guard case .writable(let files, let url) = file else {
             done?(false)
             return
         }
-        let folder = url.appendingPathExtension("images")
-        saves.async { [weak self, value, images, options = files.writeOptions] in
-            let saved: Bool
-            do {
-                let manager = FileManager.default
-                if !images.isEmpty { try manager.createDirectory(at: folder, withIntermediateDirectories: true) }
-                for (id, picture) in images {
-                    let path = folder.appending(path: id.uuidString)
-                    if !manager.fileExists(atPath: path.path) { try JSONEncoder().encode(picture).write(to: path, options: options) }
-                }
-                try JSONEncoder().encode(value).write(to: url, options: options)
-                let referenced = value.imageIDs
-                for name in (try? manager.contentsOfDirectory(atPath: folder.path)) ?? [] {
-                    if let id = UUID(uuidString: name), !referenced.contains(id) { try? manager.removeItem(at: folder.appending(path: name)) }
-                }
-                saved = true
-            } catch {
-                saved = false
-            }
+        latestSave += 1
+        saves.async { [weak self, value, images, options = files.writeOptions, request = latestSave] in
+            let saved = (try? Self.write(value, images: images, to: url, options: options)) != nil
             Task { @MainActor [weak self] in
                 guard let self, case .writable = file else {
                     done?(false)
                     return
                 }
-                if self.value == value { failure = saved ? nil : "Couldn’t save messages and drafts on this iPhone." }
+                if request == latestSave { failure = saved ? nil : "Couldn’t save messages and drafts on this iPhone." }
                 done?(saved)
             }
         }
     }
 
     func checkpoint() async -> Bool {
-        await withCheckedContinuation { result in save { result.resume(returning: $0) } }
+        guard let activation else { return false }
+        let saved = await withCheckedContinuation { result in save { result.resume(returning: $0) } }
+        return isActive(activation) && saved
     }
 
     func restore(_ phone: NiruxCloud.PairedPhone, in files: NoteFiles) {
@@ -124,7 +189,7 @@ final class LocalNotes {
             }
             file = .writable(files, url)
             failure = nil
-            if value.letters.contains(where: { $0.phase == .recorded(.cancelled) }) { save() }
+            if value.letters.contains(where: { $0.message == nil }) { save() }
         } catch {
             failure = "Couldn’t open follows and drafts on this iPhone."
         }
@@ -135,7 +200,8 @@ final class LocalNotes {
     func erase() {
         let previous = file
         file = .erased
-        value = PhoneNotes()
+        activation = nil
+        stored = PhoneNotes()
         images = [:]
         failure = nil
         switch previous {

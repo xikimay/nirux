@@ -23,8 +23,10 @@ public struct PhoneNotes: Codable, Equatable, Sendable {
     private var positions: [String: Position] = [:]
     private var drafts: [String: [String: String]] = [:]
 
+    public var space: String?
     var pending: [Letter]?
     var attachments: [String: [String: [UUID]]]?
+    var recovered: [RecoveredDraft]?
 
     public init() {}
 
@@ -62,7 +64,9 @@ public struct PhoneNotes: Codable, Equatable, Sendable {
         drafts[task]?[wait ?? ""] ?? ""
     }
 
-    public func hasDraft(_ task: String) -> Bool { drafts[task] != nil || attachments?[task] != nil }
+    public func hasDraft(_ task: String) -> Bool {
+        drafts[task] != nil || attachments?[task] != nil || recoveredDrafts.contains { $0.task == task }
+    }
 
     public func draftReplies(_ task: String) -> [String] {
         let keys = (drafts[task]?.keys.map { $0 } ?? []) + (attachments?[task]?.keys.map { $0 } ?? [])

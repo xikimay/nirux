@@ -17,6 +17,7 @@ struct TaskView: View {
     @Environment(\.colorScheme) private var scheme
     @State private var confirmingStop = false
     @State private var showingDrafts = false
+    @State private var editing: TaskList.LocalMessage?
     @State private var reviewing: NiruxCloud.Wait?
     /// The ring tapped, whose wait shows once the journal has it: the task on screen takes it.
     @Binding var opening: Ringer.Opened?
@@ -50,8 +51,15 @@ struct TaskView: View {
 
     private var conversation: some View {
         VStack(spacing: 0) {
-            ThreadView(task: task, list: list, live: live, state: state, reading: $reading, position: $position) { reviewing = $0 }
-            composer.layoutPriority(1)
+            ThreadView(task: task, list: list, live: live, state: state, reading: $reading, position: $position,
+                       recovered: openRecovered) { reviewing = $0 }
+            if let editing, editing.task == task.id, list.recovered(editing) != nil {
+                RecoveredEditor(message: editing, list: list, live: live) { self.editing = nil }
+                    .id(editing.id)
+                    .layoutPriority(1)
+            } else {
+                composer.layoutPriority(1)
+            }
         }
         .tint(scheme == .dark ? Color(uiColor: Theme.Color.accent) : Color(red: 0.06, green: 0.31, blue: 0.66))
         .navigationTitle(task.title)
@@ -67,9 +75,9 @@ struct TaskView: View {
 
     @ViewBuilder private var actions: some View {
         let canStop = task.owner == .cloud && (live.status ?? TaskList.status(task)) == .working
-        if canStop || !drafts.isEmpty {
+        if canStop || hasDrafts {
             Menu("Session options", systemImage: "ellipsis") {
-                if !drafts.isEmpty {
+                if hasDrafts {
                     Button("Drafts", systemImage: "square.and.pencil") { showingDrafts = true }
                 }
                 FollowButton(list: list, task: task)
@@ -83,8 +91,9 @@ struct TaskView: View {
     }
 
     var body: some View {
-        conversation
-            .task { await live.follow(through: list) }
+        let activation = list.notes.activation
+        return conversation
+            .task(id: activation) { await live.follow(through: list, activation: activation) }
             .onChange(of: reading) { markRead() }
             .onChange(of: live.digest, initial: true) { review() }
             .onChange(of: opening) { review() }
@@ -109,16 +118,61 @@ struct TaskView: View {
             .onDisappear { (reviewing, confirmingStop, showingDrafts, visible) = (nil, false, false, false) }
             .confirmationDialog("Stop this task?", isPresented: $confirmingStop, titleVisibility: .visible) {
                 Button("Stop", role: .destructive) {
-                    Task { refusal = await list.send(.stop, to: task, key: UUID()) }
+                    Task {
+                        guard list.notes.isActive(activation) else { return }
+                        let result = await list.send(.stop, to: task, key: UUID())
+                        if list.notes.isActive(activation) { refusal = result }
+                    }
                 }
             } message: {
                 Text("The agent stops where it is. You can say more afterwards.")
             }
     }
 
+    private var recovered: [PhoneNotes.RecoveredDraft] {
+        list.notes.value.recoveredDrafts.filter { $0.task == task.id }
+    }
+
+    private var hasDrafts: Bool { !drafts.isEmpty || !recovered.isEmpty }
+
+    private func openRecovered(_ message: TaskList.LocalMessage) {
+        guard message.task == task.id, list.recovered(message) != nil else { return }
+        if editing == nil, !sending, state.activity != .asking, state.available, state.reply == nil, list.recoveredTarget(message) != nil,
+           list.notes.value.text(task.id).isEmpty, list.notes.value.pictures(task.id).isEmpty, preparations[nil]?.loading != true {
+            editing = message
+        } else {
+            showingDrafts = true
+        }
+    }
+
     private var draftList: some View {
-        NavigationStack {
+        let activation = list.notes.activation
+        return NavigationStack {
             List {
+                if !recovered.isEmpty {
+                    Section("Recovered messages") {
+                        ForEach(recovered) { draft in
+                            let message = list.localMessage(draft.id, in: task.id)
+                            Button {
+                                guard list.recovered(message) != nil else { return }
+                                editing = message
+                                showingDrafts = false
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading) {
+                                        Text(draft.text.isEmpty ? "Message" : draft.text).foregroundStyle(.primary).lineLimit(3)
+                                        if !draft.images.isEmpty {
+                                            Label("\(draft.images.count)", systemImage: "photo").font(.subheadline)
+                                        }
+                                    }
+                                    Spacer()
+                                    Image(systemName: "square.and.pencil").accessibilityLabel("Edit draft")
+                                }
+                            }
+                            .disabled(sending)
+                        }
+                    }
+                }
                 ForEach(drafts, id: \.self) { wait in
                     VStack(alignment: .leading) {
                         Text(wait == nil ? "Message" : "Reply").font(.headline)
@@ -127,9 +181,10 @@ struct TaskView: View {
                     }
                     .swipeActions {
                         Button("Delete Draft", role: .destructive) {
+                            guard list.notes.isActive(activation) else { return }
                             list.notes.value.edit("", in: task.id, wait: wait)
                             attachments(wait).wrappedValue = ReplyPhotos()
-                            if drafts.isEmpty { showingDrafts = false }
+                            if !hasDrafts { showingDrafts = false }
                         }
                     }
                 }
@@ -164,7 +219,8 @@ struct TaskView: View {
         let draft = list.notes.draftText(task.id, wait: wait)
         let pictures = attachments(wait)
         let question = wait.flatMap { live.history.questions[$0] }
-        let submit = { send(state.input, draft: draft, photos: pictures) }
+        let activation = list.notes.activation
+        let submit = { send(state.input, draft: draft, photos: pictures, activation: activation) }
         let action: ThreadComposerAction
         if sending { action = .sending }
         else if case .direct(let address) = state.input, address.mode == .resume { action = .resumeAndSend(submit) }
@@ -183,12 +239,15 @@ struct TaskView: View {
             },
             action: action
         ) {
-            ReplyPhotoPicker(photos: pictures, link: list.link)
+            ReplyPhotoPicker(photos: pictures, support: .check(list.link), notes: list.notes, activation: activation) {
+                selection = state.input
+            }
         }
     }
 
-    private func send(_ input: ThreadState.Input, draft: Binding<String>, photos: Binding<ReplyPhotos>) {
-        guard !sending, state.available, input == state.input, photos.wrappedValue.canSend(draft.wrappedValue) else { return }
+    private func send(_ input: ThreadState.Input, draft: Binding<String>, photos: Binding<ReplyPhotos>, activation: UUID?) {
+        guard list.notes.isActive(activation), !sending, state.available, input == state.input,
+              photos.wrappedValue.canSend(draft.wrappedValue) else { return }
         let target: TaskList.ReplyTarget
         switch input {
         case .reply(let wait): target = .wait(wait)
@@ -211,7 +270,10 @@ struct TaskView: View {
         sending = true
         failed = nil
         Task {
-            refusal = await list.reply(submission.message, pictures: pictures, to: task, target: target) { live.digest.waits }
+            guard list.notes.isActive(activation) else { return }
+            let result = await list.reply(submission.message, pictures: pictures, to: task, target: target) { live.digest.waits }
+            guard list.notes.isActive(activation) else { return }
+            refusal = result
             if refusal == nil {
                 if let wait = submission.wait {
                     list.notes.clearSubmitted(submission, in: task.id)
@@ -278,7 +340,11 @@ struct PermissionCard: View {
         if allow, wait.pushesOrMerges {
             review(wait)
         } else {
-            Task { await list.answer(task, .permission(wait: wait.id, allow: allow), wait: wait, among: waits) }
+            let activation = list.notes.activation
+            Task {
+                guard list.notes.isActive(activation) else { return }
+                await list.answer(task, .permission(wait: wait.id, allow: allow), wait: wait, among: waits)
+            }
         }
     }
 }

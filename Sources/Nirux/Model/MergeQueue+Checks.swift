@@ -129,6 +129,27 @@ extension MergeQueue {
         return verdict
     }
 
+    /// The required check runs queued or in progress, when they alone keep these checks from green. None otherwise: a
+    /// required name without a run, another of its runs neutral, skipped, red or waiting for an approval, its commit
+    /// status not green, a run whose rerun hasn't shown, or a red check that isn't required.
+    static func onlyUnfinished(_ checks: CommitChecks, required: [String], replaced: Set<Int>) -> [CommitChecks.CheckRun] {
+        let latest = latestRuns(checks.runs)
+        let statuses = checks.statuses.filter { required.contains($0.context) }
+        guard !latest.contains(where: { replaced.contains($0.id) }),
+              statuses.allSatisfy({ $0.state.uppercased() == "SUCCESS" }),
+              judge(checks, required: required).otherFailures.isEmpty
+        else { return [] }
+        var unfinished: [CommitChecks.CheckRun] = []
+        for name in required {
+            let runs = latest.filter { matches($0, required: name) }
+            let going = runs.filter { ["REQUESTED", "PENDING", "QUEUED", "IN_PROGRESS"].contains($0.status.uppercased()) }
+            let green = runs.filter { $0.status.uppercased() == "COMPLETED" && $0.conclusion?.uppercased() == "SUCCESS" }
+            guard !runs.isEmpty, going.count + green.count == runs.count else { return [] }
+            unfinished += going
+        }
+        return unfinished
+    }
+
     /// What the checks were at a merge, for the journal: "test ✓ (run
     /// 900); still running, not required: CodeQL / Analyze (swift)".
     static func checksSummary(_ checks: CommitChecks, required: [String]) -> String {
