@@ -6,10 +6,10 @@ enum ReplyAvailability {
     var notice: String? {
         switch self {
         case .open: nil
-        case .checking: "Can’t verify this question right now. Your draft is saved."
+        case .checking: "Can’t verify this question right now."
         case .answering: "Sending this reply…"
         case .answered: "This question already has an answer."
-        case .closed: "This question is no longer open. Your draft is saved."
+        case .closed: "This question is no longer open."
         }
     }
 
@@ -26,6 +26,8 @@ extension TaskRequest {
             return .answered
         }
         guard list.notes.activation != nil, !list.unread.contains(task.id) else { return .checking }
-        return list.asks(wait, in: task, among: waits) ? .open : .closed
+        guard let current = list.tasks.first(where: { $0.id == task.id }),
+              TaskList.status(current) != .stopped else { return .closed }
+        return list.asks(wait, in: current, among: waits) ? .open : .closed
     }
 }

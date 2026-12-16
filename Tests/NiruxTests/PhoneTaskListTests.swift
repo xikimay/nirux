@@ -577,6 +577,32 @@ final class PhoneTaskListTests: XCTestCase {
         XCTAssertEqual(final.draftPhotos("b", wait: "q").pictures, [other])
     }
 
+    func testReplyFromFollowedTaskThatStopsWithWaitStillInJournal() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let list = try list()
+        defer { list.notes.finishSaving() }
+        await server.list(.rows([row("a", space: "s", order: 0, status: "needs-you")]))
+        let opened = #"[{"seq":1,"type":"message","data":{"from":"agent","text":"Quel papier ?"}},{"seq":2,"type":"wait.opened","data":{"wait":"q"}}]"#
+        await server.serve(["a": opened])
+        await list.load()
+        let current = try XCTUnwrap(list.tasks.first)
+        let request = try XCTUnwrap(list.requests(current).first)
+        list.toggleFollow(current)
+        list.notes.value.edit("Mat", in: "a", wait: "q")
+        XCTAssertTrue(request.availability(in: list).canSend("Mat", photos: .init()))
+        await server.list(.rows([row("a", space: "s", order: 0, status: "stopped")]))
+        await server.serve(["a": "[]"])
+        await list.load()
+        let stopped = try XCTUnwrap(list.tasks.first)
+        XCTAssertEqual(stopped.status, "stopped")
+        XCTAssertTrue(list.requests(stopped).isEmpty)
+        XCTAssertEqual(request.availability(in: list), .closed)
+        XCTAssertFalse(request.availability(in: list).canSend("Mat", photos: .init()))
+        XCTAssertEqual(list.notes.value.text("a", wait: "q"), "Mat")
+        let calls = await server.commands
+        XCTAssertEqual(calls, 0)
+    }
+
     func testOpenSheetOnlyEnablesTheOriginalReadableQuestion() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let list = try list()
