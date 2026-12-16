@@ -40,8 +40,24 @@ struct KeychainSecrets: Sendable {
         return secret
     }
 
-    func save(_ secret: Data, for account: String, named name: String) throws {
-        let secret: [String: Any] = [kSecValueData as String: secret]
+    /// What `account`'s item was tagged with, without reading its secret.
+    func tag(of account: String) -> String? {
+        var query = item(account)
+        query[kSecReturnAttributes as String] = true
+        var found: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &found) == errSecSuccess,
+              let tag = (found as? [String: Any])?[kSecAttrGeneric as String] as? Data else { return nil }
+        return String(decoding: tag, as: UTF8.self)
+    }
+
+    func setTag(_ tag: String, of account: String) throws {
+        let status = SecItemUpdate(item(account) as CFDictionary, [kSecAttrGeneric as String: Data(tag.utf8)] as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw Failure(status: status) }
+    }
+
+    func save(_ secret: Data, for account: String, named name: String, tag: String? = nil) throws {
+        var secret: [String: Any] = [kSecValueData as String: secret]
+        secret[kSecAttrGeneric as String] = tag.map { Data($0.utf8) }
         var status = SecItemUpdate(item(account) as CFDictionary, secret as CFDictionary)
         if status == errSecItemNotFound {
             let named: [String: Any] = [kSecAttrLabel as String: "\(label) (\(name))"]

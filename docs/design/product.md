@@ -69,8 +69,9 @@ A task can carry the link of a Linear issue. Nothing else is needed, and Product
 
 - **Linear says, Nirux shows.** An issue done in Linear checks nothing, moves nothing and delivers nothing here.
 - The link is followed by the issue’s id, so it holds when the issue changes team and key. Two tasks whose keys name the same issue say so, and the second one isn’t followed.
-- Offline, the last reading stays with its time. When Linear asks to wait, Nirux waits that long, an hour at most. A refused key isn’t tried again while Nirux runs.
-- **Disconnect…** deletes the key and what was read with it. The links stay.
+- Offline, the last reading stays with its time, for the key that read it alone. Once that key is removed, replaced or refused, no space shows what it read. An issue the key no longer reads is forgotten too. The links stay.
+- When Linear asks to wait, Nirux waits that long. A refused key isn’t tried again while Nirux runs.
+- **Disconnect…** deletes the key.
 
 ## The journal
 
@@ -88,7 +89,7 @@ Nirux adds three events of its own: a pull request’s new standing, a check ask
 
 ## Storage
 
-Nirux writes a private `product.json` in the space directory beside its plan. Terminal contents and drafts stay out of this file. A given Linear issue can appear once per space. What Linear last said is in `linear.json` beside it: a copy that can be deleted.
+Nirux writes a private `product.json` in the space directory beside its plan. Terminal contents and drafts stay out of this file. A given Linear issue can appear once per space. What Linear last said is in `linear.json` beside it: a copy that can be deleted. It names the key that read it by a random id the Keychain keeps beside the key.
 
 Schema 2 keeps the journals. Schema 1 kept each task’s state: it is read as the journal that tells the same state, and refused when the two would differ. Reading writes nothing. The first change, a person’s or a pull request Nirux notes, writes schema 2 and keeps the old bytes in `product.v1.json`. A build that reads schema 1 refuses schema 2, so two builds never write side by side. To go back, quit Nirux and put `product.v1.json` in place of `product.json`: what changed since is lost. Schema 3 is schema 2 once a Linear issue was read: a build without Linear refuses it.
 

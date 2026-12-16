@@ -77,7 +77,21 @@ struct LinearClientTests {
         @Sendable func error(_ message: String, _ extensions: String) -> String { #"{"data":null,"errors":[{"message":"\#(message)","extensions":{\#(extensions)}}]}"# }
         #expect(await failure(error("Authentication required", #""type":"authentication error","code":"AUTHENTICATION_ERROR""#)) == .keyRefused)
         #expect(await failure(status: 401, "") == .keyRefused)
-        #expect(await failure(status: 429, headers: ["Retry-After": "90"], "") == .rateLimited(retryAfter: 90))
+        #expect(await failure(status: 403, "") == .forbidden)
+        #expect(await failure(error("Not allowed", #""type":"forbidden""#)) == .forbidden)
+        let now = "Wed, 16 Dec 2026 10:00:00 GMT"
+        func wait(_ header: String, date: String? = now) async -> LinearClient.Failure? {
+            await failure(status: 429, headers: ["Retry-After": header].merging(date.map { ["Date": $0] } ?? [:]) { $1 }, "")
+        }
+        for (header, seconds) in [
+            ("90", 90.0), (" 5400 ", 5400), ("0", 0), ("Wed, 16 Dec 2026 11:30:00 GMT", 5400), ("Tue, 15 Dec 2026 10:00:00 GMT", 0)
+        ] {
+            #expect(await wait(header) == .rateLimited(retryAfter: seconds), "\(header)")
+        }
+        #expect(await wait("Wed, 16 Dec 2026 11:30:00 GMT", date: nil) == .rateLimited(retryAfter: nil))
+        for header in ["", "soon", "-5", "1e3", "nan", "0x10", String(repeating: "9", count: 400)] {
+            #expect(await wait(header) == .rateLimited(retryAfter: nil), "\(header)")
+        }
         #expect(await failure(status: 400, error("Slow down", #""code":"RATELIMITED""#)) == .rateLimited(retryAfter: nil))
         #expect(await failure(status: 400, error("Entity not found: Issue", #""code":"INPUT_ERROR""#)) == .notFound)
         #expect(await failure(error("Boom", #""userPresentableMessage":"Try later""#)) == .answered("Try later"))
@@ -93,7 +107,7 @@ struct LinearClientTests {
         #expect(LinearReadings(contentsOf: url) == LinearReadings())
         var readings = LinearReadings()
         let issue = try JSONDecoder().decode(LinearIssue.self, from: Data(Self.issue("a1", "DEM-12").utf8))
-        readings.issues["a1"] = .init(issue: issue, date: Date(timeIntervalSince1970: 5))
+        readings.issues["a1"] = .init(issue: issue, date: Date(timeIntervalSince1970: 5), access: "one")
         try readings.write(to: url)
         #expect(LinearReadings(contentsOf: url) == readings)
         try Data("{".utf8).write(to: url)
