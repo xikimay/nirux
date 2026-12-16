@@ -557,6 +557,10 @@ final class CloudJournalFlowTests: XCTestCase {
             cloud.directText = "Never pasted"
             sync(harness, until: "revoked while offline") { cloud.missed > 0 }
             XCTAssertNil(lead.cloudJournal)
+            XCTAssertNil(shell.cloudJournalCenter.mail[old.line.key])
+            XCTAssertEqual(cloud.deletes, 0)
+            XCTAssertTrue(cloud.outcomes.isEmpty)
+            XCTAssertFalse(worker.input.contains("Never pasted"))
             XCTAssertEqual(cloud.takes, 1)
             let restored = LeadConversations()
             restored.restore()
@@ -576,6 +580,8 @@ final class CloudJournalFlowTests: XCTestCase {
             cloud.isDown = false
             sync(harness, until: "withdrawal acknowledged") { shell.cloudJournalCenter.leads.withdrawals.isEmpty }
             XCTAssertEqual(cloud.deletes, 1)
+            XCTAssertEqual(cloud.takes, 1)
+            XCTAssertTrue(cloud.outcomes.isEmpty)
             XCTAssertFalse(worker.input.contains("Never pasted"))
         }
     }
@@ -662,6 +668,12 @@ final class CloudJournalFlowTests: XCTestCase {
             cloud.leadTask = "task_fiction00002"
             var finished = false
             Task {
+                cloud.confirmedDevice = first.scope.access.deviceId
+                let refused = await shell.shareLead(in: lead.profileID, server: Self.server) { phones, _, _ in phones.first }
+                XCTAssertNotNil(refused)
+                XCTAssertNil(lead.cloudJournal)
+                XCTAssertEqual(cloud.requests.filter { $0 == "POST /leads" }.count, 1)
+                cloud.confirmedDevice = nil
                 let reason = await shell.shareLead(in: lead.profileID, server: Self.server) { phones, _, _ in phones.first }
                 XCTAssertNil(reason)
                 finished = true
@@ -673,6 +685,8 @@ final class CloudJournalFlowTests: XCTestCase {
             XCTAssertNotEqual(other.scope.access.target, first.scope.access.target)
             XCTAssertNotEqual(other.scope.task, first.scope.task)
             XCTAssertNotEqual(other.scope.access.deviceId, first.scope.access.deviceId)
+            XCTAssertEqual(other.scope.access.deviceId, "dev_fiction00001")
+            XCTAssertEqual(cloud.requests.filter { $0 == "POST /leads" }.count, 2)
             XCTAssertNil(shell.leadShare(lead, journal: old))
         }
     }
@@ -690,8 +704,23 @@ final class CloudJournalFlowTests: XCTestCase {
                     done(.queued)
                 }
             }
+            var receipts: [[String: String]] = []
+            cloud.onFinish = { [weak cloud] receipt in
+                guard receipt["state"] == "delivered" else { return }
+                receipts.append(receipt)
+                if receipts.count == 1 {
+                    cloud?.isDown = true
+                    throw URLError(.networkConnectionLost)
+                }
+            }
             cloud.directText = "Check that"
-            sync(harness, until: "the queue acknowledged the message") { !cloud.outcomes.isEmpty }
+            sync(harness, until: "the queue accepted the message but the receipt was lost") { cloud.missed > 0 }
+            XCTAssertEqual(submitted, ["Check that"])
+            cloud.isDown = false
+            sync(harness, until: "the original receipt is acknowledged") { !cloud.outcomes.isEmpty }
+            XCTAssertEqual(receipts.count, 2)
+            XCTAssertEqual(receipts.first, receipts.last)
+            XCTAssertEqual(cloud.takes, 1)
             XCTAssertEqual(submitted, ["Check that"])
             XCTAssertEqual(cloud.outcomes, ["delivered"])
             XCTAssertFalse(worker.input.contains("Check that"))
@@ -3133,6 +3162,7 @@ private final class JournalCloud {
     private(set) var revisions: [Int] = []
     var leads = false
     var chosen: String?
+    var confirmedDevice: String?
     var generation = ""
     var secret = ""
     var deletes = 0
@@ -3148,6 +3178,7 @@ private final class JournalCloud {
     var queuedTarget: String?
     var polls = 0
     var onTake: (() throws -> Void)?
+    var onFinish: (([String: String]) throws -> Void)?
     var takes = 0
     var outcomes: [String] = []
     private let directID = UUID().uuidString
@@ -3208,7 +3239,7 @@ private final class JournalCloud {
             }
             switch (method, parts) {
             case ("GET", ["devices"]): return try reply([device("dev_fiction00001"), device("dev_fiction00002")])
-            case ("GET", _) where parts.first == "devices": return try reply(device(try XCTUnwrap(parts.last)))
+            case ("GET", _) where parts.first == "devices": return try reply(device(try XCTUnwrap(confirmedDevice ?? parts.last)))
             case ("POST", ["leads"]):
                 let body = try XCTUnwrap(body)
                 chosen = body["deviceId"] as? String
@@ -3267,6 +3298,7 @@ private final class JournalCloud {
                 directText = nil
                 return try reply(["granted": true, "receipt": ["id": directID, "state": "claimed"]])
             case "finish":
+                try onFinish?(XCTUnwrap(body as? [String: String]))
                 let state = try XCTUnwrap(body["state"] as? String)
                 outcomes.append(state)
                 return try reply(["receipt": ["id": directID, "state": state]])

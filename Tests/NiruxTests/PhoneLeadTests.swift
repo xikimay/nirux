@@ -302,6 +302,41 @@ final class PhoneLeadTests: XCTestCase {
         XCTAssertTrue(list.tasks.isEmpty)
     }
 
+    func testStoppedLeadRemainsReadableAlongsideAnOldTaskUntilRevoked() async throws {
+        let cloud = try LeadFixture()
+        let list = try phone(cloud)
+        cloud.leads[0]["status"] = "stopped"
+        cloud.leads[0]["directMessagesV1"] = nil
+        let paper = "task_0123456789"
+        cloud.rows = [[
+            "id": paper, "title": "Papier", "agent": "codex", "status": "stopped", "owner": "mac", "wanted": "mac",
+            "space": ["id": "studio", "name": "Studio", "order": 0]
+        ]]
+        await list.load()
+        let home = list.home(.all, matching: "")
+        XCTAssertEqual(list.tasks.filter { $0.role == nil }.map(\.id), [paper])
+        XCTAssertEqual(home.agents.count, 1)
+        let lead = try XCTUnwrap(home.agents.first?.task)
+        XCTAssertEqual(lead.id, task)
+        XCTAssertTrue(list.currentLead(lead))
+        XCTAssertEqual(list.journal(of: lead).last?.seq, 6)
+        XCTAssertNil(list.destination(lead.id))
+        XCTAssertTrue(list.requests(lead).isEmpty)
+        XCTAssertNil(list.page(in: home, selected: nil))
+        XCTAssertEqual(cloud.headers, [generation, generation])
+        cloud.leads = []
+        await list.load()
+        let remaining = list.home(.all, matching: "")
+        XCTAssertEqual(remaining.agents.count, 1)
+        XCTAssertNil(remaining.agents.first?.task)
+        XCTAssertEqual(remaining.agents.first?.displayID, home.agents.first?.displayID)
+        XCTAssertNil(list.leadBinding(for: task))
+        XCTAssertTrue(list.journal(of: lead).isEmpty)
+        XCTAssertEqual(list.tasks.map(\.id), [paper])
+        XCTAssertEqual(cloud.headers, [generation, generation])
+        XCTAssertTrue(cloud.writes.isEmpty)
+    }
+
     func testTwoMinuteOfferExpiresWithoutClosingTheThreadOrReplayingDrafts() async throws {
         let cloud = try LeadFixture()
         let list = try phone(cloud)
@@ -398,18 +433,20 @@ final class PhoneLeadTests: XCTestCase {
         cloud.loseReceipt = true
         XCTAssertNil(list.enqueue(message, in: task))
         try await waitUntil("unconfirmed direct send") { list.sendingDirect.isEmpty }
-        let stored = list.notes.value
-        XCTAssertEqual(stored.letters.first?.phase, .unconfirmed)
-        var restored = try JSONDecoder().decode(PhoneNotes.self, from: JSONEncoder().encode(stored))
-        XCTAssertNil(restored.nextLetter(task))
-        list.retryDirect(message.id)
-        await list.load()
+        XCTAssertEqual(list.notes.value.letters.first?.phase, .unconfirmed)
         list.setSelected(false)
-        list.setSelected(true)
-        await list.load()
+        cloud.loseReceipt = false
+        let restored = TaskList(link: list.link) { _ in }
+        restored.notes.restore(list.link.phone, in: NoteFiles(root: root, defaults: UserDefaults(suiteName: root.lastPathComponent)!, protection: []))
+        XCTAssertEqual(restored.notes.value.letters.first?.phase, .unconfirmed)
+        await restored.load()
+        XCTAssertNotNil(restored.destination(task))
+        restored.retryDirect(message.id)
+        XCTAssertTrue(restored.sendingDirect.isEmpty)
+        XCTAssertNil(restored.notes.value.nextLetter(task))
+        restored.reconcileDirect(task, journal: [.init(seq: 7, data: .direct(message))])
+        XCTAssertEqual(restored.notes.value.letters.first?.phase, .recorded(.queued))
         XCTAssertEqual(cloud.writes, ["direct"])
-        restored.reconcile(task, journal: [.init(seq: 7, data: .direct(message))])
-        XCTAssertEqual(restored.letters.first?.phase, .recorded(.queued))
     }
 
     func testRevocationAndReassociationKeepDraftsIsolatedFromTheNextGeneration() async throws {
