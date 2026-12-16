@@ -83,11 +83,16 @@ final class SessionHistoryFlowTests: XCTestCase {
             .compactMap { if case .row(let row) = $0 { return palette.filteredActions[row] } else { return nil } }
     }
 
-    /// Start again runs only in a shell alone at its prompt: a launch reads
-    /// as failed once its shell is back, maybe still in its startup files.
-    private func waitUntilAlone(_ column: ColumnState, in harness: UIFlowHarness) throws {
+    /// The shell can be alone between startup helpers. A command from the
+    /// terminal runs only once this shell has finished starting up.
+    private func waitForShellPrompt(_ column: ColumnState, in harness: UIFlowHarness) throws -> Bool {
         let pty = try XCTUnwrap(column.pty)
-        harness.waitUntil("its shell alone at its prompt") { NiruxShellView.shellIsAlone(pty, snapshot: harness.shownReading()) }
+        let marker = harness.root + "/prompt-" + UUID().uuidString
+        pty.sendRaw("printf ready > " + NiruxShellView.shellQuotedArgument(marker) + "\r")
+        return harness.waitUntil("its shell alone at its prompt") {
+            (try? String(contentsOfFile: marker, encoding: .utf8)) == "ready"
+                && NiruxShellView.shellIsAlone(pty, snapshot: harness.shownReading())
+        }
     }
 
     func testStartAgainFocusesTheOtherColumnThatHoldsTheConversation() throws {
@@ -110,7 +115,7 @@ final class SessionHistoryFlowTests: XCTestCase {
             let failed = workspace.columns[failedIndex]
             let initial = try XCTUnwrap(failed.shellLaunch)
             let workspaceIndex = try XCTUnwrap(shell.workspaces.firstIndex { $0 === workspace })
-            try waitUntilAlone(failed, in: harness)
+            guard try waitForShellPrompt(failed, in: harness) else { return }
             shell.startLaunchAgain(workspaceIndex: workspaceIndex, columnIndex: failedIndex)
             harness.waitUntil("the retry fails") { failed.shellLaunch.map { $0.id != initial.id && $0.didNotStart } == true }
             let retry = try XCTUnwrap(failed.shellLaunch)
@@ -124,7 +129,7 @@ final class SessionHistoryFlowTests: XCTestCase {
             shell.focusWorkspace(id: workspace.id, column: failedIndex)
             var replays = 0
             shell.sideEffects.runAgentLaunch = { _, _, _, _, _, _ in replays += 1 }
-            try waitUntilAlone(failed, in: harness)
+            guard try waitForShellPrompt(failed, in: harness) else { return }
             shell.startLaunchAgain(workspaceIndex: workspaceIndex, columnIndex: failedIndex)
             XCTAssertEqual(replays, 0)
             XCTAssertEqual(shell.toast?.message, "This conversation is open in another column")
