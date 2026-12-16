@@ -37,6 +37,7 @@ final class ProductRegisterView: NSView, NSSearchFieldDelegate {
     private(set) var sessions: [String: Session] = [:]
     private(set) var day: Plan?
     var lookUps = LookUps()
+    var linear = LinearSight()
     /// Why the last note of a pull request couldn't be saved.
     var unsaved: String?
     private var lastSize: NSSize = .zero
@@ -99,6 +100,7 @@ final class ProductRegisterView: NSView, NSSearchFieldDelegate {
 
     func show(_ saved: ProductRegister, selecting id: UUID) {
         if linked(in: saved) != linked(in: register), lookUps.next != .distantFuture { lookUps.next = .distantPast }
+        if saved.items.map(\.brief.linear) != register.items.map(\.brief.linear) { (linear.troubles, linear.next) = ([:], .distantPast) }
         accept(saved)
         if let item = register.item(id), !item.matches(selection.query) {
             search.stringValue = ""
@@ -138,6 +140,7 @@ final class ProductRegisterView: NSView, NSSearchFieldDelegate {
             readPreview()
         }
         lookUpPullRequests()
+        readLinear()
     }
 
     /// An empty process table tells nothing of the agents: they stay as last read.

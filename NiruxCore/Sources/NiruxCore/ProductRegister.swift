@@ -40,14 +40,8 @@ public struct ProductRegister: Codable, Equatable, Sendable {
             self.linearURL = linearURL
         }
 
-        public var linearKey: String? {
-            guard let url = URL(string: linearURL), url.scheme?.lowercased() == "https",
-                  url.host?.lowercased() == "linear.app", url.user == nil, url.password == nil, url.port == nil,
-                  url.pathComponents.count >= 4, url.pathComponents[2] == "issue" else { return nil }
-            let key = url.pathComponents[3].uppercased()
-            guard key.wholeMatch(of: /[A-Z][A-Z0-9]*-[0-9]+/) != nil else { return nil }
-            return key
-        }
+        public var linear: LinearLink? { LinearLink(linearURL) }
+        public var linearKey: String? { linear?.key }
 
         /// The criteria a person checks, as they edit them: one per line.
         public var criteriaText: String { criteria.filter { $0.means == .attestation }.map(\.text).joined(separator: "\n") }
@@ -141,10 +135,21 @@ public struct ProductRegister: Codable, Equatable, Sendable {
 
     private func unique(_ brief: Brief, except id: UUID) throws -> Brief {
         let clean = try brief.validated()
-        if let key = clean.linearKey, let other = items.first(where: { $0.id != id && $0.brief.linearKey == key }) {
-            throw Problem("\(key) already belongs to \(other.reference) · \(other.brief.title).")
+        if let key = clean.linearKey, let other = items.first(where: { $0.id != id && [$0.brief.linearKey, $0.issue?.key].contains(key) }) {
+            throw taken(key, by: other)
         }
         return clean
+    }
+
+    private func taken(_ key: String, by other: Item) -> Problem { Problem("\(key) already belongs to \(other.reference) · \(other.brief.title).") }
+
+    /// Notes which Linear issue a task's `link` names (`ProductTask.identify`): two keys can name the same one. What was
+    /// read through a link the task has no more is dropped.
+    public mutating func identify(_ id: UUID, as issue: LinearIssue, through link: LinearLink, at date: Date) throws {
+        let index = try index(id)
+        guard items[index].brief.linear == link else { return }
+        if let other = items.first(where: { $0.id != id && $0.issue?.id == issue.id }) { throw taken(issue.identifier, by: other) }
+        items[index].identify(issue, at: date)
     }
 
     public mutating func add(_ brief: Brief, id: UUID, by author: Item.Author = .user, at date: Date) throws {

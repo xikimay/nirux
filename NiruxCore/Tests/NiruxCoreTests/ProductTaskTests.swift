@@ -237,6 +237,48 @@ struct ProductTaskTests {
         #expect(register.item(id)?.isProven == true, "#9 merged into #10's branch: no changelog lists it")
     }
 
+    @Test func aLinkFollowsItsLinearIssueByTheIdThatNeverChanges() throws {
+        func issue(_ id: String, _ key: String, slug: String = "pair") throws -> LinearIssue {
+            let json = #"{"id":"\#(id)","identifier":"\#(key)","url":"https://linear.app/demo/issue/\#(key)/\#(slug)","title":"Pair","state":{"name":"Todo"}}"#
+            return try JSONDecoder().decode(LinearIssue.self, from: Data(json.utf8))
+        }
+        func brief(_ title: String, _ key: String) -> ProductRegister.Brief { .init(title: title, linearURL: "https://linear.app/Demo/issue/\(key)") }
+        var register = ProductRegister()
+        let other = UUID()
+        try register.add(brief("Pair", "dem-12"), id: id, at: at(1))
+        try register.add(brief("Other", "DEM-13"), id: other, at: at(1))
+        let link = try #require(register.item(id)?.brief.linear), otherLink = try #require(register.item(other)?.brief.linear)
+        #expect(link.workspace == "demo" && link.key == "DEM-12")
+        let read = try #require(register.item(id))
+        try register.identify(id, as: issue("b2", "DEM-13"), through: otherLink, at: at(2))
+        #expect(register.item(id) == read, "an answer about another link")
+        try register.identify(id, as: issue("a1", "DEM-12"), through: link, at: at(2))
+        let followed = register
+        try register.identify(id, as: issue("a1", "DEM-12", slug: "pair-two-macs"), through: link, at: at(3))
+        #expect(register == followed, "a new title is no news")
+        try register.identify(id, as: issue("a1", "OPS-4"), through: link, at: at(4))
+        let moved = try #require(register.item(id))
+        #expect(moved.issue?.key == "OPS-4" && moved.brief == read.brief, "it changed team")
+        #expect(moved.events.last?.by == .nirux && moved.course == read.course && !moved.isRewritten(since: read))
+        #expect(moved.reading(.init()).since == read.reading(.init()).since)
+
+        #expect(throws: Problem("OPS-4 already belongs to P-1 · Pair.")) { try register.identify(other, as: issue("a1", "OPS-4"), through: otherLink, at: at(5)) }
+        #expect(throws: Problem.self, "under its new key too") { try register.edit(other, brief: brief("Other", "OPS-4"), at: at(5)) }
+
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = ProductRegister.Store(fileURL: folder.appendingPathComponent("product.json"))
+        func schema() throws -> Int? {
+            (try JSONSerialization.jsonObject(with: Data(contentsOf: store.fileURL)) as? [String: Any])?["schemaVersion"] as? Int
+        }
+        try store.update { try $0.add(brief("Pair", "DEM-12"), id: id, at: at(1)) }
+        #expect(try schema() == 2, "a build that doesn't know Linear still reads it")
+        try store.update { $0 = register }
+        #expect(try schema() == 3 && store.load() == register)
+        try register.edit(id, brief: brief("Pair", "DEM-14"), at: at(6))
+        #expect(register.item(id)?.issue == nil, "another link, another issue")
+    }
+
     @Test func whatNiruxNotesIsNobodysChange() throws {
         var register = try register([.init(tried)])
         let read = try #require(register.item(id))

@@ -118,7 +118,7 @@ struct ProductRegisterTests {
         let limited = ProductRegister.Store(fileURL: url, maxBytes: 2)
         #expect(throws: Problem.self) { try limited.update { try $0.add(.init(title: "B"), id: UUID(), at: now) } }
         #expect(try store.load() == saved)
-        for input in ["{", #"{"schemaVersion":3,"register":{"items":[]}}"#] {
+        for input in ["{", #"{"schemaVersion":4,"register":{"items":[]}}"#] {
             let bytes = Data(input.utf8)
             try bytes.write(to: url)
             #expect(throws: Problem.self) { try store.update { try $0.add(.init(title: "B"), id: UUID(), at: now) } }

@@ -93,7 +93,7 @@ extension ProductTask {
     /// clock, so they can't disagree. What stops an agent comes first, then what failed, then work in progress; what
     /// is the user's comes before what only waits.
     public func reading(_ evidence: Evidence) -> Reading {
-        if isDropped { return Reading(.dropped, "Dropped", "Dropped", since: events.last?.when) }
+        if isDropped { return Reading(.dropped, "Dropped", "Dropped", since: course.last?.when) }
         if let delivery { return delivered(delivery) }
         for session in evidence.sessions {
             guard case .needsUser(let question) = session.state else { continue }
@@ -139,7 +139,7 @@ extension ProductTask {
         }
         if evidence.isPlanned { return Reading(.ready, "Today", "In the day plan") }
         if sessions.isEmpty { return Reading(.ready, "", "Not started") }
-        return Reading(.unattended, "Idle", evidence.sessions.isEmpty ? "No session is open" : "Nobody works on it", since: events.last?.when)
+        return Reading(.unattended, "Idle", evidence.sessions.isEmpty ? "No session is open" : "Nobody works on it", since: course.last?.when)
     }
 
     private var isAskedAgain: Bool {

@@ -59,6 +59,13 @@ extension ProductTask {
         }
     }
 
+    /// Notes the issue its link names, and again when its key changed. A new title changes the address too, and the
+    /// old one still opens it.
+    mutating func identify(_ issue: LinearIssue, at date: Date) {
+        guard LinearLink(issue.url) != nil, self.issue?.id != issue.id || self.issue?.key != issue.identifier else { return }
+        add(.identified(id: issue.id, key: issue.identifier, url: issue.url), by: .nirux, at: date)
+    }
+
     var lastMerge: Date? { pullRequests.compactMap(\.mergedAt).max() }
 }
 
@@ -70,7 +77,7 @@ extension ProductTask.Author {
             self == .user || self == .lead ? nil : "An agent proposes a brief through the Lead."
         case .note: self == .user || self == .lead ? nil : "An agent says what its session learned."
         case .learned: self == .agent ? nil : "Only a session’s agent says what it learned."
-        case .pullRequest, .again: "Nirux notes what it reads itself."
+        case .pullRequest, .again, .identified: "Nirux notes what it reads itself."
         case .checked: self == .user ? nil : "Only a person checks a delivery criterion."
         case .delivered: self == .user ? nil : "Only a person confirms a delivery."
         case .after, .taken, .session, .reopened, .dropped: self == .user ? nil : "Only the user changes this."
