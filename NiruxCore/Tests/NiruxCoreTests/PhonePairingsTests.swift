@@ -81,12 +81,13 @@ struct PhonePairingsTests {
     @Test func publicP256GeneratorMatchesCloudVector() throws {
         let key = try P256.Signing.PrivateKey(rawRepresentation: Data(repeating: 0, count: 31) + Data([1]))
         #expect(key.point.base64URL == "BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU")
+        let pairing = "aYvqY9xEo0RmP_FCmuoQhC3ye2uZHvJYZrLGwCzcxb4"
         let saved = PhonePairings.Saved(phone: .init(NiruxCloudPhoneTests.pairing), keyData: key.rawRepresentation, key: key)
-        #expect(saved.id == "aYvqY9xEo0RmP_FCmuoQhC3ye2uZHvJYZrLGwCzcxb4")
+        #expect(saved.id == pairing)
         var pairs = PhonePairings()
         try pairs.add(saved)
-        let ring = try #require(pairs.ring(["pairing": saved.id, "taskId": "task_0000000001"]))
-        #expect(ring.thread == "POXhdSAyEXkDQ_NnGWQaV4A7Il-9VcJeZo0tyuP5NFc")
+        let ring = try #require(pairs.ring(["pairing": pairing, "taskId": "task_abcdefghijk"]))
+        #expect(ring.thread == "snRHhH_JTX5qp_tVE5BsgqOFMEyz0U5JihA-4XCWbFM")
     }
 
     @Test func previewsAndActionsRevalidateAfterReadingTheJournalAndNeverReadAnotherPairingOrALead() async throws {

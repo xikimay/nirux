@@ -30,8 +30,8 @@ The public point is the standard P-256 generator. The Swift test `PhonePairingsT
 | --- | --- |
 | Public point, base64url | `BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU` |
 | `pairing` | `aYvqY9xEo0RmP_FCmuoQhC3ye2uZHvJYZrLGwCzcxb4` |
-| `taskId` | `task_0000000001` |
-| Thread and collapse ID | `POXhdSAyEXkDQ_NnGWQaV4A7Il-9VcJeZo0tyuP5NFc` |
+| `taskId` | `task_abcdefghijk` |
+| `group` for both `aps.thread-id` and `apns-collapse-id` | `snRHhH_JTX5qp_tVE5BsgqOFMEyz0U5JihA-4XCWbFM` |
 
 ## Local checks
 
