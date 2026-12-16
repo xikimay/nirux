@@ -209,6 +209,8 @@ final class UIFlowHarness {
     }
 
     private func installDoubles() {
+        shell.mergeWaitLookUp = { _ in .success(nil) }
+        shell.productCheck = { _, _ in nil }
         shell.sideEffects.runAgentLaunch = { [weak self] _, command, _, setup, _, _ in
             self?.agentLaunches.append(setup.map { "\($0); \(command)" } ?? command)
         }

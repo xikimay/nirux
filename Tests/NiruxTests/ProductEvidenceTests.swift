@@ -20,7 +20,7 @@ final class ProductEvidenceTests: XCTestCase {
 
         func set(_ number: Int, _ state: GitHub.PullRequestState, mergedAt: Date? = nil) {
             let url = ProductEvidenceTests.url(number)
-            lock.withLock { answers[url] = .init(number: number, state: state, url: url, mergedAt: mergedAt) }
+            lock.withLock { answers[url] = .init(number: number, state: state, url: url, mergedAt: mergedAt, head: state == .merged ? String(repeating: "a", count: 40) : nil) }
         }
 
         func answer(_ url: String) -> Result<MergeWait.LookedUp?, MergeWait.LookUpFailure> {
@@ -137,7 +137,7 @@ final class ProductEvidenceTests: XCTestCase {
             XCTAssertEqual(try store.load().item(id), item)
             XCTAssertNil(item.check)
             XCTAssertNil(item.delivery)
-            XCTAssertEqual(view.group(item), "Proof")
+            XCTAssertEqual(view.group(item), "To test")
             XCTAssertEqual(view.status(item).word, "To verify")
             XCTAssertTrue(shows("Merged since your check: verify it again", in: view))
             view.lookUpPullRequests(at: view.lookUps.next)
@@ -156,7 +156,7 @@ final class ProductEvidenceTests: XCTestCase {
             let store = try XCTUnwrap(ProductRegister.Store(spaceID: shell.activeProfileID))
             let id = try checked(store, at: Date(timeIntervalSinceNow: -600))
             gitHub.set(7, .closed)
-            shell.attachProductSession(workspace.id, to: id, in: shell.activeProfileID)
+            try shell.recordProductStart(workspace.id, title: workspace.title, task: id, in: shell.activeProfileID)
             shell.showProductRegister()
             let view = try XCTUnwrap(shell.productRegister)
             var standing: ProductTask.PullRequest.Standing? { view.selected?.pullRequests.first?.standing }
@@ -186,7 +186,7 @@ final class ProductEvidenceTests: XCTestCase {
             let store = try XCTUnwrap(ProductRegister.Store(spaceID: shell.activeProfileID))
             let date = Date(timeIntervalSinceNow: -600)
             let id = try checked(store, at: date)
-            try store.update { try $0.settle(id, [.init(number: 8, url: Self.url(8), state: .merged, mergedAt: date)], at: date) }
+            try store.update { try $0.settle(id, [.init(number: 8, url: Self.url(8), state: .merged, mergedAt: date, head: String(repeating: "a", count: 40))], at: date) }
             gitHub.set(7, .closed)
             shell.showProductRegister()
             let view = try XCTUnwrap(shell.productRegister)
@@ -236,7 +236,7 @@ final class ProductEvidenceTests: XCTestCase {
             try store.update {
                 try $0.add(.init(title: "Pair two Macs", criteria: ["Both reply", .init("In a nightly", means: .nightly)]), id: id, at: date)
                 try $0.record(.session(id: "closed", title: "Pairing"), on: id, at: date)
-                try $0.settle(id, [.init(number: 7, url: Self.url(7), state: .merged, mergedAt: date)], at: date)
+                try $0.settle(id, [.init(number: 7, url: Self.url(7), state: .merged, mergedAt: date, head: String(repeating: "a", count: 40))], at: date)
             }
             shell.showProductRegister()
             let view = try XCTUnwrap(shell.productRegister)
@@ -274,6 +274,76 @@ final class ProductEvidenceTests: XCTestCase {
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder)
             view.lookUpPullRequests(at: view.lookUps.next)
             harness.waitUntil("the merge is noted") { view.selected?.isMerged == true }
+        }
+    }
+
+    func testLeadRequestThroughCommitNightlyAndHumanDelivery() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try harness.makeLead()
+            let store = try XCTUnwrap(ProductRegister.Store(spaceID: lead.space))
+            let started = try harness.callLeadTool(LeadTools.startTask, [
+                "description": "Reply from phone",
+                "product": ["key": "reply", "launch": "reply-mac", "title": "Phone replies", "criteria": ["Both answer"]] as [String: Any]
+            ], lead: lead)
+            XCTAssertFalse(started.isError, started.text)
+            let task = try XCTUnwrap(store.load().items.first)
+            XCTAssertEqual(task.stage, .build)
+            let session = try XCTUnwrap(task.sessions.first)
+            let workspace = try XCTUnwrap(shell.workspaces.first { $0.id == session.id })
+            let head = String(repeating: "a", count: 40)
+            var pr = info(7, .merged, mergedAt: Date().timeIntervalSince1970)
+            pr.headRefOid = head
+            workspace.prInfo = pr
+            shell.productCheck = { url, sha in
+                url == Self.url(7) && sha == head ? [.init("Tests", .passed, run: 123)] : nil
+            }
+            let cache = URL(fileURLWithPath: harness.root).appendingPathComponent("changelog.json")
+            let published = try JSONEncoder().encode(Changelog(entries: [
+                .init(pullRequest: 7, title: "Phone replies", why: nil, kind: .new, build: 202612160100)
+            ]))
+            try published.write(to: cache)
+            shell.changelogStore = ChangelogStore(feed: "https://github.com/o/r/releases/download/nightly/appcast.xml",
+                                                   cache: cache, load: { _ in published }, onChange: {})
+            shell.showProductRegister()
+            let view = try XCTUnwrap(shell.productRegister)
+            harness.waitUntil("Commit checks reach the inspector") { view.selected?.pullRequests.first?.tests.first?.run == 123 }
+            let ready = try XCTUnwrap(view.selected)
+            XCTAssertEqual(ready.stage, .proof)
+            XCTAssertEqual(ready.pullRequests.first?.build, 202612160100)
+            XCTAssertNil(ready.delivery)
+            XCTAssertFalse(ready.events.contains { $0.by == .user })
+            view.verify(ready)
+            try answer(harness, "Record") { root in
+                try XCTUnwrap(UIFlowHarness.descendant(of: root, as: NSPopUpButton.self)).selectItem(withTitle: "Passed")
+                try XCTUnwrap(UIFlowHarness.descendant(of: root, as: NSTextView.self) { $0.isEditable }).string = "Both devices received a reply"
+            }
+            XCTAssertNil(view.selected?.delivery)
+            view.verify(try XCTUnwrap(view.selected))
+            try answer(harness, "Mark delivered") { root in
+                try XCTUnwrap(UIFlowHarness.descendant(of: root, as: NSTextField.self) { $0.isEditable }).stringValue = "1.2"
+            }
+            let finished = try XCTUnwrap(store.load().item(task.id))
+            XCTAssertEqual(finished.stage, .delivered)
+            XCTAssertEqual(finished.delivery?.version, "1.2")
+            XCTAssertEqual(finished.events.filter { $0.by == .user }.count, 2)
+        }
+    }
+
+    func testOnlyLatestRunsForTheCurrentHeadCanAppear() {
+        func run(_ id: Int, _ result: String?) -> MergeQueue.CommitChecks.CheckRun {
+            .init(id: id, name: "Test", workflow: "CI", workflowID: 1, app: "github-actions", workflowRunID: id,
+                  status: result == nil ? "QUEUED" : "COMPLETED", conclusion: result)
+        }
+        let url = Self.url(7)
+        var news = ProductEvidence.News()
+        for (result, expected) in [(nil, ProductTask.TestRun.Result.pending), ("SKIPPED", .skipped), ("CANCELLED", .cancelled),
+                                   ("NEUTRAL", .neutral), ("FAILURE", .failed), ("SUCCESS", .passed)] {
+            let runs = ProductEvidence.tests(.init(runs: [run(2, result), run(1, "SUCCESS")]))
+            news.tested[url] = ("old", runs)
+            XCTAssertEqual(news.tests(url, "old")?.map(\.result), [expected])
+            XCTAssertEqual(runs.first?.run, 2)
+            XCTAssertNil(news.tests(url, "new"))
         }
     }
 
@@ -345,7 +415,7 @@ final class ProductEvidenceTests: XCTestCase {
             let store = try XCTUnwrap(ProductRegister.Store(spaceID: shell.activeProfileID))
             let id = UUID()
             try store.update { try $0.add(.init(title: "Pair two Macs"), id: id, at: Date()) }
-            shell.attachProductSession(workspace.id, to: id, in: shell.activeProfileID)
+            try shell.recordProductStart(workspace.id, title: workspace.title, task: id, in: shell.activeProfileID)
             shell.showProductRegister()
             let view = try XCTUnwrap(shell.productRegister)
             _ = pty.applyAgentHook(AgentHookEvent(

@@ -336,6 +336,12 @@ final class SessionHistoryFlowTests: XCTestCase {
                 sibling
             ], in: harness)
             let workspaceCount = harness.shell.workspaces.count
+            let product = try XCTUnwrap(ProductRegister.Store(spaceID: harness.shell.activeProfileID))
+            let id = UUID()
+            try product.update {
+                try $0.add(.init(title: "Earlier work"), id: id, at: Date())
+                try $0.record(.session(id: "closed-workspace", title: "Original"), on: id, at: Date())
+            }
 
             try resumeFromPalette("gone-task", in: harness)
             harness.waitUntil("the resume") { harness.agentLaunches.count == 1 }
@@ -352,6 +358,7 @@ final class SessionHistoryFlowTests: XCTestCase {
             harness.waitUntil("the second resume") { harness.agentLaunches.count == 2 }
             XCTAssertEqual(harness.shell.workspaces.count, workspaceCount + 1)
             XCTAssertEqual(workspace.columns.count, 2)
+            XCTAssertEqual(try product.load().item(id)?.sessions.map(\.id), ["closed-workspace", workspace.id])
             XCTAssertTrue(harness.agentLaunches[1].hasPrefix("command claude --resume '\(Self.siblingID)'"))
         }
     }

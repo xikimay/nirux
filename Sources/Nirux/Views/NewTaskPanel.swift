@@ -139,6 +139,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     /// shows this one: picking a repository again brings it back.
     private var otherEditedName: String?
     private var proposal: LeadProposal?
+    var productStart: ProductRegister.Start? { proposal?.options.productStart }
     private var namingAttempt: (description: String, titleLimit: Int, task: Task<TaskNameSuggestion?, Never>)?
     /// Edit was clicked: the branch shows in a field.
     private(set) var isEditingBranch = false
@@ -988,6 +989,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         // A plan line is its space's: one opened elsewhere stays planned.
         request.planLine = opensInSheetSpace ? planLine : nil
         request.product = opensInSheetSpace ? product : nil
+        request.productStart = opensInSheetSpace ? productStart : nil
         request.planFeature = opensInSheetSpace && planLine == nil && subtaskParentID == nil ? planFeature : nil
         request.usesChrome = selectedAgent == .claude && chromeCheckbox.state == .on
         request.effort = selectedEffort

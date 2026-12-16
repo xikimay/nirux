@@ -13,7 +13,7 @@ final class ProductToolsTests: XCTestCase {
         )
     }
 
-    func testTheToolsAreListedOnceProductHoldsATaskAndToTheSessionsThatWorkForOne() throws {
+    func testTheLeadCanStartFromEmptyAndOnlyLinkedSessionsCanNote() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-product-tools-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
         let store = try XCTUnwrap(ProductRegister.Store(spaceID: "space", stateDirectory: folder))
@@ -27,7 +27,7 @@ final class ProductToolsTests: XCTestCase {
             NiruxMCPServer.watchListing(context) { listing in told.withLock { $0.append("\(name) \(listing.worksOnProduct)") } }
         }
         defer { watches.forEach { $0.cancel() } }
-        XCTAssertEqual([listed(lead), listed(task)], [[], []])
+        XCTAssertEqual([listed(lead), listed(task)], [ProductTools.names, []])
 
         let id = UUID()
         try store.update { try $0.add(.init(title: "Pair two Macs"), id: id, at: Date()) }
@@ -138,12 +138,13 @@ final class ProductToolsTests: XCTestCase {
 
             let item = try XCTUnwrap(view.register.items.last)
             view.select(item.id)
-            XCTAssertEqual(view.status(item).word, "To take")
-            view.delegate(item)
+            XCTAssertEqual(view.status(item).word, "Delegate")
             view.today(item)
             XCTAssertNil(shell.newTaskPanel, "not before it is taken")
             XCTAssertNil(view.day?.line(item.dayID))
-            let work = ["Verify myself…", "Link…", "+ Delegate", "Today"]
+            XCTAssertNotNil(UIFlowHarness.descendant(of: view, as: NSButton.self) { $0.title == "Link…" })
+            XCTAssertNotNil(UIFlowHarness.descendant(of: view, as: NSButton.self) { $0.title == "+ Delegate" })
+            let work = ["Verify myself…", "Today"]
             XCTAssertNil(UIFlowHarness.descendant(of: view, as: NSButton.self) { work.contains($0.title) }?.title)
             try XCTUnwrap(UIFlowHarness.descendant(of: view.content, as: NSButton.self) { $0.title == "Take" }).performClick(nil)
             XCTAssertEqual(view.selected?.isTaken, true)
@@ -161,7 +162,7 @@ final class ProductToolsTests: XCTestCase {
                 try harness.callLeadTool(ProductTools.productNote, ["text": text], from: workspace, agentUUID: agent)
             }
             XCTAssertTrue(try note("Too early").isError)
-            shell.attachProductSession(session, to: item.id, in: lead.space)
+            try shell.recordProductStart(session, title: workspace.title, task: item.id, in: lead.space)
             XCTAssertEqual(try note("Keys rotate").text, "Noted on P-2 for the sessions that follow.")
             XCTAssertFalse(try note("They expire too").isError)
             workspace.profileID = WorkspaceProfile.defaultID

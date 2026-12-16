@@ -22,7 +22,14 @@ extension ProductRegister {
     /// propose_product: a new brief, or another one for a task the user hasn't taken. What is left out stays.
     public mutating func propose(_ arguments: [String: Any], id: UUID, at date: Date) throws -> String {
         let proposed = try named(arguments)
-        var brief = proposed?.brief ?? Brief(title: "")
+        let brief = try Self.proposal(arguments, replacing: proposed?.brief)
+        if let proposed { try edit(proposed.id, brief: brief, by: .lead, at: date) } else { try add(brief, id: id, by: .lead, at: date) }
+        guard let item = item(proposed?.id ?? id) else { throw Problem("This task is missing.") }
+        return "Proposed \(item.reference) · \(item.brief.title): use start_task with product.task to begin work."
+    }
+
+    static func proposal(_ arguments: [String: Any], replacing previous: Brief? = nil) throws -> Brief {
+        var brief = previous ?? Brief(title: "")
         if let title = try ToolArguments.text(arguments, "title", limit: Plan.maxTitleLength) { brief.title = title }
         if let detail = try ToolArguments.lines(arguments, "brief", limit: Self.maxDetailLength) { brief.detail = detail }
         let criteria = try ToolArguments.texts(arguments, "criteria", limit: Self.maxCriterionLength)
@@ -33,9 +40,7 @@ extension ProductRegister {
             brief.priority = priority
         }
         if let link = try ToolArguments.text(arguments, "linear", limit: 500) { brief.linearURL = link }
-        if let proposed { try edit(proposed.id, brief: brief, by: .lead, at: date) } else { try add(brief, id: id, by: .lead, at: date) }
-        guard let item = item(proposed?.id ?? id) else { throw Problem("This task is missing.") }
-        return "Proposed \(item.reference) · \(item.brief.title): the user takes, rewrites or drops it in Product."
+        return brief
     }
 
     /// product_note from the Lead.
@@ -72,7 +77,7 @@ extension ProductRegister {
         return text
     }
 
-    private func named(_ arguments: [String: Any]) throws -> Item? {
+    func named(_ arguments: [String: Any]) throws -> Item? {
         guard let name = try ToolArguments.text(arguments, "task", limit: 20) else { return nil }
         guard let item = items.first(where: { $0.reference.caseInsensitiveCompare(name) == .orderedSame }) else {
             throw Problem("There is no product task \(name): read_product lists them.")
@@ -83,12 +88,21 @@ extension ProductRegister {
     private func describe(_ item: Item) -> [String] {
         var rows = [item.row]
         func section(_ title: String, _ lines: [String]) { if !lines.isEmpty { rows += [title] + lines.map { "- " + $0 } } }
+        if let key = item.requestKey { rows.append("Request key: \(key)") }
+        section("Launches:", item.launches.map { launch in
+            let linked = item.sessions.first { $0.id == launch.workspace }
+            return "\(launch.key) · " + (linked.map { "\($0.title) [\($0.id)]" } ?? "no session linked")
+        })
         if !item.brief.detail.isEmpty { rows.append(item.brief.detail) }
         section("Proven once:", item.brief.criteria.map { item.describe($0) })
         section("First:", outstanding(for: item).map { "\($0.reference) · \($0.brief.title)" })
-        section("Sessions:", item.sessions.map(\.title))
+        section("Suggested sessions:", item.suggestions.map { "\($0.title) [\($0.id)]" })
+        section("Sessions:", item.sessions.map { "\($0.title) [\($0.id)]" })
         section("Pull requests, as last read:", item.pullRequests.map {
-            $0.url + " " + ($0.standing == .carried ? "in a nightly" : $0.standing.rawValue)
+            pull in
+            let standing = pull.standing == .carried ? "in a nightly" : pull.standing.rawValue
+            return ([pull.url, standing, pull.head, pull.build.map { "build \($0)" }].compactMap { $0 }
+                + pull.tests.map { "\($0.name) \($0.result.rawValue)" }).joined(separator: " ")
         })
         if !item.brief.linearURL.isEmpty { rows.append("Linear: " + item.brief.linearURL) }
         section("Noted, newest first:", item.notes.reversed())
@@ -109,7 +123,7 @@ extension ProductTask {
 
     fileprivate var row: String {
         let place = if let delivery { "delivered in \(delivery.version)" } else if isDropped { "dropped" }
-            else if isTaken { stage.rawValue.capitalized } else { "proposed, the user hasn't taken it" }
+            else if isEngaged { stage.title } else { "To do (proposed)" }
         let criteria = brief.criteria
         let proven = criteria.isEmpty ? "no criterion yet" : "\(criteria.count(where: holds))/\(criteria.count) proven"
         return (["\(reference) · \(brief.title): \(place)", proven, "\(brief.priority.rawValue) priority"] + (brief.linearKey.map { [$0] } ?? []))
@@ -133,5 +147,16 @@ extension ProductTask {
             : ["Nirux reads it"]
         let seen = said.filter { !$0.isEmpty }.joined(separator: ", ")
         return "[\(holds(criterion) ? "x" : " ")] \(criterion.text)" + (seen.isEmpty ? "" : " (\(seen))")
+    }
+}
+
+extension ProductTask.Stage {
+    public var title: String {
+        switch self {
+        case .brief: "To do"
+        case .build: "In progress"
+        case .proof: "To test"
+        case .delivered: "Delivered"
+        }
     }
 }

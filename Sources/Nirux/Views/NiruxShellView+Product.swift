@@ -56,7 +56,7 @@ extension NiruxShellView {
         guard let store = ProductRegister.Store(spaceID: spaceID) else {
             throw ProductRegister.Problem("Can't read Product in this space.")
         }
-        return try store.load().delegation(for: id, from: line)
+        return try store.load().delegation(for: id, from: line, includingProposal: true)
     }
 
     func chooseProductText(_ product: ProductRegister.Delegation, draft: String? = nil) -> String? {
@@ -106,6 +106,34 @@ extension NiruxShellView {
     /// `request` with what the sessions before noted on its product task, if it has one. Refused when Product or the day
     /// plan changed since the sheet showed them.
     func briefed(_ request: NewTask.Request) throws -> NewTask.Request {
+        if let launch = request.productStart {
+            if request.startedByLead {
+                guard leadStartsTasksWithoutAsking(spaceID: request.projectID),
+                      leadWorkspace(inSpace: request.projectID)?.id == request.reportsTo?.workspaceID else {
+                    throw ProductRegister.Problem("The Lead or start permission changed. Retry this launch.")
+                }
+            }
+            let register = try productStore(ofSpace: request.projectID).load()
+            let task = try register.checked(launch)
+            if task.sessions.contains(where: { $0.id == launch.workspace }) {
+                throw ProductRegister.Problem("This launch already has a session.")
+            }
+            var briefed = request
+            briefed.briefing = task.startBriefing
+            return briefed
+        }
+        if let parent = request.parentWorkspaceID, request.product == nil, request.planLine == nil {
+            guard workspaces.contains(where: { $0.id == parent && $0.profileID == request.projectID && !$0.isClosing }) else {
+                throw ProductRegister.Problem("The parent task left this space.")
+            }
+            let register = try productStore(ofSpace: request.projectID).load()
+            let tasks = register.tasks(ofSession: parent).filter { !$0.isClosed }
+            guard tasks.count <= 1 else { throw ProductRegister.Problem("Several Product requests share the parent. Choose one in Product.") }
+            var child = request
+            child.inheritedProduct = tasks.first?.id
+            child.briefing = tasks.first?.startBriefing
+            return child
+        }
         guard let id = request.product?.id ?? request.planLine.flatMap(ProductRegister.Item.productID(forDayID:)) else { return request }
         let latest = try reloadProduct(id, inSpace: request.projectID, lineID: request.planLine)
         guard latest == request.product else {
@@ -116,19 +144,53 @@ extension NiruxShellView {
         return briefed
     }
 
-    func attachProductSession(_ workspaceID: String, to id: UUID, in spaceID: String) {
-        guard let workspace = workspaces.first(where: { $0.id == workspaceID && !$0.isClosing }),
-              workspace.profileID == spaceID, !workspace.isLead, let store = ProductRegister.Store(spaceID: spaceID) else {
-            showToast("Link a session from the same space.", tone: .error)
-            return
+    func recordProductStart(_ workspaceID: String, title: String, task: UUID, in spaceID: String) throws {
+        guard workspaces.contains(where: { $0.id == workspaceID && $0.profileID == spaceID && !$0.isLead && !$0.isClosing }) else {
+            throw ProductRegister.Problem("The session left this space.")
         }
+        let saved = try productStore(ofSpace: spaceID).update {
+            try $0.started(.init(id: workspaceID, title: title), on: task, at: Date())
+        }
+        if let view = productRegister, view.space.id == spaceID {
+            view.accept(saved)
+            view.refreshSessions(force: true)
+        }
+    }
+
+    func resumeProduct(_ record: AgentSessionRecord, in workspace: WorkspaceState) {
+        guard let old = record.workspaceID, old != workspace.id, !workspace.isLead, !workspace.startedOutsideNirux,
+              let source = sessionLedger.locatedSession(agent: record.agent, sessionID: record.sessionID),
+              source.spaceID == workspace.profileID, source.record.workspaceID == old else { return }
         do {
-            let saved = try store.update { try $0.record(.session(id: workspaceID, title: workspace.title), on: id, at: Date()) }
-            if let productRegister, productRegister.space.id == spaceID {
-                productRegister.show(saved, selecting: id)
+            let register = try productStore(ofSpace: source.spaceID).load()
+            let from = register.tasks(ofSession: old).filter { !$0.isClosed }
+            guard let task = from.first else { return }
+            let current = register.tasks(ofSession: workspace.id)
+            guard !current.contains(where: { $0.id == task.id }) else { return }
+            guard from.count == 1, current.isEmpty else {
+                return showToast("Choose which task to link in Product.")
             }
-        } catch {
-            showToast(error.localizedDescription, tone: .error)
+            try recordProductStart(workspace.id, title: workspace.title, task: task.id, in: source.spaceID)
+        } catch { showToast(error.localizedDescription, tone: .error) }
+    }
+
+    func restoreProductStarts() {
+        for space in profiles {
+            guard let store = ProductRegister.Store(spaceID: space.id), let saved = try? store.load() else { continue }
+            for task in saved.items where !task.isClosed {
+                for launch in task.launches where !task.sessions.contains(where: { $0.id == launch.workspace }) {
+                    if let workspace = workspaces.first(where: { $0.id == launch.workspace && $0.profileID == space.id && !$0.isWaitingTask }) {
+                        do { try recordProductStart(launch.workspace, title: workspace.title, task: task.id, in: space.id) }
+                        catch { showToast(error.localizedDescription, tone: .error) }
+                    }
+                }
+            }
         }
+    }
+}
+
+private extension ProductTask {
+    var startBriefing: String? {
+        (["Product \(reference) · \(delegation)"] + [briefing].compactMap { $0 }).joined(separator: "\n\n")
     }
 }

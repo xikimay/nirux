@@ -85,14 +85,19 @@ extension ProductRegisterView {
     func linkSession(_ item: Item) {
         guard let shell, !item.isClosed else { return }
         let linked = Set(item.sessions.map(\.id))
-        let candidates = shell.projectWorkspaces(of: space.id).filter { !$0.isLead && !$0.isWaitingTask && !linked.contains($0.id) }
+        let candidates = shell.productSessions(in: space.id).filter { !linked.contains($0.id) }
         guard !candidates.isEmpty else { return shell.showToast("No other session to link in this space.") }
         let form = ProductForm()
-        let popup = form.popup("Session", candidates.enumerated().map { "\($0.offset + 1)   \($0.element.title)" })
-        let ids = candidates.map(\.id)
+        let choices = candidates.map { session in
+            let owners = register.tasks(ofSession: session.id).map(\.reference)
+            return ([session.title, String(session.id.prefix(8))] + owners).joined(separator: "  ·  ")
+        }
+        let popup = form.popup("Session", ["Choose a session"] + choices)
         present(form, title: "Link a session to \(item.reference)", action: "Link", focus: popup) { [weak self] in
-            guard let self else { return }
-            shell.attachProductSession(ids[popup.indexOfSelectedItem], to: item.id, in: space.id)
+            guard let self, let shell = self.shell, let selected = candidates[safe: popup.indexOfSelectedItem - 1] else {
+                throw ProductRegister.Problem("Choose a session.")
+            }
+            show(try shell.associateProduct([selected.id], with: item.id, in: space.id, by: .user), selecting: item.id)
         }
     }
 
@@ -130,7 +135,8 @@ extension ProductRegisterView {
     }
 
     private func ready(_ item: Item) throws {
-        if shell?.startingPlanLines.contains(.init(spaceID: space.id, id: item.dayID)) == true {
+        if shell?.startingPlanLines.contains(.init(spaceID: space.id, id: item.dayID)) == true
+            || item.launches.contains(where: { shell?.startingProductSessions.contains($0.workspace) == true }) {
             throw ProductRegister.Problem("A session is starting for this task. Wait for it to open.")
         }
         if waiting(item) { throw ProductRegister.Problem("Reply to the open question before verification.") }
@@ -148,7 +154,7 @@ extension ProductRegisterView {
 
     func verify(_ item: Item) {
         guard !item.isClosed else { return history(item) }
-        guard item.isTaken else { return take(item) }
+        guard item.isEngaged else { return take(item) }
         if let link = item.sessions.first(where: { sessions[$0.id]?.question != nil }), let question = sessions[link.id]?.question {
             return reply(question, in: link.id)
         }

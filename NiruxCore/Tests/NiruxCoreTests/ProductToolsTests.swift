@@ -21,12 +21,12 @@ struct ProductToolsTests {
     @Test func aProposalIsTheUsersToTakeAndTheirsFromThen() throws {
         var register = ProductRegister()
         let answer = try register.propose(["title": "Pair two Macs", "priority": "high"], id: id, at: at(1))
-        #expect(answer == "Proposed P-1 · Pair two Macs: the user takes, rewrites or drops it in Product.")
+        #expect(answer == "Proposed P-1 · Pair two Macs: use start_task with product.task to begin work.")
         _ = try register.propose(["task": "p-1", "brief": "One iPhone\nTwo Macs", "criteria": ["Both reply"]], id: UUID(), at: at(2))
         let item = try #require(register.item(id))
         #expect(register.items.count == 1 && !item.isTaken && item.events.allSatisfy { $0.by == .lead })
         #expect(item.brief == .init(title: "Pair two Macs", detail: "One iPhone\nTwo Macs", criteria: ["Both reply"], priority: .high))
-        #expect(try register.read([:]) == "- P-1 · Pair two Macs: proposed, the user hasn't taken it · 0/1 proven · high priority")
+        #expect(try register.read([:]) == "- P-1 · Pair two Macs: To do (proposed) · 0/1 proven · high priority")
 
         let take = Problem("Take P-1 first: the Lead proposed it.")
         #expect(throws: take) { try register.record(.session(id: "mac", title: "Mac"), on: id, at: at(3)) }
@@ -74,14 +74,14 @@ struct ProductToolsTests {
         try register.add(.init(title: "Widget"), id: gone, at: at(7))
         try register.record(.dropped(why: "Later"), on: gone, at: at(8))
         #expect(try register.read(["task": "P-1"]) == """
-            P-1 · Pair two Macs: Build · 1/2 proven · normal priority · DEM-12
+            P-1 · Pair two Macs: In progress · 1/2 proven · normal priority · DEM-12
             One iPhone
             Two Macs
             Proven once:
             - [x] Both reply (passed, On A and B)
             - [ ] A code is asked once (failed, Twice)
             Sessions:
-            - Mac
+            - Mac [mac]
             Pull requests, as last read:
             - https://github.com/o/r/pull/7 in a nightly
             Linear: https://linear.app/demo/issue/DEM-12
@@ -90,11 +90,11 @@ struct ProductToolsTests {
             - Mac: The second Mac keeps the old key
             """)
         #expect(try register.read(["task": "P-2"]) == """
-            P-2 · Reply: Brief · no criterion yet · normal priority
+            P-2 · Reply: To do · no criterion yet · normal priority
             First:
             - P-1 · Pair two Macs
             """)
-        #expect(try register.read([:]).hasSuffix("- P-2 · Reply: Brief · no criterion yet · normal priority\nDelivered or dropped: P-3 · Widget"))
+        #expect(try register.read([:]).hasSuffix("- P-2 · Reply: To do · no criterion yet · normal priority\nDelivered or dropped: P-3 · Widget"))
         #expect(try ProductRegister().read([:]) == "No product task is open.")
     }
 

@@ -40,7 +40,12 @@ extension NiruxShellView {
         guard awaited.isWaitingTask || (!awaited.isFolderTask && Self.isTask(awaited)) else {
             return answer("“\(awaited.title)” has no repository pull request to wait for.", true)
         }
-        let id = task?.id ?? UUID().uuidString
+        let product = start.options?.productStart
+        let id = task?.id ?? product?.workspace ?? UUID().uuidString
+        if let product {
+            do { _ = try productStore(ofSpace: current.id).load().checked(product) }
+            catch { return answer(error.localizedDescription, true) }
+        }
         var seen = Set([id])
         var ancestor: WorkspaceState? = awaited
         while let current = ancestor {
@@ -123,6 +128,7 @@ extension NiruxShellView {
                                           agent: start.selection?.agent ?? self.defaultTaskAgent(forSpace: space.id),
                                           model: start.selection?.model, projectID: space.id,
                                           place: .worktree(target, branch: branch), fetchesFirst: true)
+            request.productStart = start.options?.productStart
             request.title = task.title
             request.goal = task.purpose
             self.createTask(request) { [weak self] result in
@@ -173,6 +179,10 @@ extension NiruxShellView {
         task.closeColumn(at: 0)
         relayout(animated: false)
         saveState()
+        if let product = request.productStart {
+            do { try recordProductStart(task.id, title: task.title, task: product.task, in: request.projectID) }
+            catch { showToast(error.localizedDescription, tone: .error) }
+        }
         launchAgent(request.agent, model: request.model, in: task, deliveredHandover: true, worktreeBranch: created.checkedOutBranch,
                     setupScript: decision.spaceID == task.profileID ? setupScript(for: decision) : nil)
         updateSidebar()

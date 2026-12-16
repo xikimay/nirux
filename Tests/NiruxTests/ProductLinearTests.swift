@@ -567,7 +567,7 @@ final class ProductLinearTests: XCTestCase {
             saysInSheet(harness, "can still be overwritten")
             try answer(harness, "Turn on")
             harness.waitUntil("it says what it sends") {
-                shows("Nirux sends  Build → In Progress  ·  Proof → In Review  ·  Delivered → Done", in: view) && view.linear.asking == nil
+                shows("Nirux sends  In progress → In Progress  ·  To test → In Review  ·  Delivered → Done", in: view) && view.linear.asking == nil
             }
             XCTAssertEqual(linear.sent, [], "turning it on sends nothing")
             XCTAssertFalse(keys.hasFrozenNirux)

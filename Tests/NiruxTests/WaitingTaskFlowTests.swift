@@ -61,7 +61,14 @@ final class WaitingTaskFlowTests: XCTestCase {
             upstream.prInfo = pullRequest(.open)
             let branches = try git(["branch", "--list"])
             let launched = harness.agentLaunches.count
-            let task = try start("Publish catalog", after: upstream.title, template: "Bugfix", lead: lead, in: harness)
+            let product = try XCTUnwrap(ProductRegister.Store(spaceID: lead.space))
+            let request: [String: Any] = [
+                "description": "Publish catalog", "after": upstream.title, "template": "Bugfix",
+                "product": ["key": "catalog", "title": "Catalog", "launch": "publish"]
+            ]
+            let queued = try harness.callLeadTool(LeadTools.startTask, request, lead: lead)
+            XCTAssertFalse(queued.isError, queued.text)
+            let task = try XCTUnwrap(shell.workspaces.first { $0.title == "Publish catalog" })
             XCTAssertEqual(try git(["branch", "--list"]), branches)
             XCTAssertEqual(harness.agentLaunches.count, launched)
             XCTAssertNil(task.missionID)
@@ -91,6 +98,9 @@ final class WaitingTaskFlowTests: XCTestCase {
             shell.restoreState()
             let restored = try XCTUnwrap(shell.workspaces.first { $0.id == task.id })
             XCTAssertEqual(restored.mergeWaits, task.mergeWaits)
+            let replay = try harness.callLeadTool(LeadTools.startTask, request, lead: lead)
+            XCTAssertTrue(replay.text.contains(task.id), replay.text)
+            XCTAssertEqual(try product.load().items.first?.sessions, [])
             restored.addColumn()
             XCTAssertEqual(restored.columns.count, 1)
             XCTAssertNil(restored.columns.first?.pty)
@@ -106,6 +116,7 @@ final class WaitingTaskFlowTests: XCTestCase {
             for _ in 0..<2 { shell.followMergeWaits(awaiting: source, read: pullRequest(.merged), now: 41) }
             harness.waitUntil("the waiting row to launch", timeout: 30) { !restored.isWaitingTask }
             XCTAssertEqual(harness.agentLaunches.count, beforeMerge + 1)
+            XCTAssertEqual(try product.load().items.first?.sessions.map(\.id), [restored.id])
             XCTAssertEqual(try UIFlowHarness.git(["rev-parse", "HEAD"], at: restored.cwd), tip)
             XCTAssertEqual(restored.columns.count, 1)
             XCTAssertNil(restored.columns.first?.waitingTask)

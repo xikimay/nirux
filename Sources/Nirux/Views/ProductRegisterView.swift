@@ -132,7 +132,7 @@ final class ProductRegisterView: NSView, NSSearchFieldDelegate {
             let target = columns.first { $0 === focused } ?? columns.first
             current[task.id] = Session(
                 title: task.title, terminal: target.map { Terminal(workspace: task.id, column: $0.id) },
-                agentColumns: Set(agents.map(\.id)), question: question, blocker: task.blocker, pullRequest: task.prInfo,
+                agentColumns: Set(agents.map(\.id)), question: question, blocker: task.blocker, pullRequest: task.isInactive ? nil : task.prInfo,
                 standing: standing(of: task, question: question, snapshot: snapshot)
             )
         }
@@ -162,16 +162,15 @@ final class ProductRegisterView: NSView, NSSearchFieldDelegate {
     func group(_ item: Item) -> String {
         if item.isDropped { return "Dropped" }
         if selection.byPriority { return item.brief.priority.rawValue.capitalized }
-        return reading(item).state == .needsUser ? "Yours" : item.stage.rawValue.capitalized
+        return item.stage.title
     }
 
     func rebuild(reveal: Bool = true) {
         let priorities = ProductRegister.Priority.allCases
-        let stages: [Item.Stage] = [.proof, .build, .brief, .delivered]
+        let stages = Item.Stage.allCases
         func rank(_ item: Item) -> Int {
             if item.isDropped { return .max }
             if selection.byPriority { return priorities.firstIndex(of: item.brief.priority) ?? priorities.count }
-            if reading(item).state == .needsUser { return -1 }
             return stages.firstIndex(of: item.stage) ?? stages.count
         }
         visible = register.items.filter { $0.matches(selection.query) }.map { ($0, rank($0)) }.sorted { $0.1 < $1.1 }.map(\.0)

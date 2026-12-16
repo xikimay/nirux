@@ -67,7 +67,7 @@ public struct ProductRegister: Codable, Equatable, Sendable {
             }
         }
 
-        fileprivate func validated() throws -> Self {
+        func validated() throws -> Self {
             let clean = Self(
                 title: title.trimmingCharacters(in: .whitespacesAndNewlines),
                 detail: detail.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -85,7 +85,7 @@ public struct ProductRegister: Codable, Equatable, Sendable {
         }
     }
 
-    public struct Session: Equatable, Sendable {
+    public struct Session: Codable, Equatable, Sendable {
         public let id: String
         public let title: String
         public init(id: String, title: String) {
@@ -107,7 +107,7 @@ public struct ProductRegister: Codable, Equatable, Sendable {
         public let date: Date
     }
 
-    public private(set) var items: [Item] = []
+    public internal(set) var items: [Item] = []
     public init() {}
     init(items: [Item]) { self.items = items }
 
@@ -121,9 +121,9 @@ public struct ProductRegister: Codable, Equatable, Sendable {
     }
 
     /// The plan may carry the original brief or the user's own wording. Keep both choices with the same open steps.
-    public func delegation(for id: UUID, from line: Plan.Line? = nil) throws -> Delegation {
+    public func delegation(for id: UUID, from line: Plan.Line? = nil, includingProposal: Bool = false) throws -> Delegation {
         let item = try items[editableIndex(id)]
-        try item.requireTaken()
+        if !includingProposal || line != nil { try item.requireTaken() }
         guard var line else {
             return Delegation(id: id, reference: item.reference, current: item.delegation, planned: nil)
         }
@@ -167,7 +167,7 @@ public struct ProductRegister: Codable, Equatable, Sendable {
         return index
     }
 
-    private func editableIndex(_ id: UUID) throws -> Int {
+    func editableIndex(_ id: UUID) throws -> Int {
         let index = try index(id)
         try items[index].requireOpen()
         return index

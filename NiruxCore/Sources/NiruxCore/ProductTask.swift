@@ -16,7 +16,19 @@ public struct ProductTask: Identifiable, Equatable, Sendable {
     public private(set) var brief = Brief(title: "")
     /// False for a brief the Lead proposed, until the user takes it or writes in it.
     public private(set) var isTaken = false
+    public private(set) var requestKey: String?
+    public private(set) var launches: [Launch] = []
+    public var isEngaged: Bool { isTaken || !sessions.isEmpty }
     public private(set) var prerequisites: [UUID] = []
+    private struct BeforeLinks: Equatable, Sendable {
+        let sessions: [ProductRegister.Session]
+        let verdicts: [String: Check]
+        let pulls: [PullRequest]
+    }
+    private var beforeLinks: [BeforeLinks] = []
+    public var canUndoLinks: Bool { !beforeLinks.isEmpty && !isClosed }
+
+    public private(set) var suggestions: [ProductRegister.Session] = []
     public private(set) var sessions: [ProductRegister.Session] = []
     public private(set) var pullRequests: [PullRequest] = []
     public private(set) var delivery: ProductRegister.Delivery?
@@ -47,11 +59,20 @@ public struct ProductTask: Identifiable, Equatable, Sendable {
         case after(tasks: [UUID])
         case taken
         case session(id: String, title: String)
+        case requested(key: String)
+        case reserved(Launch)
+        case suggested(ProductRegister.Session)
+        case declined(session: String)
+        case associated([ProductRegister.Session])
+        case revertedLinks
+        case revision(url: String, sha: String, checks: [TestRun])
+        case nightly(url: String, build: Int)
         case checked(criterion: String, passed: Bool, seen: Witness)
         /// Seen for the first time, or its standing changed.
         case pullRequest(number: Int, url: String, standing: PullRequest.Standing, mergedAt: Date?)
         /// Code merged after the check: the criterion is asked again.
         case again(criterion: String)
+        case headChanged(criterion: String)
         case delivered(version: String)
         /// A dropped task comes back with its proofs; a delivered one has every criterion asked again.
         case reopened(why: String)
@@ -61,6 +82,25 @@ public struct ProductTask: Identifiable, Equatable, Sendable {
         case learned(session: String, text: String)
         /// The issue the link names. Its id stays when its key and address change.
         case identified(id: String, key: String, url: String)
+    }
+
+    public struct Launch: Codable, Equatable, Sendable {
+        public let key: String
+        public let signature: String
+        public let workspace: String
+    }
+
+    public struct TestRun: Codable, Equatable, Sendable {
+        public enum Result: String, Codable, Sendable { case pending, failed, skipped, passed, cancelled, neutral }
+        public let name: String
+        public let result: Result
+        public let run: Int?
+
+        public init(_ name: String, _ result: Result, run: Int? = nil) {
+            self.name = name
+            self.result = result
+            self.run = run
+        }
     }
 
     public struct Issue: Equatable, Sendable {
@@ -119,6 +159,10 @@ public struct ProductTask: Identifiable, Equatable, Sendable {
         /// GitHub's word; without it, when Nirux saw an open one merged. Nil for one first seen merged at no known time.
         public internal(set) var mergedAt: Date?
 
+        public internal(set) var head: String?
+        public internal(set) var tests: [TestRun] = []
+        public internal(set) var build: Int?
+
         public var isMerged: Bool { standing == .merged || standing == .carried }
         var repository: Substring { url.prefix(upTo: url.range(of: "/pull/")?.lowerBound ?? url.endIndex) }
 
@@ -142,6 +186,10 @@ public struct ProductTask: Identifiable, Equatable, Sendable {
     private mutating func apply(_ event: Event) {
         events.append(event)
         switch event.change {
+        case .suggested, .declined, .associated, .revertedLinks, .note, .learned, .identified, .priority, .linked, .pullRequest, .again, .headChanged, .revision, .nightly: break
+        default: beforeLinks.removeAll()
+        }
+        switch event.change {
         case .created: break
         case .brief(let title, let detail, let criteria):
             (brief.title, brief.detail, brief.criteria) = (title, detail, criteria)
@@ -155,7 +203,32 @@ public struct ProductTask: Identifiable, Equatable, Sendable {
             prerequisites = tasks
             verdicts = [:]
         case .taken: isTaken = true
+        case .requested(let key): requestKey = key
+        case .reserved(let launch): launches.append(launch)
+        case .suggested(let session): suggestions.append(session)
+        case .declined(let id): suggestions.removeAll { $0.id == id }
+        case .associated(let links):
+            let ids = Set(links.map(\.id))
+            suggestions.removeAll { ids.contains($0.id) }
+            beforeLinks.append(.init(sessions: sessions, verdicts: verdicts, pulls: pullRequests))
+            sessions += links
+            verdicts = [:]
+        case .revertedLinks:
+            if let previous = beforeLinks.popLast() {
+                sessions = previous.sessions
+                let retained = previous.pulls.map { old in pullRequests.first(where: { $0.url == old.url }) ?? old }
+                verdicts = retained == previous.pulls ? previous.verdicts : [:]
+                pullRequests = retained
+            }
+        case .revision(let url, let sha, let checks):
+            if let index = pullRequests.firstIndex(where: { $0.url == url }) {
+                pullRequests[index].head = sha
+                pullRequests[index].tests = checks
+            }
+        case .nightly(let url, let build):
+            if let index = pullRequests.firstIndex(where: { $0.url == url }) { pullRequests[index].build = build }
         case .session(let id, let title):
+            suggestions.removeAll { $0.id == id }
             sessions.append(.init(id: id, title: title))
             verdicts = [:]
         case .checked(let criterion, let passed, let seen):
@@ -168,7 +241,7 @@ public struct ProductTask: Identifiable, Equatable, Sendable {
             if pullRequests[index].isMerged {
                 pullRequests[index].mergedAt = pullRequests[index].mergedAt ?? mergedAt ?? (isNew ? nil : event.date)
             }
-        case .again(let criterion): verdicts[criterion] = nil
+        case .again(let criterion), .headChanged(let criterion): verdicts[criterion] = nil
         case .delivered(let version): delivery = .init(version: version, date: event.date)
         case .reopened:
             if delivery != nil { verdicts = [:] }
@@ -189,6 +262,7 @@ extension ProductTask.Event {
     fileprivate var rewrites: Bool {
         switch change {
         case .note, .learned: false
+        case .session, .associated, .revertedLinks: true
         default: by != .nirux
         }
     }
