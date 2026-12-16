@@ -22,6 +22,7 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         var settingsAgyMode: @MainActor () -> AgyLaunchMode = { .auto }
         /// Why tasks shown in Nirux Cloud can't reach the server.
         var cloudProblem: @MainActor () async -> String? = { nil }
+        var cloudServer: @MainActor () -> URL? = { nil }
         /// Settings › Nirux Cloud, "Show all my spaces": on, this space's
         /// switch stays on.
         var showsAllSpaces: @MainActor () -> Bool = { false }
@@ -46,6 +47,9 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
     let knowledgeSwitch = NSSwitch()
     let cloudSwitch = NSSwitch()
     let profilesSwitch = NSSwitch()
+    let leadProfileSwitch = NSSwitch()
+    private let leadScope = NSTextField(wrappingLabelWithString: "")
+    private var leadServer: URL?
     let tableView = NSTableView()
     let addButton = NSButton(title: "Add Variable", target: nil, action: nil)
     let removeButton = NSButton(title: "Remove", target: nil, action: nil)
@@ -102,10 +106,18 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         cloudSwitch.toolTip = everySpace ? "On for every space: Settings › Nirux Cloud › Show all my spaces" : nil
         profilesSwitch.isEnabled = loaded.isWritable && cloudSwitch.state == .on
         profilesSwitch.state = cloudSwitch.state == .on && loaded.defaults.cloudAgentProfiles == true ? .on : .off
+        leadServer = actions.cloudServer()
+        let consent = leadServer.map { CloudPresence.leadID(spaceID: spaceID, server: $0) }
+        let allowed = consent != nil && loaded.defaults.cloudLeadProfileID == consent
+        leadProfileSwitch.state = allowed ? .on : .off
+        leadProfileSwitch.isEnabled = loaded.isWritable && NiruxShellView.spaceCanHaveLead(spaceID)
+            && (allowed || (cloudSwitch.state == .on && leadServer != nil))
+        leadScope.stringValue = leadServer.map { "Paired iPhones on \(CloudSettingsPane.name($0))" } ?? "Connect a server in Settings › Nirux Cloud."
+        if allowed && cloudSwitch.state == .off { leadScope.stringValue += " · Paused while space sharing is off" }
         refreshCloudProblem()
     }
 
-    func refreshCloudProblem() {
+    private func refreshCloudProblem() {
         cloudProblemRead?.cancel()
         cloudProblemRead = nil
         cloudProblemLabel.isHidden = true
@@ -248,7 +260,10 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         var defaults = loaded.defaults
         // Off is the default: nothing is written for it.
         defaults.cloudJournal = sender.state == .on ? true : nil
-        if sender.state == .off { defaults.cloudAgentProfiles = nil }
+        if sender.state == .off {
+            defaults.cloudAgentProfiles = nil
+            defaults.cloudLeadProfileID = nil
+        }
         guard defaults != loaded.defaults else { return }
         write(defaults)
         refreshCloudSwitch()
@@ -259,6 +274,15 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         var defaults = loaded.defaults
         defaults.cloudAgentProfiles = sender.state == .on ? true : nil
         write(defaults)
+    }
+
+    @objc func leadProfileChanged(_ sender: NSSwitch) {
+        guard sender.isEnabled, let server = leadServer, server == actions.cloudServer(),
+              sender.state == .off || cloudSwitch.state == .on else { return refreshCloudSwitch() }
+        var defaults = loaded.defaults
+        defaults.cloudLeadProfileID = sender.state == .on ? CloudPresence.leadID(spaceID: spaceID, server: server) : nil
+        write(defaults)
+        refreshCloudSwitch()
     }
 
     @objc func manageSpacesChanged(_ sender: NSSwitch) {
@@ -473,8 +497,15 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         let profiles = switchRow(
             profilesSwitch, action: #selector(profilesChanged(_:)), title: "Include read-only agent profiles on iPhone",
             hint: "In this shared space, show promoted agents even without a conversation. Paired iPhones see the name, space, "
-                + "appearance, CLI and status. Profiles share no messages or terminal history and allow no commands. Leads stay private."
+                + "appearance, CLI and status. Profiles share no messages or terminal history and allow no commands. The Lead has a separate switch."
         )
+        let lead = switchRow(
+            leadProfileSwitch, action: #selector(leadProfileChanged(_:)), title: "Show a read-only Lead card on iPhone",
+            hint: "While this space shares tasks and has a Lead, show only “Lead” and the space. "
+                + "Activity and conversations stay private. No replies or commands. Off by default, even with Show all my spaces.",
+            note: leadScope
+        )
+        lead.isHidden = !NiruxShellView.spaceCanHaveLead(spaceID)
 
         let header = NSTextField(labelWithString: "Environment")
         header.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
@@ -527,7 +558,7 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         environment.alignment = .leading
         environment.spacing = 8
 
-        let stack = NSStackView(views: [bannerLabel, form, formHint, followUp, relaunch, manageSpaces, models, knowledge, cloud, profiles, environment])
+        let stack = NSStackView(views: [bannerLabel, form, formHint, followUp, relaunch, manageSpaces, models, knowledge, cloud, profiles, lead, environment])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 14

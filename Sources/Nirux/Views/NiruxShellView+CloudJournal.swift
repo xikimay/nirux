@@ -11,6 +11,7 @@ final class CloudJournalCenter {
     struct Sharing: Equatable {
         let tasks: Bool?
         let profiles: Bool
+        let leadID: String?
     }
     var settings: [String: FileBackedValue<Sharing>] = [:]
     /// Settings › Nirux Cloud's server, read again each minute: it is in
@@ -32,6 +33,7 @@ final class CloudJournalCenter {
     var directServers: Set<URL> = []
     var mail: [UUID: DirectMailbox] = [:]
     var protocolRequests: [URL: UUID] = [:]
+    var protocolRefresh: [URL: (next: Date, profileSpaces: Set<String>)] = [:]
     /// The next sync while Nirux is in the background, and the activity
     /// that keeps App Nap from putting off one due soon.
     var awayTick: (id: UUID, at: Date, activity: NSObjectProtocol?)?
@@ -64,6 +66,7 @@ final class CloudJournalCenter {
         tokens[server] = nil
         turnedDown[server] = nil
         protocolRequests[server] = nil
+        protocolRefresh[server] = nil
         protocols[server] = nil
         presence[server]?.supported = false
         directServers.remove(server)
@@ -85,7 +88,7 @@ extension NiruxShellView {
 
     func cloudSharing(inSpace spaceID: String) -> CloudJournalCenter.Sharing {
         if let setting = cloudJournalCenter.settings[spaceID] { return setting.value }
-        guard let store = SpaceDefaultsStore(spaceID: spaceID) else { return .init(tasks: false, profiles: false) }
+        guard let store = SpaceDefaultsStore(spaceID: spaceID) else { return .init(tasks: false, profiles: false, leadID: nil) }
         let setting = FileBackedValue<CloudJournalCenter.Sharing>(url: store.fileURL, read: { _ in
             let loaded = store.load()
             let hasUnknownValue = if case .readOnly(.unknownSettings(let names)) = loaded.status {
@@ -93,7 +96,8 @@ extension NiruxShellView {
             } else { false }
             return .init(
                 tasks: loaded.isRead && !hasUnknownValue ? loaded.defaults.showsTasksInCloud : nil,
-                profiles: loaded.isRead && loaded.defaults.cloudAgentProfiles == true
+                profiles: loaded.isRead && loaded.defaults.cloudAgentProfiles == true,
+                leadID: loaded.status == .loaded && loaded.defaults.hasTeam ? loaded.defaults.cloudLeadProfileID : nil
             )
         }, write: { _, _ in })
         cloudJournalCenter.settings[spaceID] = setting
@@ -113,11 +117,7 @@ extension NiruxShellView {
         let now = Date()
         let shown = workspaces.filter { showsInCloud($0) == true }
         // Unknown while the state can't be read: nothing moves.
-        let needsPresence = cloudJournalCenter.presence.values.contains(where: \.pending)
-            || workspaces.contains { $0.isResident && !$0.isLead && !$0.isClosing && cloudHolds($0)
-                && cloudSharing(inSpace: $0.profileID).profiles
-                && (cloudJournalCenter.showsAllSpaces || showsTasksInCloud(inSpace: $0.profileID) == true) }
-        guard let server = shown.isEmpty && !needsPresence ? .some(nil) : cloudJournalServer(now: now) else { return }
+        guard let server = shown.isEmpty && !needsCloudPresence ? .some(nil) : cloudJournalServer(now: now) else { return }
         // Another server set, or none: the task starts over there. A switch
         // that can't be read leaves it as it is.
         for workspace in workspaces {
@@ -477,7 +477,7 @@ extension NiruxShellView {
                 return awayDue(journal, works: works, now: now)
             }
         } + center.retiring.compactMap { awayDue($0, works: false, now: now) }
-        let shows = !center.retiring.isEmpty || workspaces.contains { showsInCloud($0) == true }
+        let shows = !center.retiring.isEmpty || workspaces.contains { showsInCloud($0) == true } || needsCloudPresence
         guard stuckWatchTimer != nil,
               let due = (dues + (soon && shows ? [now.addingTimeInterval(Self.heartbeatInterval)] : [])).min(),
               center.awayTick.map({ due < $0.at || $0.at <= now }) ?? true
@@ -547,7 +547,8 @@ extension NiruxShellView {
         case .read?: nil
         case .start?, .write?, .resume?: retry
         }
-        let direct = center.mail[journal.line.key].map { max(soon, $0.next) }
+        let checksMail = center.directServers.contains(journal.server) || journal.retiredAt != nil
+        let direct = checksMail ? center.mail[journal.line.key].map { max(soon, $0.next) } : nil
         let asked = version == nil ? center.retryAt[journal.server.absoluteString] : nil
         let holds = [center.retryAt[id], asked, center.turnedDown[journal.server]?.until]
         return [due, direct].compactMap { $0 }.min().map { ([$0] + holds).compactMap { $0 }.max() ?? $0 }
@@ -571,7 +572,7 @@ extension NiruxShellView {
         guard let state = Persistence.load() else { return center.server.map(\.url) }
         let url = state.settings?.cloudServer.flatMap(NiruxCloud.serverURL)
         if let previous = center.server, previous.url != url, let settings = spaceSettings, settings.selectedTab == .defaults {
-            settings.defaults.refreshCloudProblem()
+            settings.defaults.refreshCloudSwitch()
         }
         center.server = (url, now)
         return url
@@ -645,16 +646,27 @@ extension NiruxShellView {
         return isTask
     }
 
-    /// Whether `server` keeps tasks a Mac runs, once it said: asked once
-    /// per launch, again a minute after it couldn't answer, and every ten
-    /// minutes while it speaks less than `cloudProtocol`.
+    /// Optional features can change without a protocol bump. Keep using the
+    /// last answer during refresh, checking sooner for newly shared profiles.
     func speaksMacTasks(_ server: URL, client: NiruxCloudClient, now: Date) -> Bool {
         let center = cloudJournalCenter
         let id = server.absoluteString
-        let isDue = center.protocolRequests[server] == nil && center.retryAt[id].map { $0 <= now } ?? true
         let speaks = center.protocols[server].map { $0 >= 2 } ?? false
-        if let version = center.protocols[server], version >= Self.cloudProtocol || !isDue { return speaks }
-        guard isDue else { return speaks }
+        guard center.protocolRequests[server] == nil, center.retryAt[id].map({ $0 <= now }) ?? true else { return speaks }
+        let fresh = center.protocols[server] != nil && center.retryAt[id] == nil
+            && center.protocolRefresh[server].map { now < $0.next } == true
+        if fresh, center.presence[server]?.supported == true { return speaks }
+        let residents = workspaces.lazy.filter {
+            $0.isResident && !$0.isLead && !$0.isClosing && ($0.cloudTask?.server ?? center.server?.url) == server
+        }
+        let profileSpaces = Set(residents.map(\.profileID)).filter { space in
+            let sharing = cloudSharing(inSpace: space)
+            return sharing.profiles && (center.showsAllSpaces || sharing.tasks == true)
+        }
+        if fresh, let last = center.protocolRefresh[server], profileSpaces.isSubset(of: last.profileSpaces) {
+            if profileSpaces != last.profileSpaces { center.protocolRefresh[server]?.profileSpaces = profileSpaces }
+            return speaks
+        }
         let request = UUID()
         center.protocolRequests[server] = request
         Task {
@@ -670,9 +682,10 @@ extension NiruxShellView {
                 if capabilities.directMessagesV1 == true { center.directServers.insert(server) } else { center.directServers.remove(server) }
                 center.protocols[server] = version
                 if version < 2 { Self.cloudJournalLogger.notice("server speaks protocol \(version, privacy: .public): no task shown") }
-                if version < Self.cloudProtocol { center.retryAt[id] = Date().addingTimeInterval(600) }
+                center.retryAt[id] = nil
+                center.protocolRefresh[server] = (now.addingTimeInterval(600), profileSpaces)
             case .failure(let error):
-                if !noteTurnedDown(error, sentWith: client.token, to: server) { center.retryAt[id] = Date().addingTimeInterval(60) }
+                if !noteTurnedDown(error, sentWith: client.token, to: server) { center.retryAt[id] = now.addingTimeInterval(60) }
             }
             followCloudJournalsAway(soon: true)
         }

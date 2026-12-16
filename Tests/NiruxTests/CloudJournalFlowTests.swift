@@ -421,7 +421,166 @@ final class CloudJournalFlowTests: XCTestCase {
         }
     }
 
-    func testPresenceRetriesOnlyTheLatestSharingDecisionAndNeverPublishesTheLead() throws {
+    private func set(_ control: NSSwitch, _ on: Bool) {
+        XCTAssertTrue(control.isEnabled)
+        control.state = on ? .on : .off
+        control.sendAction(control.action, to: control.target)
+    }
+
+    func testLeadAloneSharesOnlyItsCardWithExplicitConsentAndRenewsWhileAway() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let center = shell.cloudJournalCenter
+            let lead = try harness.makeLead()
+            let workspace = lead.workspace
+            workspace.title = "Private conversation and permission"
+            workspace.character = .init(shape: .shield, light: .coral)
+            let store = try XCTUnwrap(SpaceDefaultsStore(spaceID: lead.space))
+            let cloud = JournalCloud()
+            cloud.version = 7
+            cloud.direct = true
+            let token = NiruxCloud.ServiceToken(clientID: "test", clientSecret: "test")
+            shell.sideEffects.cloudToken = { _ in token }
+            shell.sideEffects.cloudTransport = { request in try await MainActor.run { try cloud.answer(request) } }
+            let app = NiruxApp()
+            app.shell = shell
+            defer { app.shell = nil }
+
+            shell.showSpaceSettings(profileID: lead.space, tab: .defaults)
+            let pane = try XCTUnwrap(shell.spaceSettings).defaults
+            let toggle = pane.leadProfileSwitch
+            XCTAssertFalse(toggle.isEnabled)
+            XCTAssertTrue(app.writeCloudServer(Self.server))
+            XCTAssertFalse(toggle.isEnabled)
+            set(pane.cloudSwitch, true)
+            XCTAssertEqual(toggle.state, .off)
+            XCTAssertFalse(shell.workspaces.contains { shell.showsInCloud($0) == true })
+            XCTAssertFalse(shell.needsCloudPresence)
+            set(toggle, true)
+            let id = try XCTUnwrap(store.load().defaults.cloudLeadProfileID)
+            XCTAssertNil(store.load().defaults.cloudAgentProfiles)
+            XCTAssertTrue(id.hasPrefix("lead-"))
+            XCTAssertFalse(id.contains(workspace.id))
+            XCTAssertTrue(shell.needsCloudPresence)
+            XCTAssertFalse(NiruxShellView.isTask(workspace))
+            XCTAssertEqual(shell.showsInCloud(workspace), false)
+            shell.startStuckWatch()
+            defer {
+                shell.stopStuckWatch()
+                shell.stopCloudJournalsAway()
+            }
+            shell.followCloudJournalsAway(soon: true)
+            XCTAssertNotNil(center.awayTick)
+            let empty = ProcessSnapshot(entries: [])
+            harness.waitUntil("the older server has no profiles") {
+                shell.syncCloudJournalsAway(snapshot: empty)
+                return center.protocols[Self.server] == 7
+            }
+            XCTAssertTrue(cloud.snapshots.isEmpty)
+            cloud.supportsPresence = true
+            center.recheck(Self.server)
+            harness.waitUntil("the Lead alone is visible without a process table") {
+                shell.syncCloudJournalsAway(snapshot: empty)
+                return cloud.snapshots.last?.count == 1
+            }
+            let row = try XCTUnwrap(cloud.snapshots.last?.first)
+            XCTAssertEqual(Set(row.allKeys.compactMap { $0 as? String }), ["id", "title", "space"])
+            XCTAssertEqual(row["id"] as? String, id)
+            XCTAssertEqual(row["title"] as? String, "Lead")
+            let space = try XCTUnwrap(row["space"] as? NSDictionary)
+            XCTAssertEqual(Set(space.allKeys.compactMap { $0 as? String }), ["id", "name", "order"])
+            XCTAssertEqual(space["id"] as? String, lead.space)
+            XCTAssertEqual(space["name"] as? String, "Tools")
+            let presence = try XCTUnwrap(center.presence[Self.server])
+            XCTAssertTrue(presence.journals.isEmpty)
+            XCTAssertTrue(cloud.journalOnly.isEmpty)
+            let client = NiruxCloudClient(server: Self.server, token: token, transport: shell.sideEffects.cloudTransport)
+            let later = Date().addingTimeInterval(60)
+            harness.waitUntil("the same card renewed before the two-minute expiry") {
+                shell.syncCloudPresence(server: Self.server, client: client, snapshot: empty, now: later)
+                return cloud.snapshots.count == 2
+            }
+            XCTAssertEqual(cloud.snapshots.first, cloud.snapshots.last)
+            XCTAssertEqual(cloud.sources.first, cloud.sources.last)
+            XCTAssertEqual(cloud.revisions, [1, 2])
+
+            set(toggle, false)
+            harness.waitUntil("the last card withdrawn") {
+                shell.syncCloudJournalsAway(snapshot: empty)
+                return cloud.snapshots.last?.isEmpty == true && !presence.pending
+            }
+            XCTAssertFalse(shell.needsCloudPresence)
+            XCTAssertNil(store.load().defaults.cloudLeadProfileID)
+            set(toggle, true)
+            sync(harness, until: "the same card back") { cloud.snapshots.last == [row] }
+            set(pane.cloudSwitch, false)
+            sync(harness, until: "space sharing withdrawn") { !presence.pending }
+            XCTAssertNil(store.load().defaults.cloudLeadProfileID)
+            XCTAssertTrue(cloud.snapshots.last?.isEmpty == true)
+            XCTAssertTrue(cloud.requests.allSatisfy { $0 == "GET /protocol" || $0.hasPrefix("PUT /agents/") })
+            XCTAssertTrue(cloud.started.isEmpty && cloud.entries.isEmpty && cloud.polls == 0)
+            XCTAssertNil(workspace.cloudJournal)
+        }
+    }
+
+    func testAgentProfilesAndShowAllDoNotGrantOrTransferLeadConsent() throws {
+        try withTask(.agy, workerCommand: { $0.command(named: "agy") }) { harness, task, cloud, _ in
+            let shell = harness.shell
+            let app = NiruxApp()
+            app.shell = shell
+            defer { app.shell = nil }
+            let lead = try XCTUnwrap(shell.leadWorkspace(inSpace: task.profileID))
+            lead.isResident = true
+            task.isResident = true
+            cloud.version = 7
+            cloud.supportsPresence = true
+            XCTAssertTrue(app.writeCloudAllSpaces(true))
+            try allowProfiles(task)
+            shell.showSpaceSettings(profileID: task.profileID, tab: .defaults)
+            let pane = try XCTUnwrap(shell.spaceSettings).defaults
+            let toggle = pane.leadProfileSwitch
+            XCTAssertEqual(pane.profilesSwitch.state, .on)
+            XCTAssertTrue(toggle.isEnabled && toggle.state == .off)
+            sync(harness, until: "only Antigravity") { cloud.snapshots.last?.count == 1 }
+            XCTAssertEqual(cloud.snapshots.last?.first?["id"] as? String, task.id)
+            set(toggle, true)
+            sync(harness, until: "the Lead too") { cloud.snapshots.last?.count == 2 }
+            let id = try XCTUnwrap(shell.cloudSharing(inSpace: task.profileID).leadID)
+            let otherSpace = shell.workspaceStore.createProfile(named: "Other", select: false)
+            lead.profileID = otherSpace.id
+            defer { lead.profileID = task.profileID }
+            sync(harness, until: "another space did not inherit the card") { cloud.snapshots.last?.count == 1 }
+            lead.profileID = task.profileID
+            sync(harness, until: "back in the shared space") { cloud.snapshots.last?.count == 2 }
+            lead.isClosing = true
+            defer { lead.isClosing = false }
+            sync(harness, until: "the closing Lead withdrawn") { cloud.snapshots.last?.count == 1 }
+            lead.isClosing = false
+            let other = URL(string: "https://other.invalid")!
+            let next = JournalCloud()
+            next.version = 7
+            next.supportsPresence = true
+            shell.sideEffects.cloudToken = { _ in .init(clientID: "test", clientSecret: "test") }
+            shell.sideEffects.cloudTransport = { request in try await MainActor.run { try next.answer(request) } }
+            XCTAssertTrue(app.writeCloudServer(other))
+            XCTAssertEqual(toggle.state, .off)
+            sync(harness, until: "only ordinary profiles on the new server") { next.snapshots.last?.count == 1 }
+            XCTAssertEqual(next.snapshots.last?.first?["id"] as? String, task.id)
+            set(toggle, true)
+            sync(harness, until: "new server explicitly enabled") { next.snapshots.last?.count == 2 }
+            XCTAssertNotEqual(shell.cloudSharing(inSpace: task.profileID).leadID, id)
+            XCTAssertTrue(app.writeCloudAllSpaces(false))
+            sync(harness, until: "the space hidden") { next.snapshots.last?.isEmpty == true }
+            XCTAssertTrue(toggle.isEnabled, "the permission can still be revoked while paused")
+            set(toggle, false)
+            XCTAssertNil(shell.cloudSharing(inSpace: task.profileID).leadID)
+            XCTAssertTrue(app.writeCloudAllSpaces(true))
+            sync(harness, until: "the Lead stays private") { next.snapshots.last?.count == 1 }
+            XCTAssertEqual(next.snapshots.last?.first?["id"] as? String, task.id)
+        }
+    }
+
+    func testPresenceRetriesOnlyTheLatestSharingDecisionAndKeepsTheLeadPrivateByDefault() throws {
         try withTask(.agy, workerCommand: { $0.command(named: "agy") }) { harness, task, cloud, _ in
             let center = harness.shell.cloudJournalCenter
             center.showsAllSpaces = true
@@ -1840,6 +1999,121 @@ final class CloudJournalFlowTests: XCTestCase {
         }
     }
 
+    private func restoredClaude(_ task: WorkspaceState, _ harness: UIFlowHarness, _ cloud: JournalCloud) throws -> CloudJournal {
+        task.isResident = true
+        try show(task, true)
+        try allowProfiles(task)
+        cloud.version = 7
+        cloud.supportsPresence = true
+        cloud.direct = true
+        let pty = try XCTUnwrap(task.columns.first?.pty)
+        let front = try XCTUnwrap(pty.foregroundProcess(snapshot: harness.shownReading()))
+        XCTAssertNil(pty.agentTurnEmitter)
+        let journal = CloudJournal(
+            server: Self.server, title: task.title, agent: .claude,
+            line: .init(key: UUID()).after(.launched(keys: UUID())).after(.started(taskID: "task_1")),
+            questionOwner: .init(shellPID: try XCTUnwrap(pty.shellPID), process: front.instance, turnEndedAt: 10), cwd: task.cwd
+        )
+        return try JSONDecoder().decode(CloudJournal.self, from: JSONEncoder().encode(journal)).relaunched
+    }
+
+    func testReturnedClaudeLinksItsRestoredJournalWithoutDeliveringAnAnswer() throws {
+        try withClaudeTask { harness, task, cloud, worker in
+            let shell = harness.shell
+            let original = try restoredClaude(task, harness, cloud)
+            task.cloudJournal = original
+            guard case .returned? = shell.cloudAgent(in: task, snapshot: harness.shownReading()) else { return XCTFail("Expected returned") }
+            shell.sideEffects.pasteCloudAnswer = { _, _, _, _ in XCTFail("A restored answer needs a click") }
+            let wait = "turn-10000"
+            cloud.open(wait)
+            let answer = cloud.answer("Keep for the original turn", to: wait)
+            waitForAnswer(answer, in: task, harness)
+            for title in ["Original", "Renamed"] {
+                task.title = title
+                sync(harness, until: "published \(title)") { cloud.snapshots.last?.first?["title"] as? String == title }
+                let profile = try XCTUnwrap(cloud.snapshots.last?.first)
+                XCTAssertEqual(profile["journal"] as? String, original.line.key.uuidString.lowercased())
+                XCTAssertEqual(profile["thread"] as? Bool, true)
+                XCTAssertNil(profile["resumeTarget"])
+                XCTAssertNil(shell.cloudJournalCenter.workers[original.line.key])
+                guard case .returned? = shell.cloudAgent(in: task, snapshot: harness.shownReading()) else { return XCTFail("Lost owner") }
+                XCTAssertEqual(task.cloudJournal?.line.taskID, original.line.taskID)
+                XCTAssertEqual(task.cloudJournal?.questionOwner, original.questionOwner)
+                XCTAssertEqual(task.cloudJournal?.line.runner?.waits, [wait])
+                XCTAssertEqual(task.cloudJournal?.line.runner?.toGive.first?.seq, answer)
+                XCTAssertNil(task.cloudJournal?.conversation)
+                XCTAssertNil(task.cloudJournal?.pendingPaste)
+            }
+            XCTAssertEqual(cloud.entries.filter { $0.type.hasPrefix("wait.") }.map(\.type), ["wait.opened"])
+            XCTAssertTrue(cloud.started.isEmpty)
+            XCTAssertEqual(cloud.polls, 0)
+            XCTAssertTrue(worker.input.isEmpty)
+        }
+    }
+
+    func testReturnedClaudeRequiresTheOriginalTerminalProcessAndConversation() throws {
+        try withClaudeTask { harness, task, cloud, _ in
+            let shell = harness.shell
+            let original = try restoredClaude(task, harness, cloud)
+            let owner = try XCTUnwrap(original.questionOwner)
+            let column = try XCTUnwrap(task.columns.first)
+            let worker = try XCTUnwrap(column.agentUUID)
+            let presence = try CloudPresence(server: Self.server)
+            presence.supported = true
+            shell.cloudJournalCenter.presence[Self.server] = presence
+            let client = NiruxCloudClient(
+                server: Self.server, token: .init(clientID: "test", clientSecret: "test"), transport: shell.sideEffects.cloudTransport
+            )
+            @MainActor func check(_ title: String, linked: Bool = false, change: (inout CloudJournal) -> Void) {
+                var journal = original
+                change(&journal)
+                task.cloudJournal = journal
+                task.title = title
+                harness.waitUntil(title) {
+                    shell.syncCloudPresence(server: Self.server, client: client, snapshot: harness.shownReading(), now: Date())
+                    return cloud.snapshots.last?.first?["title"] as? String == title
+                }
+                let profile = cloud.snapshots.last?.first
+                XCTAssertEqual(profile?["thread"] as? Bool == true, linked, title)
+                XCTAssertNil(profile?["resumeTarget"])
+                XCTAssertEqual(task.cloudJournal, journal)
+            }
+            check("Same Claude", linked: true) { _ in }
+            check("Unconfirmed journal") { $0.line = .init(key: UUID()) }
+            check("Unknown owner") { $0.questionOwner = nil }
+            check("Reused PID") {
+                let prior = ProcessInstance(pid: owner.process.pid, startedAt: owner.process.startedAt - 1)
+                $0.questionOwner = .init(shellPID: owner.shellPID, process: prior, turnEndedAt: 10)
+            }
+            check("Lost journal") { $0.apply(.lost) }
+            check("Interrupted paste") { $0.pendingPaste = 2 }
+            task.addColumn()
+            harness.waitUntil("the other shell") { task.columns.count == 2 && task.columns.last?.pty?.shellPID != nil }
+            let other = try XCTUnwrap(task.columns.last?.pty?.shellPID)
+            check("Another terminal") { $0.questionOwner = .init(shellPID: other, process: owner.process, turnEndedAt: 10) }
+            let session = UUID().uuidString
+            let binding = CloudJournal.Conversation(worker: worker, session: session, target: UUID(), process: owner.process)
+            check("Unconfirmed session") { $0.conversation = binding }
+            let snapshot = harness.shownReading()
+            let front = try XCTUnwrap(column.pty?.foregroundProcess(snapshot: snapshot))
+            _ = column.admitClaudeHook(.init(kind: .claude, name: .sessionStart, agentUUID: worker, sessionID: session,
+                                             emitterProcess: owner.process, timestamp: Date().timeIntervalSince1970),
+                                       foregroundProcess: front, snapshot: snapshot)
+            check("Confirmed session", linked: true) { $0.conversation = binding }
+            check("No proof for a new session") { _ in }
+            check("Other conversation") {
+                $0.conversation = .init(worker: worker, session: UUID().uuidString, target: binding.target, process: owner.process)
+            }
+            check("Other worker") {
+                $0.conversation = .init(worker: UUID().uuidString, session: session, target: binding.target, process: owner.process)
+            }
+            check("Unverified process") {
+                $0.conversation = binding
+                $0.conversation?.process = nil
+            }
+        }
+    }
+
     func testARelaunchedJournalUpdatesItsRoleWithoutMovingTheQuestionToAnotherShell() throws {
         try withClaudeTask { harness, task, cloud, worker in
             cloud.version = 7
@@ -2591,6 +2865,10 @@ private final class JournalCloud {
             "from": "user", "text": text, "answers": wait, "images": images.map(\.uuidString)
         ]))
         return entries.count
+    }
+
+    func open(_ wait: String) {
+        entries.append(Entry(seq: entries.count + 1, type: "wait.opened", fields: ["wait": wait]))
     }
 
     func answer(_ request: URLRequest) throws -> (Data, URLResponse) {

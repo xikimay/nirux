@@ -44,12 +44,13 @@ extension NiruxCloud {
             /// (the API's own 404), or never to be started there (a 400 with
             /// its reason, 413 or 422 on the start).
             case lost
-            /// Read the last role without resuming or closing any waits.
+            /// A phone links the role to a journal in the same space. Read
+            /// both without resuming or closing any waits.
             case readRole([Entry])
             /// The whole journal, with the agent at `stops`.
             case resumed([Entry], at: [Runner.Stop])
             case read([Entry])
-            /// Until resume, keep messages, steps and changes to a known role.
+            /// Until resume, keep messages, steps and changes to a known role or space.
             /// The caller reports the other state again once the runner resumes.
             case agent(Runner.Event)
 
@@ -77,8 +78,8 @@ extension NiruxCloud {
         private var keptCount = 0
         /// Nil after a restart until the terminal's stops are known.
         public private(set) var runner: Runner? = Runner()
-        private var roleBeforeResume: PublishedRole?
-        public var needsRoleRead: Bool { step == .resume && roleBeforeResume == nil }
+        private var metadataBeforeResume: TaskMetadata?
+        public var needsRoleRead: Bool { step == .resume && metadataBeforeResume == nil }
         public private(set) var isLost = false
 
         /// `key`: a new UUID for each task.
@@ -109,21 +110,24 @@ extension NiruxCloud {
             case .lost:
                 next.isLost = true
                 next.runner = nil
-                next.roleBeforeResume = nil
+                next.metadataBeforeResume = nil
                 next.kept = []
             case .readRole(let journal):
                 guard needsRoleRead else { return self }
-                next.roleBeforeResume = PublishedRole(in: journal)
+                next.metadataBeforeResume = TaskMetadata(in: journal)
             case .resumed(let journal, let stops):
                 guard runner == nil, kept.isEmpty else { return self }
                 let (resumed, write) = Runner.resuming(journal, at: stops)
-                next.roleBeforeResume = nil
+                next.metadataBeforeResume = nil
                 next.runner = resumed
                 next.keep(write)
             case .read(let entries):
                 next.runner = runner.map { entries.reduce($0) { $0.after(.journal($1)).runner } }
             case .agent(.role(let role)) where runner == nil:
-                guard let write = next.roleBeforeResume?.update(role), !write.isEmpty else { return self }
+                guard let write = next.metadataBeforeResume?.update(role: role), !write.isEmpty else { return self }
+                next.keep(write)
+            case .agent(.space(let space)) where runner == nil:
+                guard let write = next.metadataBeforeResume?.update(space: space), !write.isEmpty else { return self }
                 next.keep(write)
             case .agent(let event) where runner == nil && event.writesAlone:
                 next.keep(Runner().after(event).write)

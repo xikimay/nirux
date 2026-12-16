@@ -85,6 +85,8 @@ struct SpaceDefaults: Equatable, Sendable {
     /// (docs/nirux-cloud.md). Nil: off.
     var cloudJournal: Bool?
     var cloudAgentProfiles: Bool?
+    /// Only the Lead card explicitly enabled for this space and server.
+    var cloudLeadProfileID: String?
 
     var keepsConversationCopies: Bool { keepsConversations ?? true }
 
@@ -317,7 +319,7 @@ extension SpaceDefaults: Codable {
         case leadFreshStart, tasksManageSpaces, dayPlan, team
         case claudeModelSplit, taskBudget, knowledgeBricks
         case claudeTrustsRepositories, claudeDeniesIrreversible, claudeSandbox, claudeAllow, claudeEnvironment
-        case keepsConversations, cloudJournal, cloudAgentProfiles
+        case keepsConversations, cloudJournal, cloudAgentProfiles, cloudLeadProfileID
     }
 
     private struct StoredVariable: Codable {
@@ -360,6 +362,7 @@ extension SpaceDefaults: Codable {
         keepsConversations = (try? container.decodeIfPresent(Bool.self, forKey: .keepsConversations)) ?? nil
         cloudJournal = (try? container.decodeIfPresent(Bool.self, forKey: .cloudJournal)) ?? nil
         cloudAgentProfiles = try? container.decodeIfPresent(Bool.self, forKey: .cloudAgentProfiles)
+        cloudLeadProfileID = try? container.decodeIfPresent(String.self, forKey: .cloudLeadProfileID)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -399,5 +402,6 @@ extension SpaceDefaults: Codable {
         try container.encodeIfPresent(keepsConversations, forKey: .keepsConversations)
         try container.encodeIfPresent(cloudJournal, forKey: .cloudJournal)
         try container.encodeIfPresent(cloudAgentProfiles, forKey: .cloudAgentProfiles)
+        try container.encodeIfPresent(cloudLeadProfileID, forKey: .cloudLeadProfileID)
     }
 }

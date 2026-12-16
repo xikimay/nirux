@@ -52,7 +52,7 @@ struct AgentTitle: View {
         layout {
             AgentBadge(
                 character: agent.character, state: activity.pose, side: 60,
-                moves: animates && visible && activity != .unknown && activity != .stopped
+                moves: animates && visible && activity != .unknown && activity != .stopped, isLead: agent.isLead
             )
             VStack(alignment: .leading, spacing: 4) {
                 Text(agent.title)
@@ -60,7 +60,8 @@ struct AgentTitle: View {
                     .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 HStack(spacing: 5) {
                     Image(systemName: "square.stack.3d.up").accessibilityHidden(true)
-                    Text("\(agent.space?.name ?? "No Space") · \(agent.agentName)")
+                    let space = agent.space?.name ?? "No Space"
+                    Text(agent.isLead ? space : "\(space) · \(agent.agentName)")
                         .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                     Image(systemName: agent.task?.owner != .cloud ? "laptopcomputer" : "cloud")
                         .accessibilityLabel(agent.task?.owner != .cloud ? "on your Mac" : "online")
@@ -70,8 +71,8 @@ struct AgentTitle: View {
                 let details = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 5))
                 details {
                     HStack(spacing: 5) {
-                        Image(systemName: activity.symbol).accessibilityHidden(true)
-                        Text(activity.title)
+                        Image(systemName: agent.isLead ? "lock" : activity.symbol).accessibilityHidden(true)
+                        Text(agent.isLead ? "Read-only" : activity.title)
                     }
                     .foregroundStyle(activity.tint)
                     .layoutPriority(1)

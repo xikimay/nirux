@@ -23,6 +23,10 @@ enum AgentRow: Identifiable {
         if case .journal(_, let task) = self { task } else { nil }
     }
 
+    var isLead: Bool {
+        if case .card(let card) = self { card.isLead } else { false }
+    }
+
     var title: String {
         switch self {
         case .journal(_, let task): task.title
