@@ -259,6 +259,9 @@ final class ProductLinearTests: XCTestCase {
             XCTAssertTrue(showsTheIssue(sameKey), "offline, the same key still shows it")
 
             keys.fail(reads: true)
+            sameKey.readLinear(at: sameKey.linear.next)
+            XCTAssertFalse(showsTheIssue(sameKey), "in an open sheet too, once no key can be told")
+            XCTAssertNotNil(UIFlowHarness.descendant(of: sameKey, as: NSButton.self) { $0.title == "Disconnect…" }, "the key may still be there")
             let noKeychain = try reopenedOffline(harness, over: copy, of: store)
             XCTAssertTrue(shows("The Keychain doesn’t answer", in: noKeychain))
             XCTAssertFalse(showsTheIssue(noKeychain))
