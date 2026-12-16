@@ -15,6 +15,12 @@ extension ProductRegisterView {
         let issue: String
         let stage: Item.Stage
         let status: LinearIssue.State
+
+        /// Away from the main actor: the Keychain may ask the user first.
+        func key(_ keys: any LinearKeyStore) async throws -> String {
+            guard let key = try keys.key(for: workspace) else { throw LinearClient.Failure.keyRefused }
+            return key
+        }
     }
 
     var linearSyncFile: URL { store.fileURL.deletingLastPathComponent().appendingPathComponent("linear-sync.json") }
@@ -26,7 +32,7 @@ extension ProductRegisterView {
         return linear.sync.step(for: issue, at: item.stage)
     }
 
-    /// Those just read, and only over what Linear said then.
+    /// Sends one status, over what was just read: the next one waits for another reading.
     func tellLinear(of ids: [UUID]) {
         var words: [LinearWord] = []
         for item in ids.compactMap(register.item) {
@@ -34,7 +40,6 @@ extension ProductRegisterView {
             switch linearStep(item) {
             case .send where linear.refusals[item.id]?.stage == item.stage: continue
             case .send(let status):
-                linear.sync.ask(status, of: issue)
                 words.append(.init(workspace: workspace, access: access, item: item.id, issue: issue.id, stage: item.stage, status: status))
             case .agree: linear.sync.agree(on: issue, at: item.stage)
             case .none, .conflict: break
@@ -42,23 +47,36 @@ extension ProductRegisterView {
             linear.refusals[item.id] = nil
         }
         try? linear.sync.write(to: linearSyncFile)
-        guard !words.isEmpty, let shell, let keys = shell.linearKeys else { return }
+        guard let word = words.first, let shell, let keys = shell.linearKeys else { return }
         linear.asking = Task { [weak self, transport = shell.linearTransport] in
-            for word in words {
-                let answer: Result<LinearIssue, any Error>
-                do {
-                    guard let key = try keys.key(for: word.workspace) else { throw LinearClient.Failure.keyRefused }
+            var answer: Result<LinearIssue, any Error>?
+            do {
+                let key = try await word.key(keys)
+                if !Task.isCancelled, self?.leaves(word) == true {
                     answer = .success(try await LinearClient(key: key, transport: transport).set(status: word.status.id, onIssue: word.issue))
-                } catch { answer = .failure(error) }
-                guard !Task.isCancelled, let self, hears(answer, to: word, at: Date()) else { break }
-            }
+                }
+            } catch { answer = .failure(error) }
             guard !Task.isCancelled, let self else { return }
             linear.asking = nil
+            if let answer, hears(answer, to: word, at: Date()) {
+                linear.next = .distantPast
+                readLinear()
+            }
             render()
         }
     }
 
-    /// Whether the next word can follow.
+    /// Whether `word` still holds once its key is read. From then on Linear may have it, whatever comes back.
+    private func leaves(_ word: LinearWord) -> Bool {
+        guard let item = register.item(word.item), item.stage == word.stage, linearStep(item) == .send(word.status),
+              let issue = linearIssue(item), issue.id == word.issue,
+              (try? shell?.linearKeys?.access(for: word.workspace)) == word.access else { return false }
+        linear.sync.ask(word.status, of: issue)
+        try? linear.sync.write(to: linearSyncFile)
+        return true
+    }
+
+    /// Whether Linear can be asked again at once.
     private func hears(_ answer: Result<LinearIssue, any Error>, to word: LinearWord, at date: Date) -> Bool {
         switch answer {
         case .success(let issue):

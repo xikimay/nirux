@@ -10,6 +10,8 @@ final class ProductLinearTests: XCTestCase {
         private let lock = NSLock()
         private var kept: [String: (key: String, access: String)]
         private var trouble: (reads: Bool, renewals: Bool) = (false, false)
+        private var readsLeft: Int?
+        private let answered = DispatchSemaphore(value: 0)
 
         init(_ kept: [String: String] = [:]) { self.kept = kept.mapValues { ($0, UUID().uuidString) } }
         func fail(reads: Bool = false, renewals: Bool = false) { lock.withLock { trouble = (reads, renewals) } }
@@ -25,7 +27,18 @@ final class ProductLinearTests: XCTestCase {
                 kept[workspace]?.access = UUID().uuidString
             }
         }
-        func key(for workspace: String) -> String? { lock.withLock { kept[workspace]?.key } }
+        /// At the `read`th key read from now on, the user is asked first, until `answer()`.
+        func ask(atRead read: Int) { lock.withLock { readsLeft = read } }
+        var isAsking: Bool { lock.withLock { readsLeft == 0 } }
+        func answer() { answered.signal() }
+        func key(for workspace: String) -> String? {
+            let key = lock.withLock {
+                readsLeft = readsLeft.map { $0 - 1 }
+                return kept[workspace]?.key
+            }
+            if isAsking { answered.wait() }
+            return key
+        }
         func save(_ key: String, for workspace: String) { lock.withLock { kept[workspace] = (key, UUID().uuidString) } }
         func deleteKey(for workspace: String) { lock.withLock { kept[workspace] = nil } }
     }
@@ -522,12 +535,13 @@ final class ProductLinearTests: XCTestCase {
 
     /// Product on the issue DEM-12, “Todo”, with its stage sent to Linear.
     private func withStatusSent(
-        links: [String] = ["DEM-12"], _ body: (UIFlowHarness, ProductRegister.Store, ProductRegisterView) throws -> Void
+        _ keys: Keys = Keys(["demo": "lin_api_made_up"]), links: [String] = ["DEM-12"],
+        _ body: (UIFlowHarness, ProductRegister.Store, ProductRegisterView) throws -> Void
     ) throws {
         linear.set(
             .init(id: "a1", key: "DEM-12", title: "Pair two Macs", state: "Todo"), .init(id: "b2", key: "DEM-13", title: "Route", state: "Todo")
         )
-        try withProduct(Keys(["demo": "lin_api_made_up"]), links: links) { harness, store, view in
+        try withProduct(keys, links: links) { harness, store, view in
             harness.waitUntil("the issue is read") { shows("Todo  ·  Ana", in: view) }
             try press("Send its stage…", in: view)
             try answer(harness, "Turn on")
@@ -677,25 +691,114 @@ final class ProductLinearTests: XCTestCase {
         }
     }
 
-    func testStoppedWhileItSendsItSendsNoMore() throws {
+    /// Two tasks reach Build, and `change` happens while the status of the first is on its way.
+    private func whileOneIsSent(_ change: (ProductRegister.Store, ProductRegisterView) throws -> Void, then check: (ProductRegisterView) -> Void) throws {
         try withStatusSent(links: ["DEM-12", "DEM-13"]) { harness, store, view in
             waitFor { [gate] in await gate.holdWrites() }
-            let ids = view.register.items.map(\.id)
-            let saved = try store.update { register in
-                for id in ids { try register.record(.session(id: "mac", title: "Mac"), on: id, at: Date()) }
-            }
-            view.show(saved, selecting: ids[0])
+            try buildBoth(view, store)
             harness.waitUntil("the first one leaves") { linear.writesAsked == 1 }
             let sending = try XCTUnwrap(view.linear.asking)
-            try press("Stop sending", in: view)
+            try change(store, view)
             waitFor { [gate] in
                 await gate.open()
                 await sending.value
             }
             readAgain(harness, view)
+            XCTAssertEqual(linear.writesAsked, 1)
             XCTAssertEqual(linear.sent, ["In Progress"], "the one that had left")
+            check(view)
+        }
+    }
+
+    private func buildBoth(_ view: ProductRegisterView, _ store: ProductRegister.Store) throws {
+        let ids = view.register.items.map(\.id)
+        let saved = try store.update { register in
+            for id in ids { try register.record(.session(id: "mac", title: "Mac"), on: id, at: Date()) }
+        }
+        view.show(saved, selecting: ids[0])
+    }
+
+    func testTwoStagesReachedTogetherAreBothSentAtOnce() throws {
+        try withStatusSent(links: ["DEM-12", "DEM-13"]) { harness, store, view in
+            try buildBoth(view, store)
+            harness.waitUntil("both are sent") { linear.sent == ["In Progress", "In Progress"] && view.linear.asking == nil }
+            XCTAssertEqual(view.linearConflicts, [])
+        }
+    }
+
+    func testStoppedWhileItSendsItSendsNoMore() throws {
+        try whileOneIsSent { _, view in
+            try press("Stop sending", in: view)
+        } then: { view in
             XCTAssertEqual(LinearSync(contentsOf: view.linearSyncFile), LinearSync())
         }
+    }
+
+    func testEachStatusIsSentOverWhatLinearSaysJustBefore() throws {
+        try whileOneIsSent { _, _ in
+            linear.move("b2", to: "Canceled")
+        } then: { view in
+            XCTAssertEqual(view.linearConflicts.count, 1)
+        }
+    }
+
+    func testATaskUnlinkedMeanwhileSendsNothing() throws {
+        try whileOneIsSent { store, view in
+            let ids = view.register.items.map(\.id)
+            let unlinked = try store.update { register in
+                for id in ids { try register.edit(id, brief: .init(title: "Here alone", criteria: ["Both reply"]), at: Date()) }
+            }
+            view.show(unlinked, selecting: ids[0])
+        } then: { view in
+            XCTAssertEqual(view.linearConflicts, [])
+        }
+    }
+
+    func testAStatusThatNeverLeftIsNotTakenForOneNiruxSent() throws {
+        try withStatusSent(links: ["DEM-12", "DEM-13"]) { harness, store, view in
+            linear.write(.unanswered)
+            try buildBoth(view, store)
+            harness.waitUntil("the answer to the first is lost") { linear.writesAsked == 1 && view.linear.asking == nil }
+            linear.write(.allowed)
+            linear.move("b2", to: "In Progress")
+            let ids = view.register.items.map(\.id)
+            let checked = try store.update { register in
+                for id in ids {
+                    try register.record(.checked(criterion: "Both reply", passed: true, seen: .init(note: "On two Macs")), on: id, at: Date())
+                }
+            }
+            view.show(checked, selecting: ids[0])
+            readAgain(harness, view)
+            XCTAssertEqual(linear.sent, ["In Progress", "In Review"])
+            XCTAssertEqual(view.linearConflicts, [ids[1]], "a person moved the second one")
+        }
+    }
+
+    /// A status is about to leave, and `change` happens while the Keychain asks the user for the key.
+    private func whileTheKeychainAsks(_ change: (Keys, ProductRegister.Store, ProductRegisterView) throws -> Void, thenSends sent: [String]) throws {
+        let keys = Keys(["demo": "lin_api_made_up"])
+        try withStatusSent(keys) { harness, store, view in
+            keys.ask(atRead: 2)
+            try link(view, store)
+            harness.waitUntil("the Keychain asks") { keys.isAsking }
+            let sending = try XCTUnwrap(view.linear.asking)
+            try change(keys, store, view)
+            keys.answer()
+            waitFor { await sending.value }
+            XCTAssertEqual(linear.writesAsked, 0)
+            readAgain(harness, view)
+            XCTAssertEqual(linear.sent, sent)
+        }
+    }
+
+    func testAKeyReplacedJustBeforeItSendsReadsFirst() throws {
+        try whileTheKeychainAsks({ keys, _, _ in keys.save("lin_api_made_up_2", for: "demo") }, thenSends: ["In Progress"])
+    }
+
+    func testATaskUnlinkedJustBeforeItSendsSendsNothing() throws {
+        try whileTheKeychainAsks({ _, store, view in
+            try change(view, store) { try $0.edit($1, brief: .init(title: "Here alone", criteria: ["Both reply"]), at: Date()) }
+        }, thenSends: [])
     }
 
     func testAKeyThatOnlyReadsSaysSoAndKeepsReading() throws {
