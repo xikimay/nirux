@@ -39,6 +39,8 @@ extension GitHub {
         /// `Workflow / job`, as board.json may name it.
         var qualifiedName: String? { GitHub.qualifiedName(name: name, workflow: workflowName) }
 
+        var rollupKey: String { "\(workflowName ?? "")\u{0}\(name)" }
+
         func matches(_ required: String) -> Bool {
             name == required || qualifiedName == required
         }
@@ -83,7 +85,7 @@ extension GitHub {
         var latest: [String: Check] = [:]
         var order: [String] = []
         for check in checks {
-            let key = "\(check.workflowName ?? "")\u{0}\(check.name)"
+            let key = check.rollupKey
             guard let known = latest[key] else {
                 latest[key] = check
                 order.append(key)
