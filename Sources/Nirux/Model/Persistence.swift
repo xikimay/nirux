@@ -105,6 +105,16 @@ enum Persistence {
         var isAsked = false
     }
 
+    /// The spaces there were at the last save.
+    static func savedSpaceIDs(stateDirectory: URL) -> [String] {
+        struct Saved: Decodable {
+            struct Space: Decodable { let id: String }
+            let workspaceProfiles: [Space]
+        }
+        guard let data = try? Data(contentsOf: stateDirectory.appendingPathComponent("state.json")) else { return [] }
+        return (try? JSONDecoder().decode(Saved.self, from: data))?.workspaceProfiles.map(\.id) ?? []
+    }
+
     static func savedWorkspace(_ workspaceID: String, stateDirectory: URL) -> SavedWorkspace? {
         struct Saved: Decodable {
             struct Workspace: Decodable {

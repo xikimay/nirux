@@ -16,6 +16,12 @@ final class ProductToolsTests: XCTestCase {
     func testTheToolsAreListedOnceProductHoldsATaskAndToTheSessionsThatWorkForOne() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-product-tools-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        func save(_ space: String, amongSpaces spaces: String) throws {
+            try Data(#"{"workspaces": [{"id": "mac", "profileID": "\#(space)"}], "workspaceProfiles": [\#(spaces)]}"#.utf8)
+                .write(to: folder.appendingPathComponent("state.json"), options: .atomic)
+        }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try save("space", amongSpaces: #"{"id": "space"}, {"id": "other"}"#)
         let store = try XCTUnwrap(ProductRegister.Store(spaceID: "space", stateDirectory: folder))
         let lead = context(["NIRUX_WORKSPACE_ID": "lead", "NIRUX_AGENT_UUID": "agent", LeadChannel.environmentKey: "1"], in: folder)
         let task = context(["NIRUX_WORKSPACE_ID": "mac", "NIRUX_AGENT_UUID": "agent", NiruxLaunchAuthorization.environmentKey: "launch"], in: folder)
@@ -49,10 +55,17 @@ final class ProductToolsTests: XCTestCase {
         }
         XCTAssertEqual(NiruxMCPServer.toolNames.filter(ProductTools.names.contains), ProductTools.names, "pre-allowed, as the other tools")
 
-        try Data(#"{"workspaces": [{"id": "mac", "profileID": "other"}]}"#.utf8)
-            .write(to: folder.appendingPathComponent("state.json"), options: .atomic)
-        waitUntil("moved to another space, it lost its task") { told.withLock { $0.last } == "task false" }
+        try save("other", amongSpaces: #"{"id": "space"}, {"id": "other"}"#)
+        XCTAssertEqual(task.workspaceSpaceID, "other")
+        XCTAssertEqual(listed(task), [ProductTools.productNote], "in another space, it still works for its task")
+        try save("other", amongSpaces: #"{"id": "other"}"#)
+        waitUntil("the space is deleted, and its tasks with it") { told.withLock { $0.last } == "task false" }
         XCTAssertEqual(listed(task), [])
+        try XCTUnwrap(ProductRegister.Store(spaceID: "other", stateDirectory: folder)).update {
+            try $0.add(.init(title: "Pair two Macs"), id: id, at: Date())
+            try $0.record(.session(id: "mac", title: "Mac"), on: id, at: Date())
+        }
+        waitUntil("its agent is told of its new space's task") { told.withLock { $0.last } == "task true" }
     }
 
     func testTheLeadProposesTheUserTakesAndTheSessionNotes() throws {
@@ -105,12 +118,52 @@ final class ProductToolsTests: XCTestCase {
             shell.attachProductSession(session, to: item.id, in: lead.space)
             XCTAssertEqual(try note("Keys rotate").text, "Noted on P-2 for the sessions that follow.")
             XCTAssertFalse(try note("They expire too").isError)
-            workspace.profileID = WorkspaceProfile.defaultID
-            XCTAssertTrue(try note("From elsewhere").isError, "a space's Product is its own")
-            workspace.profileID = lead.space
             XCTAssertTrue(try harness.callLeadTool(ProductTools.proposeProduct, proposal, from: workspace, agentUUID: agent).isError)
             let read = try harness.callLeadTool(ProductTools.readProduct, ["task": "P-2"], lead: lead)
             XCTAssertTrue(read.text.hasSuffix("Noted, newest first:\n- Mac: They expire too\n- Mac: Keys rotate"), read.text)
+        }
+    }
+
+    func testASessionThatChangedSpaceNotesOnItsOneTaskOrNowhere() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let left = try harness.makeLead().space
+            let here = shell.workspaceStore.createProfile(named: "Two", anchors: [], select: false).id
+            let stores = try [left, here].map { try XCTUnwrap(ProductRegister.Store(spaceID: $0)) }
+            let tasks = [UUID(), UUID()]
+            for (store, task) in zip(stores, tasks) { try store.update { try $0.add(.init(title: "Pair two Macs"), id: task, at: Date()) } }
+            let agent = UUID().uuidString
+            let session = UUID().uuidString
+            shell.addWorkspace(title: "Mac", cwd: harness.repo, profileID: left, workspaceID: session, initialAgentUUID: agent)
+            let workspace = try XCTUnwrap(shell.workspaces.first { $0.id == session })
+            /// What its note changed, by store.
+            @MainActor func changed(_ text: String, _ task: String? = nil) throws -> [Bool] {
+                let before = try stores.map { try $0.load() }
+                let arguments = ["text": text].merging(task.map { ["task": $0] } ?? [:]) { $1 }
+                let answer = try harness.callLeadTool(ProductTools.productNote, arguments, from: workspace, agentUUID: agent)
+                let changes = try zip(stores, before).map { try $0.load() != $1 }
+                XCTAssertEqual(answer.isError, !changes.contains(true), answer.text)
+                XCTAssertFalse(answer.text.contains("Two") || answer.text.contains(left) || answer.text.contains(here), answer.text)
+                return changes
+            }
+            shell.attachProductSession(session, to: tasks[0], in: left)
+            workspace.profileID = here
+            XCTAssertEqual(try changed("Keys rotate"), [true, false], "moved, it still works for its task")
+            shell.attachProductSession(session, to: tasks[1], in: here)
+            for name in [nil, "P-1"] { XCTAssertEqual(try changed("They expire too", name), [false, false], "P-1 of which space?") }
+
+            let third = UUID()
+            try stores[0].update {
+                try $0.add(.init(title: "Reply"), id: third, at: Date())
+                try $0.record(.session(id: session, title: "Mac"), on: third, at: Date())
+            }
+            XCTAssertEqual(try changed("Threads split", "P-2"), [true, false])
+            XCTAssertEqual(try stores[0].load().item(third)?.briefing?.contains("Threads split"), true)
+            let other = shell.workspaceStore.createProfile(named: "Unread", anchors: [], select: false).id
+            let unread = try XCTUnwrap(ProductRegister.Store(spaceID: other)).fileURL
+            try FileManager.default.createDirectory(at: unread.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("{".utf8).write(to: unread)
+            XCTAssertEqual(try changed("Codes too", "P-2"), [false, false], "that space may hold another P-2 of its own")
         }
     }
 }
