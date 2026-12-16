@@ -90,8 +90,8 @@ extension ProductRegister {
         section("Pull requests, as last read:", item.pullRequests.map {
             $0.url + " " + ($0.standing == .carried ? "in a nightly" : $0.standing.rawValue)
         })
-        section("Noted:", item.notes)
         if !item.brief.linearURL.isEmpty { rows.append("Linear: " + item.brief.linearURL) }
+        section("Noted, newest first:", item.notes.reversed())
         return rows
     }
 }

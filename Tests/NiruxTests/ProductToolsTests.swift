@@ -17,25 +17,25 @@ final class ProductToolsTests: XCTestCase {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-product-tools-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
         let store = try XCTUnwrap(ProductRegister.Store(spaceID: "space", stateDirectory: folder))
-        try FileManager.default.createDirectory(at: store.fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         let lead = context(["NIRUX_WORKSPACE_ID": "lead", "NIRUX_AGENT_UUID": "agent", LeadChannel.environmentKey: "1"], in: folder)
         let task = context(["NIRUX_WORKSPACE_ID": "mac", "NIRUX_AGENT_UUID": "agent", NiruxLaunchAuthorization.environmentKey: "launch"], in: folder)
         func listed(_ context: NiruxMCPServer.Context) -> [String] {
             context.appToolDefinitions.compactMap { $0["name"] as? String }.filter(ProductTools.names.contains)
         }
-        let changes = OSAllocatedUnfairLock(initialState: [Bool]())
-        let watch = try XCTUnwrap(NiruxMCPServer.watch(store.fileURL, reading: { task.worksOnProduct }) { works in
-            changes.withLock { $0.append(works) }
-        })
-        defer { watch.cancel() }
+        let told = OSAllocatedUnfairLock(initialState: [String]())
+        let watches = [("lead", lead), ("task", task)].flatMap { name, context in
+            NiruxMCPServer.watchListing(context) { listing in told.withLock { $0.append("\(name) \(listing.worksOnProduct)") } }
+        }
+        defer { watches.forEach { $0.cancel() } }
         XCTAssertEqual([listed(lead), listed(task)], [[], []])
 
         let id = UUID()
         try store.update { try $0.add(.init(title: "Pair two Macs"), id: id, at: Date()) }
         XCTAssertEqual([listed(lead), listed(task)], [ProductTools.names, []])
+        waitUntil("the Lead is told of the first task") { told.withLock { $0 } == ["lead true"] }
         try store.update { try $0.record(.session(id: "mac", title: "Mac"), on: id, at: Date()) }
         XCTAssertEqual(listed(task), [ProductTools.productNote])
-        waitUntil("its server says so") { changes.withLock { $0 } == [true] }
+        waitUntil("its agent is told") { told.withLock { $0 } == ["lead true", "task true"] }
 
         let defaults = try XCTUnwrap(SpaceDefaultsStore(spaceID: "space", stateDirectory: folder))
         try Data(#"{"team": false}"#.utf8).write(to: defaults.fileURL)
@@ -48,6 +48,11 @@ final class ProductToolsTests: XCTestCase {
             XCTAssertTrue(String(decoding: reply, as: UTF8.self).contains("Nirux didn't take the call"), tool)
         }
         XCTAssertEqual(NiruxMCPServer.toolNames.filter(ProductTools.names.contains), ProductTools.names, "pre-allowed, as the other tools")
+
+        try Data(#"{"workspaces": [{"id": "mac", "profileID": "other"}]}"#.utf8)
+            .write(to: folder.appendingPathComponent("state.json"), options: .atomic)
+        waitUntil("moved to another space, it lost its task") { told.withLock { $0.last } == "task false" }
+        XCTAssertEqual(listed(task), [])
     }
 
     func testTheLeadProposesTheUserTakesAndTheSessionNotes() throws {
@@ -99,11 +104,13 @@ final class ProductToolsTests: XCTestCase {
             XCTAssertTrue(try note("Too early").isError)
             shell.attachProductSession(session, to: item.id, in: lead.space)
             XCTAssertEqual(try note("Keys rotate").text, "Noted on P-2 for the sessions that follow.")
+            XCTAssertFalse(try note("They expire too").isError)
             workspace.profileID = WorkspaceProfile.defaultID
-            XCTAssertEqual(try note("They expire too").text, "Noted on P-2 for the sessions that follow.", "moved since, it still works for it")
+            XCTAssertTrue(try note("From elsewhere").isError, "a space's Product is its own")
+            workspace.profileID = lead.space
             XCTAssertTrue(try harness.callLeadTool(ProductTools.proposeProduct, proposal, from: workspace, agentUUID: agent).isError)
             let read = try harness.callLeadTool(ProductTools.readProduct, ["task": "P-2"], lead: lead)
-            XCTAssertTrue(read.text.hasSuffix("Noted:\n- Mac: Keys rotate\n- Mac: They expire too"), read.text)
+            XCTAssertTrue(read.text.hasSuffix("Noted, newest first:\n- Mac: They expire too\n- Mac: Keys rotate"), read.text)
         }
     }
 }

@@ -13,12 +13,9 @@ extension NiruxShellView {
         }
     }
 
-    /// Its own space's product task first; a task moved since still works for the one it left.
     func taskProductNote(_ arguments: [String: Any], from caller: WorkspaceState, answer: @escaping LeadAnswer) {
         Self.answering(answer) {
-            let spaces = [caller.profileID] + profiles.map(\.id).filter { $0 != caller.profileID }
-            let spaceID = spaces.first { (try? productStore(ofSpace: $0).load())?.tasks(ofSession: caller.id).isEmpty == false }
-            return try writeProduct(inSpace: spaceID ?? caller.profileID) { try $0.learn(arguments, session: caller.id, at: Date()) }
+            try writeProduct(inSpace: caller.profileID) { try $0.learn(arguments, session: caller.id, at: Date()) }
         }
     }
 

@@ -67,6 +67,7 @@ struct ProductToolsTests {
         try register.check(id, "Both reply", true, "On A and B", at: at(5))
         try register.check(id, "A code is asked once", false, "Twice", at: at(5))
         _ = try register.learn(["text": "The second Mac keeps the old key"], session: "mac", at: at(6))
+        _ = try register.note(["task": "P-1", "text": "Ask for the code again"], at: at(6))
         let waiting = UUID(), gone = UUID()
         try register.add(.init(title: "Reply"), id: waiting, at: at(7))
         try register.record(.after(tasks: [id]), on: waiting, at: at(7))
@@ -83,9 +84,10 @@ struct ProductToolsTests {
             - Mac
             Pull requests, as last read:
             - https://github.com/o/r/pull/7 in a nightly
-            Noted:
-            - Mac: The second Mac keeps the old key
             Linear: https://linear.app/demo/issue/DEM-12
+            Noted, newest first:
+            - The Lead: Ask for the code again
+            - Mac: The second Mac keeps the old key
             """)
         #expect(try register.read(["task": "P-2"]) == """
             P-2 · Reply: Brief · no criterion yet · normal priority

@@ -228,6 +228,8 @@ struct ProductTaskTests {
         try register.settle(id, [pull(7, .merged, merged: 2)], at: at(3))
         #expect(register.item(id) != read && register.item(id)?.isRewritten(since: read) == false)
         try register.record(.note(text: "Seen on two Macs"), on: id, at: at(4))
+        #expect(register.item(id)?.isRewritten(since: read) == false, "nor does a note")
+        try register.record(.priority(to: .low), on: id, at: at(4))
         #expect(register.item(id)?.isRewritten(since: read) == true)
     }
 

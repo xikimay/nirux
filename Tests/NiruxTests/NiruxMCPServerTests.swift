@@ -203,8 +203,8 @@ final class NiruxMCPServerTests: XCTestCase {
         XCTAssertEqual(capabilities?["tools"]?["listChanged"], true)
 
         let changes = OSAllocatedUnfairLock(initialState: [Bool]())
-        let watch = try XCTUnwrap(NiruxMCPServer.watchListing(task) { listing in changes.withLock { $0.append(listing.isResident) } })
-        defer { watch.cancel() }
+        let watches = NiruxMCPServer.watchListing(task) { listing in changes.withLock { $0.append(listing.isResident) } }
+        defer { watches.forEach { $0.cancel() } }
         // Saved again, the same: nothing to list again. A save may stir
         // the folder more than once: each change is told once.
         try keep(true)
@@ -216,8 +216,8 @@ final class NiruxMCPServerTests: XCTestCase {
         XCTAssertEqual(changes.withLock { $0 }, [false, true])
         // Asked a question, then not anymore: answer_agent comes and goes.
         let asked = OSAllocatedUnfairLock(initialState: [Bool]())
-        let listing = try XCTUnwrap(NiruxMCPServer.watchListing(task) { listing in asked.withLock { $0.append(listing.isAsked) } })
-        defer { listing.cancel() }
+        let listings = NiruxMCPServer.watchListing(task) { listing in asked.withLock { $0.append(listing.isAsked) } }
+        defer { listings.forEach { $0.cancel() } }
         try keep(true, asked: true)
         waitUntil("asked") { asked.withLock { $0.last } == true }
         try keep(true)
@@ -232,7 +232,7 @@ final class NiruxMCPServerTests: XCTestCase {
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
         let state = folder.appendingPathComponent("state.json")
         try Data(#"{"workspaces": []}"#.utf8).write(to: state, options: .atomic)
-        var reading = ListingReading(file: state, listing: false)
+        var reading = ListingReading(files: [state], listing: false)
         var reads = 0
         func reread(_ resident: Bool) -> Bool? {
             reading.reread {
