@@ -812,6 +812,29 @@ final class ProductLinearTests: XCTestCase {
         }, thenSends: [])
     }
 
+    func testProductClosedMeanwhileNeitherSendsNorUndoesWhatWasStoppedSince() throws {
+        try whileTheKeychainAsks({ _, _, view in view.shell?.dismissProduct() }, thenSends: [])
+        try withStatusSent { harness, store, view in
+            waitFor { [gate] in await gate.holdWrites() }
+            try link(view, store)
+            harness.waitUntil("it leaves") { linear.writesAsked == 1 }
+            let sending = try XCTUnwrap(view.linear.asking)
+            linear.goOffline()
+            harness.shell.dismissProduct()
+            harness.shell.showProductRegister()
+            let reopened = try XCTUnwrap(harness.shell.productRegister)
+            harness.waitUntil("it is open again") { shows("Linear can’t be reached.", in: reopened) && reopened.linear.asking == nil }
+            try press("Stop sending", in: reopened)
+            linear.goOffline(false)
+            waitFor { [gate] in
+                await gate.open()
+                await sending.value
+            }
+            XCTAssertEqual(linear.sent, ["In Progress"], "the one that had left")
+            XCTAssertEqual(LinearSync(contentsOf: reopened.linearSyncFile), LinearSync())
+        }
+    }
+
     func testAKeyThatOnlyReadsSaysSoAndKeepsReading() throws {
         try withStatusSent { harness, store, view in
             linear.write(.refused)

@@ -52,6 +52,8 @@ extension ProductRegisterView {
             } catch { answer = .failure(error) }
             guard !Task.isCancelled, let self else { return }
             linear.asking = nil
+            // Closed meanwhile, it knows less than the file does.
+            guard self.shell?.productRegister === self else { return }
             if let answer, hears(answer, to: word, at: Date()) {
                 linear.next = .distantPast
                 readLinear()
@@ -62,8 +64,8 @@ extension ProductRegisterView {
 
     /// Whether `word` still holds once its key is read. From then on Linear may have it, whatever comes back.
     private func leaves(_ word: LinearWord) -> Bool {
-        guard let item = register.item(word.item), item.stage == word.stage, linearStep(item) == .send(word.status),
-              let issue = linearIssue(item), issue.id == word.issue,
+        guard shell?.productRegister === self, let item = register.item(word.item), item.stage == word.stage,
+              linearStep(item) == .send(word.status), let issue = linearIssue(item), issue.id == word.issue,
               (try? shell?.linearKeys?.access(for: word.workspace)) == word.access else { return false }
         linear.sync.ask(word.status, of: issue)
         try? linear.sync.write(to: linearSyncFile)
