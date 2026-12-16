@@ -514,6 +514,15 @@ final class ProductLinearTests: XCTestCase {
             XCTAssertTrue(shows("In Review  ·  Ana  ·  read ", in: reopened))
             try change(reopened, store) { try $0.record(.delivered(version: "1.2"), on: $1, at: Date()) }
             XCTAssertEqual(reopened.linearConflicts, [], "what it sent itself is no one else’s change")
+            harness.waitUntil("still offline") { reopened.linear.asking == nil }
+            linear.goOffline(false)
+            linear.write(.unanswered)
+            readAgain(harness, reopened)
+            XCTAssertEqual(linear.sent.last, "Done")
+            linear.write(.allowed)
+            try change(reopened, store) { try $0.record(.reopened(why: "One Mac lost it"), on: $1, at: Date()) }
+            harness.waitUntil("the stage after the lost answer goes too") { linear.sent.last == "In Progress" && reopened.linear.asking == nil }
+            XCTAssertEqual(linear.sent.count, 4)
         }
     }
 
@@ -546,9 +555,15 @@ final class ProductLinearTests: XCTestCase {
             readAgain(harness, view)
             XCTAssertEqual(linear.writesAsked, 1, "not insisted on")
             XCTAssertNotNil(UIFlowHarness.descendant(of: view, as: NSButton.self) { $0.title == "Disconnect…" }, "it still reads")
-            linear.move("a1", to: "Done")
+            linear.move("a1", to: "In Progress")
             readAgain(harness, view)
-            XCTAssertTrue(shows("Done  ·  Ana", in: view))
+            XCTAssertTrue(shows("In Progress  ·  Ana", in: view))
+            XCTAssertFalse(shows("This key can’t change the issue", in: view), "someone did it there")
+            try change(view, store) { register, id in
+                try register.record(.checked(criterion: "Both reply", passed: true, seen: .init(note: "On two Macs")), on: id, at: Date())
+            }
+            harness.waitUntil("the next stage is tried") { shows("This key can’t change the issue", in: view) }
+            XCTAssertEqual(linear.writesAsked, 2)
 
             try press("Disconnect…", in: view)
             try answer(harness, "Disconnect")

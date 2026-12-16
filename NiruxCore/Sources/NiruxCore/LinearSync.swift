@@ -19,6 +19,8 @@ public struct LinearSync: Codable, Equatable, Sendable {
         let stage: Stage
         /// The status's id.
         let status: String
+        /// The one Nirux last asked for, which Linear may have set without Nirux hearing of it.
+        var asked: String?
     }
 
     public enum Step: Equatable, Sendable {
@@ -66,12 +68,15 @@ public struct LinearSync: Codable, Equatable, Sendable {
         guard let last = agreements[issue.id], last.team == issue.team.id else { return .agree }
         guard last.stage != stage, let status = team.says[stage] else { return .none }
         if status.id == issue.state.id { return .agree }
-        return last.status == issue.state.id ? .send(status) : .conflict(status)
+        return [last.status, last.asked].contains(issue.state.id) ? .send(status) : .conflict(status)
     }
 
     public mutating func agree(on issue: LinearIssue, at stage: Stage) {
         agreements[issue.id] = Agreement(team: issue.team.id, stage: stage, status: issue.state.id)
     }
+
+    /// To keep before the request leaves: its answer can be lost.
+    public mutating func ask(_ status: Status, of issue: LinearIssue) { agreements[issue.id]?.asked = status.id }
 
     /// What Linear says of `issue` may be replaced by the stage reached since.
     public mutating func overrule(_ issue: LinearIssue) {

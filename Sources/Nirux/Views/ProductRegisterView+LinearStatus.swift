@@ -31,11 +31,14 @@ extension ProductRegisterView {
         for item in ids.compactMap(register.item) {
             guard let issue = linearIssue(item), let workspace = item.brief.linear?.workspace else { continue }
             switch linearStep(item) {
-            case .agree: linear.sync.agree(on: issue, at: item.stage)
-            case .send(let status) where linear.refusals[item.id]?.stage != item.stage:
+            case .send where linear.refusals[item.id]?.stage == item.stage: continue
+            case .send(let status):
+                linear.sync.ask(status, of: issue)
                 words.append(LinearWord(workspace: workspace, item: item.id, issue: issue.id, stage: item.stage, status: status))
-            default: break
+            case .agree: linear.sync.agree(on: issue, at: item.stage)
+            case .none, .conflict: break
             }
+            linear.refusals[item.id] = nil
         }
         try? linear.sync.write(to: linearSyncFile)
         guard !words.isEmpty, let shell, let keys = shell.linearKeys else { return }

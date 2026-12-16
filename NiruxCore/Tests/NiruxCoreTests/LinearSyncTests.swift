@@ -48,6 +48,17 @@ struct LinearSyncTests {
         #expect(sync.step(for: try issue("duplicate"), at: .build) == .conflict(status("doing")), "changed again since")
     }
 
+    @Test func aStatusSetWithoutAnAnswerIsNoOneElsesChange() throws {
+        var sync = sync
+        sync.agree(on: try issue("todo"), at: .brief)
+        sync.ask(status("doing"), of: try issue("todo"))
+        #expect(sync.step(for: try issue("doing"), at: .delivered) == .send(status("done")))
+        #expect(sync.step(for: try issue("todo"), at: .delivered) == .send(status("done")), "it never arrived")
+        #expect(sync.step(for: try issue("canceled"), at: .delivered) == .conflict(status("done")))
+        sync.agree(on: try issue("doing"), at: .build)
+        #expect(sync.step(for: try issue("todo"), at: .delivered) == .conflict(status("done")))
+    }
+
     @Test func anIssuePutAwayIsLeftAloneAndOneThatChangedTeamStartsAgain() throws {
         var sync = sync
         sync.turnOn([.build: status("wip")], forTeam: "t2", in: "other")
