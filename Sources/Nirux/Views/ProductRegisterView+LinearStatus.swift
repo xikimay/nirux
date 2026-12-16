@@ -15,15 +15,9 @@ extension ProductRegisterView {
         let issue: String
         let stage: Item.Stage
         let status: LinearIssue.State
-
-        /// Away from the main actor: the Keychain may ask the user first.
-        func key(_ keys: any LinearKeyStore) async throws -> String {
-            guard let key = try keys.key(for: workspace) else { throw LinearClient.Failure.keyRefused }
-            return key
-        }
     }
 
-    var linearSyncFile: URL { store.fileURL.deletingLastPathComponent().appendingPathComponent("linear-sync.json") }
+    var linearSyncFile: URL { store.linearSyncFile }
 
     private func linearIssue(_ item: Item) -> LinearIssue? { linearReading(item)?.issue }
 
@@ -51,7 +45,7 @@ extension ProductRegisterView {
         linear.asking = Task { [weak self, transport = shell.linearTransport] in
             var answer: Result<LinearIssue, any Error>?
             do {
-                let key = try await word.key(keys)
+                let key = try await keys.givenKey(for: word.workspace)
                 if !Task.isCancelled, self?.leaves(word) == true {
                     answer = .success(try await LinearClient(key: key, transport: transport).set(status: word.status.id, onIssue: word.issue))
                 }
@@ -98,6 +92,8 @@ extension ProductRegisterView {
                 return false
             }
             linear.refusals[word.item] = LinearRefusal(stage: word.stage, words: refusal)
+            if let issue = linear.readings.issues[word.issue]?.issue { linear.sync.overrule(issue) }
+            try? linear.sync.write(to: linearSyncFile)
         }
         return true
     }
@@ -156,6 +152,18 @@ extension ProductRegisterView {
         return y + 26
     }
 
+    /// In every space: they share the key.
+    func turnOffLinearSync(with workspace: String) throws {
+        linear.sync.turnOff(workspace: workspace)
+        let others = (shell?.profiles ?? []).compactMap { ProductRegister.Store(spaceID: $0.id)?.linearSyncFile }
+        for file in Set(others + [linearSyncFile]) {
+            let sync = LinearSync(contentsOf: file)
+            var off = sync
+            off.turnOff(workspace: workspace)
+            if off != sync { try off.write(to: file) }
+        }
+    }
+
     private func changeLinearSync(_ change: (inout LinearSync) -> Void) {
         do {
             var sync = linear.sync
@@ -179,7 +187,7 @@ extension ProductRegisterView {
         linear.choosing = Task { [weak self, transport = shell.linearTransport] in
             let answer: Result<[LinearStatus], any Error>
             do {
-                guard let key = try keys.key(for: workspace) else { throw LinearClient.Failure.keyRefused }
+                let key = try await keys.givenKey(for: workspace)
                 answer = .success(try await LinearClient(key: key, transport: transport).statuses(ofTeam: team.id))
             } catch { answer = .failure(error) }
             guard !Task.isCancelled, let self else { return }
@@ -212,4 +220,8 @@ extension ProductRegisterView {
             self?.changeLinearSync { $0.turnOn(says, forTeam: team.id, in: workspace) }
         }
     }
+}
+
+extension ProductRegister.Store {
+    var linearSyncFile: URL { fileURL.deletingLastPathComponent().appendingPathComponent("linear-sync.json") }
 }

@@ -276,13 +276,12 @@ extension ProductRegisterView {
 
     func disconnectLinear(_ workspace: String) {
         let form = ProductForm()
-        let message = "Nirux forgets this key and what it read in “\(workspace)”, and sends it nothing more. The links stay. If nothing else "
-            + "uses the key, revoke it in Linear."
+        let message = "In every space, Nirux forgets this key and what it read in “\(workspace)”, and sends it nothing more. The links stay. "
+            + "If nothing else uses the key, revoke it in Linear."
         present(form, title: "Disconnect Linear  ·  \(workspace)", message: message, action: "Disconnect", focus: form) { [weak self] in
             guard let self else { return }
+            try turnOffLinearSync(with: workspace)
             try shell?.linearKeys?.deleteKey(for: workspace)
-            linear.sync.turnOff(workspace: workspace)
-            try linear.sync.write(to: linearSyncFile)
             relinkLinear(workspace)
         }
     }

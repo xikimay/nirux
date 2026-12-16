@@ -71,7 +71,7 @@ A task can carry the link of a Linear issue. Nothing else is needed, and Product
 - The link is followed by the issue’s id, so it holds when the issue changes team and key. Two tasks whose keys name the same issue say so, and the second one isn’t followed.
 - Offline, the last reading stays with its time, for the key that read it alone. Once that key is removed, replaced or refused, no space shows what it read, and a new key reads each task again, closed ones once. An issue the key no longer reads is forgotten too. The links stay.
 - When Linear asks to wait, Nirux waits that long. A refused key isn’t tried again while Nirux runs.
-- **Disconnect…** deletes the key and turns off what Nirux sends.
+- **Disconnect…** deletes the key and turns off what Nirux sends, in every space.
 
 **Send its stage…** has Nirux set the status of a team’s linked issues when their tasks change stage. The user chooses the status for Build, Proof and Delivered, or none. It is the only thing Nirux writes in Linear, it needs a key with the **Write** permission, and it is off until the user turns it on, team by team.
 

@@ -76,7 +76,10 @@ public struct LinearSync: Codable, Equatable, Sendable {
     }
 
     /// To keep before the request leaves: its answer can be lost.
-    public mutating func ask(_ status: Status, of issue: LinearIssue) { agreements[issue.id]?.asked = status.id }
+    public mutating func ask(_ status: Status, of issue: LinearIssue) {
+        overrule(issue)
+        agreements[issue.id]?.asked = status.id
+    }
 
     /// What Linear says of `issue` may be replaced by the stage reached since.
     public mutating func overrule(_ issue: LinearIssue) {

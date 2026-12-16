@@ -29,3 +29,11 @@ protocol LinearKeyStore: Sendable {
     func save(_ key: String, for workspace: String) throws
     func deleteKey(for workspace: String) throws
 }
+
+extension LinearKeyStore {
+    /// Away from the main actor: the Keychain may ask the user first.
+    func givenKey(for workspace: String) async throws -> String {
+        guard let key = try key(for: workspace) else { throw LinearClient.Failure.keyRefused }
+        return key
+    }
+}

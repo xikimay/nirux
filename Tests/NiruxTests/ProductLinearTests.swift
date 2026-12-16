@@ -11,6 +11,7 @@ final class ProductLinearTests: XCTestCase {
         private var kept: [String: (key: String, access: String)]
         private var trouble: (reads: Bool, renewals: Bool) = (false, false)
         private var readsLeft: Int?
+        private var frozen = false
         private let answered = DispatchSemaphore(value: 0)
 
         init(_ kept: [String: String] = [:]) { self.kept = kept.mapValues { ($0, UUID().uuidString) } }
@@ -31,12 +32,16 @@ final class ProductLinearTests: XCTestCase {
         func ask(atRead read: Int) { lock.withLock { readsLeft = read } }
         var isAsking: Bool { lock.withLock { readsLeft == 0 } }
         func answer() { answered.signal() }
+        /// Asked on the main thread, which then waits for the user too.
+        var hasFrozenNirux: Bool { lock.withLock { frozen } }
         func key(for workspace: String) -> String? {
             let key = lock.withLock {
                 readsLeft = readsLeft.map { $0 - 1 }
                 return kept[workspace]?.key
             }
-            if isAsking { answered.wait() }
+            if isAsking {
+                if Thread.isMainThread { lock.withLock { frozen = true } } else { answered.wait() }
+            }
             return key
         }
         func save(_ key: String, for workspace: String) { lock.withLock { kept[workspace] = (key, UUID().uuidString) } }
@@ -543,12 +548,15 @@ final class ProductLinearTests: XCTestCase {
         )
         try withProduct(keys, links: links) { harness, store, view in
             harness.waitUntil("the issue is read") { shows("Todo  ·  Ana", in: view) }
+            keys.ask(atRead: 1)
             try press("Send its stage…", in: view)
+            keys.answer()
             try answer(harness, "Turn on")
             harness.waitUntil("it says what it sends") {
                 shows("Nirux sends  Build → In Progress  ·  Proof → In Review  ·  Delivered → Done", in: view) && view.linear.asking == nil
             }
             XCTAssertEqual(linear.sent, [], "turning it on sends nothing")
+            XCTAssertFalse(keys.hasFrozenNirux)
             try body(harness, store, view)
         }
     }
@@ -819,10 +827,29 @@ final class ProductLinearTests: XCTestCase {
             harness.waitUntil("the next stage is tried") { shows("This key can’t change the issue", in: view) }
             XCTAssertEqual(linear.writesAsked, 2)
 
+            let side = try XCTUnwrap(ProductRegister.Store(spaceID: "side")).linearSyncFile
+            harness.shell.profiles.append(WorkspaceProfile(id: "side", name: "Side", colorHex: "#E0AF68"))
+            try view.linear.sync.write(to: side)
             try press("Disconnect…", in: view)
             try answer(harness, "Disconnect")
             harness.waitUntil("it is disconnected") { shows("Connect to read its status here", in: view) }
-            XCTAssertEqual(LinearSync(contentsOf: view.linearSyncFile), LinearSync(), "connected again, it sends nothing by itself")
+            for file in [view.linearSyncFile, side] {
+                XCTAssertEqual(LinearSync(contentsOf: file), LinearSync(), "connected again, no space sends anything by itself")
+            }
+        }
+    }
+
+    func testAStatusLinearRefusedIsNotTakenForOneNiruxSent() throws {
+        try withStatusSent { harness, store, view in
+            linear.write(.refused)
+            try link(view, store)
+            harness.waitUntil("it is refused") { shows("This key can’t change the issue", in: view) && view.linear.asking == nil }
+            linear.move("a1", to: "In Progress")
+            try change(view, store) { register, id in
+                try register.record(.checked(criterion: "Both reply", passed: true, seen: .init(note: "On two Macs")), on: id, at: Date())
+            }
+            harness.waitUntil("a person moved it") { shows("Linear says In Progress. This stage says In Review.", in: view) }
+            XCTAssertEqual(linear.writesAsked, 1)
         }
     }
 
