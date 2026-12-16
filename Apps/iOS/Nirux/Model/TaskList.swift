@@ -81,6 +81,25 @@ final class TaskList {
         return spaces.first { $0.id == space }
     }
 
+    @ObservationIgnored private var lastThreads: [String: SessionRoute] = [:]
+
+    func didOpen(_ route: SessionRoute) {
+        if let source = space(of: route)?.id { lastThreads[source] = nil }
+    }
+
+    /// Only a space switch leaves a thread to return to. Back leaves the list.
+    func switchSpace(to target: String?, leaving route: SessionRoute?) -> SessionRoute? {
+        guard notes.activation != nil, !unpaired else { return nil }
+        space = target
+        guard loaded, listed == landed, !incomplete else { return nil }
+        if let route, let source = restorableSpace(route) {
+            lastThreads[source] = source == target ? nil : route
+        }
+        guard let target, let saved = lastThreads.removeValue(forKey: target),
+              restorableSpace(saved) == target else { return nil }
+        return saved
+    }
+
     enum Filter: Hashable { case all, followed, needsYou }
 
     func toggleFollow(_ task: NiruxCloud.TaskSummary) {
@@ -96,6 +115,9 @@ final class TaskList {
         let agents: [AgentRow]
         let groups: [Group]
         let history: [Group]
+        var portraits: [AgentRow] = []
+        var newsCount = 0
+        var requestCount = 0
         var taskCount: Int { groups.reduce(0) { $0 + $1.tasks.count } }
         var historyCount: Int { history.reduce(0) { $0 + $1.tasks.count } }
         var isEmpty: Bool { agents.isEmpty && groups.isEmpty && history.isEmpty }
@@ -135,7 +157,9 @@ final class TaskList {
     }
 
     func home(_ filter: Filter, matching query: String) -> Home {
-        let kept = found(query).filter { task in
+        let matches = found(query)
+        let profiles = foundCards(query)
+        let kept = matches.filter { task in
             switch filter {
             case .all: true
             case .followed: notes.value.follows(task.id)
@@ -143,7 +167,7 @@ final class TaskList {
             }
         }
         let bySpace = Dictionary(grouping: kept, by: { $0.space?.id })
-        let visible = foundCards(query).filter { card in
+        let visible = profiles.filter { card in
             switch filter {
             case .all: true
             case .followed: false
@@ -173,7 +197,12 @@ final class TaskList {
             }
             if !stopped.isEmpty { history.append(Group(space: space, tasks: stopped)) }
         }
-        return Home(agents: agents.sorted { activity($0).priority < activity($1).priority }, groups: groups, history: history)
+        return Home(
+            agents: agents.sorted { activity($0).priority < activity($1).priority }, groups: groups, history: history,
+            portraits: agents.filter(\.isLead) + agents.filter { !$0.isLead },
+            newsCount: matches.count(where: hasNews),
+            requestCount: matches.count(where: needsYou) + profiles.count { activity(.card($0)) == .asking }
+        )
     }
 
     enum Activity {
@@ -293,6 +322,7 @@ final class TaskList {
 
     func forget() {
         unpaired = true
+        lastThreads = [:]
         loads += 1
         cards = []
         identities = [:]
@@ -317,6 +347,7 @@ final class TaskList {
             let sessions = PhoneSessions(listing)
             (tasks, cards, identities) = (sessions.tasks, sessions.cards, sessions.identities)
             incomplete = !listing.complete
+            lastThreads = lastThreads.filter { restorableSpace($0.value) == $0.key }
             if listing.complete {
                 let ids = Set(listing.tasks.filter { $0.role?.kind != .lead }.map(\.id))
                 notes.value.keep(ids)
@@ -375,6 +406,7 @@ final class TaskList {
             _ = reading(failure)
         } catch {
             guard !Task.isCancelled, load == loads else { return }
+            lastThreads = [:]
             unread = Set(tasks.map(\.id))
             cards = []
             tasks.removeAll { identities[$0.id] != nil }

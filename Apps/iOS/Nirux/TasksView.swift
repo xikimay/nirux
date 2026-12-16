@@ -22,11 +22,13 @@ struct TasksView: View {
     @State private var query = ""
     @State private var searching = false
     @State private var historyExpanded = false
-    @State private var selected: Asked?
-    @State private var folded = false
+    @State private var agentsExpanded = false
+    @State private var browsingSpaces = false
+    @FocusState private var searchFocused: Bool
     @AppStorage("animatesInterface") private var animates = true
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var phase
 
     init(list: TaskList, phone: Phone, pairing: PhonePairings.Saved, opened: Binding<Ringer.Opened?>, silence: String?) {
@@ -47,150 +49,110 @@ struct TasksView: View {
     var body: some View {
         let home = list.home(filter, matching: query)
         NavigationStack(path: $path) {
-            ScrollViewReader { scroll in
-                sessions(home, scroll: scroll)
-            }
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if multiple && !searching {
-                    HStack {
-                        Button { choosing = true } label: {
-                            Label(phone.pairings.label(for: pairing), systemImage: "server.rack")
-                                .lineLimit(1).truncationMode(.middle)
-                        }
-                        .accessibilityLabel("Choose a Nirux")
-                        .accessibilityValue(pairing.address)
-                        Spacer(minLength: 4)
-                        spaceMenu
-                    }
-                    .buttonStyle(.glass)
-                    .padding(.horizontal, 16).padding(.vertical, 4)
-                }
-                if let conflict = list.permissionConflicts.first {
-                    PermissionNotice(conflict: conflict) { list.acknowledge(conflict) }
-                        .id(conflict.id)
-                }
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if !inline, let page = list.page(in: home, selected: selected) {
-                    RequestCard(
-                        page: page, list: list, selected: $selected, folded: $folded,
-                        open: { path.append(SessionRoute(id: $0)) }, review: review, reply: reply
-                    )
-                    .background {
-                        LinearGradient(colors: [.clear, Color(uiColor: .systemGroupedBackground)], startPoint: .top, endPoint: .bottom)
-                            .ignoresSafeArea(edges: .bottom)
+            sessions(home)
+                .id(list.shownSpace?.id)
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    header.background(HomeBackground.top(scheme))
+                    if let conflict = list.permissionConflicts.first {
+                        PermissionNotice(conflict: conflict) { list.acknowledge(conflict) }
+                            .id(conflict.id)
                     }
                 }
-            }
-            .navigationDestination(for: SessionRoute.self) { route in
-                TaskDestination(route: route, list: list, opening: $opening)
-                    .safeAreaInset(edge: .top, spacing: 0) {
-                        if multiple {
-                            Label(phone.pairings.label(for: pairing), systemImage: "server.rack")
-                                .font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                                .lineLimit(1).truncationMode(.middle)
-                                .frame(maxWidth: .infinity).padding(.vertical, 4)
+                .navigationDestination(for: SessionRoute.self) { route in
+                    TaskDestination(route: route, list: list, opening: $opening)
+                        .id(route)
+                        .safeAreaInset(edge: .top, spacing: 0) {
+                            if multiple || !list.spaces.isEmpty {
+                                VStack(spacing: 4) {
+                                    if multiple { pairingButton }
+                                    if !list.spaces.isEmpty {
+                                        switcher(list.space(of: route)?.id)
+                                    }
+                                }
+                                .padding(.horizontal, 12).padding(.bottom, 4)
                                 .background(.bar)
-                        }
-                    }
-            }
-            .overlay {
-                if !list.loaded {
-                    ProgressView()
-                } else if home.isEmpty && list.failure == nil && !list.incomplete {
-                    Group {
-                        if hasQuery {
-                            ContentUnavailableView.search(text: query)
-                        } else if filter == .followed {
-                            ContentUnavailableView(
-                                "No Followed Tasks", systemImage: "star",
-                                description: Text("Swipe right on a task or tap its star to follow it here. Notifications stay the same.")
-                            )
-                        } else if filter == .needsYou {
-                            ContentUnavailableView(
-                                "Nothing Needs You", systemImage: "checkmark.circle",
-                                description: Text("Your agents’ questions and permission requests show here.")
-                            )
-                        } else {
-                            ContentUnavailableView("No Tasks", systemImage: "tray", description: Text("Tasks you start in Nirux Cloud show here."))
-                        }
-                    }
-                    .allowsHitTesting(false)
-                }
-            }
-            .navigationTitle("Sessions")
-            .navigationBarTitleDisplayMode(multiple ? .inline : .automatic)
-            .searchable(text: $query, isPresented: $searching, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "All spaces, including history")
-            .onChange(of: list.shownSpace?.id) { historyExpanded = false }
-            .onChange(of: filter) { historyExpanded = false }
-            .toolbar {
-                if !multiple {
-                    ToolbarItem(placement: .topBarLeading) { spaceMenu }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Search", systemImage: "magnifyingglass") { searching = true }
-                }
-                ToolbarSpacer(.fixed, placement: .topBarTrailing)
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu("More", systemImage: "ellipsis") {
-                        Button("Refresh", systemImage: "arrow.clockwise") { Task { await list.load() } }
-                        Toggle("Animate the interface", systemImage: "figure.walk.motion", isOn: $animates)
-                        Section(pairing.address) {
-                            Button("Add a Nirux", systemImage: "qrcode.viewfinder", action: phone.scan)
-                            Button("Rename This Nirux", systemImage: "pencil") {
-                                name = pairing.name
-                                renaming = true
                             }
-                            Button("Unpair This iPhone", systemImage: "iphone.slash", role: .destructive) { confirmingUnpair = true }
                         }
+                }
+                .overlay {
+                    if !list.loaded {
+                        ProgressView()
+                    } else if home.isEmpty && list.failure == nil && !list.incomplete {
+                        Group {
+                            if hasQuery {
+                                ContentUnavailableView.search(text: query)
+                            } else if filter == .followed {
+                                ContentUnavailableView(
+                                    "No Followed Tasks", systemImage: "star",
+                                    description: Text("Swipe right on a task or tap its star to follow it here. Notifications stay the same.")
+                                )
+                            } else if filter == .needsYou {
+                                ContentUnavailableView(
+                                    "Nothing Needs You", systemImage: "checkmark.circle",
+                                    description: Text("Your agents’ questions and permission requests show here.")
+                                )
+                            } else {
+                                ContentUnavailableView("No Tasks", systemImage: "tray", description: Text("Tasks you start in Nirux Cloud show here."))
+                            }
+                        }
+                        .allowsHitTesting(false)
                     }
                 }
-            }
-            .onChange(of: opened, initial: true) {
-                guard let ring = opened else { return }
-                choosing = false
-                renaming = false
-                // Why: the ring tapped is what the user asked to see: what's up over the list closes, and a task open
-                // underneath keeps its draft, one Back away.
-                (replying, reviewing, confirmingUnpair) = (nil, nil, false)
-                opening = ring
-                if path.last?.id != ring.task { path.append(SessionRoute(id: ring.task)) }
-                opened = nil
-            }
-            .onChange(of: path) {
-                if let task = opening?.task, !path.contains(where: { $0.id == task }) { opening = nil }
-            }
-            .onChange(of: list.tasks.map(\.id)) { _, ids in
-                if let replying, !ids.contains(replying.task.id) { self.replying = nil }
-                if let reviewing, !ids.contains(reviewing.task.id) { self.reviewing = nil }
-            }
-            .sheet(item: $replying) { replying in
-                ReplySheet(request: replying, list: list)
-            }
-            .sheet(item: $reviewing) { reviewing in
-                PermissionSheet(
-                    task: reviewing.task, wait: reviewing.wait, list: list, waits: list.waits(reviewing.task)
-                )
-            }
-            .sheet(isPresented: $choosing) { PairingPicker(phone: phone) }
-            .alert("Rename This Nirux", isPresented: $renaming) {
-                TextField(pairing.address, text: $name)
-                Button("Cancel", role: .cancel) {}
-                Button("Save") { phone.rename(pairing.id, to: name) }
-            } message: {
-                Text("Choose a name for \(pairing.address) on this iPhone.")
-            }
-            .confirmationDialog("Unpair from \(pairing.address)?", isPresented: $confirmingUnpair, titleVisibility: .visible) {
-                Button("Unpair", role: .destructive) {
-                    Task { await phone.unpair(pairing) }
+                .navigationTitle("Sessions")
+                .toolbar(.hidden, for: .navigationBar)
+                .onChange(of: list.shownSpace?.id) { historyExpanded = false }
+                .onChange(of: filter) { historyExpanded = false }
+                .onChange(of: opened, initial: true) {
+                    guard let ring = opened else { return }
+                    browsingSpaces = false
+                    choosing = false
+                    renaming = false
+                    // Why: the ring tapped is what the user asked to see: what's up over the list closes, and a task open
+                    // underneath keeps its draft, one Back away.
+                    (replying, reviewing, confirmingUnpair) = (nil, nil, false)
+                    opening = ring
+                    if path.last?.id != ring.task { path.append(SessionRoute(id: ring.task)) }
+                    opened = nil
                 }
-            } message: {
-                Text("This removes its drafts, photos, queued messages and follows from this iPhone. To reconnect, pair again from your Mac.")
-            }
+                .onChange(of: path) {
+                    if let route = path.last { list.didOpen(route) }
+                    if let task = opening?.task, !path.contains(where: { $0.id == task }) { opening = nil }
+                }
+                .onChange(of: list.tasks.map(\.id)) { _, ids in
+                    if let replying, !ids.contains(replying.task.id) { self.replying = nil }
+                    if let reviewing, !ids.contains(reviewing.task.id) { self.reviewing = nil }
+                }
+                .sheet(item: $replying) { replying in
+                    ReplySheet(request: replying, list: list)
+                }
+                .sheet(item: $reviewing) { reviewing in
+                    PermissionSheet(
+                        task: reviewing.task, wait: reviewing.wait, list: list, waits: list.waits(reviewing.task)
+                    )
+                }
+                .sheet(isPresented: $browsingSpaces) {
+                    SpacePicker(spaces: list.spaces, selected: path.last.map { list.space(of: $0)?.id } ?? list.shownSpace?.id,
+                                choose: switchSpace)
+                }
+                .sheet(isPresented: $choosing) { PairingPicker(phone: phone) }
+                .alert("Rename This Nirux", isPresented: $renaming) {
+                    TextField(pairing.address, text: $name)
+                    Button("Cancel", role: .cancel) {}
+                    Button("Save") { phone.rename(pairing.id, to: name) }
+                } message: {
+                    Text("Choose a name for \(pairing.address) on this iPhone.")
+                }
+                .confirmationDialog("Unpair from \(pairing.address)?", isPresented: $confirmingUnpair, titleVisibility: .visible) {
+                    Button("Unpair", role: .destructive) {
+                        Task { await phone.unpair(pairing) }
+                    }
+                } message: {
+                    Text("This removes its drafts, photos, queued messages and follows from this iPhone. To reconnect, pair again from your Mac.")
+                }
         }
     }
 
-    private func sessions(_ home: TaskList.Home, scroll: ScrollViewProxy) -> some View {
+    private func sessions(_ home: TaskList.Home) -> some View {
         List {
             if let failure = list.failure {
                 // Why: only a list that didn't read leaves all of it old; a journal that didn't says so itself.
@@ -209,37 +171,44 @@ struct TasksView: View {
             if let silence {
                 Label(silence, systemImage: "bell.slash").foregroundStyle(.secondary)
             }
-            filters
+            let detailed = hasQuery || filter != .all
+            if !detailed && !home.agents.isEmpty { agents(home, detailed: home.agents.count == 1) }
+            filters(home)
                 .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets())
+                .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+            if detailed && !home.agents.isEmpty { agents(home, detailed: true) }
             if foldsHistory && !home.history.isEmpty {
                 historyButton(home)
-                if historyExpanded {
-                    taskSections(home.history, history: true)
-                }
-            }
-            if !home.agents.isEmpty {
-                Section {
-                    ForEach(home.agents) { agent in
-                        agentRow(agent)
-                            .listRowInsets(EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14))
-                            .listRowBackground(AgentPane(character: agent.character))
-                            .listRowSeparatorTint(.white.opacity(0.14))
-                            .environment(\.colorScheme, .dark)
-                    }
-                } header: {
-                    agentHeader(home, scroll: scroll)
-                }
+                if historyExpanded { taskSections(home.history, history: true) }
             }
             taskSections(home.groups, history: false)
-            if !foldsHistory {
-                taskSections(home.history, history: true)
+            if !foldsHistory { taskSections(home.history, history: true) }
+        }
+        .listSectionSpacing(6)
+        .contentMargins(.top, 4, for: .scrollContent)
+        .scrollContentBackground(.hidden)
+        .scrollDismissesKeyboard(.immediately)
+        .background(HomeBackground())
+    }
+
+    private func agents(_ home: TaskList.Home, detailed: Bool) -> some View {
+        Section {
+            if !detailed {
+                AgentShelf(agents: home.portraits, list: list, showsSpace: list.shownSpace == nil,
+                           expanded: $agentsExpanded, open: open)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(AgentPane(character: nil))
+            }
+            if detailed || agentsExpanded {
+                ForEach(detailed ? home.agents : home.portraits) { agent in
+                    agentRow(agent)
+                        .listRowInsets(EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14))
+                        .listRowBackground(AgentPane(character: agent.character))
+                        .listRowSeparatorTint(.white.opacity(0.14))
+                        .environment(\.colorScheme, .dark)
+                }
             }
         }
-        .animation(moves && !searching ? .snappy(duration: 0.4) : nil, value: home.agents.map(\.id))
-        .listSectionSpacing(12)
-        .scrollContentBackground(.hidden)
-        .background(HomeBackground())
     }
 
     private var hasQuery: Bool { query.contains { !$0.isWhitespace } }
@@ -254,7 +223,7 @@ struct TasksView: View {
                 if home.groups.isEmpty && home.agents.isEmpty && !list.incomplete && list.failure == nil {
                     Text("No current tasks").foregroundStyle(.secondary)
                 } else if historyExpanded && !home.groups.isEmpty {
-                    Text("Tasks · \(home.taskCount)").foregroundStyle(.secondary)
+                    Text("Sessions · \(home.taskCount)").foregroundStyle(.secondary)
                 }
                 if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
                 HStack(spacing: 6) {
@@ -275,73 +244,75 @@ struct TasksView: View {
     }
 
     private func taskSections(_ groups: [TaskList.Group], history: Bool) -> some View {
-        ForEach(groups) { group in
+        let showsSpace = hasQuery || list.shownSpace == nil
+        return ForEach(groups) { group in
             Section {
-                ForEach(group.tasks, id: \.id) { task in row(task, history: history) }
+                ForEach(group.tasks, id: \.id) { task in
+                    SessionRow(task: task, list: list, history: history, expanded: filter == .needsYou,
+                               showsSpace: showsSpace,
+                               open: { open(SessionRoute(id: task.id)) }, review: review, reply: reply)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+                        .listRowSeparatorTint(.secondary.opacity(0.2))
+                }
             } header: {
-                let showTitle = (!history || !foldsHistory) && group.id == groups.first?.id
-                let showSpace = list.shownSpace == nil || hasQuery
-                if showTitle || showSpace {
-                    let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) :
-                        AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
-                    layout {
-                        if showTitle {
-                            Text(history ? "History" : "Tasks").font(.title2.bold()).foregroundStyle(Color.primary)
-                        }
-                        if showSpace {
-                            Label(group.space?.name ?? "No Space", systemImage: "square.stack.3d.up")
-                                .font(.subheadline.weight(.medium)).foregroundStyle(Color.secondary)
-                        }
-                    }
-                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 8, trailing: 4))
+                if history && !foldsHistory && group.id == groups.first?.id {
+                    Text("History").font(.title2.bold()).foregroundStyle(Color.primary)
                 }
             }
         }
-    }
-
-    private func agentHeader(_ home: TaskList.Home, scroll: ScrollViewProxy) -> some View {
-        HStack {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Agents").font(.title.bold()).foregroundStyle(Color.primary)
-                Text(home.agents.count, format: .number)
-                    .font(.subheadline.bold()).monospacedDigit()
-                    .foregroundStyle(Color.secondary)
-                    .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(.quaternary, in: .capsule)
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
-            if let first = home.groups.first?.tasks.first {
-                Spacer()
-                Button { scroll.scrollTo(first.id, anchor: .top) } label: {
-                    Label("Tasks · \(home.taskCount)", systemImage: "arrow.down")
-                        .padding(.horizontal, 12).padding(.vertical, 7)
-                        .background(.tint.opacity(0.1), in: .capsule)
-                }
-                    .font(.subheadline.weight(.semibold))
-                    .frame(minHeight: 44)
-                    .accessibilityLabel("Jump to tasks").accessibilityValue("\(home.taskCount)")
-            }
-        }
-        .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 8, trailing: 4))
     }
 
     private var moves: Bool {
         animates && !reduceMotion && phase == .active && path.isEmpty && replying == nil && reviewing == nil
     }
 
-    private var inline: Bool { filter == .needsYou || searching || !query.isEmpty || typeSize.isAccessibilitySize }
-
-    private var filters: some View {
-        let found = list.found(query)
-        let news = found.count(where: list.hasNews)
-        let needing = found.count(where: list.needsYou) + list.foundCards(query).count { list.activity(.card($0)) == .asking }
-        return Picker("Show", selection: $filter) {
-            Text("All").tag(TaskList.Filter.all)
-            Text(news == 0 ? "Following" : "Following · \(news)").tag(TaskList.Filter.followed)
-            Text(needing == 0 ? "Needs You" : "Needs You · \(needing)").tag(TaskList.Filter.needsYou)
+    private func filters(_ home: TaskList.Home) -> some View {
+        let news = home.newsCount
+        let needing = home.requestCount
+        let stacked = typeSize.isAccessibilitySize || (typeSize > .large && (news > 0 || home.taskCount >= 100))
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 4))
+        return layout {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text("Sessions").font(.title3.bold())
+                Text(home.taskCount, format: .number).font(.subheadline.bold()).monospacedDigit().foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            if !stacked { Spacer(minLength: 0) }
+            HStack(spacing: 4) {
+                filterButton(.followed) {
+                    HStack(spacing: 4) {
+                        Image(systemName: filter == .followed ? "star.fill" : "star")
+                        if news > 0 { Text(news, format: .number) }
+                    }
+                    .accessibilityLabel("Following").accessibilityValue("\(news) new")
+                }
+                filterButton(.needsYou) {
+                    HStack(spacing: 5) {
+                        if typeSize <= .large { Image(systemName: "bubble.left").accessibilityHidden(true) }
+                        Text(needing == 0 ? "Needs You" : "Needs You · \(needing)")
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true)
+                }
+            }
         }
-        .pickerStyle(.segmented)
+    }
+
+    private func filterButton(_ kind: TaskList.Filter, @ViewBuilder label: () -> some View) -> some View {
+        let selected = kind == filter
+        return Button { filter = selected ? .all : kind } label: {
+            label()
+                .padding(.horizontal, 6)
+                .frame(minWidth: 44, minHeight: 34)
+                .foregroundStyle(selected ? .white : Color.accentColor)
+                .background(selected ? Color.accentColor : .clear, in: .capsule)
+                .frame(minHeight: 44)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityHint(selected ? "Show all sessions" : "Filter sessions and agents")
     }
 
     private func review(_ request: TaskRequest) {
@@ -352,72 +323,116 @@ struct TasksView: View {
         replying = request
     }
 
-    @ViewBuilder
     private func agentRow(_ agent: AgentRow) -> some View {
-        switch agent {
-        case .journal(_, let task): row(task, agent: agent)
-        case .card:
-            NavigationLink(value: SessionRoute(id: agent.id)) {
-                AgentTitle(agent: agent, activity: list.activity(agent), step: nil, animates: moves)
-            }
-        }
-    }
-
-    private func row(_ task: NiruxCloud.TaskSummary, agent: AgentRow? = nil, history: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            NavigationLink(value: SessionRoute(id: task.id, binding: agent.flatMap { list.binding(for: $0.id) })) {
-                if let agent {
-                    AgentTitle(agent: agent, activity: list.activity(task), step: list.digests[task.id]?.steps.last, animates: moves)
-                } else {
-                    TaskTitle(task: task, activity: list.activity(task), history: history)
-                }
+            NavigationLink(value: SessionRoute(agent, in: list)) {
+                AgentTitle(agent: agent, activity: list.activity(agent),
+                           step: agent.task.flatMap { list.digests[$0.id]?.steps.last }, animates: moves)
                 Spacer(minLength: 4)
-                if list.notes.value.hasDraft(task.id) {
-                    Image(systemName: "pencil").foregroundStyle(.secondary).accessibilityLabel("Draft")
-                }
-                if list.hasNews(task) {
-                    Circle().fill(Color.accentColor).frame(width: 9, height: 9).accessibilityLabel("New activity")
-                } else if list.notes.value.follows(task.id) {
-                    Image(systemName: "star.fill").foregroundStyle(.secondary).accessibilityLabel("Following")
+                if let task = agent.task {
+                    SessionMarks(list: list, task: task)
+                } else if !agent.isLead {
+                    Image(systemName: "lock").accessibilityLabel("Profile only")
                 }
             }
-            if list.needsYou(task) {
-                if inline {
-                    ForEach(list.requests(task)) { request in
-                        RequestBody(request: request, list: list, review: review, reply: reply)
-                    }
+            if let task = agent.task {
+                ForEach(list.requests(task)) { request in
+                    RequestBody(request: request, list: list, review: review, reply: reply)
                 }
-            } else if task.role == nil, TaskList.status(task) == .working {
-                StepChips(steps: list.digests[task.id]?.steps ?? [])
             }
         }
-        .swipeActions(edge: .leading) { FollowButton(list: list, task: task) }
+        .swipeActions(edge: .leading) {
+            if let task = agent.task { FollowButton(list: list, task: task) }
+        }
     }
 
     private var multiple: Bool { phone.pairings.saved.count > 1 }
 
-    private var spaceMenu: some View {
-        Menu {
-            Picker("Space", selection: Binding { list.shownSpace?.id } set: { list.space = $0 }) {
-                Text("All Spaces").tag(String?.none)
-                ForEach(list.spaces, id: \.id) { Text($0.name).tag(Optional($0.id)) }
+    private var pairingButton: some View {
+        Button { choosing = true } label: {
+            Label(phone.pairings.label(for: pairing), systemImage: "server.rack")
+                .lineLimit(1).truncationMode(.middle).font(.subheadline.weight(.medium))
+        }
+        .accessibilityLabel("Choose a Nirux")
+        .accessibilityValue(pairing.address)
+    }
+
+    private func open(_ route: SessionRoute) {
+        searchFocused = false
+        path.append(route)
+    }
+
+    private func switcher(_ selected: String?) -> some View {
+        SpaceSwitcher(spaces: list.spaces, selected: selected, browsing: $browsingSpaces, choose: switchSpace)
+    }
+
+    private func switchSpace(_ id: String?) {
+        browsingSpaces = false
+        let destination = list.switchSpace(to: id, leaving: path.last)
+        opening = nil
+        resetSearch()
+        agentsExpanded = false
+        historyExpanded = false
+        path = destination.map { [$0] } ?? []
+    }
+
+    private func resetSearch() {
+        searchFocused = false
+        searching = false
+        query = ""
+        filter = .all
+    }
+
+    private var header: some View {
+        VStack(spacing: 4) {
+            if multiple { pairingButton }
+            HStack(spacing: 5) {
+                if searching {
+                    HStack {
+                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                        TextField("All spaces, including history", text: $query)
+                            .focused($searchFocused)
+                            .submitLabel(.search)
+                            .autocorrectionDisabled()
+                            .onAppear { searchFocused = true }
+                        if !query.isEmpty {
+                            Button("Clear", systemImage: "xmark.circle.fill") { query = "" }
+                        }
+                    }
+                    .padding(.horizontal, 12).frame(minHeight: 44)
+                    .background(.quaternary, in: .capsule)
+                    Button("Done", systemImage: "checkmark", action: resetSearch)
+                        .frame(width: 44, height: 44)
+                } else {
+                    switcher(list.shownSpace?.id)
+                    Button("Search", systemImage: "magnifyingglass") {
+                        filter = .all
+                        searching = true
+                    }
+                        .frame(width: 44, height: 44)
+                        .glassEffect(in: .circle)
+                    more.frame(width: 44, height: 44).glassEffect(in: .circle)
+                }
             }
-        } label: {
-            HStack(spacing: 6) {
-                if !multiple { Image(systemName: "square.stack.3d.up") }
-                Text(list.shownSpace?.name ?? "All Spaces").lineLimit(1).frame(maxWidth: multiple ? 90 : nil)
-                Image(systemName: "chevron.down").font(.caption.weight(.semibold))
+            .labelStyle(.iconOnly)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 5)
+    }
+
+    private var more: some View {
+        Menu("More", systemImage: "ellipsis") {
+            Button("Refresh", systemImage: "arrow.clockwise") { Task { await list.load() } }
+            Toggle("Animate the interface", systemImage: "figure.walk.motion", isOn: $animates)
+            Section(pairing.address) {
+                Button("Add a Nirux", systemImage: "qrcode.viewfinder", action: phone.scan)
+                Button("Rename This Nirux", systemImage: "pencil") {
+                    name = pairing.name
+                    renaming = true
+                }
+                Button("Unpair This iPhone", systemImage: "iphone.slash", role: .destructive) { confirmingUnpair = true }
             }
         }
-        .accessibilityLabel("Space")
-        .accessibilityValue(list.shownSpace?.name ?? "All Spaces")
-        .disabled(list.spaces.isEmpty)
     }
-}
-
-private struct SessionRoute: Hashable {
-    let id: String
-    var binding: AgentBinding?
 }
 
 private struct AgentUnavailable: View {
@@ -465,71 +480,6 @@ private struct TaskDestination: View {
                 asked = list.loads
                 Task { await list.load() }
             }
-        }
-    }
-}
-
-struct TaskTitle: View {
-    let task: NiruxCloud.TaskSummary
-    let activity: TaskList.Activity
-    let history: Bool
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: activity.symbol)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(activity == .asking ? Color.orange : activity == .working ? .green : .secondary)
-                .frame(width: 20)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(task.title).font(.headline)
-                Text(Self.line(task, status: nil) + " · " + activity.title)
-                    .font(.footnote).foregroundStyle(.secondary)
-                if task.owner != task.wanted {
-                    Text("Transfer pending").font(.footnote)
-                } else if activity == .stopped && !history {
-                    Text("Check delivery").font(.footnote)
-                }
-            }
-        }
-    }
-
-    /// "Claude online · idle": the agent, where it runs, and its status.
-    static func line(_ task: NiruxCloud.TaskSummary, status: NiruxCloud.Status?) -> String {
-        let place = task.owner == .mac ? "on your Mac" : "online"
-        let said = switch status {
-        case .working?: " · working"
-        case .needsYou?: " · needs you"
-        case .idle?: " · idle"
-        case .stopped?: " · stopped"
-        case nil: ""
-        }
-        return "\(task.agentName) \(place)\(said)"
-    }
-}
-
-/// The agent's last few steps, newest last.
-struct StepChips: View {
-    let steps: [NiruxCloud.Step]
-
-    var body: some View {
-        if !steps.isEmpty {
-            ScrollView(.horizontal) {
-                HStack(spacing: 6) {
-                    ForEach(Array(steps.suffix(5).enumerated()), id: \.offset) { _, step in
-                        HStack(spacing: 4) {
-                            Image(systemName: step.symbol)
-                            Text(step.shown).lineLimit(1)
-                        }
-                        .font(.caption)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .glassEffect(in: .capsule)
-                    }
-                }
-            }
-            .scrollIndicators(.hidden)
-            .defaultScrollAnchor(.trailing)
         }
     }
 }
