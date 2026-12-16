@@ -899,27 +899,29 @@ final class ProductLinearTests: XCTestCase {
         }
     }
 
-    func testAnIssueLinkedAgainStartsAgain() throws {
-        try linkAgain(whileItIsSent: false)
-    }
+    private enum Moment { case atRest, whileItIsRead, whileItsStatusIsSent }
 
-    func testAnIssueUnlinkedWhileItsStatusIsSentStartsAgainToo() throws {
-        try linkAgain(whileItIsSent: true)
-    }
-
-    private func linkAgain(whileItIsSent isOnItsWay: Bool) throws {
+    private func linkAgain(_ moment: Moment) throws {
         try withStatusSent { harness, store, view in
-            if isOnItsWay { waitFor { [gate] in await gate.holdWrites() } }
+            if moment == .whileItsStatusIsSent { waitFor { [gate] in await gate.holdWrites() } }
             let brief = try XCTUnwrap(view.selected?.brief)
             try link(view, store)
-            harness.waitUntil("it leaves") { linear.writesAsked == 1 && (view.linear.asking == nil) != isOnItsWay }
+            harness.waitUntil("it leaves") { linear.writesAsked == 1 && (view.linear.asking == nil) == (moment != .whileItsStatusIsSent) }
+            if moment == .whileItIsRead {
+                waitFor { [gate] in await gate.close() }
+                view.readLinear(at: view.linear.next)
+                XCTAssertNotNil(view.linear.asking)
+            }
             try change(view, store) { try $0.edit($1, brief: .init(title: "Here alone", criteria: ["Both reply"]), at: Date()) }
-            waitFor { [gate] in await gate.open() }
-            readAgain(harness, view)
+            if moment != .whileItIsRead {
+                waitFor { [gate] in await gate.open() }
+                readAgain(harness, view)
+            }
             try change(view, store) { register, id in
                 try register.edit(id, brief: brief, at: Date())
                 try register.record(.checked(criterion: "Both reply", passed: true, seen: .init(note: "On two Macs")), on: id, at: Date())
             }
+            waitFor { [gate] in await gate.open() }
             readAgain(harness, view)
             XCTAssertTrue(shows("In Progress  ·  Ana", in: view))
             readAgain(harness, view)
@@ -927,6 +929,10 @@ final class ProductLinearTests: XCTestCase {
             XCTAssertEqual(view.linearConflicts, [])
         }
     }
+
+    func testAnIssueLinkedAgainStartsAgain() throws { try linkAgain(.atRest) }
+    func testAnIssueLinkedAgainWhileItIsReadStartsAgain() throws { try linkAgain(.whileItIsRead) }
+    func testAnIssueUnlinkedWhileItsStatusIsSentStartsAgain() throws { try linkAgain(.whileItsStatusIsSent) }
 
     func testEachWorkspaceKeepsItsOwnKeyInTheKeychain() throws {
         let service = "com.xikimay.nirux.tests.linear-\(UUID().uuidString)"

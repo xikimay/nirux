@@ -97,7 +97,10 @@ final class ProductRegisterView: NSView, NSSearchFieldDelegate {
         window.makeFirstResponder(self)
     }
 
-    func accept(_ saved: ProductRegister) { register = saved }
+    func accept(_ saved: ProductRegister) {
+        register = saved
+        forgetAgreements()
+    }
 
     func show(_ saved: ProductRegister, selecting id: UUID) {
         if linked(in: saved) != linked(in: register), lookUps.next != .distantFuture { lookUps.next = .distantPast }
