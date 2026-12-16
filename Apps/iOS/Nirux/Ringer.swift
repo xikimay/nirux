@@ -13,6 +13,7 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
     struct Opened: Equatable {
         let task: String
         let review: String?
+        var opened: Int?
     }
 
     struct Tap: Equatable {
@@ -21,6 +22,7 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
     }
 
     var tapped: Tap?
+    private var presented: [PhoneRing] = []
     private var taken: [String: Data] = [:]
     private var serverSilent: [String: String] = [:]
     private var unregistered: String?
@@ -94,7 +96,23 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
     func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound]
+        let normal: UNNotificationPresentationOptions = [.banner, .list, .sound]
+        guard notification.request.trigger is UNPushNotificationTrigger else { return normal }
+        guard notification.request.content.interruptionLevel != .passive else { return [] }
+        let store = PhoneStore()
+        guard let ring = phone.pairings.ring(notification.request.content.userInfo),
+              let list = phone.list(for: ring) else { return [] }
+        guard ring.wait != nil else { return normal }
+        do {
+            let preview = try await list.link.preview(ring, hidden: { store.hides($0, for: ring) }, current: { store.contains(ring) })
+            guard preview != nil, phone.list(for: ring) === list else { return [] }
+        } catch {
+            // The server may be unreachable while a real permission waits.
+            guard store.contains(ring) else { return [] }
+        }
+        guard !presented.contains(ring) else { return [] }
+        presented = Array(presented.suffix(63)) + [ring]
+        return normal
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
@@ -121,10 +139,13 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
         guard let list = phone.list(for: ring) else { return }
         let said: String
         do {
-            switch try await list.link.answer(command, ring: ring, current: { store.contains(ring) }) {
+            let result = try await list.link.answer(
+                command, ring: ring, hidden: { store.hides($0, for: ring) }, current: { store.contains(ring) }
+            )
+            switch result {
             case .sent: return
             case .answeredBefore(let earlier): said = "This wait already had your answer: \(earlier)."
-            case .closed: said = "That wait already had an answer, or has closed."
+            case .closed: said = "This request is no longer available. Open the conversation to check."
             case .needsOwner: said = "Allowing a push or a merge takes Face ID: open the task to allow it."
             }
         } catch {

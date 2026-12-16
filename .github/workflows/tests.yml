@@ -11,6 +11,11 @@ name: Tests
 # request lands in a train, which runs the suite on its code again: it runs
 # only the test classes its changes reach, under its own check name,
 # "test (selected)".
+#
+# One macOS job a run: GitHub often gives none for a while, and a second
+# request only doubles the chances of waiting. The checks that don't need the
+# app's build come first, in the check the ruleset requires: a train can't
+# land without them.
 on:
   pull_request:
     branches: [main]
@@ -44,24 +49,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: scripts/cancel-rider-runs.sh "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}"
 
-  core:
-    if: github.event.action != 'labeled' || github.event.label.name == 'full-test'
-    runs-on: macos-15
-    # The iPhone app's build, when it runs, takes about as long again.
-    timeout-minutes: 10
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
-    steps:
-      - uses: actions/checkout@v5
-      - run: scripts/test-core.sh
-      - run: scripts/check-core-boundary.sh
-      - name: Test repository checks and performance reports
-        run: /usr/bin/python3 -B -m unittest -v scripts/test_check_implicit_state.py scripts/test_performance_report.py
-      - run: scripts/check-implicit-state.sh
-      - name: Test canary runner
-        run: /usr/bin/python3 -B -m unittest discover -s scripts/canary -v
-      - run: scripts/build-ios.sh "${{ github.event.pull_request.base.sha }}"
-
   test:
     if: github.event.action != 'labeled' || github.event.label.name == 'full-test'
     # Never "test" in a run another label skips: a skipped check would pass
@@ -75,7 +62,7 @@ jobs:
       SELECTED: ${{ !(startsWith(github.head_ref, 'nirux-train/') || contains(github.event.pull_request.labels.*.name, 'full-test')) }}
     # A serial run took 13 minutes: a hung test fails the job instead of
     # holding the runner for GitHub's six hours.
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
         with:
@@ -83,6 +70,19 @@ jobs:
           # merged pull request's commits runs here, before merge, rather
           # than first in the nightly.
           fetch-depth: 0
+
+      - run: scripts/test-core.sh
+        timeout-minutes: 10
+      - run: scripts/check-core-boundary.sh
+        timeout-minutes: 10
+      - name: Test repository checks and performance reports
+        run: /usr/bin/python3 -B -m unittest -v scripts/test_check_implicit_state.py scripts/test_performance_report.py
+      - run: scripts/check-implicit-state.sh
+      - name: Test canary runner
+        run: /usr/bin/python3 -B -m unittest discover -s scripts/canary -v
+        timeout-minutes: 10
+      - run: scripts/build-ios.sh "${{ github.event.pull_request.base.sha }}"
+        timeout-minutes: 10
 
       # The dependencies' clones and binaries (GhosttyKit's download sometimes
       # fails to connect), per toolchain: a new runner image's SwiftPM starts

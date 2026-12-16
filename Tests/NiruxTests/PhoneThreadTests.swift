@@ -12,6 +12,22 @@ final class PhoneThreadTests: XCTestCase {
         ThreadState(owner: owner, status: status, waits: waits) { $0.answered || sent.contains($0.id) }
     }
 
+    func testQuietOrHiddenTurnKeepsLegacyDeliveryAndDirectInputWithoutARequestOrReceipt() {
+        let target = NiruxCloud.DirectTarget(target: UUID(), mode: .send)
+        for owner: NiruxCloud.Side in [.mac, .cloud] {
+            let state = ThreadState(owner: owner, status: .idle, waits: [question], suggests: { _ in false }) { $0.answered }
+            XCTAssertEqual(state.activity, .idle)
+            XCTAssertNil(state.question)
+            XCTAssertEqual(state.input, owner == .mac ? .reply(question) : .message)
+            XCTAssertTrue(state.available)
+        }
+        let direct = ThreadState(owner: .mac, status: .idle, waits: [question, permission], target: target,
+                                 suggests: { _ in false }) { $0.answered }
+        XCTAssertEqual(direct.activity, .asking)
+        XCTAssertNil(direct.question)
+        XCTAssertEqual(direct.input, .direct(target))
+    }
+
     func testPinnedMessageAndReplyNeverSwitchWhenQuestionsArriveOrClose() {
         let target = NiruxCloud.DirectTarget(target: UUID(), mode: .send)
         let active = ThreadState(owner: .mac, status: .working, waits: [permission, question], target: target) { $0.answered }

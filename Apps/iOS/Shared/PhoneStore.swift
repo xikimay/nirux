@@ -24,6 +24,11 @@ struct PhoneStore {
         return try PhoneLink(item.phone, key: item.restore(using: PhoneKey.restore))
     }
 
+    func hides(_ wait: NiruxCloud.Wait, for ring: PhoneRing) -> Bool {
+        guard let item = try? load().destination(for: ring) else { return true }
+        return item.hides(wait, in: ring.task)
+    }
+
     func contains(_ ring: PhoneRing) -> Bool {
         (try? load().destination(for: ring)) != nil
     }

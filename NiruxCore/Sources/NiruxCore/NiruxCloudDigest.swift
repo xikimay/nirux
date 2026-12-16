@@ -9,6 +9,11 @@ extension NiruxCloud {
         /// The steps since the last message, oldest first.
         public let steps: [Step]
 
+        /// A terminal can accept a continuation without asking for one.
+        public let current: [Wait]
+        public let question: Wait?
+        public let mayHaveLocalDialog: Bool
+
         public init(_ journal: [Entry]) {
             let open = Set(openWaits(journal))
             let answered = Set(journal.compactMap { entry -> String? in
@@ -17,22 +22,61 @@ extension NiruxCloud {
                 default: nil
                 }
             })
-            let read = journal.reduce(into: (said: String?.none, waits: [Wait](), steps: [Step]())) { read, entry in
+            var said: String?
+            var latest: String?
+            var localDialog = true
+            var direct: Set<UUID> = []
+            var steps: [Step] = []
+            var waits: [String: Wait] = [:]
+            var through = 0
+            for entry in journal where entry.seq > through {
+                through = entry.seq
                 switch entry.data {
                 case .message(let by, let text, _, _):
-                    read.said = by == .agent ? text : nil
-                    read.steps = []
-                case .waitOpened(let wait):
-                    if open.contains(wait) { read.waits.append(Wait(id: wait, ask: .reply(said: read.said), answered: answered.contains(wait))) }
-                    read.said = nil
-                case .permissionRequested(let wait, let tool, let summary) where open.contains(wait):
-                    read.waits.append(Wait(id: wait, ask: .permission(tool: tool, summary: summary), answered: answered.contains(wait)))
-                case .steps(let steps, _): read.steps += steps
+                    latest = nil
+                    localDialog = false
+                    said = by == .agent ? text : nil
+                    steps = []
+                case .status("working"), .status("stopped"), .unread("stop.requested"):
+                    latest = nil
+                    said = nil
+                    localDialog = false
+                case .status("needs-you"):
+                    localDialog = true
+                case .direct(let message):
+                    direct.insert(message.id)
+                case .receipt(let receipt) where direct.contains(receipt.id) && [.active, .delivered].contains(receipt.state):
+                    latest = nil
+                    said = nil
+                case .waitClosed:
+                    localDialog = false
+                case .waitOpened(let id):
+                    direct.removeAll()
+                    latest = id
+                    defer { said = nil }
+                    guard open.contains(id) else { continue }
+                    if case .permission = waits[id]?.ask { continue }
+                    waits[id] = Wait(id: id, ask: .reply(said: said), answered: answered.contains(id), opened: entry.seq)
+                case .permissionRequested(let id, let tool, let summary) where open.contains(id):
+                    waits[id] = Wait(id: id, ask: .permission(tool: tool, summary: summary), answered: answered.contains(id), opened: entry.seq)
+                case .steps(let more, _):
+                    steps += more
+                    latest = nil
                 default: break
                 }
             }
-            waits = read.waits
-            steps = read.steps
+            mayHaveLocalDialog = localDialog && waits.isEmpty
+            self.steps = steps
+            self.waits = waits.values.sorted { $0.opened < $1.opened }
+            current = self.waits.filter {
+                if case .permission = $0.ask { return true }
+                return $0.answered || $0.id == latest
+            }
+            question = latest.flatMap { id in
+                guard let wait = waits[id], !wait.answered, case .reply(let text?) = wait.ask,
+                      TurnProse.asksForReply(text) else { return nil }
+                return wait
+            }
         }
     }
 
@@ -116,13 +160,15 @@ extension NiruxCloud {
         public let id: String
         public let ask: Ask
         public let answered: Bool
+        public let opened: Int
         /// `ask.pushesOrMerges`, read once.
         public let pushesOrMerges: Bool
 
-        public init(id: String, ask: Ask, answered: Bool) {
+        public init(id: String, ask: Ask, answered: Bool, opened: Int = 0) {
             self.id = id
             self.ask = ask
             self.answered = answered
+            self.opened = opened
             pushesOrMerges = ask.pushesOrMerges
         }
     }

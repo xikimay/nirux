@@ -77,8 +77,10 @@ A task can carry the link of a Linear issue. Nothing else is needed, and Product
 
 - **Linear owns the issue, Nirux owns the stage.** The stage goes to Linear and nothing comes back, so neither can answer the other in a loop. Done is sent once a person confirmed the delivery here.
 - Only a stage reached since is sent: turning it on sends nothing.
-- Nirux sends one status at a time and reads the issue again just before each. When someone changed its status since both last agreed, it sends nothing: the inspector offers to **keep** what Linear says or to **send** the stage, and **Linear differs** above the list goes from one such task to the next. An archived issue is left alone.
-- Offline, or when Linear asks to wait, only the latest stage is sent once Linear answers again. Setting a status twice changes nothing, so a lost answer is harmless. A refusal is shown and not insisted on.
+- Nirux sends one status at a time. After getting the key it reads that issue again by ID. If the status already matches, there’s nothing to send. Nirux leaves unreadable, archived and trashed issues alone.
+- If Nirux sees a conflicting status, the inspector offers to **keep** it or **send** the stage. **Linear differs** above the list goes from one conflict to the next. Choosing **send** applies to the status shown. If Nirux sees another conflict, it asks again.
+- **A change between the last read and the update can still be overwritten.** Linear’s [`issueUpdate` input](https://github.com/linear/linear/blob/b797096f0d5a3a53c88e6203da9b657542e9d776/packages/sdk/src/schema.graphql#L17700-L17829) has no way to require that the status still matches the last read.
+- Offline, or when Linear asks to wait, Nirux checks the latest stage once Linear answers again. If a reply was lost, Nirux checks the issue before trying again. A refusal is shown and not insisted on.
 - It happens while Product is open. What both last agreed on is in `linear-sync.json`: without that file, it is off.
 
 ## The journal

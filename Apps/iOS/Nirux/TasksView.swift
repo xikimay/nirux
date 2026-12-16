@@ -52,6 +52,20 @@ struct TasksView: View {
                 sessions(home, scroll: scroll)
             }
             .safeAreaInset(edge: .top, spacing: 0) {
+                if multiple && !searching {
+                    HStack {
+                        Button { choosing = true } label: {
+                            Label(phone.pairings.label(for: pairing), systemImage: "server.rack")
+                                .lineLimit(1).truncationMode(.middle)
+                        }
+                        .accessibilityLabel("Choose a Nirux")
+                        .accessibilityValue(pairing.address)
+                        Spacer(minLength: 4)
+                        spaceMenu
+                    }
+                    .buttonStyle(.glass)
+                    .padding(.horizontal, 16).padding(.vertical, 4)
+                }
                 if let conflict = list.permissionConflicts.first {
                     PermissionNotice(conflict: conflict) { list.acknowledge(conflict) }
                         .id(conflict.id)
@@ -84,7 +98,7 @@ struct TasksView: View {
             .overlay {
                 if !list.loaded {
                     ProgressView()
-                } else if home.isEmpty && list.failure == nil {
+                } else if home.isEmpty && list.failure == nil && !list.incomplete {
                     Group {
                         if !query.isEmpty {
                             ContentUnavailableView.search(text: query)
@@ -106,22 +120,12 @@ struct TasksView: View {
                 }
             }
             .navigationTitle("Sessions")
+            .navigationBarTitleDisplayMode(multiple ? .inline : .automatic)
             .searchable(text: $query, isPresented: $searching, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Tasks, spaces, agents")
             .toolbar {
-                if multiple {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button { choosing = true } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "server.rack")
-                                Text(phone.pairings.label(for: pairing)).lineLimit(1).truncationMode(.middle).frame(maxWidth: 105)
-                            }
-                        }
-                        .accessibilityLabel("Choose a Nirux")
-                        .accessibilityValue(pairing.address)
-                    }
-                    ToolbarSpacer(.fixed, placement: .topBarLeading)
+                if !multiple {
+                    ToolbarItem(placement: .topBarLeading) { spaceMenu }
                 }
-                ToolbarItem(placement: .topBarLeading) { spaceMenu }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Search", systemImage: "magnifyingglass") { searching = true }
                 }
@@ -194,6 +198,10 @@ struct TasksView: View {
                       systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.orange)
             }
+            if list.incomplete {
+                Label("Some sessions couldn’t be read. Refresh to try again.", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+            }
             if let failure = list.notes.failure {
                 Label(failure, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
             }
@@ -251,12 +259,16 @@ struct TasksView: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
-            if home.agents.count > 3, let first = home.groups.first?.tasks.first {
+            if let first = home.groups.first?.tasks.first {
                 Spacer()
-                Button("Tasks", systemImage: "arrow.down") { scroll.scrollTo(first.id, anchor: .top) }
+                Button { scroll.scrollTo(first.id, anchor: .top) } label: {
+                    Label("Tasks · \(home.taskCount)", systemImage: "arrow.down")
+                        .padding(.horizontal, 12).padding(.vertical, 7)
+                        .background(.tint.opacity(0.1), in: .capsule)
+                }
                     .font(.subheadline.weight(.semibold))
                     .frame(minHeight: 44)
-                    .accessibilityLabel("Jump to tasks")
+                    .accessibilityLabel("Jump to tasks").accessibilityValue("\(home.taskCount)")
             }
         }
         .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 8, trailing: 4))
@@ -317,7 +329,7 @@ struct TasksView: View {
                     Image(systemName: "star.fill").foregroundStyle(.secondary).accessibilityLabel("Following")
                 }
             }
-            if list.isAsking(task) {
+            if list.needsYou(task) {
                 if inline {
                     ForEach(list.requests(task)) { request in
                         RequestBody(request: request, list: list, review: review, reply: reply)

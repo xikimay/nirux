@@ -33,6 +33,87 @@ final class PhoneTaskListTests: XCTestCase {
         """#
     }
 
+    func testFourAgentsAndNineSessionsOnlySurfaceTheQuestionAndPermission() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let list = try list()
+        let rows = (0..<13).map { index in
+            row("item\(index)", space: index < 7 ? "A" : "B", order: index < 7 ? 0 : 1,
+                status: index == 0 ? "needs-you" : "idle", role: index < 4 ? #"{"kind":"agent"}"# : nil)
+                .replacingOccurrences(of: "codex", with: index < 4 ? "claude" : "codex")
+        }
+        let messages = ["Tout est prêt.", "Merci !", "Bien reçu.", "Done.", "Quel papier préfères-tu ?"]
+        var pages: [String: String] = [:]
+        for index in 0..<13 {
+            let text = index < messages.count ? messages[index] : "Rapport envoyé."
+            pages["item\(index)"] = #"""
+            [{"seq":1,"type":"message","data":{"from":"agent","text":"\#(text)"}},
+             {"seq":2,"type":"wait.opened","data":{"wait":"turn-1234567890123"}}]
+            """#
+        }
+        pages["item5"] = #"[{"seq":1,"type":"permission.requested","data":{"requestId":"p","tool":"Read","summary":"notes.md"}}]"#
+        await server.list(.presence(rows, []))
+        await server.serve(pages)
+        await list.load()
+        let home = list.home(.all, matching: "")
+        XCTAssertEqual(home.agents.count, 4)
+        XCTAssertEqual(home.groups.flatMap(\.tasks).count, 9)
+        XCTAssertEqual(list.home(.needsYou, matching: "").ordered.map(\.id), ["item4", "item5"])
+        XCTAssertEqual(list.page(in: home, selected: nil)?.total, 2)
+        XCTAssertEqual(list.activity(try XCTUnwrap(home.agents.first)), .idle)
+        list.space = "A"
+        XCTAssertEqual(list.home(.all, matching: "").ordered.count, 7)
+        XCTAssertEqual(list.home(.all, matching: "item12").ordered.map(\.id), ["item12"])
+        list.space = nil
+        await server.serve(["item4": #"[{"seq":3,"type":"message","data":{"from":"user","text":"A","answers":"turn-1234567890123"}}]"#])
+        await list.load()
+        XCTAssertEqual(list.home(.needsYou, matching: "").ordered.map(\.id), ["item5"])
+    }
+
+    func testHiddenOccurrenceAndStaleListCannotHideTheNextQuestionOrAnotherTask() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let list = try list()
+        let ask = #"""
+        [{"seq":1,"type":"message","data":{"from":"agent","text":"Which one?"}},
+         {"seq":2,"type":"wait.opened","data":{"wait":"turn-1"}}]
+        """#
+        await server.serve(["a": ask, "b": ask])
+        await list.load()
+        let task = try XCTUnwrap(list.tasks.first)
+        let old = try XCTUnwrap(list.digests["a"]?.question)
+        list.setHidden(true, for: old, in: task)
+        XCTAssertEqual(list.home(.needsYou, matching: "").ordered.map(\.id), ["b"])
+        XCTAssertNil(list.page(in: list.home(.all, matching: "A on your Mac"), selected: nil))
+        let previous = list.journal(of: task)
+        list.takeJournal(previous + [
+            .init(seq: 3, data: .message(from: .agent, text: "Which one?", answers: nil)),
+            .init(seq: 4, data: .waitOpened(old.id))
+        ], for: task.id)
+        list.takeJournal(previous, for: task.id)
+        list.setHidden(true, for: old, in: task)
+        XCTAssertEqual(list.requests(task).map(\.wait.opened), [4])
+        XCTAssertFalse(list.asks(old, in: task, among: list.waits(task)))
+        await server.list(.offline)
+        await list.load()
+        XCTAssertTrue(list.home(.needsYou, matching: "").isEmpty)
+        XCTAssertEqual(list.home(.all, matching: "").taskCount, 2)
+        let count = await server.commands
+        XCTAssertEqual(count, 0)
+    }
+
+    func testPartialListKeepsReadableSessionsAndNeverExposesADuplicateLead() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let list = try list()
+        await server.list(.presence([
+            row("Private", space: "A", order: 0), row("Private", space: "A", order: 0, role: #"{"kind":"lead"}"#),
+            row("Public", space: "A", order: 0), #"{"id":"bad","owner":"future"}"#
+        ], []))
+        await list.load()
+        XCTAssertTrue(list.incomplete)
+        XCTAssertEqual(list.home(.all, matching: "").ordered.map(\.id), ["Public"])
+        let read = await server.read
+        XCTAssertEqual(read, ["Public"])
+    }
+
     func testFourJournalsAndAntigravityListFivePromotedSessionsWithoutInventingATask() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let list = try list()
@@ -442,7 +523,7 @@ final class PhoneTaskListTests: XCTestCase {
         let list = try list()
         defer { list.notes.finishSaving() }
         let agent = #"{"kind":"agent","character":{"shape":"drop","light":"sky"}}"#
-        let ask = #"[{"seq":1,"type":"wait.opened","data":{"wait":"same"}}]"#
+        let ask = #"[{"seq":1,"type":"message","data":{"from":"agent","text":"Which one?"}},{"seq":2,"type":"wait.opened","data":{"wait":"same"}}]"#
         let ordinary = row("Agent", space: "First", order: 0, status: "needs-you")
         let idle = row("Quiet", space: "First", order: 0, status: "idle", role: agent)
         let active = row("Reading", space: "Middle", order: 1, role: agent)
@@ -459,8 +540,8 @@ final class PhoneTaskListTests: XCTestCase {
         XCTAssertEqual(list.activity(milo), .asking, "an unanswered wait wins over a working status")
         XCTAssertEqual(milo.role?.character, AgentCharacter(shape: .drop, light: .sky))
         let page = try XCTUnwrap(list.page(in: home, selected: nil))
-        XCTAssertEqual(page.request.id, Asked(task: "Milo", wait: "same"))
-        XCTAssertEqual(page.next?.id, Asked(task: "Agent", wait: "same"))
+        XCTAssertEqual(page.request.id, Asked(task: "Milo", wait: "same", opened: 2))
+        XCTAssertEqual(page.next?.id, Asked(task: "Agent", wait: "same", opened: 2))
         XCTAssertEqual(list.home(.needsYou, matching: "").ordered.map(\.id), ["Milo", "Agent"])
         XCTAssertTrue(list.home(.followed, matching: "").isEmpty)
         list.toggleFollow(milo)
@@ -482,7 +563,7 @@ final class PhoneTaskListTests: XCTestCase {
         let first = row("First", space: "A", order: 0)
         let second = row("Second", space: "B", order: 1)
         let lead = row("Private", space: "Hidden", order: 2, role: #"{"kind":"lead"}"#)
-        let ask = #"[{"seq":1,"type":"wait.opened","data":{"wait":"w"}}]"#
+        let ask = #"[{"seq":1,"type":"message","data":{"from":"agent","text":"Which one?"}},{"seq":2,"type":"wait.opened","data":{"wait":"w"}}]"#
         await server.serve(["First": ask, "Second": ask])
         await server.list(.rows([second, first, lead]))
         await list.load()
@@ -540,15 +621,15 @@ final class PhoneTaskListTests: XCTestCase {
         let home = list.home(.all, matching: "")
         XCTAssertEqual(home.agents.map { list.activity($0) }, [.asking, .received, .stopped, .unknown])
         XCTAssertEqual(home.groups.flatMap(\.tasks).map(\.id), ["v6"])
-        XCTAssertEqual(list.home(.needsYou, matching: "").ordered.map(\.id), ["Question", "Receipt"])
+        XCTAssertEqual(list.home(.needsYou, matching: "").ordered.map(\.id), ["Question"])
         XCTAssertEqual(list.found("").filter { list.needsYou($0) }.map(\.id), ["Question"])
     }
 
     func testTheRecordedPermissionSurvivesPagingAndImmediateClosureUntilAcknowledged() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let permission = #"{"seq":1,"type":"permission.requested","data":{"requestId":"p1","tool":"Bash","summary":"swift test"}}"#
-        let question = #"{"seq":2,"type":"wait.opened","data":{"wait":"w1"}}"#
-        let closed = #"{"seq":4,"type":"wait.closed","data":{"wait":"p1","by":3}}"#
+        let question = #"{"seq":2,"type":"message","data":{"from":"agent","text":"Which one?"}},{"seq":3,"type":"wait.opened","data":{"wait":"w1"}}"#
+        let closed = #"{"seq":5,"type":"wait.closed","data":{"wait":"p1","by":4}}"#
         for status in [200, 409] {
             for (chosen, recorded) in [(false, true), (true, false), (true, true), (false, false)] {
                 let list = try list()
@@ -556,8 +637,8 @@ final class PhoneTaskListTests: XCTestCase {
                 await list.load()
                 let home = list.home(.all, matching: "")
                 let request = try XCTUnwrap(list.page(in: home, selected: nil)?.request)
-                XCTAssertEqual(request.id, Asked(task: "a", wait: "p1"))
-                let result = #"{"seq":3,"type":"permission.answered","data":{"requestId":"p1","allow":\#(recorded)}}"#
+                XCTAssertEqual(request.id, Asked(task: "a", wait: "p1", opened: 1))
+                let result = #"{"seq":4,"type":"permission.answered","data":{"requestId":"p1","allow":\#(recorded)}}"#
                 let decision = recorded ? "Allow" : "Deny"
                 let refusal = #"{"error":"\#(decision) was already recorded"}"#
                 await server.record(status == 200 ? result : refusal, status: status, then: "[\(permission),\(question),\(result),\(closed)]")
@@ -704,21 +785,21 @@ final class PhoneTaskListTests: XCTestCase {
     func testRequestCardKeepsTheTaskAndWaitTogetherThroughFilteringAndAnswersFromElsewhere() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let list = try list()
-        let ask = #"{"seq":1,"type":"wait.opened","data":{"wait":"w"}}"#
-        let permission = #"{"seq":2,"type":"permission.requested","data":{"requestId":"p","tool":"Bash","summary":"git push"}}"#
-        let done = #"{"seq":3,"type":"message","data":{"from":"user","text":"ok","answers":"w"}}"#
-        let denied = #"{"seq":4,"type":"permission.answered","data":{"requestId":"p","allow":false}}"#
+        let ask = #"{"seq":1,"type":"message","data":{"from":"agent","text":"Which one?"}},{"seq":2,"type":"wait.opened","data":{"wait":"w"}}"#
+        let permission = #"{"seq":3,"type":"permission.requested","data":{"requestId":"p","tool":"Bash","summary":"git push"}}"#
+        let done = #"{"seq":4,"type":"message","data":{"from":"user","text":"ok","answers":"w"}}"#
+        let denied = #"{"seq":5,"type":"permission.answered","data":{"requestId":"p","allow":false}}"#
         await server.serve(["a": "[\(ask),\(permission)]", "b": "[\(ask)]"])
         await list.load()
         let home = list.home(.all, matching: "")
         let first = try XCTUnwrap(list.page(in: home, selected: nil))
         XCTAssertEqual(first.total, 3)
-        XCTAssertEqual(first.request.id, Asked(task: "a", wait: "w"))
+        XCTAssertEqual(first.request.id, Asked(task: "a", wait: "w", opened: 2))
         let second = try XCTUnwrap(list.page(in: home, selected: first.next?.id))
         XCTAssertEqual(second.number, 2)
         XCTAssertTrue(second.request.wait.pushesOrMerges)
         let third = try XCTUnwrap(list.page(in: home, selected: second.next?.id))
-        XCTAssertEqual(third.request.id, Asked(task: "b", wait: "w"))
+        XCTAssertEqual(third.request.id, Asked(task: "b", wait: "w", opened: 2))
         XCTAssertEqual(third.next?.id, first.request.id)
         let reordered = TaskList.Home(agents: [], groups: [.init(space: nil, tasks: list.tasks.reversed())])
         XCTAssertEqual(list.page(in: reordered, selected: third.request.id)?.number, 1)
@@ -735,9 +816,9 @@ final class PhoneTaskListTests: XCTestCase {
         XCTAssertEqual(last.request.id, second.request.id)
         await server.serve(["a": "[\(ask),\(permission),\(done),\(denied)]", "b": "[\(ask),\(done)]"])
         await list.load()
-        let receipt = try XCTUnwrap(list.page(in: home, selected: last.request.id))
-        XCTAssertTrue(list.isAnswered(receipt.request.wait, in: receipt.request.task))
-        XCTAssertNil(list.page(in: .init(agents: [], groups: []), selected: receipt.request.id))
+        XCTAssertNil(list.page(in: home, selected: last.request.id))
+        XCTAssertTrue(list.home(.needsYou, matching: "").isEmpty)
+        XCTAssertEqual(list.activity(last.request.task), .received)
     }
 
     func testAnUnreadableTaskKeepsBothDraftsAndItsFollowAcrossRelaunchUntilACompleteListDropsIt() async throws {

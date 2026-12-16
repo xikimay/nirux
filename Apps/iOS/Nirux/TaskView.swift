@@ -34,8 +34,9 @@ struct TaskView: View {
 
     private var state: ThreadState {
         ThreadState(
-            owner: task.owner, status: live.status ?? TaskList.status(task), waits: live.digest.waits,
-            target: list.destination(task.id), selection: selection
+            owner: task.owner, status: live.status ?? TaskList.status(task), waits: live.digest.current,
+            target: list.destination(task.id), selection: selection,
+            suggests: { list.suggests($0, in: task) }
         ) {
             list.isAnswered($0, in: task)
         }
@@ -58,6 +59,18 @@ struct TaskView: View {
                     .id(editing.id)
                     .layoutPriority(1)
             } else {
+                if let question = live.digest.question, !list.isAnswered(question, in: task), state.activity != .stopped {
+                    let hidden = list.isHidden(question, in: task)
+                    Button {
+                        list.setHidden(!hidden, for: question, in: task)
+                        if !hidden, selection == .reply(question) { selection = nil }
+                    } label: {
+                        Label(hidden ? "Show request again on this iPhone" : "Hide request on this iPhone",
+                              systemImage: hidden ? "arrow.uturn.backward" : "eye.slash")
+                            .font(.subheadline).frame(minHeight: 44)
+                    }
+                    .disabled(sending || list.isAnswering(question, in: task))
+                }
                 composer.layoutPriority(1)
             }
         }
@@ -106,14 +119,14 @@ struct TaskView: View {
             .onChange(of: live.journal.last?.seq) {
                 markRead()
                 reconcile()
-                list.reconcileDirect(task.id, journal: live.journal)
+                list.takeJournal(live.journal, for: task.id)
             }
             .onChange(of: phase) { markRead() }
             .onChange(of: list.notes.value.follows(task.id)) { markRead() }
             .sheet(isPresented: $showingDrafts, onDismiss: review) {
                 draftList
             }
-            .sheet(item: $reviewing) { PermissionSheet(task: task, wait: $0, list: list, waits: live.digest.waits) }
+            .sheet(item: $reviewing) { PermissionSheet(task: task, wait: $0, list: list, waits: live.digest.current) }
             // Why: a task pushed over this one (a ring tapped) shows, not this one's sheet.
             .onDisappear { (reviewing, confirmingStop, showingDrafts, visible) = (nil, false, false, false) }
             .confirmationDialog("Stop this task?", isPresented: $confirmingStop, titleVisibility: .visible) {
@@ -204,9 +217,10 @@ struct TaskView: View {
         guard visible, let ring = opening, ring.task == task.id else { return }
         if showingDrafts { return showingDrafts = false }
         guard let wait = ring.review else { return opening = nil }
-        guard let found = live.digest.waits.first(where: { $0.id == wait }) else { return }
+        guard let found = live.digest.current.first(where: { $0.id == wait }) else { return }
         opening = nil
-        if !found.answered { reviewing = found }
+        if case .permission = found.ask, !list.isAnswered(found, in: task),
+           ring.opened == nil || ring.opened == found.opened { reviewing = found }
     }
 
     private func attachments(_ wait: String?) -> Binding<ReplyPhotos> {
@@ -218,7 +232,7 @@ struct TaskView: View {
         let wait = state.reply?.id
         let draft = list.notes.draftText(task.id, wait: wait)
         let pictures = attachments(wait)
-        let question = wait.flatMap { live.history.questions[$0] }
+        let question = state.question.flatMap { $0.id == wait ? live.history.questions[$0.id] : nil }
         let activation = list.notes.activation
         let submit = { send(state.input, draft: draft, photos: pictures, activation: activation) }
         let action: ThreadComposerAction
@@ -271,7 +285,7 @@ struct TaskView: View {
         failed = nil
         Task {
             guard list.notes.isActive(activation) else { return }
-            let result = await list.reply(submission.message, pictures: pictures, to: task, target: target) { live.digest.waits }
+            let result = await list.reply(submission.message, pictures: pictures, to: task, target: target) { live.digest.current }
             guard list.notes.isActive(activation) else { return }
             refusal = result
             if refusal == nil {

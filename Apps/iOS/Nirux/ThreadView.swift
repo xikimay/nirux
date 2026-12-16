@@ -187,10 +187,11 @@ struct ThreadView: View {
             )
         case .run(_, let steps, let skipped):
             StepRun(steps: steps, skipped: skipped)
-        case .asked(_, let wait, let tool, let summary, let allowed):
+        case .asked(let seq, let wait, let tool, let summary, let allowed):
             PermissionCard(
-                tool: tool, summary: summary, allowed: allowed, wait: live.digest.waits.first { $0.id == wait }, task: task, list: list,
-                waits: live.digest.waits, review: review
+                tool: tool, summary: summary, allowed: allowed, wait: live.digest.current.first { $0.id == wait && $0.opened == seq },
+                task: task, list: list,
+                waits: live.digest.current, review: review
             )
         }
     }

@@ -18,15 +18,18 @@ struct ThreadState: Equatable {
 
     init(
         owner: NiruxCloud.Side, status: NiruxCloud.Status?, waits: [NiruxCloud.Wait],
-        target: NiruxCloud.DirectTarget? = nil, selection: Input? = nil, answered: (NiruxCloud.Wait) -> Bool
+        target: NiruxCloud.DirectTarget? = nil, selection: Input? = nil,
+        suggests: (NiruxCloud.Wait) -> Bool = { _ in true }, answered: (NiruxCloud.Wait) -> Bool
     ) {
         let open = waits.filter { !answered($0) }
         let stopped = owner == .mac && status == .stopped
+        let continuation = stopped ? nil : open.first { if case .reply = $0.ask { true } else { false } }
+        question = continuation.flatMap { suggests($0) ? $0 : nil }
         if stopped { activity = .stopped }
-        else if !open.isEmpty { activity = .asking }
-        else if !waits.isEmpty { activity = .received }
+        else if question != nil || open.contains(where: { if case .permission = $0.ask { true } else { false } }) { activity = .asking }
+        else if waits.count > open.count { activity = .received }
+        else if status == .needsYou, continuation != nil { activity = .idle }
         else { activity = TaskList.Activity(status: status) }
-        question = stopped ? nil : open.first { if case .reply = $0.ask { true } else { false } }
         if owner == .cloud {
             free = .message
         } else if let target, !stopped || target.mode == .resume {
@@ -34,7 +37,7 @@ struct ThreadState: Equatable {
         } else {
             free = nil
         }
-        let reply = question.map(Input.reply)
+        let reply = continuation.map(Input.reply)
         if let selection {
             if case .direct(let old) = selection, case .direct(let current) = free, old.target == current.target {
                 input = .direct(current)
@@ -42,7 +45,7 @@ struct ThreadState: Equatable {
                 input = selection
             }
         } else {
-            input = (owner == .mac ? free ?? reply : reply ?? free) ?? .readOnly
+            input = (owner == .mac ? free ?? reply : question.map(Input.reply) ?? free) ?? .readOnly
         }
         available = input != .readOnly && (input == free || input == reply)
     }

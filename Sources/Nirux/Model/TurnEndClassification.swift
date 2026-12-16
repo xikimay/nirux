@@ -1,3 +1,4 @@
+import NiruxCore
 import Foundation
 
 /// What a Claude turn's final message asks of the user. Claude reports
@@ -343,10 +344,10 @@ enum TurnEndText {
     /// for display or when the classifier cannot return a verdict.
     static func questionLine(of message: String, maxLength: Int = 200) -> String? {
         var inParagraph = false
-        for line in linesFromTheEnd(of: message) {
+        for line in TurnProse.linesFromTheEnd(of: message) {
             if line.kind == .prose {
                 inParagraph = true
-                if endsWithQuestionMark(line.trimmed) { return AgentText.clean(line.trimmed, maxLength: maxLength) }
+                if TurnProse.endsWithQuestionMark(line.trimmed) { return AgentText.clean(line.trimmed, maxLength: maxLength) }
             } else if inParagraph {
                 return nil
             }
@@ -358,7 +359,7 @@ enum TurnEndText {
     /// notification: what a turn that asks most likely asks. Headings,
     /// tables and quotes count; code doesn't.
     static func lastLine(of message: String, maxLength: Int = 200) -> String? {
-        for line in linesFromTheEnd(of: message) where line.kind == .prose || line.kind == .other {
+        for line in TurnProse.linesFromTheEnd(of: message) where line.kind == .prose || line.kind == .other {
             if let cleaned = AgentText.clean(line.trimmed, maxLength: maxLength) { return cleaned }
         }
         return nil
@@ -376,7 +377,7 @@ enum TurnEndText {
         for question: String, in message: String, maxItems: Int = 6, maxLength: Int = 200
     ) -> [TurnEndChoice] {
         guard asksToChoose(question) else { return [] }
-        let lines = Array(linesFromTheEnd(of: message).reversed())
+        let lines = Array(TurnProse.linesFromTheEnd(of: message).reversed())
         let raw = message.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
         guard raw.count == lines.count, let paragraph = paragraph(holding: question, in: lines, raw: raw) else { return [] }
         // The list after the question is what it asks about. One before
@@ -412,7 +413,7 @@ enum TurnEndText {
     /// item is no such paragraph, nor a line that goes on with one: a
     /// question among items has no choices around it.
     private static func paragraph(
-        holding question: String, in lines: [(trimmed: String, kind: LineKind)], raw: [Substring]
+        holding question: String, in lines: [(trimmed: String, kind: TurnProse.LineKind)], raw: [Substring]
     ) -> Range<Int>? {
         guard let needle = AgentText.clean(question.hasSuffix("…") ? String(question.dropLast()) : question, maxLength: 10_000)
         else { return nil }
@@ -449,7 +450,7 @@ enum TurnEndText {
     ///   the line it cut) may hide other items.
     /// Of bullets and counted items in a row, those next to the question.
     private static func listItems(
-        from first: Int, step: Int, lines: [(trimmed: String, kind: LineKind)], raw: [Substring], maxLength: Int
+        from first: Int, step: Int, lines: [(trimmed: String, kind: TurnProse.LineKind)], raw: [Substring], maxLength: Int
     ) -> [TurnEndChoice] {
         func item(_ index: Int) -> (marker: String?, text: String)? {
             guard lines.indices.contains(index), lines[index].kind == .prose else { return nil }
@@ -588,7 +589,7 @@ enum TurnEndText {
         var paragraphs: [ProseParagraph] = []
         var open = false
         var cleanBefore = true
-        for line in linesFromTheEnd(of: message).reversed() {
+        for line in TurnProse.linesFromTheEnd(of: message).reversed() {
             guard line.kind == .prose else {
                 let clean = line.kind != .code && line.kind != .gap
                 if open { paragraphs[paragraphs.count - 1].cleanEnd = clean }
@@ -596,7 +597,7 @@ enum TurnEndText {
                 cleanBefore = clean
                 continue
             }
-            if let item = listItemText(line.trimmed) {
+            if let item = TurnProse.listItemText(line.trimmed) {
                 paragraphs.append(ProseParagraph(text: item, cleanStart: true))
                 open = true
             } else if open {
@@ -607,110 +608,6 @@ enum TurnEndText {
             }
         }
         return paragraphs
-    }
-
-    /// A list item's text without its marker ("- ", "* ", "+ ", "1. ",
-    /// "12) "); nil for another line.
-    private static func listItemText(_ line: String) -> String? {
-        if let marker = ["- ", "* ", "+ "].first(where: line.hasPrefix) { return String(line.dropFirst(marker.count)) }
-        let digits = line.prefix { $0.isNumber }
-        guard (1...3).contains(digits.count) else { return nil }
-        let rest = line.dropFirst(digits.count)
-        return rest.hasPrefix(". ") || rest.hasPrefix(") ") ? String(rest.dropFirst(2)) : nil
-    }
-
-    enum LineKind: Equatable {
-        /// What the agent writes to the user.
-        case prose
-        /// A heading, a table row, a quote (`>`) or a rule.
-        case other
-        /// A fence, a line inside one, or an indented code block.
-        case code
-        /// Where `excerpt` left out the middle of a long message.
-        case gap
-        case blank
-    }
-
-    /// The message's lines, last first, with what each is. Fences are
-    /// counted from the end: an excerpt may have lost the start of a
-    /// block, never its end. Indented code is as Markdown has it: four
-    /// spaces or a tab, not going on with a paragraph, outside a list.
-    /// The one reader of `questionLine`, `lastLine` and `quotedSentence`.
-    static func linesFromTheEnd(of message: String) -> [(trimmed: String, kind: LineKind)] {
-        let lines = message.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
-        var fenced = [Bool](repeating: false, count: lines.count)
-        var inFence = false
-        for index in lines.indices.reversed() {
-            let trimmed = lines[index].trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-                inFence.toggle()
-                fenced[index] = true
-            } else {
-                fenced[index] = inFence
-            }
-        }
-        var kinds: [(trimmed: String, kind: LineKind)] = []
-        var inList = false
-        for (index, line) in lines.enumerated() {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            let previous = kinds.last?.kind
-            let kind: LineKind
-            if fenced[index] {
-                kind = .code
-                if !isIndented(line) { inList = false }
-            } else if trimmed.isEmpty {
-                kind = .blank
-            } else if trimmed == "[…]" {
-                kind = .gap
-            } else if isIndented(line), !inList, previous != .prose {
-                kind = .code
-            } else {
-                kind = isProse(trimmed) ? .prose : .other
-                if !isIndented(line) { inList = listItemText(trimmed) != nil }
-            }
-            kinds.append((trimmed, kind))
-        }
-        return kinds.reversed()
-    }
-
-    /// Four spaces or a tab in front.
-    private static func isIndented(_ line: Substring) -> Bool {
-        let indent = line.prefix { $0 == " " || $0 == "\t" }
-        return indent.contains("\t") || indent.count >= 4
-    }
-
-    /// Not a quote, a table row, a Markdown heading (`#` to `######` and a
-    /// space: "#298 is green" is prose) or a rule (`---`, `***`).
-    private static func isProse(_ line: String) -> Bool {
-        guard !line.hasPrefix(">"), !line.hasPrefix("|") else { return false }
-        let hashes = line.prefix { $0 == "#" }.count
-        if (1...6).contains(hashes), line.dropFirst(hashes).first == " " || line.count == hashes { return false }
-        if line.count >= 3, let first = line.first, "-*_".contains(first), line.allSatisfy({ $0 == first || $0 == " " }) {
-            return false
-        }
-        return true
-    }
-
-    private static func endsWithQuestionMark(_ line: String) -> Bool {
-        var scalars = Array(line.unicodeScalars)
-        while let last = scalars.last, !isQuestionMark(last), isTrailingDecoration(last) { scalars.removeLast() }
-        return scalars.last.map(isQuestionMark) ?? false
-    }
-
-    /// "?", fullwidth "？", Arabic "؟", "‽", "⁉", and the question mark
-    /// emoji.
-    private static func isQuestionMark(_ scalar: Unicode.Scalar) -> Bool {
-        ["?", "\u{FF1F}", "\u{061F}", "\u{203D}", "\u{2049}", "\u{2753}", "\u{2754}"].contains(scalar)
-    }
-
-    /// Whitespace, "!", closing quotes and brackets (Western, German, CJK),
-    /// Markdown emphasis, emoji and their joiners and variation selectors
-    /// (not the ASCII digits, `#` and `*` Unicode also counts as emoji). A
-    /// backtick isn't: a "?" inside inline code asks nothing.
-    private static func isTrailingDecoration(_ scalar: Unicode.Scalar) -> Bool {
-        if scalar.properties.isWhitespace || "!\"'»”’“‘)]}>*_~」』）】〉》".unicodeScalars.contains(scalar) { return true }
-        if [0xFE0F, 0xFE0E, 0x200D, 0x20E3].contains(scalar.value) || (0xE0020...0xE007F).contains(scalar.value) { return true }
-        return scalar.value > 0x7F && scalar.properties.isEmoji
     }
 }
 
