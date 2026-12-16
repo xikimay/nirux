@@ -114,7 +114,7 @@ public struct LinearClient: Sendable {
         if http?.statusCode == 429 || problem?.means("ratelimited") == true {
             throw Failure.rateLimited(retryAfter: http.flatMap(Self.wait))
         }
-        if [401, 403].contains(http?.statusCode) || problem?.means("authentication") == true { throw Failure.keyRefused }
+        if http?.statusCode == 401 || problem?.means("authentication") == true { throw Failure.keyRefused }
         if problem?.means("forbidden") == true { throw Failure.forbidden }
         guard let status = http?.statusCode, status < 500 else { throw Failure.unavailable(status: http?.statusCode ?? 0) }
         if let problem {

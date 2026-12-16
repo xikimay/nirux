@@ -9,6 +9,8 @@ extension ProductRegisterView {
         var readings = LinearReadings()
         /// What the key of each linked workspace opens (`LinearKeyStore.access`).
         var access: [String: String] = [:]
+        /// Why the Keychain doesn't say which keys are there.
+        var keychain: String?
         /// The one whose new key is being tried.
         var checking: String?
         /// Why a task's link can't be followed.
@@ -22,8 +24,11 @@ extension ProductRegisterView {
         let words: String
         let retry: Date
         let isRefusedKey: Bool
+        /// The one it was asked with.
+        let access: String?
 
-        init(_ error: any Error, at date: Date) {
+        init(_ error: any Error, at date: Date, with access: String? = nil) {
+            self.access = access
             words = ProductRegisterView.words(for: error)
             (retry, isRefusedKey) = switch error {
             case LinearClient.Failure.keyRefused, LinearClient.Failure.forbidden: (.distantFuture, true)
@@ -74,14 +79,19 @@ extension ProductRegisterView {
         if linear.next == .distantPast { linear.readings = LinearReadings(contentsOf: linearCopy) }
         linear.next = date.addingTimeInterval(LinearSight.interval)
         let linked = Dictionary(grouping: register.items.filter { $0.brief.linear != nil }) { $0.brief.linear?.workspace ?? "" }
-        // While the Keychain doesn't answer, nothing is known to be gone.
-        guard let access = try? linked.keys.reduce(into: [:], { $0[$1] = try keys.access(for: $1) }) else { return }
-        if access != linear.access {
-            linear.access = access
+        renewRefusedKeys()
+        var sight = linear
+        do {
+            (sight.access, sight.keychain) = (try linked.keys.reduce(into: [:]) { $0[$1] = try keys.access(for: $1) }, nil)
+        } catch { sight.keychain = Self.words(for: error) }
+        if (sight.access, sight.keychain) != (linear.access, linear.keychain) {
+            linear = sight
             render()
         }
+        // Until the Keychain answers, nothing is known to be gone.
+        guard linear.keychain == nil else { return }
         forgetReadings()
-        let asks = access.sorted { $0.key < $1.key }.compactMap { workspace, access -> LinearAsk? in
+        let asks = linear.access.sorted { $0.key < $1.key }.compactMap { workspace, access -> LinearAsk? in
             guard shell.linearFailures[workspace].map({ $0.retry <= date }) ?? true else { return nil }
             let items = linked[workspace, default: []].filter(readsAgain)
             return items.isEmpty ? nil : LinearAsk(workspace: workspace, access: access, items: items)
@@ -105,19 +115,28 @@ extension ProductRegisterView {
         return linear.troubles[item.id] == nil && (!item.isClosed || item.issue != nil && linearReading(item) == nil)
     }
 
-    private func take(_ answers: [(LinearAsk, Result<LinearAnswer, any Error>)], at date: Date) {
+    /// Gives a key Linear refused another access, so that no space shows what it read, also once Nirux restarts.
+    private func renewRefusedKeys() {
         guard let shell, let keys = shell.linearKeys else { return }
+        for (workspace, failure) in shell.linearFailures where failure.isRefusedKey && (try? keys.access(for: workspace)) == failure.access {
+            try? keys.renewAccess(for: workspace)
+        }
+    }
+
+    /// Whether the key `ask` was made with is still there, as far as the Keychain says.
+    private func isCurrent(_ ask: LinearAsk) -> Bool {
+        do { return try shell?.linearKeys?.access(for: ask.workspace) == ask.access } catch { return true }
+    }
+
+    private func take(_ answers: [(LinearAsk, Result<LinearAnswer, any Error>)], at date: Date) {
+        guard let shell else { return }
         let shown = (register, selected.map(linearLines))
         // A key removed or replaced meanwhile says nothing of the one there now.
-        let answers = answers.filter { ask, _ in (try? keys.access(for: ask.workspace)) == ask.access }
+        let answers = answers.filter { isCurrent($0.0) }
         for case (let ask, .failure(let error)) in answers {
-            let failure = LinearFailure(error, at: date)
-            shell.linearFailures[ask.workspace] = failure
-            // So that no space shows what it read, also once Nirux restarts.
-            if failure.isRefusedKey {
-                do { try keys.renewAccess(for: ask.workspace) } catch { try? keys.deleteKey(for: ask.workspace) }
-            }
+            shell.linearFailures[ask.workspace] = LinearFailure(error, at: date, with: ask.access)
         }
+        renewRefusedKeys()
         guard shell.productRegister === self else { return }
         for case (let ask, .success(let found)) in answers {
             shell.linearFailures[ask.workspace] = nil
@@ -185,6 +204,7 @@ extension ProductRegisterView {
         let workspace = item.brief.linear?.workspace ?? ""
         let reading = linearReading(item)
         let trouble: String? = if linear.checking == workspace { "Checking the key…" }
+            else if let keychain = linear.keychain { "The Keychain doesn’t answer: \(keychain)" }
             else if let trouble = shell?.linearFailures[workspace]?.words ?? linear.troubles[item.id] { trouble }
             else if linear.access[workspace] == nil { "Connect to read its status here. Nirux changes nothing in Linear." }
             else if reading == nil { item.isClosed && item.issue == nil ? "Not read: the task is closed." : "Reading…" }
@@ -201,7 +221,7 @@ extension ProductRegisterView {
     nonisolated private static func words(for error: any Error) -> String {
         switch error {
         case LinearClient.Failure.keyRefused: "Linear refused the key: connect with another one."
-        case LinearClient.Failure.forbidden: "Linear doesn’t let this key read that."
+        case LinearClient.Failure.forbidden: "Linear doesn’t let this key read that: connect with one that can."
         case LinearClient.Failure.notFound: "Linear shows no such issue to this key."
         case LinearClient.Failure.rateLimited: "Linear asks to wait before reading again."
         case LinearClient.Failure.unavailable(let status): "Linear is unavailable (HTTP \(status))."

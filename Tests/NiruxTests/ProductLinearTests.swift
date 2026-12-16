@@ -260,6 +260,7 @@ final class ProductLinearTests: XCTestCase {
 
             keys.fail(reads: true)
             let noKeychain = try reopenedOffline(harness, over: copy, of: store)
+            XCTAssertTrue(shows("The Keychain doesn’t answer", in: noKeychain))
             XCTAssertFalse(showsTheIssue(noKeychain))
             keys.fail()
             noKeychain.readLinear(at: noKeychain.linear.next)
@@ -284,22 +285,34 @@ final class ProductLinearTests: XCTestCase {
     }
 
     func testAKeyLinearRefusesShowsNothingItReadAlsoAfterARestart() throws {
-        for (status, renews) in [(401, true), (403, true), (401, false)] {
+        XCTAssertTrue(ProductRegisterView.LinearFailure(LinearClient.Failure.forbidden, at: Date()).isRefusedKey)
+        for isLocked in [false, true] {
             linear.goOffline(false)
             linear.set(.init(id: "a1", key: "DEM-12", title: "Pair two Macs, privately", state: "Todo"))
             let keys = Keys(["demo": "lin_api_made_up"])
             try withProduct(keys) { harness, store, view in
                 harness.waitUntil("the issue is read") { showsTheIssue(view) && view.linear.asking == nil }
                 let copy = try Data(contentsOf: copyURL(store))
-                keys.fail(renewals: !renews)
-                linear.refuse(status)
+                if isLocked { waitFor { [gate] in await gate.close() } }
+                linear.refuse(401)
                 view.readLinear(at: view.linear.next)
-                harness.waitUntil("refused with \(status)") { shows("Linear", in: view) && view.linear.asking == nil }
+                if isLocked {
+                    let asking = try XCTUnwrap(view.linear.asking)
+                    keys.fail(reads: true, renewals: true)
+                    waitFor { [gate] in
+                        await gate.open()
+                        await asking.value
+                    }
+                    XCTAssertFalse(showsTheIssue(view))
+                    keys.fail()
+                    view.readLinear(at: view.linear.next)
+                }
+                harness.waitUntil("the key is refused") { shows("Linear refused the key", in: view) && view.linear.asking == nil }
                 XCTAssertFalse(showsTheIssue(view))
                 XCTAssertNotNil(UIFlowHarness.descendant(of: view, as: NSButton.self) { $0.title == "Connect…" })
                 XCTAssertEqual(LinearReadings(contentsOf: copyURL(store)), LinearReadings())
-                XCTAssertFalse(showsTheIssue(try reopenedOffline(harness, over: copy, of: store)), "\(status)")
-                XCTAssertEqual(keys.key(for: "demo"), renews ? "lin_api_made_up" : nil, "it may be tried again")
+                XCTAssertFalse(showsTheIssue(try reopenedOffline(harness, over: copy, of: store)), "locked: \(isLocked)")
+                XCTAssertEqual(keys.key(for: "demo"), "lin_api_made_up", "it may be tried again")
             }
         }
     }

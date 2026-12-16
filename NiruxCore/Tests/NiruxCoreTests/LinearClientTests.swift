@@ -77,8 +77,8 @@ struct LinearClientTests {
         @Sendable func error(_ message: String, _ extensions: String) -> String { #"{"data":null,"errors":[{"message":"\#(message)","extensions":{\#(extensions)}}]}"# }
         #expect(await failure(error("Authentication required", #""type":"authentication error","code":"AUTHENTICATION_ERROR""#)) == .keyRefused)
         #expect(await failure(status: 401, "") == .keyRefused)
-        #expect(await failure(status: 403, "") == .keyRefused)
-        #expect(await failure(error("Not allowed", #""type":"forbidden""#)) == .forbidden)
+        #expect(await failure(status: 403, error("Not allowed", #""type":"forbidden""#)) == .forbidden)
+        #expect(await failure(status: 403, "") == .unavailable(status: 403), "a proxy's, for one")
         let now = "Wed, 16 Dec 2026 10:00:00 GMT"
         func wait(_ header: String, date: String? = now) async -> LinearClient.Failure? {
             await failure(status: 429, headers: ["Retry-After": header].merging(date.map { ["Date": $0] } ?? [:]) { $1 }, "")

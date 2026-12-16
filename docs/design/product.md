@@ -69,7 +69,7 @@ A task can carry the link of a Linear issue. Nothing else is needed, and Product
 
 - **Linear says, Nirux shows.** An issue done in Linear checks nothing, moves nothing and delivers nothing here.
 - The link is followed by the issue’s id, so it holds when the issue changes team and key. Two tasks whose keys name the same issue say so, and the second one isn’t followed.
-- Offline, the last reading stays with its time, for the key that read it alone. Once that key is removed, replaced or refused, no space shows what it read. An issue the key no longer reads is forgotten too. The links stay.
+- Offline, the last reading stays with its time, for the key that read it alone. Once that key is removed, replaced or refused, no space shows what it read, and a new key reads each task again, closed ones once. An issue the key no longer reads is forgotten too. The links stay.
 - When Linear asks to wait, Nirux waits that long. A refused key isn’t tried again while Nirux runs.
 - **Disconnect…** deletes the key.
 
