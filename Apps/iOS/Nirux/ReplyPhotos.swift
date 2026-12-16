@@ -166,6 +166,15 @@ struct ReplyPhotoPreviews: View {
     @Binding var photos: ReplyPhotos
 
     var body: some View {
+        ReplyPhotoProblems(photos: $photos)
+        ReplyPhotoThumbnails(photos: $photos)
+    }
+}
+
+struct ReplyPhotoProblems: View {
+    @Binding var photos: ReplyPhotos
+
+    var body: some View {
         if !photos.missing.isEmpty {
             Label("This draft has missing photos. Remove them to attach replacements or send without them.",
                   systemImage: "exclamationmark.triangle")
@@ -175,6 +184,13 @@ struct ReplyPhotoPreviews: View {
         if let failure = photos.preparation.failure {
             Text(failure).font(.footnote).foregroundStyle(.orange)
         }
+    }
+}
+
+struct ReplyPhotoThumbnails: View {
+    @Binding var photos: ReplyPhotos
+
+    var body: some View {
         if !photos.pictures.isEmpty {
             HStack(spacing: 10) {
                 ForEach(photos.pictures) { photo in

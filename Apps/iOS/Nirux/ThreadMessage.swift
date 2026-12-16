@@ -71,12 +71,17 @@ private struct Transcript: View, Equatable {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
                 BlockView(block: block)
-                    .padding(.top, index == 0 ? 0 : block.depth > 0 ? 9 : 15)
+                    .padding(.top, index == 0 ? 0 : spacing(before: block))
             }
         }
         .lineSpacing(3)
         .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func spacing(before block: ThreadBlock) -> CGFloat {
+        if block.style == .tableRow(header: false) { return 1 }
+        return block.depth > 0 ? 9 : 15
     }
 }
 
@@ -86,10 +91,6 @@ private struct BlockView: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
-            if block.quoted {
-                Capsule().fill(.secondary.opacity(0.5)).frame(width: 3).padding(.trailing, 10)
-                    .accessibilityHidden(true)
-            }
             if block.depth > 0 {
                 Text(block.marker ?? "")
                     .font(.body.weight(.medium).monospacedDigit())
@@ -100,6 +101,13 @@ private struct BlockView: View {
             }
             bodyText
                 .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.leading, block.quoted ? 13 : 0)
+        .overlay(alignment: .leading) {
+            if block.quoted {
+                Capsule().fill(.secondary.opacity(0.5)).frame(width: 3)
+                    .accessibilityHidden(true)
+            }
         }
         .padding(.leading, CGFloat(min(3, max(0, block.depth - 1))) * min(indent, 22))
         .accessibilityElement(children: block.depth > 0 ? .combine : .contain)
@@ -113,6 +121,12 @@ private struct BlockView: View {
                 .font(level == 1 ? .title2.bold() : level == 2 ? .title3.bold() : .headline)
                 .accessibilityAddTraits(.isHeader)
         case .rule: Divider()
+        case .tableRow(let header):
+            Text(block.content)
+                .font(header ? .subheadline.bold() : .subheadline)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12).padding(.vertical, 7)
+                .background(.fill.quaternary)
         case .code(let language):
             let code = String(block.content.characters)
             VStack(alignment: .leading, spacing: 4) {
