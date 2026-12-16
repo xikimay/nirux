@@ -4,15 +4,22 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct ReplyPhotos {
-    var pictures: [NiruxCloud.Picture] = []
-    var loading = false
-    var failure: String?
-
-    func canSend(_ text: String) -> Bool {
-        !loading && (!pictures.isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+extension LocalNotes {
+    func draftText(_ task: String, wait: String?) -> Binding<String> {
+        Binding(get: { self.value.text(task, wait: wait) }, set: { self.value.edit($0, in: task, wait: wait) })
     }
 
+    func draftPhotos(_ task: String, wait: String?, preparing: Binding<ReplyPhotos.Preparation?>) -> Binding<ReplyPhotos> {
+        Binding(get: {
+            self.draftPhotos(task, wait: wait, preparation: preparing.wrappedValue ?? .init())
+        }, set: { updated in
+            preparing.wrappedValue = updated.preparation
+            self.attach(updated.pictures, in: task, wait: wait, missing: updated.missing)
+        })
+    }
+}
+
+extension ReplyPhotos {
     enum Source: Equatable {
         case photo(PhotosPickerItem)
         case file(URL)
@@ -62,7 +69,7 @@ struct ReplyPhotoPicker: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            if photos.loading {
+            if photos.preparation.loading {
                 ProgressView().accessibilityLabel("Preparing photos")
             } else if supported != false, photos.pictures.count < NiruxCloud.Picture.perMessage {
                 Menu {
@@ -71,7 +78,7 @@ struct ReplyPhotoPicker: View {
                 } label: {
                     Label("Attach images", systemImage: "photo.on.rectangle").labelStyle(.iconOnly)
                 }
-                .disabled(supported != true)
+                .disabled(supported != true || !photos.missing.isEmpty)
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)
                 .controlSize(.large)
@@ -91,7 +98,7 @@ struct ReplyPhotoPicker: View {
             do {
                 pending = try result.get().map(ReplyPhotos.Source.file)
             } catch {
-                photos.failure = "Couldn’t open the selected images."
+                photos.preparation.failure = "Couldn’t open the selected images."
             }
         }
         .task {
@@ -100,14 +107,14 @@ struct ReplyPhotoPicker: View {
         }
         .task(id: pending) {
             guard !pending.isEmpty else { return }
-            photos.loading = true
-            photos.failure = nil
+            photos.preparation.loading = true
+            photos.preparation.failure = nil
             defer {
-                photos.loading = false
+                photos.preparation.loading = false
                 pending = []
             }
             guard photos.pictures.count + pending.count <= NiruxCloud.Picture.perMessage else {
-                photos.failure = "Attach up to four images per reply."
+                photos.preparation.failure = "Attach up to four images per reply."
                 return
             }
             for item in pending {
@@ -117,7 +124,7 @@ struct ReplyPhotoPicker: View {
                     photos.pictures.append(picture)
                 } catch {
                     if Task.isCancelled { return }
-                    photos.failure = "An image couldn’t be prepared. Pick it again or try another."
+                    photos.preparation.failure = "An image couldn’t be prepared. Pick it again or try another."
                 }
             }
         }
@@ -128,7 +135,13 @@ struct ReplyPhotoPreviews: View {
     @Binding var photos: ReplyPhotos
 
     var body: some View {
-        if let failure = photos.failure {
+        if !photos.missing.isEmpty {
+            Label("This draft has missing photos. Remove them to attach replacements or send without them.",
+                  systemImage: "exclamationmark.triangle")
+                .font(.footnote)
+            Button("Remove missing photos") { photos.missing = [] }
+        }
+        if let failure = photos.preparation.failure {
             Text(failure).font(.footnote).foregroundStyle(.orange)
         }
         if !photos.pictures.isEmpty {
@@ -190,6 +203,10 @@ struct ReplyPhoto: View {
         .task(id: attempt) {
             guard image == nil else { return }
             failure = nil
+            if let local = list.notes.pictures([id]).first, let decoded = UIImage(data: local.bytes) {
+                image = decoded
+                return
+            }
             do {
                 let picture = try await list.link.call { [id, task] in try await $0.image(id, of: task) }
                 guard let decoded = UIImage(data: picture.bytes) else { throw CocoaError(.fileReadCorruptFile) }

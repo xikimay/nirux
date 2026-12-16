@@ -10,10 +10,10 @@ struct TasksView: View {
     @Binding var opened: Ringer.Opened?
     /// Why this iPhone won't ring, when it won't.
     let silence: String?
-    @State private var replying: Replying?
-    @State private var reviewing: Replying?
+    @State private var replying: TaskRequest?
+    @State private var reviewing: TaskRequest?
     @State private var confirmingUnpair = false
-    @State private var path: [String]
+    @State private var path: [SessionRoute]
     /// The wait to show once its task opens, while that task is open.
     @State private var opening: Ringer.Opened?
     @State private var filter = TaskList.Filter.all
@@ -33,18 +33,11 @@ struct TasksView: View {
         self.silence = silence
         #if DEBUG && targetEnvironment(simulator)
         let task = UserDefaults.standard.string(forKey: "openTask")
-        _path = State(initialValue: task.map { [$0] } ?? [])
+        _path = State(initialValue: task.map { [SessionRoute(id: $0)] } ?? [])
         _opening = State(initialValue: task.map { Ringer.Opened(task: $0, review: UserDefaults.standard.string(forKey: "openWait")) })
         #else
         _path = State(initialValue: [])
         #endif
-    }
-
-    struct Replying: Identifiable {
-        let task: NiruxCloud.TaskSummary
-        let wait: NiruxCloud.Wait
-        let notes: LocalNotes
-        var id: Asked { Asked(task, wait) }
     }
 
     var body: some View {
@@ -63,7 +56,7 @@ struct TasksView: View {
                 if !inline, let page = list.page(in: home, selected: selected) {
                     RequestCard(
                         page: page, list: list, selected: $selected, folded: $folded,
-                        open: { path.append($0) }, review: review, reply: reply
+                        open: { path.append(SessionRoute(id: $0)) }, review: review, reply: reply
                     )
                     .background {
                         LinearGradient(colors: [.clear, Color(uiColor: .systemGroupedBackground)], startPoint: .top, endPoint: .bottom)
@@ -118,16 +111,18 @@ struct TasksView: View {
                 // underneath keeps its draft, one Back away.
                 (replying, reviewing, confirmingUnpair) = (nil, nil, false)
                 opening = ring
-                if path.last != ring.task { path.append(ring.task) }
+                if path.last?.id != ring.task { path.append(SessionRoute(id: ring.task)) }
                 opened = nil
             }
             .onChange(of: path) {
-                if let task = opening?.task, !path.contains(task) { opening = nil }
+                if let task = opening?.task, !path.contains(where: { $0.id == task }) { opening = nil }
+            }
+            .onChange(of: list.tasks.map(\.id)) { _, ids in
+                if let replying, !ids.contains(replying.task.id) { self.replying = nil }
+                if let reviewing, !ids.contains(reviewing.task.id) { self.reviewing = nil }
             }
             .sheet(item: $replying) { replying in
-                ReplySheet(replying: replying, refusal: list.refusal(replying.wait, in: replying.task), link: list.link) { text, pictures in
-                    await list.reply(text, pictures: pictures, to: replying.task, target: .wait(replying.wait)) { list.waits(replying.task) }
-                }
+                ReplySheet(request: replying, list: list)
             }
             .sheet(item: $reviewing) { reviewing in
                 PermissionSheet(
@@ -136,6 +131,7 @@ struct TasksView: View {
             }
             .confirmationDialog("Unpair this iPhone?", isPresented: $confirmingUnpair, titleVisibility: .visible) {
                 Button("Unpair", role: .destructive) {
+                    list.forget()
                     Task { await phone.unpair(notes: list.notes) }
                 }
             } message: {
@@ -164,10 +160,10 @@ struct TasksView: View {
                 .listRowInsets(EdgeInsets())
             if !home.agents.isEmpty {
                 Section {
-                    ForEach(home.agents, id: \.id) { task in
-                        row(task)
+                    ForEach(home.agents) { agent in
+                        agentRow(agent)
                             .listRowInsets(EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14))
-                            .listRowBackground(AgentPane(character: task.role?.character))
+                            .listRowBackground(AgentPane(character: agent.character))
                             .listRowSeparatorTint(.white.opacity(0.14))
                             .environment(\.colorScheme, .dark)
                     }
@@ -230,7 +226,7 @@ struct TasksView: View {
     private var filters: some View {
         let found = list.found(query)
         let news = found.count(where: list.hasNews)
-        let needing = found.count(where: list.needsYou)
+        let needing = found.count(where: list.needsYou) + list.foundCards(query).count { list.activity(.card($0)) == .asking }
         return Picker("Show", selection: $filter) {
             Text("All").tag(TaskList.Filter.all)
             Text(news == 0 ? "Following" : "Following · \(news)").tag(TaskList.Filter.followed)
@@ -240,18 +236,29 @@ struct TasksView: View {
     }
 
     private func review(_ request: TaskRequest) {
-        reviewing = Replying(task: request.task, wait: request.wait, notes: list.notes)
+        reviewing = request
     }
 
     private func reply(_ request: TaskRequest) {
-        replying = Replying(task: request.task, wait: request.wait, notes: list.notes)
+        replying = request
     }
 
-    private func row(_ task: NiruxCloud.TaskSummary) -> some View {
+    @ViewBuilder
+    private func agentRow(_ agent: AgentRow) -> some View {
+        switch agent {
+        case .journal(_, let task): row(task, agent: agent)
+        case .card:
+            NavigationLink(value: SessionRoute(id: agent.id)) {
+                AgentTitle(agent: agent, activity: list.activity(agent), step: nil, animates: moves)
+            }
+        }
+    }
+
+    private func row(_ task: NiruxCloud.TaskSummary, agent: AgentRow? = nil) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            NavigationLink(value: task.id) {
-                if task.role?.kind == .agent {
-                    AgentTitle(task: task, activity: list.activity(task), step: list.digests[task.id]?.steps.last, animates: moves)
+            NavigationLink(value: SessionRoute(id: task.id, binding: agent.flatMap { list.binding(for: $0.id) })) {
+                if let agent {
+                    AgentTitle(agent: agent, activity: list.activity(task), step: list.digests[task.id]?.steps.last, animates: moves)
                 } else {
                     TaskTitle(task: task, activity: list.activity(task))
                 }
@@ -297,25 +304,48 @@ struct TasksView: View {
     }
 }
 
+private struct SessionRoute: Hashable {
+    let id: String
+    var binding: AgentBinding?
+}
+
 extension View {
     /// Opens a task by its id from the list's tasks, and the wait of the
     /// ring `opening` over it.
     func taskDestinations(_ list: TaskList, opening: Binding<Ringer.Opened?> = .constant(nil)) -> some View {
-        navigationDestination(for: String.self) { id in
-            TaskDestination(id: id, list: list, opening: opening)
+        navigationDestination(for: SessionRoute.self) { route in
+            TaskDestination(route: route, list: list, opening: opening)
         }
     }
 }
 
+private struct AgentUnavailable: View {
+    var body: some View {
+        ContentUnavailableView("Agent Unavailable", systemImage: "person.crop.circle.badge.questionmark",
+                               description: Text("Return to Sessions to see the agents currently shared by your Mac."))
+    }
+}
+
 private struct TaskDestination: View {
-    let id: String
+    let route: SessionRoute
+    private var id: String { route.id }
     let list: TaskList
     @Binding var opening: Ringer.Opened?
     /// The loads started when this asked the list again.
     @State private var asked: Int?
 
     var body: some View {
-        if let task = list.tasks.first(where: { $0.id == id }) {
+        if let binding = route.binding {
+            if let task = list.task(for: binding), task.id == id {
+                TaskView(task: task, list: list, opening: $opening)
+            } else {
+                AgentUnavailable()
+            }
+        } else if let card = list.cards.first(where: { $0.id == id }) {
+            AgentCard(card: card, activity: list.activity(.card(card)))
+        } else if id.hasPrefix("agent:"), list.loaded {
+            AgentUnavailable()
+        } else if let task = list.tasks.first(where: { $0.id == id }) {
             TaskView(task: task, list: list, opening: $opening)
         } else if let asked, list.listed > asked {
             ContentUnavailableView("No Such Task", systemImage: "questionmark.circle", description: Text("It may have been removed."))
@@ -398,30 +428,31 @@ struct StepChips: View {
 }
 
 private struct ReplySheet: View {
-    let replying: TasksView.Replying
-    let refusal: String?
-    let link: PhoneLink
-    let send: (String, [NiruxCloud.Picture]) async -> String?
-    @State private var photos = ReplyPhotos()
-    @State private var text = ""
+    let request: TaskRequest
+    let list: TaskList
+    @State private var preparation: ReplyPhotos.Preparation?
     @State private var sending = false
     @State private var said: String?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        let task = request.task
+        let wait = request.wait
+        let text = list.notes.draftText(task.id, wait: wait.id)
+        let photos = list.notes.draftPhotos(task.id, wait: wait.id, preparing: $preparation)
         NavigationStack {
             Form {
-                if case .reply(let said?) = replying.wait.ask {
-                    Section("\(replying.task.title) asks") { Text(said) }
+                if case .reply(let said?) = wait.ask {
+                    Section("\(task.title) asks") { Text(said) }
                 }
                 Section {
-                    ReplyPhotoPreviews(photos: $photos)
-                    TextField("Reply", text: $text, axis: .vertical).lineLimit(3...8)
-                    ReplyPhotoPicker(photos: $photos, link: link)
+                    ReplyPhotoPreviews(photos: photos)
+                    TextField("Reply", text: text, axis: .vertical).lineLimit(3...8)
+                    ReplyPhotoPicker(photos: photos, link: list.link)
                 } header: {
                     Text("Your reply")
                 } footer: {
-                    if let refusal = said ?? refusal { Text(refusal).foregroundStyle(.orange) }
+                    if let refusal = said ?? list.refusal(wait, in: task) { Text(refusal).foregroundStyle(.orange) }
                 }
             }
             .disabled(sending)
@@ -431,24 +462,28 @@ private struct ReplySheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", role: .cancel) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Send") {
-                        let submitted = text
+                        let draft = text.wrappedValue
+                        let attachments = photos.wrappedValue
+                        guard !sending, attachments.canSend(draft) else { return }
+                        let submission = ThreadSubmission(
+                            after: list.journal(of: task).last?.seq ?? 0, wait: wait.id,
+                            text: draft, images: attachments.pictures.map(\.id)
+                        )
                         sending = true
                         Task {
-                            said = await send(text.trimmingCharacters(in: .whitespacesAndNewlines), photos.pictures)
-                            if said == nil { dismiss() }
-                            sending = false
-                            if said == nil, replying.notes.value.text(replying.task.id, wait: replying.wait.id) == submitted {
-                                replying.notes.value.edit("", in: replying.task.id, wait: replying.wait.id)
+                            said = await list.reply(submission.message, pictures: attachments.pictures, to: task, target: .wait(wait)) {
+                                list.waits(task)
                             }
+                            if said == nil {
+                                list.notes.clearSubmitted(submission, in: task.id)
+                                dismiss()
+                            }
+                            sending = false
                         }
                     }
-                    .disabled(sending || !photos.canSend(text))
+                    .disabled(sending || !photos.wrappedValue.canSend(text.wrappedValue))
                 }
             }
-        }
-        .onAppear { text = replying.notes.value.text(replying.task.id, wait: replying.wait.id) }
-        .onChange(of: text) {
-            replying.notes.value.edit(text, in: replying.task.id, wait: replying.wait.id)
         }
         .presentationDetents([.medium, .large])
     }

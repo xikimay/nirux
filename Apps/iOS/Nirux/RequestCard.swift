@@ -115,9 +115,9 @@ struct RequestBody: View {
                     }
                 case .reply(let said):
                     Text(said ?? "The agent is waiting for your reply.").font(.headline).lineLimit(lines)
-                    let draft = list.notes.value.text(task.id, wait: wait.id)
+                    let drafted = list.notes.value.draftReplies(task.id).contains(wait.id)
                     Button { reply(request) } label: {
-                        Label(draft.isEmpty ? "Reply" : "Resume Draft", systemImage: "arrowshape.turn.up.left")
+                        Label(drafted ? "Resume Draft" : "Reply", systemImage: "arrowshape.turn.up.left")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.glassProminent)
