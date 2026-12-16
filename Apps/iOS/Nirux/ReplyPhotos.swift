@@ -6,13 +6,19 @@ import UniformTypeIdentifiers
 
 extension LocalNotes {
     func draftText(_ task: String, wait: String?) -> Binding<String> {
-        Binding(get: { self.value.text(task, wait: wait) }, set: { self.value.edit($0, in: task, wait: wait) })
+        let token = activation
+        return Binding(get: { self.isActive(token) ? self.value.text(task, wait: wait) : "" }, set: {
+            if self.isActive(token) { self.value.edit($0, in: task, wait: wait) }
+        })
     }
 
     func draftPhotos(_ task: String, wait: String?, preparing: Binding<ReplyPhotos.Preparation?>) -> Binding<ReplyPhotos> {
-        Binding(get: {
-            self.draftPhotos(task, wait: wait, preparation: preparing.wrappedValue ?? .init())
+        let token = activation
+        return Binding(get: {
+            guard self.isActive(token) else { return ReplyPhotos() }
+            return self.draftPhotos(task, wait: wait, preparation: preparing.wrappedValue ?? .init())
         }, set: { updated in
+            guard self.isActive(token) else { return }
             preparing.wrappedValue = updated.preparation
             self.attach(updated.pictures, in: task, wait: wait, missing: updated.missing)
         })
@@ -59,8 +65,17 @@ extension ReplyPhotos {
 }
 
 struct ReplyPhotoPicker: View {
+    enum Support {
+        case localDraft
+        case check(PhoneLink)
+    }
+
     @Binding var photos: ReplyPhotos
-    let link: PhoneLink
+    let support: Support
+    let notes: LocalNotes
+    let activation: UUID?
+    var started: () -> Void = {}
+    @State private var choosing: UUID?
     @State private var showingPhotos = false
     @State private var showingFiles = false
     @State private var selection: [PhotosPickerItem] = []
@@ -73,8 +88,8 @@ struct ReplyPhotoPicker: View {
                 ProgressView().accessibilityLabel("Preparing photos")
             } else if supported != false, photos.pictures.count < NiruxCloud.Picture.perMessage {
                 Menu {
-                    Button("Photo Library", systemImage: "photo.on.rectangle") { showingPhotos = true }
-                    Button("Choose from Files", systemImage: "folder") { showingFiles = true }
+                    Button("Photo Library", systemImage: "photo.on.rectangle") { choose { showingPhotos = true } }
+                    Button("Choose from Files", systemImage: "folder") { choose { showingFiles = true } }
                 } label: {
                     Label("Attach images", systemImage: "photo.on.rectangle").labelStyle(.iconOnly)
                 }
@@ -90,11 +105,12 @@ struct ReplyPhotoPicker: View {
             selectionBehavior: .ordered, matching: .images
         )
         .onChange(of: selection) {
-            guard !selection.isEmpty else { return }
+            guard notes.isActive(choosing), !selection.isEmpty else { return }
             pending = selection.map(ReplyPhotos.Source.photo)
             selection = []
         }
         .fileImporter(isPresented: $showingFiles, allowedContentTypes: [.image], allowsMultipleSelection: true) { result in
+            guard notes.isActive(choosing) else { return }
             do {
                 pending = try result.get().map(ReplyPhotos.Source.file)
             } catch {
@@ -102,16 +118,24 @@ struct ReplyPhotoPicker: View {
             }
         }
         .task {
+            guard notes.isActive(activation) else { return }
+            guard case .check(let link) = support else {
+                supported = true
+                return
+            }
             let version = try? await link.call { try await $0.protocolVersion() }
+            guard !Task.isCancelled, notes.isActive(activation) else { return }
             supported = (version ?? 0) >= NiruxCloud.Picture.firstProtocol
         }
         .task(id: pending) {
-            guard !pending.isEmpty else { return }
+            guard let token = choosing, notes.isActive(token), !pending.isEmpty else { return }
             photos.preparation.loading = true
             photos.preparation.failure = nil
             defer {
-                photos.preparation.loading = false
-                pending = []
+                if notes.isActive(token) {
+                    photos.preparation.loading = false
+                    pending = []
+                }
             }
             guard photos.pictures.count + pending.count <= NiruxCloud.Picture.perMessage else {
                 photos.preparation.failure = "Attach up to four images per reply."
@@ -119,15 +143,22 @@ struct ReplyPhotoPicker: View {
             }
             for item in pending {
                 do {
-                    let picture = try await ReplyPhotos.prepare(item)
-                    try Task.checkCancellation()
-                    photos.pictures.append(picture)
+                    try await notes.addPhoto(for: token) {
+                        try await ReplyPhotos.prepare(item)
+                    } attach: { photos.pictures.append($0) }
                 } catch {
-                    if Task.isCancelled { return }
+                    guard !Task.isCancelled, notes.isActive(token) else { return }
                     photos.preparation.failure = "An image couldn’t be prepared. Pick it again or try another."
                 }
             }
         }
+    }
+
+    private func choose(_ present: () -> Void) {
+        guard notes.isActive(activation) else { return }
+        choosing = activation
+        started()
+        present()
     }
 }
 
@@ -178,6 +209,7 @@ struct ReplyPhoto: View {
     @State private var expanded = false
 
     var body: some View {
+        let token = list.notes.activation
         HStack(spacing: 0) {
             if let image {
                 Button { expanded = true } label: {
@@ -201,7 +233,7 @@ struct ReplyPhoto: View {
             }
         }
         .task(id: attempt) {
-            guard image == nil else { return }
+            guard image == nil, list.notes.isActive(token) else { return }
             failure = nil
             if let local = list.notes.pictures([id]).first, let decoded = UIImage(data: local.bytes) {
                 image = decoded
@@ -209,10 +241,11 @@ struct ReplyPhoto: View {
             }
             do {
                 let picture = try await list.link.call { [id, task] in try await $0.image(id, of: task) }
+                guard !Task.isCancelled, list.notes.isActive(token) else { return }
                 guard let decoded = UIImage(data: picture.bytes) else { throw CocoaError(.fileReadCorruptFile) }
                 image = decoded
             } catch {
-                if !Task.isCancelled { failure = list.reading(error) }
+                if !Task.isCancelled, list.notes.isActive(token) { failure = list.reading(error) }
             }
         }
     }

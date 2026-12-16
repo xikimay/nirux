@@ -19,7 +19,7 @@ extension PhoneNotes {
         }
 
         public let id: UUID
-        public private(set) var message: NiruxCloud.DirectMessage?
+        public fileprivate(set) var message: NiruxCloud.DirectMessage?
         public let task: String
         public fileprivate(set) var phase: Phase
 
@@ -37,7 +37,7 @@ extension PhoneNotes {
             let content = try fields.decodeIfPresent(NiruxCloud.DirectMessage.self, forKey: .message)
             let key = try fields.decodeIfPresent(UUID.self, forKey: .id)
             guard let uuid = key ?? content?.id, content == nil || content?.id == uuid,
-                  content != nil || phase == .recorded(.cancelled) else {
+                  content != nil || phase == .recorded(.cancelled) || phase == .recorded(.refused) else {
                 throw DecodingError.dataCorruptedError(forKey: .message, in: fields, debugDescription: "Invalid outbox identity")
             }
             id = uuid
@@ -53,13 +53,49 @@ extension PhoneNotes {
 
     public var letters: [Letter] { pending ?? [] }
 
+    public struct RecoveredDraft: Codable, Equatable, Identifiable, Sendable {
+        public let id: UUID
+        public let task: String
+        public let address: NiruxCloud.DirectTarget
+        public var text: String
+        public var images: [UUID]
+    }
+
+    public var recoveredDrafts: [RecoveredDraft] { recovered ?? [] }
+
+    public enum RefusalAction { case recover, delete }
+
+    public mutating func resolve(_ letter: Letter, action: RefusalAction) -> Bool {
+        guard letter.phase == .recorded(.refused), let message = letter.message,
+              let index = letters.firstIndex(of: letter) else { return false }
+        if action == .recover {
+            let address = NiruxCloud.DirectTarget(target: message.target, mode: message.mode)
+            let draft = RecoveredDraft(id: letter.id, task: letter.task, address: address, text: message.text, images: message.images)
+            recovered = recoveredDrafts + [draft]
+        }
+        pending?[index].message = nil
+        return true
+    }
+
+    public mutating func editRecovered(_ draft: RecoveredDraft, text: String, images: [UUID]) {
+        guard let index = recoveredDrafts.firstIndex(of: draft) else { return }
+        recovered?[index].text = text
+        recovered?[index].images = images
+    }
+
+    public mutating func discard(_ draft: RecoveredDraft) -> Bool {
+        guard let index = recoveredDrafts.firstIndex(of: draft) else { return false }
+        recovered?.remove(at: index)
+        return true
+    }
+
     public func pictures(_ task: String, wait: String? = nil) -> [UUID] {
         attachments?[task]?[wait ?? ""] ?? []
     }
 
     public var imageIDs: Set<UUID> {
         let drafts = attachments?.values.flatMap { $0.values.flatMap { $0 } } ?? []
-        return Set(drafts + letters.flatMap { $0.message?.images ?? [] })
+        return Set(drafts + letters.flatMap { $0.message?.images ?? [] } + recoveredDrafts.flatMap(\.images))
     }
 
     public mutating func attach(_ ids: [UUID], in task: String, wait: String? = nil) {
@@ -70,13 +106,17 @@ extension PhoneNotes {
     }
 
     @discardableResult
-    public mutating func stage(_ message: NiruxCloud.DirectMessage, in task: String) -> Bool {
+    public mutating func stage(_ message: NiruxCloud.DirectMessage, in task: String, from draft: RecoveredDraft? = nil) -> Bool {
         guard message.valid, !letters.contains(where: { $0.id == message.id }),
-              text(task).trimmingCharacters(in: .whitespacesAndNewlines) == message.text,
-              pictures(task) == message.images else { return false }
+              (draft?.text ?? text(task)).trimmingCharacters(in: .whitespacesAndNewlines) == message.text,
+              (draft?.images ?? pictures(task)) == message.images else { return false }
+        if let draft {
+            guard draft.task == task, draft.id != message.id, message.matches(draft.address), discard(draft) else { return false }
+        } else {
+            edit("", in: task)
+            attach([], in: task)
+        }
         pending = letters + [Letter(message, task: task)]
-        edit("", in: task)
-        attach([], in: task)
         return true
     }
 
@@ -120,6 +160,7 @@ extension PhoneNotes {
             }
         }
         pending = letters.compactMap { letter in
+            if letter.phase == .recorded(.refused), letter.message == nil { return letter }
             guard letter.task == task, let message = seen[letter.id],
                   letter.message == nil || letter.message == message else { return letter }
             let state = receipts[letter.id] ?? .queued

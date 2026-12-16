@@ -29,6 +29,15 @@ Submit ==
 Acknowledge ==
   /\ disk = "outbox" /\ server # "empty" /\ disk' = "recorded"
   /\ UNCHANGED <<server,grant,matching,writes,wrong,working>>
+\* One UUID. A refused POST can have a receipt without a journal entry.
+Decline ==
+  /\ disk = "outbox" /\ server = "empty" /\ images = 2
+  /\ server' = "refused" /\ disk' = "recorded"
+  /\ UNCHANGED <<grant,matching,writes,wrong,working>>
+Resolve ==
+  /\ disk = "recorded" /\ server = "refused"
+  /\ disk' \in (IF Replay THEN {"outbox","deleted"} ELSE {"saved","deleted"})
+  /\ UNCHANGED <<server,grant,matching,writes,wrong,working>>
 Cancel ==
   /\ disk # "draft" /\ server \in {"empty","queued"}
   /\ server' = "cancelled"
@@ -37,6 +46,7 @@ Take ==
   /\ server = "queued" /\ matching /\ grant' = TRUE
   /\ server' = "claimed"
   /\ UNCHANGED <<disk,matching,writes,wrong,working>>
+\* The same session in a new process breaks the match. A network outage stutters.
 ChangeWorker ==
   /\ matching' = FALSE
   /\ UNCHANGED <<disk,server,grant,writes,wrong,working>>
@@ -66,7 +76,7 @@ ReadJournal ==
   /\ UNCHANGED confirmed
 Next ==
   \/ Upload
-  \/ /\ Store \/ Submit \/ Acknowledge \/ Cancel \/ Take \/ ChangeWorker \/ Attempt \/ Recover \/ Report \/ Observe
+  \/ /\ Store \/ Submit \/ Acknowledge \/ Decline \/ Resolve \/ Cancel \/ Take \/ ChangeWorker \/ Attempt \/ Recover \/ Report \/ Observe
      /\ UNCHANGED <<images,leaked,proof>>
   \/ /\ Response \/ ReadJournal
      /\ UNCHANGED <<transport,images,leaked>>
@@ -76,5 +86,6 @@ RightConversation == ~wrong
 Cancelled == server = "cancelled" => writes = 0
 NoFalseSuccess == working => server = "delivered" /\ writes = 1
 NoStaleUploads == ~leaked
+RefusalIsFinal == server = "refused" => disk # "outbox"
 KeepReceipt == shown >= confirmed /\ shown >= journal
 =========================================================================

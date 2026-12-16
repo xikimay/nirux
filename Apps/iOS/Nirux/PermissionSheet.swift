@@ -65,8 +65,11 @@ struct PermissionSheet: View {
     private var asks: Bool { list.asks(wait, in: task, among: waits) }
 
     private func decide(_ allow: Bool) {
+        let activation = list.notes.activation
         Task {
+            guard list.notes.isActive(activation) else { return }
             let held = await list.answer(task, .permission(wait: wait.id, allow: allow), wait: wait, among: waits)
+            guard list.notes.isActive(activation) else { return }
             refusal = held ? nil : list.refusal(wait, in: task)
             if held { dismiss() }
         }
