@@ -107,7 +107,7 @@ extension ProductRegisterView {
             }
             guard !Task.isCancelled, let self else { return }
             linear.asking = nil
-            take(answers, at: Date())
+            take(answers, started: date, at: Date())
         }
     }
 
@@ -119,7 +119,7 @@ extension ProductRegisterView {
     }
 
     /// Gives a key Linear refused another access, so that no space shows what it read, also once Nirux restarts.
-    private func renewRefusedKeys() {
+    func renewRefusedKeys() {
         guard let shell, let keys = shell.linearKeys else { return }
         for (workspace, failure) in shell.linearFailures where failure.isRefusedKey && (try? keys.access(for: workspace)) == failure.access {
             try? keys.renewAccess(for: workspace)
@@ -131,21 +131,31 @@ extension ProductRegisterView {
         do { return try shell?.linearKeys?.access(for: ask.workspace) == ask.access } catch { return true }
     }
 
-    private func take(_ answers: [(LinearAsk, Result<LinearAnswer, any Error>)], at date: Date) {
+    /// Removing and restoring the same URL starts a new link in the task's journal.
+    func linkedItem(_ asked: Item) -> Item? {
+        guard let item = register.item(asked.id), let link = item.brief.linear, link == asked.brief.linear,
+              !item.events.dropFirst(asked.events.count).contains(where: { if case .linked = $0.change { true } else { false } })
+        else { return nil }
+        return item
+    }
+
+    private func take(_ answers: [(LinearAsk, Result<LinearAnswer, any Error>)], started: Date, at date: Date) {
         guard let shell else { return }
         let shown = (register, selected.map(linearLines), linearConflicts)
-        // A key removed or replaced meanwhile says nothing of the one there now.
-        let answers = answers.filter { isCurrent($0.0) }
+        // A late batch cannot clear a newer Retry-After or speak for a replacement key.
+        let answers = answers.filter { ask, _ in
+            isCurrent(ask) && (shell.linearFailures[ask.workspace].map { $0.retry <= started } ?? true)
+        }
         for case (let ask, .failure(let error)) in answers {
             shell.linearFailures[ask.workspace] = LinearFailure(error, at: date, with: ask.access)
         }
         renewRefusedKeys()
-        guard shell.productRegister === self else { return }
+        guard shell.productRegister === self, shell.activeProfileID == space.id else { return }
         var read: [UUID] = []
         for case (let ask, .success(let found)) in answers {
             shell.linearFailures[ask.workspace] = nil
             for asked in ask.items {
-                guard let item = register.item(asked.id), let link = item.brief.linear, link == asked.brief.linear,
+                guard let item = linkedItem(asked), let link = item.brief.linear,
                       let answer = found[item.id] else { continue }
                 do {
                     let issue = try answer.get()

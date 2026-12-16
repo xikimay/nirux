@@ -2,14 +2,13 @@ import Foundation
 
 /// What a space tells Linear of its tasks: their stage, for the teams the user turned it on for, and nothing else.
 ///
-/// Linear owns the issue and its status. Nirux keeps what both last agreed on, sends only a stage reached since, and only
-/// over the status it knew: anything else is a conflict, which the user settles.
+/// Linear owns the issue and its status. Nirux checks the stage and the last status both agreed on before sending.
 public struct LinearSync: Codable, Equatable, Sendable {
     public typealias Stage = ProductTask.Stage
     public typealias Status = LinearIssue.State
 
     public struct Team: Codable, Equatable, Sendable {
-        let workspace: String
+        public let workspace: String
         /// A stage without a status says nothing.
         public let says: [Stage: Status]
     }

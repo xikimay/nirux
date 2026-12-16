@@ -275,6 +275,8 @@ final class NiruxShellView: NSView {
     var linearTransport: NiruxCloudClient.Transport = NiruxCloudClient.network
     /// By workspace. Here, so that opening Product again doesn't insist.
     var linearFailures: [String: ProductRegisterView.LinearFailure] = [:]
+    /// An update can outlive the Product view that sent it.
+    var sendingLinearStatus = false
     var mergeWaitLookUp: @Sendable (String) -> Result<MergeWait.LookedUp?, MergeWait.LookUpFailure> = MergeWait.lookUp
     /// How a workspace's pull request is read; tests answer for it.
     var fetchPullRequest: @MainActor (

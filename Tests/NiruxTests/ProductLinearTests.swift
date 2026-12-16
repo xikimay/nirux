@@ -53,6 +53,10 @@ final class ProductLinearTests: XCTestCase {
         struct Issue {
             var id, key, title, state: String
             var isOffLimits = false
+            var team = "t1"
+            var workspace = "demo"
+            var archived = false
+            var trashed = false
         }
 
         static let statuses = [("Todo", "unstarted"), ("In Progress", "started"), ("In Review", "started"), ("Done", "completed"), ("Canceled", "canceled")]
@@ -62,6 +66,7 @@ final class ProductLinearTests: XCTestCase {
         private var refusal: (status: Int, headers: [String: String])?
         private var isOffline = false
         private var queries: [String] = []
+        private var references: [String] = []
         private var written: [String] = []
         private var attempts = 0
         private var writing: Writing = .allowed
@@ -74,10 +79,14 @@ final class ProductLinearTests: XCTestCase {
 
         /// What was asked, oldest first.
         var asked: [String] { lock.withLock { queries } }
-        /// Whether `request` writes; it isn't answered yet.
+        var singleReads: [String] { lock.withLock { references } }
         func sees(_ request: URLRequest) -> Bool {
-            let isWrite = String(decoding: request.httpBody ?? Data(), as: UTF8.self).contains("issueUpdate")
+            let body = request.httpBody ?? Data()
+            let text = String(decoding: body, as: UTF8.self)
+            let isWrite = text.contains("issueUpdate")
             if isWrite { lock.withLock { attempts += 1 } }
+            if text.contains("issue(id:"), let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+               let id = (object["variables"] as? [String: String])?["id"] { lock.withLock { references.append(id) } }
             return isWrite
         }
         var writesAsked: Int { lock.withLock { attempts } }
@@ -119,7 +128,7 @@ final class ProductLinearTests: XCTestCase {
                         ["id": status.0, "name": status.0, "type": status.1, "position": index]
                     }]]]
                 } else if let wanted = variables?["id"] as? String {
-                    guard let issue = issues.first(where: { $0.key == wanted }) else {
+                    guard let issue = issues.first(where: { $0.key == wanted || $0.id == wanted }) else {
                         return (try JSONSerialization.data(withJSONObject: ["errors": [["message": "Entity not found: Issue"]]]), response)
                     }
                     if issue.isOffLimits { return (try JSONSerialization.data(withJSONObject: ["errors": [["message": "Not yours"]]]), response) }
@@ -134,8 +143,9 @@ final class ProductLinearTests: XCTestCase {
 
         private static func json(_ issue: Issue) -> [String: Any] {
             [
-                "id": issue.id, "identifier": issue.key, "url": "https://linear.app/demo/issue/\(issue.key)/pair", "title": issue.title,
-                "state": ["id": issue.state, "name": issue.state], "team": ["id": "t1", "name": "Demo"], "assignee": ["displayName": "Ana"]
+                "id": issue.id, "identifier": issue.key, "url": "https://linear.app/\(issue.workspace)/issue/\(issue.key)/pair", "title": issue.title,
+                "state": ["id": issue.state, "name": issue.state], "team": ["id": issue.team, "name": "Demo"], "assignee": ["displayName": "Ana"],
+                "archivedAt": issue.archived ? "2026-12-01" : NSNull(), "trashed": issue.trashed
             ]
         }
     }
@@ -554,6 +564,7 @@ final class ProductLinearTests: XCTestCase {
             keys.ask(atRead: 1)
             try press("Send its stage…", in: view)
             keys.answer()
+            saysInSheet(harness, "can still be overwritten")
             try answer(harness, "Turn on")
             harness.waitUntil("it says what it sends") {
                 shows("Nirux sends  Build → In Progress  ·  Proof → In Review  ·  Delivered → Done", in: view) && view.linear.asking == nil
@@ -785,20 +796,202 @@ final class ProductLinearTests: XCTestCase {
         }
     }
 
-    /// A status is about to leave, and `change` happens while the Keychain asks the user for the key.
+    private func reachProof(_ view: ProductRegisterView, _ store: ProductRegister.Store) throws {
+        try change(view, store) { register, id in
+            try register.record(.checked(criterion: "Both reply", passed: true, seen: .init(note: "On two Macs")), on: id, at: Date())
+        }
+    }
+
+    private func holdSendingKey(
+        _ keys: Keys, _ harness: UIFlowHarness,
+        start: () throws -> Void, meanwhile: () throws -> Void
+    ) throws {
+        keys.ask(atRead: 2)
+        defer { keys.answer() }
+        try start()
+        harness.waitUntil("the Keychain asks") { keys.isAsking }
+        try meanwhile()
+    }
+
     private func whileTheKeychainAsks(_ change: (Keys, ProductRegister.Store, ProductRegisterView) throws -> Void, thenSends sent: [String]) throws {
         let keys = Keys(["demo": "lin_api_made_up"])
         try withStatusSent(keys) { harness, store, view in
-            keys.ask(atRead: 2)
-            try link(view, store)
-            harness.waitUntil("the Keychain asks") { keys.isAsking }
-            let sending = try XCTUnwrap(view.linear.asking)
-            try change(keys, store, view)
-            keys.answer()
-            waitFor { await sending.value }
+            try holdSendingKey(keys, harness) {
+                try link(view, store)
+            } meanwhile: { try change(keys, store, view) }
+            harness.waitUntil("the old send finished") { view.linear.asking == nil }
             XCTAssertEqual(linear.writesAsked, 0)
+            XCTAssertEqual(linear.singleReads, ["DEM-12"])
             readAgain(harness, view)
             XCTAssertEqual(linear.sent, sent)
+        }
+    }
+
+    func testAStatusChangedWhileTheKeychainAsksIsAConflict() throws {
+        let keys = Keys(["demo": "lin_api_made_up"])
+        try withStatusSent(keys, links: ["DEM-12", "DEM-13"]) { harness, store, view in
+            XCTAssertEqual(linear.singleReads, ["DEM-12", "DEM-13"])
+            try holdSendingKey(keys, harness) {
+                try link(view, store)
+            } meanwhile: { linear.move("a1", to: "Canceled") }
+            harness.waitUntil("the last read finished") { view.linear.asking == nil }
+            XCTAssertEqual(linear.writesAsked, 0)
+            XCTAssertEqual(linear.singleReads, ["DEM-12", "DEM-13", "a1"])
+            XCTAssertTrue(shows("Linear says Canceled. This stage says In Progress.", in: view))
+            XCTAssertEqual(view.linearConflicts, [try XCTUnwrap(view.selected?.id)])
+
+            try holdSendingKey(keys, harness) {
+                try press("Send In Progress", in: view)
+            } meanwhile: { linear.move("a1", to: "Todo") }
+            harness.waitUntil("the override was checked") { view.linear.asking == nil }
+            XCTAssertEqual(linear.writesAsked, 0, "the user agreed to replace Canceled alone")
+            XCTAssertTrue(shows("Linear says Todo. This stage says In Progress.", in: view))
+            XCTAssertEqual(LinearReadings(contentsOf: view.linearCopy).issues["a1"]?.issue.state.name, "Todo")
+            try press("Keep Todo", in: view)
+            readAgain(harness, view)
+            XCTAssertEqual(linear.writesAsked, 0)
+            XCTAssertEqual(view.linearConflicts, [])
+        }
+    }
+
+    func testAlreadyAtTheTargetWhileTheKeychainAsksAgreesWithoutWriting() throws {
+        let keys = Keys(["demo": "lin_api_made_up"])
+        try withStatusSent(keys) { harness, store, view in
+            try holdSendingKey(keys, harness) {
+                try link(view, store)
+            } meanwhile: { linear.move("a1", to: "In Progress") }
+            harness.waitUntil("the last read finished") { view.linear.asking == nil }
+            XCTAssertEqual(linear.writesAsked, 0)
+            XCTAssertTrue(shows("In Progress  ·  Ana", in: view))
+            XCTAssertEqual(view.linearStep(try XCTUnwrap(view.selected)), .none)
+            linear.move("a1", to: "Canceled")
+            readAgain(harness, view)
+            XCTAssertEqual(view.linearConflicts, [], "the stage was already agreed")
+        }
+    }
+
+    func testTheLastReadHonorsRetryAfterWithoutAttemptingAWrite() throws {
+        let keys = Keys(["demo": "lin_api_made_up"])
+        try withStatusSent(keys) { harness, store, view in
+            try holdSendingKey(keys, harness) {
+                try link(view, store)
+            } meanwhile: { linear.refuse(429, ["Retry-After": "5400"]) }
+            harness.waitUntil("the read was refused") { view.linear.asking == nil }
+            XCTAssertEqual(linear.writesAsked, 0)
+            XCTAssertTrue(shows("Linear asks to wait", in: view))
+            linear.refuse(nil)
+            let asked = linear.asked.count
+            view.readLinear(at: Date(timeIntervalSinceNow: 5300))
+            XCTAssertNil(view.linear.asking)
+            XCTAssertEqual(linear.asked.count, asked)
+            view.readLinear(at: Date(timeIntervalSinceNow: 5500))
+            harness.waitUntil("it can read again") { view.linear.asking == nil }
+            XCTAssertEqual(linear.sent, ["In Progress"])
+        }
+    }
+
+    func testTheLastReadCannotSendForAMissingArchivedOrMovedIssue() throws {
+        let keys = Keys(["demo": "lin_api_made_up"])
+        try withStatusSent(keys) { harness, store, view in
+            let issue = LinearStandIn.Issue(id: "a1", key: "DEM-12", title: "Pair two Macs", state: "Todo")
+            var otherTeam = issue, elsewhere = issue, archived = issue, trashed = issue, hidden = issue
+            otherTeam.team = "t2"
+            elsewhere.workspace = "elsewhere"
+            archived.archived = true
+            trashed.trashed = true
+            hidden.isOffLimits = true
+            for answer in [archived, trashed, hidden, nil, elsewhere, otherTeam] {
+                linear.set(issue)
+                let asked = linear.asked.count
+                try holdSendingKey(keys, harness) {
+                    if view.selected?.stage == .brief { try link(view, store) } else { view.readLinear(at: view.linear.next) }
+                } meanwhile: {
+                    if let answer { linear.set(answer) } else { linear.set() }
+                }
+                harness.waitUntil("the last read finished") { view.linear.asking == nil }
+                XCTAssertEqual(linear.writesAsked, 0)
+                XCTAssertEqual(linear.asked.count, asked + 2, "one batch, one check, no loop")
+                if answer == nil { XCTAssertNil(view.linear.readings.issues["a1"]) }
+            }
+        }
+    }
+
+    private func duringLastRead(
+        _ change: (Keys, ProductRegister.Store, ProductRegisterView) throws -> Void,
+        then check: (ProductRegisterView) -> Void = { _ in }
+    ) throws {
+        let keys = Keys(["demo": "lin_api_made_up"])
+        try withStatusSent(keys) { harness, store, view in
+            let before = linear.singleReads.count
+            try holdSendingKey(keys, harness) {
+                try link(view, store)
+            } meanwhile: { waitFor { [gate] in await gate.close() } }
+            harness.waitUntil("the issue is being checked by id") { linear.singleReads.count > before }
+            let sending = try XCTUnwrap(view.linear.asking)
+            defer {
+                waitFor { [gate] in
+                    await gate.open()
+                    await sending.value
+                }
+                XCTAssertEqual(linear.writesAsked, 0)
+                check(view)
+            }
+            try change(keys, store, view)
+        }
+    }
+
+    func testTheLastReadMustStillHaveAccessAndConsent() throws {
+        try duringLastRead { keys, _, _ in keys.save("lin_api_made_up_2", for: "demo") }
+        try duringLastRead { keys, _, _ in keys.fail(reads: true) }
+        try duringLastRead { _, _, view in view.shell?.dismissProduct() }
+        try duringLastRead { _, _, view in try press("Stop sending", in: view) }
+        try duringLastRead { _, _, view in
+            view.shell?.linearFailures["demo"] = .init(LinearClient.Failure.rateLimited(retryAfter: 5400), at: Date())
+        }
+    }
+
+    func testTheLastReadMustStillHaveTheSameStageAndLink() throws {
+        try duringLastRead { _, store, view in
+            try reachProof(view, store)
+        }
+        try duringLastRead { _, store, view in
+            let brief = try XCTUnwrap(view.selected?.brief)
+            let issue = try XCTUnwrap(view.linear.readings.issues["a1"]?.issue)
+            let link = try XCTUnwrap(brief.linear)
+            try change(view, store) { register, id in
+                try register.edit(id, brief: .init(title: "Here alone", criteria: ["Both reply"]), at: Date())
+                try register.edit(id, brief: brief, at: Date())
+                try register.identify(id, as: issue, through: link, at: Date())
+            }
+        }
+    }
+
+    func testRetryAfterAppliesToTheWorkspaceEvenWhenTheStageChanged() throws {
+        try duringLastRead { _, store, view in
+            try reachProof(view, store)
+            linear.refuse(429, ["Retry-After": "5400"])
+        } then: { view in
+            linear.refuse(nil)
+            view.readLinear(at: Date(timeIntervalSinceNow: 5300))
+            XCTAssertNil(view.linear.asking)
+            XCTAssertTrue(shows("Linear asks to wait", in: view))
+        }
+    }
+
+    func testReturningToThePreviousStatusDuringTheLastReadAfterALostReplyIsAConflict() throws {
+        let keys = Keys(["demo": "lin_api_made_up"])
+        try withStatusSent(keys) { harness, store, view in
+            linear.write(.unanswered)
+            try link(view, store)
+            harness.waitUntil("the answer was lost") { linear.sent == ["In Progress"] && view.linear.asking == nil }
+            linear.write(.allowed)
+            try holdSendingKey(keys, harness) {
+                try reachProof(view, store)
+            } meanwhile: { linear.move("a1", to: "Todo") }
+            harness.waitUntil("the second status was checked") { view.linear.asking == nil }
+            XCTAssertTrue(shows("Linear says Todo. This stage says In Review.", in: view))
+            readAgain(harness, view)
+            XCTAssertEqual(linear.writesAsked, 1)
         }
     }
 
@@ -836,6 +1029,26 @@ final class ProductLinearTests: XCTestCase {
         }
     }
 
+    func testReopeningProductWhileAWriteIsInFlightDoesNotSendItTwice() throws {
+        try withStatusSent { harness, store, view in
+            waitFor { [gate] in await gate.holdWrites() }
+            try link(view, store)
+            harness.waitUntil("the first write left") { linear.writesAsked == 1 }
+            let sending = try XCTUnwrap(view.linear.asking)
+            harness.shell.dismissProduct()
+            harness.shell.showProductRegister()
+            let reopened = try XCTUnwrap(harness.shell.productRegister)
+            harness.waitUntil("the new view checked the issue") { reopened.linear.asking == nil || linear.writesAsked > 1 }
+            waitFor { [gate] in
+                await gate.open()
+                await sending.value
+            }
+            readAgain(harness, reopened)
+            XCTAssertEqual(linear.writesAsked, 1)
+            XCTAssertTrue(shows("In Progress  ·  Ana", in: reopened))
+        }
+    }
+
     func testAKeyThatOnlyReadsSaysSoAndKeepsReading() throws {
         try withStatusSent { harness, store, view in
             linear.write(.refused)
@@ -848,9 +1061,7 @@ final class ProductLinearTests: XCTestCase {
             readAgain(harness, view)
             XCTAssertTrue(shows("In Progress  ·  Ana", in: view))
             XCTAssertFalse(shows("This key can’t change the issue", in: view), "someone did it there")
-            try change(view, store) { register, id in
-                try register.record(.checked(criterion: "Both reply", passed: true, seen: .init(note: "On two Macs")), on: id, at: Date())
-            }
+            try reachProof(view, store)
             harness.waitUntil("the next stage is tried") { shows("This key can’t change the issue", in: view) }
             XCTAssertEqual(linear.writesAsked, 2)
 
@@ -866,15 +1077,28 @@ final class ProductLinearTests: XCTestCase {
         }
     }
 
+    func testALateRefusalDoesNotAuthorizeOverwritingAHumanChange() throws {
+        try withStatusSent { harness, store, view in
+            waitFor { [gate] in await gate.holdWrites() }
+            linear.write(.refused)
+            try link(view, store)
+            harness.waitUntil("the write left") { linear.writesAsked == 1 }
+            try reachProof(view, store)
+            linear.move("a1", to: "In Progress")
+            waitFor { [gate] in await gate.open() }
+            readAgain(harness, view)
+            XCTAssertTrue(shows("Linear says In Progress. This stage says In Review.", in: view))
+            XCTAssertEqual(linear.writesAsked, 1)
+        }
+    }
+
     func testAStatusLinearRefusedIsNotTakenForOneNiruxSent() throws {
         try withStatusSent { harness, store, view in
             linear.write(.refused)
             try link(view, store)
             harness.waitUntil("it is refused") { shows("This key can’t change the issue", in: view) && view.linear.asking == nil }
             linear.move("a1", to: "In Progress")
-            try change(view, store) { register, id in
-                try register.record(.checked(criterion: "Both reply", passed: true, seen: .init(note: "On two Macs")), on: id, at: Date())
-            }
+            try reachProof(view, store)
             harness.waitUntil("a person moved it") { shows("Linear says In Progress. This stage says In Review.", in: view) }
             XCTAssertEqual(linear.writesAsked, 1)
         }
