@@ -899,6 +899,35 @@ final class ProductLinearTests: XCTestCase {
         }
     }
 
+    func testAnIssueLinkedAgainStartsAgain() throws {
+        try linkAgain(whileItIsSent: false)
+    }
+
+    func testAnIssueUnlinkedWhileItsStatusIsSentStartsAgainToo() throws {
+        try linkAgain(whileItIsSent: true)
+    }
+
+    private func linkAgain(whileItIsSent isOnItsWay: Bool) throws {
+        try withStatusSent { harness, store, view in
+            if isOnItsWay { waitFor { [gate] in await gate.holdWrites() } }
+            let brief = try XCTUnwrap(view.selected?.brief)
+            try link(view, store)
+            harness.waitUntil("it leaves") { linear.writesAsked == 1 && (view.linear.asking == nil) != isOnItsWay }
+            try change(view, store) { try $0.edit($1, brief: .init(title: "Here alone", criteria: ["Both reply"]), at: Date()) }
+            waitFor { [gate] in await gate.open() }
+            readAgain(harness, view)
+            try change(view, store) { register, id in
+                try register.edit(id, brief: brief, at: Date())
+                try register.record(.checked(criterion: "Both reply", passed: true, seen: .init(note: "On two Macs")), on: id, at: Date())
+            }
+            readAgain(harness, view)
+            XCTAssertTrue(shows("In Progress  ·  Ana", in: view))
+            readAgain(harness, view)
+            XCTAssertEqual(linear.sent, ["In Progress"])
+            XCTAssertEqual(view.linearConflicts, [])
+        }
+    }
+
     func testEachWorkspaceKeepsItsOwnKeyInTheKeychain() throws {
         let service = "com.xikimay.nirux.tests.linear-\(UUID().uuidString)"
         let keychain = LinearKeychain(service: service)

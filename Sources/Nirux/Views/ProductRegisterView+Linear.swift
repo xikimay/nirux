@@ -94,6 +94,7 @@ extension ProductRegisterView {
         // Until the Keychain answers, nothing is known to be gone.
         guard linear.keychain == nil else { return }
         forgetReadings()
+        forgetAgreements()
         let asks = linear.access.sorted { $0.key < $1.key }.compactMap { workspace, access -> LinearAsk? in
             guard shell.linearFailures[workspace].map({ $0.retry <= date }) ?? true else { return nil }
             let items = linked[workspace, default: []].filter(readsAgain)
@@ -161,7 +162,6 @@ extension ProductRegisterView {
         }
         forgetReadings()
         try? linear.readings.write(to: linearCopy)
-        linear.sync.keep(Set(register.items.compactMap(\.issue?.id)))
         tellLinear(of: read)
         if shown != (register, selected.map(linearLines), linearConflicts) { rebuild(reveal: false) }
     }

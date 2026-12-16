@@ -26,6 +26,13 @@ extension ProductRegisterView {
         return linear.sync.step(for: issue, at: item.stage)
     }
 
+    /// An issue no task names anymore starts again once linked again.
+    func forgetAgreements() {
+        let known = linear.sync
+        linear.sync.keep(Set(register.items.compactMap(\.issue?.id)))
+        if linear.sync != known { try? linear.sync.write(to: linearSyncFile) }
+    }
+
     /// Sends one status, over what was just read: the next one waits for another reading.
     func tellLinear(of ids: [UUID]) {
         var words: [LinearWord] = []
