@@ -32,6 +32,7 @@ final class CloudJournalCenter {
     var directServers: Set<URL> = []
     var mail: [UUID: DirectMailbox] = [:]
     var protocolRequests: [URL: UUID] = [:]
+    var protocolRefresh: [URL: (next: Date, profileSpaces: Set<String>)] = [:]
     /// The next sync while Nirux is in the background, and the activity
     /// that keeps App Nap from putting off one due soon.
     var awayTick: (id: UUID, at: Date, activity: NSObjectProtocol?)?
@@ -64,6 +65,7 @@ final class CloudJournalCenter {
         tokens[server] = nil
         turnedDown[server] = nil
         protocolRequests[server] = nil
+        protocolRefresh[server] = nil
         protocols[server] = nil
         presence[server]?.supported = false
         directServers.remove(server)
@@ -547,7 +549,8 @@ extension NiruxShellView {
         case .read?: nil
         case .start?, .write?, .resume?: retry
         }
-        let direct = center.mail[journal.line.key].map { max(soon, $0.next) }
+        let checksMail = center.directServers.contains(journal.server) || journal.retiredAt != nil
+        let direct = checksMail ? center.mail[journal.line.key].map { max(soon, $0.next) } : nil
         let asked = version == nil ? center.retryAt[journal.server.absoluteString] : nil
         let holds = [center.retryAt[id], asked, center.turnedDown[journal.server]?.until]
         return [due, direct].compactMap { $0 }.min().map { ([$0] + holds).compactMap { $0 }.max() ?? $0 }
@@ -645,16 +648,27 @@ extension NiruxShellView {
         return isTask
     }
 
-    /// Whether `server` keeps tasks a Mac runs, once it said: asked once
-    /// per launch, again a minute after it couldn't answer, and every ten
-    /// minutes while it speaks less than `cloudProtocol`.
+    /// Optional features can change without a protocol bump. Keep using the
+    /// last answer during refresh, checking sooner for newly shared profiles.
     func speaksMacTasks(_ server: URL, client: NiruxCloudClient, now: Date) -> Bool {
         let center = cloudJournalCenter
         let id = server.absoluteString
-        let isDue = center.protocolRequests[server] == nil && center.retryAt[id].map { $0 <= now } ?? true
         let speaks = center.protocols[server].map { $0 >= 2 } ?? false
-        if let version = center.protocols[server], version >= Self.cloudProtocol || !isDue { return speaks }
-        guard isDue else { return speaks }
+        guard center.protocolRequests[server] == nil, center.retryAt[id].map({ $0 <= now }) ?? true else { return speaks }
+        let fresh = center.protocols[server] != nil && center.retryAt[id] == nil
+            && center.protocolRefresh[server].map { now < $0.next } == true
+        if fresh, center.presence[server]?.supported == true { return speaks }
+        let residents = workspaces.lazy.filter {
+            $0.isResident && !$0.isLead && !$0.isClosing && ($0.cloudTask?.server ?? center.server?.url) == server
+        }
+        let profileSpaces = Set(residents.map(\.profileID)).filter { space in
+            let sharing = cloudSharing(inSpace: space)
+            return sharing.profiles && (center.showsAllSpaces || sharing.tasks == true)
+        }
+        if fresh, let last = center.protocolRefresh[server], profileSpaces.isSubset(of: last.profileSpaces) {
+            if profileSpaces != last.profileSpaces { center.protocolRefresh[server]?.profileSpaces = profileSpaces }
+            return speaks
+        }
         let request = UUID()
         center.protocolRequests[server] = request
         Task {
@@ -670,9 +684,10 @@ extension NiruxShellView {
                 if capabilities.directMessagesV1 == true { center.directServers.insert(server) } else { center.directServers.remove(server) }
                 center.protocols[server] = version
                 if version < 2 { Self.cloudJournalLogger.notice("server speaks protocol \(version, privacy: .public): no task shown") }
-                if version < Self.cloudProtocol { center.retryAt[id] = Date().addingTimeInterval(600) }
+                center.retryAt[id] = nil
+                center.protocolRefresh[server] = (now.addingTimeInterval(600), profileSpaces)
             case .failure(let error):
-                if !noteTurnedDown(error, sentWith: client.token, to: server) { center.retryAt[id] = Date().addingTimeInterval(60) }
+                if !noteTurnedDown(error, sentWith: client.token, to: server) { center.retryAt[id] = now.addingTimeInterval(60) }
             }
             followCloudJournalsAway(soon: true)
         }
