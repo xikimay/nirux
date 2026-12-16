@@ -1,35 +1,15 @@
 import NiruxCore
 import SwiftUI
 
-/// The paired phone: its tasks, read again every 10 s.
 struct PairedView: View {
     let phone: Phone
+    let pairing: PhonePairings.Saved
+    let list: TaskList
     let ringer: Ringer
-    @State private var list: TaskList
-    /// The task of a notification tapped, until the list opens it.
     @State private var opened: Ringer.Opened?
-    @Environment(\.scenePhase) private var phase
-
-    /// What starts the token's offers again: coming back, or a new token.
-    private struct Offer: Hashable { let active: Bool, token: Data? }
-
-    init(phone: Phone, link: PhoneLink, ringer: Ringer) {
-        self.phone = phone
-        self.ringer = ringer
-        _list = State(initialValue: TaskList(link: link) { [phone] in phone.forget(link, note: $0) })
-    }
 
     var body: some View {
-        TasksView(list: list, phone: phone, opened: $opened, silence: ringer.silence)
-            .task(id: Offer(active: phase == .active, token: ringer.token)) {
-                guard phase == .active else { return }
-                // Why: a token the server didn't take (a cut, a failed sign-in) is offered again, less and less often.
-                var pause = Duration.seconds(5)
-                while !Task.isCancelled, !(await ringer.offer(to: list.link)) {
-                    try? await Task.sleep(for: pause)
-                    pause = min(pause * 2, .seconds(300))
-                }
-            }
+        TasksView(list: list, phone: phone, pairing: pairing, opened: $opened, silence: ringer.silence(for: pairing.id))
             .task {
                 list.notes.restore(list.link.phone, in: phone.noteFiles)
                 while !Task.isCancelled {
@@ -37,11 +17,58 @@ struct PairedView: View {
                     try? await Task.sleep(for: .seconds(10))
                 }
             }
-            .onChange(of: phase) { if phase == .background { list.notes.finishSaving() } }
-            .onChange(of: ringer.opened, initial: true) { _, ring in
-                guard let ring else { return }
-                opened = ring
-                ringer.opened = nil
+            .onChange(of: ringer.tapped, initial: true) { _, tap in
+                guard let tap, phone.active === list, phone.pairings.destination(for: tap.ring)?.id == pairing.id else { return }
+                opened = Ringer.Opened(task: tap.ring.task, review: tap.review ? tap.ring.wait : nil)
+                ringer.tapped = nil
             }
+    }
+}
+
+struct PairingPicker: View {
+    let phone: Phone
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(phone.pairings.saved) { item in
+                        Button {
+                            dismiss()
+                            phone.select(item.id)
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "server.rack").foregroundStyle(.secondary)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(item.name).font(.headline)
+                                    if item.name != item.address {
+                                        Text(item.address).font(.subheadline).foregroundStyle(.secondary)
+                                    }
+                                }
+                                Spacer()
+                                if item.id == phone.pairings.selected {
+                                    Image(systemName: "checkmark").bold().foregroundStyle(.tint)
+                                }
+                            }
+                            .padding(.vertical, 6)
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(item.id == phone.pairings.selected ? .isSelected : [])
+                    }
+                } footer: {
+                    Text("Macs using the same Nirux Cloud share one list of sessions and spaces.")
+                }
+                Button("Add a Nirux", systemImage: "qrcode.viewfinder") {
+                    dismiss()
+                    phone.scan()
+                }
+            }
+            .navigationTitle("Choose a Nirux")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Done") { dismiss() } }
+        }
+        .presentationDetents([.medium, .large])
     }
 }

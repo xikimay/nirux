@@ -10,6 +10,8 @@ final class TaskList {
     private(set) var cards: [NiruxCloud.AgentPresence] = []
     private var identities: [String: String] = [:]
     private var unpaired = false
+    private var visit = 0
+    private(set) var selected = true
     private(set) var digests: [String: NiruxCloud.Digest] = [:]
     /// Nil until the first load ends.
     private(set) var failure: String?
@@ -36,12 +38,16 @@ final class TaskList {
     }
 
     /// The space picked: nil for all of them.
-    var space: String?
+    var space: String? {
+        get { notes.value.space }
+        set { notes.value.space = newValue }
+    }
 
     let notes = LocalNotes()
     var sendingDirect: Set<String> = []
     var localFailures: [UUID: String] = [:]
     let link: PhoneLink
+    private let checkOwner: @MainActor (String) async -> OwnerCheck
     private let gone: (String?) -> Void
     private var journals: [String: [NiruxCloud.Entry]] = [:]
     /// Tasks whose journal the last load couldn't read: their waits may be old.
@@ -49,7 +55,11 @@ final class TaskList {
     /// The loads started, the newest one's number: an older one ending later is dropped.
     private(set) var loads = 0
 
-    init(link: PhoneLink, gone: @escaping (String?) -> Void) {
+    init(
+        link: PhoneLink, checkOwner: @escaping @MainActor (String) async -> OwnerCheck = OwnerCheck.run,
+        gone: @escaping (String?) -> Void
+    ) {
+        self.checkOwner = checkOwner
         self.link = link
         self.gone = gone
     }
@@ -219,6 +229,21 @@ final class TaskList {
         return tasks.first { $0.id == binding.taskID }
     }
 
+    func setSelected(_ selected: Bool) {
+        guard selected != self.selected else { return }
+        self.selected = selected
+        visit += 1
+        if !selected {
+            loads += 1
+            landed = 0
+            listed = 0
+            cards = []
+            identities = [:]
+            tasks = []
+            notes.finishSaving()
+        }
+    }
+
     func forget() {
         unpaired = true
         loads += 1
@@ -236,7 +261,7 @@ final class TaskList {
     }
 
     func load() async {
-        guard !unpaired else { return }
+        guard selected, !unpaired else { return }
         loads += 1
         let load = loads
         do {
@@ -267,12 +292,13 @@ final class TaskList {
                         }
                     }
                 }
-                for await read in group where load == loads {
+                for await read in group {
                     if let failure = read.error as? NiruxCloudClient.Failure, failure.saysThePhoneIsGone {
                         group.cancelAll()
                         self.failure = reading(failure)
                         return
                     }
+                    guard !Task.isCancelled, load == loads else { continue }
                     reconcileDirect(read.id, journal: read.journal)
                     journals[read.id] = read.journal
                     digests[read.id] = NiruxCloud.Digest(read.journal)
@@ -291,6 +317,8 @@ final class TaskList {
             refusals = refusals.filter { open.contains($0.key) }
             unread.formIntersection(kept)
             failure = trouble.map(reading)
+        } catch let failure as NiruxCloudClient.Failure where failure.saysThePhoneIsGone {
+            _ = reading(failure)
         } catch {
             guard !Task.isCancelled, load == loads else { return }
             cards = []
@@ -384,7 +412,13 @@ final class TaskList {
         answering.insert(asked)
         defer { answering.remove(asked) }
         if command.needsOwner(of: wait) {
-            switch await OwnerCheck.run(reason: "Let the agent of “\(task.title)” push or merge.") {
+            guard selected else { return false }
+            let started = visit
+            let listed = self.waits(task).contains(wait)
+            let decision = await checkOwner("Let the agent of “\(task.title)” on \(NiruxCloud.name(link.phone.server)) push or merge.")
+            guard !unpaired, !Task.isCancelled, started == visit, !isAnswered(wait, in: task),
+                  !listed || self.waits(task).contains(wait) else { return false }
+            switch decision {
             case .confirmed: break
             case .cancelled: return false
             case .failed(let why):

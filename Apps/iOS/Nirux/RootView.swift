@@ -10,15 +10,42 @@ struct RootView: View {
     var body: some View {
         Group {
             switch phone.stage {
-            case .unpaired(let note): UnpairedView(note: note, scan: phone.scan)
-            case .unread(let note): UnpairedView(note: note, scan: phone.scan)
+            case .ready:
+                if let pairing = phone.pairings.saved.first(where: { $0.id == phone.pairings.selected }) {
+                    if let list = phone.active {
+                        PairedView(phone: phone, pairing: pairing, list: list, ringer: ringer)
+                            .id(pairing.id)
+                    } else {
+                        UnavailablePairing(phone: phone, item: pairing)
+                    }
+                } else {
+                    UnpairedView(scan: phone.scan)
+                }
+            case .unread(let note):
+                ContentUnavailableView {
+                    Label("Couldn’t Read Pairings", systemImage: "lock")
+                } description: {
+                    Text(note)
+                } actions: {
+                    Button("Try Again", action: phone.reread)
+                }
             case .scanning: ScanView(phone: phone)
             case .claiming: WaitView(title: "Pairing…", code: nil, cancel: phone.cancel)
             case .waiting(let code): WaitView(title: "Check the code on your Mac", code: code, cancel: phone.cancel)
-            case .paired(let link): PairedView(phone: phone, link: link, ringer: ringer)
-            case .unpairing: WaitView(title: "Unpairing…", code: nil, cancel: nil)
             }
         }
+        .background {
+            if phase == .active {
+                ForEach(phone.pairings.saved) { pairing in
+                    if let list = phone.lists[pairing.id] {
+                        Color.clear.task(id: ringer.token) { await ringer.register(list) }
+                    }
+                }
+            }
+        }
+        .alert("Nirux", isPresented: Binding(get: { phone.notice != nil }, set: { if !$0 { phone.notice = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(phone.notice ?? "") }
         .safeAreaInset(edge: .bottom) {
             if phone.noteFiles.needsCleanup {
                 VStack(spacing: 8) {
@@ -29,24 +56,43 @@ struct RootView: View {
                 .padding()
             }
         }
-        .onChange(of: phase) { if phase == .active { phone.reread() } }
-        .onChange(of: ringer.opened != nil && !holdsAPairing, initial: true) { _, stale in
-            if stale { ringer.opened = nil }
+        .onChange(of: phase) {
+            if phase == .active { phone.reread() }
+            if phase == .background { for list in phone.lists.values { list.notes.finishSaving() } }
+        }
+        .onChange(of: phone.stage == .ready ? ringer.tapped : nil, initial: true) { _, tap in
+            guard let tap else { return }
+            if !phone.open(tap.ring) { ringer.tapped = nil }
         }
     }
+}
 
-    /// Whether a pairing shows, or may once the Keychain is read: where a
-    /// ring tapped opens its task.
-    private var holdsAPairing: Bool {
-        switch phone.stage {
-        case .paired, .unread: true
-        case .unpaired, .scanning, .claiming, .waiting, .unpairing: false
+private struct UnavailablePairing: View {
+    let phone: Phone
+    let item: PhonePairings.Saved
+    @State private var choosing = false
+    @State private var removing = false
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("Pairing Unavailable", systemImage: "lock")
+        } description: {
+            Text("Couldn’t open the key for \(item.address).")
+        } actions: {
+            Button("Try Again", action: phone.reread)
+            Button("Choose a Nirux") { choosing = true }
+            Button("Unpair This iPhone", role: .destructive) { removing = true }
+        }
+        .sheet(isPresented: $choosing) { PairingPicker(phone: phone) }
+        .confirmationDialog("Unpair from \(item.address)?", isPresented: $removing, titleVisibility: .visible) {
+            Button("Unpair", role: .destructive) { Task { await phone.unpair(item) } }
+        } message: {
+            Text("This removes its local data. You’ll also need to remove this iPhone on your Mac.")
         }
     }
 }
 
 private struct UnpairedView: View {
-    let note: String?
     let scan: () -> Void
 
     var body: some View {
@@ -56,9 +102,6 @@ private struct UnpairedView: View {
             Text("Pair this iPhone with Nirux on your Mac: open Settings › Nirux Cloud › Devices and choose Add a Device…")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
-            if let note {
-                Text(note).font(.callout).multilineTextAlignment(.center).foregroundStyle(.orange)
-            }
             Spacer()
             Button("Scan the Code", systemImage: "qrcode.viewfinder", action: scan)
                 .buttonStyle(.glassProminent)
@@ -84,10 +127,14 @@ private struct ScanView: View {
                     QRScanner(read: read) { note = "The camera didn’t start: \($0.localizedDescription)" }
                         .ignoresSafeArea()
                         .overlay(alignment: .bottom) {
-                            if let note { Text(note).padding().glassEffect().padding() }
+                            Text(note ?? "On your Mac, open Settings › Nirux Cloud › Devices and choose Add a Device…")
+                                .multilineTextAlignment(.center)
+                                .padding().glassEffect(in: .rect(cornerRadius: 22)).padding()
                         }
                 } else {
                     VStack(spacing: 16) {
+                        Text("On your Mac, open Settings › Nirux Cloud › Devices and choose Add a Device…")
+                            .multilineTextAlignment(.center)
                         Text(camera == false ? "Nirux needs the camera to scan the code: allow it in Settings › Apps › Nirux." : "This device can’t scan codes.")
                             .multilineTextAlignment(.center)
                         #if targetEnvironment(simulator)

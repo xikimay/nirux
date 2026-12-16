@@ -138,6 +138,7 @@ extension NiruxCloudClient {
 /// when it runs out or the server turns it down.
 public actor PhoneLink {
     public nonisolated let phone: NiruxCloud.PairedPhone
+    public nonisolated let pairingID: String
     private let key: any DeviceKey
     private let transport: NiruxCloudClient.Transport
     private let now: @Sendable () -> Date
@@ -151,6 +152,7 @@ public actor PhoneLink {
         transport: @escaping NiruxCloudClient.Transport = NiruxCloudClient.network, now: @escaping @Sendable () -> Date = Date.init
     ) {
         self.phone = phone
+        self.pairingID = NiruxCloud.Pairing.identifier(key)
         self.key = key
         self.held = token
         self.transport = transport

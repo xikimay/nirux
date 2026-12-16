@@ -6,6 +6,7 @@ import SwiftUI
 struct TasksView: View {
     @Bindable var list: TaskList
     let phone: Phone
+    let pairing: PhonePairings.Saved
     /// The ring tapped, its task opened once it's set.
     @Binding var opened: Ringer.Opened?
     /// Why this iPhone won't ring, when it won't.
@@ -13,6 +14,9 @@ struct TasksView: View {
     @State private var replying: TaskRequest?
     @State private var reviewing: TaskRequest?
     @State private var confirmingUnpair = false
+    @State private var choosing = false
+    @State private var renaming = false
+    @State private var name = ""
     @State private var path: [SessionRoute]
     /// The wait to show once its task opens, while that task is open.
     @State private var opening: Ringer.Opened?
@@ -26,9 +30,10 @@ struct TasksView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
 
-    init(list: TaskList, phone: Phone, opened: Binding<Ringer.Opened?>, silence: String?) {
+    init(list: TaskList, phone: Phone, pairing: PhonePairings.Saved, opened: Binding<Ringer.Opened?>, silence: String?) {
         self.list = list
         self.phone = phone
+        self.pairing = pairing
         _opened = opened
         self.silence = silence
         #if DEBUG && targetEnvironment(simulator)
@@ -64,7 +69,18 @@ struct TasksView: View {
                     }
                 }
             }
-            .taskDestinations(list, opening: $opening)
+            .navigationDestination(for: SessionRoute.self) { route in
+                TaskDestination(route: route, list: list, opening: $opening)
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        if multiple {
+                            Label(phone.pairings.label(for: pairing), systemImage: "server.rack")
+                                .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                                .lineLimit(1).truncationMode(.middle)
+                                .frame(maxWidth: .infinity).padding(.vertical, 4)
+                                .background(.bar)
+                        }
+                    }
+            }
             .overlay {
                 if !list.loaded {
                     ProgressView()
@@ -92,6 +108,19 @@ struct TasksView: View {
             .navigationTitle("Sessions")
             .searchable(text: $query, isPresented: $searching, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Tasks, spaces, agents")
             .toolbar {
+                if multiple {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { choosing = true } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "server.rack")
+                                Text(phone.pairings.label(for: pairing)).lineLimit(1).truncationMode(.middle).frame(maxWidth: 105)
+                            }
+                        }
+                        .accessibilityLabel("Choose a Nirux")
+                        .accessibilityValue(pairing.address)
+                    }
+                    ToolbarSpacer(.fixed, placement: .topBarLeading)
+                }
                 ToolbarItem(placement: .topBarLeading) { spaceMenu }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Search", systemImage: "magnifyingglass") { searching = true }
@@ -101,12 +130,21 @@ struct TasksView: View {
                     Menu("More", systemImage: "ellipsis") {
                         Button("Refresh", systemImage: "arrow.clockwise") { Task { await list.load() } }
                         Toggle("Animate the interface", systemImage: "figure.walk.motion", isOn: $animates)
-                        Button("Unpair This iPhone", systemImage: "iphone.slash", role: .destructive) { confirmingUnpair = true }
+                        Section(pairing.address) {
+                            Button("Add a Nirux", systemImage: "qrcode.viewfinder", action: phone.scan)
+                            Button("Rename This Nirux", systemImage: "pencil") {
+                                name = pairing.name
+                                renaming = true
+                            }
+                            Button("Unpair This iPhone", systemImage: "iphone.slash", role: .destructive) { confirmingUnpair = true }
+                        }
                     }
                 }
             }
             .onChange(of: opened, initial: true) {
                 guard let ring = opened else { return }
+                choosing = false
+                renaming = false
                 // Why: the ring tapped is what the user asked to see: what's up over the list closes, and a task open
                 // underneath keeps its draft, one Back away.
                 (replying, reviewing, confirmingUnpair) = (nil, nil, false)
@@ -129,13 +167,20 @@ struct TasksView: View {
                     task: reviewing.task, wait: reviewing.wait, list: list, waits: list.waits(reviewing.task)
                 )
             }
-            .confirmationDialog("Unpair this iPhone?", isPresented: $confirmingUnpair, titleVisibility: .visible) {
+            .sheet(isPresented: $choosing) { PairingPicker(phone: phone) }
+            .alert("Rename This Nirux", isPresented: $renaming) {
+                TextField(pairing.address, text: $name)
+                Button("Cancel", role: .cancel) {}
+                Button("Save") { phone.rename(pairing.id, to: name) }
+            } message: {
+                Text("Choose a name for \(pairing.address) on this iPhone.")
+            }
+            .confirmationDialog("Unpair from \(pairing.address)?", isPresented: $confirmingUnpair, titleVisibility: .visible) {
                 Button("Unpair", role: .destructive) {
-                    list.forget()
-                    Task { await phone.unpair(notes: list.notes) }
+                    Task { await phone.unpair(pairing) }
                 }
             } message: {
-                Text("To use Nirux here again, pair it from your Mac.")
+                Text("This removes its drafts, photos, queued messages and follows from this iPhone. To reconnect, pair again from your Mac.")
             }
         }
     }
@@ -285,6 +330,8 @@ struct TasksView: View {
         .swipeActions(edge: .leading) { FollowButton(list: list, task: task) }
     }
 
+    private var multiple: Bool { phone.pairings.saved.count > 1 }
+
     private var spaceMenu: some View {
         Menu {
             Picker("Space", selection: Binding { list.shownSpace?.id } set: { list.space = $0 }) {
@@ -293,8 +340,8 @@ struct TasksView: View {
             }
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: "square.stack.3d.up")
-                Text(list.shownSpace?.name ?? "All Spaces")
+                if !multiple { Image(systemName: "square.stack.3d.up") }
+                Text(list.shownSpace?.name ?? "All Spaces").lineLimit(1).frame(maxWidth: multiple ? 90 : nil)
                 Image(systemName: "chevron.down").font(.caption.weight(.semibold))
             }
         }
@@ -307,16 +354,6 @@ struct TasksView: View {
 private struct SessionRoute: Hashable {
     let id: String
     var binding: AgentBinding?
-}
-
-extension View {
-    /// Opens a task by its id from the list's tasks, and the wait of the
-    /// ring `opening` over it.
-    func taskDestinations(_ list: TaskList, opening: Binding<Ringer.Opened?> = .constant(nil)) -> some View {
-        navigationDestination(for: SessionRoute.self) { route in
-            TaskDestination(route: route, list: list, opening: opening)
-        }
-    }
 }
 
 private struct AgentUnavailable: View {

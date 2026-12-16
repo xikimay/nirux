@@ -42,13 +42,17 @@ struct NiruxCloudRingTests {
         let after = Self.entries + (elsewhere.map { [#"{"seq":7,"type":"# + $0] } ?? []) + [written]
         let server = Script([
             "challenge": [.ok(#"{"challenge":"c1","expiresAt":"x"}"#)], "token": [.ok(NiruxCloudPhoneTests.token)],
+            "tasks": [.ok(#"[{"id":"task_0000000001","title":"Test","owner":"cloud","wanted":"cloud"}]"#)],
             "journal": [.ok(Self.journal), .ok("[]"), .ok("[" + after.joined(separator: ",") + "]"), .ok("[]")],
             "commands": [.ok(written)]
         ])
         let link = PhoneLink(
             NiruxCloud.PairedPhone(NiruxCloudPhoneTests.pairing), key: NiruxCloudPhoneTests.key, token: nil, transport: server.answer
         ) { NiruxCloudPhoneTests.tokenNow }
-        #expect(try await link.answer(command, toRing: wait, openedAt: nil, of: "task_1") == outcome)
+        var pairs = PhonePairings()
+        try pairs.add(.init(phone: link.phone, keyData: Data(), key: NiruxCloudPhoneTests.key))
+        let ring = try #require(pairs.ring(["taskId": "task_0000000001", "wait": wait]))
+        #expect(try await link.answer(command, ring: ring, current: { true }) == outcome)
         #expect(server.asked.contains("commands") == !mine.isEmpty)
     }
 
@@ -74,10 +78,18 @@ struct NiruxCloudRingTests {
         #expect(read.afters == ["1134", "0", "0"])
     }
 
-    /// The task a ring opens reads back from the payload the phone writes for it.
-    @Test func aPayloadThePhoneWritesReadsAsARing() {
-        #expect(NiruxCloud.ringingTask(NiruxCloud.ringingPayload(task: "task_1")) == "task_1")
-        #expect(NiruxCloud.ringingWait(["taskId": "task_1", "wait": "w1"]) == "w1")
+    @Test func aLocalAnswerNoticeReopensTheOriginalPairingWithoutReplayingTheAction() throws {
+        var pairs = PhonePairings()
+        let key = NiruxCloudPhoneTests.key
+        try pairs.add(.init(phone: .init(NiruxCloudPhoneTests.pairing), keyData: key.rawRepresentation, key: key))
+        let remote = try #require(pairs.ring(["taskId": "task_0000000001", "wait": "w1", "opened": 2]))
+        let local = try #require(pairs.ring(remote.payload))
+        #expect(remote.wait == "w1")
+        #expect(local.task == remote.task)
+        #expect(local.pairing == remote.pairing)
+        #expect(local.thread == remote.thread)
+        #expect(local.wait == nil && local.opened == nil)
+        #expect(remote.payload["pairing"] == remote.pairing)
     }
 }
 

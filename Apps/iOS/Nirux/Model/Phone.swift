@@ -1,0 +1,223 @@
+import Foundation
+import NiruxCore
+import Observation
+
+@MainActor @Observable
+final class Phone {
+    struct Storage {
+        var load: () throws -> PhonePairings
+        var save: (PhonePairings) throws -> Void
+        var make: () throws -> (signer: any DeviceKey, data: Data)
+        var restore: (Data) throws -> any DeviceKey
+    }
+
+    enum Stage: Equatable {
+        case ready
+        case unread(String)
+        case scanning
+        case claiming
+        case waiting(code: String)
+    }
+
+    private(set) var stage = Stage.ready
+    private(set) var pairings = PhonePairings()
+    private(set) var lists: [String: TaskList] = [:]
+    var active: TaskList? { pairings.selected.flatMap { lists[$0] } }
+    var notice: String?
+    let noteFiles: NoteFiles
+    private let store: Storage
+    private let deviceName: String
+    private let transport: NiruxCloudClient.Transport
+    private let checkOwner: @MainActor (String) async -> OwnerCheck
+    private var pairing: Task<Void, Never>?
+    private var retryRemoval = false
+
+    init(
+        store: Storage, noteFiles: NoteFiles, deviceName: String,
+        transport: @escaping NiruxCloudClient.Transport = NiruxCloudClient.network,
+        checkOwner: @escaping @MainActor (String) async -> OwnerCheck = OwnerCheck.run
+    ) {
+        self.checkOwner = checkOwner
+        self.noteFiles = noteFiles
+        self.store = store
+        self.deviceName = deviceName
+        self.transport = transport
+        read()
+    }
+
+    func reread() {
+        noteFiles.retry()
+        if case .unread = stage { read() } else { restoreKeys() }
+        if retryRemoval { _ = commit(pairings) }
+    }
+
+    private func read() {
+        do {
+            pairings = try store.load()
+            restoreKeys()
+            stage = .ready
+        } catch {
+            stage = .unread("Nirux couldn’t read this iPhone’s pairings. \(error.localizedDescription)")
+        }
+    }
+
+    private func restoreKeys() {
+        for item in pairings.saved where lists[item.id] == nil {
+            guard let key = try? item.restore(using: store.restore) else { continue }
+            attach(PhoneLink(item.phone, key: key, transport: transport))
+        }
+    }
+
+    private func attach(_ link: PhoneLink) {
+        let list = TaskList(link: link, checkOwner: checkOwner) { [weak self] note in
+            self?.revoked(link, note: note)
+        }
+        list.setSelected(pairings.selected == link.pairingID)
+        lists[link.pairingID] = list
+    }
+
+    private func apply(_ updated: PhonePairings) {
+        if updated.selected != pairings.selected {
+            active?.setSelected(false)
+            updated.selected.flatMap { lists[$0] }?.setSelected(true)
+        }
+        pairings = updated
+    }
+
+    private func commit(_ updated: PhonePairings) -> Bool {
+        do {
+            try store.save(updated)
+            apply(updated)
+            retryRemoval = false
+            return true
+        } catch {
+            notice = "Couldn’t save this change. \(error.localizedDescription)"
+            return false
+        }
+    }
+
+    @discardableResult
+    func select(_ id: String) -> Bool {
+        if pairings.selected == id { return true }
+        var updated = pairings
+        updated.select(id)
+        return updated.selected == id && commit(updated)
+    }
+
+    func open(_ ring: PhoneRing) -> Bool {
+        guard pairings.destination(for: ring) != nil, lists[ring.pairing] != nil else { return false }
+        return select(ring.pairing)
+    }
+
+    func rename(_ id: String, to name: String) {
+        var updated = pairings
+        updated.rename(id, to: name)
+        _ = commit(updated)
+    }
+
+    func scan() {
+        guard stage == .ready else { return }
+        stage = .scanning
+    }
+
+    @discardableResult
+    func scanned(_ text: String) -> Bool {
+        guard stage == .scanning, let url = URL(string: text), let code = NiruxCloud.PairingCode(url: url) else { return false }
+        if let existing = pairings.existing(code.server) {
+            stage = .ready
+            notice = "\(existing.address) is already paired. Macs using this Nirux share one list."
+            return true
+        }
+        pair(code)
+        return true
+    }
+
+    func cancel() {
+        switch stage {
+        case .scanning: break
+        case .claiming, .waiting: notice = "Stopped here. \(Self.deny)"
+        case .ready, .unread: return
+        }
+        pairing?.cancel()
+        stage = .ready
+    }
+
+    private static let deny = "If your Mac asks to allow this iPhone, choose Deny. If it lists the new pairing under Devices, remove it there."
+
+    func unpair(_ item: PhonePairings.Saved) async {
+        guard pairings.saved.contains(where: { $0.id == item.id }) else { return }
+        var updated = pairings
+        updated.remove(item.id)
+        guard commit(updated) else { return }
+        let list = lists.removeValue(forKey: item.id)
+        list?.forget()
+        noteFiles.retire(noteFiles.file(for: item.phone))
+        do {
+            guard let list else { throw CocoaError(.fileReadNoPermission) }
+            _ = try await list.link.call { try await $0.removeDevice(item.phone.device) }
+        } catch let failure as NiruxCloudClient.Failure where failure.saysThePhoneIsGone {
+        } catch {
+            notice = "Unpaired here, but \(item.address) couldn’t be told. Remove this iPhone on your Mac in Settings › Nirux Cloud › Devices."
+        }
+    }
+
+    private func revoked(_ link: PhoneLink, note: String?) {
+        let id = link.pairingID
+        guard lists[id]?.link === link else { return }
+        lists[id] = nil
+        // Token registration can discover revocation before this list ever opened its notes.
+        noteFiles.retire(noteFiles.file(for: link.phone))
+        var updated = pairings
+        updated.remove(id)
+        if commit(updated) {
+            notice = note.map { "\(NiruxCloud.name(link.phone.server)) · \($0)" }
+        } else {
+            apply(updated)
+            retryRemoval = true
+        }
+    }
+
+    private func pair(_ code: NiruxCloud.PairingCode) {
+        stage = .claiming
+        pairing = Task {
+            guard !Task.isCancelled else { return }
+            defer { if !Task.isCancelled { stage = .ready } }
+            let key: (signer: any DeviceKey, data: Data)
+            do {
+                key = try store.make()
+            } catch {
+                return notice = NiruxCloud.phoneDiagnosis(of: error, server: code.server)
+            }
+            let phone = NiruxCloud.PairedPhone(code)
+            let link = PhoneLink(phone, key: key.signer, transport: transport)
+            // A cancelled claim can still be approved. Only its new key can remove it.
+            let abandon: () -> Void = { Task { _ = try? await link.call { try await $0.removeDevice(phone.device) } } }
+            do {
+                let client = NiruxCloudClient(server: code.server, token: code.token, transport: transport)
+                let end = try await client.pair(code, key: key.signer, name: deviceName) { @MainActor shown in
+                    guard !Task.isCancelled else { return }
+                    self.stage = .waiting(code: shown)
+                }
+                guard !Task.isCancelled else { return abandon() }
+                switch end {
+                case .allowed:
+                    let item = PhonePairings.Saved(phone: phone, keyData: key.data, key: key.signer)
+                    var updated = pairings
+                    try updated.add(item)
+                    guard commit(updated) else {
+                        abandon()
+                        notice = [notice, Self.deny].compactMap { $0 }.joined(separator: " ")
+                        return
+                    }
+                    attach(link)
+                case .denied: notice = "Your Mac denied this pairing."
+                case .expired: notice = "The code ran out, or your Mac cancelled it. Show a new code on your Mac, then scan it."
+                }
+            } catch {
+                abandon()
+                guard !Task.isCancelled else { return }
+                notice = "\(NiruxCloud.pairingDiagnosis(of: error, server: code.server)) \(Self.deny)"
+            }
+        }
+    }
+}
