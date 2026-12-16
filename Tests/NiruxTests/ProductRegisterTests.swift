@@ -257,12 +257,15 @@ final class ProductRegisterTests: XCTestCase {
             try store.update { try $0.add(.init(title: "Pair two Macs", criteria: ["Both reply"]), id: id, at: Date()) }
             shell.showProductRegister()
             let view = try XCTUnwrap(shell.productRegister)
-            @MainActor func answer(_ action: String, _ fill: (NSView) throws -> Void) throws {
+            @MainActor func answer(_ action: String, accepted: Bool = true, _ fill: (NSView) throws -> Void) throws {
                 harness.waitUntil("the sheet opens") { harness.window.attachedSheet != nil }
-                let root = try XCTUnwrap(harness.window.attachedSheet?.contentView)
+                let sheet = try XCTUnwrap(harness.window.attachedSheet)
+                let root = try XCTUnwrap(sheet.contentView)
                 try fill(root)
                 try XCTUnwrap(UIFlowHarness.descendant(of: root, as: NSButton.self) { $0.title == action }).performClick(nil)
-                harness.waitUntil("the sheet closes") { harness.window.attachedSheet == nil }
+                harness.waitUntil("the sheet is answered") {
+                    harness.window.attachedSheet !== sheet && (harness.window.attachedSheet == nil) == accepted
+                }
             }
             @MainActor func field(_ label: String, in root: NSView) throws -> NSTextField {
                 try XCTUnwrap(UIFlowHarness.descendant(of: root, as: NSTextField.self) { $0.accessibilityLabel() == label })
@@ -291,6 +294,8 @@ final class ProductRegisterTests: XCTestCase {
             XCTAssertTrue(shows("Delivery criteria  ·  2 of 2"))
 
             view.drop(try XCTUnwrap(view.selected))
+            try answer("Drop", accepted: false) { _ in }
+            XCTAssertEqual(view.selected?.isDropped, false, "it opens again to ask why")
             try answer("Drop") { try field("Why", in: $0).stringValue = "Not this quarter" }
             XCTAssertEqual(view.group(try XCTUnwrap(view.selected)), "Dropped")
             XCTAssertTrue(shows("0 / 0 delivered"))

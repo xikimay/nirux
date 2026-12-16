@@ -234,6 +234,8 @@ extension ProductRegisterView {
                 try submit()
                 takeFocus()
             } catch {
+                // Still attached here, it would keep the form from opening again.
+                alert.window.orderOut(nil)
                 present(form, title: title, message: message, action: action, focus: focus, error: error.localizedDescription, submit: submit)
             }
         }
