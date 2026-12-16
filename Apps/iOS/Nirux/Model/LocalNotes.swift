@@ -23,6 +23,14 @@ final class LocalNotes {
         case unopened, readOnly(NoteFiles, URL), writable(NoteFiles, URL), erased
     }
 
+    private(set) var activation: UUID? = UUID()
+
+    func setActive(_ active: Bool) {
+        if case .erased = file { return }
+        guard active != (activation != nil) else { return }
+        activation = active ? UUID() : nil
+    }
+
     private var file = File.unopened
     private let saves = DispatchQueue(label: "com.xikimay.nirux.task-notes", qos: .utility)
     private var images: [UUID: NiruxCloud.Picture] = [:]
@@ -135,6 +143,7 @@ final class LocalNotes {
     func erase() {
         let previous = file
         file = .erased
+        activation = nil
         value = PhoneNotes()
         images = [:]
         failure = nil
