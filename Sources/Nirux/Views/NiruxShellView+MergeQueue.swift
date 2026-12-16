@@ -167,7 +167,7 @@ extension NiruxShellView {
                     repository: repository, phase: engine.phase, isLeads: true,
                     merged: engine.entries.filter { $0.step == .done }.map(\.number),
                     left: stopped.map(\.number).filter { $0 != current }, waiting: engine.notRidden, current: current,
-                    resumes: controller.saved?.resumableTrain != nil
+                    resumable: controller.saved?.resumableTrain
                 )
             guard heard?.phase.isActive == true, isLeadsQueue(controller), let text, let lead = leadMissionParent(inSpace: projectID) else {
                 continue

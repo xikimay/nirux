@@ -160,6 +160,8 @@ extension MergeQueue {
             case train
             /// GitHub gave the train's jobs no runner: it stays as it is, to resume.
             case runner
+            /// The train's required checks were still queued or running at the checks timeout: it stays as it is, to resume.
+            case checksUnfinished
         }
 
         let kind: Kind

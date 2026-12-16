@@ -524,10 +524,18 @@ extension MergeQueue.Engine {
 
     // MARK: Checks and merge of the train's pull request
 
-    private mutating func waitForTrainChecks(head: String, after delay: TimeInterval = 0) {
+    private mutating func waitForTrainChecks(head: String, after delay: TimeInterval = 0, and others: [MergeQueue.Read] = []) {
         guard let number = train?.number else { return missingAnswer() }
-        read([.pullRequest(number), .checks(head)] + riders.map { .pullRequest(entries[$0].number) }, after: delay,
+        read([.pullRequest(number), .checks(head)] + riders.map { .pullRequest(entries[$0].number) } + others, after: delay,
              for: .train(.checks(head: head)))
+    }
+
+    /// Why the train can't land any more, if something else merged into the base since it was composed.
+    private func baseMoved(_ comparison: MergeQueue.Comparison, url: String) -> MergeQueue.StopReason? {
+        guard let train, comparison.behindBy != 0 else { return nil }
+        return MergeQueue.StopReason(kind: .train, message: "\(settings.baseBranch) moved to "
+            + "\(Self.short(comparison.baseCommit)) while \(train.name) ran: something else merged into it. A train lands "
+            + "only on the tip it was tested on: start again.", url: url)
     }
 
     private mutating func decideOnTrain(_ checks: MergeQueue.CommitChecks, head: String, now: TimeInterval) {
@@ -536,12 +544,10 @@ extension MergeQueue.Engine {
         let red = verdict.failed.map { GitHub.qualifiedName(name: $0.name, workflow: $0.workflow) ?? $0.name } + verdict.failedStatuses
         if red.isEmpty { endRunnerWait(now: now) }
         if !red.isEmpty {
-            let url = verdict.failed.first?.workflowRunID.map {
-                "https://\(settings.gitHubRepository.host)/\(settings.repository)/actions/runs/\($0)"
-            }
             let again = train.rerunOf.map { run in verdict.failed.contains { $0.workflowRunID == run } } ?? false
             let stopRed = MergeQueue.StopReason(kind: .checks, message: "Required check \(red.joined(separator: ", ")) failed on "
-                + "\(train.name) at \(Self.short(head))" + (again ? " again after its rerun." : "."), url: url)
+                + "\(train.name) at \(Self.short(head))" + (again ? " again after its rerun." : "."),
+                url: runURL(verdict.failed.first?.workflowRunID))
             return rerunOrStop(stopRed, verdict: verdict, checks: checks, head: head, now: now)
         }
         if !verdict.notGreen.isEmpty {
@@ -550,6 +556,13 @@ extension MergeQueue.Engine {
         }
         guard verdict.pending.isEmpty else {
             guard now - clocks.step < TimeInterval(settings.checksTimeoutMinutes * 60) else {
+                let unfinished = MergeQueue.onlyUnfinished(checks, required: settings.requiredChecks, replaced: clocks.replacedChecks)
+                if train.canResume, let first = unfinished.first {
+                    return stop(MergeQueue.StopReason(kind: .checksUnfinished, message: "The checks of \(train.name) weren’t done after "
+                        + "\(settings.checksTimeoutMinutes) minutes: \(verdict.pending.joined(separator: ", ")) on \(Self.short(head)). "
+                        + "Nothing failed. Resume needs the same Board Settings: raise the checks timeout once the train landed.",
+                        url: runURL(first.workflowRunID)))
+                }
                 return stop(MergeQueue.StopReason(kind: .checks, message: "The checks of \(train.name) timed out after "
                     + "\(settings.checksTimeoutMinutes) minutes: \(verdict.pending.joined(separator: ", ")) still missing or running "
                     + "on \(Self.short(head)). If runners are busy, raise the checks timeout in Board Settings.", checksTimedOut: true))
@@ -557,6 +570,10 @@ extension MergeQueue.Engine {
             return waitForTrainChecks(head: head, after: MergeQueue.Limits.pollInterval)
         }
         trainMergeChecks(head: head)
+    }
+
+    private func runURL(_ runID: Int?) -> String? {
+        runID.map { "https://\(settings.gitHubRepository.host)/\(settings.repository)/actions/runs/\($0)" }
     }
 
     /// The one workflow run a red train's failures all come from: only such failures can be rerun.
@@ -611,7 +628,7 @@ extension MergeQueue.Engine {
         guard let train else { return missingAnswer() }
         let waits = MergeQueue.Limits.runnerWaits
         let names = jobs.map { GitHub.qualifiedName(name: $0.name, workflow: $0.workflow) ?? $0.name }.joined(separator: ", ")
-        let url = run.map { "https://\(settings.gitHubRepository.host)/\(settings.repository)/actions/runs/\($0)" }
+        let url = runURL(run)
         let pause = { (why: String) in
             MergeQueue.StopReason(kind: .runner, message: "GitHub gave no runner to \(names) of \(train.name)"
                 + (run.map { " (run \($0))" } ?? "") + " at \(Self.short(head)): \(why) Nothing failed.", url: url)
@@ -653,13 +670,13 @@ extension MergeQueue.Engine {
 
     /// A resumed train goes on as any wait for its checks does: its pull
     /// request, its checks and each of its pull requests are read again
-    /// before anything else.
+    /// before anything else, and the base, which may have moved meanwhile.
     mutating func resumeTrain(now: TimeInterval) {
         guard phase == .idle, let train, train.number != nil else { return }
         phase = .running
         clocks.step = now
         note("Resumed at \(Self.short(train.head)) with \(Self.numbers(riders.map { entries[$0].number }))")
-        waitForTrainChecks(head: train.head)
+        waitForTrainChecks(head: train.head, and: [.compare(base: settings.baseBranch, head: train.head)])
     }
 
     private mutating func askTriage(
@@ -726,11 +743,7 @@ extension MergeQueue.Engine {
                 + "\(settings.baseBranch).", url: pullRequest.url))
         }
         guard let comparison else { return cannotCompare(head) }
-        guard comparison.behindBy == 0 else {
-            return stop(MergeQueue.StopReason(kind: .train, message: "\(settings.baseBranch) moved to "
-                + "\(Self.short(comparison.baseCommit)) while \(train.name) ran: something else merged into it. A train lands "
-                + "only on the tip it was tested on: start again.", url: pullRequest.url))
-        }
+        if let moved = baseMoved(comparison, url: pullRequest.url) { return stop(moved) }
         let verdict = MergeQueue.judge(checks, required: settings.requiredChecks, replaced: clocks.replacedChecks)
         guard verdict.allRequiredGreen else {
             if verdict.failed.isEmpty, verdict.failedStatuses.isEmpty, verdict.notGreen.isEmpty {
@@ -1151,6 +1164,10 @@ extension MergeQueue.Engine {
                 guard rider.headOid == entries[index].confirmedHead else {
                     return stop(changed(index: index, head: rider.headOid), on: index)
                 }
+            }
+            if let comparison = answers.comparison(base: settings.baseBranch, head: head) {
+                guard let comparison else { return cannotCompare(head) }
+                if let moved = baseMoved(comparison, url: pullRequest.url) { return stop(moved) }
             }
             decideOnTrain(checks, head: head, now: now)
         case .runners(let head):

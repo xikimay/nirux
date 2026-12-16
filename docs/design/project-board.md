@@ -428,8 +428,9 @@ The sheet opens in **Standard** every time. Three opt-in cadences apply to this 
   may fail the checks. Each
   look at the train's checks reads the PRs again: a push to one stops the
   train at once. A stop the train finds itself (red
-  checks, the base moved, a push) closes the train's PR first; a user Stop or
-  GitHub not answering leaves it open, and the stop names it (by its branch
+  checks, the base moved, a push) closes the train's PR first; a pause
+  (section 3.11), a user Stop or GitHub not answering leaves it open, and the
+  stop names it (by its branch
   while GitHub hasn't shown its number). A Stop while git
   composes leaves nothing on GitHub; one while the train is pushed deletes
   its branch if git reported it created, and names it otherwise. The PRs' heads
@@ -1061,7 +1062,7 @@ GitHub called MERGEABLE. Until a case shows otherwise, such a pull request
 waits for its agent, not for the composer to say the same once a train has
 landed.
 
-### 3.11 A train without a runner, and renamed files
+### 3.11 A train without a runner or out of time, and renamed files
 
 Two causes made the queue stop or ask where nothing was wrong: #1172, #1173
 and #1174 closed trains no test had failed on, and #1167 was refused a Lead
@@ -1090,17 +1091,26 @@ start for two moved files.
   (one rerun can't take them all), when the run's other jobs don't end within
   the checks timeout, and when GitHub refuses the rerun. A train that can't
   be resumed (see below) closes instead, as it did before.
+- **Checks not done at the checks timeout.** When each required check of the
+  train is green, queued or in progress on its head, time alone is missing:
+  the queue pauses the same way ("checks not done"), at the timeout the Board
+  Settings set, and runs nothing again. Anything else closes
+  the train as before: a required check with no run, waiting for an approval,
+  neutral or skipped, its commit status not green, a rerun that doesn't show,
+  or a red check, required or not. Other cadences still stop.
 - **Resume.** A train goes on without a second confirmation when a stop that
   closes nothing left it waiting for its checks, no call to GitHub unanswered:
-  the pause above, a quit (Stop Queue and Quit leaves such a train as it is), a
+  the pauses above, a quit (Stop Queue and Quit leaves such a train as it is), a
   crash, or reads GitHub stopped answering. Start reads "Resume Train #40",
   and a Lead allowed to start queues resumes it by queuing the same pull
   requests with the train cadence, three times at most for one train: then a
   person does. Resume needs the Board Settings of the confirmation (required
   checks, merge method, timeouts, post-merge workflow), every pull request of
-  the train still in the list, and the repository's lock. It then reads the
-  train's pull request, its checks and each rider again before anything else:
-  a head, a base or a rider that changed stops it as it would mid-train.
+  the train still in the list, and the repository's lock: raise the checks
+  timeout once the train has landed, not before its Resume. It then reads the
+  train's pull request, its checks, each rider and the base again before
+  anything else: one that changed stops it as it would mid-train. Checks not
+  done yet get the whole timeout again.
   Anything else goes through a Start, as before: the sheet for the user, the
   usual conditions for the Lead. A queue stopped with Stop is never resumed.
 - **A resumed queue is the same queue.** The saved state keeps what the
