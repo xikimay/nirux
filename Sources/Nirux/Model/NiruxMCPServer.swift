@@ -170,16 +170,15 @@ enum NiruxMCPServer {
             var isResident = false
             /// Another agent's question to it is open: it lists answer_agent.
             var isAsked = false
-            /// Its space's Product holds a task, for a Lead, or any space's one its session works for: it lists the product tools.
+            /// Its space's Product holds a task, for a Lead, or one its session works for: it lists the product tools.
             var worksOnProduct = false
         }
 
         var listing: Listing {
             guard isLead || isWorkspaceAgent, let workspaceID = nonEmpty("NIRUX_WORKSPACE_ID") else { return Listing() }
-            var listing = Listing(worksOnProduct: products.contains { product in
-                guard let register = try? product.load() else { return false }
-                return !(isLead ? register.items : register.tasks(ofSession: workspaceID)).isEmpty
-            })
+            let register = product.flatMap { try? $0.load() }
+            let tasks = isLead ? register?.items : register?.tasks(ofSession: workspaceID)
+            var listing = Listing(worksOnProduct: tasks?.isEmpty == false)
             if !isLead, let saved = Persistence.savedWorkspace(workspaceID, stateDirectory: stateDirectory) {
                 (listing.isResident, listing.isAsked) = (saved.isResident, saved.isResident && saved.isAsked)
             }
@@ -189,14 +188,12 @@ enum NiruxMCPServer {
         /// What `listing` is read from.
         var listingFiles: [URL] {
             guard isLead || isWorkspaceAgent else { return [] }
-            return [stateDirectory.appendingPathComponent("state.json")] + products.map(\.fileURL)
+            return [stateDirectory.appendingPathComponent("state.json")] + (product.map { [$0.fileURL] } ?? [])
         }
 
-        /// Where its product tasks can be: in its space for a Lead, in any for a session. A deleted space leaves its file behind.
-        private var products: [ProductRegister.Store] {
-            let others = isLead ? [] : Persistence.savedSpaceIDs(stateDirectory: stateDirectory)
-            let spaces = Set(others + [workspaceSpaceID].compactMap { $0 })
-            return spaces.compactMap { ProductRegister.Store(spaceID: $0, stateDirectory: stateDirectory) }
+        /// Its space's `product.json`.
+        private var product: ProductRegister.Store? {
+            workspaceSpaceID.flatMap { ProductRegister.Store(spaceID: $0, stateDirectory: stateDirectory) }
         }
 
         var isResident: Bool { listing.isResident }

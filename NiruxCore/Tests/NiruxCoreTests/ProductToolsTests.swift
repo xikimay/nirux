@@ -66,7 +66,7 @@ struct ProductToolsTests {
         try register.settle(id, [.init(number: 7, url: "https://github.com/o/r/pull/7", state: .carried, mergedAt: at(3))], at: at(4))
         try register.check(id, "Both reply", true, "On A and B", at: at(5))
         try register.check(id, "A code is asked once", false, "Twice", at: at(5))
-        _ = try register.learn(["text": "The second Mac keeps the old key"], on: id, session: "mac", at: at(6))
+        _ = try register.learn(["text": "The second Mac keeps the old key"], session: "mac", at: at(6))
         _ = try register.note(["task": "P-1", "text": "Ask for the code again"], at: at(6))
         let waiting = UUID(), gone = UUID()
         try register.add(.init(title: "Reply"), id: waiting, at: at(7))
@@ -100,58 +100,26 @@ struct ProductToolsTests {
 
     @Test func aSessionNotesOnTheTaskItWorksFor() throws {
         var register = try proposed()
-        func task(_ name: String? = nil, session: String = "mac") throws -> UUID {
-            try ProductRegister.task(in: ["space": register], for: name.map { ["task": $0] } ?? [:], session: session).id
+        #expect(throws: Problem("Your session works for no product task: the user links it in Product.")) {
+            try register.learn(["text": "x"], session: "mac", at: at(2))
         }
-        let none = Problem("Your session works for no product task: the user links it in Product.")
-        #expect(throws: none) { try task() }
-        #expect(throws: none, "nor learns it exists") { try task("P-1") }
         try register.record(.taken, on: id, at: at(2))
         try register.record(.session(id: "mac", title: "Mac"), on: id, at: at(3))
         #expect(register.item(id)?.briefing == nil)
-        #expect(try task() == id)
-        #expect(try register.learn(["text": "Keys rotate"], on: id, session: "mac", at: at(4)) == "Noted on P-1 for the sessions that follow.")
-        let noted = register
-        #expect(throws: Problem.self, "not its task") { try register.learn(["text": "x"], on: id, session: "ios", at: at(4)) }
-        #expect(register == noted)
+        #expect(try register.learn(["text": "Keys rotate"], session: "mac", at: at(4)) == "Noted on P-1 for the sessions that follow.")
 
         let second = UUID()
         try register.add(.init(title: "Reply"), id: second, at: at(5))
-        #expect(throws: Problem("Your session works for no product task P-2.")) { try task("P-2") }
         try register.record(.session(id: "mac", title: "Mac"), on: second, at: at(5))
-        #expect(throws: Problem("Your session works for several product tasks: name one with task, P-1 or P-2.")) { try task() }
-        #expect(try task("p-2") == second)
+        #expect(throws: Problem("Your session works for several product tasks: name one with task, P-1 or P-2.")) {
+            try register.learn(["text": "x"], session: "mac", at: at(6))
+        }
+        #expect(throws: Problem.self, "not its task") { try register.learn(["text": "x", "task": "P-1"], session: "ios", at: at(6)) }
+        _ = try register.learn(["text": "Threads split", "task": "P-2"], session: "mac", at: at(6))
         try register.record(.dropped(why: "Later"), on: second, at: at(7))
-        #expect(try task() == id, "the open one")
-        #expect(try task("P-2") == second)
+        #expect(register.tasks(ofSession: "mac").map(\.reference) == ["P-1"], "the open one")
         try register.record(.dropped(why: "Later"), on: id, at: at(8))
-        #expect(throws: Problem.self) { try task() }
-    }
-
-    @Test func aSessionThatChangedSpaceNotesOnlyWhereNoOtherTaskCouldBeMeant() throws {
-        func space(_ ids: [UUID], linked: [UUID]) throws -> ProductRegister {
-            var register = ProductRegister()
-            for id in ids { try register.add(.init(title: "Pair two Macs"), id: id, at: at(1)) }
-            for id in linked { try register.record(.session(id: "mac", title: "Mac"), on: id, at: at(2)) }
-            return register
-        }
-        let left = [UUID(), UUID()], here = [UUID(), UUID()]
-        func task(_ name: String?, in registers: [String: ProductRegister]) throws -> UUID {
-            let task = try ProductRegister.task(in: registers, for: name.map { ["task": $0] } ?? [:], session: "mac")
-            #expect(registers[task.space]?.item(task.id) != nil)
-            return task.id
-        }
-        let moved = try ["left": space(left, linked: [left[0]]), "here": space(here, linked: [])]
-        for name in [nil, "P-1"] { #expect(try task(name, in: moved) == left[0]) }
-        #expect(throws: Problem("Your session works for no product task P-2.")) { try task("P-2", in: moved) }
-
-        let both = try ["left": space(left, linked: left), "here": space(here, linked: [here[0]])]
-        let unclear = "Your session works for several tasks P-1, and Nirux can't tell which: give your note to the Lead or the user."
-        #expect(throws: Problem(unclear)) { try task("P-1", in: both) }
-        #expect(throws: Problem("Your session works for several product tasks: name one with task, P-1 or P-2.")) { try task(nil, in: both) }
-        #expect(try task("P-2", in: both) == left[1])
-        let same = try ["left": space(left, linked: [left[0]]), "here": space(here, linked: [here[0]])]
-        for name in [nil, "P-1"] { #expect(throws: Problem(unclear)) { try task(name, in: same) } }
+        #expect(register.tasks(ofSession: "mac").map(\.reference) == ["P-1", "P-2"])
     }
 
     @Test func aNewSessionIsToldTheLatestNotes() throws {

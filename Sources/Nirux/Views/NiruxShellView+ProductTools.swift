@@ -15,12 +15,7 @@ extension NiruxShellView {
 
     func taskProductNote(_ arguments: [String: Any], from caller: WorkspaceState, answer: @escaping LeadAnswer) {
         Self.answering(answer) {
-            let spaces = Set(profiles.map(\.id)).union([caller.profileID])
-            guard let registers = try? Dictionary(uniqueKeysWithValues: spaces.map { ($0, try productStore(ofSpace: $0).load()) }) else {
-                throw ProductRegister.Problem("Nirux can't read every product task your session may work for.")
-            }
-            let task = try ProductRegister.task(in: registers, for: arguments, session: caller.id)
-            return try writeProduct(inSpace: task.space) { try $0.learn(arguments, on: task.id, session: caller.id, at: Date()) }
+            try writeProduct(inSpace: caller.profileID) { try $0.learn(arguments, session: caller.id, at: Date()) }
         }
     }
 
