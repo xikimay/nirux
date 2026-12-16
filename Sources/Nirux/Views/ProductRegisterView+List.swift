@@ -175,7 +175,13 @@ extension ProductRegisterView {
         content.label("\(shipped) / \(kept.count) delivered", NSRect(x: width - 145, y: 70, width: 125, height: 18),
                       font: Theme.Font.captionDigits, color: Theme.Color.textSecondary, alignment: .right)
         let heading = selection.query.isEmpty ? "All tasks" : "\(visible.count) results"
-        content.label(heading, NSRect(x: 20, y: top + 9, width: width - 150, height: 19), font: Theme.Font.bodyEmphasized)
+        let conflicts = linearConflicts.count
+        content.label(heading, NSRect(x: 20, y: top + 9, width: width - (conflicts == 0 ? 150 : 270), height: 19), font: Theme.Font.bodyEmphasized)
+        if conflicts > 0 {
+            content.button("Linear differs  ·  \(conflicts)", NSRect(x: width - 245, y: top + 4, width: 124, height: 24)) { [weak self] in
+                self?.selectNextLinearConflict()
+            }
+        }
         content.button(selection.byPriority ? "↕  By priority" : "↕  By stage", NSRect(x: width - 117, y: top + 4, width: 104, height: 24)) {
             [weak self] in self?.toggleSort()
         }

@@ -65,13 +65,21 @@ Agents are read as the sidebar reads them. The pull request of an open session i
 
 A task can carry the link of a Linear issue. Nothing else is needed, and Product works the same without it.
 
-**Connect…** in the inspector takes a personal API key of that Linear workspace, made with the **Read** permission alone. It is checked, then kept in this Mac’s Keychain, one per workspace. From then on the inspector shows the issue’s title, state and assignee, read when Product opens and once a minute while Nirux is in front. Nirux has no request that writes to Linear.
+**Connect…** in the inspector takes a personal API key of that Linear workspace. The **Read** permission is enough to read. It is checked, then kept in this Mac’s Keychain, one per workspace. From then on the inspector shows the issue’s title, state and assignee, read when Product opens and once a minute while Nirux is in front.
 
 - **Linear says, Nirux shows.** An issue done in Linear checks nothing, moves nothing and delivers nothing here.
 - The link is followed by the issue’s id, so it holds when the issue changes team and key. Two tasks whose keys name the same issue say so, and the second one isn’t followed.
 - Offline, the last reading stays with its time, for the key that read it alone. Once that key is removed, replaced or refused, no space shows what it read, and a new key reads each task again, closed ones once. An issue the key no longer reads is forgotten too. The links stay.
 - When Linear asks to wait, Nirux waits that long. A refused key isn’t tried again while Nirux runs.
-- **Disconnect…** deletes the key.
+- **Disconnect…** deletes the key and turns off what Nirux sends, in every space.
+
+**Send its stage…** has Nirux set the status of a team’s linked issues when their tasks change stage. The user chooses the status for Build, Proof and Delivered, or none. It is the only thing Nirux writes in Linear, it needs a key with the **Write** permission, and it is off until the user turns it on, team by team.
+
+- **Linear owns the issue, Nirux owns the stage.** The stage goes to Linear and nothing comes back, so neither can answer the other in a loop. Done is sent once a person confirmed the delivery here.
+- Only a stage reached since is sent: turning it on sends nothing.
+- Nirux sends one status at a time and reads the issue again just before each. When someone changed its status since both last agreed, it sends nothing: the inspector offers to **keep** what Linear says or to **send** the stage, and **Linear differs** above the list goes from one such task to the next. An archived issue is left alone.
+- Offline, or when Linear asks to wait, only the latest stage is sent once Linear answers again. Setting a status twice changes nothing, so a lost answer is harmless. A refusal is shown and not insisted on.
+- It happens while Product is open. What both last agreed on is in `linear-sync.json`: without that file, it is off.
 
 ## The journal
 

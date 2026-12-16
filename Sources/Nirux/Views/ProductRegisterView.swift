@@ -79,6 +79,7 @@ final class ProductRegisterView: NSView, NSSearchFieldDelegate {
         prompt.action = #selector(sendPrompt)
         prompt.cell?.sendsActionOnEndEditing = false
         [content, search, list, inspector, terminalText, prompt].forEach { addSubview($0) }
+        (linear.readings, linear.sync) = (LinearReadings(contentsOf: linearCopy), LinearSync(contentsOf: linearSyncFile))
         refreshSessions(force: true)
     }
 
@@ -96,11 +97,15 @@ final class ProductRegisterView: NSView, NSSearchFieldDelegate {
         window.makeFirstResponder(self)
     }
 
-    func accept(_ saved: ProductRegister) { register = saved }
+    func accept(_ saved: ProductRegister) {
+        register = saved
+        forgetAgreements()
+    }
 
     func show(_ saved: ProductRegister, selecting id: UUID) {
         if linked(in: saved) != linked(in: register), lookUps.next != .distantFuture { lookUps.next = .distantPast }
         if saved.items.map(\.brief.linear) != register.items.map(\.brief.linear) { (linear.troubles, linear.next) = ([:], .distantPast) }
+        if !linear.sync.teams.isEmpty, saved.items.map(\.stage) != register.items.map(\.stage) { linear.next = .distantPast }
         accept(saved)
         if let item = register.item(id), !item.matches(selection.query) {
             search.stringValue = ""

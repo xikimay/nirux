@@ -76,7 +76,8 @@ enum CIStatusTool {
             "title": "Read a pull request's CI",
             "description": """
                 Where a pull request's checks stand, by their latest run: failed, cancelled (no verdict), running, \
-                queued (no runner yet), pending, passed. For a failed GitHub Actions run of the repository, once the \
+                queued (no runner yet), pending, passed, skipped. If a separate run skipped every reported job, you \
+                also see the check it would hide. For a failed GitHub Actions run of the repository, once the \
                 whole run is over: the failing tests and errors its log names (file:line message), or why a job ran \
                 no step (no runner took it). Your branch's pull request unless you name another of this repository. \
                 With wait, it reads GitHub again every \(Int(pollInterval)) s until no check is pending, for at most \
@@ -168,7 +169,7 @@ enum CIStatusTool {
         let arguments = ["pr", "list", "--head", branch, "--state", "open", "--json", fields, "--limit", "100"]
         return json(arguments, in: folder, gh: gh).flatMap { json in
             guard let candidates = json as? [[String: Any]] else { return .failure(unreadable) }
-            let found = candidates.filter { isOf(checkout, $0) }.compactMap(PRDetect.pullRequestInfo(from:))
+            let found = candidates.filter { isOf(checkout, $0) }.compactMap(pullRequest(from:))
                 .filter { $0.state == .open }.max { $0.number < $1.number }
             return found.map { .success(($0, true)) } ?? .failure(Refusal(
                 text: "No open pull request for \(visible(branch)) in \(repository.owner)/\(repository.name): open one, or pass pull_request."
@@ -178,8 +179,45 @@ enum CIStatusTool {
 
     private static func view(_ number: Int, checkout: GitContext?, in folder: String, gh: GitHub.CLI.Runner) -> Result<Found, Refusal> {
         json(["pr", "view", String(number), "--json", fields], in: folder, gh: gh).flatMap { json in
-            guard let candidate = json as? [String: Any], let info = PRDetect.pullRequestInfo(from: candidate) else { return .failure(unreadable) }
+            guard let candidate = json as? [String: Any], let info = pullRequest(from: candidate) else { return .failure(unreadable) }
             return .success((info, isOf(checkout, candidate)))
+        }
+    }
+
+    private static func pullRequest(from candidate: [String: Any]) -> PRInfo? {
+        PRDetect.pullRequestInfo(from: candidate) { checks in
+            guard GitHub.objectID(candidate["headRefOid"]) != nil, let url = candidate["url"] as? String,
+                  let repository = CIFailure.pullRequest(url: url)?.repository else { return GitHub.latest(checks) }
+            return reportedChecks(checks, repository: repository.lowercased())
+        }
+    }
+
+    /// A label can start a separate run that skips every job. The rollup
+    /// doesn't say why, so show both runs if the skip is newer or the order
+    /// is unclear. A skip in a run that did work still replaces older results.
+    private static func reportedChecks(_ checks: [GitHub.Check], repository: String) -> [GitHub.Check] {
+        let latest = GitHub.latest(checks)
+        guard checks.contains(where: { $0.result == .skipped }) else { return latest }
+        func runID(_ check: GitHub.Check) -> Int? {
+            guard let run = run(of: check), run.repository.lowercased() == repository else { return nil }
+            return run.id
+        }
+        let runs = Dictionary(grouping: checks, by: runID)
+        let skipped = Set(runs.filter { id, jobs in id != nil && jobs.allSatisfy { $0.result == .skipped } }.values.joined())
+        guard !skipped.isEmpty else { return latest }
+
+        func byKey(_ group: [GitHub.Check]) -> [String: GitHub.Check] {
+            Dictionary(uniqueKeysWithValues: GitHub.latest(group).map { ($0.rollupKey, $0) })
+        }
+        let skips = byKey(checks.filter(skipped.contains))
+        let regular = byKey(checks.filter { !skipped.contains($0) })
+        return latest.flatMap { check -> [GitHub.Check] in
+            guard check.qualifiedName != nil, let skip = skips[check.rollupKey], let job = regular[check.rollupKey],
+                  job.result != .skipped, runID(job) != nil else { return [check] }
+            if let start = GitHub.startTime(job.startedAt), let skippedAt = GitHub.startTime(skip.startedAt), start > skippedAt {
+                return [job]
+            }
+            return [job, skip]
         }
     }
 
@@ -326,8 +364,11 @@ enum CIStatusTool {
                 lines.append("- " + displayName(check) + detail(of: check, standing: standing, in: pullRequest, readings: readings))
             }
         }
+        let paired = Dictionary(grouping: pullRequest.checks, by: \.rollupKey).filter { $0.value.count > 1 }.keys
         for standing in Standing.allCases where ![Standing.failed, .cancelled].contains(standing) {
-            let names = standings.filter { $0.standing == standing }.map { displayName($0.check) }
+            let names = standings.filter { $0.standing == standing }.map {
+                displayName($0.check, showRun: paired.contains($0.check.rollupKey))
+            }
             if !names.isEmpty { lines.append(standing.title + ": " + names.joined(separator: ", ")) }
         }
         if standings.contains(where: { Standing.awaited.contains($0.standing) }) {
@@ -459,8 +500,12 @@ enum CIStatusTool {
         check.url.flatMap(CIFailure.run(checkURL:))
     }
 
-    private static func displayName(_ check: GitHub.Check) -> String {
-        visible(String((check.qualifiedName ?? check.name).prefix(120)))
+    private static func displayName(_ check: GitHub.Check, showRun: Bool = false) -> String {
+        let name = check.qualifiedName ?? check.name
+        let shown = visible(name.count > maxLineLength ? name.prefix(maxLineLength) + "…" : name)
+        guard showRun, let run = run(of: check) else { return shown }
+        let note = check.result == .skipped ? ", all reported jobs skipped" : ""
+        return "\(shown) (run \(run.id)\(note))"
     }
 
     private static func short(_ sha: String?) -> String {

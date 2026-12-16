@@ -115,11 +115,11 @@ final class CIStatusToolTests: XCTestCase {
 
     private static func check(
         _ name: String, run: Int?, status: String = "COMPLETED", conclusion: String = "", workflow: String = "Tests",
-        repository: String = CIStatusToolTests.repository
+        repository: String = CIStatusToolTests.repository, startedAt: String = "2026-12-14T10:00:00Z"
     ) -> [String: Any] {
         var check: [String: Any] = [
             "__typename": "CheckRun", "name": name, "workflowName": workflow, "status": status, "conclusion": conclusion,
-            "startedAt": "2026-12-14T10:00:00Z"
+            "startedAt": startedAt
         ]
         if let run { check["detailsUrl"] = "\(repository)/actions/runs/\(run)/job/\(run * 10)" }
         return check
@@ -240,6 +240,147 @@ final class CIStatusToolTests: XCTestCase {
             - Tests / ui: run 7, attempt 1 (it tested bbbbbbb, not the head)
                 Not red in this attempt: a new one may be running.
             """)
+    }
+
+    // MARK: - A separate run that skipped every job
+
+    private static let later = "2026-12-14T10:05:00Z"
+    private static var skippedCore: [String: Any] { check("core", run: 8, conclusion: "SKIPPED", startedAt: later) }
+
+    func testASkippedRunDoesNotEraseTheRunThatTestedTheHead() {
+        let expression = "(github.event.action != 'labeled' || github.event.label.name == 'full-test') && "
+            + "(startsWith(github.head_ref, 'nirux-train/') || contains(github.event.pull_request.labels.*.name, 'full-test')) "
+            + "&& 'test' || 'test (selected)'"
+        let pullRequest = Self.pullRequest([
+            Self.check("riders", run: 7, conclusion: "SKIPPED"),
+            Self.check("riders", run: 8, conclusion: "SKIPPED", startedAt: Self.later),
+            Self.skippedCore,
+            Self.check("core", run: 7, conclusion: "SUCCESS"),
+            Self.check(expression, run: 8, conclusion: "SKIPPED", startedAt: Self.later),
+            Self.check("test (selected)", run: 7, conclusion: "SUCCESS")
+        ])
+        let calls = Calls()
+        let result = call(["pull_request": 52, "wait": 600], World(pullRequests: [pullRequest]), calls)
+        XCTAssertEqual(result.text, """
+            PR #52 (open) at aaaaaaa: 2 passed, 3 skipped.
+            Passed: Tests / core (run 7), Tests / test (selected)
+            Skipped or neutral: Tests / riders, Tests / core (run 8, all reported jobs skipped), Tests / \(expression)
+            """)
+        XCTAssertEqual(calls.gh.count, 1)
+        XCTAssertEqual(calls.sleeps, [])
+    }
+
+    func testASkippedRunDoesNotEndAWaitOrCarryResultsToAnotherHead() {
+        let running = Self.pullRequest([Self.check("core", run: 7, status: "IN_PROGRESS"), Self.skippedCore])
+        let calls = Calls()
+        let result = call(["wait": 45], World(pullRequests: [running]), calls)
+        XCTAssertEqual(result.text, """
+            PR #52 (open) at aaaaaaa: 1 running, 1 skipped.
+            Running: Tests / core (run 7)
+            Skipped or neutral: Tests / core (run 8, all reported jobs skipped)
+            Still pending after 45 s: call ci_status again with wait to keep waiting.
+            """)
+        XCTAssertEqual(calls.sleeps, [30, 15])
+        XCTAssertEqual(calls.gh.count, 3)
+
+        let next = Self.pullRequest([Self.check("core", run: 9, conclusion: "SKIPPED")], head: Self.pushed)
+        let moved = Calls()
+        let world = World(pullRequests: [running, next], checkout: nil)
+        XCTAssertEqual(call(["pull_request": 52, "wait": 600], world, moved).text, """
+            PR #52 (open) at bbbbbbb: 1 skipped.
+            Skipped or neutral: Tests / core
+            """)
+        XCTAssertEqual(moved.sleeps, [30])
+    }
+
+    func testOnlyTheLatestAttemptBehindASkipIsRead() {
+        let earlier = Self.check("core", run: 6, conclusion: "SUCCESS", startedAt: "2026-12-14T09:00:00Z")
+        for conclusion in ["FAILURE", "CANCELLED"] {
+            let red = Self.check("core", run: 7, conclusion: conclusion)
+            let calls = Calls()
+            let world = World(
+                pullRequests: [Self.pullRequest([red, Self.skippedCore, earlier])],
+                runViews: [7: Self.runView(attempt: 2, [("core", conclusion.lowercased(), nil)])]
+            )
+            let result = call([:], world, calls)
+            let title = conclusion == "FAILURE" ? "Failed" : "Cancelled (no verdict)"
+            XCTAssertTrue(result.text.contains("\(title):\n- Tests / core: run 7, attempt 2"), result.text)
+            XCTAssertTrue(result.text.contains("Tests / core (run 8, all reported jobs skipped)"), result.text)
+            XCTAssertFalse(result.text.contains("passed"), result.text)
+            XCTAssertEqual(calls.gh.filter { $0.first == "run" }.map { $0[2] }, ["7"])
+        }
+    }
+
+    func testARerunStillReplacesThePreviousResult() {
+        let old = Self.check("core", run: 7, conclusion: "FAILURE")
+        let calls = Calls()
+        let retry = Self.check("core", run: 7, conclusion: "SUCCESS", startedAt: "2026-12-14T10:01:00Z")
+        let text = call([:], World(pullRequests: [Self.pullRequest([retry, old, Self.skippedCore])]), calls).text
+        XCTAssertTrue(text.contains("Passed: Tests / core (run 7)"), text)
+        XCTAssertFalse(text.contains("failed"), text)
+        XCTAssertEqual(calls.gh.count, 1)
+
+        let queued = Self.check("core", run: 7, status: "QUEUED", startedAt: "0001-01-01T00:00:00Z")
+        let waiting = call([:], World(pullRequests: [Self.pullRequest([queued, old, Self.skippedCore])]))
+        XCTAssertTrue(waiting.text.contains("Queued (no runner yet): Tests / core (run 7)"), waiting.text)
+        XCTAssertTrue(waiting.text.contains("Tests / core (run 8, all reported jobs skipped)"), waiting.text)
+    }
+
+    func testTiedStartsShowBothRunsInEitherOrderAndDeferTheLog() {
+        let running = Self.check("core", run: 7, status: "IN_PROGRESS", startedAt: Self.later)
+        let failed = Self.check("lint", run: 7, conclusion: "FAILURE")
+        for pair in [[Self.skippedCore, running], [running, Self.skippedCore]] {
+            let calls = Calls()
+            let text = call([:], World(pullRequests: [Self.pullRequest(pair + [failed])]), calls).text
+            XCTAssertTrue(text.contains("Running: Tests / core (run 7)"), text)
+            XCTAssertTrue(text.contains("Tests / core (run 8, all reported jobs skipped)"), text)
+            XCTAssertTrue(text.contains("its run 7 is still going"), text)
+            XCTAssertEqual(calls.gh.count, 1)
+        }
+    }
+
+    func testAGenuineSkipStillReplacesThePreviousResult() {
+        let old = Self.check("core", run: 7, conclusion: "FAILURE")
+        let other = Self.check("core", run: 9, conclusion: "SUCCESS", workflow: "Package")
+        let mixed = Self.pullRequest([old, Self.skippedCore, Self.check("lint", run: 8, conclusion: "SUCCESS"), other])
+        XCTAssertEqual(call([:], World(pullRequests: [mixed])).text, """
+            PR #52 (open) at aaaaaaa: 2 passed, 1 skipped.
+            Passed: Tests / lint, Package / core
+            Skipped or neutral: Tests / core
+            """)
+        for skip in [
+            Self.check("core", run: 7, conclusion: "SKIPPED", startedAt: Self.later),
+            Self.check("core", run: nil, conclusion: "SKIPPED", startedAt: Self.later),
+            Self.check("core", run: 8, conclusion: "SKIPPED", repository: "https://github.com/acme/other", startedAt: Self.later)
+        ] {
+            XCTAssertEqual(call([:], World(pullRequests: [Self.pullRequest([old, skip])])).text, """
+                PR #52 (open) at aaaaaaa: 1 skipped.
+                Skipped or neutral: Tests / core
+                """)
+        }
+    }
+
+    func testANewerRunSupersedesAnEarlierSkip() {
+        let earlier = Self.check("core", run: 6, conclusion: "SKIPPED")
+        let later = Self.check("core", run: 7, conclusion: "SUCCESS", startedAt: Self.later)
+        let other = Self.check("core", run: 8, conclusion: "SKIPPED", workflow: "Package")
+        XCTAssertEqual(call([:], World(pullRequests: [Self.pullRequest([later, earlier, other])])).text, """
+            PR #52 (open) at aaaaaaa: 1 passed, 1 skipped.
+            Passed: Tests / core
+            Skipped or neutral: Package / core
+            """)
+    }
+
+    func testFailuresBehindASkippedRunShareTheSameReadLimit() {
+        let checks = (1...4).flatMap { (id: Int) in
+            [Self.check("build \(id)", run: id, conclusion: "FAILURE"),
+             Self.check("build \(id)", run: 8, conclusion: "SKIPPED", startedAt: Self.later)]
+        }
+        let calls = Calls()
+        let text = call([:], World(pullRequests: [Self.pullRequest(checks)]), calls).text
+        XCTAssertTrue(text.contains("4 failed, 4 skipped"), text)
+        XCTAssertTrue(text.contains("Tests / build 4: run 4, not read"), text)
+        XCTAssertEqual(calls.gh.filter { $0.first == "run" }.map { $0[2] }, ["1", "2", "3"])
     }
 
     // MARK: - Waiting
