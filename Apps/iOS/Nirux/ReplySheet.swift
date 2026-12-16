@@ -37,7 +37,7 @@ struct ReplySheet: View {
                 }
                 .accessibilityLabel("Send reply")
                 .buttonStyle(.glassProminent)
-                .disabled(sending || !photos.wrappedValue.canSend(text.wrappedValue))
+                .disabled(sending || !request.availability(in: list).canSend(text.wrappedValue, photos: photos.wrappedValue))
             }
             .labelStyle(.iconOnly)
             .buttonBorderShape(.circle)
@@ -83,9 +83,10 @@ struct ReplySheet: View {
 
     @ViewBuilder private func feedback(_ photos: Binding<ReplyPhotos>) -> some View {
         let draft = photos.wrappedValue
+        let notice = sending ? nil : request.availability(in: list).notice
         let failure = refusal ?? list.refusal(request.wait, in: request.task)
         let photoProblem = draft.missing.isEmpty ? draft.preparation.failure : "This draft has missing photos."
-        if let message = photoProblem ?? failure {
+        if let message = notice ?? photoProblem ?? failure {
             Button { showingProblem = true } label: {
                 HStack {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
@@ -100,6 +101,7 @@ struct ReplySheet: View {
             .sheet(isPresented: $showingProblem) {
                 NavigationStack {
                     Form {
+                        if let notice { Text(notice) }
                         if let failure { Text(failure).textSelection(.enabled) }
                         ReplyPhotoProblems(photos: photos)
                     }
@@ -111,7 +113,7 @@ struct ReplySheet: View {
     }
 
     private func send(_ draft: String, photos: ReplyPhotos, activation: UUID?) {
-        guard list.notes.isActive(activation), !sending, photos.canSend(draft) else { return }
+        guard list.notes.isActive(activation), !sending, request.availability(in: list).canSend(draft, photos: photos) else { return }
         let task = request.task
         let wait = request.wait
         let submission = ThreadSubmission(

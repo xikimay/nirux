@@ -577,6 +577,54 @@ final class PhoneTaskListTests: XCTestCase {
         XCTAssertEqual(final.draftPhotos("b", wait: "q").pictures, [other])
     }
 
+    func testOpenSheetOnlyEnablesTheOriginalReadableQuestion() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let list = try list()
+        defer { list.notes.finishSaving() }
+        let opened = #"""
+        [{"seq":1,"type":"message","data":{"from":"agent","text":"Quel papier ?"}},
+         {"seq":2,"type":"wait.opened","data":{"wait":"q"}}]
+        """#
+        await server.serve(["a": opened])
+        await list.load()
+        let task = try XCTUnwrap(list.tasks.first)
+        let request = try XCTUnwrap(list.requests(task).first)
+        let photo = try XCTUnwrap(NiruxCloud.Picture(id: UUID(), format: .jpeg, bytes: Data([1])))
+        list.notes.value.edit("Mat", in: task.id, wait: "q")
+        list.notes.attach([photo], in: task.id, wait: "q")
+        func canSend() -> Bool {
+            request.availability(in: list).canSend(
+                list.notes.value.text(task.id, wait: "q"), photos: list.notes.draftPhotos(task.id, wait: "q")
+            )
+        }
+        XCTAssertTrue(canSend())
+        await server.list(.offline)
+        await list.load()
+        XCTAssertEqual(request.availability(in: list), .checking)
+        XCTAssertFalse(canSend())
+        await server.list(.all)
+        await list.load()
+        XCTAssertTrue(canSend())
+        let journal = list.journal(of: task)
+        list.takeJournal(journal + [.init(seq: 3, data: .message(from: .user, text: "Blanc", answers: "q"))], for: task.id)
+        XCTAssertEqual(request.availability(in: list), .answered)
+        XCTAssertFalse(canSend())
+        list.takeJournal(list.journal(of: task) + [
+            .init(seq: 4, data: .waitClosed("q", by: 3)),
+            .init(seq: 5, data: .message(from: .agent, text: "Quelle encre ?", answers: nil)),
+            .init(seq: 6, data: .waitOpened("q2"))
+        ], for: task.id)
+        XCTAssertEqual(list.requests(task).first?.wait.id, "q2")
+        XCTAssertEqual(request.availability(in: list), .closed)
+        XCTAssertFalse(canSend())
+        XCTAssertEqual(list.notes.value.text(task.id, wait: "q"), "Mat")
+        XCTAssertEqual(list.notes.draftPhotos(task.id, wait: "q").pictures, [photo])
+        XCTAssertTrue(list.notes.value.text(task.id, wait: "q2").isEmpty)
+        XCTAssertTrue(list.notes.value.pictures(task.id, wait: "q2").isEmpty)
+        let count = await server.commands
+        XCTAssertEqual(count, 0)
+    }
+
     func testPhotoReplyGoesOnceAndCannotClearANewerDraft() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let list = try list()
