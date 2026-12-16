@@ -138,6 +138,40 @@ final class ProductEvidenceTests: XCTestCase {
         }
     }
 
+    func testAMergedTaskWaitsForTheNightlyThatCarriesIt() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let gitHub = GitHubStandIn()
+            shell.mergeWaitLookUp = gitHub.answer
+            let cache = FileManager.default.temporaryDirectory.appendingPathComponent("changelog-\(UUID().uuidString).json")
+            defer { try? FileManager.default.removeItem(at: cache) }
+            let published = try JSONEncoder().encode(Changelog(entries: [
+                .init(pullRequest: 7, title: "Pair two Macs", why: nil, kind: .new, build: 202612160100)
+            ]))
+            let changelog = try XCTUnwrap(ChangelogStore(
+                feed: "https://github.com/o/r/releases/download/nightly/appcast.xml", cache: cache, load: { _ in published }, onChange: {}
+            ))
+            shell.changelogStore = changelog
+            let store = try XCTUnwrap(ProductRegister.Store(spaceID: shell.activeProfileID))
+            let date = Date(timeIntervalSinceNow: -600)
+            let id = UUID()
+            try store.update {
+                try $0.add(.init(title: "Pair two Macs", criteria: ["Both reply", .init("In a nightly", means: .nightly)]), id: id, at: date)
+                try $0.record(.session(id: "closed", title: "Pairing"), on: id, at: date)
+                try $0.settle(id, [.init(number: 7, url: Self.url(7), state: .merged, mergedAt: date)], at: date)
+            }
+            shell.showProductRegister()
+            let view = try XCTUnwrap(shell.productRegister)
+            XCTAssertTrue(view.canWaitForANightly(try XCTUnwrap(view.selected)))
+            XCTAssertEqual(view.status(try XCTUnwrap(view.selected)).word, "Nightly")
+            harness.waitUntil("the nightlies' changelog is fetched") { changelog.hasFetched && view.lookUps.next < .distantFuture }
+            view.lookUpPullRequests(at: .distantFuture.addingTimeInterval(-1))
+            harness.waitUntil("the nightly is noted") { view.selected?.pullRequests.first?.standing == .carried }
+            XCTAssertEqual(view.status(try XCTUnwrap(view.selected)).word, "To verify")
+            XCTAssertTrue(gitHub.asked.isEmpty, "a merge is final")
+        }
+    }
+
     func testAMergeThatCannotBeSavedIsSaidOnceAndNotShown() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell

@@ -80,14 +80,15 @@ extension ProductRegisterView {
         let settled = tasks.flatMap { $0.pullRequests.filter { $0.standing != .open }.map(\.url) }
         let asked = Set(tasks.flatMap { $0.pullRequests.map(\.url) + pastPullRequests($0).map(\.url) })
             .subtracting(settled).subtracting(sessions.values.compactMap(\.pullRequest?.url))
-        if tasks.contains(where: { $0.awaited?.means == .nightly && $0.isMerged }) { shell.changelogStore?.refresh() }
+        let waitsForANightly = tasks.contains { task in task.isMerged && task.brief.criteria.contains { $0.means == .nightly && !task.holds($0) } }
+        if waitsForANightly { shell.changelogStore?.refresh() }
         lookUps.next = .distantFuture
         NiruxShellView.offMain({ [lookUp = shell.mergeWaitLookUp] in
             asked.reduce(into: [String: MergeWait.LookedUp]()) { found, url in
                 if case .success(let pullRequest?) = lookUp(url) { found[url] = pullRequest }
             }
         }) { [weak self] found in
-            guard let self else { return }
+            guard let self, self.shell?.productRegister === self else { return }
             lookUps.found.merge(found) { $1 }
             lookUps.next = Date().addingTimeInterval(LookUps.interval)
             notePullRequests()

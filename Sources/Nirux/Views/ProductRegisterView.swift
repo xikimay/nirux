@@ -166,7 +166,7 @@ final class ProductRegisterView: NSView, NSSearchFieldDelegate {
             if reading(item).state == .needsUser { return -1 }
             return stages.firstIndex(of: item.stage) ?? stages.count
         }
-        visible = register.items.filter { $0.matches(selection.query) }.sorted { rank($0) < rank($1) }
+        visible = register.items.filter { $0.matches(selection.query) }.map { ($0, rank($0)) }.sorted { $0.1 < $1.1 }.map(\.0)
         if !visible.contains(where: { $0.id == selection.id }) { selection.id = visible.first?.id }
         render(reveal: reveal)
     }
