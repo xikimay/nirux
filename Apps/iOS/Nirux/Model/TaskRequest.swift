@@ -12,9 +12,7 @@ struct RequestPage {
     let total: Int
     let next: TaskRequest?
 
-    init?(_ requests: [TaskRequest], selected: Asked?, answered: (TaskRequest) -> Bool) {
-        let open = requests.filter { !answered($0) }
-        let visible = open.isEmpty ? requests : open
+    init?(_ visible: [TaskRequest], selected: Asked?) {
         guard !visible.isEmpty else { return nil }
         let index = visible.firstIndex { $0.id == selected } ?? 0
         request = visible[index]
@@ -25,13 +23,22 @@ struct RequestPage {
 }
 
 extension TaskList {
+    func suggests(_ wait: NiruxCloud.Wait, in task: NiruxCloud.TaskSummary) -> Bool {
+        guard Self.status(task) != .stopped, !isAnswered(wait, in: task) else { return false }
+        switch wait.ask {
+        case .permission: return true
+        case .reply:
+            return !unread.contains(task.id) && wait == digests[task.id]?.question && !isHidden(wait, in: task)
+        }
+    }
+
     func requests(_ task: NiruxCloud.TaskSummary) -> [TaskRequest] {
-        waits(task).map { TaskRequest(task: task, wait: $0) }
+        waits(task).compactMap { suggests($0, in: task) ? TaskRequest(task: task, wait: $0) : nil }
     }
 
     func page(in home: Home, selected: Asked?) -> RequestPage? {
         let requests = home.ordered.flatMap { self.requests($0) }
-        return RequestPage(requests, selected: selected) { isAnswered($0.wait, in: $0.task) }
+        return RequestPage(requests, selected: selected)
     }
 }
 

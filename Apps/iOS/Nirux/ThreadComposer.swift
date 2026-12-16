@@ -143,7 +143,7 @@ struct ThreadComposer<Picker: View>: View {
             ReplyPhotoPreviews(photos: $photos).disabled(sending)
             HStack(alignment: .bottom, spacing: 8) {
                 picker().id(state.reply?.id).disabled(sending)
-                let label = state.reply == nil ? "New message" : "Reply"
+                let label = state.reply == nil || state.question == nil ? "New message" : "Reply"
                 let prompt = size.isAccessibilitySize ? Text(label).font(.system(size: 17)) : nil
                 let lines = size.isAccessibilitySize ? 2 : 4
                 TextField(label, text: $draft, prompt: prompt, axis: .vertical)
@@ -160,7 +160,7 @@ struct ThreadComposer<Picker: View>: View {
                     } label: {
                         if sending { ProgressView() } else { Image(systemName: "arrow.up") }
                     }
-                    .accessibilityLabel(state.reply == nil ? "Send message" : "Send reply")
+                    .accessibilityLabel(state.reply == nil || state.question == nil ? "Send message" : "Send reply")
                     .font(.body.weight(.semibold))
                     .buttonStyle(.glassProminent)
                     .foregroundStyle(scheme == .dark ? Color.black : Color.white)

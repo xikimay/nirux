@@ -7,6 +7,39 @@ import XCTest
 final class PhonePairingTests: XCTestCase {
     private let fixture = PairingFixture()
 
+    func testHidingOneReplySurvivesRefreshAndLaunchWithoutSendingOrHidingAPermission() async throws {
+        defer { fixture.clean() }
+        let (phone, a, b, task) = try await fixture.twoLists()
+        let question = try XCTUnwrap(a.digests[task.id]?.question)
+        let permission = try XCTUnwrap(a.waits(task).first(where: \.pushesOrMerges))
+        a.notes.value.edit("Draft", in: task.id, wait: question.id)
+        a.setHidden(true, for: question, in: task)
+        a.setHidden(true, for: permission, in: task)
+        await a.load()
+        XCTAssertEqual(a.requests(task).map(\.wait), [permission])
+        XCTAssertTrue(a.needsYou(task))
+        XCTAssertFalse(b.isHidden(question, in: task))
+        XCTAssertTrue(phone.select(b.link.pairingID))
+        XCTAssertTrue(phone.select(a.link.pairingID))
+        let restarted = fixture.launch()
+        let again = try fixture.open(restarted)
+        await again.load()
+        XCTAssertTrue(again.isHidden(question, in: task))
+        XCTAssertEqual(again.notes.value.text(task.id, wait: question.id), "Draft")
+        XCTAssertFalse(again.isHidden(.init(id: question.id, ask: question.ask, answered: false, opened: 4), in: task))
+        let ring = try XCTUnwrap(restarted.pairings.ring([
+            "pairing": again.link.pairingID, "taskId": task.id, "wait": question.id, "opened": question.opened
+        ]))
+        let saved = try XCTUnwrap(restarted.pairings.destination(for: ring))
+        let answer = try await again.link.answer(.message("Late", answers: question.id), ring: ring,
+                                                  hidden: { saved.hides($0, in: task.id) }, current: { true })
+        XCTAssertEqual(answer, .closed)
+        again.setHidden(false, for: question, in: task)
+        XCTAssertEqual(again.requests(task).map(\.wait), [question, permission])
+        XCTAssertTrue(fixture.commands.isEmpty)
+        XCTAssertTrue(fixture.commandKeys.isEmpty)
+    }
+
     func testInterruptedMigrationAndUnsuccessfulSecondScansKeepTheOriginalKeyAndFiles() async throws {
         defer { fixture.clean() }
         let legacy = try fixture.installLegacy()
@@ -174,7 +207,7 @@ final class PhonePairingTests: XCTestCase {
         fixture.hold = .upload
         let reply = Task { await second.reply("B", pictures: [image], to: task, target: .message, waits: { [] }) }
         try await waitUntil("image upload") { self.fixture.held != nil }
-        let ring = try XCTUnwrap(phone.pairings.ring(["pairing": a, "taskId": task.id, "wait": "w", "opened": 1]))
+        let ring = try XCTUnwrap(phone.pairings.ring(["pairing": a, "taskId": task.id, "wait": "w", "opened": 2]))
         let link = try XCTUnwrap(phone.list(for: ring)?.link)
         let session = try XCTUnwrap(second.notes.activation)
         let wrong = try await second.link.answer(.message("A", answers: "w"), ring: ring, current: { true })
@@ -219,7 +252,7 @@ final class PhonePairingTests: XCTestCase {
         defer { fixture.clean() }
         let (phone, a, b, task) = try await fixture.twoLists()
         let wait = try XCTUnwrap(a.waits(task).first { $0.id == "w" })
-        let ring = try XCTUnwrap(phone.pairings.ring(["pairing": a.link.pairingID, "taskId": task.id, "wait": wait.id, "opened": 1]))
+        let ring = try XCTUnwrap(phone.pairings.ring(["pairing": a.link.pairingID, "taskId": task.id, "wait": wait.id, "opened": 2]))
         let origin = try XCTUnwrap(phone.list(for: ring))
         a.notes.value.edit("A draft", in: task.id, wait: wait.id)
         fixture.hold = .journal
@@ -674,8 +707,8 @@ private final class PairingFixture {
             await pause(.journal)
             guard url.query == "after=0" else { return response("[]") }
             return response(#"""
-            [{"seq":1,"type":"wait.opened","data":{"wait":"w"}},
-             {"seq":2,"type":"permission.requested","data":{"requestId":"p","tool":"Bash","summary":"git push"}}]
+            [{"seq":1,"type":"message","data":{"from":"agent","text":"Which one?"}},{"seq":2,"type":"wait.opened","data":{"wait":"w"}},
+             {"seq":3,"type":"permission.requested","data":{"requestId":"p","tool":"Bash","summary":"git push"}}]
             """#)
         case "commands":
             XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer " + host)

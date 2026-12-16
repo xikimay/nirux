@@ -59,6 +59,7 @@ struct PhoneSessions {
 
     init(_ listing: NiruxCloudClient.PhoneListing) {
         let byTask = Dictionary(grouping: listing.tasks, by: \.id)
+        let privateIDs = Set(listing.tasks.filter { $0.role?.kind == .lead }.map(\.id))
         let profiles = Dictionary(grouping: listing.agents, by: \.id)
         let links = Dictionary(grouping: listing.agents.compactMap(\.taskId), by: { $0 })
         var linked: [String: NiruxCloud.AgentPresence] = [:]
@@ -68,7 +69,7 @@ struct PhoneSessions {
                 cards.append(agent)
                 continue
             }
-            guard !rows.contains(where: { $0.role?.kind == .lead }) else { continue }
+            guard !privateIDs.contains(id) else { continue }
             guard rows.count == 1, links[id]?.count == 1, let task = rows.first,
                   task.space?.id == agent.space.id, task.owner == task.wanted,
                   let cli = agent.cli, task.agent == cli, ["claude", "codex"].contains(cli) else {
@@ -79,7 +80,7 @@ struct PhoneSessions {
         }
         var seen: Set<String> = []
         tasks = listing.tasks.compactMap { row in
-            guard row.role?.kind != .lead, seen.insert(row.id).inserted else { return nil }
+            guard !privateIDs.contains(row.id), seen.insert(row.id).inserted else { return nil }
             guard let profile = linked[row.id] else { return links[row.id] == nil ? row : nil }
             var task = row
             task.title = profile.title

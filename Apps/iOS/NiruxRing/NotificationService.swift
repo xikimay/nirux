@@ -14,11 +14,16 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
         lock.withLock { rings.append(ring) }
         let store = PhoneStore()
         guard let route = try? store.load().ring(request.content.userInfo),
-              let link = try? store.link(for: route) else { return ring.hand(nil) }
+              route.wait != nil, let link = try? store.link(for: route) else { return ring.hand(nil) }
         Task {
-            let preview = try? await link.preview(route, current: { store.contains(route) })
+            let preview: NiruxCloud.Ringing?
+            do {
+                preview = try await link.preview(route, hidden: { store.hides($0, for: route) }, current: { store.contains(route) })
+            } catch {
+                return ring.hand(nil)
+            }
             guard let pairs = try? store.load(), let item = pairs.destination(for: route) else { return ring.hand(nil) }
-            ring.hand(preview, thread: route.thread, origin: pairs.saved.count > 1 ? pairs.label(for: item) : nil)
+            ring.hand(preview, passive: preview == nil, thread: route.thread, origin: pairs.saved.count > 1 ? pairs.label(for: item) : nil)
         }
     }
 
@@ -38,11 +43,17 @@ private final class Ring: @unchecked Sendable {
         (self.deliver, self.shown) = (deliver, shown)
     }
 
-    func hand(_ ringing: NiruxCloud.Ringing?, thread: String? = nil, origin: String? = nil) {
+    func hand(_ ringing: NiruxCloud.Ringing?, passive: Bool = false, thread: String? = nil, origin: String? = nil) {
         guard let deliver = lock.withLock({ defer { self.deliver = nil }; return self.deliver }) else { return }
         guard let content = shown.mutableCopy() as? UNMutableNotificationContent else { return deliver(shown) }
         content.categoryIdentifier = ""
         content.threadIdentifier = thread ?? ""
+        if passive {
+            content.interruptionLevel = .passive
+            content.sound = nil
+            content.title = ""
+            content.body = "Session updated"
+        }
         guard let ringing else { return deliver(content) }
         content.title = origin.map { "\($0) · \(ringing.title)" } ?? ringing.title
         content.body = ringing.body

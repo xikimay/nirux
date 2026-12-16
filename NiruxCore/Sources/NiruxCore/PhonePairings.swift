@@ -3,11 +3,29 @@ import Foundation
 
 /// One Keychain value shared by the app and its read-only notification extension.
 public struct PhonePairings: Codable, Sendable {
+    /// One local preference per task, shared with the notification extension.
+    public struct HiddenReply: Codable, Equatable, Sendable {
+        private let id: String
+        private let opened: Int
+
+        public init?(_ wait: NiruxCloud.Wait) {
+            guard case .reply = wait.ask, !wait.answered, wait.opened > 0 else { return nil }
+            id = wait.id
+            opened = wait.opened
+        }
+    }
+
     public struct Saved: Codable, Identifiable, Sendable {
         public let phone: NiruxCloud.PairedPhone
         public let keyData: Data
         public let id: String
         fileprivate var nickname: String?
+        public fileprivate(set) var hidden: [String: HiddenReply]?
+
+        public func hides(_ wait: NiruxCloud.Wait, in task: String) -> Bool {
+            guard let reply = HiddenReply(wait) else { return false }
+            return hidden?[task] == reply
+        }
 
         public var address: String { NiruxCloud.name(phone.server) }
         public var name: String { nickname ?? address }
@@ -85,6 +103,11 @@ public struct PhonePairings: Codable, Sendable {
         guard let index = saved.firstIndex(where: { $0.id == id }) else { return }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         saved[index].nickname = trimmed.isEmpty ? nil : trimmed
+    }
+
+    public mutating func setHidden(_ hidden: [String: HiddenReply], for id: String) {
+        guard let index = saved.firstIndex(where: { $0.id == id }) else { return }
+        saved[index].hidden = hidden.isEmpty ? nil : hidden
     }
 
     public mutating func remove(_ id: String) {
