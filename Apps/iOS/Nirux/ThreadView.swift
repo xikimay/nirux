@@ -82,7 +82,7 @@ struct ThreadView: View {
                         .padding(.bottom, line.id == lines.last?.id ? 16 : 0)
                         .background {
                             if let target = navigation.target, target.line == line.id, target.block == nil {
-                                ThreadLocator(navigation: navigation, passage: target)
+                                ThreadLocator(navigation: navigation, passage: target, last: line.id == lines.last?.id)
                             }
                         }
                         .onGeometryChange(for: CGFloat?.self) { proxy in

@@ -45,8 +45,9 @@ final class ThreadNavigation {
     }
 
     // The lazy stack first locates the message, then its measured content locates the passage.
-    func locate(_ passage: ThreadPassage.ID, at y: CGFloat) {
+    func locate(_ passage: ThreadPassage.ID, at y: CGFloat, showsEnd: Bool) {
         guard target == passage else { return }
+        if showsEnd { return bottom() }
         target = nil
         if passage.block != nil || offset != 0 {
             position.scrollTo(y: max(0, y + offset))
@@ -94,11 +95,20 @@ struct ThreadSearch: View {
 struct ThreadLocator: View {
     let navigation: ThreadNavigation
     let passage: ThreadPassage.ID
+    var last = false
+
+    private struct Placement: Equatable {
+        let y: CGFloat
+        let showsEnd: Bool
+    }
 
     var body: some View {
         Color.clear
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("Transcript")).minY } action: {
-                navigation.locate(passage, at: $0)
+            .onGeometryChange(for: Placement.self) { proxy in
+                let frame = proxy.frame(in: .named("Transcript"))
+                return Placement(y: frame.minY, showsEnd: last && frame.height <= (proxy.bounds(of: .scrollView)?.height ?? 0))
+            } action: {
+                navigation.locate(passage, at: $0.y, showsEnd: $0.showsEnd)
             }
     }
 }
