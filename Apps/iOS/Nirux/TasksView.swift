@@ -217,7 +217,7 @@ struct TasksView: View {
                 .listRowInsets(EdgeInsets())
             if !home.agents.isEmpty {
                 Section {
-                    ForEach(home.agents) { agent in
+                    ForEach(home.agents, id: \.displayID) { agent in
                         agentRow(agent)
                             .listRowInsets(EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14))
                             .listRowBackground(AgentPane(character: agent.character))
@@ -310,7 +310,7 @@ struct TasksView: View {
         case .journal(_, let task): row(task, agent: agent)
         case .card:
             NavigationLink(value: SessionRoute(id: agent.id)) {
-                AgentTitle(agent: agent, activity: list.activity(agent), step: nil, animates: moves)
+                AgentTitle(agent: agent, readOnly: agent.isLead, activity: list.activity(agent), step: nil, animates: moves)
             }
         }
     }
@@ -319,7 +319,10 @@ struct TasksView: View {
         VStack(alignment: .leading, spacing: 10) {
             NavigationLink(value: SessionRoute(id: task.id, binding: agent.flatMap { list.binding(for: $0.id) })) {
                 if let agent {
-                    AgentTitle(agent: agent, activity: list.activity(task), step: list.digests[task.id]?.steps.last, animates: moves)
+                    AgentTitle(
+                        agent: agent, readOnly: agent.isLead && list.destination(task.id) == nil,
+                        activity: list.activity(task), step: list.digests[task.id]?.steps.last, animates: moves
+                    )
                 } else {
                     TaskTitle(task: task, activity: list.activity(task))
                 }

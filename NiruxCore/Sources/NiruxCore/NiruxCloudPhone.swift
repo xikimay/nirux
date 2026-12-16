@@ -159,6 +159,12 @@ public actor PhoneLink {
         self.now = now
     }
 
+    public nonisolated func offersLeadDelivery(_ target: NiruxCloud.DirectTarget) -> Bool {
+        guard target.mode == .send, let stamp = target.seenAt,
+              let seen = try? Date(stamp, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) else { return false }
+        return (0..<120).contains(now().timeIntervalSince(seen))
+    }
+
     /// Recheck the caller before signing in and before each attempt, including the retry after a 401.
     public func call<Answer: Sendable>(
         checking check: (@Sendable () async throws -> Void)? = nil,

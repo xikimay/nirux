@@ -3,13 +3,13 @@ import Foundation
 extension PhoneNotes {
     public struct Letter: Codable, Equatable, Sendable, Identifiable {
         public enum Phase: Codable, Equatable, Sendable {
-            case local, cancelling, failed(String)
+            case local, cancelling, failed(String), unconfirmed
             case recorded(NiruxCloud.DirectReceipt.State)
 
             /// The response to a send or cancellation can arrive ahead of the journal.
             public func recording(_ state: NiruxCloud.DirectReceipt.State) -> Self {
                 switch self {
-                case .local, .failed, .recorded(.queued): .recorded(state)
+                case .local, .failed, .unconfirmed, .recorded(.queued): .recorded(state)
                 case .cancelling: state == .queued ? self : .recorded(state)
                 case .recorded(.claimed): state == .queued || state == .cancelled ? self : .recorded(state)
                 case .recorded(.delivered): state == .active ? .recorded(.active) : self
@@ -65,14 +65,40 @@ extension PhoneNotes {
 
     public enum RefusalAction { case recover, delete }
 
+    /// Only a receipt or a journal entry can resolve a Lead send after this write.
+    public mutating func beginLeadSend(_ letter: Letter) -> Bool {
+        guard leadScopes?[letter.task] != nil, letter.phase == .local,
+              let index = letters.firstIndex(of: letter) else { return false }
+        pending?[index].phase = .unconfirmed
+        return true
+    }
+
+    public mutating func holdLeadDrafts(in task: String) {
+        guard leadScopes?[task] != nil, let pending else { return }
+        var keep: [Letter] = []
+        for letter in pending {
+            guard letter.task == task, let message = letter.message else {
+                keep.append(letter)
+                continue
+            }
+            switch letter.phase {
+            case .local, .failed, .recorded(.refused): recover(message, in: task)
+            default: keep.append(letter)
+            }
+        }
+        self.pending = keep
+    }
+
+    private mutating func recover(_ message: NiruxCloud.DirectMessage, in task: String) {
+        let address = NiruxCloud.DirectTarget(target: message.target, mode: message.mode)
+        let draft = RecoveredDraft(id: message.id, task: task, address: address, text: message.text, images: message.images)
+        recovered = recoveredDrafts + [draft]
+    }
+
     public mutating func resolve(_ letter: Letter, action: RefusalAction) -> Bool {
         guard letter.phase == .recorded(.refused), let message = letter.message,
               let index = letters.firstIndex(of: letter) else { return false }
-        if action == .recover {
-            let address = NiruxCloud.DirectTarget(target: message.target, mode: message.mode)
-            let draft = RecoveredDraft(id: letter.id, task: letter.task, address: address, text: message.text, images: message.images)
-            recovered = recoveredDrafts + [draft]
-        }
+        if action == .recover { recover(message, in: letter.task) }
         pending?[index].message = nil
         return true
     }

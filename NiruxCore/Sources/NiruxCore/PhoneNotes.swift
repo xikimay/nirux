@@ -32,8 +32,8 @@ public struct PhoneNotes: Codable, Equatable, Sendable {
         if let listed, let known = leadScopes {
             let removed = Set(known.keys).subtracting(listed)
             if !removed.isEmpty { retiredLeads = (retiredLeads ?? []).union(removed) }
-            pending?.removeAll { removed.contains($0.task) }
-            recovered?.removeAll { removed.contains($0.task) }
+            for task in removed { holdLeadDrafts(in: task) }
+            pending?.removeAll { removed.contains($0.task) && $0.phase != .unconfirmed }
         }
         // Never reinterpret a dedicated journal as an ordinary task on a later listing.
         if !scopes.isEmpty { leadScopes = (leadScopes ?? [:]).merging(scopes) { old, _ in old } }
@@ -94,7 +94,7 @@ public struct PhoneNotes: Codable, Equatable, Sendable {
 
     public mutating func keep(_ tasks: Set<String>) {
         positions = positions.filter { tasks.contains($0.key) }
-        attachments = attachments?.filter { tasks.contains($0.key) }
-        drafts = drafts.filter { tasks.contains($0.key) }
+        attachments = attachments?.filter { tasks.contains($0.key) || leadScopes?[$0.key] != nil }
+        drafts = drafts.filter { tasks.contains($0.key) || leadScopes?[$0.key] != nil }
     }
 }

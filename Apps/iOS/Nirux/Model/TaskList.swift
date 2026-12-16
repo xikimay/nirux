@@ -245,17 +245,24 @@ final class TaskList {
 
     func binding(for agentID: String) -> AgentBinding? {
         guard let taskID = identities.first(where: { $0.value == agentID })?.key else { return nil }
-        return AgentBinding(server: link.phone.server, device: link.phone.device, agentID: agentID, taskID: taskID, visit: visits[taskID]?.id)
+        return AgentBinding(
+            server: link.phone.server, device: link.phone.device, agentID: agentID,
+            space: visits[taskID]?.scope.space, taskID: taskID, visit: visits[taskID]?.id
+        )
     }
 
     func task(for binding: AgentBinding) -> NiruxCloud.TaskSummary? {
         guard binding.server == link.phone.server, binding.device == link.phone.device,
-              identities[binding.taskID] == binding.agentID, visits[binding.taskID]?.id == binding.visit else { return nil }
+              identities[binding.taskID] == binding.agentID, visits[binding.taskID]?.scope.space == binding.space,
+              visits[binding.taskID]?.id == binding.visit else { return nil }
         return tasks.first { $0.id == binding.taskID }
     }
 
     func setSelected(_ selected: Bool) {
         let leaving = !selected && notes.activation != nil
+        if leaving {
+            for id in visits.keys { notes.value.holdLeadDrafts(in: id) }
+        }
         notes.setActive(selected)
         guard leaving else { return }
         loads += 1
@@ -292,9 +299,19 @@ final class TaskList {
         loads += 1
         let load = loads
         do {
-            let listing = try await link.call { try await $0.phoneListing() }
+            let listing: NiruxCloudClient.PhoneListing?
+            var trouble: (any Error)?
+            do {
+                listing = try await link.call { try await $0.phoneListing() }
+            } catch let failure as NiruxCloudClient.Failure where failure.saysThePhoneIsGone {
+                throw failure
+            } catch {
+                trouble = error
+                listing = nil
+            }
             guard !Task.isCancelled, load == loads else { return }
             let leads = try await readLeads()
+            if let trouble, leads == nil { throw trouble }
             guard !Task.isCancelled, load == loads, let activation = notes.activation else { return }
             let sessions = PhoneSessions(
                 listing, leads: leads ?? [], device: link.phone.device,
@@ -306,9 +323,14 @@ final class TaskList {
                 return LeadVisit(scope: scope)
             }
             notes.value.rememberLeads(sessions.scopes, listed: leads.map { Set($0.map(\.id)) })
+            for task in sessions.tasks where task.requiresLeadAccess {
+                if destination(task.id) == nil || task.directMessagesV1.map(link.offersLeadDelivery) != true {
+                    notes.value.holdLeadDrafts(in: task.id)
+                }
+            }
             (tasks, cards, identities) = (sessions.tasks, sessions.cards, sessions.identities)
-            incomplete = !listing.complete
-            if listing.complete {
+            incomplete = listing?.complete != true
+            if let listing, listing.complete {
                 var ids = Set(listing.tasks.filter { !$0.requiresLeadAccess }.map(\.id)).union(visits.keys)
                 if let known = notes.value.leadScopes { ids.formUnion(Set(known.keys).subtracting(notes.value.retiredLeads ?? [])) }
                 notes.value.keep(ids)
@@ -323,7 +345,6 @@ final class TaskList {
             journals = journals.filter { kept.contains($0.key) }
             digests = digests.filter { kept.contains($0.key) }
             // Why: each journal shows as it comes; one that can't be read keeps what was known of it.
-            var trouble: (any Error)?
             await withTaskGroup(of: (id: String, journal: [NiruxCloud.Entry], error: (any Error)?).self) { group in
                 for (id, known) in followed {
                     let visit = visits[id]
@@ -378,14 +399,22 @@ final class TaskList {
                 digests[id] = nil
             }
             identities = [:]
+            for id in visits.keys { notes.value.holdLeadDrafts(in: id) }
             visits = [:]
             failure = reading(error)
             landed = load
         }
     }
 
+    func pauseLeadDelivery(_ id: String) {
+        guard visits[id] != nil, let index = tasks.firstIndex(where: { $0.id == id }) else { return }
+        tasks[index].directMessagesV1 = nil
+        notes.value.holdLeadDrafts(in: id)
+    }
+
     func withdrawLead(_ id: String) {
         guard visits.removeValue(forKey: id) != nil else { return }
+        notes.value.holdLeadDrafts(in: id)
         tasks.removeAll { $0.id == id }
         identities[id] = nil
         journals[id] = nil
@@ -422,7 +451,7 @@ final class TaskList {
 
     private static let interrupted = "The session changed. Check the original task before trying again."
 
-    enum ReplyTarget {
+    enum ReplyTarget: Sendable {
         case wait(NiruxCloud.Wait)
         case message
     }
@@ -449,7 +478,10 @@ final class TaskList {
         defer { if case .message = target { sendingMessages.remove(task.id) } }
         do {
             for picture in pictures {
-                try await withJournal(task.id, activation: activation, visit: visit) { try await $0.upload(picture, to: task.id) }
+                try await withJournal(task.id, activation: activation, visit: visit, checking: {
+                    guard visit != nil, case .wait(let wait) = target else { return true }
+                    return self.canAnswer(task, wait: wait, command: .message(text, answers: wait.id, images: pictures.map(\.id)))
+                }) { try await $0.upload(picture, to: task.id) }
             }
         } catch {
             let why = reading(error)
@@ -525,7 +557,9 @@ final class TaskList {
             if case .permission(let id, _) = command, let decision = PermissionConflict.decision(in: error) {
                 written = .permissionAnswered(wait: id, allow: decision)
             } else {
-                refusals[asked] = "The answer didn’t go. " + why
+                refusals[asked] = visit != nil && Self.deliveryUnconfirmed(error)
+                    ? "Delivery unconfirmed. Check the original conversation before replying again."
+                    : "The answer didn’t go. " + why
                 return false
             }
         }

@@ -91,15 +91,17 @@ On protocol 7 with `agentPresence: 1`, [iPhone build 7](images/iphone-lead-build
 
 ### Talk to the Lead from one iPhone
 
-Start Claude or Codex in the space’s Lead. On the Mac, open **Space Settings › Defaults › Share the Lead conversation with one iPhone…**. Check the space and server, select the approved pairing by name and device ID, then choose **Share Conversation**. This requires a server offering `leadConversationV1`, `directMessagesV1` and agent presence on protocol 7 or later. Each space needs its own approval. The card, task sharing and **Show all my spaces** leave this switch off.
+Start Claude or Codex in the space’s Lead. On the Mac, open **Space Settings › Defaults › Share the Lead conversation with one iPhone…**. Check the space and server, select the approved pairing by name and device ID, then choose **Share Conversation**. This requires a server offering `leadConversationV1` on protocol 7 or later. Each space needs its own approval. The card, task sharing and **Show all my spaces** leave this switch off.
 
 The selected pairing sees one starred **Lead** in the space, even with the card enabled. Other pairings can still see the card if you enabled it. The server stores the space, the Lead’s CLI and status, new final replies to user prompts, questions and the phone’s messages, answers and photos. Review what the Lead can access before sharing. A reply can include sensitive information. Mac prompts, earlier turns, terminal history, tool activity and internal notices stay on the Mac.
 
 Open the star to read the thread and send messages or photos. The Mac waits for the same Lead to be ready. Use **Reply** for a particular open question. A free message leaves the question unanswered. The Lead can direct other tasks with its existing permissions. Local approval dialogs stay on the Mac. The phone checks the owner before allowing a push or merge in a shared permission request. The phone refreshes the conversation while you use the app. It receives no push notifications for this thread.
 
+If the Mac hasn’t offered delivery for two minutes, the thread stays readable and sending pauses. A fresh offer from that same Lead lets you send again. Check **Drafts** for messages that never left this iPhone. When a send has started and its receipt is missing, the phone shows **Delivery unconfirmed** and waits for journal evidence. It won’t resend the message automatically.
+
 Turn sharing off to block new delivery on the Mac immediately. The phone loses server access when the server receives the withdrawal. Offline withdrawals retry when the Mac can contact that server again. A paste already underway can leave text at the prompt, and a message already handed to the CLI cannot be recalled. Check the original session if delivery is uncertain.
 
-A temporary switch away from the Lead can resume on the same process. Stopping or replacing the Lead, changing servers or relaunching Nirux requires a fresh approval. Reopening starts a new thread under the same star. Previous messages and drafts cannot be forwarded to the new thread.
+A temporary switch away from the Lead can resume on the same process. Stopping or replacing the Lead, changing servers or relaunching Nirux requires a fresh approval. Reopening starts a new thread under the same star. Unsent drafts and their photos remain isolated on this iPhone under the original pairing and journal. The new thread cannot read or send them.
 
 ### Messages from a paired iPhone
 

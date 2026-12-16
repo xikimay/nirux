@@ -603,7 +603,7 @@ extension NiruxShellView {
         case .read?: nil
         case .start?, .write?, .resume?: retry
         }
-        let checksMail = center.directServers.contains(journal.server) || journal.retiredAt != nil
+        let checksMail = journal.leadGeneration != nil || center.directServers.contains(journal.server) || journal.retiredAt != nil
         let direct = checksMail ? center.mail[journal.line.key].map { max(soon, $0.next) } : nil
         let asked = version == nil ? center.retryAt[journal.server.absoluteString] : nil
         let holds = [center.retryAt[id], asked, center.turnedDown[journal.server]?.until]

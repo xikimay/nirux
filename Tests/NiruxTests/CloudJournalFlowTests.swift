@@ -519,6 +519,23 @@ final class CloudJournalFlowTests: XCTestCase {
         }
     }
 
+    func testLeadExpiredClaimBlocksDeliveryWithoutRevokingTheThread() throws {
+        try withSharedLead { harness, lead, column, cloud, worker in
+            let shell = harness.shell
+            let journal = try XCTUnwrap(lead.cloudJournal)
+            try hook(.userPromptSubmit, of: column, in: shell)
+            try hook(.stop, of: column, in: shell, saying: "Ready.")
+            let polls = cloud.polls
+            cloud.expireClaim = true
+            cloud.directText = "Expired"
+            sync(harness, until: "the original Lead renews its offer") { cloud.checks == 1 && cloud.polls >= polls + 2 }
+            XCTAssertEqual(cloud.takes, 1)
+            XCTAssertEqual(cloud.deletes, 0)
+            XCTAssertNotNil(shell.leadShare(lead, journal: journal))
+            XCTAssertFalse(worker.input.contains("Expired"))
+        }
+    }
+
     func testLeadRemovalDuringTakeBlocksDeliveryAndSurvivesOffline() throws {
         try withSharedLead { harness, lead, column, cloud, worker in
             let shell = harness.shell
@@ -3098,6 +3115,7 @@ private final class JournalCloud {
     var secret = ""
     var deletes = 0
     var checks = 0
+    var expireClaim = false
     var checkedAnswers: [Int] = []
     var onCheckAnswer: (() throws -> Void)?
     var leadTask = "task_fiction00001"
@@ -3219,6 +3237,7 @@ private final class JournalCloud {
                 return try reply(["head": message])
             case "check":
                 checks += 1
+                if expireClaim { return try reply(["error": "conversation unavailable"], status: 409) }
                 return try reply(["current": true])
             case "take":
                 takes += 1

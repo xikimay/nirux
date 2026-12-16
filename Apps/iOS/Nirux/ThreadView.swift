@@ -4,6 +4,8 @@ import SwiftUI
 struct ThreadTitle: View {
     let task: NiruxCloud.TaskSummary
     let activity: TaskList.Activity
+    let readOnly: Bool
+    private var status: String { readOnly ? "Read-only" : activity.title }
     @AppStorage("animatesInterface") private var animates = true
 
     var body: some View {
@@ -21,7 +23,7 @@ struct ThreadTitle: View {
                 Text(task.role?.kind == .lead ? "Lead · " + (task.space?.name ?? "") : task.title).font(.headline)
                 HStack(spacing: 4) {
                     Image(systemName: task.owner == .mac ? "laptopcomputer" : "cloud")
-                    Text("\(task.owner == .mac ? "Mac" : "Cloud") · \(activity.title)").fontWeight(.medium)
+                    Text("\(task.owner == .mac ? "Mac" : "Cloud") · \(status)").fontWeight(.medium)
                 }
                 .font(.caption)
                 .foregroundStyle(.primary)
@@ -30,7 +32,7 @@ struct ThreadTitle: View {
             .dynamicTypeSize(...DynamicTypeSize.large)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(task.title), \(TaskTitle.line(task, status: nil)), \(activity.title)")
+        .accessibilityLabel("\(task.title), \(TaskTitle.line(task, status: nil)), \(status)")
         .accessibilityAddTraits(.isHeader)
     }
 }
@@ -111,13 +113,16 @@ struct ThreadView: View {
 
     private func delivery(_ line: ThreadHistory.Line) -> ThreadDelivery? {
         guard let id = line.message, let phase = line.phase else {
-            return live.history.receipts[line.moment.id].map(ThreadDelivery.reply)
+            let receipt = live.history.receipts[line.moment.id]
+            if task.requiresLeadAccess, receipt == .missed { return .uncertain }
+            return receipt.map(ThreadDelivery.reply)
         }
         let activation = list.notes.activation
         let cancel: (() -> Void)? = line.mine ? { if list.notes.isActive(activation) { list.cancelDirect(id) } } : nil
         let retry = { if list.notes.isActive(activation) { list.retryDirect(id) } }
         switch phase {
         case .local: return .pending(cancel: cancel)
+        case .unconfirmed: return list.sendingDirect.contains(task.id) ? .pending(cancel: nil) : .uncertain
         case .cancelling:
             if case .retry(let reason) = list.directProblem(id) {
                 return .failed(reason: reason, retry: retry)

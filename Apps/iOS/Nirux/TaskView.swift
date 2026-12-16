@@ -34,6 +34,8 @@ struct TaskView: View {
         _opening = opening
     }
 
+    private var leadReadOnly: Bool { task.requiresLeadAccess && list.destination(task.id) == nil }
+
     private var state: ThreadState {
         ThreadState(
             owner: task.owner, status: live.status ?? TaskList.status(task), waits: task.requiresLeadAccess
@@ -84,7 +86,7 @@ struct TaskView: View {
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbarBackground(HomeBackground.top(scheme), for: .navigationBar)
         .toolbar {
-            ToolbarItem(placement: .principal) { ThreadTitle(task: task, activity: state.activity) }
+            ToolbarItem(placement: .principal) { ThreadTitle(task: task, activity: state.activity, readOnly: leadReadOnly) }
             ToolbarItem(placement: .topBarTrailing) { actions }
         }
         .toolbarVisibility(.hidden, for: .tabBar)
@@ -110,7 +112,10 @@ struct TaskView: View {
     var body: some View {
         let activation = list.notes.activation
         return conversation
-            .task(id: activation) { await live.follow(through: list, activation: activation) }
+            .task(id: task.requiresLeadAccess && phase != .active ? nil : activation) {
+                guard !task.requiresLeadAccess || phase == .active else { return }
+                await live.follow(through: list, activation: activation)
+            }
             .onChange(of: reading) { markRead() }
             .onChange(of: live.digest, initial: true) { review() }
             .onChange(of: opening) { review() }
@@ -245,7 +250,7 @@ struct TaskView: View {
         else if case .direct(let address) = state.input, address.mode == .resume { action = .resumeAndSend(submit) }
         else { action = .send(submit) }
         return ThreadComposer(
-            state: state, reading: reading, note: refusal ?? list.notes.failure ?? live.trouble.map { "Not live: \($0)" },
+            state: state, leadReadOnly: leadReadOnly, reading: reading, note: refusal ?? list.notes.failure ?? live.trouble.map { "Not live: \($0)" },
             draft: draft, photos: pictures,
             choose: {
                 selection = $0

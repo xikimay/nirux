@@ -59,7 +59,7 @@ public struct NiruxCloudClient: Sendable {
         public let leadConversationV1: Bool?
 
         public var offersLeadConversations: Bool {
-            version >= NiruxCloud.Role.firstProtocol && agentPresence == 1 && directMessagesV1 == true && leadConversationV1 == true
+            version >= NiruxCloud.Role.firstProtocol && leadConversationV1 == true
         }
     }
 

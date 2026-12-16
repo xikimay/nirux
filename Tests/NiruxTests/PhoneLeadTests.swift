@@ -1,4 +1,5 @@
 import CryptoKit
+import os
 import NiruxCore
 import XCTest
 @testable import NiruxPhoneModel
@@ -19,7 +20,10 @@ final class PhoneLeadTests: XCTestCase {
         let key = P256.Signing.PrivateKey()
         cloud.pairings = PhonePairings()
         try cloud.pairings.add(.init(phone: phone, keyData: key.rawRepresentation, key: key))
-        let link = PhoneLink(phone, key: key, token: token, transport: { request in try await cloud.answer(request) })
+        let clock = cloud.clock
+        let link = PhoneLink(phone, key: key, token: token, transport: { request in
+            try await cloud.answer(request)
+        }, now: { clock.withLock { $0 } })
         let list = TaskList(link: link, checkOwner: { _ in
             cloud.ownerChecks += 1
             return .cancelled
@@ -139,8 +143,6 @@ final class PhoneLeadTests: XCTestCase {
         let other = try phone(cloud, device: "dev_fiction00002")
         await other.load()
         XCTAssertTrue(other.tasks.isEmpty)
-        cloud.card["space"] = ["id": "garden", "name": "Garden", "order": 1]
-        await list.load()
         cloud.showCard = false
         for key in ["role", "space", "leadConversationV1"] {
             cloud.leads = [lead.filter { $0.key != key }]
@@ -154,7 +156,143 @@ final class PhoneLeadTests: XCTestCase {
         XCTAssertTrue(list.tasks.isEmpty)
     }
 
-    func testRevocationAndReassociationDropTheOldVisitAndQueuedPhotos() async throws {
+    func testDedicatedListingWorksWithoutPresenceAndWinsOverAStaleCard() async throws {
+        let cloud = try LeadFixture()
+        let list = try phone(cloud)
+        cloud.capability = "leadOnly"
+        cloud.card["space"] = ["id": "garden", "name": "Garden", "order": 1]
+        await list.load()
+        let home = list.home(.all, matching: "")
+        XCTAssertEqual(home.agents.count, 1)
+        XCTAssertEqual(home.agents.first?.task?.space?.id, "studio")
+        let binding = try XCTUnwrap(list.leadBinding(for: task))
+        XCTAssertEqual(binding.space, "studio")
+        cloud.noTasks = true
+        await list.load()
+        XCTAssertTrue(list.incomplete)
+        XCTAssertNotNil(list.task(for: binding))
+        XCTAssertNotNil(list.destination(task))
+        XCTAssertEqual(list.home(.all, matching: "").agents.first?.displayID, home.agents.first?.displayID)
+        let old = cloud.leads
+        cloud.leads = []
+        await list.load()
+        XCTAssertNil(list.task(for: binding))
+        cloud.leads = old
+        await list.load()
+        XCTAssertTrue(list.tasks.isEmpty)
+    }
+
+    func testTwoMinuteOfferExpiresWithoutClosingTheThreadOrReplayingDrafts() async throws {
+        let cloud = try LeadFixture()
+        let list = try phone(cloud)
+        await list.load()
+        let row = try XCTUnwrap(list.tasks.first)
+        let binding = try XCTUnwrap(list.leadBinding(for: task))
+        let wait = try XCTUnwrap(list.digests[task]?.question)
+        let initial = list.journal(of: row)
+        cloud.clock.withLock { $0.addTimeInterval(119.99) }
+        let target = try XCTUnwrap(list.destination(task))
+        let message = NiruxCloud.DirectMessage(id: UUID(), to: target, text: "Wait for me", images: [])
+        list.notes.value.edit(message.text, in: task)
+        cloud.clock.withLock { $0.addTimeInterval(0.01) }
+        XCTAssertNil(list.destination(task))
+        XCTAssertNotNil(list.enqueue(message, in: task))
+        let failure = await list.reply("Yes", pictures: [], to: row, target: .wait(wait)) { [wait] }
+        XCTAssertNotNil(failure)
+        await list.load()
+        XCTAssertEqual(list.journal(of: row), initial)
+        XCTAssertNotNil(list.task(for: binding))
+        XCTAssertTrue(list.requests(row).isEmpty)
+        cloud.leads[0]["directMessagesV1"] = nil
+        await list.load()
+        XCTAssertNotNil(list.task(for: binding))
+        XCTAssertEqual(list.notes.value.text(task), message.text)
+        cloud.leads[0]["directMessagesV1"] = ["mode": "send", "target": target.target.uuidString, "seenAt": "2026-12-16T13:02:00.000Z"]
+        await list.load()
+        XCTAssertNotNil(list.destination(task))
+        XCTAssertNotNil(list.task(for: binding))
+        XCTAssertTrue(cloud.writes.isEmpty)
+    }
+
+    func testAnOfferThatExpiresDuringUploadLeavesAnUnsentDraft() async throws {
+        let cloud = try LeadFixture()
+        let list = try phone(cloud)
+        await list.load()
+        let target = try XCTUnwrap(list.destination(task))
+        let image = try XCTUnwrap(NiruxCloud.Picture(id: UUID(), format: .png, bytes: Data([1])))
+        let message = NiruxCloud.DirectMessage(id: UUID(), to: target, text: "Use it", images: [image.id])
+        list.notes.value.edit(message.text, in: task)
+        list.notes.attach([image], in: task, wait: nil)
+        cloud.holdImage = true
+        XCTAssertNil(list.enqueue(message, in: task))
+        try await waitUntil("upload before offer expires") { cloud.held != nil }
+        cloud.clock.withLock { $0.addTimeInterval(120) }
+        cloud.held?.resume()
+        try await waitUntil("draft held after upload") { list.sendingDirect.isEmpty }
+        cloud.holdImage = false
+        cloud.leads[0]["directMessagesV1"] = ["mode": "send", "target": target.target.uuidString, "seenAt": "2026-12-16T13:02:00.000Z"]
+        await list.load()
+        XCTAssertNotNil(list.destination(task))
+        XCTAssertTrue(list.notes.value.letters.isEmpty)
+        let draft = try XCTUnwrap(list.notes.value.recoveredDrafts.first)
+        XCTAssertEqual(draft.text, message.text)
+        XCTAssertEqual(draft.images, [image.id])
+        XCTAssertTrue(list.sendingDirect.isEmpty)
+        XCTAssertEqual(cloud.writes, ["images"])
+    }
+
+    func testServerWithdrawalOfAnOfferNeedsAFreshListingBeforeSendingAgain() async throws {
+        let cloud = try LeadFixture()
+        let list = try phone(cloud)
+        await list.load()
+        let binding = try XCTUnwrap(list.leadBinding(for: task))
+        let target = try XCTUnwrap(list.destination(task))
+        let message = NiruxCloud.DirectMessage(id: UUID(), to: target, text: "Once", images: [])
+        list.notes.value.edit(message.text, in: task)
+        cloud.refuseDirect = true
+        XCTAssertNil(list.enqueue(message, in: task))
+        try await waitUntil("withdrawn offer") { list.sendingDirect.isEmpty }
+        XCTAssertNil(list.destination(task))
+        XCTAssertNotNil(list.task(for: binding))
+        XCTAssertTrue(list.notes.value.letters.isEmpty)
+        let draft = try XCTUnwrap(list.notes.value.recoveredDrafts.first)
+        XCTAssertEqual(draft.task, task)
+        XCTAssertEqual(draft.id, message.id)
+        XCTAssertEqual(draft.text, message.text)
+        XCTAssertEqual(draft.address.target, target.target)
+        cloud.refuseDirect = false
+        await list.load()
+        XCTAssertNotNil(list.destination(task))
+        XCTAssertEqual(list.notes.value.recoveredDrafts, [draft])
+        XCTAssertTrue(list.sendingDirect.isEmpty)
+        XCTAssertEqual(cloud.writes, ["direct"])
+    }
+
+    func testAReceiptLostAfterSubmissionStaysUnconfirmedUntilTheJournalProvesIt() async throws {
+        let cloud = try LeadFixture()
+        let list = try phone(cloud)
+        await list.load()
+        let target = try XCTUnwrap(list.destination(task))
+        let message = NiruxCloud.DirectMessage(id: UUID(), to: target, text: "Once", images: [])
+        list.notes.value.edit(message.text, in: task)
+        cloud.loseReceipt = true
+        XCTAssertNil(list.enqueue(message, in: task))
+        try await waitUntil("unconfirmed direct send") { list.sendingDirect.isEmpty }
+        let stored = list.notes.value
+        XCTAssertEqual(stored.letters.first?.phase, .unconfirmed)
+        var restored = try JSONDecoder().decode(PhoneNotes.self, from: JSONEncoder().encode(stored))
+        XCTAssertNil(restored.nextLetter(task))
+        list.retryDirect(message.id)
+        await list.load()
+        list.setSelected(false)
+        list.setSelected(true)
+        await list.load()
+        XCTAssertEqual(cloud.writes, ["direct"])
+        restored.reconcile(task, journal: [.init(seq: 7, data: .direct(message))])
+        XCTAssertEqual(restored.letters.first?.phase, .recorded(.queued))
+    }
+
+    func testRevocationAndReassociationKeepDraftsIsolatedFromTheNextGeneration() async throws {
         let cloud = try LeadFixture()
         cloud.showCard = false
         let list = try phone(cloud)
@@ -164,11 +302,18 @@ final class PhoneLeadTests: XCTestCase {
         list.notes.value.edit("First only", in: task)
         let message = NiruxCloud.DirectMessage(id: UUID(), to: target, text: "First only", images: [])
         XCTAssertTrue(list.notes.value.stage(message, in: task))
+        let image = try XCTUnwrap(NiruxCloud.Picture(id: UUID(), format: .png, bytes: Data([1])))
+        list.notes.value.edit("Only this question", in: task, wait: "question-1")
+        list.notes.attach([image], in: task, wait: "question-1")
         let first = cloud.leads[0]
         cloud.leads = []
         await list.load()
         XCTAssertNil(list.task(for: binding))
         XCTAssertTrue(list.notes.value.letters.isEmpty)
+        XCTAssertEqual(list.notes.value.recoveredDrafts.first?.text, "First only")
+        XCTAssertEqual(list.notes.value.text(task, wait: "question-1"), "Only this question")
+        XCTAssertEqual(list.notes.value.pictures(task, wait: "question-1"), [image.id])
+        XCTAssertTrue(list.notes.missing([image.id]).isEmpty)
         cloud.leads = [first]
         await list.load()
         XCTAssertNil(list.destination(task))
@@ -180,6 +325,19 @@ final class PhoneLeadTests: XCTestCase {
         await list.load()
         XCTAssertNil(list.destination(task))
         XCTAssertNil(list.digests[task])
+        let newID = "task_fiction00002"
+        let newTarget = UUID().uuidString
+        access["target"] = newTarget
+        changed["leadConversationV1"] = access
+        changed["id"] = newID
+        changed["directMessagesV1"] = ["mode": "send", "target": newTarget, "seenAt": "2026-12-16T13:00:00.000Z"]
+        cloud.leads = [changed]
+        await list.load()
+        XCTAssertNotNil(list.destination(newID))
+        XCTAssertEqual(list.leadBinding(for: newID)?.agentID, binding.agentID)
+        XCTAssertNil(list.task(for: binding))
+        XCTAssertFalse(list.notes.value.hasDraft(newID))
+        XCTAssertFalse(list.notes.value.owns(image.id, in: newID))
         XCTAssertTrue(cloud.writes.isEmpty)
     }
 
@@ -293,6 +451,10 @@ final class PhoneLeadTests: XCTestCase {
 private final class LeadFixture {
     let fixture: [String: Any]
     var pairings = PhonePairings()
+    let clock: OSAllocatedUnfairLock<Date>
+    var noTasks = false
+    var loseReceipt = false
+    var refuseDirect = false
     var capability = "protocol"
     var leads: [[String: Any]]
     var card: [String: Any]
@@ -312,6 +474,7 @@ private final class LeadFixture {
     var held: CheckedContinuation<Void, Never>?
 
     init() throws {
+        clock = .init(initialState: try Date("2026-12-16T13:00:00.000Z", strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .appending(path: "Fixtures/lead-conversation.json")
         fixture = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
@@ -362,15 +525,21 @@ private final class LeadFixture {
         XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer test")
         switch url.path {
         case "/protocol":
+            if capability == "leadOnly" { return try json(["version": 7, "leadConversationV1": true]) }
             return try json(try XCTUnwrap(fixture[capability]))
-        case "/tasks": return try json(["tasks": rows, "agents": showCard ? [card] : []])
+        case "/tasks":
+            if noTasks { throw URLError(.badServerResponse) }
+            return try json(["tasks": rows, "agents": showCard ? [card] : []])
         case "/leads":
             leadReads += 1
             return try json(leads)
         default: break
         }
         headers.append(request.value(forHTTPHeaderField: "X-Nirux-Lead"))
-        XCTAssertTrue(url.path.hasPrefix("/tasks/task_fiction00001/"))
+        let requested = url.pathComponents[2]
+        let row = try XCTUnwrap(leads.first { $0["id"] as? String == requested })
+        let access = try XCTUnwrap(row["leadConversationV1"] as? [String: String])
+        XCTAssertEqual(request.value(forHTTPHeaderField: "X-Nirux-Lead"), access["generation"]?.lowercased())
         if url.path.contains("/images/") {
             writes.append("images")
             if holdImage { await withCheckedContinuation { held = $0 } }
@@ -396,6 +565,8 @@ private final class LeadFixture {
         writes.append(url.lastPathComponent)
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any])
         if url.lastPathComponent == "direct" {
+            if loseReceipt { throw URLError(.networkConnectionLost) }
+            if refuseDirect { return (Data(), HTTPURLResponse(url: url, statusCode: 409, httpVersion: nil, headerFields: nil)!) }
             let message = try XCTUnwrap(body["message"] as? [String: Any])
             return try json(["id": try XCTUnwrap(message["id"]), "state": "queued"])
         }

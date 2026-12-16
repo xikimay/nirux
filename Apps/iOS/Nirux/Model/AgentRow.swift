@@ -5,6 +5,7 @@ struct AgentBinding: Hashable, Sendable {
     let server: URL
     let device: String
     let agentID: String
+    let space: String?
     let taskID: String
     let visit: UUID?
 }
@@ -19,6 +20,13 @@ enum AgentRow: Identifiable {
         case .card(let card): card.id
         }
     }
+
+    struct DisplayID: Hashable {
+        let agent: String
+        let space: String?
+    }
+
+    var displayID: DisplayID { .init(agent: id, space: isLead ? space?.id : nil) }
 
     var task: NiruxCloud.TaskSummary? {
         if case .journal(_, let task) = self { task } else { nil }
@@ -65,16 +73,18 @@ struct PhoneSessions {
     let scopes: [String: NiruxCloud.LeadScope]
 
     init(
-        _ listing: NiruxCloudClient.PhoneListing, leads: [NiruxCloud.TaskSummary] = [], device: String = "",
+        _ listing: NiruxCloudClient.PhoneListing?, leads: [NiruxCloud.TaskSummary] = [], device: String = "",
         known: [String: NiruxCloud.LeadScope] = [:], retired: Set<String> = []
     ) {
-        let byTask = Dictionary(grouping: listing.tasks, by: \.id)
-        let privateIDs = Set(listing.tasks.filter(\.requiresLeadAccess).map(\.id)).union(leads.map(\.id)).union(known.keys)
-        let profiles = Dictionary(grouping: listing.agents, by: \.id)
-        let links = Dictionary(grouping: listing.agents.compactMap(\.taskId), by: { $0 })
+        let rows = listing?.tasks ?? []
+        let profilesOnMac = listing?.agents ?? []
+        let byTask = Dictionary(grouping: rows, by: \.id)
+        let privateIDs = Set(rows.filter(\.requiresLeadAccess).map(\.id)).union(leads.map(\.id)).union(known.keys)
+        let profiles = Dictionary(grouping: profilesOnMac, by: \.id)
+        let links = Dictionary(grouping: profilesOnMac.compactMap(\.taskId), by: { $0 })
         var linked: [String: NiruxCloud.AgentPresence] = [:]
         var cards: [NiruxCloud.AgentPresence] = []
-        for agent in listing.agents where profiles[agent.id]?.count == 1 {
+        for agent in profilesOnMac where profiles[agent.id]?.count == 1 {
             guard let id = agent.taskId, let rows = byTask[id] else {
                 cards.append(agent)
                 continue
@@ -89,7 +99,7 @@ struct PhoneSessions {
             linked[id] = agent
         }
         var seen: Set<String> = []
-        let ordinary = listing.tasks.compactMap { row -> NiruxCloud.TaskSummary? in
+        let ordinary = rows.compactMap { row -> NiruxCloud.TaskSummary? in
             guard !privateIDs.contains(row.id), seen.insert(row.id).inserted else { return nil }
             guard let profile = linked[row.id] else { return links[row.id] == nil ? row : nil }
             var task = row
@@ -102,20 +112,18 @@ struct PhoneSessions {
         var scopes: [String: NiruxCloud.LeadScope] = [:]
         var identities = linked.mapValues(\.id)
         let shared = leads.filter { row in
-            guard listing.complete, let scope = NiruxCloud.LeadScope(row, device: device),
+            guard let scope = NiruxCloud.LeadScope(row, device: device),
                   byTask[row.id] == nil, links[row.id] == nil, !retired.contains(row.id),
                   !known.values.contains(where: {
-                      $0.task != row.id && ($0.access.generation == scope.access.generation || $0.access.target == scope.access.target)
+                      ($0.task != row.id && ($0.access.generation == scope.access.generation || $0.access.target == scope.access.target))
+                          || ($0.access.identity == scope.access.identity && $0.space != scope.space)
                   }),
                   known[row.id].map({ $0 == scope }) ?? true,
                   leads.count(where: { $0.id == row.id || $0.space?.id == scope.space }) == 1,
                   bindings.count(where: {
                       $0.identity == scope.access.identity || $0.generation == scope.access.generation || $0.target == scope.access.target
                   }) == 1 else { return false }
-            let matching = listing.agents.filter { $0.isLead && ($0.id == scope.access.identity || $0.space.id == scope.space) }
-            guard matching.isEmpty || (matching.count == 1 && matching[0].id == scope.access.identity && matching[0].space == row.space)
-            else { return false }
-            cards.removeAll { $0.id == scope.access.identity }
+            cards.removeAll { $0.isLead && ($0.id == scope.access.identity || $0.space.id == scope.space) }
             identities[row.id] = scope.access.identity
             scopes[row.id] = scope
             return true

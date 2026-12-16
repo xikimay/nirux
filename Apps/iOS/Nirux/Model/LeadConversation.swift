@@ -35,7 +35,7 @@ extension TaskList {
     func canAnswer(_ row: NiruxCloud.TaskSummary, wait: NiruxCloud.Wait, command: NiruxCloud.Command) -> Bool {
         guard row.requiresLeadAccess || notes.value.leadScopes?[row.id] != nil else { return true }
         guard currentLead(row), !unread.contains(row.id),
-              tasks.first(where: { $0.id == row.id })?.directMessagesV1?.mode == .send,
+              destination(row.id) != nil,
               digests[row.id]?.current.contains(wait) == true else { return false }
         switch (wait.ask, command) {
         case (.reply, .message(let text, wait.id?, let images)):
@@ -64,9 +64,12 @@ extension TaskList {
                 return try await operation(bound)
             }
         } catch let failure as NiruxCloudClient.Failure {
-            if let visit, visits[task] == visit, case .answered(let status, let reason) = failure,
-               status == 403 || reason == "conversation unavailable" {
-                withdrawLead(task)
+            if let visit, visits[task] == visit {
+                switch failure {
+                case .answered(403, _): withdrawLead(task)
+                case .answered(409, _): pauseLeadDelivery(task)
+                default: break
+                }
             }
             throw failure
         }

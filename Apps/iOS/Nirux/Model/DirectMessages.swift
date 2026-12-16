@@ -6,7 +6,8 @@ extension TaskList {
         guard let task = tasks.first(where: { $0.id == id }), !task.requiresLeadAccess || currentLead(task), task.owner == .mac, task.wanted == .mac,
               task.agent == "claude" || task.agent == "codex",
               Self.status(task) != .stopped || task.directMessagesV1?.mode == .resume else { return nil }
-        return task.directMessagesV1
+        guard let address = task.directMessagesV1, !task.requiresLeadAccess || link.offersLeadDelivery(address) else { return nil }
+        return address
     }
 
     func enqueue(_ message: NiruxCloud.DirectMessage, in task: String) -> String? {
@@ -141,7 +142,9 @@ extension TaskList {
         _ letter: PhoneNotes.Letter, activation: UUID, visit: LeadVisit?, _ operation: @escaping @Sendable (NiruxCloudClient) async throws -> Result
     ) async throws -> Result {
         guard notes.isActive(activation) else { throw CancellationError() }
-        return try await withJournal(letter.task, activation: activation, visit: visit) { client in
+        return try await withJournal(letter.task, activation: activation, visit: visit, checking: {
+            visit == nil || self.canTransfer(letter, activation: activation)
+        }) { client in
             try Task.checkCancellation()
             guard await self.canTransfer(letter, activation: activation) else { throw CancellationError() }
             do {
@@ -158,13 +161,17 @@ extension TaskList {
     }
 
     private func flush(_ task: String, activation: UUID) async {
-        defer { sendingDirect.remove(task) }
         let visit = visits[task]
+        defer {
+            sendingDirect.remove(task)
+            if let visit, visits[task] == visit, destination(task) == nil { notes.value.holdLeadDrafts(in: task) }
+        }
         while !Task.isCancelled, notes.isActive(activation), visits[task] == visit, let letter = nextDirect(task) {
             let saved = await notes.checkpoint()
             guard notes.isActive(activation) else { return }
             guard nextDirect(task) == letter else { continue }
             guard saved else {
+                if visit != nil { notes.value.holdLeadDrafts(in: task) }
                 localFailures[letter.id] = "Couldn’t save on this iPhone. Retry before closing."
                 return
             }
@@ -177,7 +184,18 @@ extension TaskList {
                     for picture in notes.pictures(message.images) {
                         try await callDirect(letter, activation: activation, visit: visit) { try await $0.upload(picture, to: task) }
                     }
-                    receipt = try await callDirect(letter, activation: activation, visit: visit) { try await $0.direct(message, to: task) }
+                    if let visit {
+                        guard canTransfer(letter, activation: activation), visits[task] == visit else { return }
+                        guard notes.commit({ $0.beginLeadSend(letter) }) else {
+                            notes.value.failed(letter, reason: "Couldn’t save the message before sending.")
+                            return
+                        }
+                        receipt = try await withJournal(task, activation: activation, visit: visit, checking: {
+                            message.matches(self.destination(task))
+                        }) { try await $0.direct(message, to: task) }
+                    } else {
+                        receipt = try await callDirect(letter, activation: activation, visit: nil) { try await $0.direct(message, to: task) }
+                    }
                 }
                 // A completed POST belongs to its original storage even if the user switched away.
                 guard notes.belongs(to: link.phone), visits[task] == visit, receipt.id == letter.id else { return }
@@ -189,6 +207,16 @@ extension TaskList {
             } catch {
                 guard notes.isActive(activation) else { return }
                 let why = reading(error)
+                if let visit, letter.phase == .local {
+                    guard visits[task] == visit else { return }
+                    if nextDirect(task) == letter {
+                        notes.value.failed(letter, reason: why)
+                    } else if case NiruxCloudClient.Failure.answered(let status, _) = error,
+                              [400, 409, 413, 415, 422].contains(status) {
+                        notes.value.received(.init(letter.id, .refused), in: task)
+                    }
+                    continue
+                }
                 guard nextDirect(task) == letter else { continue }
                 if letter.phase == .local, case NiruxCloudClient.Failure.answered(let status, _) = error,
                    [400, 409, 413, 415, 422].contains(status) {

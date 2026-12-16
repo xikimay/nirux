@@ -103,7 +103,15 @@ extension NiruxShellView {
                 }
             } catch NiruxCloudClient.Failure.answered(let status, _) where [403, 404, 409].contains(status) {
                 if journal.leadGeneration != nil, task.cloudJournal?.line.key == line {
-                    stopSharingLead(in: task.profileID)
+                    box.receipt = nil
+                    // An expired offer and withdrawn access can both refuse a delivery.
+                    do {
+                        _ = try await client.journal(id, after: journal.line.runner?.seen ?? 0)
+                    } catch NiruxCloudClient.Failure.answered(let readStatus, _) where [403, 404, 409].contains(readStatus) {
+                        if task.cloudJournal?.line.key == line { stopSharingLead(in: task.profileID) }
+                    } catch {
+                        box.next = Date().addingTimeInterval(min(10, center.retryDelay))
+                    }
                 } else if status == 409 {
                     box.receipt = nil
                 } else {
