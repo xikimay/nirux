@@ -241,6 +241,7 @@ final class TaskList {
 
     /// Whether `wait` of `task` is one of `waits` that still asks.
     func asks(_ wait: NiruxCloud.Wait, in task: NiruxCloud.TaskSummary, among waits: [NiruxCloud.Wait]) -> Bool {
+        if task.requiresLeadAccess, !currentLead(task) || destination(task.id) == nil { return false }
         if case .reply = wait.ask, unread.contains(task.id) { return false }
         return waits.contains(wait) && !isAnswered(wait, in: task)
     }

@@ -314,7 +314,7 @@ final class PhoneLeadTests: XCTestCase {
         ]]
         await list.load()
         let home = list.home(.all, matching: "")
-        XCTAssertEqual(list.tasks.filter { $0.role == nil }.map(\.id), [paper])
+        XCTAssertEqual(home.history.flatMap(\.tasks).map(\.id), [paper])
         XCTAssertEqual(home.agents.count, 1)
         let lead = try XCTUnwrap(home.agents.first?.task)
         XCTAssertEqual(lead.id, task)
@@ -332,9 +332,38 @@ final class PhoneLeadTests: XCTestCase {
         XCTAssertEqual(remaining.agents.first?.displayID, home.agents.first?.displayID)
         XCTAssertNil(list.leadBinding(for: task))
         XCTAssertTrue(list.journal(of: lead).isEmpty)
-        XCTAssertEqual(list.tasks.map(\.id), [paper])
+        XCTAssertEqual(remaining.historyCount, 1)
         XCTAssertEqual(cloud.headers, [generation, generation])
         XCTAssertTrue(cloud.writes.isEmpty)
+    }
+
+    func testAnOpenLeadReplyTracksTheCurrentOffer() async throws {
+        let cloud = try LeadFixture()
+        let list = try phone(cloud)
+        await list.load()
+        let lead = try XCTUnwrap(list.tasks.first)
+        let wait = try XCTUnwrap(list.requests(lead).first?.wait)
+        list.notes.value.edit("Oui", in: task, wait: wait.id)
+        XCTAssertTrue(list.asks(wait, in: lead, among: list.waits(lead)))
+
+        let offered = cloud.leads
+        cloud.leads[0]["directMessagesV1"] = nil
+        await list.load()
+        XCTAssertTrue(list.currentLead(lead))
+        XCTAssertEqual(list.digests[task]?.question, wait)
+        XCTAssertFalse(list.asks(wait, in: lead, among: list.waits(lead)))
+        let refusal = await list.reply("Oui", pictures: [], to: lead, target: .wait(wait)) { list.waits(lead) }
+        XCTAssertNotNil(refusal)
+
+        cloud.leads = offered
+        await list.load()
+        XCTAssertTrue(list.asks(wait, in: lead, among: list.waits(lead)))
+        XCTAssertEqual(list.notes.value.text(task, wait: wait.id), "Oui")
+        XCTAssertTrue(cloud.writes.isEmpty)
+
+        cloud.leads = []
+        await list.load()
+        XCTAssertFalse(list.asks(wait, in: lead, among: [wait]))
     }
 
     func testTwoMinuteOfferExpiresWithoutClosingTheThreadOrReplayingDrafts() async throws {
