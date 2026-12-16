@@ -47,7 +47,7 @@ extension NiruxShellView {
         }
         if managesSpaces { return taskSpaceTool(request.tool, arguments, from: caller, answer: answer) }
         if PlanTools.taskNames.contains(request.tool) { return taskSteps(arguments, from: caller, answer: answer) }
-        if notesProduct { return taskProductNote(arguments, from: caller, answer: answer) }
+        if notesProduct { return taskProductNote(arguments, from: caller, askedIn: request.spaceID, answer: answer) }
         if let problem = LeadTools.problem(tool: request.tool, arguments: arguments, subtask: true) { return answer(problem, true) }
         let subtasks = subtasks(of: caller)
         let place = subtaskPlace(of: caller)

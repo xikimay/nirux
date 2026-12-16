@@ -13,9 +13,14 @@ extension NiruxShellView {
         }
     }
 
-    func taskProductNote(_ arguments: [String: Any], from caller: WorkspaceState, answer: @escaping LeadAnswer) {
+    /// Numbers repeat between spaces: a note asked in one is never written in the next.
+    func taskProductNote(_ arguments: [String: Any], from caller: WorkspaceState, askedIn spaceID: String?, answer: @escaping LeadAnswer) {
         Self.answering(answer) {
-            try writeProduct(inSpace: caller.profileID) { try $0.learn(arguments, session: caller.id, at: Date()) }
+            guard spaceID == caller.profileID else {
+                throw ProductRegister.Problem("Nothing was noted: your session changed space since it asked, and the same number can be "
+                    + "another task here. Check with the user which task you work for.")
+            }
+            return try writeProduct(inSpace: caller.profileID) { try $0.learn(arguments, session: caller.id, at: Date()) }
         }
     }
 

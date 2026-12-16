@@ -85,7 +85,7 @@ A brief the Lead proposed is the user’s to take. Until then nothing works on i
 | `propose_product` | the Lead | a new brief, or another one for a task not taken yet |
 | `product_note` | the Lead, a linked session’s agent | a note: a decision, or what the session learned |
 
-They are listed to the Lead once the space’s Product holds a task, and to an agent while its session is linked to one of the space it is in. No tool checks a criterion, moves a stage or confirms a delivery. `read_product` tells what the journal holds: it asks GitHub nothing.
+They are listed to the Lead once the space’s Product holds a task, and to an agent while its session is linked to one of the space it is in. A note its session asked for before it changed space is refused. No tool checks a criterion, moves a stage or confirms a delivery. `read_product` tells what the journal holds: it asks GitHub nothing.
 
 The next session of a task reads its latest ten notes in its handover, under the brief. They stay out of the task sheet and of the day plan, so a new note never makes a planned brief look changed.
 
