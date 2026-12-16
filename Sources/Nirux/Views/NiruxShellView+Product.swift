@@ -124,7 +124,7 @@ extension NiruxShellView {
             return
         }
         do {
-            let saved = try store.update { try $0.attach(.init(id: workspaceID, title: workspace.title), to: id) }
+            let saved = try store.update { try $0.record(.session(id: workspaceID, title: workspace.title), on: id, at: Date()) }
             if let productRegister, productRegister.space.id == spaceID {
                 productRegister.show(saved, selecting: id)
             }

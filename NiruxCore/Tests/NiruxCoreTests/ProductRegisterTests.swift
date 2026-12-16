@@ -9,7 +9,7 @@ struct ProductRegisterTests {
 
     @Test func delegationReadsTheCurrentBriefAndKeepsOnlyOpenStepsInBothChoices() throws {
         var register = ProductRegister()
-        try register.add(.init(title: "A", detail: "Before"), id: id)
+        try register.add(.init(title: "A", detail: "Before"), id: id, at: now)
         let item = try #require(register.item(id))
         var plan = Plan()
         try plan.add(.init(id: item.dayID, kind: .todo, title: item.brief.title, by: .user, at: 1, detail: item.delegationDetail), to: .top)
@@ -18,53 +18,58 @@ struct ProductRegisterTests {
         }
         try plan.check("Done", by: .user, at: 3)
         let line = try #require(plan.line(item.dayID))
-        try register.edit(id, brief: .init(title: "B", criterion: "Both reply"))
-        try register.verify(id, passed: false, note: "One missing", at: now)
+        try register.edit(id, brief: .init(title: "B", criteria: ["Both reply"]), at: now)
+        try register.check(id, "Both reply", false, "One missing", at: now)
         let choice = try register.delegation(for: id, from: line)
         #expect(choice.current == "B\n\nDelivery criterion\nBoth reply\n\nFailed verification\nOne missing\n\n- First\n- Last")
         #expect(choice.planned == "A\n\nBefore\n\n- First\n- Last")
         #expect(choice.planned == line.taskDescription)
         #expect(throws: Problem.self) { try register.delegation(for: UUID(), from: line) }
-        try register.verify(id, passed: true, note: "Both replied", at: now)
-        try register.deliver(id, version: "1.0", at: now)
+        try register.check(id, "Both reply", true, "Both replied", at: now)
+        try register.record(.delivered(version: "1.0"), on: id, at: now)
         #expect(throws: Problem("This task has already been delivered.")) { try register.delegation(for: id, from: line) }
     }
 
     @Test func aBriefCanStartBeforeItsCriterionAndNeedsFreshEvidenceToShip() throws {
         var register = ProductRegister()
         var brief = ProductRegister.Brief(title: "Pair two Macs")
-        try register.add(brief, id: id)
+        try register.add(brief, id: id, at: now)
         #expect(register.item(id)?.stage == .brief)
         #expect(register.item(id)?.delegation == brief.title)
-        let first = ProductRegister.Session(id: "ios", title: "Pairing")
-        try register.attach(first, to: id)
+        let first = ProductTask.Change.session(id: "ios", title: "Pairing")
+        try register.record(first, on: id, at: now)
         #expect(register.item(id)?.stage == .build)
-        #expect(throws: Problem.self) { try register.verify(id, passed: true, note: "works", at: now) }
-        brief.criterion = "Replies go to the right Mac"
-        try register.edit(id, brief: brief)
-        #expect(throws: Problem.self) { try register.verify(id, passed: true, note: "\n ", at: now) }
-        try register.verify(id, passed: false, note: "Wrong Mac", at: now)
+        let criterion = "Replies go to the right Mac"
+        #expect(throws: Problem.self) { try register.check(id, criterion, true, "works", at: now) }
+        brief.criteria = [.init(criterion)]
+        try register.edit(id, brief: brief, at: now)
+        #expect(throws: Problem.self) { try register.check(id, criterion, true, "\n ", at: now) }
+        try register.check(id, criterion, false, "Wrong Mac", at: now)
         #expect(register.item(id)?.delegation.contains("Wrong Mac") == true)
-        #expect(throws: Problem.self) { try register.deliver(id, version: "v1", at: now) }
-        try register.verify(id, passed: true, note: "Device A", at: now)
-        try register.attach(first, to: id)
+        #expect(register.item(id)?.stage == .build)
+        #expect(throws: Problem.self) { try register.record(.delivered(version: "v1"), on: id, at: now) }
+        try register.check(id, criterion, true, "Device A", at: now)
+        let checked = register.item(id)?.events
+        try register.record(first, on: id, at: now)
+        try register.edit(id, brief: brief, at: now)
+        #expect(register.item(id)?.events == checked, "what changes nothing adds nothing")
         brief.priority = .high
-        try register.edit(id, brief: brief)
+        try register.edit(id, brief: brief, at: now)
         #expect(register.item(id)?.stage == .proof)
-        try register.attach(.init(id: "mac", title: "Routing"), to: id)
+        try register.record(.session(id: "mac", title: "Routing"), on: id, at: now)
         #expect(register.item(id)?.sessions.count == 2)
-        #expect(throws: Problem.self) { try register.deliver(id, version: "v1", at: now) }
-        try register.verify(id, passed: true, note: "Device B", at: now)
-        brief.criterion += " even with duplicate names"
-        try register.edit(id, brief: brief)
+        #expect(throws: Problem.self) { try register.record(.delivered(version: "v1"), on: id, at: now) }
+        try register.check(id, criterion, true, "Device B", at: now)
+        brief.detail = "Even with duplicate names"
+        try register.edit(id, brief: brief, at: now)
         #expect(register.item(id)?.check == nil)
-        #expect(throws: Problem.self) { try register.deliver(id, version: "v1", at: now) }
-        try register.verify(id, passed: true, note: "Two identical names", at: now)
-        #expect(throws: Problem.self) { try register.deliver(id, version: " ", at: now) }
-        try register.deliver(id, version: "v1", at: now)
+        #expect(throws: Problem.self) { try register.record(.delivered(version: "v1"), on: id, at: now) }
+        try register.check(id, criterion, true, "Two identical names", at: now)
+        #expect(throws: Problem.self) { try register.record(.delivered(version: " "), on: id, at: now) }
+        try register.record(.delivered(version: "v1"), on: id, at: now)
         #expect(register.item(id)?.stage == .delivered)
         #expect(register.item(id)?.checks.count == 4)
-        #expect(throws: Problem.self) { try register.edit(id, brief: brief) }
+        #expect(throws: Problem.self) { try register.edit(id, brief: brief, at: now) }
     }
 
     @Test func prerequisitesAreAcyclicAndOnlyDeliveryReleasesTheNextCheck() throws {
@@ -72,32 +77,35 @@ struct ProductRegisterTests {
         let next = UUID()
         let last = UUID()
         for task in [id, next, last] {
-            try register.add(.init(title: "Pair", criterion: "Still paired"), id: task)
+            try register.add(.init(title: "Pair", criteria: ["Still paired"]), id: task, at: now)
         }
-        try register.setPrerequisites([id], for: next)
-        try register.setPrerequisites([next], for: last)
-        #expect(throws: Problem.self) { try register.setPrerequisites([last], for: id) }
-        #expect(throws: Problem.self) { try register.setPrerequisites([UUID()], for: id) }
-        try register.verify(id, passed: true, note: "On device", at: now)
-        #expect(throws: Problem.self) { try register.verify(next, passed: true, note: "Too early", at: now) }
-        try register.deliver(id, version: "1.0", at: now)
-        try register.verify(next, passed: true, note: "On device", at: now)
+        try register.record(.after(tasks: [id]), on: next, at: now)
+        try register.record(.after(tasks: [next]), on: last, at: now)
+        #expect(throws: Problem.self) { try register.record(.after(tasks: [last]), on: id, at: now) }
+        #expect(throws: Problem.self) { try register.record(.after(tasks: [UUID()]), on: id, at: now) }
+        try register.check(id, "Still paired", true, "On device", at: now)
+        #expect(throws: Problem("Deliver P-1 first.")) { try register.check(next, "Still paired", true, "Too early", at: now) }
+        try register.record(.delivered(version: "1.0"), on: id, at: now)
+        try register.check(next, "Still paired", true, "On device", at: now)
         #expect(register.item(next)?.stage == .proof)
-        #expect(throws: Problem.self) { try register.verify(last, passed: true, note: "Too early", at: now) }
+        #expect(throws: Problem.self) { try register.check(last, "Still paired", true, "Too early", at: now) }
+        try register.record(.dropped(why: "Not this quarter"), on: next, at: now)
+        try register.check(last, "Still paired", true, "Nothing to wait for", at: now)
     }
 
     @Test func linksAreOptionalAndUniqueAcrossAliases() throws {
         var register = ProductRegister()
         let linked = ProductRegister.Brief(title: "A", linearURL: "https://linear.app/team/issue/AB-123/old-title")
-        try register.add(linked, id: id)
+        try register.add(linked, id: id, at: now)
         #expect(register.item(id)?.matches("ab-123") == true)
         let other = UUID()
-        try register.add(.init(title: "B"), id: other)
+        try register.add(.init(title: "B"), id: other, at: now)
         for link in ["https://linear.app/team/issue/ab-123", "https://linear.app.evil/team/issue/AB-124", "file:///Users"] {
-            #expect(throws: Problem.self) { try register.edit(other, brief: .init(title: "C", linearURL: link)) }
+            #expect(throws: Problem.self) { try register.edit(other, brief: .init(title: "C", linearURL: link), at: now) }
         }
-        #expect(register.item(other)?.brief.title == "B")
-        #expect(throws: Problem.self) { try register.add(.init(title: " \n"), id: UUID()) }
+        #expect(throws: Problem.self) { try register.record(.linked(url: linked.linearURL), on: other, at: now) }
+        #expect(register.item(other)?.brief.title == "B", "a refused edit changes nothing")
+        #expect(throws: Problem.self) { try register.add(.init(title: " \n"), id: UUID(), at: now) }
     }
 
     @Test func durableAndNeverOverwritesAnUnreadableOrNewerRegister() throws {
@@ -105,16 +113,21 @@ struct ProductRegisterTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         let url = dir.appendingPathComponent("product.json")
         let store = ProductRegister.Store(fileURL: url)
-        let saved = try store.update { try $0.add(.init(title: "A"), id: id) }
+        let saved = try store.update { try $0.add(.init(title: "A"), id: id, at: now) }
         #expect(try store.load() == saved)
         let limited = ProductRegister.Store(fileURL: url, maxBytes: 2)
-        #expect(throws: Problem.self) { try limited.update { try $0.add(.init(title: "B"), id: UUID()) } }
+        #expect(throws: Problem.self) { try limited.update { try $0.add(.init(title: "B"), id: UUID(), at: now) } }
         #expect(try store.load() == saved)
-        for input in ["{", #"{"schemaVersion":2,"register":{"items":[]}}"#] {
+        for input in ["{", #"{"schemaVersion":3,"register":{"items":[]}}"#] {
             let bytes = Data(input.utf8)
             try bytes.write(to: url)
-            #expect(throws: Problem.self) { try store.update { try $0.add(.init(title: "B"), id: UUID()) } }
+            #expect(throws: Problem.self) { try store.update { try $0.add(.init(title: "B"), id: UUID(), at: now) } }
             #expect(try Data(contentsOf: url) == bytes)
         }
+    }
+}
+extension ProductRegister {
+    mutating func check(_ id: UUID, _ criterion: String, _ passed: Bool, _ note: String, at date: Date) throws {
+        try record(.checked(criterion: criterion, passed: passed, seen: .init(note: note)), on: id, at: date)
     }
 }

@@ -17,7 +17,7 @@ final class ProductDelegationTests: XCTestCase {
             let plan = try XCTUnwrap(shell.planStore(ofSpace: space.id))
             let store = try XCTUnwrap(ProductRegister.Store(spaceID: space.id))
             let id = UUID()
-            let saved = try store.update { try $0.add(.init(title: "A", detail: "First draft", criterion: "Pass"), id: id) }
+            let saved = try store.update { try $0.add(.init(title: "A", detail: "First draft", criteria: ["Pass"]), id: id, at: Date()) }
             let item = try XCTUnwrap(saved.item(id))
             try shell.planProduct(item, in: space.id, at: Date())
             try body(harness, store, item, plan)
@@ -34,8 +34,10 @@ final class ProductDelegationTests: XCTestCase {
 
     nonisolated private static func deliver(_ id: UUID, in store: ProductRegister.Store) throws {
         try store.update {
-            try $0.verify(id, passed: true, note: "Passed", at: Date())
-            try $0.deliver(id, version: "1.0", at: Date())
+            for criterion in $0.item(id)?.brief.criteria ?? [] {
+                try $0.record(.checked(criterion: criterion.text, passed: true, seen: .init(note: "Passed")), on: id, at: Date())
+            }
+            try $0.record(.delivered(version: "1.0"), on: id, at: Date())
         }
     }
 
@@ -45,7 +47,7 @@ final class ProductDelegationTests: XCTestCase {
                 try $0.add(.init(id: "step", kind: .step, title: "Test both Macs", by: .user, at: 1), to: .under(item.dayID))
             }
             let before = plan.load().plan
-            try store.update { try $0.edit(item.id, brief: .init(title: "B", detail: "Revised", criterion: "Both reply")) }
+            try store.update { try $0.edit(item.id, brief: .init(title: "B", detail: "Revised", criteria: ["Both reply"]), at: Date()) }
             let panel = try open(item.dayID, in: harness)
             XCTAssertEqual(panel.descriptionView.string, "B\n\nRevised\n\nDelivery criterion\nBoth reply\n\n- Test both Macs")
             XCTAssertEqual(panel.planLine, item.dayID)
@@ -85,7 +87,7 @@ final class ProductDelegationTests: XCTestCase {
             panel.descriptionView.string = "My draft"
             var submitted: String?
             panel.onStart = { submitted = $0.description }
-            try store.update { try $0.edit(item.id, brief: .init(title: "B")) }
+            try store.update { try $0.edit(item.id, brief: .init(title: "B"), at: Date()) }
             harness.alertResponses = [.alertSecondButtonReturn]
             panel.startAction(nil)
             XCTAssertNil(submitted)
@@ -182,7 +184,7 @@ final class ProductDelegationTests: XCTestCase {
             let shell = harness.shell
             shell.showProductRegister()
             let view = try XCTUnwrap(shell.productRegister)
-            try store.update { try $0.edit(item.id, brief: .init(title: "B", criterion: "Both reply")) }
+            try store.update { try $0.edit(item.id, brief: .init(title: "B", criteria: ["Both reply"]), at: Date()) }
             view.delegate(item)
             let panel = try XCTUnwrap(shell.newTaskPanel)
             harness.waitUntil("the sheet knows its repository") { panel.info != nil }
