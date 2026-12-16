@@ -26,10 +26,10 @@ struct NiruxCloudDigestTests {
         """#)
         let digest = NiruxCloud.Digest(journal)
         #expect(digest.waits == [
-            NiruxCloud.Wait(id: "w2", ask: .permission(tool: "Bash", summary: "swift test"), answered: false),
-            NiruxCloud.Wait(id: "w3", ask: .reply(said: "Ship it?"), answered: false),
-            NiruxCloud.Wait(id: "w4", ask: .permission(tool: "Write", summary: "notes.md"), answered: true),
-            NiruxCloud.Wait(id: "w5", ask: .reply(said: "Which branch?"), answered: true)
+            NiruxCloud.Wait(id: "w2", ask: .permission(tool: "Bash", summary: "swift test"), answered: false, opened: 5),
+            NiruxCloud.Wait(id: "w3", ask: .reply(said: "Ship it?"), answered: false, opened: 8),
+            NiruxCloud.Wait(id: "w4", ask: .permission(tool: "Write", summary: "notes.md"), answered: true, opened: 9),
+            NiruxCloud.Wait(id: "w5", ask: .reply(said: "Which branch?"), answered: true, opened: 12)
         ])
         #expect(digest.steps.isEmpty, "a reply starts a turn without steps")
     }
@@ -179,7 +179,7 @@ struct NiruxCloudDigestTests {
          {"seq":3,"type":"wait.closed","data":{"wait":"w0","by":4}},
          {"seq":4,"type":"wait.opened","data":{"wait":"w1"}}]
         """#))
-        #expect(digest.waits == [NiruxCloud.Wait(id: "w1", ask: .reply(said: nil), answered: false)])
+        #expect(digest.waits == [NiruxCloud.Wait(id: "w1", ask: .reply(said: nil), answered: false, opened: 4)])
     }
 
     @Test func stepsGoBackAsTheyCame() throws {

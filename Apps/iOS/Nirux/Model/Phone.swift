@@ -57,7 +57,7 @@ final class Phone {
             var restored: [String: TaskList] = [:]
             for item in loaded.saved {
                 let key = try item.restore(using: store.restore)
-                restored[item.id] = makeList(PhoneLink(item.phone, key: key, transport: transport))
+                restored[item.id] = makeList(PhoneLink(item.phone, key: key, transport: transport), hidden: item.hidden ?? [:])
             }
             apply(loaded, lists: restored)
             stage = .ready
@@ -66,8 +66,13 @@ final class Phone {
         }
     }
 
-    private func makeList(_ link: PhoneLink) -> TaskList {
-        TaskList(link: link, checkOwner: checkOwner) { [weak self] note in
+    private func makeList(_ link: PhoneLink, hidden: [String: PhonePairings.HiddenReply] = [:]) -> TaskList {
+        TaskList(link: link, checkOwner: checkOwner, hidden: hidden, saveHidden: { [weak self] changes in
+            guard let self, active?.link === link else { return false }
+            var updated = pairings
+            updated.setHidden(changes, for: link.pairingID)
+            return commit(updated)
+        }) { [weak self] note in
             self?.revoked(link, note: note)
         }
     }

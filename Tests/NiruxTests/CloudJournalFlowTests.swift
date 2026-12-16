@@ -931,6 +931,18 @@ final class CloudJournalFlowTests: XCTestCase {
         }
     }
 
+    func testQuietClaudeStopAcceptsAContinuationWithoutAskingForOne() throws {
+        try withClaudeTask { harness, task, cloud, worker in
+            cloud.version = 7
+            let wait = try question(in: task, harness, cloud, saying: "Tests passed.")
+            let digest = try cloud.digest()
+            XCTAssertNil(digest.question)
+            XCTAssertEqual(digest.current.map(\.id), [wait])
+            cloud.answer("Continue", to: wait)
+            sync(harness, until: "the continuation reaches Claude") { worker.input.contains("Continue") }
+        }
+    }
+
     func testAnAnswerFromAnyScreenIsTypedAtClaudesPrompt() throws {
         try withClaudeTask { harness, task, cloud, worker in
             let wait = try question(in: task, harness, cloud)
@@ -1023,6 +1035,7 @@ final class CloudJournalFlowTests: XCTestCase {
             says(.done)
             sync(harness, until: "its question on the server") { opened(first) }
             XCTAssertEqual(cloud.entries.filter { $0.type == "message" }.map { $0.fields["text"] as? String }, ["Shall I deploy?"])
+            XCTAssertEqual(try cloud.digest().question?.id, first)
             outcomes = [.refused("no such thread"), .unconfirmed]
             cloud.answer("/deploy", to: first)
             cloud.answer("Yes, deploy", to: first)
@@ -1093,7 +1106,9 @@ final class CloudJournalFlowTests: XCTestCase {
             let decoded = try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: URL(fileURLWithPath: file))))
             XCTAssertEqual(decoded.pixelsWide, 1)
             XCTAssertEqual(cloud.requests.filter { $0 == "GET \(path)" }.count, 1)
-            let fourth = try turn(saying: "Anything else?\n" + file)
+            let fourth = try turn(saying: "Saved.\n" + file)
+            XCTAssertNil(try cloud.digest().question)
+            XCTAssertEqual(try cloud.digest().current.map(\.id), [fourth])
             XCTAssertFalse(cloud.entries.contains { String(describing: $0.fields).contains(folder.lastPathComponent) })
             says(.working)
             says(.idle)
@@ -2390,8 +2405,10 @@ final class CloudJournalFlowTests: XCTestCase {
         XCTAssertNoThrow(try store.save(defaults).get())
     }
 
-    /// `task`'s Claude ends a turn asking something: its wait on the server.
-    private func question(in task: WorkspaceState, _ harness: UIFlowHarness, _ cloud: JournalCloud, emitter: ProcessInstance? = nil) throws -> String {
+    private func question(
+        in task: WorkspaceState, _ harness: UIFlowHarness, _ cloud: JournalCloud,
+        emitter: ProcessInstance? = nil, saying words: String = "Shall I renew it?"
+    ) throws -> String {
         let shell = harness.shell
         try show(task, true)
         AgentHookCenter.shared.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
@@ -2405,7 +2422,7 @@ final class CloudJournalFlowTests: XCTestCase {
         try hook(.sessionStart, of: column, in: shell, emitter: emitter)
         try hook(.userPromptSubmit, of: column, in: shell, emitter: emitter)
         let endedAt = Date().timeIntervalSince1970
-        try hook(.stop, of: column, in: shell, saying: "Shall I renew it?", at: endedAt, emitter: emitter)
+        try hook(.stop, of: column, in: shell, saying: words, at: endedAt, emitter: emitter)
         let wait = NiruxShellView.cloudTurnStop(endedAt)
         sync(harness, until: "its question on the server") { cloud.entries.contains { $0.type == "wait.opened" && $0.fields["wait"] as? String == wait } }
         return wait
@@ -2560,6 +2577,13 @@ private final class JournalCloud {
     private(set) var requests: [String] = []
     private var keys: [String: Int] = [:]
 
+    private func json(_ entry: Entry) -> [String: Any] { ["seq": entry.seq, "type": entry.type, "data": entry.fields] }
+
+    func digest() throws -> NiruxCloud.Digest {
+        let data = try JSONSerialization.data(withJSONObject: entries.map(json))
+        return NiruxCloud.Digest(try JSONDecoder().decode([NiruxCloud.Entry].self, from: data))
+    }
+
     /// A screen answers `wait` with `text`; its number.
     @discardableResult
     func answer(_ text: String, to wait: String, images: [UUID] = []) -> Int {
@@ -2583,7 +2607,6 @@ private final class JournalCloud {
         func reply(_ object: Any, status: Int = 200) throws -> (Data, URLResponse) {
             (try JSONSerialization.data(withJSONObject: object), HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
         }
-        func json(_ entry: Entry) -> [String: Any] { ["seq": entry.seq, "type": entry.type, "data": entry.fields] }
         if let picture = pictures[url.path], method == "GET" {
             return (picture, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "image/png"])!)
         }

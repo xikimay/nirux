@@ -47,15 +47,20 @@ extension NiruxCloud {
     }
 
     fileprivate static func ringingWait(_ wait: String, in journal: [Entry]) -> Wait? {
-        let matches = Digest(journal).waits.filter { $0.id == wait }
-        guard matches.count == 1, let open = matches.first, !open.answered else { return nil }
+        let digest = Digest(journal)
+        guard let open = digest.current.first(where: { $0.id == wait }), !open.answered else { return nil }
+        if case .reply = open.ask, digest.question != open { return nil }
         return open
     }
 
     /// The ring of `wait` in `task` while it waits: nil once it has an answer
     /// or has closed, and the ring stays as APNs brought it.
     public static func ringing(of wait: String, in task: TaskSummary?, journal: [Entry]) -> Ringing? {
-        guard task?.role?.kind != .lead, let open = ringingWait(wait, in: journal) else { return nil }
+        guard task?.role?.kind != .lead, task?.status != "stopped", let open = ringingWait(wait, in: journal) else { return nil }
+        return preview(open, in: task)
+    }
+
+    fileprivate static func preview(_ open: Wait, in task: TaskSummary?) -> Ringing {
         let title = task?.title ?? "A task needs you"
         return switch open.ask {
         case .permission(let tool, let summary):
@@ -87,39 +92,41 @@ extension PhoneLink {
         case needsOwner
     }
 
-    private func read(_ ring: PhoneRing, current: @Sendable () -> Bool) async throws -> (NiruxCloud.TaskSummary, [NiruxCloud.Entry])? {
+    private func read(
+        _ ring: PhoneRing, hidden: @Sendable (NiruxCloud.Wait) -> Bool, current: @Sendable () -> Bool
+    ) async throws -> (NiruxCloud.TaskSummary, NiruxCloud.Wait)? {
         guard ring.pairing == pairingID, let wait = ring.wait, current() else { return nil }
         let tasks = try await call { try await $0.phoneListing() }.tasks.filter { $0.id == ring.task }
         guard tasks.count == 1, let task = tasks.first, task.role?.kind != .lead, current() else { return nil }
         let journal = try await call { try await $0.journal(of: ring.task, ringOpenedAt: ring.opened) }
         guard current() else { return nil }
-        if let opened = ring.opened {
-            switch journal.first(where: { $0.seq == opened })?.data {
-            case .waitOpened(wait), .permissionRequested(wait, _, _): break
-            default: return nil
-            }
-        }
-        return (task, journal)
+        guard task.status != "stopped", let request = NiruxCloud.ringingWait(wait, in: journal),
+              ring.opened == nil || request.opened == ring.opened, !hidden(request) else { return nil }
+        return (task, request)
     }
 
-    public func preview(_ ring: PhoneRing, current: @Sendable () -> Bool) async throws -> NiruxCloud.Ringing? {
-        guard let wait = ring.wait, let (task, journal) = try await read(ring, current: current) else { return nil }
-        return NiruxCloud.ringing(of: wait, in: task, journal: journal)
+    public func preview(
+        _ ring: PhoneRing, hidden: @Sendable (NiruxCloud.Wait) -> Bool = { _ in false }, current: @Sendable () -> Bool
+    ) async throws -> NiruxCloud.Ringing? {
+        guard let (task, open) = try await read(ring, hidden: hidden, current: current) else { return nil }
+        return NiruxCloud.preview(open, in: task)
     }
 
-    public func answer(_ command: NiruxCloud.Command, ring: PhoneRing, current: @escaping @Sendable () -> Bool) async throws -> RingAnswer {
-        guard let wait = ring.wait, let (_, journal) = try await read(ring, current: current) else { return .closed }
+    public func answer(
+        _ command: NiruxCloud.Command, ring: PhoneRing, hidden: @escaping @Sendable (NiruxCloud.Wait) -> Bool = { _ in false },
+        current: @escaping @Sendable () -> Bool
+    ) async throws -> RingAnswer {
+        guard let wait = ring.wait, let (_, open) = try await read(ring, hidden: hidden, current: current) else { return .closed }
         let task = ring.task
         let opened = ring.opened
 
-        guard let open = NiruxCloud.ringingWait(wait, in: journal) else { return .closed }
         switch (open.ask, command) {
         case (.permission, .permission(wait, _)), (.reply, .message(_, wait?, _)): break
         default: return .closed
         }
         guard !command.needsOwner(of: open) else { return .needsOwner }
         let written = try await call {
-            guard current() else { throw CancellationError() }
+            guard current(), !hidden(open) else { throw CancellationError() }
             return try await $0.send(command, to: task, key: NiruxCloud.answerKey(task: task, wait: wait))
         }
         guard current() else { return .closed }

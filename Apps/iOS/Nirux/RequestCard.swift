@@ -116,11 +116,18 @@ struct RequestBody: View {
                 case .reply(let said):
                     Text(said ?? "The agent is waiting for your reply.").font(.headline).lineLimit(lines)
                     let drafted = list.notes.value.draftReplies(task.id).contains(wait.id)
-                    Button { reply(request) } label: {
-                        Label(drafted ? "Resume Draft" : "Reply", systemImage: "arrowshape.turn.up.left")
-                            .frame(maxWidth: .infinity)
+                    let layout = typeSize.isAccessibilitySize || drafted ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(spacing: 8))
+                    layout {
+                        Button("Hide on this iPhone") { list.setHidden(true, for: wait, in: task) }
+                            .font(.subheadline.weight(.medium))
+                            .buttonStyle(.glass)
+                            .accessibilityHint("Restore this request from the conversation. Keeps your draft.")
+                        Button { reply(request) } label: {
+                            Text(drafted ? "Resume Draft" : "Reply")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.glassProminent)
                     }
-                    .buttonStyle(.glassProminent)
                 }
             }
             if let refusal = list.refusal(wait, in: task) {
