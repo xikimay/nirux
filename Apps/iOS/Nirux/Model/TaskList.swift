@@ -344,7 +344,9 @@ final class TaskList {
     ) async throws -> Result {
         try check(activation)
         let result = try await link.call(checking: { try await self.check(activation) }, operation)
-        try check(activation)
+        // A receipt still confirms the original command after a switch.
+        guard !unpaired else { throw CancellationError() }
+        try Task.checkCancellation()
         return result
     }
 
@@ -392,14 +394,13 @@ final class TaskList {
             let key = prior.flatMap { $0.command == command ? $0.key : nil } ?? UUID()
             messageAttempts[task.id] = (command, key)
             let failure = await send(command, to: task, key: key, activation: activation)
-            guard isCurrent(activation) else { return failure ?? Self.interrupted }
-            if failure == nil, messageAttempts[task.id]?.key == key { messageAttempts[task.id] = nil }
+            if failure == nil, isCurrent(activation), messageAttempts[task.id]?.key == key { messageAttempts[task.id] = nil }
             return failure
         case .wait(let wait):
             let message = NiruxCloud.Command.message(text, answers: wait.id, images: ids)
             let accepted = await answer(task, message, wait: wait, among: waits(), activation: activation)
-            guard isCurrent(activation) else { return Self.interrupted }
             if accepted { return nil }
+            guard isCurrent(activation) else { return Self.interrupted }
             return refusal(wait, in: task) ?? "An answer is already on its way."
         }
     }
@@ -455,7 +456,8 @@ final class TaskList {
                 return false
             }
         }
-        guard isCurrent(activation) else { return false }
+        let earlier = written.answer(otherThan: command)
+        guard isCurrent(activation) else { return earlier == nil }
         sent.insert(asked)
         if case .permission(let id, let chosen) = command,
            case .permissionAnswered(id, let recorded) = written, chosen != recorded,
@@ -464,7 +466,7 @@ final class TaskList {
                 id: asked, title: task.title, tool: tool, summary: summary, chosen: chosen, recorded: recorded
             ))
         }
-        refusals[asked] = written.answer(otherThan: command).map { "This wait already had your answer: \($0)." }
+        refusals[asked] = earlier.map { "This wait already had your answer: \($0)." }
         refresh(after: activation)
         return refusals[asked] == nil
     }
@@ -491,8 +493,7 @@ final class TaskList {
             if case .message(_, nil, _) = command, Self.deliveryUnconfirmed(error) { return "Delivery unconfirmed. " + why }
             return "It didn’t go. " + why
         }
-        guard isCurrent(activation) else { return Self.interrupted }
-        refresh(after: activation)
+        if isCurrent(activation) { refresh(after: activation) }
         return nil
     }
 

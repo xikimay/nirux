@@ -193,6 +193,7 @@ final class PhonePairingTests: XCTestCase {
         XCTAssertEqual(fixture.uploads, ["b.invalid"])
         XCTAssertEqual(fixture.commands, ["a.invalid A"])
         XCTAssertEqual(fixture.commandKeys.count, 1)
+        XCTAssertEqual(second.notes.value.text(task.id), "B private")
         XCTAssertTrue(phone.active === first)
         XCTAssertEqual(first.notes.value.text(task.id), "")
         fixture.hold = .revocation
@@ -309,26 +310,46 @@ final class PhonePairingTests: XCTestCase {
         }
     }
 
-    func testLateMessageReceiptKeepsTheDraftAndRetryKeyWithoutPostingTwice() async throws {
+    func testOriginalPostIsNotRepeatedWhenSwitchingDuringReceipt() async throws {
+        try await checkOriginalPost(expired: false)
+    }
+
+    func testOld401CannotRenewAndResendToOriginalServerAfterSwitch() async throws {
+        try await checkOriginalPost(expired: true)
+    }
+
+    private func checkOriginalPost(expired: Bool) async throws {
         defer { fixture.clean() }
         let (phone, a, b, task) = try await fixture.twoLists()
         a.notes.value.edit("old", in: task.id)
         fixture.hold = .command
+        if expired { fixture.expire = .command }
         let reply = Task { await a.reply("old", pictures: [], to: task, target: .message) { [] } }
         try await waitUntil("command in flight") { self.fixture.held != nil }
         let posted = try XCTUnwrap(fixture.commandKeys.first)
+        let requests = fixture.requests
+        XCTAssertEqual(requests.filter { $0.lastPathComponent == "commands" }.compactMap(\.host), ["a.invalid"])
         XCTAssertTrue(phone.select(b.link.pairingID))
+        b.notes.value.edit("B private", in: task.id)
         XCTAssertTrue(phone.select(a.link.pairingID))
         let duplicate = await a.reply("old", pictures: [], to: task, target: .message) { [] }
         XCTAssertNotNil(duplicate)
-        a.notes.value.edit("new", in: task.id)
+        if !expired { a.notes.value.edit("new", in: task.id) }
         let loads = a.loads
         fixture.release()
         let failure = await reply.value
-        XCTAssertNotNil(failure)
         XCTAssertEqual(a.loads, loads)
-        XCTAssertEqual(fixture.commands, ["a.invalid old"])
+        XCTAssertEqual(fixture.requests, requests)
         XCTAssertEqual(fixture.commandKeys, [posted])
+        XCTAssertEqual(b.notes.value.text(task.id), "B private")
+        if expired {
+            XCTAssertNotNil(failure)
+            XCTAssertTrue(fixture.commands.isEmpty)
+            XCTAssertEqual(a.notes.value.text(task.id), "old")
+            return
+        }
+        XCTAssertNil(failure)
+        XCTAssertEqual(fixture.commands, ["a.invalid old"])
         XCTAssertEqual(a.notes.value.text(task.id), "new")
         let retry = await a.reply("old", pictures: [], to: task, target: .message) { [] }
         XCTAssertNil(retry)
@@ -350,13 +371,14 @@ final class PhonePairingTests: XCTestCase {
             if !revoked { XCTAssertTrue(phone.select(a.link.pairingID)) }
             fixture.release()
             let failure = await reply.value
-            XCTAssertNotNil(failure)
             XCTAssertFalse(a.isAnswered(wait, in: task))
             XCTAssertNil(a.refusal(wait, in: task))
             if revoked {
+                XCTAssertNotNil(failure)
                 XCTAssertNil(phone.lists[a.link.pairingID])
                 XCTAssertEqual(b.notes.activation, session)
             } else {
+                XCTAssertNil(failure)
                 XCTAssertEqual(a.notes.value.text(task.id, wait: wait.id), "A")
             }
         }

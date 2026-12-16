@@ -14,7 +14,7 @@ Each pairing owns its signing key, authenticated connection and task list. The a
 
 Only the selected list has an active notes session. A saved switch replaces the navigation stack and invalidates the previous refresh and pending owner check. Returning to the same task on the first installation starts a fresh session. Renaming, reselecting and a failed selection leave a pending check valid. A remote revocation retires the affected list immediately, even if the app must retry saving the removal.
 
-A thread action keeps its original session through Face ID, photo uploads and token renewal. Switching stops the next upload or command. A command already posted may still arrive. Its late receipt cannot clear a draft in the new session, and an explicit retry of the same message reuses the original key. A reply from a notification uses its own verified pairing even while another installation is selected.
+A thread action keeps its original session through Face ID, photo uploads and token renewal. Switching stops the next upload or command. A late HTTP 401 cannot renew the token or replay a command from a previous session. A successful response still confirms a command already posted, without clearing the new session’s draft or starting a refresh. An explicit retry of that message reuses the original key. A reply from a notification uses its own verified pairing even while another installation is selected.
 
 ## Required Cloud change
 
