@@ -10,6 +10,7 @@ extension ProductRegisterView {
 
     private struct LinearWord: Sendable {
         let workspace: String
+        let access: String
         let item: UUID
         let issue: String
         let stage: Item.Stage
@@ -18,7 +19,7 @@ extension ProductRegisterView {
 
     var linearSyncFile: URL { store.fileURL.deletingLastPathComponent().appendingPathComponent("linear-sync.json") }
 
-    private func linearIssue(_ item: Item) -> LinearIssue? { item.issue.flatMap { linear.readings.issues[$0.id]?.issue } }
+    private func linearIssue(_ item: Item) -> LinearIssue? { linearReading(item)?.issue }
 
     func linearStep(_ item: Item) -> LinearSync.Step {
         guard !item.isDropped, let issue = linearIssue(item) else { return .none }
@@ -29,12 +30,12 @@ extension ProductRegisterView {
     func tellLinear(of ids: [UUID]) {
         var words: [LinearWord] = []
         for item in ids.compactMap(register.item) {
-            guard let issue = linearIssue(item), let workspace = item.brief.linear?.workspace else { continue }
+            guard let issue = linearIssue(item), let workspace = item.brief.linear?.workspace, let access = linearAccess(workspace) else { continue }
             switch linearStep(item) {
             case .send where linear.refusals[item.id]?.stage == item.stage: continue
             case .send(let status):
                 linear.sync.ask(status, of: issue)
-                words.append(LinearWord(workspace: workspace, item: item.id, issue: issue.id, stage: item.stage, status: status))
+                words.append(.init(workspace: workspace, access: access, item: item.id, issue: issue.id, stage: item.stage, status: status))
             case .agree: linear.sync.agree(on: issue, at: item.stage)
             case .none, .conflict: break
             }
@@ -61,20 +62,21 @@ extension ProductRegisterView {
     private func hears(_ answer: Result<LinearIssue, any Error>, to word: LinearWord, at date: Date) -> Bool {
         switch answer {
         case .success(let issue):
-            linear.readings.issues[issue.id] = .init(issue: issue, date: date)
+            linear.readings.issues[issue.id] = .init(issue: issue, date: date, access: word.access)
             linear.sync.agree(on: issue, at: word.stage)
             try? linear.readings.write(to: linearCopy)
             try? linear.sync.write(to: linearSyncFile)
         case .failure(let error):
             let refusal: String? = switch error {
             // It has just read with this key.
-            case LinearClient.Failure.keyRefused: "This key can’t change the issue: connect with one that has the Write permission."
+            case LinearClient.Failure.keyRefused, LinearClient.Failure.forbidden:
+                "This key can’t change the issue: connect with one that has the Write permission."
             case LinearClient.Failure.notFound: "Linear has no status “\(word.status.name)” for this issue anymore: choose again."
             case LinearClient.Failure.answered(let message): "Linear kept its status: \(message)"
             default: nil
             }
             guard let refusal else {
-                shell?.linearFailures[word.workspace] = LinearFailure(error, at: date)
+                shell?.linearFailures[word.workspace] = LinearFailure(error, at: date, with: word.access)
                 return false
             }
             linear.refusals[word.item] = LinearRefusal(stage: word.stage, words: refusal)
@@ -85,8 +87,7 @@ extension ProductRegisterView {
     /// The tasks whose issue waits for the user.
     var linearConflicts: [UUID] {
         register.items.filter { item in
-            guard case .conflict = linearStep(item) else { return false }
-            return item.brief.linear.map { opensLinear($0.workspace) } == true
+            if case .conflict = linearStep(item) { true } else { false }
         }.map(\.id)
     }
 

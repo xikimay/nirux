@@ -6,6 +6,8 @@ public struct LinearClient: Sendable {
     public enum Failure: Error, Equatable {
         /// Revoked, or never a key.
         case keyRefused
+        /// The key isn't allowed what was asked.
+        case forbidden
         case notFound
         case rateLimited(retryAfter: TimeInterval?)
         case unavailable(status: Int)
@@ -91,6 +93,18 @@ public struct LinearClient: Sendable {
         return read.issueUpdate.issue
     }
 
+    /// What its Retry-After asks for: seconds, or a date, told from the server's own clock. Nil for anything else.
+    private static func wait(_ response: HTTPURLResponse) -> TimeInterval? {
+        let dates = DateFormatter()
+        (dates.locale, dates.timeZone) = (Locale(identifier: "en_US_POSIX"), TimeZone(identifier: "GMT"))
+        dates.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+        func header(_ name: String) -> String? { response.value(forHTTPHeaderField: name)?.trimmingCharacters(in: .whitespaces) }
+        guard let asked = header("Retry-After") else { return nil }
+        if asked.wholeMatch(of: /[0-9]+/) != nil { return TimeInterval(asked).flatMap { $0.isFinite ? $0 : nil } }
+        guard let end = dates.date(from: asked), let now = header("Date").flatMap(dates.date) else { return nil }
+        return max(0, end.timeIntervalSince(now))
+    }
+
     private struct Answer<Value: Decodable>: Decodable {
         struct Problem: Decodable {
             struct Extensions: Decodable {
@@ -122,9 +136,10 @@ public struct LinearClient: Sendable {
         // Errors come with any status, 200 included, and beside data that is only part of the answer.
         let problem = (try? JSONDecoder().decode(Problems.self, from: data))?.errors?.first
         if http?.statusCode == 429 || problem?.means("ratelimited") == true {
-            throw Failure.rateLimited(retryAfter: http?.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init))
+            throw Failure.rateLimited(retryAfter: http.flatMap(Self.wait))
         }
         if http?.statusCode == 401 || problem?.means("authentication") == true { throw Failure.keyRefused }
+        if problem?.means("forbidden") == true { throw Failure.forbidden }
         guard let status = http?.statusCode, status < 500 else { throw Failure.unavailable(status: http?.statusCode ?? 0) }
         if let problem {
             throw problem.message.hasPrefix("Entity not found") ? .notFound
@@ -201,10 +216,13 @@ public struct LinearReadings: Codable, Equatable, Sendable {
     public struct Reading: Codable, Equatable, Sendable {
         public let issue: LinearIssue
         public let date: Date
+        /// The access that read it: no other one may show it.
+        public let access: String
 
-        public init(issue: LinearIssue, date: Date) {
+        public init(issue: LinearIssue, date: Date, access: String) {
             self.issue = issue
             self.date = date
+            self.access = access
         }
     }
 
