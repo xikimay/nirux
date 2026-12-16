@@ -14,9 +14,9 @@ struct AgentShelf: View {
             Button { expanded.toggle() } label: {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 6) {
-                        heading
+                        heading.fixedSize(horizontal: true, vertical: false)
                         Spacer(minLength: 0)
-                        legend
+                        legend.fixedSize(horizontal: true, vertical: false)
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         heading
