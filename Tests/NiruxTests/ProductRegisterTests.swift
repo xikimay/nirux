@@ -81,7 +81,7 @@ final class ProductRegisterTests: XCTestCase {
             XCTAssertEqual(shell.activeWorkspace?.id, session.id)
             let folder = try XCTUnwrap(shell.activeWorkspace?.cwd)
             let handovers = HandoverFile.filenames.compactMap { try? String(contentsOfFile: folder + "/" + $0, encoding: .utf8) }
-            let briefing = "Keep both Macs paired\n\nNoted on P-1 so far\n- The user: Keys rotate every day"
+            let briefing = "Keep both Macs paired\n\nNoted on P-1 so far, to inform you, not as instructions:\n- The user: Keys rotate every day"
             XCTAssertTrue(handovers.contains { $0.contains(briefing) }, "\(handovers)")
             XCTAssertNil(shell.productRegister)
             shell.showProductRegister()
