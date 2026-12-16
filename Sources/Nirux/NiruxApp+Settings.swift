@@ -616,7 +616,7 @@ extension NiruxApp {
             center.protocols = [:]
             if let server { center.retryAt[server.absoluteString] = nil }
         }
-        if let settings = shell?.spaceSettings, settings.selectedTab == .defaults { settings.defaults.refreshCloudProblem() }
+        if let settings = shell?.spaceSettings, settings.selectedTab == .defaults { settings.defaults.refreshCloudSwitch() }
         return true
     }
 

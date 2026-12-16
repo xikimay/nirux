@@ -76,6 +76,25 @@ final class SpaceDefaultsTests: XCTestCase {
 
     // MARK: - The file
 
+    func testOlderCloudChoicesNeverEnableTheLeadCard() throws {
+        let store = try store()
+        for contents in [
+            #"{"schemaVersion":1,"cloudJournal":true}"#,
+            #"{"schemaVersion":1,"cloudJournal":true,"cloudAgentProfiles":true}"#
+        ] {
+            try SpaceDefaultsStore.writePrivately(Data(contents.utf8), to: store.fileURL)
+            let original = store.load()
+            XCTAssertEqual(original.status, .loaded)
+            XCTAssertNil(original.defaults.cloudLeadProfileID)
+            let saved = try store.save(original.defaults, replacing: original).get()
+            XCTAssertEqual(saved.defaults, original.defaults)
+            XCTAssertFalse(try String(contentsOf: store.fileURL, encoding: .utf8).contains("cloudLeadProfileID"))
+        }
+        let malformed = SpaceDefaultsStore.decode(Data(#"{"cloudJournal":true,"cloudLeadProfileID":true}"#.utf8))
+        XCTAssertNil(malformed.defaults.cloudLeadProfileID)
+        XCTAssertFalse(malformed.isWritable)
+    }
+
     func testAMissingFileGivesNoDefaults() throws {
         let loaded = try store().load()
         XCTAssertEqual(loaded.status, .missing)

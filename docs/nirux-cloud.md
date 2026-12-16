@@ -61,7 +61,7 @@ A notification with a known destination opens its original Nirux. Answering dire
 
 ### Promoted agents on iPhone
 
-In a space already sharing tasks, open **Space Settings › Defaults** and turn on **Include read-only agent profiles on iPhone**. This choice is saved for that space. It starts off even when **Show all my spaces** is on. Until you opt in, your paired phone sees the existing shared journals and the Mac sends no profiles. The Lead stays private.
+In a space already sharing tasks, open **Space Settings › Defaults** and turn on **Include read-only agent profiles on iPhone**. This choice is saved for that space. It starts off even when **Show all my spaces** is on. It covers promoted agents only. The Lead has a separate switch.
 
 On a server advertising `agentPresence: 1`, the Mac shares the workspace ID, current name, space, character, recognized CLI and known status of each promoted agent. A rename, a new face or a different terminal updates the same profile. A confirmed Claude or Codex journal opens the existing task. Without a compatible journal, tapping the agent opens a read-only profile with a reason. Profiles carry no messages or terminal history and allow no commands. [Older clients](images/iphone-agents-legacy.png) and older servers keep the journal list.
 
@@ -72,6 +72,22 @@ Turn off the profile switch to remove the profiles and keep sharing the same jou
 | Before consent | After consent | Read-only profile | After revocation |
 | --- | --- | --- | --- |
 | ![Four shared Claude journals](images/iphone-agents-before-consent.png) | ![Five promoted agents](images/iphone-agents-five.png) | ![Antigravity profile](images/iphone-agents-card.png) | ![The open profile disappears](images/iphone-agents-revoked.png) |
+
+### Show the Lead on iPhone
+
+On the Mac, open **Space Settings › Defaults** for a space with a Lead. Check that the space already shares tasks and that the server shown is the one you want. Turn on **Show a read-only Lead card on iPhone**. This starts off on upgrade, even with **Show all my spaces** or agent profiles enabled. You can show the Lead without enabling other profiles.
+
+![The two independent switches in Space Settings](images/lead-card-settings.png)
+
+Paired iPhones see **Lead** and the shared space. The Mac sends a stable card ID specific to this space and server. The Lead’s session name, terminal, activity, permissions and conversation stay on the Mac. The card has no journal, reply, command or message destination.
+
+Turn the switch off to remove the card on the next successful update. Turning off task sharing for this space clears the choice too. If you only turn off **Show all my spaces**, sharing pauses wherever the space’s own switch is off. You can still revoke the Lead choice there. A different server needs its own opt-in. The previous server’s copy expires after two minutes without an update.
+
+On protocol 7 with `agentPresence: 1`, [iPhone build 7](images/iphone-lead-build7.png) shows a generic card with “Unknown CLI” and “Status unknown”. The updated app recognizes the reserved `lead-` ID prefix and shows the Lead star and read-only label. Servers without agent presence show no card.
+
+| Four Claude agents and Antigravity | Lead enabled | Read-only card | After withdrawal |
+| --- | --- | --- | --- |
+| ![Five agents](images/iphone-lead-five.png) | ![Six entries](images/iphone-lead-six.png) | ![Lead in Studio](images/iphone-lead-card.png) | ![The open card is unavailable](images/iphone-lead-revoked.png) |
 
 ### Messages from a paired iPhone
 

@@ -2,6 +2,8 @@ import Foundation
 
 extension NiruxCloud {
     public struct SharedAgent: Encodable, Equatable, Sendable {
+        /// A separate identity namespace keeps a Lead card out of workspace-to-journal associations.
+        public static let leadPrefix = "lead-"
         public let id: String
         public let title: String
         public let space: Space
@@ -30,6 +32,7 @@ extension NiruxCloud {
 
     public struct AgentPresence: Decodable, Equatable, Sendable, Identifiable {
         public let id: String
+        public let isLead: Bool
         public let title: String
         public let space: Space
         public let character: AgentCharacter?
@@ -47,8 +50,17 @@ extension NiruxCloud {
                 throw DecodingError.dataCorruptedError(forKey: .id, in: fields, debugDescription: "Invalid agent identity")
             }
             id = "agent:\(source):\(workspace)"
-            title = try fields.decode(String.self, forKey: .title)
             space = try fields.decode(Space.self, forKey: .space)
+            isLead = workspace.hasPrefix(SharedAgent.leadPrefix)
+            if isLead {
+                title = "Lead"
+                character = nil
+                cli = nil
+                status = nil
+                taskId = nil
+                return
+            }
+            title = try fields.decode(String.self, forKey: .title)
             character = try? fields.decode(AgentCharacter.self, forKey: .character)
             cli = try fields.decodeIfPresent(String.self, forKey: .cli)
             status = try fields.decodeIfPresent(String.self, forKey: .status)
@@ -56,7 +68,8 @@ extension NiruxCloud {
         }
 
         public var agentName: String {
-            switch cli {
+            if isLead { return "Read-only" }
+            return switch cli {
             case "grok": "Grok"
             case "gemini": "Gemini"
             case "opencode": "OpenCode"
