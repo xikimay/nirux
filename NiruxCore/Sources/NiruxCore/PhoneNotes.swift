@@ -24,6 +24,20 @@ public struct PhoneNotes: Codable, Equatable, Sendable {
     private var drafts: [String: [String: String]] = [:]
 
     public var space: String?
+    public private(set) var leadScopes: [String: NiruxCloud.LeadScope]?
+
+    public private(set) var retiredLeads: Set<String>?
+
+    public mutating func rememberLeads(_ scopes: [String: NiruxCloud.LeadScope], listed: Set<String>?) {
+        if let listed, let known = leadScopes {
+            let removed = Set(known.keys).subtracting(listed)
+            if !removed.isEmpty { retiredLeads = (retiredLeads ?? []).union(removed) }
+            pending?.removeAll { removed.contains($0.task) }
+            recovered?.removeAll { removed.contains($0.task) }
+        }
+        // Never reinterpret a dedicated journal as an ordinary task on a later listing.
+        if !scopes.isEmpty { leadScopes = (leadScopes ?? [:]).merging(scopes) { old, _ in old } }
+    }
     var pending: [Letter]?
     var attachments: [String: [String: [UUID]]]?
     var recovered: [RecoveredDraft]?

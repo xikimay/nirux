@@ -75,7 +75,7 @@ struct TasksView: View {
                 if !inline, let page = list.page(in: home, selected: selected) {
                     RequestCard(
                         page: page, list: list, selected: $selected, folded: $folded,
-                        open: { path.append(SessionRoute(id: $0)) }, review: review, reply: reply
+                        open: { path.append(SessionRoute(id: $0, binding: list.leadBinding(for: $0))) }, review: review, reply: reply
                     )
                     .background {
                         LinearGradient(colors: [.clear, Color(uiColor: .systemGroupedBackground)], startPoint: .top, endPoint: .bottom)
@@ -147,6 +147,10 @@ struct TasksView: View {
             }
             .onChange(of: opened, initial: true) {
                 guard let ring = opened else { return }
+                guard list.notes.value.leadScopes?[ring.task] == nil else {
+                    opened = nil
+                    return
+                }
                 choosing = false
                 renaming = false
                 // Why: the ring tapped is what the user asked to see: what's up over the list closes, and a task open
@@ -394,7 +398,7 @@ private struct TaskDestination: View {
             AgentCard(card: card, activity: list.activity(.card(card)))
         } else if id.hasPrefix("agent:"), list.loaded {
             AgentUnavailable()
-        } else if let task = list.tasks.first(where: { $0.id == id }) {
+        } else if let task = list.tasks.first(where: { $0.id == id && !$0.requiresLeadAccess }) {
             TaskView(task: task, list: list, opening: $opening)
         } else if let asked, list.listed > asked {
             ContentUnavailableView("No Such Task", systemImage: "questionmark.circle", description: Text("It may have been removed."))

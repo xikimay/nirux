@@ -30,6 +30,7 @@ final class CloudJournalCenter {
     /// The protocol each server speaks; tasks a Mac runs need 2.
     var protocols: [URL: Int] = [:]
     var presence: [URL: CloudPresence] = [:]
+    let leads = LeadConversations()
     var directServers: Set<URL> = []
     var mail: [UUID: DirectMailbox] = [:]
     var protocolRequests: [URL: UUID] = [:]
@@ -70,6 +71,7 @@ final class CloudJournalCenter {
         protocols[server] = nil
         presence[server]?.supported = false
         directServers.remove(server)
+        leads.supported.remove(server)
         retryAt[server.absoluteString] = nil
     }
 }
@@ -115,13 +117,29 @@ extension NiruxShellView {
     /// the answer it can give now, and performs its next step.
     func syncCloudJournals(snapshot: ProcessSnapshot) {
         let now = Date()
+        let shares = cloudJournalCenter.leads
+        settleLeadWithdrawals(now: now)
         let shown = workspaces.filter { showsInCloud($0) == true }
         // Unknown while the state can't be read: nothing moves.
-        guard let server = shown.isEmpty && !needsCloudPresence ? .some(nil) : cloudJournalServer(now: now) else { return }
+        guard let server = shown.isEmpty && shares.active.isEmpty && !needsCloudPresence ? .some(nil) : cloudJournalServer(now: now) else { return }
         // Another server set, or none: the task starts over there. A switch
         // that can't be read leaves it as it is.
+        for (space, share) in shares.active {
+            guard let lead = leadWorkspace(inSpace: space), lead.id == share.destination.workspace,
+                  lead.cloudJournal?.line.key == share.line, lead.cloudJournal?.line.isLost == false,
+                  lead.cloudJournal?.server == server, !lead.isInactive, hasTeam(inSpace: space),
+                  snapshot.isEmpty || snapshot.contains(share.destination.process) else {
+                stopSharingLead(in: space)
+                continue
+            }
+            if !snapshot.isEmpty, let front = lead.leadTerminal?.pty?.foregroundProcess(snapshot: snapshot),
+               front.interactiveAgent != nil, leadDestination(lead, snapshot: snapshot) != share.destination {
+                stopSharingLead(in: space)
+            }
+        }
         for workspace in workspaces {
             guard let journal = workspace.cloudJournal else { continue }
+            if workspace.isLead, shares.active[workspace.profileID]?.line == journal.line.key { continue }
             if journal.pendingPaste != nil, journal.ownerExited(in: snapshot) {
                 workspace.cloudJournal?.pendingPaste = nil
             }
@@ -131,13 +149,19 @@ extension NiruxShellView {
         settleRetiringCloudJournals(now: now)
         let client = server.flatMap { cloudJournalClient(for: $0, now: now) }
         let speaks = server.flatMap { server in client.map { speaksMacTasks(server, client: $0, now: now) } } ?? false
-        journalFinalMessages(!shown.isEmpty && (server.map {
+        journalFinalMessages((!shown.isEmpty || !shares.active.isEmpty) && (server.map {
             cloudJournalCenter.turnedDown[$0] == nil && cloudJournalCenter.protocols[$0].map { $0 >= 2 } ?? true
         } ?? false))
         // A process table that couldn't be read would read as Claude gone.
         guard speaks, let server, let client else { return }
         defer { syncCloudPresence(server: server, client: client, snapshot: snapshot, now: now) }
         guard !snapshot.isEmpty else { return }
+        for space in shares.active.keys {
+            if let lead = leadWorkspace(inSpace: space), let journal = lead.cloudJournal,
+               let bound = leadClient(client, task: lead, journal: journal) {
+                syncLead(lead, journal: journal, client: bound, snapshot: snapshot, now: now)
+            }
+        }
         let takesSpaces = cloudJournalCenter.protocols[server].map { $0 >= 3 } ?? false
         let takesRoles = (cloudJournalCenter.protocols[server] ?? 0) >= NiruxCloud.Role.firstProtocol
         let takesSteps = takesCloudSteps(server)
@@ -219,7 +243,7 @@ extension NiruxShellView {
     }
 
     func cloudAnswerWait(_ task: WorkspaceState, snapshot: ProcessSnapshot) -> SidebarCloudLine? {
-        guard let journal = task.cloudJournal, !journal.ownerExited(in: snapshot) else { return nil }
+        guard !task.isLead, let journal = task.cloudJournal, !journal.ownerExited(in: snapshot) else { return nil }
         if journal.pendingPaste != nil, journal.line.runner == nil {
             let headline = journal.agent == .codex ? "Answer from Nirux Cloud may be in Codex’s queue" : "Answer from Nirux Cloud may be partly pasted"
             return SidebarCloudLine(mark: .needsYou, place: CloudSettingsPane.name(journal.server),
@@ -281,6 +305,7 @@ extension NiruxShellView {
 
     /// What a task's agent said at the end of a turn of `conversation`.
     func cloudJournalSaid(_ words: String, of conversation: String?, by column: ColumnState, in workspace: WorkspaceState) {
+        if workspace.isLead || workspace.cloudJournal?.leadGeneration != nil { return leadSaid(words, session: conversation, column: column, lead: workspace) }
         guard let journal = workspace.cloudJournal, showsInCloud(workspace) == true else { return }
         let snapshot = readsProcesses()
         guard case .foreground(let worker, let pty, let front)? = cloudAgent(in: workspace, snapshot: snapshot), worker === column else { return }
@@ -368,12 +393,43 @@ extension NiruxShellView {
     /// journal retires there.
     func retireCloudJournal(of workspace: WorkspaceState) {
         guard var journal = workspace.cloudJournal else { return }
+        if workspace.isLead || journal.leadGeneration != nil {
+            if let space = cloudJournalCenter.leads.active.first(where: { $0.value.line == journal.line.key })?.key {
+                stopSharingLead(in: space)
+            }
+            workspace.cloudJournal = nil
+            return
+        }
         workspace.cloudJournal = nil
         cloudJournalCenter.stepReaders[journal.line.key] = nil
         cloudJournalCenter.workers[journal.line.key] = nil
         cloudJournalCenter.pictures[journal.line.key] = nil
         journal.retiredAt = Date()
         cloudJournalCenter.retiring.append(journal)
+    }
+
+    func settleLeadWithdrawals(now: Date) {
+        let center = cloudJournalCenter
+        let shares = center.leads
+        let held = Set(shares.pending.values).union(shares.active.values.map { $0.scope.access.generation })
+        for (key, item) in shares.withdrawals where !held.contains(key) && !shares.removing.contains(key) {
+            guard shares.retry[key] ?? .distantPast <= now, let client = cloudJournalClient(for: item.server, now: now),
+                  let presence = try? center.presence[item.server] ?? CloudPresence(server: item.server),
+                  let secret = try? presence.leadSecret() else { continue }
+            shares.removing.insert(key)
+            Task {
+                defer { shares.removing.remove(key) }
+                do {
+                    try await client.revokeLead(key, secret: secret)
+                    try FileManager.default.removeItem(at: item.file)
+                    shares.withdrawals[key] = nil
+                    shares.retry[key] = nil
+                    if let pane = spaceSettings, pane.spaceID == item.space { pane.defaults.refreshConversation() }
+                } catch {
+                    shares.retry[key] = Date().addingTimeInterval(center.retryDelay)
+                }
+            }
+        }
     }
 
     /// Each journal retiring closes its open question unanswered and says
@@ -477,7 +533,7 @@ extension NiruxShellView {
                 return awayDue(journal, works: works, now: now)
             }
         } + center.retiring.compactMap { awayDue($0, works: false, now: now) }
-        let shows = !center.retiring.isEmpty || workspaces.contains { showsInCloud($0) == true } || needsCloudPresence
+        let shows = !center.leads.withdrawals.isEmpty || !center.retiring.isEmpty || workspaces.contains { showsInCloud($0) == true } || needsCloudPresence
         guard stuckWatchTimer != nil,
               let due = (dues + (soon && shows ? [now.addingTimeInterval(Self.heartbeatInterval)] : [])).min(),
               center.awayTick.map({ due < $0.at || $0.at <= now }) ?? true
@@ -557,6 +613,7 @@ extension NiruxShellView {
     /// What the last run left: the journals still retiring, and whether
     /// every space shows.
     func restoreCloudJournals(from persisted: PersistedState?) {
+        cloudJournalCenter.leads.restore()
         cloudJournalCenter.retiring = persisted?.retiringCloudJournals?.elements.map(\.relaunched) ?? []
         cloudJournalCenter.showsAllSpaces = persisted?.settings?.showsAllSpacesInCloud ?? false
         if let server = persisted?.settings?.cloudServer.flatMap(NiruxCloud.serverURL) {
@@ -680,11 +737,14 @@ extension NiruxShellView {
                 if center.presence[server] == nil { center.presence[server] = try? CloudPresence(server: server) }
                 center.presence[server]?.supported = capabilities.agentPresence == 1
                 if capabilities.directMessagesV1 == true { center.directServers.insert(server) } else { center.directServers.remove(server) }
+                if capabilities.offersLeadConversations { center.leads.supported.insert(server) }
+                else if server == Self.currentCloudServer() { stopSharingLeads() }
                 center.protocols[server] = version
                 if version < 2 { Self.cloudJournalLogger.notice("server speaks protocol \(version, privacy: .public): no task shown") }
                 center.retryAt[id] = nil
                 center.protocolRefresh[server] = (now.addingTimeInterval(600), profileSpaces)
             case .failure(let error):
+                center.leads.supported.remove(server)
                 if !noteTurnedDown(error, sentWith: client.token, to: server) { center.retryAt[id] = now.addingTimeInterval(60) }
             }
             followCloudJournalsAway(soon: true)
@@ -718,7 +778,7 @@ extension NiruxShellView {
             column = task.columns.first { !$0.isClosing && $0.pty?.shellPID == owner.shellPID }
         } else {
             guard task.missionID == nil || MissionStore.shared.ensureLoaded() else { return nil }
-            column = taskWorker(task, snapshot: snapshot)
+            column = task.isLead ? task.leadTerminal : taskWorker(task, snapshot: snapshot)
         }
         // A task Nirux Cloud shows keeps the agent it started with.
         let agents = task.cloudJournal.map { journal in [CodingAgent.claude, .codex].filter { $0.rawValue == journal.agent.rawValue } }
@@ -761,7 +821,7 @@ extension NiruxShellView {
     /// process that ended it; none while it works or a dialog is open.
     /// Codex's: the last of the conversation Nirux knows it runs, the one
     /// its queue takes answers for, once Codex said its turn was over.
-    private func cloudTurnEnd(
+    func cloudTurnEnd(
         of column: ColumnState, pty: PtySession, foreground: ForegroundProcess, snapshot: ProcessSnapshot
     ) -> (at: TimeInterval, by: ProcessInstance)? {
         switch foreground.interactiveAgent {
@@ -934,7 +994,7 @@ extension NiruxShellView {
     /// The journal is read only while its agent waits at a turn's end
     /// (`waitsSince`, when it ended), every tenth of that wait, from 2 s
     /// to 5 min. A failure the line can't take waits `retryDelay`.
-    private func performCloudStep(of key: UUID, client: NiruxCloudClient, waitsSince: TimeInterval?, now: Date) {
+    func performCloudStep(of key: UUID, client: NiruxCloudClient, waitsSince: TimeInterval?, now: Date) {
         let center = cloudJournalCenter
         let id = key.uuidString
         guard let server = cloudJournal(key)?.server, let step = cloudJournal(key)?.line.step, step != .launch, !center.performing.contains(id),
@@ -944,7 +1004,8 @@ extension NiruxShellView {
             guard let waitsSince else { return }
             if let read = center.reads[id], read.since == waitsSince, read.next > now { return }
             let waited = now.timeIntervalSince1970 - waitsSince
-            center.reads[id] = (waitsSince, now.addingTimeInterval(min(max(waited / 10, 2), 300)))
+            let interval = cloudJournal(key)?.leadGeneration == nil ? min(max(waited / 10, 2), 300) : 2
+            center.reads[id] = (waitsSince, now.addingTimeInterval(interval))
         }
         center.performing.insert(id)
         let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "A task's journal on Nirux Cloud")
@@ -995,7 +1056,12 @@ extension NiruxShellView {
             _ = try await client.append(kept.data, to: taskID, key: kept.key)
             return .wrote(kept.key)
         case .read(let after):
-            return .read(try await client.journal(taskID, after: after))
+            let page = try await client.journal(taskID, after: after)
+            if let generation = cloudJournal(key)?.leadGeneration {
+                guard let share = cloudJournalCenter.leads.active.values.first(where: { $0.scope.access.generation == generation }) else { return nil }
+                try share.scope.validate(page, after: after)
+            }
+            return .read(page)
         case .resume:
             // A journal retiring waits at no stop.
             var stops: [NiruxCloud.Runner.Stop] = []

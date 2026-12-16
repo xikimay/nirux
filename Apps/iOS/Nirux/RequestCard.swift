@@ -16,8 +16,8 @@ struct RequestCard: View {
             HStack(spacing: 8) {
                 Button { open(task.id) } label: {
                     HStack(spacing: 8) {
-                        if task.role?.kind == .agent {
-                            AgentBadge(character: task.role?.character, state: list.activity(task).pose, side: 32)
+                        if task.role != nil {
+                            AgentBadge(character: task.role?.character, state: list.activity(task).pose, side: 32, isLead: task.role?.kind == .lead)
                                 .padding(3)
                                 .background { AgentPane(character: task.role?.character).clipShape(.circle) }
                         } else {

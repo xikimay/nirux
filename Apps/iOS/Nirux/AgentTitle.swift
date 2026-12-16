@@ -71,8 +71,8 @@ struct AgentTitle: View {
                 let details = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 5))
                 details {
                     HStack(spacing: 5) {
-                        Image(systemName: agent.isLead ? "lock" : activity.symbol).accessibilityHidden(true)
-                        Text(agent.isLead ? "Read-only" : activity.title)
+                        Image(systemName: agent.isLead && agent.task == nil ? "lock" : activity.symbol).accessibilityHidden(true)
+                        Text(agent.isLead && agent.task == nil ? "Read-only" : activity.title)
                     }
                     .foregroundStyle(activity.tint)
                     .layoutPriority(1)

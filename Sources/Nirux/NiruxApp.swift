@@ -384,6 +384,7 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
         // A Nirux opened meanwhile (Sparkle's relaunch, a quick reopen)
         // waits for this one to go instead of bringing it to the front.
         Self.stateFolderLock?.markQuitting()
+        shell?.stopSharingLeads()
         // Apply hooks still inside the drain debounce (a first prompt just
         // sent) so the saved Claude restore targets are current.
         AgentHookCenter.shared.drain()

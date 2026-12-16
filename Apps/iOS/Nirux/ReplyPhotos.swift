@@ -235,12 +235,13 @@ struct ReplyPhoto: View {
         .task(id: attempt) {
             guard image == nil, list.notes.isActive(token) else { return }
             failure = nil
-            if let local = list.notes.pictures([id]).first, let decoded = UIImage(data: local.bytes) {
+            if list.notes.value.owns(id, in: task), let local = list.notes.pictures([id]).first, let decoded = UIImage(data: local.bytes) {
                 image = decoded
                 return
             }
             do {
-                let picture = try await list.link.call { [id, task] in try await $0.image(id, of: task) }
+                guard let token else { return }
+                let picture = try await list.readPhoto(id, in: task, activation: token)
                 guard !Task.isCancelled, list.notes.isActive(token) else { return }
                 guard let decoded = UIImage(data: picture.bytes) else { throw CocoaError(.fileReadCorruptFile) }
                 image = decoded

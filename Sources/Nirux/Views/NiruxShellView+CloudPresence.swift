@@ -40,6 +40,13 @@ final class CloudPresence {
         }
     }
 
+    func leadSecret() throws -> String {
+        if !FileManager.default.fileExists(atPath: file.path) {
+            try PrivateFileWrite.write(JSONEncoder().encode(source), to: file)
+        }
+        return source.secret
+    }
+
     private func save(_ value: Source) async throws {
         try await NiruxShellView.detached { [file] in
             try PrivateFileWrite.write(JSONEncoder().encode(value), to: file)

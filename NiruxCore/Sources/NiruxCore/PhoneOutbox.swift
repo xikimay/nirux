@@ -93,6 +93,12 @@ extension PhoneNotes {
         attachments?[task]?[wait ?? ""] ?? []
     }
 
+    public func owns(_ image: UUID, in task: String) -> Bool {
+        attachments?[task]?.values.contains { $0.contains(image) } == true
+            || letters.contains { $0.task == task && $0.message?.images.contains(image) == true }
+            || recoveredDrafts.contains { $0.task == task && $0.images.contains(image) }
+    }
+
     public var imageIDs: Set<UUID> {
         let drafts = attachments?.values.flatMap { $0.values.flatMap { $0 } } ?? []
         return Set(drafts + letters.flatMap { $0.message?.images ?? [] } + recoveredDrafts.flatMap(\.images))

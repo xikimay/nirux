@@ -1,0 +1,356 @@
+{
+  "protocol": {
+    "version": 7,
+    "phones": true,
+    "agentPresence": 1,
+    "directMessagesV1": true,
+    "leadConversationV1": true
+  },
+  "legacyProtocol": {
+    "version": 7,
+    "phones": true,
+    "agentPresence": 1,
+    "directMessagesV1": true
+  },
+  "malformedProtocol": {
+    "version": 7,
+    "phones": true,
+    "agentPresence": 1,
+    "directMessagesV1": true,
+    "leadConversationV1": "true"
+  },
+  "devices": [
+    {
+      "id": "dev_fiction00001",
+      "name": "iPhone",
+      "state": "approved",
+      "code": "123451",
+      "createdAt": "2026-12-16T12:00:00.000Z",
+      "expiresAt": "2026-12-16T12:02:00.000Z",
+      "approvedAt": "2026-12-16T12:00:45.000Z"
+    },
+    {
+      "id": "dev_fiction00002",
+      "name": "iPhone",
+      "state": "approved",
+      "code": "123452",
+      "createdAt": "2026-12-16T12:00:00.000Z",
+      "expiresAt": "2026-12-16T12:02:00.000Z",
+      "approvedAt": "2026-12-16T12:00:45.000Z"
+    }
+  ],
+  "publish": {
+    "secret": "ABCD0000-0000-4000-8000-000000000001",
+    "revision": 12,
+    "agents": [
+      {
+        "id": "lead-studio",
+        "title": "Lead",
+        "space": {
+          "id": "studio",
+          "name": "Studio",
+          "order": 0
+        }
+      }
+    ],
+    "ordinary": []
+  },
+  "published": {
+    "revision": 12
+  },
+  "oldRevision": {
+    "error": "old revision"
+  },
+  "presence": {
+    "tasks": [],
+    "agents": [
+      {
+        "id": "lead-studio",
+        "title": "Lead",
+        "space": {
+          "id": "studio",
+          "name": "Studio",
+          "order": 0
+        },
+        "source": "24843e1bdce341e966ba82d8884770112394a68859685727923cf7c5e117ab98"
+      }
+    ]
+  },
+  "post": {
+    "secret": "ABCD0000-0000-4000-8000-000000000001",
+    "deviceId": "dev_fiction00001",
+    "space": {
+      "id": "studio",
+      "name": "Studio",
+      "order": 0
+    },
+    "id": "lead-studio",
+    "generation": "abcd0000-0000-4000-8000-000000000002",
+    "line": "abcd0000-0000-4000-8000-000000000003",
+    "agent": "codex",
+    "title": "Lead",
+    "target": "abcd0000-0000-4000-8000-000000000004"
+  },
+  "created": {
+    "id": "task_fiction00001",
+    "tenantId": "ten_fiction00001",
+    "title": "Lead",
+    "agent": "codex",
+    "workspace": {
+      "kind": "folder"
+    },
+    "createdAt": "2026-12-16T13:00:00.000Z",
+    "status": "idle",
+    "owner": "mac",
+    "wanted": "mac",
+    "space": {
+      "id": "studio",
+      "name": "Studio",
+      "order": 0
+    },
+    "role": {
+      "kind": "lead"
+    },
+    "leadConversationV1": {
+      "source": "24843e1bdce341e966ba82d8884770112394a68859685727923cf7c5e117ab98",
+      "id": "lead-studio",
+      "deviceId": "dev_fiction00001",
+      "generation": "abcd0000-0000-4000-8000-000000000002",
+      "target": "abcd0000-0000-4000-8000-000000000004"
+    }
+  },
+  "listed": [
+    {
+      "id": "task_fiction00001",
+      "tenantId": "ten_fiction00001",
+      "title": "Lead",
+      "agent": "codex",
+      "workspace": {
+        "kind": "folder"
+      },
+      "createdAt": "2026-12-16T13:00:00.000Z",
+      "status": "idle",
+      "owner": "mac",
+      "wanted": "mac",
+      "space": {
+        "id": "studio",
+        "name": "Studio",
+        "order": 0
+      },
+      "role": {
+        "kind": "lead"
+      },
+      "leadConversationV1": {
+        "source": "24843e1bdce341e966ba82d8884770112394a68859685727923cf7c5e117ab98",
+        "id": "lead-studio",
+        "deviceId": "dev_fiction00001",
+        "generation": "abcd0000-0000-4000-8000-000000000002",
+        "target": "abcd0000-0000-4000-8000-000000000004"
+      },
+      "directMessagesV1": {
+        "mode": "send",
+        "target": "abcd0000-0000-4000-8000-000000000004",
+        "seenAt": "2026-12-16T13:00:00.000Z"
+      }
+    }
+  ],
+  "macHeaders": {
+    "X-Nirux-Source": "ABCD0000-0000-4000-8000-000000000001",
+    "X-Nirux-Lead": "abcd0000-0000-4000-8000-000000000002"
+  },
+  "phoneHeaders": {
+    "X-Nirux-Lead": "abcd0000-0000-4000-8000-000000000002"
+  },
+  "poll": {
+    "type": "poll",
+    "line": "abcd0000-0000-4000-8000-000000000003",
+    "capability": {
+      "mode": "send",
+      "target": "abcd0000-0000-4000-8000-000000000004"
+    }
+  },
+  "pollEmpty": {},
+  "question": {
+    "key": "abcd0000-0000-4000-8000-000000000009",
+    "from": "mac",
+    "data": {
+      "type": "message",
+      "data": {
+        "from": "agent",
+        "text": "Continue?"
+      }
+    }
+  },
+  "openWait": {
+    "key": "abcd0000-0000-4000-8000-000000000010",
+    "from": "mac",
+    "data": {
+      "type": "wait.opened",
+      "data": {
+        "wait": "question-1"
+      }
+    }
+  },
+  "answer": {
+    "taskId": "task_fiction00001",
+    "idempotencyKey": "abcd0000-0000-4000-8000-000000000007",
+    "body": {
+      "type": "message",
+      "text": "Yes",
+      "answers": "question-1"
+    }
+  },
+  "answerEntry": {
+    "taskId": "task_fiction00001",
+    "seq": 7,
+    "at": "2026-12-16T13:00:00.000Z",
+    "type": "message",
+    "data": {
+      "from": "user",
+      "text": "Yes",
+      "answers": "question-1"
+    }
+  },
+  "commandCheck": {
+    "line": "abcd0000-0000-4000-8000-000000000003",
+    "target": "abcd0000-0000-4000-8000-000000000004",
+    "seq": 7
+  },
+  "closeWait": {
+    "key": "abcd0000-0000-4000-8000-000000000011",
+    "from": "mac",
+    "data": {
+      "type": "wait.closed",
+      "data": {
+        "wait": "question-1",
+        "by": 7
+      }
+    }
+  },
+  "openPermission": {
+    "key": "abcd0000-0000-4000-8000-000000000012",
+    "from": "mac",
+    "data": {
+      "type": "permission.requested",
+      "data": {
+        "requestId": "permission-1",
+        "tool": "example",
+        "summary": "Proceed?"
+      }
+    }
+  },
+  "permission": {
+    "taskId": "task_fiction00001",
+    "idempotencyKey": "abcd0000-0000-4000-8000-000000000008",
+    "body": {
+      "type": "permission.answer",
+      "allow": false,
+      "requestId": "permission-1"
+    }
+  },
+  "permissionEntry": {
+    "taskId": "task_fiction00001",
+    "seq": 10,
+    "at": "2026-12-16T13:00:00.000Z",
+    "type": "permission.answered",
+    "data": {
+      "requestId": "permission-1",
+      "allow": false
+    }
+  },
+  "send": {
+    "type": "send",
+    "message": {
+      "id": "abcd0000-0000-4000-8000-000000000005",
+      "mode": "send",
+      "target": "abcd0000-0000-4000-8000-000000000004",
+      "text": "Review this image",
+      "images": ["abcd0000-0000-4000-8000-000000000006"]
+    }
+  },
+  "queued": {
+    "id": "abcd0000-0000-4000-8000-000000000005",
+    "state": "queued"
+  },
+  "pollHead": {
+    "head": {
+      "id": "abcd0000-0000-4000-8000-000000000005",
+      "mode": "send",
+      "target": "abcd0000-0000-4000-8000-000000000004",
+      "text": "Review this image",
+      "images": ["abcd0000-0000-4000-8000-000000000006"]
+    }
+  },
+  "take": {
+    "type": "take",
+    "line": "abcd0000-0000-4000-8000-000000000003",
+    "id": "abcd0000-0000-4000-8000-000000000005",
+    "target": "abcd0000-0000-4000-8000-000000000004"
+  },
+  "grant": {
+    "granted": true,
+    "receipt": {
+      "id": "abcd0000-0000-4000-8000-000000000005",
+      "state": "claimed"
+    }
+  },
+  "check": {
+    "type": "check",
+    "line": "abcd0000-0000-4000-8000-000000000003",
+    "id": "abcd0000-0000-4000-8000-000000000005",
+    "target": "abcd0000-0000-4000-8000-000000000004"
+  },
+  "checkResponse": {
+    "current": true
+  },
+  "wrongTarget": {
+    "type": "check",
+    "line": "abcd0000-0000-4000-8000-000000000003",
+    "id": "abcd0000-0000-4000-8000-000000000005",
+    "target": "abcd0000-0000-4000-8000-000000000013"
+  },
+  "finish": {
+    "type": "finish",
+    "line": "abcd0000-0000-4000-8000-000000000003",
+    "id": "abcd0000-0000-4000-8000-000000000005",
+    "state": "delivered"
+  },
+  "finished": {
+    "receipt": {
+      "id": "abcd0000-0000-4000-8000-000000000005",
+      "state": "delivered"
+    }
+  },
+  "lostTakePoll": {
+    "receipt": {
+      "id": "abcd0000-0000-4000-8000-000000000005",
+      "state": "uncertain"
+    }
+  },
+  "cancel": {
+    "type": "cancel",
+    "id": "abcd0000-0000-4000-8000-000000000005"
+  },
+  "withdraw": {
+    "type": "poll",
+    "line": "abcd0000-0000-4000-8000-000000000003",
+    "capability": null
+  },
+  "withdrawn": {
+    "retired": true
+  },
+  "revokeHeaders": {
+    "X-Nirux-Source": "ABCD0000-0000-4000-8000-000000000001"
+  },
+  "afterRevocation": [],
+  "refused": {
+    "error": "conversation unavailable"
+  },
+  "refusedStatus": 409,
+  "removeCard": {
+    "secret": "ABCD0000-0000-4000-8000-000000000001",
+    "revision": 13,
+    "agents": [],
+    "ordinary": []
+  }
+}

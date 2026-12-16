@@ -188,6 +188,9 @@ extension NiruxShellView {
     /// Why `task` can't go online now; else its worker, at its prompt:
     /// no turn running, no dialog open, nothing typed.
     func cloudWorker(_ task: WorkspaceState) -> Result<CloudWorker, CloudTask.Failure> {
+        guard !task.isLead, task.cloudJournal?.leadGeneration == nil else {
+            return .failure(.init("The Lead stays on this Mac."))
+        }
         if task.cloudTask != nil { return .failure(.init("This task is already online.")) }
         guard !resumingTasks.contains(task.id), !task.isClosing, !task.isInactive, workspaces.contains(where: { $0 === task }) else {
             return .failure(.init("The task is closing or switching CLI."))

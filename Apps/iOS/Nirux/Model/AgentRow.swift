@@ -6,6 +6,7 @@ struct AgentBinding: Hashable, Sendable {
     let device: String
     let agentID: String
     let taskID: String
+    let visit: UUID?
 }
 
 enum AgentRow: Identifiable {
@@ -24,7 +25,7 @@ enum AgentRow: Identifiable {
     }
 
     var isLead: Bool {
-        if case .card(let card) = self { card.isLead } else { false }
+        if case .card(let card) = self { card.isLead } else { task?.role?.kind == .lead }
     }
 
     var title: String {
@@ -61,9 +62,14 @@ struct PhoneSessions {
     let cards: [NiruxCloud.AgentPresence]
     let identities: [String: String]
 
-    init(_ listing: NiruxCloudClient.PhoneListing) {
+    let scopes: [String: NiruxCloud.LeadScope]
+
+    init(
+        _ listing: NiruxCloudClient.PhoneListing, leads: [NiruxCloud.TaskSummary] = [], device: String = "",
+        known: [String: NiruxCloud.LeadScope] = [:], retired: Set<String> = []
+    ) {
         let byTask = Dictionary(grouping: listing.tasks, by: \.id)
-        let privateIDs = Set(listing.tasks.filter { $0.role?.kind == .lead }.map(\.id))
+        let privateIDs = Set(listing.tasks.filter(\.requiresLeadAccess).map(\.id)).union(leads.map(\.id)).union(known.keys)
         let profiles = Dictionary(grouping: listing.agents, by: \.id)
         let links = Dictionary(grouping: listing.agents.compactMap(\.taskId), by: { $0 })
         var linked: [String: NiruxCloud.AgentPresence] = [:]
@@ -83,7 +89,7 @@ struct PhoneSessions {
             linked[id] = agent
         }
         var seen: Set<String> = []
-        tasks = listing.tasks.compactMap { row in
+        let ordinary = listing.tasks.compactMap { row -> NiruxCloud.TaskSummary? in
             guard !privateIDs.contains(row.id), seen.insert(row.id).inserted else { return nil }
             guard let profile = linked[row.id] else { return links[row.id] == nil ? row : nil }
             var task = row
@@ -92,7 +98,31 @@ struct PhoneSessions {
             task.role = .init(.agent, character: profile.character)
             return task
         }
+        let bindings = leads.compactMap(\.leadConversationV1)
+        var scopes: [String: NiruxCloud.LeadScope] = [:]
+        var identities = linked.mapValues(\.id)
+        let shared = leads.filter { row in
+            guard listing.complete, let scope = NiruxCloud.LeadScope(row, device: device),
+                  byTask[row.id] == nil, links[row.id] == nil, !retired.contains(row.id),
+                  !known.values.contains(where: {
+                      $0.task != row.id && ($0.access.generation == scope.access.generation || $0.access.target == scope.access.target)
+                  }),
+                  known[row.id].map({ $0 == scope }) ?? true,
+                  leads.count(where: { $0.id == row.id || $0.space?.id == scope.space }) == 1,
+                  bindings.count(where: {
+                      $0.identity == scope.access.identity || $0.generation == scope.access.generation || $0.target == scope.access.target
+                  }) == 1 else { return false }
+            let matching = listing.agents.filter { $0.isLead && ($0.id == scope.access.identity || $0.space.id == scope.space) }
+            guard matching.isEmpty || (matching.count == 1 && matching[0].id == scope.access.identity && matching[0].space == row.space)
+            else { return false }
+            cards.removeAll { $0.id == scope.access.identity }
+            identities[row.id] = scope.access.identity
+            scopes[row.id] = scope
+            return true
+        }
         self.cards = cards
-        identities = linked.mapValues(\.id)
+        self.identities = identities
+        self.scopes = scopes
+        tasks = ordinary + shared
     }
 }

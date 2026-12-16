@@ -8,17 +8,17 @@ struct ThreadTitle: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            if task.role?.kind == .agent {
+            if task.role != nil {
                 AgentBadge(
                     character: task.role?.character, state: activity.pose, side: 36,
-                    moves: animates && (activity == .working || activity == .asking)
+                    moves: animates && (activity == .working || activity == .asking), isLead: task.role?.kind == .lead
                 )
                 .padding(2)
                 .background { AgentPane(character: task.role?.character).clipShape(.circle) }
                 .accessibilityHidden(true)
             }
-            VStack(alignment: task.role?.kind == .agent ? .leading : .center, spacing: 1) {
-                Text(task.title).font(.headline)
+            VStack(alignment: task.role != nil ? .leading : .center, spacing: 1) {
+                Text(task.role?.kind == .lead ? "Lead · " + (task.space?.name ?? "") : task.title).font(.headline)
                 HStack(spacing: 4) {
                     Image(systemName: task.owner == .mac ? "laptopcomputer" : "cloud")
                     Text("\(task.owner == .mac ? "Mac" : "Cloud") · \(activity.title)").fontWeight(.medium)
@@ -181,7 +181,7 @@ struct ThreadView: View {
             }
         case .said(let seq, .agent, let text, _):
             ThreadMessage(
-                author: task.role?.kind == .agent ? task.title : task.agentName, text: text,
+                author: task.role != nil ? task.title : task.agentName, text: text,
                 question: state.question.flatMap { live.history.questions[$0.id] } == seq,
                 latest: seq == live.moments.last?.id
             )

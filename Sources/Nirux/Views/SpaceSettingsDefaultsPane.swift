@@ -22,6 +22,10 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         var settingsAgyMode: @MainActor () -> AgyLaunchMode = { .auto }
         /// Why tasks shown in Nirux Cloud can't reach the server.
         var cloudProblem: @MainActor () async -> String? = { nil }
+        var conversation: @MainActor () -> String? = { nil }
+        var withdrawing: @MainActor () -> URL? = { nil }
+        var shareConversation: @MainActor (URL) async -> String? = { _ in nil }
+        var stopConversation: @MainActor () -> Void = {}
         var cloudServer: @MainActor () -> URL? = { nil }
         /// Settings › Nirux Cloud, "Show all my spaces": on, this space's
         /// switch stays on.
@@ -48,6 +52,9 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
     let cloudSwitch = NSSwitch()
     let profilesSwitch = NSSwitch()
     let leadProfileSwitch = NSSwitch()
+    let conversationSwitch = NSSwitch()
+    private let conversationScope = NSTextField(wrappingLabelWithString: "")
+    private var choosingPhone: Task<Void, Never>?
     private let leadScope = NSTextField(wrappingLabelWithString: "")
     private var leadServer: URL?
     let tableView = NSTableView()
@@ -106,7 +113,9 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         cloudSwitch.toolTip = everySpace ? "On for every space: Settings › Nirux Cloud › Show all my spaces" : nil
         profilesSwitch.isEnabled = loaded.isWritable && cloudSwitch.state == .on
         profilesSwitch.state = cloudSwitch.state == .on && loaded.defaults.cloudAgentProfiles == true ? .on : .off
-        leadServer = actions.cloudServer()
+        let current = actions.cloudServer()
+        if leadServer != current { cancelChoice() }
+        leadServer = current
         let consent = leadServer.map { CloudPresence.leadID(spaceID: spaceID, server: $0) }
         let allowed = consent != nil && loaded.defaults.cloudLeadProfileID == consent
         leadProfileSwitch.state = allowed ? .on : .off
@@ -114,7 +123,45 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
             && (allowed || (cloudSwitch.state == .on && leadServer != nil))
         leadScope.stringValue = leadServer.map { "Paired iPhones on \(CloudSettingsPane.name($0))" } ?? "Connect a server in Settings › Nirux Cloud."
         if allowed && cloudSwitch.state == .off { leadScope.stringValue += " · Paused while space sharing is off" }
+        refreshConversation()
         refreshCloudProblem()
+    }
+
+    func refreshConversation() {
+        let active = actions.conversation()
+        conversationSwitch.state = active != nil ? .on : .off
+        conversationSwitch.isEnabled = active != nil || (choosingPhone == nil && loaded.isRead && loaded.isWritable
+            && loaded.defaults.hasTeam && leadServer != nil)
+        let server = leadServer.map { CloudSettingsPane.name($0) } ?? "Connect a server in Settings › Nirux Cloud."
+        let sharing = active ?? (choosingPhone != nil ? "Checking sharing with the server…" : server)
+        if let waiting = actions.withdrawing() {
+            let name = CloudSettingsPane.name(waiting)
+            conversationScope.stringValue = sharing + "\nWaiting for \(name) to confirm removal of the earlier thread."
+        } else {
+            conversationScope.stringValue = sharing
+        }
+    }
+
+    private func cancelChoice() {
+        choosingPhone?.cancel()
+        choosingPhone = nil
+    }
+
+    @objc func conversationChanged(_ sender: NSSwitch) {
+        cancelChoice()
+        guard sender.state == .on else {
+            actions.stopConversation()
+            return refreshConversation()
+        }
+        guard sender.isEnabled, let server = leadServer, server == actions.cloudServer() else { return refreshCloudSwitch() }
+        choosingPhone = Task { [weak self, share = actions.shareConversation] in
+            let problem = await share(server)
+            guard !Task.isCancelled, let self else { return }
+            choosingPhone = nil
+            refreshConversation()
+            if let problem { conversationScope.stringValue = problem.asWarning }
+        }
+        refreshConversation()
     }
 
     private func refreshCloudProblem() {
@@ -502,9 +549,16 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         let lead = switchRow(
             leadProfileSwitch, action: #selector(leadProfileChanged(_:)), title: "Show a read-only Lead card on iPhone",
             hint: "While this space shares tasks and has a Lead, show only “Lead” and the space. "
-                + "Activity and conversations stay private. No replies or commands. Off by default, even with Show all my spaces.",
+                + "The card includes no activity, messages or controls. Off by default, even with Show all my spaces.",
             note: leadScope
         )
+        let conversation = switchRow(
+            conversationSwitch, action: #selector(conversationChanged(_:)), title: "Share the Lead conversation with one iPhone…",
+            hint: "Choose a paired iPhone to read new replies, send messages and photos, and answer questions. "
+                + "Requires a running Claude or Codex Lead. Other phones get only the card if enabled above.",
+            note: conversationScope
+        )
+        conversation.isHidden = !NiruxShellView.spaceCanHaveLead(spaceID)
         lead.isHidden = !NiruxShellView.spaceCanHaveLead(spaceID)
 
         let header = NSTextField(labelWithString: "Environment")
@@ -558,7 +612,7 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         environment.alignment = .leading
         environment.spacing = 8
 
-        let stack = NSStackView(views: [bannerLabel, form, formHint, followUp, relaunch, manageSpaces, models, knowledge, cloud, profiles, lead, environment])
+        let stack = NSStackView(views: [bannerLabel, form, formHint, followUp, relaunch, manageSpaces, models, knowledge, cloud, profiles, lead, conversation, environment])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 14
