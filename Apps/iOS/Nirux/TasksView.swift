@@ -309,7 +309,7 @@ struct TasksView: View {
         switch agent {
         case .journal(_, let task): row(task, agent: agent)
         case .card:
-            NavigationLink(value: SessionRoute(id: agent.id)) {
+            NavigationLink(value: SessionRoute(id: agent.id, cardSpace: agent.space?.id)) {
                 AgentTitle(agent: agent, readOnly: agent.isLead, activity: list.activity(agent), step: nil, animates: moves)
             }
         }
@@ -317,7 +317,7 @@ struct TasksView: View {
 
     private func row(_ task: NiruxCloud.TaskSummary, agent: AgentRow? = nil) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            NavigationLink(value: SessionRoute(id: task.id, binding: agent.flatMap { list.binding(for: $0.id) })) {
+            NavigationLink(value: SessionRoute(id: task.id, binding: list.binding(of: task.id))) {
                 if let agent {
                     AgentTitle(
                         agent: agent, readOnly: agent.isLead && list.destination(task.id) == nil,
@@ -373,6 +373,7 @@ struct TasksView: View {
 private struct SessionRoute: Hashable {
     let id: String
     var binding: AgentBinding?
+    var cardSpace: String?
 }
 
 private struct AgentUnavailable: View {
@@ -397,7 +398,7 @@ private struct TaskDestination: View {
             } else {
                 AgentUnavailable()
             }
-        } else if let card = list.cards.first(where: { $0.id == id }) {
+        } else if let card = list.cards.first(where: { $0.id == id && $0.space.id == route.cardSpace }) {
             AgentCard(card: card, activity: list.activity(.card(card)))
         } else if id.hasPrefix("agent:"), list.loaded {
             AgentUnavailable()

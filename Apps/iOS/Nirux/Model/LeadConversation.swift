@@ -24,7 +24,7 @@ extension TaskList {
     }
 
     func leadBinding(for task: String) -> AgentBinding? {
-        visits[task].flatMap { binding(for: $0.scope.access.identity) }
+        visits[task] == nil ? nil : binding(of: task)
     }
 
     func currentLead(_ row: NiruxCloud.TaskSummary) -> Bool {
@@ -66,12 +66,31 @@ extension TaskList {
         } catch let failure as NiruxCloudClient.Failure {
             if let visit, visits[task] == visit {
                 switch failure {
-                case .answered(403, _): withdrawLead(task)
+                case .refused, .signInAsked, .answered(401, _), .answered(403, _), .answered(404, _): withdrawLead(task)
                 case .answered(409, _): pauseLeadDelivery(task)
                 default: break
                 }
             }
             throw failure
+        }
+    }
+
+    func readJournal(
+        _ task: String, after: Int, activation: UUID, visit: LeadVisit?
+    ) async throws -> [NiruxCloud.Entry] {
+        do {
+            let entries = try await withJournal(task, activation: activation, visit: visit) {
+                try await $0.wholeJournal(task, after: after)
+            }
+            if let visit { try visit.scope.validate(entries, after: after) }
+            return entries
+        } catch {
+            // An expired offer still permits journal reads.
+            if let visit, visits[task] == visit, case NiruxCloudClient.Failure.answered(409, "conversation unavailable") = error {
+                withdrawLead(task)
+                notes.value.retireLeads([task])
+            }
+            throw error
         }
     }
 

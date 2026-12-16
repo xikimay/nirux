@@ -10,6 +10,7 @@ final class LeadConversations {
         let space: String
         var task: String?
         var lastAnswer: Int?
+        var directAttempts: Set<UUID>?
 
         var file: URL { Persistence.stateDirectory.appending(path: "CloudLead/\(generation.uuidString)") }
 
@@ -26,6 +27,16 @@ final class LeadConversations {
         let cancelled = OSAllocatedUnfairLock(initialState: false)
         var withdrawal: Withdrawal
         var question: String?
+
+        func recordAttempt(_ id: UUID) throws -> Bool {
+            var intent = withdrawal
+            var attempts = intent.directAttempts ?? []
+            guard attempts.insert(id).inserted else { return false }
+            intent.directAttempts = attempts
+            try intent.save()
+            withdrawal = intent
+            return true
+        }
 
         init(destination: NiruxShellView.LeadDestination, scope: NiruxCloud.LeadScope, phone: String, line: UUID, withdrawal: Withdrawal) {
             self.destination = destination
@@ -60,6 +71,9 @@ extension NiruxShellView {
     ) async -> String? {
         let center = cloudJournalCenter
         let shares = center.leads
+        guard shares.pending[space] == nil, !shares.withdrawals.values.contains(where: { $0.space == space }) else {
+            return "Wait for the previous sharing change to finish."
+        }
         guard let lead = leadWorkspace(inSpace: space), let intended = leadDestination(lead, snapshot: readsProcesses()),
               lead.cloudJournal == nil else {
             return "Start Claude or Codex in this space’s Lead and wait for its conversation to be identified."

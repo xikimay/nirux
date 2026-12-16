@@ -129,12 +129,13 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
 
     func refreshConversation() {
         let active = actions.conversation()
+        let waiting = actions.withdrawing()
         conversationSwitch.state = active != nil ? .on : .off
-        conversationSwitch.isEnabled = active != nil || (choosingPhone == nil && loaded.isRead && loaded.isWritable
+        conversationSwitch.isEnabled = active != nil || (waiting == nil && choosingPhone == nil && loaded.isRead && loaded.isWritable
             && loaded.defaults.hasTeam && leadServer != nil)
         let server = leadServer.map { CloudSettingsPane.name($0) } ?? "Connect a server in Settings › Nirux Cloud."
         let sharing = active ?? (choosingPhone != nil ? "Checking sharing with the server…" : server)
-        if let waiting = actions.withdrawing() {
+        if let waiting {
             let name = CloudSettingsPane.name(waiting)
             conversationScope.stringValue = sharing + "\nWaiting for \(name) to confirm removal of the earlier thread."
         } else {

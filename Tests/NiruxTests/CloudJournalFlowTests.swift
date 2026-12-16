@@ -514,6 +514,13 @@ final class CloudJournalFlowTests: XCTestCase {
             XCTAssertEqual(cloud.takes, 1)
             XCTAssertTrue(worker.input.contains("Check my notebook"))
             XCTAssertEqual(cloud.checks, 2)
+            let saved = LeadConversations()
+            saved.restore()
+            let journal = try XCTUnwrap(lead.cloudJournal)
+            let share = try XCTUnwrap(shell.leadShare(lead, journal: journal))
+            let intent = try XCTUnwrap(saved.withdrawals[share.scope.access.generation])
+            let attempt = try XCTUnwrap(intent.directAttempts?.first)
+            XCTAssertFalse(try share.recordAttempt(attempt))
             XCTAssertFalse(cloud.entries.contains { ["agent.session", "steps", "wait.opened"].contains($0.type) })
             XCTAssertNil(shell.cloudAnswerWait(lead, snapshot: harness.shownReading()))
         }
@@ -556,6 +563,16 @@ final class CloudJournalFlowTests: XCTestCase {
             XCTAssertEqual(restored.withdrawals.count, 1)
             XCTAssertTrue(restored.active.isEmpty)
             XCTAssertNil(shell.leadShare(lead, journal: old))
+            var blocked = false
+            Task {
+                let reason = await shell.shareLead(in: space, server: Self.server) { _, _, _ in
+                    XCTFail("An offline withdrawal still owns this space")
+                    return nil
+                }
+                blocked = reason != nil
+            }
+            harness.waitUntil("new activation blocked") { blocked }
+            XCTAssertNil(lead.cloudJournal)
             cloud.isDown = false
             sync(harness, until: "withdrawal acknowledged") { shell.cloudJournalCenter.leads.withdrawals.isEmpty }
             XCTAssertEqual(cloud.deletes, 1)
@@ -575,6 +592,11 @@ final class CloudJournalFlowTests: XCTestCase {
             let wait = try XCTUnwrap(cloud.entries.first { $0.type == "wait.opened" }?.fields["wait"] as? String)
             XCTAssertFalse(cloud.entries.contains { $0.fields["text"] as? String == "Internal update?" })
             let seq = cloud.answer("Keep it here", to: wait)
+            cloud.onCheckAnswer = {
+                let restored = LeadConversations()
+                restored.restore()
+                XCTAssertEqual(restored.withdrawals.values.first?.lastAnswer, seq)
+            }
             sync(harness, until: "the answer closes its own question") { cloud.entries.contains { $0.fields["by"] as? Int == seq } }
             XCTAssertEqual(cloud.checkedAnswers, [seq, seq])
             XCTAssertEqual(worker.input.components(separatedBy: "Keep it here").count, 2)
@@ -3253,7 +3275,7 @@ private final class JournalCloud {
         }
         switch (method, parts) {
         case ("GET", ["protocol"]):
-            return try reply(["version": version, "agentPresence": supportsPresence ? 1 : 0, "directMessagesV1": direct, "leadConversationV1": leads])
+            return try reply(["version": version, "phones": leads, "agentPresence": supportsPresence ? 1 : 0, "directMessagesV1": direct, "leadConversationV1": leads])
         case ("PUT", _) where parts.first == "agents":
             let secret = try XCTUnwrap(body?["secret"] as? String)
             let source = try XCTUnwrap(parts.last)

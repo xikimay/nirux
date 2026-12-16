@@ -43,10 +43,19 @@ final class PhoneLeadTests: XCTestCase {
         let secret = try XCTUnwrap(launch["secret"] as? String)
         let line = try XCTUnwrap(UUID(uuidString: launch["line"] as? String ?? ""))
         let target = try XCTUnwrap(UUID(uuidString: launch["target"] as? String ?? ""))
-        let row = try await mac.startLead(.init(
+        let launchRequest = NiruxCloud.LeadStart(
             secret: secret, device: device, space: .init(id: "studio", name: "Studio", order: 0), id: "lead-studio",
             generation: try XCTUnwrap(UUID(uuidString: generation)), line: line, agent: .codex, target: target
-        ))
+        )
+        let row = try await mac.startLead(launchRequest)
+        let lowerDigest = SHA256.hash(data: Data(secret.lowercased().utf8)).map { String(format: "%02x", $0) }.joined()
+        XCTAssertNotEqual(row.leadConversationV1?.source, lowerDigest)
+        cloud.wrongSource = lowerDigest
+        do {
+            _ = try await mac.startLead(launchRequest)
+            XCTFail("Changing the case of the source secret must break the binding")
+        } catch NiruxCloudClient.Failure.unreadable {}
+        cloud.wrongSource = nil
         let scope = try XCTUnwrap(NiruxCloud.LeadScope(row, device: device))
         let bound = mac.forLead(scope, secret: secret) {}
         let head = try await bound.directHead(task, line: line, offering: .init(target: target, mode: .send))
@@ -55,9 +64,33 @@ final class PhoneLeadTests: XCTestCase {
         XCTAssertTrue(granted)
         let current = try await bound.checkDirect(message, in: task, line: line)
         XCTAssertTrue(current)
+        let wrong = try XCTUnwrap(cloud.fixture["wrongTarget"] as? [String: String])
+        let other = try XCTUnwrap(wrong["target"].flatMap(UUID.init(uuidString:)))
+        let stale = NiruxCloud.DirectMessage(id: message.id, to: .init(target: other, mode: .send), text: message.text, images: message.images)
+        do {
+            _ = try await bound.checkDirect(stale, in: task, line: line)
+            XCTFail("An old target cannot authorize delivery")
+        } catch NiruxCloudClient.Failure.answered(409, "conversation unavailable") {}
+        cloud.checkStatus = 202
+        do {
+            _ = try await bound.checkDirect(message, in: task, line: line)
+            XCTFail("Only 200 confirms a claim")
+        } catch NiruxCloudClient.Failure.unreadable {}
+        cloud.checkStatus = 200
         try await bound.finishDirect(.init(message.id, .delivered), in: task, line: line)
-        let answer = try await bound.checkAnswer(7, in: task, line: line, target: target)
-        XCTAssertTrue(answer)
+        for previous in [6, 9] {
+            let entries = try await bound.journal(task, after: previous)
+            let response = try XCTUnwrap(entries.first)
+            XCTAssertEqual(response.seq, previous + 1)
+            let answer = try await bound.checkAnswer(response.seq, in: task, line: line, target: target)
+            XCTAssertTrue(answer)
+        }
+        cloud.checkStatus = 409
+        let entries = try await bound.journal(task, after: 6)
+        do {
+            _ = try await bound.checkAnswer(try XCTUnwrap(entries.first).seq, in: task, line: line, target: target)
+            XCTFail("A closed wait cannot be checked again")
+        } catch NiruxCloudClient.Failure.answered(409, "conversation unavailable") {}
         do {
             _ = try await bound.wholeJournal("task_fiction00002")
             XCTFail("Another journal inherited the grant")
@@ -156,11 +189,98 @@ final class PhoneLeadTests: XCTestCase {
         XCTAssertTrue(list.tasks.isEmpty)
     }
 
-    func testDedicatedListingWorksWithoutPresenceAndWinsOverAStaleCard() async throws {
+    func testOnlyProtocolSevenWithAllThreeFlagsCanDiscoverConversations() async throws {
         let cloud = try LeadFixture()
         let list = try phone(cloud)
-        cloud.capability = "leadOnly"
-        cloud.card["space"] = ["id": "garden", "name": "Garden", "order": 1]
+        let valid = try XCTUnwrap(cloud.fixture["protocol"] as? [String: Any])
+        for key in ["phones", "directMessagesV1", "leadConversationV1"] {
+            for bad: Any? in [nil, false, "true", 1] {
+                var response = valid
+                response[key] = bad
+                cloud.protocolBody = response
+                await list.load()
+                XCTAssertTrue(list.tasks.isEmpty)
+                XCTAssertEqual(list.cards.count, 1)
+            }
+        }
+        for version in [6, 8] {
+            cloud.protocolBody = valid.merging(["version": version]) { _, new in new }
+            await list.load()
+        }
+        XCTAssertEqual(cloud.leadReads, 0)
+        XCTAssertTrue(cloud.headers.isEmpty)
+    }
+
+    func testOnlyTheMatchingCardIsHiddenAcrossTwoPhonesAndNamesakeSpaces() async throws {
+        let selected = try LeadFixture()
+        let other = try LeadFixture()
+        let phones = try XCTUnwrap(selected.fixture["devices"] as? [[String: Any]])
+        let allowed = try phone(selected, device: XCTUnwrap(phones.first?["id"] as? String))
+        let observer = try phone(other, device: XCTUnwrap(phones.last?["id"] as? String))
+        other.leads = []
+        var namesake = selected.card
+        namesake["space"] = ["id": "garden", "name": "Studio", "order": 1]
+        var differentSource = selected.card
+        differentSource["source"] = String(repeating: "a", count: 64)
+        var differentID = selected.card
+        differentID["id"] = "lead-other"
+        selected.moreCards = [namesake, differentSource, differentID]
+        other.moreCards = selected.moreCards
+        await allowed.load()
+        await observer.load()
+        let rows = allowed.home(.all, matching: "").agents
+        let cards = observer.home(.all, matching: "").agents
+        XCTAssertEqual(rows.count, 4)
+        XCTAssertEqual(rows.compactMap(\.task).map(\.id), [task])
+        XCTAssertEqual(allowed.cards.count, 3)
+        XCTAssertEqual(allowed.cards.first?.space.id, "garden")
+        XCTAssertEqual(Set(rows.map(\.displayID)).count, 4)
+        XCTAssertEqual(Set(rows.map(\.displayID)), Set(cards.map(\.displayID)))
+        XCTAssertTrue(cards.allSatisfy { $0.task == nil })
+        XCTAssertTrue(other.headers.isEmpty)
+        let binding = try XCTUnwrap(allowed.leadBinding(for: task))
+        XCTAssertNil(observer.task(for: binding))
+        let original = try XCTUnwrap(allowed.task(for: binding))
+        let wait = try XCTUnwrap(allowed.digests[task]?.question)
+        XCTAssertFalse(observer.canAnswer(original, wait: wait, command: .message("Yes", answers: wait.id)))
+        selected.leads = try XCTUnwrap(selected.fixture["afterRevocation"] as? [[String: Any]])
+        await allowed.load()
+        XCTAssertEqual(allowed.cards, observer.cards)
+        XCTAssertNil(allowed.task(for: binding))
+        XCTAssertTrue(allowed.journal(of: original).isEmpty)
+        XCTAssertFalse(allowed.canAnswer(original, wait: wait, command: .message("Yes", answers: wait.id)))
+        selected.showCard = false
+        await allowed.load()
+        XCTAssertEqual(allowed.cards.count, 3)
+        XCTAssertTrue(selected.writes.isEmpty)
+    }
+
+    func testLossOfReadAccessLeavesOnlyAnIndependentlyPublishedCard() async throws {
+        let cloud = try LeadFixture()
+        let list = try phone(cloud)
+        await list.load()
+        let binding = try XCTUnwrap(list.leadBinding(for: task))
+        cloud.denyJournal = true
+        await list.load()
+        XCTAssertNil(list.task(for: binding))
+        XCTAssertTrue(list.tasks.isEmpty)
+        XCTAssertNil(list.digests[task])
+        XCTAssertEqual(list.cards.count, 1)
+        XCTAssertNil(list.cards.first?.taskId)
+        let reads = cloud.headers.count
+        cloud.denyJournal = false
+        cloud.showCard = false
+        await list.load()
+        XCTAssertEqual(cloud.headers.count, reads)
+        XCTAssertTrue(list.cards.isEmpty)
+        XCTAssertTrue(list.tasks.isEmpty)
+    }
+
+    func testDedicatedListingWorksWithoutPresenceOrTheOrdinaryList() async throws {
+        let cloud = try LeadFixture()
+        let list = try phone(cloud)
+        cloud.protocolBody = ["version": 7, "phones": true, "directMessagesV1": true, "leadConversationV1": true]
+        cloud.showCard = false
         await list.load()
         let home = list.home(.all, matching: "")
         XCTAssertEqual(home.agents.count, 1)
@@ -452,6 +572,11 @@ private final class LeadFixture {
     let fixture: [String: Any]
     var pairings = PhonePairings()
     let clock: OSAllocatedUnfairLock<Date>
+    var wrongSource: String?
+    var checkStatus = 200
+    var protocolBody: [String: Any]?
+    var moreCards: [[String: Any]] = []
+    var denyJournal = false
     var noTasks = false
     var loseReceipt = false
     var refuseDirect = false
@@ -486,13 +611,18 @@ private final class LeadFixture {
     func mac(_ request: URLRequest) throws -> (Data, URLResponse) {
         let url = try XCTUnwrap(request.url)
         let body = try request.httpBody.map { try JSONSerialization.jsonObject(with: $0) as? NSDictionary } ?? nil
+        XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
         let pair: (String, String)
         switch (request.httpMethod, url.path) {
         case ("POST", "/leads"): pair = ("post", "created")
         case ("POST", "/tasks/task_fiction00001/direct/mac"):
             let action = try XCTUnwrap(body?["type"] as? String)
             let key = try XCTUnwrap(["poll": "pollHead", "take": "grant", "check": "checkResponse", "finish": "finished"][action])
-            pair = (action, key)
+            let wrong = try XCTUnwrap(fixture["wrongTarget"] as? [String: String])
+            pair = action == "check" && body?["target"] as? String == wrong["target"] ? ("wrongTarget", "refused") : (action, key)
+        case ("GET", "/tasks/task_fiction00001/journal"):
+            let entry = try XCTUnwrap(["after=6": "answerEntry", "after=9": "permissionEntry"][url.query ?? ""])
+            pair = ("journal", entry)
         case ("POST", "/tasks/task_fiction00001/commands/check"): pair = ("commandCheck", "checkResponse")
         case ("DELETE", "/leads/abcd0000-0000-4000-8000-000000000002"): pair = ("revoke", "afterRevocation")
         default:
@@ -503,8 +633,13 @@ private final class LeadFixture {
         for (name, value) in try XCTUnwrap(headers) where pair.0 != "post" {
             XCTAssertEqual(request.value(forHTTPHeaderField: name), value)
         }
-        if pair.0 != "revoke" {
-            let expected = try JSONSerialization.data(withJSONObject: try XCTUnwrap(fixture[pair.0]), options: .sortedKeys)
+        if pair.0 == "revoke" || pair.0 == "journal" {
+            XCTAssertNil(body)
+        } else {
+            var example = try XCTUnwrap(fixture[pair.0] as? [String: Any])
+            if pair.0 == "commandCheck", let entry = fixture["permissionEntry"] as? [String: Any],
+               body?["seq"] as? Int == entry["seq"] as? Int { example["seq"] = entry["seq"] }
+            let expected = try JSONSerialization.data(withJSONObject: example, options: .sortedKeys)
             let actual = try JSONSerialization.data(withJSONObject: try XCTUnwrap(body), options: .sortedKeys)
             if pair.0 == "post" {
                 XCTAssertEqual(actual, expected)
@@ -512,8 +647,19 @@ private final class LeadFixture {
                 XCTAssertEqual(String(decoding: actual, as: UTF8.self).lowercased(), String(decoding: expected, as: UTF8.self).lowercased())
             }
         }
-        let status = pair.0 == "revoke" ? 204 : pair.0 == "post" ? 201 : 200
-        let data = try JSONSerialization.data(withJSONObject: try XCTUnwrap(fixture[pair.1]))
+        var status = pair.0 == "revoke" ? 204 : pair.0 == "post" ? 201 : 200
+        if pair.1 == "checkResponse" { status = checkStatus }
+        if pair.1 == "refused" { status = try XCTUnwrap(fixture["refusedStatus"] as? Int) }
+        var result = try XCTUnwrap(fixture[status == 409 ? "refused" : pair.1])
+        if pair.0 == "journal" { result = [result] }
+        if pair.0 == "post", let wrongSource {
+            var row = try XCTUnwrap(result as? [String: Any])
+            var access = try XCTUnwrap(row["leadConversationV1"] as? [String: String])
+            access["source"] = wrongSource
+            row["leadConversationV1"] = access
+            result = row
+        }
+        let data = status == 204 ? Data() : try JSONSerialization.data(withJSONObject: result)
         return (data, HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
     }
 
@@ -525,12 +671,17 @@ private final class LeadFixture {
         XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer test")
         switch url.path {
         case "/protocol":
-            if capability == "leadOnly" { return try json(["version": 7, "leadConversationV1": true]) }
+            if let protocolBody { return try json(protocolBody) }
             return try json(try XCTUnwrap(fixture[capability]))
         case "/tasks":
             if noTasks { throw URLError(.badServerResponse) }
-            return try json(["tasks": rows, "agents": showCard ? [card] : []])
+            XCTAssertEqual(url.query, "presence=1")
+            return try json(["tasks": rows, "agents": (showCard ? [card] : []) + moreCards])
         case "/leads":
+            XCTAssertEqual(request.httpMethod, "GET")
+            XCTAssertNil(url.query)
+            XCTAssertNil(request.httpBody)
+            XCTAssertNil(request.value(forHTTPHeaderField: "X-Nirux-Lead"))
             leadReads += 1
             return try json(leads)
         default: break
@@ -546,6 +697,10 @@ private final class LeadFixture {
             return (Data(), response)
         }
         if url.lastPathComponent == "journal" {
+            if denyJournal {
+                let body = try JSONSerialization.data(withJSONObject: try XCTUnwrap(fixture["refused"]))
+                return (body, HTTPURLResponse(url: url, statusCode: 409, httpVersion: nil, headerFields: nil)!)
+            }
             if hold { await withCheckedContinuation { held = $0 } }
             guard url.query == "after=0" else { return try json([]) }
             var page: [[String: Any]] = [

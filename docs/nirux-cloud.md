@@ -91,7 +91,7 @@ On protocol 7 with `agentPresence: 1`, [iPhone build 7](images/iphone-lead-build
 
 ### Talk to the Lead from one iPhone
 
-Start Claude or Codex in the space’s Lead. On the Mac, open **Space Settings › Defaults › Share the Lead conversation with one iPhone…**. Check the space and server, select the approved pairing by name and device ID, then choose **Share Conversation**. This requires a server offering `leadConversationV1` on protocol 7 or later. Each space needs its own approval. The card, task sharing and **Show all my spaces** leave this switch off.
+Start Claude or Codex in the space’s Lead. On the Mac, open **Space Settings › Defaults › Share the Lead conversation with one iPhone…**. Check the space and server, select the approved pairing by name and device ID, then choose **Share Conversation**. This requires a protocol 7 server with `phones`, `directMessagesV1` and `leadConversationV1` enabled. Each space needs its own approval. The card, task sharing and **Show all my spaces** leave this switch off.
 
 The selected pairing sees one starred **Lead** in the space, even with the card enabled. Other pairings can still see the card if you enabled it. The server stores the space, the Lead’s CLI and status, new final replies to user prompts, questions and the phone’s messages, answers and photos. Review what the Lead can access before sharing. A reply can include sensitive information. Mac prompts, earlier turns, terminal history, tool activity and internal notices stay on the Mac.
 

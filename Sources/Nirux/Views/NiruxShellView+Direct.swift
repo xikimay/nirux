@@ -204,7 +204,14 @@ extension NiruxShellView {
             box.receipt = nil
         } else {
             let proof: LeadProof? = task.isLead ? .direct(client, id, message) : nil
-            if let proof, try await !proof.current(line: line, target: binding.target) { return }
+            if let proof {
+                guard let share = leadShare(task, journal: journal) else { return }
+                guard try share.recordAttempt(message.id) else {
+                    box.receipt = .init(message.id, .uncertain)
+                    return
+                }
+                guard try await proof.current(line: line, target: binding.target) else { return }
+            }
             guard readyToTake(), let ready = directPrompt(task, binding: binding, process: binding.process, snapshot: readsProcesses()) else { return }
             await deliverDirect(message.id, words: words, to: ready, in: task, journal: journal, box: box, proof: proof)
         }
@@ -335,8 +342,12 @@ extension NiruxShellView {
                   !pty.dialogWaitsForKeys, pty.agentVisibleDialog(foreground: front) == nil,
                   !sideEffects.sharesTerminalInput(snapshot, process) else { return false }
             if front.interactiveAgent == .codex, column.codexMissionRefusal(runningSince: now, snapshot: snapshot) != nil { return false }
-            if case .answer(_, _, let answer) = proof {
-                guard share.question == answer.stop, task.cloudJournal?.line.runner?.toGive.first == answer,
+            switch proof {
+            case .direct(_, _, let message):
+                guard share.withdrawal.directAttempts?.contains(message.id) == true else { return false }
+            case .answer(_, _, let answer):
+                guard share.withdrawal.lastAnswer == answer.seq, share.question == answer.stop,
+                      task.cloudJournal?.line.runner?.toGive.first == answer,
                       let end = cloudTurnEnd(of: column, pty: pty, foreground: front, snapshot: snapshot),
                       Self.cloudTurnStop(end.at) == answer.stop else { return false }
             }

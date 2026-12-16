@@ -42,10 +42,7 @@ final class LiveTask {
             guard !Task.isCancelled, list.notes.isActive(activation) else { return }
             let before = journal.last?.seq ?? 0
             do {
-                let entries = try await list.withJournal(id, activation: activation, visit: visit) { [id] in
-                    try await $0.wholeJournal(id, after: before)
-                }
-                if let visit { try visit.scope.validate(entries, after: before) }
+                let entries = try await list.readJournal(id, after: before, activation: activation, visit: visit)
                 guard !Task.isCancelled, list.notes.isActive(activation) else { return }
                 take(entries)
                 trouble = nil

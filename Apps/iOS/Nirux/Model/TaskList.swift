@@ -7,7 +7,13 @@ import Observation
 @MainActor @Observable
 final class TaskList {
     private(set) var tasks: [NiruxCloud.TaskSummary] = []
-    private(set) var cards: [NiruxCloud.AgentPresence] = []
+    private var profiles: [NiruxCloud.AgentPresence] = []
+    var cards: [NiruxCloud.AgentPresence] {
+        guard !visits.isEmpty else { return profiles }
+        return profiles.filter { card in
+            !card.isLead || !visits.values.contains { $0.scope.access.identity == card.id && $0.scope.space == card.space.id }
+        }
+    }
     private(set) var visits: [String: LeadVisit] = [:]
     private var identities: [String: String] = [:]
     private var unpaired = false
@@ -244,7 +250,13 @@ final class TaskList {
     }
 
     func binding(for agentID: String) -> AgentBinding? {
-        guard let taskID = identities.first(where: { $0.value == agentID })?.key else { return nil }
+        let matches = identities.filter { $0.value == agentID }
+        guard matches.count == 1, let taskID = matches.first?.key else { return nil }
+        return binding(of: taskID)
+    }
+
+    func binding(of taskID: String) -> AgentBinding? {
+        guard let agentID = identities[taskID] else { return nil }
         return AgentBinding(
             server: link.phone.server, device: link.phone.device, agentID: agentID,
             space: visits[taskID]?.scope.space, taskID: taskID, visit: visits[taskID]?.id
@@ -268,7 +280,7 @@ final class TaskList {
         loads += 1
         landed = 0
         listed = 0
-        cards = []
+        profiles = []
         identities = [:]
         visits = [:]
         tasks = []
@@ -280,7 +292,7 @@ final class TaskList {
     func forget() {
         unpaired = true
         loads += 1
-        cards = []
+        profiles = []
         identities = [:]
         visits = [:]
         tasks = []
@@ -328,7 +340,7 @@ final class TaskList {
                     notes.value.holdLeadDrafts(in: task.id)
                 }
             }
-            (tasks, cards, identities) = (sessions.tasks, sessions.cards, sessions.identities)
+            (tasks, profiles, identities) = (sessions.tasks, sessions.cards, sessions.identities)
             incomplete = listing?.complete != true
             if let listing, listing.complete {
                 var ids = Set(listing.tasks.filter { !$0.requiresLeadAccess }.map(\.id)).union(visits.keys)
@@ -351,10 +363,7 @@ final class TaskList {
                     group.addTask {
                         do {
                             let after = known.last?.seq ?? 0
-                            let page = try await self.withJournal(id, activation: activation, visit: visit) {
-                                try await $0.wholeJournal(id, after: after)
-                            }
-                            if let visit { try visit.scope.validate(page, after: after) }
+                            let page = try await self.readJournal(id, after: after, activation: activation, visit: visit)
                             return (id, known + page, nil)
                         } catch {
                             return (id, known, error)
@@ -392,7 +401,7 @@ final class TaskList {
         } catch {
             guard !Task.isCancelled, load == loads else { return }
             unread = Set(tasks.map(\.id))
-            cards = []
+            profiles = []
             tasks.removeAll { identities[$0.id] != nil }
             for id in identities.keys {
                 journals[id] = nil

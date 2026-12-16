@@ -80,11 +80,11 @@ struct PhoneSessions {
         let profilesOnMac = listing?.agents ?? []
         let byTask = Dictionary(grouping: rows, by: \.id)
         let privateIDs = Set(rows.filter(\.requiresLeadAccess).map(\.id)).union(leads.map(\.id)).union(known.keys)
-        let profiles = Dictionary(grouping: profilesOnMac, by: \.id)
+        let profiles = Dictionary(grouping: profilesOnMac) { AgentRow.card($0).displayID }
         let links = Dictionary(grouping: profilesOnMac.compactMap(\.taskId), by: { $0 })
         var linked: [String: NiruxCloud.AgentPresence] = [:]
         var cards: [NiruxCloud.AgentPresence] = []
-        for agent in profilesOnMac where profiles[agent.id]?.count == 1 {
+        for agent in profilesOnMac where profiles[AgentRow.card(agent).displayID]?.count == 1 {
             guard let id = agent.taskId, let rows = byTask[id] else {
                 cards.append(agent)
                 continue
@@ -115,15 +115,13 @@ struct PhoneSessions {
             guard let scope = NiruxCloud.LeadScope(row, device: device),
                   byTask[row.id] == nil, links[row.id] == nil, !retired.contains(row.id),
                   !known.values.contains(where: {
-                      ($0.task != row.id && ($0.access.generation == scope.access.generation || $0.access.target == scope.access.target))
-                          || ($0.access.identity == scope.access.identity && $0.space != scope.space)
+                      $0.task != row.id && ($0.access.generation == scope.access.generation || $0.access.target == scope.access.target)
                   }),
                   known[row.id].map({ $0 == scope }) ?? true,
                   leads.count(where: { $0.id == row.id || $0.space?.id == scope.space }) == 1,
                   bindings.count(where: {
-                      $0.identity == scope.access.identity || $0.generation == scope.access.generation || $0.target == scope.access.target
+                      $0.generation == scope.access.generation || $0.target == scope.access.target
                   }) == 1 else { return false }
-            cards.removeAll { $0.isLead && ($0.id == scope.access.identity || $0.space.id == scope.space) }
             identities[row.id] = scope.access.identity
             scopes[row.id] = scope
             return true

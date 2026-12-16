@@ -74,16 +74,19 @@ extension NiruxCloud {
 
 extension NiruxCloudClient {
     public func startLead(_ lead: NiruxCloud.LeadStart) async throws -> NiruxCloud.TaskSummary {
+        guard bearer == nil else { throw CancellationError() }
         let row: NiruxCloud.TaskSummary = try await send("POST", "leads", body: lead, timeout: 15)
         guard lead.matches(row), row.status != "stopped" else { throw Failure.unreadable("Unexpected Lead binding") }
         return row
     }
 
     public func leads() async throws -> [NiruxCloud.TaskSummary] {
-        try await send("GET", "leads", timeout: 15)
+        guard bearer != nil else { throw CancellationError() }
+        return try await send("GET", "leads", timeout: 15)
     }
 
     public func revokeLead(_ generation: UUID, secret: String) async throws {
+        guard bearer == nil else { throw CancellationError() }
         var request = try request("DELETE", "leads/" + generation.uuidString.lowercased(), query: [], body: nil, timeout: 15)
         request.setValue(secret, forHTTPHeaderField: "X-Nirux-Source")
         let (data, response) = try await transport(request)
@@ -117,6 +120,10 @@ extension NiruxCloudClient {
             try await check()
             let result = try await transport(bound)
             try await check()
+            if let http = result.1 as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+               request.httpMethod != "PUT", http.statusCode != 200 {
+                throw Failure.unreadable("Unexpected Lead response status")
+            }
             return result
         }, follow: { _, _ in throw CancellationError() })
     }
@@ -152,7 +159,7 @@ extension NiruxCloud.LeadScope {
             case (1, .unread("task.created")): continue
             case (2, .space(let named)) where named.id == space: continue
             case (3, .role(.some(let role))) where role == .init(.lead): continue
-            case (4..., .speaks(.mac, let version)) where version >= NiruxCloud.Role.firstProtocol: continue
+            case (4..., .speaks(.mac, 7)): continue
             case (5..., .direct(let message)) where message.target == access.target && message.mode == .send && message.valid: continue
             case (5..., .receipt), (5..., .message(.agent, _, nil, _)), (5..., .message(.user, _, _, _)),
                  (5..., .status), (5..., .waitOpened), (5..., .waitClosed), (5..., .permissionRequested), (5..., .permissionAnswered): continue
