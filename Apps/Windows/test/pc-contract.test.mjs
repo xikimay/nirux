@@ -32,6 +32,7 @@ test('Cloud v1 examples · matching digits, signed bytes, DER signature and comm
   client.expires = Date.now() + 10000
   client.scope = { spaces: wire.token.response.spaces, reply: true }
   const { taskId, idempotencyKey, body } = wire.commands.request
+  await client.refresh()
   const { destination } = await client.read(taskId)
   assert.equal(await client.reply(taskId, destination, idempotencyKey, body.text), wire.commands.response.seq)
 })
@@ -104,7 +105,7 @@ test('Cloud PC API · two homonyms, manual approval, scoped pages, reply, restar
     assert.equal(two.error, '')
     assert.notEqual(one.pc.id, two.pc.id)
     assert.deepEqual(one.rows.map(row => row.id), [visible.id])
-    assert.deepEqual(two.rows, one.rows)
+    assert.deepEqual(two.rows.map(row => row.id), [visible.id])
     const read = (conn, id) => conn.task(conn.snapshot().id, 'read', id)
     const first = await read(a.connection, visible.id)
     assert.equal(first.entries.at(-1).seq, 503)
@@ -119,10 +120,12 @@ test('Cloud PC API · two homonyms, manual approval, scoped pages, reply, restar
     assert.equal((await journal(lead.id)).status, 404)
     await assert.rejects(b.connection.task(two.id, 'reply', visible.id, first.destination, randomUUID(), 'No'))
     const key = randomUUID()
-    const send = () => a.connection.task(one.id, 'reply', visible.id, first.destination, key, 'main')
+    const text = 'a'.repeat(7999) + '🪐'
+    const send = (answer = text) => a.connection.task(one.id, 'reply', visible.id, first.destination, key, answer)
+    await assert.rejects(send(text + '!'), /8,000/)
     assert.equal(await send(), 504)
     await assert.rejects(send())
-    assert.equal((await read(b.connection, visible.id)).entries.at(-1).data.text, 'main')
+    assert.equal((await read(b.connection, visible.id)).entries.at(-1).data.text, text)
     const restored = a.open()
     restored.restore()
     assert.equal(restored.snapshot().id, undefined)
@@ -170,4 +173,37 @@ test('Cloud PC API · cancellation, denial and expiry invalidate manual codes', 
     next.restore()
     assert.equal(next.snapshot().pc, undefined)
   }
+})
+
+test('Cloud PC API · confirmed keys survive lost responses without a second approval', contract, async t => {
+  const { pc, post, seed, slot } = await fixture(t)
+  const space = { ...slot, name: 'Dev 👩‍💻' }
+  const task = await seed(space)
+  await Promise.all(['challenge', 'token', 'tasks'].map(async path => {
+    const candidate = pc()
+    const { code, matchingCode } = await candidate.offer
+    const { id } = await post('/pcs/lookup', { code })
+    const access = candidate.connection.pending.client.access
+    const request = access.fetch.bind(access)
+    access.fetch = async (url, init) => {
+      const result = await request(url, init)
+      if (new URL(url).pathname === '/pc/' + path && result.ok) {
+        access.fetch = request
+        throw new Error('Dropped response')
+      }
+      return result
+    }
+    await post('/pcs/approve', { id, code, matchingCode, rights: ['read'], spaces: [space] })
+    await candidate.done
+    assert.match(candidate.connection.error, /Cannot reach/)
+    const next = candidate.open()
+    next.restore()
+    const saved = next.snapshot()
+    assert.equal(saved.pc.id, id)
+    assert.equal(saved.pc.scope, undefined)
+    assert.deepEqual(saved.rows, [])
+    await next.connectPC(null, null, saved.savedId)
+    assert.equal(next.snapshot().pc.scope.spaces[0].name, space.name)
+    assert.equal(next.snapshot().rows[0].id, task.id)
+  }))
 })

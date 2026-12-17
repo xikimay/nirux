@@ -87,7 +87,7 @@ export class TaskClient {
   async read(id) {
     const caps = await this.protocol()
     const task = (await this.list(caps)).find(row => row.id === id && !row.readOnly)
-    check(task, 'This session is no longer shared.')
+    if (!task) throw Object.assign(new Error('This session is no longer shared.'), { code: 'not_found' })
     const entries = await this.journal(id)
     return { task, entries, destination: destination(this.id, task, entries, caps) }
   }

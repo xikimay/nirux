@@ -1,11 +1,11 @@
-import { createHash, createPrivateKey, generateKeyPairSync, sign } from 'node:crypto'
+import { createHash, createPrivateKey, generateKeyPairSync, randomUUID, sign } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import QRCode from 'qrcode'
 import { TaskClient, check, decode, taskId } from './cloud.mjs'
 
 const deviceId = /^dev_[0-9A-Za-z]{10,40}$/
 const random32 = /^[\w-]{42}[AEIMQUYcgkosw048]$/
-const label = value => typeof value === 'string' && value.trim() && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value)
+const pcName = value => typeof value === 'string' && value.trim() && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value)
 const expired = 'Pairing expired. Request a new code.'
 const signIn = 'Sign in to Cloudflare Access again to reconnect.'
 
@@ -44,7 +44,8 @@ function grant({ spaces, rights }, capabilities) {
   check(Array.isArray(spaces) && spaces.length > 0 && spaces.length <= 100 &&
     new Set(spaces.map(s => s.id)).size === spaces.length)
   return { reply: rights.includes('reply'), spaces: spaces.map(({ id, name }) => {
-    check(label(id) && id.length <= 100 && label(name) && name.length <= 200)
+    check(typeof id === 'string' && id.length > 0 && id.length <= 100 &&
+      typeof name === 'string' && name.length > 0 && name.length <= 200)
     return { id, name }
   }) }
 }
@@ -62,6 +63,7 @@ export class PC extends TaskClient {
   constructor(server, access) {
     super(pcOrigin(server), 500)
     this.access = access
+    this.rows = []
   }
 
   async request(path, body, bearer, signal = this.controller.signal) {
@@ -73,14 +75,21 @@ export class PC extends TaskClient {
       headers: { Accept: 'application/json', ...(body && { 'Content-Type': 'application/json' }),
         ...(bearer && { Authorization: 'Bearer ' + bearer }) },
       body: JSON.stringify(body)
-    }).catch(() => { throw new Error('Cannot reach Nirux Cloud. Check the connection and retry.') })
+    }).catch(() => { throw offline() })
     const json = response.headers.get('content-type')?.split(';')[0].trim() === 'application/json'
     if (response.redirected || (response.url && response.url !== url) || !json ||
         (response.status >= 300 && response.status < 400)) {
       await response.body?.cancel()
       throw pcFailure({ error: 'access_denied' }, 403)
     }
-    const result = await decode(response)
+    if (response.status >= 500 || response.status === 429) {
+      await response.body?.cancel()
+      throw offline()
+    }
+    const result = await decode(response).catch(error => {
+      if (error instanceof TypeError || signal.aborted || error.name === 'TimeoutError') throw offline()
+      throw error
+    })
     signal.throwIfAborted()
     if (!response.ok) throw pcFailure(result, response.status)
     check(response.status === (['pair', 'challenge', 'token'].includes(path) ? 201 : 200))
@@ -96,7 +105,7 @@ export class PC extends TaskClient {
   }
 
   async pair(name, show) {
-    check(label(name) && name.length <= 100, 'Enter a PC name.')
+    check(pcName(name) && name.length <= 100, 'Enter a PC name.')
     const pinned = await this.start()
     const keys = generateKeyPairSync('ec', { namedCurve: 'P-256' })
     const { x, y } = keys.publicKey.export({ format: 'jwk' })
@@ -126,10 +135,8 @@ export class PC extends TaskClient {
       if (status.state === 'revoked') throw new Error('The owner revoked this PC.')
       check(status.state === 'approved')
       const approved = grant(status, this.capabilities)
-      show(null)
       const record = { ...pinned, id, name, privateKey: keys.privateKey.export({ format: 'pem', type: 'pkcs8' }) }
-      await this.authorize(record, approved)
-      return
+      return { record, approved }
     }
   }
 
@@ -167,14 +174,22 @@ export class PC extends TaskClient {
   async call(path, method = 'GET', body) {
     check(this.token && Date.now() < this.expires, 'PC session expired. Reconnect to continue.')
     if (method === 'POST') check(this.scope.reply && body.body.type === 'message' &&
-      typeof body.body.answers === 'string' && body.body.answers.length <= 1024 && body.body.text.length <= 8000)
+      typeof body.body.answers === 'string' && body.body.answers.length <= 1024)
     const token = this.token
     const result = await this.request(path, body, token)
     check(token === this.token && Date.now() < this.expires, 'PC session expired. Reconnect to continue.')
     return result
   }
 
+  async refresh() {
+    const previous = this.rows
+    const rows = await this.list()
+    // A concurrent journal 404 may have withdrawn a task while this list was in flight.
+    if (previous === this.rows) this.rows = rows
+  }
+
   async list() {
+    const previous = new Map(this.rows.map(row => [row.id, row]))
     const rows = await this.call('tasks')
     check(Array.isArray(rows) && new Set(rows.map(t => t.id)).size === rows.length)
     return rows.map(({ id, tenantId, title, createdAt, agent, owner, wanted, role, space, status }) => {
@@ -183,12 +198,22 @@ export class PC extends TaskClient {
         ['mac', 'cloud'].includes(owner) && ['mac', 'cloud'].includes(wanted) &&
         (!role || role.kind === 'agent') && this.scope.spaces.some(s => s.id === space?.id),
       'The task list does not match the authorized spaces.')
-      return { id, title, createdAt, agent, owner, wanted, role, space: { id: space.id, name: space.name }, status }
+      const prior = previous.get(id)
+      const same = prior && prior.space.id === space.id && prior.space.name === space.name &&
+        prior.createdAt === createdAt && prior.agent === agent && prior.title === title &&
+        prior.owner === owner && prior.wanted === wanted
+      return { id, title, createdAt, agent, owner, wanted, role, space: { id: space.id, name: space.name },
+        status, binding: same ? prior.binding : randomUUID() }
     })
   }
 
   async read(id) {
+    const selected = this.rows.find(row => row.id === id)
+    check(selected, 'This task is not available on this PC.')
     const { task, entries, destination } = await super.read(id)
+    check(this.rows.some(row => row.binding === selected.binding), 'The selection changed.')
+    if (selected.binding !== task.binding)
+      throw Object.assign(new Error('The task moved. Select it again.'), { code: 'not_found' })
     const visible = entries.filter(e => ['message', 'wait.closed', 'steps'].includes(e.type))
     for (const entry of visible) {
       if (entry.type !== 'message') continue
@@ -207,6 +232,10 @@ export class PC extends TaskClient {
       this.pending = null
     } else this.access.close()
   }
+}
+
+function offline() {
+  return Object.assign(new Error('Cannot reach Nirux Cloud. Check the connection and retry.'), { code: 'offline' })
 }
 
 function pcFailure(result, status) {

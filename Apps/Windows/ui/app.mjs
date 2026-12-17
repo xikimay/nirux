@@ -233,12 +233,7 @@ function update(next) {
     thread.clear()
     thread.drafts.clear()
   }
-  if (next.cloud.pc) {
-    for (const key of thread.drafts.keys()) {
-      if (!next.cloud.pc.scope?.reply || !next.cloud.rows.some(row => row.id === JSON.parse(key).id))
-        thread.drafts.delete(key)
-    }
-  }
+  if (next.cloud.pc) thread.reconcile(next.cloud.rows, next.cloud.pc.scope?.reply)
   if (!state) local = next.selected
   state = next
   if (thread.selected && !state.cloud.rows.some(row => row.id === thread.selected.id)) thread.clear()

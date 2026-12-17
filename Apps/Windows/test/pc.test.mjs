@@ -204,3 +204,36 @@ test('an expired bearer never retries a write and revoked journals lose all acce
   assert.equal(connection.snapshot().pc, undefined)
   assert.equal(connection.snapshot().id, undefined)
 })
+
+test('a late poll cannot restore a withdrawn session, draft or reply target', async () => {
+  const rights = ['read', 'reply']
+  const journal = 'tasks/' + task.id + '/journal?after=0'
+  const { run, connection, calls, overrides } = fixture({
+    token: { rights }, status: { rights },
+    [journal]: () => Response.json([{ seq: 1, taskId: task.id, type: 'wait.opened', data: { wait: 'branch' } }])
+  })
+  await run()
+  const { id } = connection.snapshot()
+  const read = () => connection.task(id, 'read', task.id)
+  const original = await read()
+  const entered = Promise.withResolvers()
+  const page = Promise.withResolvers()
+  overrides[journal] = () => { entered.resolve(); return page.promise }
+  const opening = read()
+  await entered.promise
+  const listing = Promise.withResolvers()
+  overrides.tasks = () => listing.promise
+  const poll = connection.refresh()
+  page.resolve(Response.json({ error: 'not_found' }, { status: 404 }))
+  await assert.rejects(opening, error => error.code === 'not_found')
+  listing.resolve(Response.json([task]))
+  await poll
+  assert.deepEqual(connection.snapshot().rows, [])
+  overrides.tasks = () => Response.json([task])
+  overrides[journal] = () => Response.json([{ seq: 1, taskId: task.id, type: 'wait.opened', data: { wait: 'branch' } }])
+  await connection.refresh()
+  const restored = await read()
+  assert.notEqual(restored.destination, original.destination)
+  await assert.rejects(connection.task(id, 'reply', task.id, original.destination, randomUUID(), 'old draft'))
+  assert.ok(!calls.some(c => c.path.endsWith('/commands')))
+})

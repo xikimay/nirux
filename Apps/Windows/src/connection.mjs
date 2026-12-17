@@ -61,15 +61,21 @@ export class Connection {
     this.changed()
     try {
       if (this.saved) await client.authorize(this.saved.record)
-      else await client.pair(name.trim(), show)
-      const rows = await client.list()
-      if (this.pending !== pending) return
-      if (!this.saved) this.store.save({ pc: client.record })
-      this.saved = { id: randomUUID(), record: client.record }
-      this.current = { client, rows }
+      else {
+        const { record, approved } = await client.pair(name.trim(), show)
+        if (this.pending !== pending) return
+        this.store.save({ pc: record })
+        this.saved = { id: randomUUID(), record }
+        show(null)
+        await client.authorize(record, approved)
+      }
+      await client.refresh()
+      if (this.pending === pending) this.current = { client }
     } catch (error) {
       if (this.pending !== pending) return
       client.close()
+      const retryable = ['offline', 'session_expired', 'challenge_expired', 'access_denied'].includes(error.code)
+      if (!pending.reconnect && this.saved && !retryable) this.forgetPC()
       this.pcError(error)
     } finally {
       if (this.pending === pending) {
@@ -82,17 +88,20 @@ export class Connection {
   cancelPC(id) {
     if (!this.pending || this.pending.client.id !== id) return
     this.pending.client.close()
+    if (!this.pending.reconnect && this.saved) this.forgetPC()
     this.pending = null
     this.error = 'Connection cancelled.'
     this.changed()
   }
 
+  forgetPC() {
+    this.store.clear()
+    this.saved = null
+  }
+
   pcError(error) {
     this.error = error.message
-    if (error.code === 'revoked') {
-      this.saved = null
-      this.store.clear()
-    }
+    if (this.saved && error.code === 'revoked') this.forgetPC()
   }
 
   suspend(active, error) {
@@ -107,21 +116,23 @@ export class Connection {
     check(action === 'read' || action === 'reply')
     const active = this.require(id)
     if (!this.saved) return active.client[action](task, ...args)
-    check(typeof task === 'string' && active.rows.some(row => row.id === task),
-      'This task is not available on this PC.')
+    const { client } = active
+    const selected = client.rows.find(row => row.id === task)
+    check(selected, 'This task is not available on this PC.')
     try {
-      const result = await active.client[action](task, ...args)
+      const result = await client[action](task, ...args)
       this.require(id)
-      check(active.rows.some(row => row.id === task), 'This task is no longer shared.')
+      check(client.rows.some(row => row.binding === selected.binding), 'This task is no longer shared.')
       return result
     } catch (error) {
+      if (active !== this.current) throw error
       if (error.code === 'not_found') {
-        active.rows = active.rows.filter(row => row.id !== task)
+        client.rows = client.rows.filter(row => row.binding !== selected.binding)
         this.changed()
       } else if (['revoked', 'access_denied', 'not_allowed'].includes(error.code)) this.suspend(active, error)
-      else if (error.code === 'session_expired' && active === this.current) {
-        active.client.expires = 0
-        active.rows = []
+      else if (error.code === 'session_expired') {
+        client.expires = 0
+        client.rows = []
         this.changed()
       }
       throw error
@@ -174,9 +185,9 @@ export class Connection {
   async disconnect(id) {
     if (this.saved) {
       check(id === (this.current?.client.id ?? this.saved.id) && !this.pending, 'Connection changed.')
-      this.store.clear()
+      this.forgetPC()
       this.current?.client.close()
-      this.current = this.saved = null
+      this.current = null
       this.error = ''
       this.changed()
       return
@@ -230,12 +241,12 @@ export class Connection {
       const { client } = active
       try {
         if (client.expires <= Date.now()) await client.authorize(client.record)
-        active.rows = await client.list()
+        await client.refresh()
         if (active === this.current) this.error = ''
       } catch (error) {
         if (active !== this.current) return
         if (error.code !== 'session_expired') return this.suspend(active, error)
-        active.rows = []
+        client.rows = []
         client.expires = 0
         this.error = 'Refreshing PC access…'
       }
@@ -273,7 +284,7 @@ export class Connection {
     if (this.saved) {
       const { name, account, origin, id } = this.saved.record
       return { id: active?.client.id, savedId: this.saved.id, server: origin, alias: name,
-        pc: { id, account, scope: active?.client.scope }, error: this.error, rows: active?.rows || [] }
+        pc: { id, account, scope: active?.client.scope }, error: this.error, rows: active?.client.rows || [] }
     }
     if (!active) return { error: this.error }
     const { client, caps, rows, record, alias, sharing } = active

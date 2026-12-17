@@ -13,7 +13,8 @@ const login = team + '/cdn-cgi/access/login/pc.invalid'
 const profile = { version: 1, origin, tenantId: 'ten_1234567890', account: 'owner@example.test',
   capabilities: ['read', 'reply'] }
 const space = { id: 'atlas', name: 'Atlas', order: 0 }
-const scope = { spaces: [space], rights: ['read'] }
+const other = { id: 'parks', name: 'Parks', order: 1 }
+const scope = { spaces: [space, other], rights: ['read', 'reply'] }
 const task = { id: 'task_1234567890', title: 'Riverside path', tenantId: profile.tenantId, space,
   status: 'idle', owner: 'mac', wanted: 'mac', agent: 'codex', createdAt: new Date().toISOString() }
 const fresh = seconds => new Date(Date.now() + seconds * 1000).toISOString()
@@ -37,6 +38,7 @@ export async function pcCheck(state) {
   let offers = 0
   let expired = false
   let token
+  let current = space
   const poll = random()
   const server = createServer({ key, cert, passphrase }, async (req, res) => {
     const url = 'https://' + req.headers.host + req.url
@@ -77,9 +79,10 @@ export async function pcCheck(state) {
     }
     if (req.headers.authorization !== 'Bearer ' + token) return json({ error: 'session_expired' }, 401)
     if (decision === 'revoked') return json({ error: 'revoked' }, 403)
-    if (url === origin + '/pc/tasks') return json([task])
+    if (url === origin + '/pc/tasks') return json([{ ...task, space: current }])
     if (req.url === '/pc/tasks/' + task.id + '/journal?after=0')
-      return json([{ taskId: task.id, seq: 1, type: 'message', data: { from: 'agent', text: 'Ready to review.' } }])
+      return json([{ taskId: task.id, seq: 1, type: 'message', data: { from: 'agent', text: 'Ready to review?' } },
+        { taskId: task.id, seq: 2, type: 'wait.opened', data: { wait: 'review' } }])
     json({ error: 'not_found' }, 404)
   })
   server.listen(0, '127.0.0.1')
@@ -109,7 +112,7 @@ export async function pcCheck(state) {
       assert.equal(await page.locator('#pcPage').innerText(), 'A0B1C2D3E4')
       await page.screenshot({ path: 'out/screens/pc-pairing.png' })
       decision = 'approved'
-      await page.locator('#pcAccess', { hasText: 'Read only' }).waitFor()
+      await page.locator('#pcAccess', { hasText: 'Read and answer' }).waitFor()
       await page.screenshot({ path: 'out/screens/pc-access.png' })
       assert.ok(await page.locator('#phones').isHidden())
       const snapshot = await page.evaluate(async () => JSON.stringify((await window.nirux.call('snapshot')).value))
@@ -118,9 +121,19 @@ export async function pcCheck(state) {
         for (const name of ['cloud.bin', 'workspace.json']) assert.ok(!readFileSync(join(state, name)).includes(secret))
       }
       await page.keyboard.press('Escape')
-      await page.getByText(task.title, { exact: true }).click()
-      await page.locator('article', { hasText: 'Ready to review.' }).waitFor()
-      assert.equal(await page.locator('#answer textarea').count(), 0)
+      const row = page.locator('nav .row', { hasText: task.title })
+      const answer = page.locator('#answer textarea')
+      await row.click()
+      await answer.fill('Draft for Atlas only')
+      for (const target of [other, space]) {
+        current = target
+        await page.evaluate(() => window.nirux.call('refresh'))
+        await page.locator('#remote').waitFor({ state: 'hidden' })
+        assert.equal(await answer.count(), 0)
+        await row.click()
+        await page.locator('#remoteHead', { hasText: target.name }).waitFor()
+        assert.equal(await answer.inputValue(), '')
+      }
     },
     async resume(app, page, restarted) {
       expired = true
