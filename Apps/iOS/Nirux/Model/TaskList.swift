@@ -35,8 +35,12 @@ final class TaskList {
     var loaded: Bool { landed > 0 }
     /// Waits answered from here, until the agent closes them.
     private var sent: Set<Asked> = []
-    /// Waits whose answer is on its way.
-    private var answering: Set<Asked> = []
+
+    private struct Answering: Hashable {
+        let id: Asked
+        let visit: UUID?
+    }
+    private var answering: Set<Answering> = []
     /// Why a wait's answer didn't go, until it goes.
     private var refusals: [Asked: String] = [:]
     /// A question can temporarily replace the free draft in the composer.
@@ -158,7 +162,7 @@ final class TaskList {
     /// A resume can still be queued while the listing says "stopped".
     private var pendingSends: Set<String> {
         var pending = sendingDirect.union(sendingMessages).union(messageAttempts.keys)
-        pending.formUnion(answering.map(\.task))
+        pending.formUnion(answering.map(\.id.task))
         for letter in notes.value.letters where letter.message != nil {
             switch letter.phase {
             case .recorded(.cancelled), .recorded(.delivered), .recorded(.active): break
@@ -269,7 +273,9 @@ final class TaskList {
         wait.answered || sent.contains(Asked(task, wait))
     }
 
-    func isAnswering(_ wait: NiruxCloud.Wait, in task: NiruxCloud.TaskSummary) -> Bool { answering.contains(Asked(task, wait)) }
+    func isAnswering(_ wait: NiruxCloud.Wait, in task: NiruxCloud.TaskSummary) -> Bool {
+        answering.contains(Answering(id: Asked(task, wait), visit: visits[task.id]?.id))
+    }
 
     func refusal(_ wait: NiruxCloud.Wait, in task: NiruxCloud.TaskSummary) -> String? { refusals[Asked(task, wait)] }
 
@@ -334,7 +340,7 @@ final class TaskList {
     func setSelected(_ selected: Bool) {
         let leaving = !selected && notes.activation != nil
         if leaving {
-            for id in visits.keys { notes.value.holdLeadDrafts(in: id) }
+            for id in visits.keys { withdrawLead(id) }
         }
         notes.setActive(selected)
         guard leaving else { return }
@@ -343,7 +349,6 @@ final class TaskList {
         listed = 0
         profiles = []
         identities = [:]
-        visits = [:]
         tasks = []
         journals = [:]
         digests = [:]
@@ -477,8 +482,7 @@ final class TaskList {
                 digests[id] = nil
             }
             identities = [:]
-            for id in visits.keys { notes.value.holdLeadDrafts(in: id) }
-            visits = [:]
+            for id in visits.keys { withdrawLead(id) }
             notes.readings.reconcile(tasks: tasks, identities: identities, leads: visits)
             failure = reading(error)
             landed = load
@@ -562,6 +566,7 @@ final class TaskList {
         guard !unpaired else { return "This iPhone is no longer paired." }
         guard let activation = notes.activation, isCurrent(activation) else { return Self.interrupted }
         let visit = visits[task.id]
+        let origin = notes.readings.visit(task.id)
         if task.requiresLeadAccess || notes.value.leadScopes?[task.id] != nil {
             guard case .wait(let wait) = target,
                   canAnswer(task, wait: wait, command: .message(text, answers: wait.id, images: pictures.map(\.id))) else {
@@ -600,42 +605,39 @@ final class TaskList {
             return failure
         case .wait(let wait):
             let message = NiruxCloud.Command.message(text, answers: wait.id, images: ids)
-            let accepted = await answer(task, message, wait: wait, among: waits(), activation: activation)
+            let request = TaskRequest(task: task, wait: wait, visit: origin)
+            let accepted = await answer(request, message, among: waits(), activation: activation)
             if accepted { return nil }
             guard isCurrent(activation) else { return Self.interrupted }
             return refusal(wait, in: task) ?? "An answer is already on its way."
         }
     }
 
-    /// Answers `wait` of `task` once, while it still asks among `waits`,
-    /// the freshest known; allows a push or a merge only once Face ID says
-    /// it's the owner. Whether the server has this answer.
-    @discardableResult
-    func answer(
-        _ task: NiruxCloud.TaskSummary, _ command: NiruxCloud.Command, wait: NiruxCloud.Wait, among waits: [NiruxCloud.Wait]
-    ) async -> Bool {
-        guard let activation = notes.activation else { return false }
-        return await answer(task, command, wait: wait, among: waits, activation: activation)
+    func answer(_ request: TaskRequest, allow: Bool) async -> Bool {
+        guard let activation = notes.activation, request.canDecide(in: self) else { return false }
+        let command = NiruxCloud.Command.permission(wait: request.wait.id, allow: allow)
+        return await answer(request, command, among: waits(request.task), activation: activation)
     }
 
     private func answer(
-        _ task: NiruxCloud.TaskSummary, _ command: NiruxCloud.Command, wait: NiruxCloud.Wait, among waits: [NiruxCloud.Wait], activation: UUID
+        _ request: TaskRequest, _ command: NiruxCloud.Command, among waits: [NiruxCloud.Wait], activation: UUID
     ) async -> Bool {
-        let asked = Asked(task, wait)
+        let task = request.task
+        let wait = request.wait
+        let asked = request.id
         let visit = visits[task.id]
-        guard isCurrent(activation), canAnswer(task, wait: wait, command: command), !answering.contains(asked) else { return false }
+        let pending = Answering(id: asked, visit: visit?.id)
+        guard isCurrent(activation), canAnswer(task, wait: wait, command: command), !answering.contains(pending) else { return false }
         // Why: a sheet holds the wait it opened with; one answered or closed since takes no answer the agent won't read.
         guard asks(wait, in: task, among: waits) else {
             refusals[asked] = "This wait already has an answer, or has closed."
             return false
         }
-        answering.insert(asked)
-        defer { answering.remove(asked) }
+        answering.insert(pending)
+        defer { answering.remove(pending) }
         if command.needsOwner(of: wait) {
-            let listed = self.waits(task).contains(wait)
             let decision = await checkOwner("Let the agent of “\(task.title)” on \(NiruxCloud.name(link.phone.server)) push or merge.")
-            guard isCurrent(activation), !isAnswered(wait, in: task),
-                  !listed || self.waits(task).contains(wait) else { return false }
+            guard isCurrent(activation), request.permissionOpen(in: self) else { return false }
             switch decision {
             case .confirmed: break
             case .cancelled: return false
@@ -647,13 +649,14 @@ final class TaskList {
         let written: NiruxCloud.EntryData
         do {
             written = try await withJournal(task.id, activation: activation, visit: visit, checking: {
-                self.canAnswer(task, wait: wait, command: command)
+                if case .permission = command, !request.permissionOpen(in: self) { return false }
+                return self.canAnswer(task, wait: wait, command: command)
             }) {
                 try await $0.send(command, to: task.id, key: NiruxCloud.answerKey(task: task.id, wait: wait.id))
             }.data
         } catch {
             let why = reading(error)
-            guard isCurrent(activation) else { return false }
+            guard isCurrent(activation), visits[task.id] == visit else { return false }
             if case .permission(let id, _) = command, let decision = PermissionConflict.decision(in: error) {
                 written = .permissionAnswered(wait: id, allow: decision)
             } else {

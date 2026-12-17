@@ -35,6 +35,10 @@ final class LocalNotes {
 
     func isActive(_ token: UUID?) -> Bool { token != nil && token == activation }
 
+    func isActive(_ token: UUID?, in task: String, visit: UUID?) -> Bool {
+        isActive(token) && visit != nil && readings.visit(task) == visit
+    }
+
     private var file = File.unopened
     private let saves: DispatchQueue
     @ObservationIgnored private var latestSave = 0

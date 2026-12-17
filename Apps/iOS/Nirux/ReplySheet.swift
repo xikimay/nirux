@@ -7,7 +7,6 @@ struct ReplySheet: View {
     @State private var preparation: ReplyPhotos.Preparation?
     @State private var sending = false
     @State private var refusal: String?
-    @State private var visit: UUID?
     @State private var live: LiveTask
     @State private var navigation = ThreadNavigation()
     @State private var inThread = false
@@ -17,19 +16,21 @@ struct ReplySheet: View {
     init(request: TaskRequest, list: TaskList) {
         self.request = request
         self.list = list
-        _visit = State(initialValue: list.notes.readings.visit(request.task.id))
-        _live = State(initialValue: LiveTask(id: request.task.id, journal: list.journal(of: request.task)))
+        let journal = request.current(in: list).map { list.journal(of: $0) } ?? []
+        _live = State(initialValue: LiveTask(id: request.task.id, journal: journal))
     }
 
     private var current: NiruxCloud.TaskSummary? {
-        list.readableTask(request.task, visit: visit)
+        request.current(in: list)
     }
 
     var body: some View {
         VStack(spacing: 0) {
             if let task = current {
                 reply(to: task)
-                    .onChange(of: list.journal(of: task).last?.seq) { live.take(list.journal(of: task)) }
+                    .onChange(of: list.journal(of: task).last?.seq) {
+                        if let current { live.take(list.journal(of: current)) }
+                    }
             } else {
                 ContentUnavailableView("Session no longer available", systemImage: "bubble.left.and.exclamationmark.bubble.right")
                 Button("Close") { dismiss() }.buttonStyle(.borderedProminent)
@@ -43,8 +44,8 @@ struct ReplySheet: View {
     @ViewBuilder private func reply(to task: NiruxCloud.TaskSummary) -> some View {
         let wait = request.wait
         let activation = list.notes.activation
-        let text = list.notes.draftText(task.id, wait: wait.id)
-        let photos = list.notes.draftPhotos(task.id, wait: wait.id, preparing: $preparation)
+        let text = list.notes.draftText(task.id, visit: request.visit, wait: wait.id)
+        let photos = list.notes.draftPhotos(task.id, visit: request.visit, wait: wait.id, preparing: $preparation)
         let availability = request.availability(in: list)
         let state = ThreadState(
             owner: task.owner, status: TaskList.status(task), waits: availability == .open ? [wait] : [],
@@ -69,7 +70,7 @@ struct ReplySheet: View {
                     }
                 } else {
                     Button("View thread", systemImage: "bubble.left.and.bubble.right") {
-                        guard let sequence else { return }
+                        guard current != nil, let sequence else { return }
                         navigation.go(to: sequence)
                         inThread = true
                     }
@@ -100,7 +101,8 @@ struct ReplySheet: View {
             .allowsHitTesting(!inThread)
             .accessibilityHidden(inThread)
             if inThread {
-                ThreadView(task: task, list: list, live: live, state: state, navigation: navigation, visit: nil)
+                ThreadView(task: task, list: list, live: live, state: state, navigation: navigation,
+                           visit: request.visit, remembersPosition: false)
             }
         }
         let submit = { send(text.wrappedValue, photos: photos.wrappedValue, activation: activation) }

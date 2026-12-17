@@ -27,6 +27,7 @@ final class PhoneLeadTests: XCTestCase {
         }, now: { clock.withLock { $0 } })
         let list = TaskList(link: link, checkOwner: { _ in
             cloud.ownerChecks += 1
+            if cloud.holdOwner { return await withCheckedContinuation { cloud.owner = $0 } }
             return .cancelled
         }) { _ in }
         list.notes.restore(phone, in: NoteFiles(root: root, defaults: UserDefaults(suiteName: root.lastPathComponent)!, protection: []))
@@ -143,7 +144,8 @@ final class PhoneLeadTests: XCTestCase {
         XCTAssertFalse(list.isAnswered(question, in: row))
         let refused = await list.reply("/clear", pictures: [], to: row, target: .wait(question)) { [question] }
         XCTAssertNotNil(refused)
-        let wrongKind = await list.answer(row, .permission(wait: question.id, allow: true), wait: question, among: [question])
+        let request = try XCTUnwrap(list.requests(row).first)
+        let wrongKind = await list.answer(request, allow: true)
         XCTAssertFalse(wrongKind)
         let accepted = await list.reply("Yes", pictures: [], to: row, target: .wait(question)) { [question] }
         XCTAssertNil(accepted)
@@ -346,6 +348,7 @@ final class PhoneLeadTests: XCTestCase {
         let request = try XCTUnwrap(list.requests(row).first)
         let readings = list.notes.readings
         let visit = try XCTUnwrap(readings.visit(task))
+        let activation = try XCTUnwrap(list.notes.activation)
         let binding = try XCTUnwrap(list.leadBinding(for: task))
         let route = SessionRoute(id: task, binding: binding)
         let mark = ThreadMark(line: .journal(5), offset: 94, through: 6)
@@ -355,6 +358,7 @@ final class PhoneLeadTests: XCTestCase {
         cloud.leads[0]["directMessagesV1"] = nil
         await list.load()
         XCTAssertEqual(request.availability(in: list), .readOnly)
+        XCTAssertTrue(list.notes.isActive(activation, in: task, visit: request.visit))
         XCTAssertNotNil(list.readableTask(row, visit: visit))
         XCTAssertEqual(list.switchSpace(to: "studio", leaving: nil), route)
         XCTAssertEqual(readings.mark(task), mark)
@@ -375,7 +379,16 @@ final class PhoneLeadTests: XCTestCase {
         XCTAssertNil(list.task(for: binding))
         XCTAssertNotEqual(next, visit)
         XCTAssertNil(list.readableTask(row, visit: visit))
-        XCTAssertNotNil(list.readableTask(row, visit: next))
+        let restored = try XCTUnwrap(list.readableTask(row, visit: next))
+        let fresh = try XCTUnwrap(list.requests(restored).first)
+        XCTAssertEqual(fresh.id, request.id)
+        XCTAssertFalse(list.notes.isActive(activation, in: task, visit: request.visit))
+        XCTAssertTrue(list.notes.isActive(activation, in: task, visit: fresh.visit))
+        XCTAssertNil(request.current(in: list))
+        XCTAssertEqual(request.availability(in: list), .closed)
+        XCTAssertFalse(request.availability(in: list).canSend("Mat", photos: .init()))
+        XCTAssertNotNil(fresh.current(in: list))
+        XCTAssertEqual(fresh.availability(in: list), .open)
         readings.remember(mark, in: task, visit: visit)
         XCTAssertNil(readings.mark(task))
         XCTAssertTrue(cloud.writes.isEmpty)
@@ -414,6 +427,35 @@ final class PhoneLeadTests: XCTestCase {
         await list.load()
         XCTAssertFalse(list.asks(wait, in: lead, among: [wait]))
         XCTAssertEqual(request.availability(in: list), .closed)
+    }
+
+    func testRenewedOfferDoesNotReopenAQuestionClosedWhileReadOnly() async throws {
+        let cloud = try LeadFixture()
+        let list = try phone(cloud)
+        await list.load()
+        let row = try XCTUnwrap(list.tasks.first)
+        let request = try XCTUnwrap(list.requests(row).first)
+        let wait = request.wait.id
+        let photo = try XCTUnwrap(NiruxCloud.Picture(id: UUID(), format: .jpeg, bytes: Data([1])))
+        list.notes.value.edit("Oui", in: task, wait: wait)
+        list.notes.attach([photo], in: task, wait: wait)
+        let offered = cloud.leads
+        cloud.leads[0]["directMessagesV1"] = nil
+        await list.load()
+        XCTAssertEqual(request.availability(in: list), .readOnly)
+
+        let journal = list.journal(of: row)
+        let close = NiruxCloud.Entry(seq: try XCTUnwrap(journal.last).seq + 1, data: .waitClosed(wait, by: nil))
+        list.takeJournal(journal + [close], for: task, visit: list.visits[task])
+        XCTAssertEqual(request.availability(in: list), .closed)
+        cloud.leads = offered
+        await list.load()
+        XCTAssertNotNil(list.destination(task))
+        XCTAssertNotNil(request.current(in: list))
+        XCTAssertEqual(request.availability(in: list), .closed)
+        XCTAssertEqual(list.notes.value.text(task, wait: wait), "Oui")
+        XCTAssertEqual(list.notes.value.pictures(task, wait: wait), [photo.id])
+        XCTAssertTrue(cloud.writes.isEmpty)
     }
 
     func testOpenReplyObservesOfferExpiryWithoutAnotherLoad() async throws {
@@ -684,14 +726,75 @@ final class PhoneLeadTests: XCTestCase {
         let wait = try XCTUnwrap(list.waits(row).first)
         let error = await list.reply("Yes", pictures: [], to: row, target: .wait(wait)) { [wait] }
         XCTAssertNotNil(error)
-        let accepted = await list.answer(row, .permission(wait: wait.id, allow: true), wait: wait, among: [wait])
+        let request = try XCTUnwrap(list.requests(row).first)
+        let accepted = await list.answer(request, allow: true)
         XCTAssertFalse(accepted)
         XCTAssertEqual(cloud.ownerChecks, 1)
         XCTAssertTrue(cloud.writes.isEmpty)
-        let denied = await list.answer(row, .permission(wait: wait.id, allow: false), wait: wait, among: [wait])
+        let denied = await list.answer(request, allow: false)
         XCTAssertTrue(denied)
         XCTAssertEqual(cloud.writes, ["commands"])
         XCTAssertEqual(cloud.ownerChecks, 1)
+    }
+
+    func testDelayedPermissionCannotBorrowANewVisitEvenWithTheSameWait() async throws {
+        let cloud = try LeadFixture()
+        cloud.permission = true
+        let list = try phone(cloud)
+        await list.load()
+        let row = try XCTUnwrap(list.tasks.first)
+        let old = try XCTUnwrap(list.requests(row).first)
+        XCTAssertTrue(old.canDecide(in: list))
+        old.decide(true, in: list)
+        list.withdrawLead(task)
+        await list.load()
+        let fresh = try XCTUnwrap(list.requests(row).first)
+        XCTAssertEqual(old.wait, fresh.wait)
+        XCTAssertNotEqual(old.visit, fresh.visit)
+        XCTAssertNil(old.current(in: list))
+        XCTAssertFalse(old.canDecide(in: list))
+        for allow in [true, false] {
+            let accepted = await list.answer(old, allow: allow)
+            XCTAssertFalse(accepted)
+        }
+        XCTAssertEqual(cloud.ownerChecks, 0)
+        XCTAssertTrue(cloud.writes.isEmpty)
+        XCTAssertTrue(fresh.canDecide(in: list))
+        let denied = await list.answer(fresh, allow: false)
+        XCTAssertTrue(denied)
+        XCTAssertEqual(cloud.writes, ["commands"])
+    }
+
+    func testOwnerConfirmationCannotCrossLeadWithdrawalOrOfferExpiry() async throws {
+        for withdraw in [false, true] {
+            let cloud = try LeadFixture()
+            cloud.permission = true
+            cloud.holdOwner = true
+            let list = try phone(cloud)
+            await list.load()
+            let row = try XCTUnwrap(list.tasks.first)
+            let request = try XCTUnwrap(list.requests(row).first)
+            let approval = Task { await list.answer(request, allow: true) }
+            try await waitUntil("Lead owner check") { cloud.owner != nil }
+            if withdraw {
+                list.withdrawLead(task)
+                await list.load()
+                let fresh = try XCTUnwrap(list.requests(row).first)
+                XCTAssertNotEqual(fresh.visit, request.visit)
+                XCTAssertTrue(fresh.canDecide(in: list))
+            } else {
+                cloud.clock.withLock { $0.addTimeInterval(120) }
+                XCTAssertNotNil(request.current(in: list))
+            }
+            XCTAssertFalse(request.canDecide(in: list))
+            cloud.owner?.resume(returning: .confirmed)
+            let accepted = await approval.value
+            XCTAssertFalse(accepted)
+            XCTAssertEqual(cloud.ownerChecks, 1)
+            XCTAssertTrue(cloud.writes.isEmpty)
+            XCTAssertNil(list.refusal(request.wait, in: row))
+            XCTAssertTrue(list.permissionConflicts.isEmpty)
+        }
     }
 
     func testLostAccessDuringAReadCannotRestoreAnOldThread() async throws {
@@ -736,6 +839,8 @@ private final class LeadFixture {
     var permission = false
     var closed = false
     var ownerChecks = 0
+    var holdOwner = false
+    var owner: CheckedContinuation<OwnerCheck, Never>?
     var journalSpace = "studio"
     var author = "agent"
     var words = "Use the blue one?"

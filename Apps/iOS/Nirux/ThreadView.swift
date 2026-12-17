@@ -65,8 +65,9 @@ struct ThreadView: View {
     let state: ThreadState
     @Bindable var navigation: ThreadNavigation
     let visit: UUID?
+    var remembersPosition = true
     var recovered: ((TaskList.LocalMessage) -> Void)?
-    var review: ((NiruxCloud.Wait) -> Void)?
+    var review: ((TaskRequest) -> Void)?
     private enum Extent { case fits, end, earlier }
     @State private var tracking = false
     @State private var deleting: TaskList.LocalMessage?
@@ -76,6 +77,7 @@ struct ThreadView: View {
         let letters = list.notes.value.letters.filter { $0.task == task.id }
         let lines = live.history.lines(live.moments, including: letters)
         let reading = navigation.reading
+        let readingVisit = remembersPosition ? visit : nil
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 18) {
                 ForEach(lines) { line in
@@ -92,7 +94,7 @@ struct ThreadView: View {
                             let frame = proxy.frame(in: .scrollView)
                             return frame.minY <= 18 && frame.maxY > 0 ? -frame.minY : nil
                         } action: { offset in
-                            guard tracking, let offset, let visit, navigation.target == nil, navigation.reading != .latest else { return }
+                            guard tracking, let offset, let visit = readingVisit, navigation.target == nil, navigation.reading != .latest else { return }
                             let mark = ThreadMark(line: line.id, offset: offset, through: live.journal.last?.seq ?? 0)
                             list.notes.readings.remember(mark, in: task.id, visit: visit)
                         }
@@ -106,7 +108,7 @@ struct ThreadView: View {
         .defaultScrollAnchor(reading == .latest ? .bottom : .top, for: .sizeChanges)
         .scrollPosition($navigation.position)
         .onAppear {
-            if let visit, visit == list.notes.readings.visit(task.id), let mark = list.notes.readings.mark(task.id),
+            if let visit = readingVisit, visit == list.notes.readings.visit(task.id), let mark = list.notes.readings.mark(task.id),
                lines.contains(where: { $0.id == mark.line }) {
                 navigation.restore(mark, through: live.journal.last?.seq ?? 0)
             } else if let target = navigation.target {
@@ -134,7 +136,7 @@ struct ThreadView: View {
             }
         }
         .onChange(of: reading) {
-            if tracking, navigation.reading == .latest { list.notes.readings.remember(nil, in: task.id, visit: visit) }
+            if tracking, navigation.reading == .latest { list.notes.readings.remember(nil, in: task.id, visit: readingVisit) }
         }
         .onChange(of: live.moments.last) {
             if navigation.reading == .latest { navigation.bottom() } else { navigation.reading = .newActivity }
@@ -216,7 +218,7 @@ struct ThreadView: View {
                     ThreadReply(text: text, delivery: delivery(line)) {
                         ForEach(images, id: \.self) { id in
                             if line.phase != .local && !declined || list.notes.missing([id]).isEmpty {
-                                ReplyPhoto(id: id, task: task.id, list: list)
+                                ReplyPhoto(id: id, task: task.id, visit: visit, list: list)
                             }
                         }
                     }
@@ -258,15 +260,15 @@ struct ThreadView: View {
             )
             .environment(navigation)
             ForEach(images, id: \.self) { id in
-                ReplyPhoto(id: id, task: task.id, list: list)
+                ReplyPhoto(id: id, task: task.id, visit: visit, list: list)
             }
         case .run(_, let steps, let skipped):
             StepRun(steps: steps, skipped: skipped)
         case .asked(let seq, let wait, let tool, let summary, let allowed):
+            let open = live.digest.current.first { $0.id == wait && $0.opened == seq }
             PermissionCard(
-                tool: tool, summary: summary, allowed: allowed, wait: live.digest.current.first { $0.id == wait && $0.opened == seq },
-                task: task, list: list,
-                waits: live.digest.current, review: review
+                tool: tool, summary: summary, allowed: allowed,
+                request: open.map { TaskRequest(task: task, wait: $0, visit: visit) }, list: list, review: review
             )
         }
     }
