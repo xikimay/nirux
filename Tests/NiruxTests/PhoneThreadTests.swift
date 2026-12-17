@@ -229,6 +229,61 @@ final class PhoneThreadTests: XCTestCase {
         XCTAssertEqual(String(blocks[6].content.characters), "let paper = \"Mat\"\n    // - intact")
     }
 
+    func testLongQuestionKeepsVersesQuotesAndFormattingOnBothSidesOfATable() throws {
+        let long = String(repeating: "La mer se retire. ", count: 800) + "Dernière page."
+        let blocks = ThreadBlock.parse("""
+        ## Carnet
+
+        > Le **jour** se lève
+        > sur le   quai
+        >
+        > Une voile glisse.
+
+        | Papier | Encre |
+        | --- | --- |
+        | Mat | [Bleu](https://example.org) |
+        | | [Noir](file:///atelier/noir) |
+
+        3. **Vérifier** la marge
+
+        ```swift
+        let titre = "**Carnet**"
+        ```
+
+        \(long)
+        """)
+        XCTAssertEqual(blocks.map(\.style), [
+            .heading(2), .paragraph, .paragraph, .tableRow(header: true), .tableRow(header: false),
+            .tableRow(header: false), .paragraph, .code("swift"), .paragraph
+        ])
+        guard blocks.count == 9 else { return }
+        XCTAssertEqual(blocks.filter(\.quoted).map { String($0.content.characters) }, [
+            "Le jour se lève\nsur le   quai", "Une voile glisse."
+        ])
+        for index in [1, 6] {
+            XCTAssertTrue(blocks[index].content.runs.contains { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true })
+        }
+        XCTAssertEqual(String(blocks[3].content.characters), "Papier  │  Encre")
+        XCTAssertEqual(blocks[4].content.runs.compactMap(\.link).map(\.absoluteString), ["https://example.org"])
+        XCTAssertTrue(blocks[5].content.runs.compactMap(\.link).isEmpty)
+        XCTAssertEqual(String(blocks[5].content.characters), "—  │  Noir (file:///atelier/noir)")
+        XCTAssertEqual(blocks[6].marker, "3.")
+        XCTAssertEqual(String(blocks[7].content.characters), #"let titre = "**Carnet**""#)
+        XCTAssertEqual(String(blocks[8].content.characters), long)
+    }
+
+    func testShortQuestionAndTableAtEndKeepTheLastRow() {
+        let short = ThreadBlock.parse("Quel **papier** ?")
+        XCTAssertEqual(short.map { String($0.content.characters) }, ["Quel papier ?"])
+        let rows = ThreadBlock.parse("""
+        | A | B | C |
+        |---|---|---|
+        | 1 |   | 3 |
+        | 4 | 5 |   |
+        """)
+        XCTAssertEqual(rows.map { String($0.content.characters) }, ["A  │  B  │  C", "1  │  —  │  3", "4  │  5  │  —"])
+    }
+
     func testLocalLinksRemainCopyableAndLongTextIsNotTruncated() throws {
         let path = "/Atelier/Planche%201/Port.swift"
         let long = String(repeating: "longue légende ", count: 800)
