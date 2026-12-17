@@ -15,13 +15,18 @@ export function settings(state) {
     if (!cloud.caps?.phones) return
     const list = await call('devices', cloud.id)
     if (!panel.open || cloud.id !== state().cloud.id) return
-    const rows = list.filter(d => d.state === 'approved').map(d => {
+    const paired = list.filter(d => d.state === 'approved')
+    const rows = paired.map(d => {
       const row = node('div', undefined, 'device')
-      row.append(node('span', d.name || d.id), button('Revoke', async () => {
-        if (!confirm(`Revoke “${d.name || d.id}” on ${cloud.server}? Access ends across all spaces on this server.`)) return
+      const duplicate = paired.some(other => other.id !== d.id && other.name === d.name)
+      const label = d.name && duplicate ? `${d.name} · ${d.id}` : d.name || d.id
+      const revoke = button('Revoke', async () => {
+        if (!confirm(`Revoke “${label}” on ${cloud.server}? Access ends across all spaces on this server.`)) return
         await call('device', cloud.id, d.id, 'remove')
         await devices()
-      }))
+      })
+      revoke.setAttribute('aria-label', 'Revoke ' + label)
+      row.append(node('span', label), revoke)
       return row
     })
     $('#devices').replaceChildren(...rows)

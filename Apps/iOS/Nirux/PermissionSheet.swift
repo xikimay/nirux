@@ -40,7 +40,7 @@ struct PermissionSheet: View {
         return VStack(alignment: .leading, spacing: 16) {
             if case .permission(let tool, let summary) = wait.ask {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Request to use \(tool)").font(.title3.weight(.semibold))
+                    Text("Allow \(tool)?").font(.title3.weight(.semibold))
                     Text(task.title).font(.subheadline).foregroundStyle(.secondary)
                 }
                 Text(summary)
@@ -51,7 +51,7 @@ struct PermissionSheet: View {
                     .background(.fill.quaternary, in: .rect(cornerRadius: 12))
             }
             if wait.pushesOrMerges {
-                Label("Push or merge. Approving requires Face ID or your passcode.", systemImage: "faceid")
+                Label("Push or merge. Confirm with Face ID, Touch ID or your passcode.", systemImage: "lock.shield")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -65,7 +65,7 @@ struct PermissionSheet: View {
                 Button(role: .destructive) { decide(false) } label: { Text("Deny").frame(maxWidth: .infinity) }
                     .buttonStyle(.glass)
                 Button { decide(true) } label: {
-                    Label("Allow", systemImage: wait.pushesOrMerges ? "faceid" : "checkmark").frame(maxWidth: .infinity)
+                    Label("Allow", systemImage: wait.pushesOrMerges ? "lock.shield" : "checkmark").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.glassProminent)
             }

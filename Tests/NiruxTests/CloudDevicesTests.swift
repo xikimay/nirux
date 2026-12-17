@@ -352,6 +352,32 @@ final class CloudDevicesTests: XCTestCase {
     }
 
     @MainActor
+    func testRemoveDistinguishesTwoPhonesWithTheSameNameAndDate() throws {
+        let (section, server, _) = try devices(namesake: true)
+        server.device = .approved
+        section.refresh()
+        waitUntil("both pairings") { section.paired.count == 2 }
+        let ids = ["dev_9000000001", "dev_0000000001"]
+        let buttons = try section.list.arrangedSubviews.enumerated().map { index, view in
+            let row = try XCTUnwrap(view as? NSStackView)
+            let label = try XCTUnwrap(row.arrangedSubviews.first as? NSTextField)
+            let remove = try XCTUnwrap(row.arrangedSubviews.last as? NSButton)
+            let name = "Test iPhone · \(ids[index])"
+            XCTAssertTrue(label.stringValue.hasPrefix(name))
+            XCTAssertEqual(remove.accessibilityLabel(), "Remove \(name)")
+            return remove
+        }
+        section.confirmRemove = { alert, answer in
+            XCTAssertEqual(alert.messageText, "Remove “Test iPhone · dev_0000000001” from nirux.example.com?")
+            XCTAssertTrue(alert.informativeText.contains("all spaces"))
+            answer(true)
+        }
+        try XCTUnwrap(buttons.last).performClick(nil)
+        waitUntil("only the first pairing remains") { section.paired.map(\.id) == [ids[0]] }
+        XCTAssertEqual(server.requests.filter { $0.httpMethod == "DELETE" }.compactMap { $0.url?.path }, ["/devices/\(ids[1])"])
+    }
+
+    @MainActor
     func testAServerWithoutPhonesSaysHowToSetThemUp() throws {
         let (section, server, _) = try devices()
         server.spoken = #"{"version":5,"phones":false}"#
@@ -391,11 +417,13 @@ final class CloudDevicesTests: XCTestCase {
     /// The section on its own, the Mac connected, the phones' token saved
     /// unless not `phonesSaved`; `PairingServer` answers.
     @MainActor
-    private func devices(phonesSaved: Bool = true) throws -> (CloudDevicesSection, PairingServer, (macs: MemoryTokens, phones: MemoryTokens)) {
+    private func devices(
+        phonesSaved: Bool = true, namesake: Bool = false
+    ) throws -> (CloudDevicesSection, PairingServer, (macs: MemoryTokens, phones: MemoryTokens)) {
         let stores = (macs: MemoryTokens(), phones: MemoryTokens())
         try stores.macs.save(mac, for: address)
         if phonesSaved { try stores.phones.save(phones, for: address) }
-        let server = PairingServer()
+        let server = PairingServer(namesake: namesake)
         let section = CloudDevicesSection(phones: stores.phones, macs: stores.macs, readServer: { [address] in address }) {
             NiruxCloudClient(server: $0, token: $1, transport: server.answer)
         }
@@ -424,7 +452,7 @@ final class CloudDevicesTests: XCTestCase {
         func delete(for server: URL) throws { kept[server] = nil }
     }
 
-    /// nirux-cloud's pairing routes, for one pairing in the state a test sets.
+    /// nirux-cloud's pairing routes, with an optional second phone of the same name.
     private final class PairingServer: @unchecked Sendable {
         enum Stage: String { case offered, claimed, approved, denied, expired, revoked }
 
@@ -444,6 +472,12 @@ final class CloudDevicesTests: XCTestCase {
         private var allowAnswer: Result<(Int, String), URLError>?
         /// The code the request being answered carries.
         private var approvalCode: String?
+
+        private let namesake: Bool
+
+        init(namesake: Bool = false) {
+            self.namesake = namesake
+        }
 
         var requests: [URLRequest] { lock.withLock { kept } }
         var device: Stage {
@@ -529,7 +563,9 @@ final class CloudDevicesTests: XCTestCase {
                     .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
                 return (201, #"{"id":"dev_0000000001","secret":"\#(secret)","expiresAt":"\#(iso(expiry))"}"#)
             case ("GET", "/devices"):
-                return (200, stage == .approved ? "[\(shown)]" : "[]")
+                var rows = stage == .approved ? [shown] : []
+                if namesake { rows.insert(record("dev_9000000001", .approved), at: 0) }
+                return (200, "[" + rows.joined(separator: ",") + "]")
             case ("GET", pairing):
                 if lost { return (404, "Not Found") }
                 if forgotten { return (404, #"{"error":"device not found"}"#) }
@@ -565,9 +601,12 @@ final class CloudDevicesTests: XCTestCase {
             }
         }
 
-        private var shown: String {
+        private var shown: String { record("dev_0000000001", stage) }
+
+        private func record(_ id: String, _ stage: Stage) -> String {
             let claimed = stage == .offered ? "" : #","name":"Test iPhone","code":"123456""#
-            return #"{"id":"dev_0000000001","state":"\#(stage.rawValue)"\#(claimed),"#
+            let approved = stage == .approved ? #","approvedAt":"2026-12-10T10:00:00.000Z""# : ""
+            return #"{"id":"\#(id)","state":"\#(stage.rawValue)"\#(claimed)\#(approved),"#
                 + #""createdAt":"2026-12-10T10:00:00.000Z","expiresAt":"\#(iso(expiry))"}"#
         }
 

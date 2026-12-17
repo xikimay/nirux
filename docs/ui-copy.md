@@ -31,3 +31,9 @@ These samples compare the English UI at `f7c2ef20e` with the revised controls, u
 A word is a space-separated token containing a letter or digit. Counts include titles, button labels and sample server or space names, excluding placeholders and system chrome. Each control counts its own rendered lines, even in a shared row. The sharing group ends before Environment and includes the new heading. The Lead rows are a subset. Clicks count controls along each path, including opening the picker and selecting an item. They exclude setup, system permission prompts and scrolling. The Cloud image shows the disconnected state. Pairing still requires comparing codes and approving on the computer.
 
 No clipped labels or unintended ellipses were visible in these samples. On iPhone the extra line separates the computer instructions and the Lead requirements. At Accessibility 3 the [pairing screen](images/concise-pair-large.png) fits and the [Lead card](images/concise-card-large.png) scrolls in both versions. Long names and other device sizes can wrap differently. Accessibility checks cover control labels, help and layout. A spoken VoiceOver session and a physical pairing were outside this comparison.
+
+## Small screens and sensitive actions
+
+On an iPhone SE (3rd generation) simulator at Accessibility 3, the [permission sheet before and after a swipe](images/concise-permission.png) shows the same request. The command wraps. One upward swipe brings both buttons fully into view. The scanner can also require scrolling at this size. The simulator UI test located the controls and read the comparison code as separate digits. It granted no permission.
+
+On Mac and Windows, pairings with the same name show their public device IDs. The row, accessible action and confirmation repeat the same identifier. Tests remove the second of two identically named phones paired on the same day and verify that the first keeps access.

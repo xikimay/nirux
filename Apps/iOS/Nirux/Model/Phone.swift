@@ -154,7 +154,7 @@ final class Phone {
         stage = .ready
     }
 
-    private static let deny = "Choose Deny on your computer. If the new pairing appears in Devices, remove it."
+    private static let deny = "If approval is pending, choose Deny on your computer. If Nirux Cloud lists the new pairing, remove it."
 
     func unpair(_ item: PhonePairings.Saved) async {
         guard let list = lists[item.id] else { return }
@@ -167,8 +167,8 @@ final class Phone {
             _ = try await list.link.call { try await $0.removeDevice(item.phone.device) }
         } catch let failure as NiruxCloudClient.Failure where failure.saysThePhoneIsGone {
         } catch {
-            notice = "Unpaired here. \(item.address) didn’t confirm removal. Remove this iPhone in Nirux Cloud › Devices on "
-                + "your Mac."
+            notice = "Unpaired here. \(item.address) didn’t confirm removal. In Nirux Cloud, remove this iPhone "
+                + "under Devices on Mac or revoke it under Paired iPhones on Windows."
         }
     }
 

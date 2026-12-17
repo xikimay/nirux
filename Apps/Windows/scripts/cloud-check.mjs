@@ -6,6 +6,10 @@ import assert from 'node:assert/strict'
 
 export async function cloudCheck(state) {
   const commands = []
+  const devices = ['dev_9000000001', 'dev_0000000001'].map(id => ({
+    id, name: 'Test iPhone', state: 'approved', approvedAt: '2026-12-10T10:00:00.000Z'
+  }))
+  const removed = []
   const tasks = ['1234567890', '0987654321'].map((suffix, index) => ({
     id: 'task_' + suffix, title: 'Routes', status: 'needs-you', agent: 'codex', owner: 'mac',
     wanted: 'mac', space: { name: index ? 'Atlas' : 'PC · 00D1 · Atlas', id: suffix },
@@ -22,7 +26,14 @@ export async function cloudCheck(state) {
       return res.writeHead(403).end()
     const { pathname, searchParams } = new URL(req.url, 'http://localhost')
     if (pathname === '/protocol') return send({ version: 7, phones: true })
-    if (pathname === '/devices') return send([])
+    if (pathname === '/devices') return send(devices)
+    if (req.method === 'DELETE' && pathname.startsWith('/devices/')) {
+      const device = devices.find(d => pathname === '/devices/' + d.id)
+      if (!device) return res.writeHead(404).end()
+      removed.push(device.id)
+      device.state = 'revoked'
+      return send(device)
+    }
     if (pathname === '/tasks') return send(tasks)
     const index = tasks.findIndex(t => pathname.startsWith('/tasks/' + t.id + '/'))
     if (index < 0) return res.writeHead(404).end()
@@ -40,6 +51,16 @@ export async function cloudCheck(state) {
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   const vault = join(state, 'cloud.bin')
+  async function accept(page, button) {
+    const confirmation = page.waitForEvent('dialog')
+    const click = button.click()
+    const dialog = await confirmation
+    const message = dialog.message()
+    await dialog.accept()
+    await click
+    assert.ok(message.includes('127.0.0.1:' + server.address().port))
+    return message
+  }
   return {
     close: () => server.close(),
     async connect(page) {
@@ -49,6 +70,14 @@ export async function cloudCheck(state) {
       await page.locator('#login [name=secret]').fill('fixture-secret')
       await page.locator('#login button').click()
       await page.getByRole('button', { name: 'Pair iPhone' }).waitFor()
+      const labels = devices.map(d => 'Test iPhone · ' + d.id)
+      const revoke = page.getByRole('button', { name: 'Revoke ' + labels[1] })
+      await revoke.waitFor()
+      assert.deepEqual(await page.locator('#devices span').allTextContents(), labels)
+      const message = await accept(page, revoke)
+      assert.ok(message.includes(labels[1]) && message.includes('all spaces'))
+      await page.getByRole('button', { name: 'Revoke Test iPhone', exact: true }).waitFor()
+      assert.deepEqual(removed, [devices[1].id])
       await page.locator('#settings .cancel').click()
       assert.equal(readFileSync(vault).includes('fixture-secret'), false)
       assert.equal(readFileSync(join(state, 'workspace.json')).includes('fixture-secret'), false)
@@ -66,13 +95,7 @@ export async function cloudCheck(state) {
     async disconnect(page) {
       await page.locator('nav .row', { hasText: '00D1' }).waitFor()
       await page.locator('#cloud').click()
-      const confirmation = page.waitForEvent('dialog')
-      const disconnect = page.locator('#disconnect').click()
-      const dialog = await confirmation
-      const message = dialog.message()
-      await dialog.accept()
-      await disconnect
-      assert.ok(message.includes('127.0.0.1:' + server.address().port))
+      const message = await accept(page, page.locator('#disconnect'))
       assert.ok(message.includes('Paired phones keep access until revoked.'))
       await page.locator('#login').waitFor()
       assert.equal(existsSync(vault), false)

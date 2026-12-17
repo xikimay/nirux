@@ -6,7 +6,7 @@ extension NiruxShellView {
     func columnPaletteActions() -> [PaletteAction] {
         let openBrowser = PaletteAction(
             icon: .symbol("globe"), title: "Open Browser", subtitle: "Open a URL in a new column",
-            shortcut: .openBrowser
+            shortcut: .openBrowser, aliases: ["WebView"]
         ) { [weak self] in
             self?.commandPalette?.switchToURLMode()
         }
@@ -48,7 +48,7 @@ extension NiruxShellView {
             PaletteAction(
                 icon: .symbol("arrow.left.and.right"), title: "Resize Column (Cycle Width)",
                 subtitle: "Cycle through preset widths",
-                shortcut: .cycleWidth
+                shortcut: .cycleWidth, aliases: ["Snap the focused column through width presets"]
             ) { [weak self] in
                 self?.cycleActiveColumnWidth()
             },
@@ -73,14 +73,14 @@ extension NiruxShellView {
             },
             PaletteAction(
                 icon: .symbol("magnifyingglass"), title: "Search Workspace", subtitle: "Search files in this workspace",
-                shortcut: .searchWorkspace
+                shortcut: .searchWorkspace, aliases: ["Find text across files in the current workspace"]
             ) { [weak self] in
                 self?.showWorkspaceSearch()
             },
             PaletteAction(
                 icon: .symbol("text.magnifyingglass"), title: "Search Everywhere",
                 subtitle: "Terminal scrollback and Claude session transcripts",
-                shortcut: .searchEverywhere
+                shortcut: .searchEverywhere, aliases: ["Find text in every terminal's scrollback and every Claude session's transcript"]
             ) { [weak self] in
                 self?.showGlobalSearch()
             },
@@ -269,7 +269,7 @@ extension NiruxShellView {
                 aliases: [
                     "Space Settings Defaults", "Environment variables",
                     "Follow up on pull requests", "Show tasks in Nirux Cloud", "Show agent profiles on iPhone",
-                    "Show a read-only Lead card on iPhone", "Share the Lead conversation with one iPhone", "Share Lead thread"
+                    "Show a read-only Lead card on iPhone", "Share the Lead conversation with one iPhone", "Share Lead thread…"
                 ]
             ) { [weak self] in
                 guard let self else { return }
@@ -280,7 +280,8 @@ extension NiruxShellView {
                 shortcut: .settings, aliases: [
                     "Agent launch modes, Missions and notifications", "Keep Mac awake",
                     "Claude Code permissions", "Animate the interface", "Terminal opacity", "Usage limits",
-                    "Nirux Cloud settings", "Pair iPhone", "Devices", "Service token", "Smarter alerts with Sonnet"
+                    "Nirux Cloud settings", "Pair iPhone", "Devices", "Service token", "Smarter alerts with Sonnet",
+                    "Use Sonnet for alerts and task status"
                 ]
             ) {
                 NSApp.sendAction(#selector(NiruxApp.showSettings(_:)), to: nil, from: nil)

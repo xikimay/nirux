@@ -1,6 +1,5 @@
 import LocalAuthentication
 
-/// The owner's Face ID or passcode, asked before what can't be taken back.
 enum OwnerCheck: Equatable {
     case confirmed, cancelled
     case failed(String)

@@ -358,8 +358,8 @@ extension NiruxApp {
                 SettingsForm.row("Launch mode", claudeMode),
                 noFlicker,
                 SettingsForm.hint(
-                    "Claude Code default uses defaultMode, then Auto if available. Other modes set --permission-mode. "
-                        + "Bypass uses --dangerously-skip-permissions. No-flicker sets CLAUDE_CODE_NO_FLICKER=1."
+                    "Claude Code default uses defaultMode, then Auto if available. Bypass and the older Skip all setting "
+                        + "skip permission checks. No-flicker sets CLAUDE_CODE_NO_FLICKER=1."
                 ),
                 usageLimits,
                 SettingsForm.hint(Self.usageLimitsHint(for: claudeStatusLineStateReader()), under: usageLimits)

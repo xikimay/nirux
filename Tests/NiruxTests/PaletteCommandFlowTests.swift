@@ -1297,6 +1297,17 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             let lead = try harness.makeLead()
             shell.addWorkspace(title: "Atlas", cwd: harness.worktree, profileID: lead.space)
             let commands = harness.paletteCommands()
+            let candidates = commands.map(\.rankingCandidate)
+            func matches(_ query: String) -> [String] {
+                PaletteRanking.rank(query: query, sections: [candidates]).flatMap { section in
+                    section.rows.map { commands[$0].title }
+                }
+            }
+            XCTAssertEqual(matches("WebView").first, "Open Browser")
+            XCTAssertEqual(matches("find text").prefix(2), ["Search Workspace", "Search Everywhere"])
+            XCTAssertEqual(matches("snap").first, "Resize Column (Cycle Width)")
+            XCTAssertEqual(matches("Share Lead thread…").first, "Space Defaults…")
+            XCTAssertEqual(matches("Use Sonnet for alerts").first, "Open Settings")
             let defaults = try XCTUnwrap(commands.first { $0.title == "Space Defaults…" })
             for query in ["task budget", "Lead card", "Lead conversation", "Share Lead thread", "iPhone", "environment"] {
                 XCTAssertNotNil(PaletteRanking.score(query: query, candidate: defaults.rankingCandidate), query)

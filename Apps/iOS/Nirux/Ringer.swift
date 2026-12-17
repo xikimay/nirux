@@ -146,7 +146,7 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
             case .sent: return
             case .answeredBefore(let earlier): said = "Previous answer was \(earlier)."
             case .closed: said = "Request unavailable. Check the thread."
-            case .needsOwner: said = "Open the task to approve a push or merge with Face ID or your passcode."
+            case .needsOwner: said = "Open the task and verify your identity to approve a push or merge."
             }
         } catch {
             said = "Nirux couldn’t answer: \(list.reading(error))"

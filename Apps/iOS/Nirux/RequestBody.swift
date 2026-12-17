@@ -27,7 +27,7 @@ struct RequestBody: View {
                 case .permission(let tool, let summary):
                     Button { review(request) } label: {
                         VStack(alignment: .leading, spacing: 4) {
-                            Label("Request to use \(tool)", systemImage: "hand.raised").font(.subheadline.weight(.semibold))
+                            Label("Allow \(tool)?", systemImage: "hand.raised").font(.subheadline.weight(.semibold))
                             Text(summary).font(.caption.monospaced()).lineLimit(lines).foregroundStyle(.secondary)
                         }
                         .multilineTextAlignment(.leading)
@@ -41,7 +41,7 @@ struct RequestBody: View {
                         Button {
                             if wait.pushesOrMerges { review(request) } else { request.decide(true, in: list) }
                         } label: {
-                            Label(wait.pushesOrMerges ? "Review…" : "Allow", systemImage: wait.pushesOrMerges ? "faceid" : "checkmark")
+                            Label(wait.pushesOrMerges ? "Review…" : "Allow", systemImage: wait.pushesOrMerges ? "lock.shield" : "checkmark")
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.glassProminent)

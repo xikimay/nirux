@@ -2,10 +2,11 @@ import AppKit
 import NiruxCore
 
 extension NiruxCloud.Device {
-    var leadLabel: String {
-        let title = name?.components(separatedBy: .newlines).joined(separator: " ") ?? "iPhone"
-        return "\(title.prefix(36)) · \(id)"
+    var pairingName: String {
+        name?.components(separatedBy: .newlines).joined(separator: " ") ?? "iPhone"
     }
+
+    var leadLabel: String { "\(pairingName.prefix(36)) · \(id)" }
 }
 
 extension NiruxShellView {

@@ -90,7 +90,7 @@ struct TasksView: View {
                                 description: Text("Swipe right or tap a star to follow. Notifications stay the same.")
                             )
                         } else if filter == .needsYou {
-                            ContentUnavailableView("No Open Requests", systemImage: "checkmark.circle")
+                            ContentUnavailableView("No Requests to Show", systemImage: "tray")
                         } else {
                             ContentUnavailableView("No Tasks", systemImage: "tray", description: Text("Share tasks from your computer or start one in Nirux Cloud."))
                         }

@@ -20,8 +20,9 @@ final class CloudDevicesSection: NSObject {
     /// The section changed height: the window fits the pane again.
     var onResize: (() -> Void)?
     /// Asks before Remove…; tests answer for the user.
-    lazy var confirmRemove: (NiruxCloud.Device, @escaping (Bool) -> Void) -> Void = { [weak self] device, answer in
-        self?.askToRemove(device, answer: answer)
+    lazy var confirmRemove: (NSAlert, @escaping (Bool) -> Void) -> Void = { [weak self] alert, answer in
+        guard let window = self?.list.window else { return answer(false) }
+        alert.beginSheetModal(for: window) { answer($0 == .alertFirstButtonReturn) }
     }
     /// Shows the pairing sheet, false when no window shows the pane; tests keep it off screen.
     lazy var present: (DevicePairingSheet) -> Bool = { [weak self] sheet in
@@ -164,7 +165,14 @@ final class CloudDevicesSection: NSObject {
     }
 
     func remove(_ device: NiruxCloud.Device) {
-        confirmRemove(device) { [weak self] confirmed in
+        guard let server = readServer() else { return }
+        let name = label(for: device)
+        let alert = NSAlert()
+        alert.messageText = "Remove “\(name)” from \(NiruxCloud.name(server))?"
+        alert.informativeText = "Access to all spaces on this server ends immediately. Pair again with a new QR code to restore it."
+        alert.addButton(withTitle: "Remove")
+        alert.addButton(withTitle: "Cancel")
+        confirmRemove(alert) { [weak self] confirmed in
             guard confirmed, let self else { return }
             let client: NiruxCloudClient
             do {
@@ -175,7 +183,7 @@ final class CloudDevicesSection: NSObject {
             self.ask {
                 _ = try await client.removeDevice(device.id)
                 return ""
-            } failure: { "\(device.name ?? "The phone") wasn’t removed. " + $0 }
+            } failure: { "\(name) wasn’t removed. " + $0 }
         }
     }
 
@@ -200,17 +208,12 @@ final class CloudDevicesSection: NSObject {
         }
     }
 
-    private func askToRemove(_ device: NiruxCloud.Device, answer: @escaping (Bool) -> Void) {
-        guard let window = list.window else { return answer(false) }
-        let alert = NSAlert()
-        alert.messageText = "Remove “\(device.name ?? "this phone")”?"
-        alert.informativeText = "Access to this server ends immediately. Pair again with a new QR code to restore it."
-        alert.addButton(withTitle: "Remove")
-        alert.addButton(withTitle: "Cancel")
-        alert.beginSheetModal(for: window) { answer($0 == .alertFirstButtonReturn) }
-    }
-
     // MARK: - Showing
+
+    private func label(for device: NiruxCloud.Device) -> String {
+        let duplicate = paired.contains { $0.id != device.id && $0.pairingName == device.pairingName }
+        return duplicate ? device.leadLabel : device.pairingName
+    }
 
     private func show(_ status: String) {
         statusLabel.stringValue = status
@@ -221,6 +224,7 @@ final class CloudDevicesSection: NSObject {
         paired = devices
         list.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for device in devices {
+            let name = label(for: device)
             let since = device.approvedAt.flatMap(DevicePairingSheet.date).map {
                 " · paired " + $0.formatted(date: .abbreviated, time: .omitted)
             } ?? ""
@@ -228,8 +232,10 @@ final class CloudDevicesSection: NSObject {
             remove.bezelStyle = .rounded
             remove.controlSize = .small
             remove.identifier = NSUserInterfaceItemIdentifier(device.id)
-            remove.setAccessibilityLabel("Remove \(device.name ?? "phone")")
-            let row = NSStackView(views: [NSTextField(labelWithString: (device.name ?? "Phone") + since), remove])
+            remove.setAccessibilityLabel("Remove \(name)")
+            let title = NSTextField(wrappingLabelWithString: name + since)
+            title.preferredMaxLayoutWidth = 390
+            let row = NSStackView(views: [title, remove])
             row.spacing = 8
             list.addArrangedSubview(row)
         }
