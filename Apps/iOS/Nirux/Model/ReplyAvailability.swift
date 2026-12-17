@@ -1,12 +1,13 @@
 import NiruxCore
 
 enum ReplyAvailability {
-    case open, checking, answering, answered, closed
+    case open, checking, readOnly, answering, answered, closed
 
     var notice: String? {
         switch self {
         case .open: nil
         case .checking: "Can’t verify this question right now."
+        case .readOnly: "Read-only for now. Check the Lead on your Mac to send again."
         case .answering: "Sending this reply…"
         case .answered: "This question already has an answer."
         case .closed: "This question is no longer open."
@@ -28,6 +29,9 @@ extension TaskRequest {
         guard list.notes.activation != nil, !list.unread.contains(task.id) else { return .checking }
         guard let current = list.tasks.first(where: { $0.id == task.id }),
               TaskList.status(current) != .stopped else { return .closed }
+        if current.requiresLeadAccess, list.digests[current.id]?.question == wait, list.destination(current.id) == nil {
+            return .readOnly
+        }
         return list.asks(wait, in: current, among: waits) ? .open : .closed
     }
 }

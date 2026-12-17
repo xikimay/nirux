@@ -48,7 +48,7 @@ struct ReplySheet: View {
             ScrollView {
                 if case .reply(let said) = wait.ask {
                     ThreadMessage(
-                        author: task.role?.kind == .agent ? task.title : task.agentName,
+                        author: task.role != nil ? task.title : task.agentName,
                         text: said ?? "The agent is waiting for your reply.", question: true, latest: true
                     )
                     .padding(.horizontal, 20).padding(.bottom, 20)

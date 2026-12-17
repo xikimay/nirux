@@ -343,7 +343,9 @@ final class PhoneLeadTests: XCTestCase {
         let list = try phone(cloud)
         await list.load()
         let lead = try XCTUnwrap(list.tasks.first)
-        let wait = try XCTUnwrap(list.requests(lead).first?.wait)
+        let request = try XCTUnwrap(list.requests(lead).first)
+        let wait = request.wait
+        XCTAssertEqual(request.availability(in: list), .open)
         list.notes.value.edit("Oui", in: task, wait: wait.id)
         XCTAssertTrue(list.asks(wait, in: lead, among: list.waits(lead)))
 
@@ -353,18 +355,22 @@ final class PhoneLeadTests: XCTestCase {
         XCTAssertTrue(list.currentLead(lead))
         XCTAssertEqual(list.digests[task]?.question, wait)
         XCTAssertFalse(list.asks(wait, in: lead, among: list.waits(lead)))
+        XCTAssertEqual(request.availability(in: list), .readOnly)
+        XCTAssertFalse(request.availability(in: list).canSend("Oui", photos: list.notes.draftPhotos(task, wait: wait.id)))
         let refusal = await list.reply("Oui", pictures: [], to: lead, target: .wait(wait)) { list.waits(lead) }
         XCTAssertNotNil(refusal)
 
         cloud.leads = offered
         await list.load()
         XCTAssertTrue(list.asks(wait, in: lead, among: list.waits(lead)))
+        XCTAssertEqual(request.availability(in: list), .open)
         XCTAssertEqual(list.notes.value.text(task, wait: wait.id), "Oui")
         XCTAssertTrue(cloud.writes.isEmpty)
 
         cloud.leads = []
         await list.load()
         XCTAssertFalse(list.asks(wait, in: lead, among: [wait]))
+        XCTAssertEqual(request.availability(in: list), .closed)
     }
 
     func testOpenReplyObservesOfferExpiryWithoutAnotherLoad() async throws {
