@@ -6,11 +6,13 @@ struct PairedView: View {
     let pairing: PhonePairings.Saved
     let list: TaskList
     let ringer: Ringer
+    @Environment(\.scenePhase) private var phase
     @State private var opened: Ringer.Opened?
 
     var body: some View {
         TasksView(list: list, phone: phone, pairing: pairing, opened: $opened, silence: ringer.silence(for: pairing.id))
-            .task {
+            .task(id: phase == .active) {
+                guard phase == .active else { return }
                 list.notes.restore(list.link.phone, in: phone.noteFiles)
                 while !Task.isCancelled {
                     await list.load()

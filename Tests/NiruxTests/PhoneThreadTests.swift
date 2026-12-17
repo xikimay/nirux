@@ -143,6 +143,33 @@ final class PhoneThreadTests: XCTestCase {
         XCTAssertEqual(state(.stopped, owner: .cloud).input, .message)
     }
 
+    func testPassagesUseMessageAndBlockEvenWhenTheQuestionIDReturns() async throws {
+        let journal: [NiruxCloud.Entry] = [
+            .init(seq: 1, data: .message(from: .agent, text: "## Carnet\n\n> Les **marées**", answers: nil)),
+            .init(seq: 2, data: .waitOpened("paper")),
+            .init(seq: 3, data: .waitClosed("paper", by: nil)),
+            .init(seq: 4, data: .message(from: .agent, text: "**Marées**\n\nUne voile", answers: nil)),
+            .init(seq: 5, data: .waitOpened("paper")),
+            .init(seq: 6, data: .message(from: .user, text: "Marées du soir", answers: "paper"))
+        ]
+        let history = ThreadHistory(journal)
+        let before = try XCTUnwrap(NiruxCloud.Digest(Array(journal.prefix(2))).current.first)
+        let after = NiruxCloud.Wait(id: "paper", ask: .reply(said: "Marées"), answered: false, opened: 5)
+        XCTAssertEqual(history.sequence(for: before), 1)
+        XCTAssertEqual(history.sequence(for: after), 4)
+        let wrong = NiruxCloud.Wait(id: "other", ask: after.ask, answered: false, opened: after.opened)
+        XCTAssertNil(history.sequence(for: wrong))
+        XCTAssertEqual(history.latestReply, 4)
+        let lines = history.lines(NiruxCloud.Moment.timeline(journal), including: [])
+        let hits = await ThreadPassage.find("  marees ", in: lines)
+        XCTAssertEqual(hits.map(\.id), [.init(line: .journal(6), block: nil), .init(line: .journal(4), block: 0),
+                                       .init(line: .journal(1), block: 1)])
+        XCTAssertEqual(hits.map(\.excerpt), ["Marées du soir", "Marées", "Les marées"])
+        XCTAssertEqual(hits.map(\.mine), [true, false, false])
+        let quote = await ThreadPassage.find("les marees", in: lines)
+        XCTAssertEqual(quote.map(\.id), [.init(line: .journal(1), block: 1)])
+    }
+
     func testRepeatedQuestionsAndCompetingRepliesAreIdentifiedByWaitAndSequence() {
         var journal: [NiruxCloud.Entry] = []
         func add(_ data: NiruxCloud.EntryData) { journal.append(.init(seq: journal.count + 1, data: data)) }
@@ -227,6 +254,62 @@ final class PhoneThreadTests: XCTestCase {
         XCTAssertEqual(String(blocks[5].content.characters), "Une autre ligne\nà conserver.")
         XCTAssertEqual(blocks[6].style, .code("swift"))
         XCTAssertEqual(String(blocks[6].content.characters), "let paper = \"Mat\"\n    // - intact")
+    }
+
+    func testLongQuestionKeepsVersesQuotesAndFormattingOnBothSidesOfATable() throws {
+        let long = String(repeating: "La mer se retire. ", count: 800) + "Dernière page."
+        let blocks = ThreadBlock.parse("""
+        ## Carnet
+
+        > Le **jour** se lève
+        > sur le   quai
+        >
+        > Une voile glisse.
+
+        | Papier | Encre |
+        | --- | --- |
+        | Mat | [Bleu](https://example.org) |
+        | | [Noir](file:///atelier/noir) |
+
+        3. **Vérifier** la marge
+
+        ```swift
+        let titre = "**Carnet**"
+        ```
+
+        \(long)
+        """)
+        XCTAssertEqual(blocks.map(\.style), [
+            .heading(2), .paragraph, .paragraph, .tableRow(header: true), .tableRow(header: false),
+            .tableRow(header: false), .paragraph, .code("swift"), .paragraph
+        ])
+        guard blocks.count == 9 else { return }
+        XCTAssertEqual(blocks.filter(\.quoted).map { String($0.content.characters) }, [
+            "Le jour se lève\nsur le   quai", "Une voile glisse."
+        ])
+        for index in [1, 6] {
+            XCTAssertTrue(blocks[index].content.runs.contains { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true })
+        }
+        XCTAssertEqual(String(blocks[3].content.characters), "Papier  │  Encre")
+        XCTAssertEqual(blocks[4].content.runs.compactMap(\.link).map(\.absoluteString), ["https://example.org"])
+        XCTAssertTrue(blocks[5].content.runs.compactMap(\.link).isEmpty)
+        XCTAssertEqual(String(blocks[5].content.characters), "—  │  Noir (file:///atelier/noir)")
+        XCTAssertEqual(blocks[6].marker, "3.")
+        XCTAssertEqual(String(blocks[7].content.characters), #"let titre = "**Carnet**""#)
+        XCTAssertEqual(String(blocks[8].content.characters), long)
+    }
+
+    func testShortQuestionAndTableAtEndKeepTheLastRow() {
+        let short = ThreadBlock.parse("Quel **papier** ?")
+        XCTAssertEqual(short.map { String($0.content.characters) }, ["Quel papier ?"])
+        let rows = ThreadBlock.parse("""
+        | A | B | C |
+        |---|---|---|
+        | 1 |   | 3 |
+        | 4 | 5 |   |
+        """)
+        XCTAssertEqual(rows.map { $0.cells.map { String($0.characters) } }, [["A", "B", "C"], ["1", "—", "3"], ["4", "5", "—"]])
+        XCTAssertEqual(rows.map { String($0.content.characters) }, ["A  │  B  │  C", "1  │  —  │  3", "4  │  5  │  —"])
     }
 
     func testLocalLinksRemainCopyableAndLongTextIsNotTruncated() throws {

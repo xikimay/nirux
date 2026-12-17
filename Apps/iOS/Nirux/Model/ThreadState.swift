@@ -63,7 +63,15 @@ struct ThreadHistory {
     private(set) var receipts: [Int: Receipt] = [:]
     private(set) var direct: [Int: UUID] = [:]
     private(set) var deliveries: [UUID: NiruxCloud.DirectReceipt.State] = [:]
+    private(set) var latestReply: Int?
     private(set) var questions: [String: Int] = [:]
+
+    private var openings: [Int: (id: String, sequence: Int)] = [:]
+
+    func sequence(for wait: NiruxCloud.Wait) -> Int? {
+        guard let opening = openings[wait.opened], opening.id == wait.id else { return nil }
+        return opening.sequence
+    }
 
     init(_ journal: [NiruxCloud.Entry]) {
         var lastMessage: Int?
@@ -76,6 +84,7 @@ struct ThreadHistory {
             case .receipt(let receipt):
                 deliveries[receipt.id] = receipt.state
             case .message(.agent, _, _, _):
+                latestReply = entry.seq
                 lastMessage = entry.seq
             case .message(.user, _, let wait, _):
                 lastMessage = nil
@@ -85,6 +94,7 @@ struct ThreadHistory {
                 }
             case .waitOpened(let wait):
                 questions[wait] = lastMessage
+                if let lastMessage { openings[entry.seq] = (wait, lastMessage) }
                 lastMessage = nil
             case .waitClosed(let wait, let by):
                 for seq in replies.removeValue(forKey: wait) ?? [] {

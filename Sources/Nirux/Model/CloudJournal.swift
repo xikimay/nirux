@@ -34,6 +34,7 @@ struct CloudJournal: Codable, Equatable {
         var process: ProcessInstance?
     }
     var conversation: Conversation?
+    var leadGeneration: UUID?
 
     /// When its task left the server's page.
     var retiredAt: Date?
@@ -68,6 +69,7 @@ extension CloudJournal {
         pendingPaste = try saved.decodeIfPresent(Int.self, forKey: .pendingPaste)
         cwd = try saved.decodeIfPresent(String.self, forKey: .cwd)
         conversation = try saved.decodeIfPresent(Conversation.self, forKey: .conversation)
+        leadGeneration = try saved.decodeIfPresent(UUID.self, forKey: .leadGeneration)
         retiredAt = try saved.decodeIfPresent(Date.self, forKey: .retiredAt)
     }
 }

@@ -6,15 +6,21 @@ struct ThreadMessage: View {
     let text: String
     let question: Bool
     let latest: Bool
+    var line: ThreadHistory.Line.ID?
+    @Environment(ThreadNavigation.self) private var navigation: ThreadNavigation?
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 8))
+                let compact = size.isAccessibilitySize && line == nil
+                let layout = size.isAccessibilitySize && !compact
+                    ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 8))
                 layout {
                     Text(author).font(.subheadline.bold())
-                    if question {
+                    if question && compact {
+                        Image(systemName: "bubble.left.fill").foregroundStyle(.orange).accessibilityLabel("Needs your reply")
+                    } else if question {
                         Label {
                             Text("Needs your reply")
                         } icon: {
@@ -30,7 +36,8 @@ struct ThreadMessage: View {
                 MessageMenu(text: text)
             }
             .font(.footnote.weight(.medium))
-            Transcript(text: text).equatable()
+            let target = navigation?.target
+            Transcript(text: text, passage: target?.line == line ? target : nil).equatable()
         }
     }
 }
@@ -65,31 +72,43 @@ struct ThreadReply<Photos: View>: View {
 
 private struct Transcript: View, Equatable {
     let text: String
+    let passage: ThreadPassage.ID?
+    @Environment(ThreadNavigation.self) private var navigation: ThreadNavigation?
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.text == rhs.text && lhs.passage == rhs.passage }
 
     var body: some View {
         let blocks = ThreadBlock.parse(text)
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
                 BlockView(block: block)
-                    .padding(.top, index == 0 ? 0 : block.depth > 0 ? 9 : 15)
+                    .background {
+                        if let navigation, let passage, passage.block == index {
+                            ThreadLocator(navigation: navigation, passage: passage)
+                        }
+                    }
+                    .padding(.top, index == 0 ? 0 : spacing(before: block))
             }
         }
         .lineSpacing(3)
         .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
+
+    private func spacing(before block: ThreadBlock) -> CGFloat {
+        if block.style == .tableRow(header: false) { return 1 }
+        if case .heading = block.style { return 23 }
+        return block.depth > 0 ? 8 : 14
+    }
 }
 
 private struct BlockView: View {
     let block: ThreadBlock
+    @Environment(\.dynamicTypeSize) private var size
     @ScaledMetric(relativeTo: .body) private var indent = 19
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
-            if block.quoted {
-                Capsule().fill(.secondary.opacity(0.5)).frame(width: 3).padding(.trailing, 10)
-                    .accessibilityHidden(true)
-            }
             if block.depth > 0 {
                 Text(block.marker ?? "")
                     .font(.body.weight(.medium).monospacedDigit())
@@ -100,6 +119,14 @@ private struct BlockView: View {
             }
             bodyText
                 .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.leading, block.quoted ? 15 : 0)
+        .padding(.vertical, block.quoted ? 4 : 0)
+        .overlay(alignment: .leading) {
+            if block.quoted {
+                Capsule().fill(Color.accentColor.opacity(0.8)).frame(width: 3)
+                    .accessibilityHidden(true)
+            }
         }
         .padding(.leading, CGFloat(min(3, max(0, block.depth - 1))) * min(indent, 22))
         .accessibilityElement(children: block.depth > 0 ? .combine : .contain)
@@ -113,13 +140,29 @@ private struct BlockView: View {
                 .font(level == 1 ? .title2.bold() : level == 2 ? .title3.bold() : .headline)
                 .accessibilityAddTraits(.isHeader)
         case .rule: Divider()
+        case .tableRow(let header):
+            Group {
+                if !size.isAccessibilitySize, (2...3).contains(block.cells.count) {
+                    HStack(alignment: .top, spacing: 10) {
+                        ForEach(block.cells.indices, id: \.self) { i in
+                            Text(block.cells[i]).frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                } else {
+                    Text(block.content).frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .font(header ? .subheadline.bold() : .subheadline)
+            .padding(.horizontal, 12).padding(.vertical, 9)
+            .background(Color.primary.opacity(header ? 0.1 : 0.045))
         case .code(let language):
             let code = String(block.content.characters)
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text(language ?? "Code").font(.footnote.weight(.semibold))
                     Spacer()
-                    Button("Copy code", systemImage: "doc.on.doc") { UIPasteboard.general.string = code }
+                    CopyCode(code: code)
                         .labelStyle(.iconOnly)
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(.rect)
@@ -133,13 +176,30 @@ private struct BlockView: View {
     }
 }
 
+private struct CopyCode: View {
+    let code: String
+    @State private var copied = false
+
+    var body: some View {
+        Button(copied ? "Code copied" : "Copy code", systemImage: copied ? "checkmark" : "doc.on.doc") {
+            UIPasteboard.general.string = code
+            copied = true
+            AccessibilityNotification.Announcement("Code copied").post()
+        }
+        .onChange(of: code) { copied = false }
+    }
+}
+
 private struct MessageMenu: View {
     let text: String
     @State private var selecting = false
 
     var body: some View {
         Menu {
-            Button("Copy message", systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
+            Button("Copy message", systemImage: "doc.on.doc") {
+                UIPasteboard.general.string = text
+                AccessibilityNotification.Announcement("Message copied").post()
+            }
             Button("Select text", systemImage: "selection.pin.in.out") { selecting = true }
         } label: {
             Image(systemName: "ellipsis")

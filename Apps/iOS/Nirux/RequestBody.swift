@@ -1,76 +1,6 @@
 import NiruxCore
 import SwiftUI
 
-struct RequestCard: View {
-    let page: RequestPage
-    let list: TaskList
-    @Binding var selected: Asked?
-    @Binding var folded: Bool
-    let open: (String) -> Void
-    let review: (TaskRequest) -> Void
-    let reply: (TaskRequest) -> Void
-
-    var body: some View {
-        let task = page.request.task
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Button { open(task.id) } label: {
-                    HStack(spacing: 8) {
-                        if task.role?.kind == .agent {
-                            AgentBadge(character: task.role?.character, state: list.activity(task).pose, side: 32)
-                                .padding(3)
-                                .background { AgentPane(character: task.role?.character).clipShape(.circle) }
-                        } else {
-                            Image(systemName: "bubble.left").foregroundStyle(.tint)
-                        }
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(task.title).font(.subheadline.weight(.semibold))
-                            Text(task.space?.name ?? task.agentName).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint("Open the task")
-                if let next = page.next {
-                    Button { selected = next.id } label: {
-                        HStack(spacing: 5) {
-                            Text("\(page.number) of \(page.total)").monospacedDigit()
-                            Image(systemName: "chevron.right")
-                        }
-                        .font(.subheadline.weight(.semibold))
-                        .frame(minHeight: 44)
-                        .contentShape(.rect)
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Next request, \(next.task.title)")
-                    .accessibilityValue("\(page.number) of \(page.total)")
-                }
-                Button { folded.toggle() } label: {
-                    Image(systemName: folded ? "chevron.up" : "chevron.down")
-                        .frame(width: 44, height: 44)
-                        .contentShape(.rect)
-                }
-                .accessibilityLabel(folded ? "Expand request" : "Collapse request")
-                .buttonStyle(.borderless)
-            }
-            if !folded {
-                RequestBody(request: page.request, list: list, review: review, reply: reply)
-                    .id(page.request.id)
-            }
-        }
-        .padding(.horizontal, 18)
-        .padding(.top, 6)
-        .padding(.bottom, folded ? 6 : 14)
-        .glassEffect(.regular, in: .rect(cornerRadius: 28))
-        .padding(.horizontal, 16)
-        .padding(.bottom, 6)
-        .onChange(of: page.request.id, initial: true) { selected = page.request.id }
-    }
-}
-
 struct RequestBody: View {
     let request: TaskRequest
     let list: TaskList
@@ -80,7 +10,10 @@ struct RequestBody: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let task = request.task
+        if let task = request.current(in: list) { content(in: task) }
+    }
+
+    @ViewBuilder private func content(in task: NiruxCloud.TaskSummary) -> some View {
         let wait = request.wait
         let lines: Int? = typeSize.isAccessibilitySize ? nil : vertical == .compact ? 1 : 3
         VStack(alignment: .leading, spacing: 10) {
@@ -103,22 +36,25 @@ struct RequestBody: View {
                     .accessibilityHint("Review the full request")
                     let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(spacing: 12))
                     layout {
-                        Button(role: .destructive) { decide(false) } label: { Text("Deny").frame(maxWidth: .infinity) }
+                        Button(role: .destructive) { request.decide(false, in: list) } label: { Text("Deny").frame(maxWidth: .infinity) }
                             .buttonStyle(.glass)
                         Button {
-                            if wait.pushesOrMerges { review(request) } else { decide(true) }
+                            if wait.pushesOrMerges { review(request) } else { request.decide(true, in: list) }
                         } label: {
                             Label(wait.pushesOrMerges ? "Review…" : "Allow", systemImage: wait.pushesOrMerges ? "faceid" : "checkmark")
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.glassProminent)
                     }
+                    .disabled(!request.canDecide(in: list))
                 case .reply(let said):
                     Text(said ?? "The agent is waiting for your reply.").font(.headline).lineLimit(lines)
                     let drafted = list.notes.value.draftReplies(task.id).contains(wait.id)
                     let layout = typeSize.isAccessibilitySize || drafted ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(spacing: 8))
                     layout {
-                        Button("Hide on this iPhone") { list.setHidden(true, for: wait, in: task) }
+                        Button("Hide on this iPhone") {
+                            if request.current(in: list) != nil { list.setHidden(true, for: wait, in: task) }
+                        }
                             .font(.subheadline.weight(.medium))
                             .buttonStyle(.glass)
                             .accessibilityHint("Restore this request from the conversation. Keeps your draft.")
@@ -135,16 +71,6 @@ struct RequestBody: View {
             }
         }
         .controlSize(.large)
-    }
-
-    private func decide(_ allow: Bool) {
-        let task = request.task
-        let wait = request.wait
-        let activation = list.notes.activation
-        Task {
-            guard list.notes.isActive(activation) else { return }
-            await list.answer(task, .permission(wait: wait.id, allow: allow), wait: wait, among: list.waits(task))
-        }
     }
 }
 

@@ -79,7 +79,7 @@ On the Mac, open **Space Settings › Defaults** for a space with a Lead. Check 
 
 ![The two independent switches in Space Settings](images/lead-card-settings.png)
 
-Paired iPhones see **Lead** and the shared space. The Mac sends a stable card ID specific to this space and server. The Lead’s session name, terminal, activity, permissions and conversation stay on the Mac. The card has no journal, reply, command or message destination.
+With only the card enabled, paired iPhones see **Lead** and the shared space. The Mac sends a stable card ID specific to this space and server. The Lead’s session name, terminal, activity, permissions and conversation stay on the Mac. The card has no journal, reply, command or message destination.
 
 Turn the switch off to remove the card on the next successful update. Turning off task sharing for this space clears the choice too. If you only turn off **Show all my spaces**, sharing pauses wherever the space’s own switch is off. You can still revoke the Lead choice there. A different server needs its own opt-in. The previous server’s copy expires after two minutes without an update.
 
@@ -89,9 +89,23 @@ On protocol 7 with `agentPresence: 1`, [iPhone build 7](images/iphone-lead-build
 | --- | --- | --- | --- |
 | ![Five agents](images/iphone-lead-five.png) | ![Six entries](images/iphone-lead-six.png) | ![Lead in Studio](images/iphone-lead-card.png) | ![The open card is unavailable](images/iphone-lead-revoked.png) |
 
+### Talk to the Lead from one iPhone
+
+Start Claude or Codex in the space’s Lead. On the Mac, open **Space Settings › Defaults › Share the Lead conversation with one iPhone…**. Check the space and server, select the approved pairing by name and device ID, then choose **Share Conversation**. This requires a protocol 7 server with `phones`, `directMessagesV1` and `leadConversationV1` enabled. Each space needs its own approval. The card, task sharing and **Show all my spaces** leave this switch off.
+
+The selected pairing sees one starred **Lead** in the space, even with the card enabled. Other pairings can still see the card if you enabled it. The server stores the space, the Lead’s CLI and status, new final replies to user prompts, questions and the phone’s messages, answers and photos. Review what the Lead can access before sharing. A reply can include sensitive information. Mac prompts, earlier turns, terminal history, tool activity and internal notices stay on the Mac.
+
+Open the star to read the thread and send messages or photos. The Mac waits for the same Lead to be ready. Use **Reply** for a particular open question. A free message leaves the question unanswered. The Lead can direct other tasks with its existing permissions. Local approval dialogs stay on the Mac. The phone checks the owner before allowing a push or merge in a shared permission request. The phone refreshes the conversation while you use the app. It receives no push notifications for this thread.
+
+If the Mac hasn’t offered delivery for two minutes, the thread stays readable and sending pauses. A fresh offer from that same Lead lets you send again. Check **Drafts** for messages that never left this iPhone. When a send has started and its receipt is missing, the phone shows **Delivery unconfirmed** and waits for journal evidence. It won’t resend the message automatically.
+
+Turn sharing off to block new delivery on the Mac immediately. The phone loses server access when the server receives the withdrawal. Offline withdrawals retry when the Mac can contact that server again. A paste already underway can leave text at the prompt, and a message already handed to the CLI cannot be recalled. Check the original session if delivery is uncertain.
+
+A temporary switch away from the Lead can resume on the same process. Stopping or replacing the Lead, changing servers or relaunching Nirux requires a fresh approval. Reopening starts a new thread under the same star. Unsent drafts and their photos remain isolated on this iPhone under the original pairing and journal. The new thread cannot read or send them.
+
 ### Messages from a paired iPhone
 
-On a server advertising `directMessagesV1`, a shared task can take messages between questions. The Mac publishes a random address after it identifies the worker and its Claude session or Codex thread. A Lead, a second terminal and an unconfirmed conversation have no address. Older servers and Macs keep their existing answer controls. A message never answers a question or a permission request.
+On a server advertising `directMessagesV1`, a shared task can take messages between questions. The Mac publishes a random address after it identifies the worker and its Claude session or Codex thread. A card alone, a second terminal and an unconfirmed conversation have no address. Older servers and Macs keep their existing answer controls. A message never answers a question or a permission request.
 
 The iPhone keeps drafts and images separately for each conversation and each question. Sending moves a draft into the protected outbox for this pairing. A cut leaves the same ID in the outbox until the journal or a receipt confirms it. The Cloud keeps messages in order while the Mac is away or the worker is busy. Cancel takes effect once the Cloud confirms it. After the Mac claims a message the phone can no longer withdraw it.
 
@@ -101,7 +115,7 @@ To clear the declined message instead, tap the trash icon and confirm **Delete f
 
 The Mac checks the conversation, sharing, terminal reader and prompt again before delivering. Codex receives the text through its own queue. Claude must have an empty prompt and accept the entire paste and Enter. A delivery receipt records that step. A separate update records activity observed in that conversation after delivery. If a paste stops partway, Codex times out or the Mac restarts with a claim outstanding, check that session before sending anything again. Nirux will not replay the message.
 
-A stopped worker offers **Resume and Send** only when the Mac can identify the saved session and its file. Nirux requests that session explicitly, then verifies it again before giving it the message. An unavailable or different session cannot receive it. A change of owner closes the old queue.
+A stopped ordinary worker offers **Resume and Send** only when the Mac can identify the saved session and its file. Nirux requests that session explicitly, then verifies it again before giving it the message. An unavailable or different session cannot receive it. A change of owner closes the old queue.
 
 The Mac keeps its address across a network outage while the same process runs. If a replacement process opens the same session, the Mac saves a new address before offering delivery. This protects queued messages even when the server missed the stop.
 

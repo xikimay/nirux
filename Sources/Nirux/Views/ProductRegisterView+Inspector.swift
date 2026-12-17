@@ -28,7 +28,7 @@ extension ProductRegisterView {
         paragraph(item.brief.title, font: Theme.Font.display, color: Theme.Color.textPrimary)
         if !item.brief.detail.isEmpty { paragraph(item.brief.detail) }
         let tint = item.isDropped ? Theme.Color.textSecondary : editable ? Theme.Color.accent : Theme.Color.success
-        page.label(item.isDropped ? "Dropped" : item.stage.rawValue.capitalized, NSRect(x: 20, y: y + 5, width: body - 140, height: 18),
+        page.label(item.isDropped ? "Dropped" : item.stage.title, NSRect(x: 20, y: y + 5, width: body - 140, height: 18),
                    font: Theme.Font.bodyEmphasized, color: tint)
         if editable {
             page.button("Edit…", NSRect(x: w - 84, y: y, width: 68, height: 24)) { [weak self] in self?.edit(item) }
@@ -58,6 +58,13 @@ extension ProductRegisterView {
             }
         }
         page.button("History  ·  \(item.events.count)", NSRect(x: 14, y: y, width: 110, height: 24)) { [weak self] in self?.history(item) }
+        if item.canUndoLinks {
+            page.button("Undo links", NSRect(x: w - 112, y: y, width: 96, height: 24)) { [weak self] in
+                guard let self else { return }
+                do { try change(item) { try $0.undoLinks(on: item.id, at: Date()) } }
+                catch { shell?.showToast(error.localizedDescription, tone: .error) }
+            }
+        }
         y += 37
         let waitingOn = register.outstanding(for: item)
         let following = register.items.filter { $0.prerequisites.contains(item.id) }
@@ -65,7 +72,7 @@ extension ProductRegisterView {
             page.button("Prerequisites  ·  \(item.prerequisites.count)", NSRect(x: 14, y: y, width: 140, height: 22), small: true) {
                 [weak self] in self?.prerequisites(item)
             }
-            if item.isTaken && item.sessions.isEmpty && item.check == nil && item.unchecked != nil {
+            if item.isEngaged && item.sessions.isEmpty && item.check == nil && item.unchecked != nil {
                 page.button("Verify myself…", NSRect(x: w - 134, y: y, width: 120, height: 22), small: true) {
                     [weak self] in self?.verify(item)
                 }
@@ -100,13 +107,32 @@ extension ProductRegisterView {
         page.fill(NSRect(x: 20, y: y, width: body, height: 1), Theme.Color.line)
         y += 16
         page.label("Sessions   \(item.sessions.count)", NSRect(x: 20, y: y + 4, width: body - 150, height: 18), font: Theme.Font.bodyEmphasized)
-        if editable && item.isTaken {
+        if editable {
             page.button("Link…", NSRect(x: w - 162, y: y, width: 58, height: 22), small: true) { [weak self] in self?.linkSession(item) }
             page.button("+ Delegate", NSRect(x: w - 101, y: y, width: 86, height: 22), small: true) { [weak self] in self?.delegate(item) }
         }
         y += 34
         if item.sessions.isEmpty {
-            paragraph(item.isTaken ? "Link an existing session or start one with this brief." : "Take this brief to start a session.")
+            paragraph("Link an existing session or start one with this brief.")
+        }
+        if editable {
+            for suggestion in item.suggestions {
+                let others = register.tasks(ofSession: suggestion.id).map(\.reference)
+                paragraph((["Suggested", suggestion.title, String(suggestion.id.prefix(8))] + others).joined(separator: "  ·  "))
+                page.button("Link", NSRect(x: 20, y: y, width: 76, height: 22), kind: .secondary, small: true) { [weak self] in
+                    guard let self, let shell else { return }
+                    do {
+                        let saved = try shell.associateProduct([suggestion.id], with: item.id, in: space.id, by: .user)
+                        show(saved, selecting: item.id)
+                    } catch { shell.showToast(error.localizedDescription, tone: .error) }
+                }
+                page.button("Dismiss", NSRect(x: 100, y: y, width: 80, height: 22), small: true) { [weak self] in
+                    guard let self else { return }
+                    do { try change(item) { try $0.record(.declined(session: suggestion.id), on: item.id, at: Date()) } }
+                    catch { shell?.showToast(error.localizedDescription, tone: .error) }
+                }
+                y += 30
+            }
         }
         for link in item.sessions.reversed() {
             let task = sessions[link.id]
@@ -133,15 +159,7 @@ extension ProductRegisterView {
             y += 31
         }
         y += 7
-        for pull in shownPullRequests(item) {
-            guard let url = URL(string: pull.url), url.scheme == "https" else { continue }
-            let button = page.button("↗  PR #\(pull.number)  ·  \(pull.state)",
-                                     NSRect(x: 20, y: y, width: body, height: 24), kind: .secondary) { [weak self] in
-                self?.shell?.sideEffects.openURL(url)
-            }
-            button.toolTip = pull.url
-            y += 30
-        }
+        y = drawEvidence(item, at: y, width: body)
         y = drawLinear(item, at: y, width: w)
         if shell?.showsBoard(inSpace: space.id) == true {
             page.button("GitHub Board  ›", NSRect(x: w - 144, y: y, width: 128, height: 24)) { [weak self] in self?.shell?.openProjectBoard() }
@@ -172,7 +190,7 @@ extension ProductRegisterView {
                       NSRect(x: x + 20, y: foot + 36, width: inner, height: bottom - foot - 82),
                       color: asked == nil ? Theme.Color.textSecondary : Theme.Color.textPrimary, wrap: true)
         let planned = day?.line(item.dayID) != nil
-        let showToday = day != nil && !item.isClosed && item.isTaken
+        let showToday = day != nil && !item.isClosed && item.isEngaged
         let half = floor((inner - 8) / 2)
         if showToday {
             let button = content.button(planned ? "✓  Today" : "Today", NSRect(x: x + 20, y: bottom - 39, width: half, height: 25),
@@ -183,7 +201,7 @@ extension ProductRegisterView {
         let action: (title: String, run: (() -> Void)?)
         if item.isClosed {
             action = (item.isDropped ? "View history" : "View proof", { [weak self] in self?.history(item) })
-        } else if !item.isTaken {
+        } else if !item.isEngaged {
             action = ("Take", { [weak self] in self?.take(item) })
         } else if blocked {
             action = (waiting(item) ? "Decision needed" : "Prerequisites", { [weak self] in self?.verify(item) })

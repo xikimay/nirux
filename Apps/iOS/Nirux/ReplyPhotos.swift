@@ -5,20 +5,20 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 extension LocalNotes {
-    func draftText(_ task: String, wait: String?) -> Binding<String> {
+    func draftText(_ task: String, visit: UUID?, wait: String?) -> Binding<String> {
         let token = activation
-        return Binding(get: { self.isActive(token) ? self.value.text(task, wait: wait) : "" }, set: {
-            if self.isActive(token) { self.value.edit($0, in: task, wait: wait) }
+        return Binding(get: { self.isActive(token, in: task, visit: visit) ? self.value.text(task, wait: wait) : "" }, set: {
+            if self.isActive(token, in: task, visit: visit) { self.value.edit($0, in: task, wait: wait) }
         })
     }
 
-    func draftPhotos(_ task: String, wait: String?, preparing: Binding<ReplyPhotos.Preparation?>) -> Binding<ReplyPhotos> {
+    func draftPhotos(_ task: String, visit: UUID?, wait: String?, preparing: Binding<ReplyPhotos.Preparation?>) -> Binding<ReplyPhotos> {
         let token = activation
         return Binding(get: {
-            guard self.isActive(token) else { return ReplyPhotos() }
+            guard self.isActive(token, in: task, visit: visit) else { return ReplyPhotos() }
             return self.draftPhotos(task, wait: wait, preparation: preparing.wrappedValue ?? .init())
         }, set: { updated in
-            guard self.isActive(token) else { return }
+            guard self.isActive(token, in: task, visit: visit) else { return }
             preparing.wrappedValue = updated.preparation
             self.attach(updated.pictures, in: task, wait: wait, missing: updated.missing)
         })
@@ -166,6 +166,15 @@ struct ReplyPhotoPreviews: View {
     @Binding var photos: ReplyPhotos
 
     var body: some View {
+        ReplyPhotoProblems(photos: $photos)
+        ReplyPhotoThumbnails(photos: $photos)
+    }
+}
+
+struct ReplyPhotoProblems: View {
+    @Binding var photos: ReplyPhotos
+
+    var body: some View {
         if !photos.missing.isEmpty {
             Label("This draft has missing photos. Remove them to attach replacements or send without them.",
                   systemImage: "exclamationmark.triangle")
@@ -175,6 +184,13 @@ struct ReplyPhotoPreviews: View {
         if let failure = photos.preparation.failure {
             Text(failure).font(.footnote).foregroundStyle(.orange)
         }
+    }
+}
+
+struct ReplyPhotoThumbnails: View {
+    @Binding var photos: ReplyPhotos
+
+    var body: some View {
         if !photos.pictures.isEmpty {
             HStack(spacing: 10) {
                 ForEach(photos.pictures) { photo in
@@ -202,6 +218,7 @@ struct ReplyPhotoPreviews: View {
 struct ReplyPhoto: View {
     let id: UUID
     let task: String
+    let visit: UUID?
     let list: TaskList
     @State private var image: UIImage?
     @State private var failure: String?
@@ -233,19 +250,20 @@ struct ReplyPhoto: View {
             }
         }
         .task(id: attempt) {
-            guard image == nil, list.notes.isActive(token) else { return }
+            guard image == nil, list.notes.isActive(token, in: task, visit: visit) else { return }
             failure = nil
-            if let local = list.notes.pictures([id]).first, let decoded = UIImage(data: local.bytes) {
+            if list.notes.value.owns(id, in: task), let local = list.notes.pictures([id]).first, let decoded = UIImage(data: local.bytes) {
                 image = decoded
                 return
             }
             do {
-                let picture = try await list.link.call { [id, task] in try await $0.image(id, of: task) }
-                guard !Task.isCancelled, list.notes.isActive(token) else { return }
+                guard let token else { return }
+                let picture = try await list.readPhoto(id, in: task, activation: token)
+                guard !Task.isCancelled, list.notes.isActive(token, in: task, visit: visit) else { return }
                 guard let decoded = UIImage(data: picture.bytes) else { throw CocoaError(.fileReadCorruptFile) }
                 image = decoded
             } catch {
-                if !Task.isCancelled, list.notes.isActive(token) { failure = list.reading(error) }
+                if !Task.isCancelled, list.notes.isActive(token, in: task, visit: visit) { failure = list.reading(error) }
             }
         }
     }

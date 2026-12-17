@@ -30,6 +30,8 @@ extension ProductTask {
                 case checksFailed(String)
                 case merged, carried, closed
 
+                var isMerged: Bool { self == .merged || self == .carried }
+
                 var standing: ProductTask.PullRequest.Standing {
                     switch self {
                     case .merged: .merged
@@ -45,7 +47,16 @@ extension ProductTask {
             public let state: State
             public let mergedAt: Date?
 
-            public init(number: Int, url: String, state: State, mergedAt: Date? = nil) {
+            public var sources: Set<String> = []
+            public let head: String?
+            public let tests: [TestRun]?
+            public let build: Int?
+
+            public init(number: Int, url: String, state: State, mergedAt: Date? = nil,
+                        head: String? = nil, tests: [TestRun]? = nil, build: Int? = nil) {
+                self.head = head
+                self.tests = tests
+                self.build = build
                 self.number = number
                 self.url = url
                 self.state = state
@@ -111,17 +122,33 @@ extension ProductTask {
             default: continue
             }
         }
+        let active = pullRequests.filter { $0.standing != .closed }
+        for pull in active {
+            if let failed = pull.tests.first(where: { $0.result == .failed }) {
+                return Reading(.failed, "Fix CI", "\(failed.name) failed on #\(pull.number) · \(pull.head?.prefix(8) ?? "")")
+            }
+        }
         let working = evidence.sessions.filter { $0.state == .working }
         if let first = working.first {
             let phrase = working.count > 1 ? "\(working.count) sessions are working" : "\(first.title) is working"
             return Reading(.working, "Working", phrase, since: working.compactMap(\.since).min())
         }
-        if !isTaken { return Reading(.yours, "To take", "The Lead proposes this brief") }
+        if !isEngaged { return Reading(.yours, "To take", "The Lead proposes this brief") }
         if let check, !check.passed { return Reading(.failed, "Retry", "Its last check failed", since: check.date) }
+        for result in [TestRun.Result.pending, .cancelled, .skipped, .neutral] {
+            if let pull = active.first(where: { pull in
+                (!pull.isMerged || result.blocksAfterMerge) && pull.tests.contains { $0.result == result }
+            }) {
+                let action = result == .pending ? "CI pending" : "CI \(result.rawValue)"
+                return Reading(.waiting, action, "#\(pull.number) · \(action) · \(pull.head?.prefix(8) ?? "")")
+            }
+        }
         if let waiting = pullRequests.first(where: { $0.standing == .open }) {
             let (word, phrase) = switch open.first(where: { $0.url == waiting.url })?.state {
             case .checksRunning: ("Checks", "Checks run on #\(waiting.number)")
             case .readyToMerge: ("To merge", "#\(waiting.number) is ready to merge")
+            case _ where !waiting.tests.isEmpty && waiting.tests.allSatisfy({ $0.result == .passed }):
+                ("Review PR", "#\(waiting.number) · CI passed on \(waiting.head?.prefix(8) ?? "")")
             default: ("PR open", "#\(waiting.number) is open")
             }
             return Reading(.waiting, word, phrase, since: waiting.firstSeen)

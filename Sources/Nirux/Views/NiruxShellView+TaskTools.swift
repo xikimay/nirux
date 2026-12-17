@@ -55,6 +55,7 @@ extension NiruxShellView {
         let parent = NewTask.MissionParent(workspaceID: caller.id, agentUUID: request.agentUUID)
         switch request.tool {
         case LeadTools.startTask:
+            if request.spaceID != nil && request.spaceID != caller.profileID { return answer("The calling task changed space.", true) }
             if arguments["after"] != nil { return answer("Only the space’s Lead can start a waiting task.", true) }
             selectTaskAgent(arguments, parent: parent, spaceID: caller.profileID, answer: answer) { selection in
                 self.taskStartSubtask(arguments, selection: selection, from: caller, place: self.subtaskPlace(of: caller),

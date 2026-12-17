@@ -56,9 +56,9 @@ enum NiruxMCPServer {
     /// space's Lead workspace: what it may do, and what it hands to the
     /// user.
     static let leadInstructions = """
-        You are the Lead of this Nirux space. You coordinate its tasks, each an agent in its own folder, so the user decides only \
-        what needs them. Read list_tasks first: it shows where every task stands, yours and the user's. Start tasks only with \
-        start_task; group related fixes: every task is a new conversation, most are one more pull request. Follow up and review \
+        You are the Lead of this Nirux space. Read list_tasks first. Start tasks only with start_task. For product work, \
+        read_product and always pass product to start_task, even for the first request. Reuse its task for fixes. \
+        Omit product for questions and independent technical operations. Group related fixes. Follow up and review \
         with tell, the user's tasks too. This checkout is the user's own and work goes to tasks: don't edit, commit or switch \
         branches in it. Tasks' \
         questions and results arrive as [Nirux Mission] messages, typed once your turn is over or brought in by Nirux's hook: \
@@ -233,7 +233,7 @@ enum NiruxMCPServer {
             let listing = listing
             if isLead {
                 return LeadTools.definitions + (plansTheDay ? PlanTools.leadDefinitions : [])
-                    + (listing.worksOnProduct ? ProductTools.leadDefinitions : [])
+                    + ProductTools.leadDefinitions
             }
             guard isWorkspaceAgent else { return [] }
             // Neither needs the team.

@@ -2531,6 +2531,36 @@ final class LeadToolsFlowTests: XCTestCase {
 
     // MARK: - A task's tools
 
+    func testProductLaunchIsUniqueInFlightAndAcrossRestore() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try makeLead(harness)
+            let store = try XCTUnwrap(ProductRegister.Store(spaceID: lead.space))
+            let request: [String: Any] = [
+                "description": "Review history", "product": ["key": "history", "title": "Session history", "launch": "history-mac"]
+            ]
+            let answers = try callAtOnce(LeadTools.startTask, [request, request], from: lead.workspace, agentUUID: lead.agentUUID, in: harness)
+            XCTAssertEqual(answers.filter(\.isError).map(\.text), [])
+            XCTAssertEqual(answers.filter { $0.text.contains("Started “") }.count, 1)
+            let task = try XCTUnwrap(store.load().items.first)
+            let launched = try XCTUnwrap(task.launches.first)
+            XCTAssertEqual(task.sessions.map(\.id), [launched.workspace])
+            XCTAssertTrue(shell.saveState())
+            // The workspace reached disk, then Nirux quit before the link did.
+            try store.update { register in
+                register = ProductRegister()
+                _ = try register.reserve(try XCTUnwrap(request["product"] as? [String: Any]), signature: launched.signature,
+                                         taskID: task.id, workspace: launched.workspace, at: Date())
+            }
+            shell.restoreState()
+            XCTAssertEqual(try store.load().item(task.id)?.sessions.map(\.id), [launched.workspace])
+            let replay = try call(LeadTools.startTask, request, lead: lead, in: harness)
+            XCTAssertFalse(replay.isError, replay.text)
+            XCTAssertTrue(replay.text.contains(launched.workspace), replay.text)
+            XCTAssertEqual(shell.workspaces.filter { $0.id == launched.workspace }.count, 1)
+        }
+    }
+
     /// The answers to `tool` called with each of `argumentsList` at once,
     /// none waiting for another's answer, in that order.
     private func callAtOnce(
@@ -2541,7 +2571,7 @@ final class LeadToolsFlowTests: XCTestCase {
             let json = try XCTUnwrap(String(data: JSONSerialization.data(withJSONObject: arguments), encoding: .utf8))
             let request = LeadChannel.Request(
                 id: UUID().uuidString, tool: tool, arguments: json,
-                workspaceID: workspace.id, agentUUID: agentUUID, createdAt: Date().timeIntervalSince1970
+                workspaceID: workspace.id, agentUUID: agentUUID, createdAt: Date().timeIntervalSince1970, spaceID: workspace.profileID
             )
             harness.shell.handleLeadRequest(request) { text, isError in answers[index] = (text, isError) }
         }

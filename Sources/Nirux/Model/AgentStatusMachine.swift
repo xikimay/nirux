@@ -193,6 +193,10 @@ struct AgentStatusMachine {
     /// Enters that reached the prompt box, no dialog waiting for keys in
     /// front, newest last (a few): one of them sent each prompt typed there.
     private var submitKeys: [TimeInterval] = []
+
+    var lastUserSubmit: TimeInterval? { submitKeys.last { !niruxSubmitKeys.contains($0) } }
+    private(set) var codexInputDigest: String?
+
     /// The column reads the transcript of the `claude` in front
     /// (`PtySession`): the line of each prompt says who sent it
     /// (`noteTranscriptPrompt`). Without one, an Enter shortly before a
@@ -551,6 +555,7 @@ struct AgentStatusMachine {
             // The notify payload only marks the end of a turn.
             endTurn()
             turnEndedAt = now
+            codexInputDigest = event.notePromptDigest == nil ? event.soleInputDigest : nil
             if let thread = event.sessionID { codexTurnEnds[thread] = now }
             outcome.attention = .turnFinished
             outcome.firedAttention = block(for: .turnFinished, isUserFocused: isUserFocused)
@@ -1966,6 +1971,7 @@ struct AgentStatusMachine {
         mainTurnMovedAt = nil
         boxEmptiedAt = nil
         lastUserPromptAt = nil
+        codexInputDigest = nil
         lastPromptByUserAt = nil
         lastPromptByNiruxAt = nil
         submitKeys = []

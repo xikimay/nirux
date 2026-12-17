@@ -41,6 +41,7 @@ struct AgentPane: View {
 
 struct AgentTitle: View {
     let agent: AgentRow
+    let readOnly: Bool
     let activity: TaskList.Activity
     let step: NiruxCloud.Step?
     let animates: Bool
@@ -71,8 +72,8 @@ struct AgentTitle: View {
                 let details = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 5))
                 details {
                     HStack(spacing: 5) {
-                        Image(systemName: agent.isLead ? "lock" : activity.symbol).accessibilityHidden(true)
-                        Text(agent.isLead ? "Read-only" : activity.title)
+                        Image(systemName: readOnly ? "lock" : activity.symbol).accessibilityHidden(true)
+                        Text(readOnly ? "Read-only" : activity.title)
                     }
                     .foregroundStyle(activity.tint)
                     .layoutPriority(1)

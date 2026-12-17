@@ -187,6 +187,7 @@ enum LeadTools {
                     ],
                     "after": ["type": "string", "description": "Create a waiting task. Once the named task’s pull request merges, fetch the base and start the agent. Requires a repository and Starts tasks without asking."],
                     "template": ["type": "string", "description": "A task template's name (Space Settings › Templates), if one fits."],
+                    "product": ProductTools.start,
                     "plan_line": ["type": "string", "description": "A planned session's id in the day plan (read_plan): the task takes its place."]
                 ]),
                 required: ["description"]
@@ -680,8 +681,9 @@ enum LeadTools {
     }
 
     /// start_task's `title`, `branch` and `goal`, checked by `problem` first.
-    static func startOptions(_ arguments: [String: Any]) -> NewTask.StartOptions {
+    static func startOptions(_ arguments: [String: Any], productStart: ProductRegister.Start? = nil) -> NewTask.StartOptions {
         NewTask.StartOptions(
+            productStart: productStart,
             title: title(arguments), branch: string(arguments, "branch"),
             goal: (arguments["goal"] as? String).flatMap { AgentText.clean($0, maxLength: maxGoalLength * 2) },
             effort: string(arguments, "effort").flatMap(AgentEffort.init(rawValue:))
@@ -732,6 +734,10 @@ enum LeadTools {
         }
         switch tool {
         case startTask:
+            if let product = arguments["product"] {
+                guard !subtask else { return "Sub-tasks inherit Product from their parent." }
+                guard product is [String: Any] else { return "product must describe a request and its launch." }
+            }
             if arguments["agent"] != nil, string(arguments, "agent").flatMap(CodingAgent.init(launchable:)) == nil {
                 return "Unknown agent “\(string(arguments, "agent") ?? "")”. Choices: \(CodingAgent.launchable.map(\.rawValue).joined(separator: ", "))."
             }

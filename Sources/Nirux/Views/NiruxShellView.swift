@@ -33,6 +33,10 @@ final class NiruxShellView: NSView {
     var crossingPictures: [FrozenView] = []
     /// The workspace a crossing brings on screen.
     var crossingWorkspaceID: String?
+    var startingProductSessions: Set<String> = []
+    var productCheck: ProductEvidence.Check = ProductEvidence.check
+    var productReads: Set<String> = []
+    var nextProductRead: Date = .distantPast
     var productRegister: ProductRegisterView?
     var productSelections: [String: ProductRegisterView.Selection] = [:]
     /// The space as a plan, while it shows (NiruxShellView+SpacePlan); the
@@ -734,6 +738,7 @@ final class NiruxShellView: NSView {
         // the ones that are due (see GitRefreshPolicy).
         let now = Date().timeIntervalSince1970
         refreshGitAndPullRequests()
+        refreshProductEvidence()
         sweepMergeWaits(now: now)
         checkMissionWaits(snapshot: snapshot, now: now)
         refreshMetadata(snapshot: snapshot)

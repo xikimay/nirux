@@ -77,6 +77,8 @@ enum NewTask {
         /// The day plan's line it starts from: its row takes the line's place.
         var planLine: String?
         var product: ProductRegister.Delegation?
+        var productStart: ProductRegister.Start?
+        var inheritedProduct: UUID?
         /// What the sessions before noted on its product task.
         var briefing: String?
         /// What the handover asks.
@@ -105,6 +107,8 @@ enum NewTask {
             if spaceID != projectID {
                 placed.planLine = nil
                 placed.product = nil
+                placed.productStart = nil
+                placed.inheritedProduct = nil
                 placed.planFeature = nil
                 placed.reportsTo = nil
             }

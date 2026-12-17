@@ -7,8 +7,8 @@ struct TaskView: View {
     let task: NiruxCloud.TaskSummary
     let list: TaskList
     @State private var live: LiveTask
-    @State private var reading = ThreadReading.latest
-    @State private var position = ScrollPosition(edge: .bottom)
+    @State private var navigation: ThreadNavigation
+    @State private var visit: UUID?
     @State private var preparations: [String?: ReplyPhotos.Preparation] = [:]
     @State private var selection: ThreadState.Input?
     @State private var sending = false
@@ -18,7 +18,7 @@ struct TaskView: View {
     @State private var confirmingStop = false
     @State private var showingDrafts = false
     @State private var editing: TaskList.LocalMessage?
-    @State private var reviewing: NiruxCloud.Wait?
+    @State private var reviewing: TaskRequest?
     /// The ring tapped, whose wait shows once the journal has it: the task on screen takes it.
     @Binding var opening: Ringer.Opened?
     /// Whether this is the task on screen: a task twice in the stack opens a ring's wait once.
@@ -28,13 +28,19 @@ struct TaskView: View {
     init(task: NiruxCloud.TaskSummary, list: TaskList, opening: Binding<Ringer.Opened?> = .constant(nil)) {
         self.task = task
         self.list = list
-        _live = State(initialValue: LiveTask(id: task.id, journal: list.journal(of: task)))
+        let journal = list.journal(of: task)
+        _live = State(initialValue: LiveTask(id: task.id, journal: journal))
+        _visit = State(initialValue: list.notes.readings.visit(task.id))
+        _navigation = State(initialValue: ThreadNavigation(restoring: list.notes.readings.mark(task.id) != nil))
         _opening = opening
     }
 
+    private var leadReadOnly: Bool { task.requiresLeadAccess && list.destination(task.id) == nil }
+
     private var state: ThreadState {
         ThreadState(
-            owner: task.owner, status: live.status ?? TaskList.status(task), waits: live.digest.current,
+            owner: task.owner, status: live.status ?? TaskList.status(task), waits: task.requiresLeadAccess
+                ? live.digest.current.filter { ($0 == live.digest.question && list.destination(task.id) != nil) || $0.answered } : live.digest.current,
             target: list.destination(task.id), selection: selection,
             suggests: { list.suggests($0, in: task) }
         ) {
@@ -52,25 +58,14 @@ struct TaskView: View {
 
     private var conversation: some View {
         VStack(spacing: 0) {
-            ThreadView(task: task, list: list, live: live, state: state, reading: $reading, position: $position,
-                       recovered: openRecovered) { reviewing = $0 }
+            Divider()
+            ThreadView(task: task, list: list, live: live, state: state, navigation: navigation, visit: visit,
+                       recovered: openRecovered, review: reviewPermission)
             if let editing, editing.task == task.id, list.recovered(editing) != nil {
                 RecoveredEditor(message: editing, list: list, live: live) { self.editing = nil }
                     .id(editing.id)
                     .layoutPriority(1)
             } else {
-                if let question = live.digest.question, !list.isAnswered(question, in: task), state.activity != .stopped {
-                    let hidden = list.isHidden(question, in: task)
-                    Button {
-                        list.setHidden(!hidden, for: question, in: task)
-                        if !hidden, selection == .reply(question) { selection = nil }
-                    } label: {
-                        Label(hidden ? "Show request again on this iPhone" : "Hide request on this iPhone",
-                              systemImage: hidden ? "arrow.uturn.backward" : "eye.slash")
-                            .font(.subheadline).frame(minHeight: 44)
-                    }
-                    .disabled(sending || list.isAnswering(question, in: task))
-                }
                 composer.layoutPriority(1)
             }
         }
@@ -80,7 +75,7 @@ struct TaskView: View {
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbarBackground(HomeBackground.top(scheme), for: .navigationBar)
         .toolbar {
-            ToolbarItem(placement: .principal) { ThreadTitle(task: task, activity: state.activity) }
+            ToolbarItem(placement: .principal) { ThreadTitle(task: task, activity: state.activity, readOnly: leadReadOnly) }
             ToolbarItem(placement: .topBarTrailing) { actions }
         }
         .toolbarVisibility(.hidden, for: .tabBar)
@@ -88,8 +83,20 @@ struct TaskView: View {
 
     @ViewBuilder private var actions: some View {
         let canStop = task.owner == .cloud && (live.status ?? TaskList.status(task)) == .working
-        if canStop || hasDrafts {
-            Menu("Session options", systemImage: "ellipsis") {
+        Menu("Session options", systemImage: "ellipsis") {
+            ThreadActions(navigation: navigation, latestReply: live.history.latestReply)
+            Section {
+                if let question = live.digest.question, !list.isAnswered(question, in: task), state.activity != .stopped, !leadReadOnly {
+                    let hidden = list.isHidden(question, in: task)
+                    Button {
+                        list.setHidden(!hidden, for: question, in: task)
+                        if !hidden, selection == .reply(question) { selection = nil }
+                    } label: {
+                        Label(hidden ? "Show request again on this iPhone" : "Hide request on this iPhone",
+                              systemImage: hidden ? "arrow.uturn.backward" : "eye.slash")
+                    }
+                    .disabled(sending || list.isAnswering(question, in: task))
+                }
                 if hasDrafts {
                     Button("Drafts", systemImage: "square.and.pencil") { showingDrafts = true }
                 }
@@ -98,16 +105,29 @@ struct TaskView: View {
                     Button("Stop", systemImage: "stop.fill", role: .destructive) { confirmingStop = true }
                 }
             }
-        } else {
-            FollowButton(list: list, task: task)
         }
     }
 
+    private var current: Bool {
+        list.readableTask(task, visit: visit) != nil
+    }
+
     var body: some View {
+        if current {
+            session
+        } else {
+            ContentUnavailableView("Session no longer available", systemImage: "bubble.left.and.exclamationmark.bubble.right")
+        }
+    }
+
+    private var session: some View {
         let activation = list.notes.activation
         return conversation
-            .task(id: activation) { await live.follow(through: list, activation: activation) }
-            .onChange(of: reading) { markRead() }
+            .task(id: task.requiresLeadAccess && phase != .active ? nil : activation) {
+                guard current, !task.requiresLeadAccess || phase == .active else { return }
+                await live.follow(through: list, activation: activation)
+            }
+            .onChange(of: navigation.reading) { markRead() }
             .onChange(of: live.digest, initial: true) { review() }
             .onChange(of: opening) { review() }
             .onChange(of: visible) { review() }
@@ -115,18 +135,21 @@ struct TaskView: View {
                 visible = true
                 markRead()
             }
-            .onChange(of: list.journal(of: task).last?.seq) { live.take(list.journal(of: task)) }
+            .onChange(of: list.journal(of: task).last?.seq) {
+                if current { live.take(list.journal(of: task)) }
+            }
             .onChange(of: live.journal.last?.seq) {
+                guard current else { return }
                 markRead()
                 reconcile()
-                list.takeJournal(live.journal, for: task.id)
+                list.takeJournal(live.journal, for: task.id, visit: list.visits[task.id])
             }
             .onChange(of: phase) { markRead() }
             .onChange(of: list.notes.value.follows(task.id)) { markRead() }
             .sheet(isPresented: $showingDrafts, onDismiss: review) {
                 draftList
             }
-            .sheet(item: $reviewing) { PermissionSheet(task: task, wait: $0, list: list, waits: live.digest.current) }
+            .sheet(item: $reviewing) { PermissionSheet(request: $0, list: list) }
             // Why: a task pushed over this one (a ring tapped) shows, not this one's sheet.
             .onDisappear { (reviewing, confirmingStop, showingDrafts, visible) = (nil, false, false, false) }
             .confirmationDialog("Stop this task?", isPresented: $confirmingStop, titleVisibility: .visible) {
@@ -194,7 +217,7 @@ struct TaskView: View {
                     }
                     .swipeActions {
                         Button("Delete Draft", role: .destructive) {
-                            guard list.notes.isActive(activation) else { return }
+                            guard current, list.notes.isActive(activation) else { return }
                             list.notes.value.edit("", in: task.id, wait: wait)
                             attachments(wait).wrappedValue = ReplyPhotos()
                             if !hasDrafts { showingDrafts = false }
@@ -208,31 +231,43 @@ struct TaskView: View {
     }
 
     private func markRead() {
-        guard visible, reading == .latest, phase == .active, let seq = live.journal.last?.seq else { return }
+        guard visible, current, navigation.reading == .latest, phase == .active, let seq = live.journal.last?.seq else { return }
         list.notes.value.read(task.id, through: seq)
     }
 
     /// Takes a ring of this task once the journal has its wait, showing the wait while it waits.
     private func review() {
-        guard visible, let ring = opening, ring.task == task.id else { return }
+        guard visible, current, let ring = opening, ring.task == task.id else { return }
+        guard !task.requiresLeadAccess else { return opening = nil }
         if showingDrafts { return showingDrafts = false }
         guard let wait = ring.review else { return opening = nil }
         guard let found = live.digest.current.first(where: { $0.id == wait }) else { return }
         opening = nil
         if case .permission = found.ask, !list.isAnswered(found, in: task),
-           ring.opened == nil || ring.opened == found.opened { reviewing = found }
+           ring.opened == nil || ring.opened == found.opened {
+            reviewing = TaskRequest(task: task, wait: found, visit: visit)
+        }
+    }
+
+    private func reviewPermission(_ request: TaskRequest) {
+        if request.canDecide(in: list) { reviewing = request }
     }
 
     private func attachments(_ wait: String?) -> Binding<ReplyPhotos> {
-        list.notes.draftPhotos(task.id, wait: wait, preparing: $preparations[wait])
+        list.notes.draftPhotos(task.id, visit: visit, wait: wait, preparing: $preparations[wait])
+    }
+
+    private func availability(_ wait: NiruxCloud.Wait) -> ReplyAvailability {
+        TaskRequest(task: task, wait: wait, visit: visit).availability(in: list)
     }
 
     private var composer: some View {
         let state = state
         let wait = state.reply?.id
-        let draft = list.notes.draftText(task.id, wait: wait)
+        let draft = list.notes.draftText(task.id, visit: visit, wait: wait)
         let pictures = attachments(wait)
-        let question = state.question.flatMap { $0.id == wait ? live.history.questions[$0.id] : nil }
+        let question = state.reply.flatMap { live.history.sequence(for: $0) }
+        let notice = state.reply.flatMap { availability($0).notice }
         let activation = list.notes.activation
         let submit = { send(state.input, draft: draft, photos: pictures, activation: activation) }
         let action: ThreadComposerAction
@@ -240,17 +275,14 @@ struct TaskView: View {
         else if case .direct(let address) = state.input, address.mode == .resume { action = .resumeAndSend(submit) }
         else { action = .send(submit) }
         return ThreadComposer(
-            state: state, reading: reading, note: refusal ?? list.notes.failure ?? live.trouble.map { "Not live: \($0)" },
+            state: state, leadReadOnly: leadReadOnly, navigation: navigation, notice: sending ? nil : notice,
+            note: refusal ?? list.notes.failure ?? live.trouble.map { "Not live: \($0)" },
             draft: draft, photos: pictures,
             choose: {
                 selection = $0
                 refusal = nil
             },
-            viewQuestion: question.map { seq in { position.scrollTo(id: ThreadHistory.Line.ID.journal(seq), anchor: .top) } },
-            latest: {
-                reading = .latest
-                position.scrollTo(edge: .bottom)
-            },
+            viewQuestion: question.map { seq in { navigation.go(to: seq) } },
             action: action
         ) {
             ReplyPhotoPicker(photos: pictures, support: .check(list.link), notes: list.notes, activation: activation) {
@@ -260,11 +292,13 @@ struct TaskView: View {
     }
 
     private func send(_ input: ThreadState.Input, draft: Binding<String>, photos: Binding<ReplyPhotos>, activation: UUID?) {
-        guard list.notes.isActive(activation), !sending, state.available, input == state.input,
+        guard current, list.notes.isActive(activation), !sending, state.available, input == state.input,
               photos.wrappedValue.canSend(draft.wrappedValue) else { return }
         let target: TaskList.ReplyTarget
         switch input {
-        case .reply(let wait): target = .wait(wait)
+        case .reply(let wait):
+            guard availability(wait) == .open else { return }
+            target = .wait(wait)
         case .message: target = .message
         case .direct(let address):
             let message = NiruxCloud.DirectMessage(
@@ -284,9 +318,13 @@ struct TaskView: View {
         sending = true
         failed = nil
         Task {
-            guard list.notes.isActive(activation) else { return }
-            let result = await list.reply(submission.message, pictures: pictures, to: task, target: target) { live.digest.current }
-            guard list.notes.isActive(activation) else { return }
+            guard current, list.notes.isActive(activation) else { return }
+            let result = await list.reply(submission.message, pictures: pictures, to: task, target: target) {
+                guard current else { return [] }
+                if case .wait(let wait) = target, availability(wait) != .open { return [] }
+                return live.digest.current
+            }
+            guard current, list.notes.isActive(activation) else { return }
             refusal = result
             if refusal == nil {
                 if let wait = submission.wait {
@@ -297,7 +335,7 @@ struct TaskView: View {
                     if photos.wrappedValue.pictures.map(\.id) == submission.images { photos.wrappedValue = ReplyPhotos() }
                 }
                 if selection == input && draft.wrappedValue.isEmpty { selection = nil }
-                if reading == .latest { position.scrollTo(edge: .bottom) }
+                if navigation.reading == .latest { navigation.bottom() }
             } else {
                 failed = submission
                 reconcile()
@@ -318,47 +356,38 @@ struct PermissionCard: View {
     let tool: String
     let summary: String
     let allowed: Bool?
-    /// Open, while the agent waits for the answer.
-    let wait: NiruxCloud.Wait?
-    let task: NiruxCloud.TaskSummary
+    let request: TaskRequest?
     let list: TaskList
-    /// The task's waits as the live journal says.
-    let waits: [NiruxCloud.Wait]
-    let review: (NiruxCloud.Wait) -> Void
+    let review: ((TaskRequest) -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label("Asks to use \(tool)", systemImage: "hand.raised").font(.subheadline.weight(.semibold))
             Text(summary).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(8).textSelection(.enabled)
-            switch (allowed, wait) {
+            switch (allowed, request) {
             case (true?, _): Label("Allowed", systemImage: "checkmark.circle").font(.footnote).foregroundStyle(.green)
             case (false?, _): Label("Denied", systemImage: "xmark.circle").font(.footnote).foregroundStyle(.red)
-            case (nil, let wait?) where list.isAnswered(wait, in: task):
+            case (nil, let request?) where list.isAnswered(request.wait, in: request.task):
                 Label("Answered: the agent goes on once it reads it.", systemImage: "checkmark.circle").font(.footnote).foregroundStyle(.secondary)
-            case (nil, let wait?):
+            case (nil, _?) where review == nil:
+                Label("Review in the session", systemImage: "hand.raised").font(.footnote)
+            case (nil, let request?):
                 HStack {
-                    Button("Deny", role: .destructive) { answer(wait, allow: false) }.buttonStyle(.glass)
-                    Button(wait.pushesOrMerges ? "Allow…" : "Allow") { answer(wait, allow: true) }.buttonStyle(.glassProminent)
+                    Button("Deny", role: .destructive) { request.decide(false, in: list) }.buttonStyle(.glass)
+                    Button(request.wait.pushesOrMerges ? "Allow…" : "Allow") {
+                        if request.wait.pushesOrMerges { review?(request) } else { request.decide(true, in: list) }
+                    }
+                    .buttonStyle(.glassProminent)
                 }
-                .disabled(list.isAnswering(wait, in: task))
-                if let refusal = list.refusal(wait, in: task) { Text(refusal).font(.footnote).foregroundStyle(.orange) }
+                .disabled(!request.canDecide(in: list))
+                if let refusal = list.refusal(request.wait, in: request.task) {
+                    Text(refusal).font(.footnote).foregroundStyle(.orange)
+                }
             case (nil, nil): Label("Ended without an answer", systemImage: "minus.circle").font(.footnote).foregroundStyle(.secondary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .background(.fill.quaternary, in: .rect(cornerRadius: 16))
-    }
-
-    private func answer(_ wait: NiruxCloud.Wait, allow: Bool) {
-        if allow, wait.pushesOrMerges {
-            review(wait)
-        } else {
-            let activation = list.notes.activation
-            Task {
-                guard list.notes.isActive(activation) else { return }
-                await list.answer(task, .permission(wait: wait.id, allow: allow), wait: wait, among: waits)
-            }
-        }
     }
 }

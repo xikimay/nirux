@@ -23,15 +23,21 @@ final class LocalNotes {
         case unopened, readOnly(NoteFiles, URL), writable(NoteFiles, URL), erased
     }
 
+    let readings = ThreadReadings()
     private(set) var activation: UUID? = UUID()
 
     func setActive(_ active: Bool) {
         if case .erased = file { return }
         guard active != (activation != nil) else { return }
+        if !active { readings.reconcile(tasks: [], identities: [:]) }
         activation = active ? UUID() : nil
     }
 
     func isActive(_ token: UUID?) -> Bool { token != nil && token == activation }
+
+    func isActive(_ token: UUID?, in task: String, visit: UUID?) -> Bool {
+        isActive(token) && visit != nil && readings.visit(task) == visit
+    }
 
     private var file = File.unopened
     private let saves: DispatchQueue
@@ -189,6 +195,7 @@ final class LocalNotes {
             }
             file = .writable(files, url)
             failure = nil
+            for task in Set(value.letters.map(\.task)) { value.holdLeadDrafts(in: task) }
             if value.letters.contains(where: { $0.message == nil }) { save() }
         } catch {
             failure = "Couldn’t open follows and drafts on this iPhone."
@@ -200,6 +207,7 @@ final class LocalNotes {
     func erase() {
         let previous = file
         file = .erased
+        readings.reconcile(tasks: [], identities: [:])
         activation = nil
         stored = PhoneNotes()
         images = [:]

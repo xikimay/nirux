@@ -474,7 +474,7 @@ extension NiruxShellView {
            decision.spaceID != lead.profileID {
             decision = decideSpace(identity: nil, parentWorkspaceID: lead.id, startedFromSpaceID: lead.profileID)
         }
-        let childWorkspaceID = UUID().uuidString
+        let childWorkspaceID = request.productStart?.workspace ?? UUID().uuidString
         let childAgentUUID = UUID().uuidString
         // The branch, or the folder's name as it was made.
         let label = created.checkedOutBranch ?? created.folderName ?? request.name
@@ -519,11 +519,14 @@ extension NiruxShellView {
             recordRequest(request, of: born, bornAt: bornAt)
             playTaskBirth(of: born)
         }
+        if let task = request.productStart?.task ?? request.inheritedProduct ?? request.product?.id, decision.spaceID == request.projectID {
+            saveState()
+            do { try recordProductStart(childWorkspaceID, title: title, task: task, in: request.projectID) }
+            catch { showToast(error.localizedDescription, tone: .error) }
+        }
         // Opened in another space, it leaves the line planned.
         if let line = request.planLine, decision.spaceID == request.projectID {
             linkPlanLine(line, toWorkspace: childWorkspaceID, title: title, inSpace: request.projectID)
-        } else if let product = request.product, decision.spaceID == request.projectID {
-            attachProductSession(childWorkspaceID, to: product.id, in: request.projectID)
         } else if let feature = request.planFeature, decision.spaceID == request.projectID,
                   dayPlans.reading(ofSpace: request.projectID)?.active.line(feature) != nil {
             // The plan off or the feature gone meanwhile, it lists with the tasks in no feature, Move to… on its card.
