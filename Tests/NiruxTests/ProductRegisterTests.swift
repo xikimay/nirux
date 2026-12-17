@@ -21,20 +21,21 @@ final class ProductRegisterTests: XCTestCase {
             let store = try XCTUnwrap(ProductRegister.Store(spaceID: shell.activeProfileID))
             let id = UUID()
             try store.update { try $0.add(.init(title: "Pair two Macs", criteria: ["Both reply"]), id: id, at: Date()) }
-            shell.attachProductSession(workspace.id, to: id, in: shell.activeProfileID)
+            try shell.recordProductStart(workspace.id, title: workspace.title, task: id, in: shell.activeProfileID)
             workspace.prInfo = Self.merged
             shell.requestsState.handedOff[column.id] = .init(workspaceID: workspace.id, question: Self.decision)
             shell.showProductRegister()
             let view = try XCTUnwrap(shell.productRegister)
             let selected = try XCTUnwrap(view.selected)
-            XCTAssertEqual(view.group(selected), "Yours")
+            XCTAssertEqual(view.group(selected), "To test")
+            XCTAssertEqual(view.status(selected).word, "Reply")
             XCTAssertEqual(view.sessions[workspace.id]?.pullRequest?.state, .merged)
             XCTAssertEqual(selected.stage, .proof)
             XCTAssertNil(selected.check)
             XCTAssertNil(selected.delivery)
             shell.requestsState.handedOff = [:]
             view.refreshSessions()
-            XCTAssertEqual(view.group(selected), "Proof")
+            XCTAssertEqual(view.group(selected), "To test")
             XCTAssertEqual(view.status(selected).word, "To verify")
             XCTAssertEqual(try store.load().item(id), selected)
         }
@@ -113,7 +114,7 @@ final class ProductRegisterTests: XCTestCase {
                 try $0.add(.init(title: "One"), id: first, at: Date())
                 try $0.add(.init(title: "Another"), id: other, at: Date())
             }
-            shell.attachProductSession(workspace.id, to: first, in: shell.activeProfileID)
+            try shell.recordProductStart(workspace.id, title: workspace.title, task: first, in: shell.activeProfileID)
             shell.showProductRegister()
             let view = try XCTUnwrap(shell.productRegister)
             view.select(first)
@@ -170,7 +171,7 @@ final class ProductRegisterTests: XCTestCase {
                 try $0.add(.init(title: "Pair two Macs", priority: .high), id: first, at: Date())
                 try $0.add(.init(title: "Reply on iPhone", priority: .low), id: second, at: Date())
             }
-            shell.attachProductSession(workspace.id, to: first, in: shell.activeProfileID)
+            try shell.recordProductStart(workspace.id, title: workspace.title, task: first, in: shell.activeProfileID)
             shell.showProductRegister()
             let view = try XCTUnwrap(shell.productRegister)
             XCTAssertNil(view.day)
@@ -306,7 +307,7 @@ final class ProductRegisterTests: XCTestCase {
             XCTAssertEqual(view.group(try XCTUnwrap(view.selected)), "Dropped")
             XCTAssertTrue(shows("0 / 0 delivered"))
             XCTAssertNotNil(UIFlowHarness.descendant(of: view.inspector, as: NSTextField.self) { $0.stringValue == "Dropped" })
-            XCTAssertNil(UIFlowHarness.descendant(of: view.inspector, as: NSTextField.self) { $0.stringValue == "Proof" })
+            XCTAssertNil(UIFlowHarness.descendant(of: view.inspector, as: NSTextField.self) { $0.stringValue == "To test" })
             view.verify(try XCTUnwrap(view.selected))
             harness.waitUntil("the history opens") { harness.window.attachedSheet != nil }
             let history = try XCTUnwrap(harness.window.attachedSheet?.contentView)
@@ -315,7 +316,7 @@ final class ProductRegisterTests: XCTestCase {
             try answer("Done") { _ in }
             view.reopen(try XCTUnwrap(view.selected))
             try answer("Reopen") { try field("Why", in: $0).stringValue = "Back in scope" }
-            XCTAssertEqual(view.group(try XCTUnwrap(view.selected)), "Proof")
+            XCTAssertEqual(view.group(try XCTUnwrap(view.selected)), "To test")
             XCTAssertEqual(try store.load().item(id), view.selected)
         }
     }

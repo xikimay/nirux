@@ -22,6 +22,9 @@ extension NiruxShellView {
             return answer("Only a space's Lead can use this tool: this terminal isn't one, or its Lead was turned off.", true)
         }
         let arguments = request.argumentObject
+        if ProductTools.names.contains(request.tool) || (request.tool == LeadTools.startTask && arguments["product"] != nil) {
+            guard request.spaceID == space.id else { return answer("This Product request belongs to another space.", true) }
+        }
         if PlanTools.leadNames.contains(request.tool) { return leadPlanTool(request.tool, arguments, in: space, answer: answer) }
         if ProductTools.names.contains(request.tool) { return leadProductTool(request.tool, arguments, in: space, answer: answer) }
         if let problem = LeadTools.problem(tool: request.tool, arguments: arguments) { return answer(problem, true) }
@@ -32,7 +35,9 @@ extension NiruxShellView {
         switch request.tool {
         case LeadTools.startTask:
             selectTaskAgent(arguments, parent: parent, spaceID: space.id, answer: answer) { selection in
-                self.leadStartTask(arguments, selection: selection, in: space, parent: parent, answer: answer)
+                self.startProductIfRequested(arguments, in: space.id, answer: answer) { start, reply in
+                    self.leadStartTask(arguments, selection: selection, in: space, parent: parent, product: start, answer: reply)
+                }
             }
         case LeadTools.setTaskAfter: changeWaitingTask(arguments, in: space, answer: answer)
         case LeadTools.listTasks: answer(leadTaskList(in: space, lead: lead.id), false)
@@ -93,7 +98,8 @@ extension NiruxShellView {
     }
 
     func leadStartTask(
-        _ arguments: [String: Any], selection: TaskAgentSelection, in space: WorkspaceProfile, parent: NewTask.MissionParent, answer: @escaping LeadAnswer
+        _ arguments: [String: Any], selection: TaskAgentSelection, in space: WorkspaceProfile, parent: NewTask.MissionParent,
+        product: ProductRegister.Start? = nil, answer: @escaping LeadAnswer
     ) {
         let description = LeadTools.string(arguments, "description") ?? ""
         let planLine = LeadTools.string(arguments, "plan_line")
@@ -120,7 +126,7 @@ extension NiruxShellView {
             repository = repositories.first { $0.key == preferred?.key } ?? repositories.first
         }
         let templateName = LeadTools.string(arguments, "template")
-        let options = LeadTools.startOptions(arguments)
+        let options = LeadTools.startOptions(arguments, productStart: product)
         let after = LeadTools.string(arguments, "after")
         guard leadStartsTasksWithoutAsking(spaceID: space.id) else {
             if after != nil { return answer("Waiting tasks require Starts tasks without asking in Space Settings.", true) }
@@ -195,6 +201,7 @@ extension NiruxShellView {
                 description: description, template: template, agent: selection.agent, model: selection.model, projectID: spaceID,
                 place: folder, fetchesFirst: false, reportsTo: parent
             )
+            request.productStart = options.productStart
             request.title = options.title
             request.goal = options.goal
             request.effort = options.effort
@@ -215,6 +222,7 @@ extension NiruxShellView {
                 description: description, template: template, agent: selection.agent, model: selection.model, projectID: spaceID,
                 place: .worktree(target, branch: branch), fetchesFirst: true, reportsTo: parent
             )
+            request.productStart = options.productStart
             request.title = options.title
             request.goal = options.goal
             request.effort = options.effort
@@ -276,7 +284,13 @@ extension NiruxShellView {
             }
             let model = request.model.map { ", model \($0)" } ?? ""
             let effort = request.effort.map { ", effort \($0.rawValue)" } ?? ""
-            answer("Started “\(title)” \(place), with \(request.agent.rawValue)\(model)\(effort).\(warning) "
+            var product = ""
+            if let launch = request.productStart {
+                let task = try? self.productStore(ofSpace: request.projectID).load().item(launch.task)
+                product = task?.sessions.contains(where: { $0.id == workspaceID }) == true
+                    ? " Session [\(workspaceID)]." : " Product could not link [\(workspaceID)]. Retry with the same launch key."
+            }
+            answer("Started “\(title)” \(place), with \(request.agent.rawValue)\(model)\(effort).\(warning)\(product) "
                 + (reports ? "It reports to you: its questions and its result come to your prompt."
                     : "It doesn’t report to you (\(alone)): the user follows it."), false)
         })

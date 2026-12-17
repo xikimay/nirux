@@ -20,37 +20,23 @@ extension ProductRegisterView {
         ))
     }
 
-    /// The news of its pull requests: from its open sessions, from the nightlies, and what GitHub just `found`. That
-    /// answer is noted at once and not kept: a session may say more since.
-    func pullRequests(_ item: Item, found: [String: MergeWait.LookedUp] = [:]) -> [Item.Evidence.PullRequest] {
-        func isCarried(_ url: String, _ mergedAt: Date?) -> Bool {
-            shell?.changelogStore?.carries(pullRequestAt: url, mergedAt: mergedAt) == true
-        }
-        let live = item.sessions.compactMap { sessions[$0.id]?.pullRequest }
-        let asked = asksAbout(item).subtracting(live.map(\.url)).sorted().compactMap { url in
-            found[url].flatMap { Item.Evidence.PullRequest($0, at: url, isCarried: isCarried(url, $0.mergedAt)) }
-        }
-        let shipped = item.pullRequests.filter { $0.standing == .merged && isCarried($0.url, $0.mergedAt) }
-            .map { Item.Evidence.PullRequest(number: $0.number, url: $0.url, state: .carried, mergedAt: $0.mergedAt) }
-        return live.map { .init($0, isCarried: isCarried($0.url, $0.mergedAt.map(Date.init(timeIntervalSince1970:)))) } + asked + shipped
+    var observations: ProductEvidence {
+        ProductEvidence(live: sessions.compactMapValues(\.pullRequest), past: lookUps.past)
     }
 
-    /// Its pull requests that may still move: a merge is final.
-    private func asksAbout(_ item: Item) -> Set<String> {
-        Set(item.pullRequests.map(\.url) + pastPullRequests(item).map(\.url)).subtracting(item.pullRequests.filter(\.isMerged).map(\.url))
+    func pullRequests(_ item: Item, news: ProductEvidence.News = .init()) -> [Item.Evidence.PullRequest] {
+        observations.pulls(item, changelog: shell?.changelogStore, news: news)
     }
 
     /// Each of its pull requests with its state: those the journal doesn't have yet, as the ledger kept them.
     func shownPullRequests(_ item: Item) -> [(number: Int, url: String, state: String)] {
         let news = Dictionary(pullRequests(item).map { ($0.url, $0.state.word) }) { $1 }
-        let noted = item.pullRequests.map { ($0.number, $0.url, news[$0.url] ?? $0.standing.rawValue.capitalized) }
-        let others = Dictionary(pastPullRequests(item).map { ($0.url, $0) }) { $1 }.values
+        let noted = item.pullRequests.map {
+            ($0.number, $0.url, $0.standing == .carried ? "In a nightly" : news[$0.url] ?? $0.standing.rawValue.capitalized)
+        }
+        let others = Dictionary(observations.history(item).map { ($0.url, $0) }) { $1 }.values
             .filter { past in !noted.contains { $0.1 == past.url } }
         return noted + others.sorted { $0.url < $1.url }.map { ($0.number, $0.url, $0.state.capitalized) }
-    }
-
-    func pastPullRequests(_ item: Item) -> [AgentSessionRecord.PullRequest] {
-        item.sessions.flatMap { lookUps.past[$0.id] ?? [] }
     }
 
     /// Whether the nightlies come from the repository of one of its pull requests.
@@ -59,10 +45,10 @@ extension ProductRegisterView {
     }
 
     /// Notes in each journal what became of its pull requests. What can't be saved isn't shown either.
-    func notePullRequests(found: [String: MergeWait.LookedUp] = [:]) {
+    func notePullRequests(news: ProductEvidence.News = .init()) {
         let at = Date()
         func settle(_ register: inout ProductRegister) throws {
-            for item in register.items where !item.isDropped { try register.settle(item.id, pullRequests(item, found: found), at: at) }
+            for item in register.items where !item.isDropped { try register.settle(item.id, pullRequests(item, news: news), at: at) }
         }
         do {
             var settled = register
@@ -80,22 +66,14 @@ extension ProductRegisterView {
     /// Asks GitHub about the pull requests that may have moved with no session open to follow them.
     func lookUpPullRequests(at date: Date = Date()) {
         guard let shell, date >= lookUps.next, lookUps.next == .distantPast || shell.sideEffects.appIsActive() else { return }
-        let records = shell.sessionLedger.sessions(inSpace: space.id, matching: .init(pullRequest: .with, includesUnprompted: true))
-        lookUps.past = Dictionary(grouping: records.filter { $0.workspaceID != nil }) { $0.workspaceID ?? "" }
-            .mapValues { $0.compactMap(\.pullRequest) }
+        lookUps.past = shell.productHistory(in: space.id)
         let tasks = register.items.filter { !$0.isClosed }
-        let asked = Set(tasks.flatMap(asksAbout)).subtracting(sessions.values.compactMap(\.pullRequest?.url))
-        let waitsForANightly = tasks.contains { task in task.isMerged && task.brief.criteria.contains { $0.means == .nightly && !task.holds($0) } }
-        if waitsForANightly { shell.changelogStore?.refresh() }
+        let snapshot = observations
         lookUps.next = .distantFuture
-        NiruxShellView.offMain({ [lookUp = shell.mergeWaitLookUp] in
-            asked.reduce(into: [String: MergeWait.LookedUp]()) { found, url in
-                if case .success(let pullRequest?) = lookUp(url) { found[url] = pullRequest }
-            }
-        }) { [weak self] found in
+        shell.readProductEvidence(tasks, snapshot: snapshot) { [weak self] news in
             guard let self, self.shell?.productRegister === self else { return }
             lookUps.next = Date().addingTimeInterval(LookUps.interval)
-            notePullRequests(found: found)
+            notePullRequests(news: news)
             rebuild(reveal: false)
         }
     }
@@ -132,37 +110,6 @@ extension ProductTask.Evidence.PullRequest.State {
     }
 }
 
-extension ProductTask.Evidence.PullRequest {
-    init(_ info: PRInfo, isCarried: Bool) {
-        let state: State = switch info.state {
-        case .merged: isCarried ? .carried : .merged
-        case .closed: .closed
-        case .open:
-            if info.mergeable == "CONFLICTING" {
-                .conflicts
-            } else if info.ciStatus == "FAILURE" {
-                .checksFailed(info.checks.first { $0.result == .failure }?.name ?? "A check")
-            } else if info.ciStatus == "PENDING" {
-                .checksRunning
-            } else {
-                info.mergeStateStatus == "CLEAN" && !info.isDraft ? .readyToMerge : .open
-            }
-        }
-        self.init(number: info.number, url: info.url, state: state, mergedAt: info.mergedAt.map(Date.init(timeIntervalSince1970:)))
-    }
-
-    /// `url` is the one asked about: a renamed repository answers with another. Nil for a state Nirux doesn't know.
-    init?(_ found: MergeWait.LookedUp, at url: String, isCarried: Bool) {
-        guard let standing = found.state else { return nil }
-        let state: State = switch standing {
-        case .open: .open
-        case .closed: .closed
-        case .merged: isCarried ? .carried : .merged
-        }
-        self.init(number: found.number, url: url, state: state, mergedAt: found.mergedAt)
-    }
-}
-
 extension ProductTask.Evidence.Session {
     /// A session as its agents read: one that asks comes before one that failed, as in the reading.
     init(title: String, agents: [NiruxShellView.AgentReading]) {
@@ -175,5 +122,44 @@ extension ProductTask.Evidence.Session {
                 ? (.working, agents.filter { $0.status == .working }.compactMap(\.since).min()) : (.idle, nil)
         }
         self.init(title: title, state: state, since: since.map(Date.init(timeIntervalSince1970:)))
+    }
+}
+
+extension ProductRegisterView {
+    func drawEvidence(_ item: Item, at top: CGFloat, width: CGFloat) -> CGFloat {
+        var y = top
+        let page = inspector.page
+        func link(_ title: String, _ url: URL, primary: Bool = false) {
+            let frame = NSRect(x: 20, y: y, width: width, height: 24)
+            let button = page.button(title, frame, kind: primary ? .secondary : .quiet, small: !primary) { [weak self] in
+                self?.shell?.sideEffects.openURL(url)
+            }
+            button.lineBreakMode = .byTruncatingTail
+            button.toolTip = "\(title)\n\(url.absoluteString)"
+            y += 26
+        }
+        for pull in shownPullRequests(item) {
+            guard let url = URL(string: pull.url), url.scheme == "https" else { continue }
+            let repository = url.deletingLastPathComponent().deletingLastPathComponent()
+            link("↗  \(repository.lastPathComponent) #\(pull.number)  ·  \(pull.state)", url, primary: true)
+            guard let noted = item.pullRequests.first(where: { $0.url == pull.url }) else { continue }
+            if let sha = GitHub.objectID(noted.head) {
+                let commit = repository.appendingPathComponent("commit/\(sha)")
+                let short = String(sha.prefix(8))
+                link(noted.tests.isEmpty ? "\(short)  ·  No CI reported" : short, commit)
+                for test in noted.tests {
+                    let target = test.run.map { repository.appendingPathComponent("actions/runs/\($0)") } ?? commit
+                    link("\(test.result.rawValue.capitalized)  ·  \(test.name)", target)
+                }
+            }
+            if let build = noted.build {
+                page.button("Build \(build)  ›", NSRect(x: 20, y: y, width: width, height: 22), small: true) { [weak self] in
+                    self?.shell?.showWhatsNewWindow()
+                }
+                y += 26
+            }
+            y += 7
+        }
+        return y
     }
 }

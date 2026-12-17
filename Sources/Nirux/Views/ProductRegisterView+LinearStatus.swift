@@ -238,7 +238,7 @@ extension ProductRegisterView {
             y += 32
         }
         if let team = linear.sync.teams[issue.team.id] {
-            let says = Item.Stage.allCases.compactMap { stage in team.says[stage].map { "\(stage.rawValue.capitalized) → \($0.name)" } }
+            let says = Item.Stage.allCases.compactMap { stage in team.says[stage].map { "\(stage.title) → \($0.name)" } }
             y = line("Nirux sends  " + says.joined(separator: "  ·  "), Theme.Color.textSecondary, at: y)
             page.button("Stop sending", NSRect(x: 14, y: y, width: 102, height: 22), small: true) { [weak self] in
                 self?.changeLinearSync { $0.turnOff(team: issue.team.id) }
@@ -310,7 +310,7 @@ extension ProductRegisterView {
         let form = ProductForm()
         let suggested = LinearSync.suggestion(among: statuses)
         let choices = [Item.Stage.build, .proof, .delivered].map { stage in
-            let popup = form.popup(stage.rawValue.capitalized, ["Send nothing"] + statuses.enumerated().map { "\($0.offset + 1)   \($0.element.name)" })
+            let popup = form.popup(stage.title, ["Send nothing"] + statuses.enumerated().map { "\($0.offset + 1)   \($0.element.name)" })
             popup.selectItem(at: statuses.firstIndex { $0.id == suggested[stage]?.id }.map { $0 + 1 } ?? 0)
             return (stage, popup)
         }

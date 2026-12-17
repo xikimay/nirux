@@ -12,13 +12,16 @@ extension ProductTask {
         switch change {
         case .created: throw Problem("This task already exists.")
         case .note: break
+        case .declined(let session):
+            guard suggestions.contains(where: { $0.id == session }) else { return }
+            try requireOpen()
         case .learned(let session, _):
             guard sessions.contains(where: { $0.id == session }) else { throw Problem("This session isn’t linked to \(reference).") }
         case .reopened:
             guard isDropped || delivery != nil else { throw Problem("Only a delivered or a dropped task reopens.") }
         default:
             try requireOpen()
-            guard author == .user || !isTaken else { throw Problem("The user took this brief: say the rest in a note.") }
+            guard author == .user || !isEngaged else { throw Problem("This brief is active. Add a note instead.") }
         }
         switch change {
         case .session, .checked, .delivered: try requireTaken()
@@ -45,7 +48,7 @@ extension ProductTask {
     }
 
     public func requireTaken() throws {
-        guard isTaken else { throw Problem("Take \(reference) first: the Lead proposed it.") }
+        guard isEngaged else { throw Problem("Take \(reference) first: the Lead proposed it.") }
     }
 
     func requireOpen() throws {
@@ -56,9 +59,28 @@ extension ProductTask {
     /// Notes what is read of its sessions' pull requests. Once what Nirux reads for itself holds, a check no later
     /// than the last merge is asked again: it speaks for the code before.
     public mutating func settle(_ found: [Evidence.PullRequest], at date: Date) {
-        for read in found where pullRequests.first(where: { $0.url == read.url })?.takes(read.state.standing) ?? true {
-            let change = Change.pullRequest(number: read.number, url: read.url, standing: read.state.standing, mergedAt: read.mergedAt)
-            add(change, by: .nirux, at: date)
+        for read in found {
+            let prior = pullRequests.first { $0.url == read.url }
+            if prior?.isMerged == true && !read.state.isMerged { continue }
+            let known = prior?.sources ?? []
+            let track = canUndoLinks && (prior == nil || !known.isEmpty)
+            let sources = track ? read.sources.subtracting(known) : []
+            if !sources.isEmpty || (prior?.takes(read.state.standing) ?? true) {
+                let standing = prior?.standing == .carried ? .carried : read.state.standing
+                add(.pullRequest(number: read.number, url: read.url, standing: standing, mergedAt: read.mergedAt,
+                                 sources: sources.isEmpty ? nil : sources), by: .nirux, at: date)
+            }
+            if let sha = read.head, prior?.head != sha || (read.tests != nil && prior?.tests != read.tests) {
+                if let head = prior?.head, head != sha, !isClosed {
+                    for criterion in attestations where verdict(on: criterion) != nil {
+                        add(.headChanged(criterion: criterion.text), by: .nirux, at: date)
+                    }
+                }
+                add(.revision(url: read.url, sha: sha, checks: read.tests ?? []), by: .nirux, at: date)
+            }
+            if let build = read.build, read.state == .carried, prior?.build != build {
+                add(.nightly(url: read.url, build: build), by: .nirux, at: date)
+            }
         }
         guard delivery == nil, !isDropped, isMerged, let lastMerge,
               brief.criteria.allSatisfy({ $0.means == .attestation || holds($0) }) else { return }
@@ -85,10 +107,11 @@ extension ProductTask.Author {
             self == .user || self == .lead ? nil : "An agent proposes a brief through the Lead."
         case .note: self == .user || self == .lead ? nil : "An agent says what its session learned."
         case .learned: self == .agent ? nil : "Only a session’s agent says what it learned."
-        case .pullRequest, .again, .identified: "Nirux notes what it reads itself."
+        case .pullRequest, .again, .headChanged, .identified, .revision, .nightly: "Nirux notes what it reads itself."
+        case .suggested, .reserved, .associated, .revertedLinks, .requested: "Use the Product launch or session tools."
         case .checked: self == .user ? nil : "Only a person checks a delivery criterion."
         case .delivered: self == .user ? nil : "Only a person confirms a delivery."
-        case .after, .taken, .session, .reopened, .dropped: self == .user ? nil : "Only the user changes this."
+        case .after, .taken, .session, .reopened, .dropped, .declined: self == .user ? nil : "Only the user changes this."
         }
     }
 }

@@ -6,6 +6,7 @@ extension NiruxShellView {
     func restoreState() {
         // What the last run's agents left in the Mission mailbox.
         defer { settleMissionMailbox() }
+        defer { restoreProductStarts() }
         // The spaces' logs, whether or not anything ever reads them.
         defer {
             LoopLog.lines.trimInBackground(spaceIDs: profiles.map(\.id))

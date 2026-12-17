@@ -39,6 +39,11 @@ public final class ChangelogStore {
         repository.appendingPathComponent("pull/\(number)")
     }
 
+    public func build(pullRequestAt url: String) -> Int? {
+        guard let number = number(ofPullRequestAt: url) else { return nil }
+        return changelog?.entries.first(where: { $0.pullRequest == number })?.build
+    }
+
     /// Where a merged pull request stands against the running nightly.
     public enum Shipping: Equatable, CaseIterable, Sendable {
         case inYourBuild, inNewerNightly
@@ -49,8 +54,7 @@ public final class ChangelogStore {
     /// Nil for a pull request of another repository, one the changelog
     /// doesn't list (yet), or a build that isn't a nightly.
     public func shipping(ofPullRequestAt url: String, installedBuild: Int) -> Shipping? {
-        guard Changelog.date(ofBuild: installedBuild) != nil, let number = number(ofPullRequestAt: url),
-              let build = changelog?.entries.first(where: { $0.pullRequest == number })?.build
+        guard Changelog.date(ofBuild: installedBuild) != nil, let build = build(pullRequestAt: url)
         else { return nil }
         return build <= installedBuild ? .inYourBuild : .inNewerNightly
     }

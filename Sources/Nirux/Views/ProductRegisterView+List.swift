@@ -107,11 +107,11 @@ private final class ProductRow: NSButton {
         case .delivered: "checkmark.circle.fill"
         }
         let icon = NSImageView(frame: NSRect(x: 11, y: 11, width: 15, height: 15))
-        icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: item.stage.rawValue)
+        icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: item.stage.title)
         icon.contentTintColor = color
         text.addSubview(icon)
         let w = bounds.width
-        let labelWidth: CGFloat = w < 345 ? 0 : 88
+        let labelWidth: CGFloat = w < 290 ? 0 : 100
         text.label(item.reference, NSRect(x: 34, y: 12, width: 45, height: 16), font: Theme.Font.mono, color: selected ? tint : Theme.Color.textSecondary)
         text.label(item.brief.title, NSRect(x: 80, y: 10, width: max(10, w - 118 - labelWidth), height: 19),
                    font: selected ? Theme.Font.title : Theme.Font.listTitle)
@@ -225,8 +225,17 @@ extension ProductRegisterView {
     }
 
     func status(_ item: Item) -> (word: String, color: NSColor) {
+        if !item.suggestions.isEmpty && !item.isClosed { return ("Review links", Theme.Color.accent) }
         let reading = reading(item)
-        let word = reading.word.isEmpty && selection.byPriority ? item.stage.rawValue.capitalized : reading.word
+        let word: String = switch reading.word {
+        case "": selection.byPriority ? item.stage.title : "Delegate"
+        case "Decision": "Reply"
+        case "Idle": "Resume"
+        case "Verified" where item.isProven: "Deliver"
+        case "Checks failed": "Fix CI"
+        case "To take": "Delegate"
+        default: reading.word
+        }
         return (word, Self.tone(of: reading.state))
     }
 }

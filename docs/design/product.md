@@ -21,45 +21,40 @@ Open **Product** in the sidebar, choose **Space → Product** (⌃⌘P), or run 
 
 If the plan text differs from the current brief, choose which to use in New Task. Both include the open steps in plan order. If either changes while the sheet is open, you can keep your draft or use the updated text. Review the result and press **Start** again. A delivered or dropped brief can’t start another session from its line.
 
-**Delegate** uses the space’s usual repository and agent choices. A task may have several sessions. **Link** adds an existing session from this space. The inspector lists the pull requests of its sessions, open or closed. A closed session keeps its title and can show its [saved thread](task-thread.md) when available.
+**Delegate** uses the space’s usual repository and agent choices. A task may have several sessions. **Link…** adds an existing session from this space, including one kept in session history. Both actions work on a Lead proposal without a separate **Take**. The inspector lists the pull requests of its sessions, open or closed. A closed session keeps its title and can show its [saved thread](task-thread.md) when available.
 
 The preview follows the selected task. **Pin** keeps a particular terminal in view while browsing. Drafts belong to individual terminals. Send uses the same agent prompt checks as Address PR Feedback. Use the full terminal for shell commands and ⌃⌘P to return. Selection, search, pins and drafts stay in memory for the current app session.
 
-## A promise and its proofs
+## From request to delivery
 
-A task is a promise and what proves it kept. Its stage is read from what happened to it, and nobody sets it:
+The Lead starts work with a Product reference or creates a brief with the first session. Product groups the list by what happened. A note leaves the stage alone.
 
-- **Brief**: nothing works on it yet.
-- **Build**: a session is linked, or a person checked it and it failed.
-- **Proof**: a person checked every criterion, or its sessions’ pull requests merged and none is open.
-- **Delivered**: a person confirmed it, with the release or destination.
+| Stage | What puts a task here |
+| --- | --- |
+| To do | A brief with no work or verification yet. A cancelled proposal, a failed launch or a queued start alone leaves it here. |
+| In progress | A session is linked or the last human check failed. |
+| To test | The linked pull requests merged with none open, or human checks passed and delivery is still to confirm. |
+| Delivered | A person confirmed delivery and recorded its version or destination. |
 
-**Merged is not delivered.** A merge leads to Proof, where the criteria wait for a person. Only a person checks a criterion, and only a person confirms the delivery. Confirming records an existing delivery: it never publishes a release or changes the Board.
+**Verify…** records what a person observed for a criterion, including the build and device when useful. A failed check goes into the next delegation. **Deliver…** needs every criterion to hold. The user can also require the merge or a nightly. Confirmation records a delivery without publishing a release or changing the Board.
 
-A brief holds one or several **delivery criteria**. Each is checked on its own, with what was observed and, when it matters, the build and the device. A failed check goes back to Build and into the next delegation.
+A check applies to the brief and code the person saw. Changing the title, brief, criteria or prerequisites, adding a session, changing a known PR head or merging newer code can ask for another check. Nirux uses GitHub’s merge time when available. If new evidence arrives during verification or confirmation, review the changes and confirm again.
 
-A check speaks for what it saw. It is asked again when the title, brief, criteria or prerequisites change, when a session is added, and when newer code merged after it, judged by GitHub’s merge time. A pull request first seen merged at no known time asks nothing again.
-
-A brief can also wait for a fact Nirux reads itself: the **merge** of its sessions’ pull requests or, when they go to the repository of the nightlies, a **nightly** that carries them. The delivery is offered once every criterion holds. If Nirux reads something new while a check or a delivery is being written, it says so and asks to confirm again.
-
-An agent that waits on the user puts its task in **Yours**. A handed-off Mission question also holds the verification until it is answered, and so do prerequisites not delivered yet.
+A Mission question handed to the user and an outstanding prerequisite both hold verification. **Drop** removes a task from the stages and releases tasks waiting for it. **Reopen** restores a dropped task with its checks. Reopening a delivered one asks every criterion again.
 
 ## What a row says
 
-Each row ends with one word, and the inspector with one sentence and since when. Both come from the first of these that fits:
+The row points to the next action, such as **Reply**, **Fix CI**, **To verify** or **Deliver**. Open it for the reason, the linked sessions, and links to the PR, commit and check run when available. A build opens What’s New.
 
-1. an agent waits on the user, or stopped on a failure;
-2. an open pull request conflicts, or fails its checks;
-3. a session works;
-4. the last check failed;
-5. an open pull request waits: for its checks, for its merge, for a review;
-6. a prerequisite isn’t delivered;
-7. the criteria wait for a person, for the merge or for a nightly;
-8. nobody works on it.
+Nirux uses the workspace’s PR while it is open. Once a session closes it follows the PR URLs in the journal and session history. Product reads on opening and Nirux refreshes open tasks about once a minute while the app is active, even with Product closed. If neither source ever recorded the PR, Nirux has no URL to follow. Offline, the last saved evidence remains.
 
-Agents are read as the sidebar reads them. The pull request of an open session is the one its workspace follows. With no session open, Nirux asks GitHub when Product opens, then once a minute while it is in front. What became of a pull request is noted in the task’s journal. What the agents do is only drawn.
+GitHub check runs and commit statuses are read for the PR’s head SHA. A retry replaces the earlier attempt of that job. If a separate workflow run skips every job, Product also shows the result it would hide. After merge, skipped and neutral jobs stay in the details while the row shows the next action. Pending, skipped, neutral, cancelled and failed checks remain distinct from passed checks. A result for an earlier SHA cannot fill a new head. The nightly build number comes from a changelog entry matching both repository and PR number. A merge alone supplies neither a build number nor a delivery confirmation.
 
-**Drop** takes a task out of the stages with a reason; tasks that waited for it wait no more. **Reopen** brings a dropped task back with its checks. On a delivered one, it asks every criterion again.
+### Example in a test space
+
+[Before tracking](../images/product-before.png) · [After tracking](../images/product-after.png)
+
+The nine briefs are fictional. P-6 records a verified phone reply and delivery. P-7 awaits verification of session history. P-8 links two closed Lead sessions with a PR numbered 42 in each repository. Only the Mac change appears in the nightly. The Web tests failed. P-9 is waiting for CI.
 
 ## Linear
 
@@ -73,7 +68,7 @@ A task can carry the link of a Linear issue. Nothing else is needed, and Product
 - When Linear asks to wait, Nirux waits that long. A refused key isn’t tried again while Nirux runs.
 - **Disconnect…** deletes the key and turns off what Nirux sends, in every space.
 
-**Send its stage…** has Nirux set the status of a team’s linked issues when their tasks change stage. The user chooses the status for Build, Proof and Delivered, or none. It is the only thing Nirux writes in Linear, it needs a key with the **Write** permission, and it is off until the user turns it on, team by team.
+**Send its stage…** has Nirux set the status of a team’s linked issues when their tasks change stage. The user chooses the status for In progress, To test and Delivered, or none. It is the only thing Nirux writes in Linear, it needs a key with the **Write** permission, and it is off until the user turns it on, team by team.
 
 - **Linear owns the issue, Nirux owns the stage.** The stage goes to Linear and nothing comes back, so neither can answer the other in a loop. Done is sent once a person confirmed the delivery here.
 - Only a stage reached since is sent: turning it on sends nothing.
@@ -83,38 +78,53 @@ A task can carry the link of a Linear issue. Nothing else is needed, and Product
 - Offline, or when Linear asks to wait, Nirux checks the latest stage once Linear answers again. If a reply was lost, Nirux checks the issue before trying again. A refusal is shown and not insisted on.
 - It happens while Product is open. What both last agreed on is in `linear-sync.json`: without that file, it is off.
 
-## The journal
+## The journal and tools
 
-`ProductTask` is its journal: a list of events, each with its date and author (`TaskThread.Author`), added at the end and never changed. The brief, stage, checks, sessions, pull requests and delivery are read from them in order. **History** shows them all, newest first.
+Each space has its own `ProductRegister`. A `ProductTask` is a journal of dated events with an author. **History** shows them newest first. The same reference in two spaces names different tasks.
 
-`ProductRegister` holds a space’s tasks and the rules between them: one task per Linear issue, prerequisites without a loop, delivered before what waits for them. A refused change leaves the register as it was, and one that changes nothing adds nothing.
-
-| | Brief, priority, link | Take, session, prerequisites, drop, reopen | Check, deliver | Note |
-| --- | --- | --- | --- | --- |
-| User | yes | yes | yes | yes |
-| Lead | until the user takes it | | | yes |
-| A linked session’s agent | | | | what it learned |
-
-Nirux adds three events of its own: a pull request’s new standing, a check asked again, and the Linear issue a link names.
-
-A brief the Lead proposed is the user’s to take. Until then nothing works on it: it can’t be planned, delegated, checked or delivered. The user takes it with **Take** (`V`) or by rewriting it, and refuses it with **Drop**.
-
-## The tools
-
-| Tool | For | What it does |
+| Tool | Who can use it | Purpose |
 | --- | --- | --- |
-| `read_product` | the Lead | the open tasks, one line each, or one in full |
-| `propose_product` | the Lead | a new brief, or another one for a task not taken yet |
-| `product_note` | the Lead, a linked session’s agent | a note: a decision, or what the session learned |
+| `read_product` | Lead | List requests or read a brief, its launch keys, session IDs, last saved evidence and notes. |
+| `propose_product` | Lead | Propose a brief or edit a proposal before it is taken or work begins. |
+| `start_task` | Lead or parent task | The Lead supplies `product` for product work. A subtask inherits its parent’s single open brief. |
+| `link_product` | Lead | List existing sessions or link known IDs to a brief. |
+| `product_note` | Lead or linked session | Record a decision or what the session learned. The next session gets the latest ten notes in its handover. |
 
-They are listed to the Lead once the space’s Product holds a task, and to an agent while its session is linked to one of the space it is in. A note its session asked for before it changed space is refused. No tool checks a criterion, moves a stage or confirms a delivery. `read_product` tells what the journal holds: it asks GitHub nothing.
+The Lead sees Product tools even when the register is empty. The Lead chooses the keys and reads existing references. A question or independent technical task needs no Product entry. Here are two `start_task` calls, first for a new request and then for an existing proposal.
 
-The next session of a task reads its latest ten notes in its handover, under the brief. They stay out of the task sheet and of the day plan, so a new note never makes a planned brief look changed.
+```json
+{
+  "description": "Handle replies on the Mac",
+  "product": {
+    "key": "phone-reply",
+    "launch": "phone-reply-mac",
+    "title": "Reply from the phone",
+    "criteria": ["Both devices receive the reply"]
+  }
+}
+```
+
+```json
+{
+  "description": "Follow a product request through delivery",
+  "product": {"task": "P-9", "launch": "tracking-mac"}
+}
+```
+
+- Reuse the request key with its original brief or give the existing reference. Use a fresh launch key for an additional session or fix. Retry a lost response with the same arguments and launch key. Conflicting reuse is refused.
+- The Lead reserves the workspace ID in the journal before launching. The space’s normal start approval still applies. Nirux attaches the session once the workspace exists and reconciles interrupted launches on restore. A reservation alone creates no active session.
+- **Take** remains available to accept a proposal for manual work or planning. Only the user edits active briefs, checks criteria and confirms delivery. Tasks can add notes on their own work. They cannot choose another Product request for a subtask.
+
+### Bringing existing work into Product
+
+Call `link_product` without arguments for the space’s open and archived workspace IDs. For known work, pass e.g. `{"task":"P-8","sessions":["mac-id","web-id"]}`. Nirux rechecks every ID in this space at write time. Repeating the same links adds nothing. Titles and conversation text never select a match.
+
+For uncertain links, add `"suggest":true`. A session already attached to another brief also goes to review. Choose **Link** or **Dismiss** in Product. **Undo links** reverses the most recent association while preserving history and notes. A new PR stays if a remaining session brought it or could have brought it. Changed evidence requires fresh verification. New work, verification or a change to the brief can end that option. After a dismissal or undo, only the user can link those sessions again to that brief.
 
 ## Storage
 
-Nirux writes a private `product.json` in the space directory beside its plan. Terminal contents and drafts stay out of this file. A given Linear issue can appear once per space. What Linear last said is in `linear.json` beside it: a copy that can be deleted. It names the key that read it by a random id the Keychain keeps beside the key.
+Nirux keeps the journal in the space’s private `product.json` beside its plan. Terminal contents and drafts stay out. `linear.json` caches Linear readings separately. Product tracking never enables Linear or changes the team’s settings.
 
-Schema 2 keeps the journals. Schema 1 kept each task’s state: it is read as the journal that tells the same state, and refused when the two would differ. Reading writes nothing. The first change, a person’s or a pull request Nirux notes, writes schema 2 and keeps the old bytes in `product.v1.json`. A build that reads schema 1 refuses schema 2, so two builds never write side by side. To go back, quit Nirux and put `product.v1.json` in place of `product.json`: what changed since is lost. Schema 3 is schema 2 once a Linear issue was read: a build without Linear refuses it.
+Schemas 1 (snapshots), 2 (journals) and 3 (Linear) still load. Reading alone writes nothing. The first change needing schema 4 saves the previous file’s bytes in `product.before-tracking.json` before writing launch, session or evidence events. A schema 1 conversion also preserves `product.v1.json`. Older builds refuse an unfamiliar schema. To roll back the file, quit Nirux and replace `product.json` with the saved copy. This loses changes made since the copy.
 
 A file this build can’t read is left alone, with the reason on screen.
