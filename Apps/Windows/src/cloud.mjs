@@ -84,19 +84,17 @@ export class TaskClient {
     }
   }
 
-  async read(id) {
-    const caps = await this.protocol()
+  async thread(id, caps) {
     const task = (await this.list(caps)).find(row => row.id === id && !row.readOnly)
     if (!task) throw Object.assign(new Error('This session is no longer shared.'), { code: 'not_found' })
-    const entries = await this.journal(id)
-    return { task, entries, destination: destination(this.id, task, entries, caps) }
+    return { task, entries: await this.journal(id) }
   }
 
   async reply(id, target, key, text, allow) {
     check(typeof key === 'string' && uuid.test(key) && target, 'Select an open request.')
     const current = await this.read(id)
     check(target === current.destination, 'The destination changed. Review the thread again.')
-    const { wait, permission } = JSON.parse(target)
+    const { wait, permission, spaceSeq } = JSON.parse(target)
     let body
     if (permission) {
       check(typeof allow === 'boolean')
@@ -106,7 +104,7 @@ export class TaskClient {
       body = { type: 'message', text, ...(wait && { answers: wait }) }
     }
     const entry = await this.call('tasks/' + id + '/commands', 'POST',
-      { idempotencyKey: key, taskId: id, body })
+      { idempotencyKey: key, taskId: id, ...(spaceSeq && { spaceSeq }), body })
     check(entry.taskId === id && (permission
       ? entry.type === 'permission.answered' && entry.data.requestId === wait && entry.data.allow === allow
       : entry.type === 'message' && entry.data.from === 'user' &&
@@ -189,6 +187,12 @@ export class Cloud extends TaskClient {
     return [...agents, ...rows]
   }
 
+  async read(id) {
+    const caps = await this.protocol()
+    const { task, entries } = await this.thread(id, caps)
+    return { task, entries, destination: destination(this.id, task, entries, caps) }
+  }
+
   async append(id, item) {
     check(taskId.test(id))
     const entry = await this.call('tasks/' + id + '/journal', 'POST',
@@ -239,5 +243,5 @@ export function destination(connection, task, entries, caps) {
   if (caps.pc && (!caps.reply || !wait || permission)) return null
   if (!wait && task.owner !== 'cloud') return null
   return JSON.stringify({ connection, id: task.id, created: task.createdAt, owner: task.owner,
-    profile: task.binding, space: task.space?.id, agent: task.agent, wait, permission })
+    profile: task.binding, space: task.space?.id, spaceSeq: caps.spaceSeq, agent: task.agent, wait, permission })
 }

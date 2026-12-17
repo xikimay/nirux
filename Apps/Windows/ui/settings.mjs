@@ -33,7 +33,9 @@ export function settings(state) {
     $('#cloud').className = cloud.error ? 'offline' : cloud.id ? 'online' : ''
     $('#cloud').textContent = cloud.error ? 'Cloud · Retry' : cloud.id ? 'Cloud · ' + cloud.rows.length : 'Nirux Cloud'
     pc.update(cloud)
-    $('#account').textContent = [cloud.alias, cloud.server, cloud.id ? cloud.rows.length + ' sessions' : 'Offline'].join(' · ')
+    const count = cloud.rows?.length
+    const sessions = count === 1 ? '1 session' : count + ' sessions'
+    $('#account').textContent = [cloud.alias, cloud.server, cloud.id ? sessions : 'Offline'].join(' · ')
     $('#phones').hidden = !cloud.caps?.phones
     $('#phoneTip').textContent = cloud.phonesSaved ? 'Leave both empty to use the saved phone token.' :
       'Use a separate service token for phones. Compare the six digits on both screens before allowing access.'

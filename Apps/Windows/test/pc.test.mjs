@@ -16,6 +16,11 @@ const space = { id: 'atlas', name: 'Atlas', order: 0 }
 const scope = { rights: ['read'], spaces: [space] }
 const task = { id: 'task_1234567890', tenantId: identity.tenantId, space, title: 'Routes', status: 'needs-you',
   owner: 'cloud', wanted: 'cloud', agent: 'codex', createdAt: new Date().toISOString() }
+function journalPage(...events) {
+  return Response.json([{ type: 'task.created', data: { task } }, { type: 'task.space', data: { space } }, ...events]
+    .map((event, i) => ({ ...event, taskId: task.id, seq: i + 1 })))
+}
+
 const fresh = seconds => new Date(Date.now() + seconds * 1000).toISOString()
 const random = () => randomBytes(32).toString('base64url')
 const approved = { state: 'approved', ...scope }
@@ -26,6 +31,8 @@ test('PC origin and first Access redirect pin the exact host and path', () => {
     origin + '/?token=a', origin + '#pc=CODE', 'javascript:example()', 'https://pc.invalid\\x'])
     assert.throws(() => pcOrigin(address))
   assert.equal(loginTeam(origin, login + '?redirect_url=x'), team)
+  const loopback = 'https://127.0.0.1:9443'
+  assert.equal(loginTeam(loopback, loopback + '/cdn-cgi/access/login/pc'), undefined)
   for (const url of [login + '/x', login + '.test', login + '#fragment', team, login.replace('test.', 'a.b.'),
     login.replace('https:', 'http:'), login.replace('test.', 'a@test.'), login.replace('com/', 'com:8080/'),
     login.replace('/login/', '/path/../login/'), login.replace('com/', 'com.example/'), login.replace('pc.', '%70c.')])
@@ -183,21 +190,20 @@ test('an expired bearer never retries a write and revoked journals lose all acce
   const commands = 'tasks/' + task.id + '/commands'
   const { run, connection, calls, overrides } = fixture({
     token: { rights }, status: { rights },
-    [journal]: () => Response.json([{ seq: 1, taskId: task.id, type: 'wait.opened', data: { wait: 'branch' } }]),
+    [journal]: () => journalPage({ type: 'wait.opened', data: { wait: 'branch' } }),
     [commands]: () => Response.json({ error: 'session_expired' }, { status: 401 })
   })
   await run()
   const read = () => connection.task(connection.snapshot().id, 'read', task.id)
   const { destination } = await read()
-  assert.ok(destination)
+  assert.equal(JSON.parse(destination).spaceSeq, 2)
   await assert.rejects(connection.task(connection.snapshot().id, 'reply', task.id, destination, randomUUID(), 'main'))
   await connection.refresh()
   assert.equal(calls.filter(c => c.path === 'challenge').length, 2)
   assert.equal(calls.filter(c => c.path === commands).length, 1)
-  overrides[journal] = () => Response.json([{ seq: 1, taskId: task.id, type: 'permission.requested',
-    data: { requestId: 'x', tool: 'git' } }])
+  overrides[journal] = () => journalPage({ type: 'permission.requested', data: { requestId: 'x', tool: 'git' } })
   assert.equal((await read()).destination, null)
-  overrides[journal] = () => Response.json([])
+  overrides[journal] = () => journalPage()
   assert.equal((await read()).destination, null)
   overrides[journal] = () => Response.json({ error: 'revoked' }, { status: 403 })
   await assert.rejects(read(), /revoked/)
@@ -210,7 +216,7 @@ test('a late poll cannot restore a withdrawn session, draft or reply target', as
   const journal = 'tasks/' + task.id + '/journal?after=0'
   const { run, connection, calls, overrides } = fixture({
     token: { rights }, status: { rights },
-    [journal]: () => Response.json([{ seq: 1, taskId: task.id, type: 'wait.opened', data: { wait: 'branch' } }])
+    [journal]: () => journalPage({ type: 'wait.opened', data: { wait: 'branch' } })
   })
   await run()
   const { id } = connection.snapshot()
@@ -230,10 +236,42 @@ test('a late poll cannot restore a withdrawn session, draft or reply target', as
   await poll
   assert.deepEqual(connection.snapshot().rows, [])
   overrides.tasks = () => Response.json([task])
-  overrides[journal] = () => Response.json([{ seq: 1, taskId: task.id, type: 'wait.opened', data: { wait: 'branch' } }])
+  overrides[journal] = () => journalPage({ type: 'wait.opened', data: { wait: 'branch' } })
   await connection.refresh()
   const restored = await read()
   assert.notEqual(restored.destination, original.destination)
   await assert.rejects(connection.task(id, 'reply', task.id, original.destination, randomUUID(), 'old draft'))
   assert.ok(!calls.some(c => c.path.endsWith('/commands')))
+})
+
+test('the last task.space pins the PC command, unrelated entries keep it valid, conflicts clear it', async () => {
+  const rights = ['read', 'reply']
+  const journal = 'tasks/' + task.id + '/journal?after=0'
+  const commands = 'tasks/' + task.id + '/commands'
+  const events = [{ type: 'wait.opened', data: { wait: 'branch' } }]
+  const { connection, run, calls } = fixture({
+    token: { rights }, status: { rights },
+    [journal]: () => journalPage(...events),
+    [commands]: () => Response.json({ error: 'conflict' }, { status: 409 })
+  })
+  await run()
+  const { id } = connection.snapshot()
+  const read = () => connection.task(id, 'read', task.id)
+  const send = target => connection.task(id, 'reply', task.id, target, randomUUID(), 'For Atlas')
+  const first = await read()
+  events.push({ type: 'task.space', data: { space: { ...space, id: 'other' } } })
+  await assert.rejects(send(first.destination))
+  assert.deepEqual(connection.snapshot().rows, [])
+  events.push({ type: 'task.space', data: { space } })
+  await connection.refresh()
+  const second = await read()
+  events.push({ type: 'task.space', data: { space } })
+  await assert.rejects(send(second.destination))
+  assert.ok(!calls.some(c => c.path === commands))
+  await connection.refresh()
+  const third = await read()
+  events.push({ type: 'message', data: { from: 'agent', text: 'Note' } })
+  await assert.rejects(send(third.destination), e => e.code === 'conflict')
+  await assert.rejects(read())
+  assert.deepEqual(calls.filter(c => c.path === commands).map(c => c.body.spaceSeq), [6])
 })

@@ -20,10 +20,9 @@ test('Cloud v1 examples · matching digits, signed bytes, DER signature and comm
   assert.equal(signedText(wire.pair.response, wire.challenge.response.challenge), wire.token.signedText)
   assert.ok(verify('sha256', Buffer.from(wire.token.signedText), key, Buffer.from(wire.token.request.signature, 'base64url')))
   const client = new PC(wire.start.origin, { fetch: async (url, init) => {
-    const path = new URL(url).pathname
-    if (path === '/pc/tasks') return Response.json(wire.tasks)
-    if (path.endsWith('/journal')) return Response.json(wire.journal.response.map((e, i) => ({ ...e, seq: i + 1 })))
-    assert.equal(path, wire.commands.path)
+    if (url === wire.start.origin + wire.http.tasks.path) return Response.json(wire.tasks)
+    if (url === wire.start.origin + wire.journal.path) return Response.json(wire.journal.response)
+    assert.equal(url, wire.start.origin + wire.commands.path)
     assert.deepEqual(JSON.parse(init.body), wire.commands.request)
     return Response.json(wire.commands.response)
   } })
@@ -34,6 +33,7 @@ test('Cloud v1 examples · matching digits, signed bytes, DER signature and comm
   const { taskId, idempotencyKey, body } = wire.commands.request
   await client.refresh()
   const { destination } = await client.read(taskId)
+  assert.equal(JSON.parse(destination).spaceSeq, wire.commands.request.spaceSeq)
   assert.equal(await client.reply(taskId, destination, idempotencyKey, body.text), wire.commands.response.seq)
 })
 
@@ -206,4 +206,87 @@ test('Cloud PC API · confirmed keys survive lost responses without a second app
     assert.equal(next.snapshot().pc.scope.spaces[0].name, space.name)
     assert.equal(next.snapshot().rows[0].id, task.id)
   }))
+})
+
+test('Cloud PC API · moves invalidate drafts and exact replays keep the original receipt', contract, async t => {
+  const { pc, post, seed, slot, client: asPC, issue } = await fixture(t)
+  const other = { id: 'creation', name: 'Création', order: 1 }
+  const task = await seed()
+  await seed(other)
+  const candidate = pc()
+  const { code, matchingCode } = await candidate.offer
+  const { id } = await post('/pcs/lookup', { code })
+  await post('/pcs/approve', { id, code, matchingCode, rights: ['read', 'reply'], spaces: [slot, other] })
+  await candidate.done
+  const connection = candidate.connection
+  const session = connection.snapshot().id
+  const client = connection.require(session).client
+  const read = () => connection.task(session, 'read', task.id)
+  const reply = (target, text = 'For Studio') => connection.task(session, 'reply', task.id, target, randomUUID(), text)
+  const move = space => task.record({ type: 'task.space', data: { space } })
+  const fetch = client.access.fetch.bind(client.access)
+  const sent = []
+  let moveAfterList = false
+  let moveBeforeWrite = false
+  client.access.fetch = async (url, init) => {
+    if (url.endsWith('/commands')) {
+      sent.push(JSON.parse(init.body))
+      if (moveBeforeWrite) await move(other)
+    }
+    const result = await fetch(url, init)
+    if (moveAfterList && url.endsWith('/pc/tasks')) await move(other)
+    return result
+  }
+
+  const original = await read()
+  moveAfterList = true
+  await assert.rejects(reply(original.destination))
+  assert.deepEqual(sent, [])
+  moveAfterList = false
+  await move(slot)
+  await connection.refresh()
+  const restored = await read()
+  await move(other)
+  await move(slot)
+  await assert.rejects(reply(restored.destination))
+  assert.deepEqual(sent, [])
+  await connection.refresh()
+  const current = await read()
+  const last = JSON.parse(current.destination).spaceSeq
+  assert.ok(last > JSON.parse(restored.destination).spaceSeq)
+  await task.record({ type: 'message', data: { from: 'agent', text: 'Still waiting.' } })
+  assert.equal((await read()).destination, current.destination)
+  moveBeforeWrite = true
+  await assert.rejects(reply(current.destination), error => error.code === 'conflict')
+  moveBeforeWrite = false
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].spaceSeq, last)
+  await assert.rejects(read())
+  assert.ok(!(await client.journal(task.id)).some(entry => entry.data.text === 'For Studio'))
+  await connection.refresh()
+  const moved = await read()
+  assert.equal(moved.task.space.id, other.id)
+  await assert.rejects(reply(current.destination))
+  assert.equal(sent.length, 1)
+  const seq = await reply(moved.destination, 'For Création')
+  assert.equal(sent.length, 2)
+  const command = sent[1]
+  assert.notEqual(command.idempotencyKey, sent[0].idempotencyKey)
+  assert.equal(command.spaceSeq, JSON.parse(moved.destination).spaceSeq)
+  const receipt = (await client.journal(task.id)).at(-1)
+  assert.equal(receipt.seq, seq)
+  assert.equal(receipt.data.text, 'For Création')
+  assert.equal((await read()).destination, null)
+
+  const latest = await move(slot)
+  const api = asPC(issue('pc'), client.token)
+  const replay = body => api('/pc/tasks/' + task.id + '/commands', body)
+  const exact = await replay(command)
+  assert.equal(exact.status, 200)
+  assert.deepEqual(await exact.json(), receipt)
+  assert.equal((await replay({ ...command, spaceSeq: latest.seq })).status, 409)
+  assert.deepEqual(await client.journal(task.id, seq), [latest])
+  assert.equal(sent.length, 2)
+  await post('/pcs/revoke', { id })
+  assert.equal((await replay(command)).status, 403)
 })

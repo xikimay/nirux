@@ -1,7 +1,7 @@
 import { createHash, createPrivateKey, generateKeyPairSync, randomUUID, sign } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import QRCode from 'qrcode'
-import { TaskClient, check, decode, taskId } from './cloud.mjs'
+import { TaskClient, check, decode, destination, taskId } from './cloud.mjs'
 
 const deviceId = /^dev_[0-9A-Za-z]{10,40}$/
 const random32 = /^[\w-]{42}[AEIMQUYcgkosw048]$/
@@ -64,6 +64,7 @@ export class PC extends TaskClient {
     super(pcOrigin(server), 500)
     this.access = access
     this.rows = []
+    this.spaceSeq = new Map()
   }
 
   async request(path, body, bearer, signal = this.controller.signal) {
@@ -167,13 +168,10 @@ export class PC extends TaskClient {
     this.scope = scope
   }
 
-  protocol() {
-    return { pc: true, reply: this.scope.reply }
-  }
-
   async call(path, method = 'GET', body) {
     check(this.token && Date.now() < this.expires, 'PC session expired. Reconnect to continue.')
-    if (method === 'POST') check(this.scope.reply && body.body.type === 'message' &&
+    if (method === 'POST') check(Number.isSafeInteger(body.spaceSeq) && body.spaceSeq > 0 &&
+      this.scope.reply && body.body.type === 'message' &&
       typeof body.body.answers === 'string' && body.body.answers.length <= 1024)
     const token = this.token
     const result = await this.request(path, body, token)
@@ -185,7 +183,10 @@ export class PC extends TaskClient {
     const previous = this.rows
     const rows = await this.list()
     // A concurrent journal 404 may have withdrawn a task while this list was in flight.
-    if (previous === this.rows) this.rows = rows
+    if (previous !== this.rows) return
+    this.rows = rows
+    const bindings = new Set(rows.map(row => row.binding))
+    for (const binding of this.spaceSeq.keys()) if (!bindings.has(binding)) this.spaceSeq.delete(binding)
   }
 
   async list() {
@@ -199,10 +200,10 @@ export class PC extends TaskClient {
         (!role || role.kind === 'agent') && this.scope.spaces.some(s => s.id === space?.id),
       'The task list does not match the authorized spaces.')
       const prior = previous.get(id)
-      const same = prior && prior.space.id === space.id && prior.space.name === space.name &&
+      const same = prior && prior.space.id === space.id && prior.space.name === space.name && prior.space.order === space.order &&
         prior.createdAt === createdAt && prior.agent === agent && prior.title === title &&
         prior.owner === owner && prior.wanted === wanted
-      return { id, title, createdAt, agent, owner, wanted, role, space: { id: space.id, name: space.name },
+      return { id, title, createdAt, agent, owner, wanted, role, space: { id: space.id, name: space.name, order: space.order },
         status, binding: same ? prior.binding : randomUUID() }
     })
   }
@@ -210,17 +211,24 @@ export class PC extends TaskClient {
   async read(id) {
     const selected = this.rows.find(row => row.id === id)
     check(selected, 'This task is not available on this PC.')
-    const { task, entries, destination } = await super.read(id)
+    const { task, entries } = await this.thread(id)
     check(this.rows.some(row => row.binding === selected.binding), 'The selection changed.')
-    if (selected.binding !== task.binding)
+    const last = entries.findLast(entry => entry.type === 'task.space')
+    const space = last?.data.space
+    const pinned = this.spaceSeq.get(selected.binding)
+    if (selected.binding !== task.binding || space?.id !== task.space.id ||
+        space.name !== task.space.name || space.order !== task.space.order || (pinned && pinned !== last.seq))
       throw Object.assign(new Error('The task moved. Select it again.'), { code: 'not_found' })
+    this.spaceSeq.set(selected.binding, last.seq)
+    const caps = { pc: true, reply: this.scope.reply, spaceSeq: last.seq }
+    const target = destination(this.id, task, entries, caps)
     const visible = entries.filter(e => ['message', 'wait.closed', 'steps'].includes(e.type))
     for (const entry of visible) {
       if (entry.type !== 'message') continue
       const { from, text, answers } = entry.data
       entry.data = { from, text, answers }
     }
-    return { task, entries: visible, destination }
+    return { task, entries: visible, destination: target }
   }
 
   close() {
@@ -247,7 +255,7 @@ function pcFailure(result, status) {
     access_denied: signIn,
     not_found: 'This task is no longer available.',
     not_allowed: 'This PC cannot reply to this question.',
-    conflict: 'This question changed. Review the thread again.'
+    conflict: 'The question or space changed. Select the session again.'
   }
   const code = result?.error
   const known = typeof code === 'string' && Object.hasOwn(messages, code) &&

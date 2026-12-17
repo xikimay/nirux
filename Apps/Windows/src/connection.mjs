@@ -126,7 +126,7 @@ export class Connection {
       return result
     } catch (error) {
       if (active !== this.current) throw error
-      if (error.code === 'not_found') {
+      if (error.code === 'not_found' || error.code === 'conflict') {
         client.rows = client.rows.filter(row => row.binding !== selected.binding)
         this.changed()
       } else if (['revoked', 'access_denied', 'not_allowed'].includes(error.code)) this.suspend(active, error)
