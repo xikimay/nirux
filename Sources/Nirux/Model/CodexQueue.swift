@@ -46,11 +46,21 @@ enum CodexQueue {
         return [executable, script]
     }
 
-    /// Runs `request` off the main thread; `done` comes on the main queue.
     nonisolated static func send(_ request: Request, done: @escaping @MainActor @Sendable (Outcome) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
             let outcome = run(request)
             DispatchQueue.main.async { done(outcome) }
+        }
+    }
+
+    nonisolated static func send(
+        _ request: Request, authorize: @escaping @MainActor @Sendable () async -> Bool,
+        done: @escaping @MainActor @Sendable (Outcome) -> Void
+    ) {
+        Task.detached(priority: .userInitiated) {
+            guard await authorize() else { return await done(.refused("Conversation changed")) }
+            let outcome = run(request)
+            await done(outcome)
         }
     }
 

@@ -24,7 +24,7 @@ struct RequestPage {
 
 extension TaskList {
     func suggests(_ wait: NiruxCloud.Wait, in task: NiruxCloud.TaskSummary) -> Bool {
-        guard Self.status(task) != .stopped, !isAnswered(wait, in: task) else { return false }
+        guard Self.status(task) != .stopped, !isAnswered(wait, in: task), !task.requiresLeadAccess || destination(task.id) != nil else { return false }
         switch wait.ask {
         case .permission: return true
         case .reply:

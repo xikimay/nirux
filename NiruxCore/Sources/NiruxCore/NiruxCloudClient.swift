@@ -13,7 +13,7 @@ public struct NiruxCloudClient: Sendable {
     /// A paired phone's `DeviceToken`: Access lets the phones' service
     /// token in, the server only with it.
     public let bearer: String?
-    private let transport: Transport
+    let transport: Transport
     private let follower: Follow
 
     public init(
@@ -35,13 +35,15 @@ public struct NiruxCloudClient: Sendable {
     /// Missing tasks can be forgotten only when every row was understood.
     public func taskListing() async throws -> (tasks: [NiruxCloud.TaskSummary], complete: Bool) {
         let listed: [Readable<NiruxCloud.TaskSummary>] = try await send("GET", "tasks", timeout: 15)
-        let tasks = listed.compactMap(\.value)
+        let tasks = listed.compactMap(\.value).filter { !$0.requiresLeadAccess }
         return (tasks, tasks.count == listed.count)
     }
 
     /// Ownership checks need a complete list, including tasks Settings could skip.
     public func handoffTasks() async throws -> [NiruxCloud.TaskSummary] {
-        try await send("GET", "tasks", timeout: 15)
+        let tasks: [NiruxCloud.TaskSummary] = try await send("GET", "tasks", timeout: 15)
+        guard !tasks.contains(where: \.requiresLeadAccess) else { throw Failure.unreadable("Unexpected Lead in task list") }
+        return tasks
     }
 
     /// The protocol the server speaks: 2 with waits and tasks the Mac
@@ -53,7 +55,13 @@ public struct NiruxCloudClient: Sendable {
     public struct Capabilities: Decodable, Sendable {
         public let version: Int
         public let agentPresence: Int?
+        public let phones: Bool?
         public let directMessagesV1: Bool?
+        public let leadConversationV1: Bool?
+
+        public var offersLeadConversations: Bool {
+            version == 7 && phones == true && directMessagesV1 == true && leadConversationV1 == true
+        }
     }
 
     public func capabilities() async throws -> Capabilities {
@@ -63,7 +71,7 @@ public struct NiruxCloudClient: Sendable {
             // A 404 is also what any other site answers: only a server
             // that lists its tasks is an older nirux-cloud.
             _ = try await tasks()
-            return Capabilities(version: 1, agentPresence: nil, directMessagesV1: nil)
+            return Capabilities(version: 1, agentPresence: nil, phones: nil, directMessagesV1: nil, leadConversationV1: nil)
         }
     }
 
@@ -195,6 +203,7 @@ public struct NiruxCloudClient: Sendable {
         let url = server.appending(path: path)
         var request = URLRequest(url: query.isEmpty ? url : url.appending(queryItems: query), timeoutInterval: timeout)
         request.httpMethod = method
+        if path == "leads" || path == "protocol" { request.cachePolicy = .reloadIgnoringLocalCacheData }
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let body {
             request.httpBody = try JSONEncoder().encode(body)
@@ -206,7 +215,7 @@ public struct NiruxCloudClient: Sendable {
         return request
     }
 
-    private static func check(_ response: URLResponse, _ body: Data) throws {
+    static func check(_ response: URLResponse, _ body: Data) throws {
         guard let http = response as? HTTPURLResponse else { throw Failure.notHTTP }
         guard (200..<300).contains(http.statusCode) else {
             throw Failure(status: http.statusCode, location: http.value(forHTTPHeaderField: "Location"), body: body)
@@ -454,5 +463,18 @@ extension NiruxCloudClient {
 
     private static func imagePath(_ id: UUID, of taskID: String) -> String {
         "tasks/\(taskID)/images/\(id.uuidString.lowercased())"
+    }
+}
+
+extension NiruxCloudClient.Capabilities {
+    private enum Keys: CodingKey { case version, agentPresence, phones, directMessagesV1, leadConversationV1 }
+
+    public init(from decoder: Decoder) throws {
+        let data = try decoder.container(keyedBy: Keys.self)
+        version = try data.decode(Int.self, forKey: .version)
+        agentPresence = try data.decodeIfPresent(Int.self, forKey: .agentPresence)
+        phones = try? data.decode(Bool.self, forKey: .phones)
+        directMessagesV1 = try data.decodeIfPresent(Bool.self, forKey: .directMessagesV1)
+        leadConversationV1 = try? data.decode(Bool.self, forKey: .leadConversationV1)
     }
 }

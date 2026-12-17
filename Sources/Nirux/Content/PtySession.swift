@@ -213,6 +213,14 @@ final class PtySession: @unchecked Sendable {
     /// so every prompt). Nil before one.
     var agentLastUserPromptAt: TimeInterval? { state.machine.lastUserPromptAt }
 
+    var currentUserPrompt: TimeInterval? {
+        readTranscriptPrompts()
+        return state.machine.lastPromptByUserAt == state.machine.lastPromptAt ? state.machine.lastPromptAt : nil
+    }
+
+    var lastUserSubmit: TimeInterval? { state.machine.lastUserSubmit }
+    var codexInputDigest: String? { state.machine.codexInputDigest }
+
     /// See `AgentStatusMachine.lastPromptTyper`.
     var agentLastPromptTyper: AgentStatusMachine.PromptTyper { state.machine.lastPromptTyper }
 

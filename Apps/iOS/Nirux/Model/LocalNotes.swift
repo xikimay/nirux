@@ -189,6 +189,7 @@ final class LocalNotes {
             }
             file = .writable(files, url)
             failure = nil
+            for task in Set(value.letters.map(\.task)) { value.holdLeadDrafts(in: task) }
             if value.letters.contains(where: { $0.message == nil }) { save() }
         } catch {
             failure = "Couldn’t open follows and drafts on this iPhone."

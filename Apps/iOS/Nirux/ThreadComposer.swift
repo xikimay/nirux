@@ -8,6 +8,7 @@ enum ThreadComposerAction {
 
 struct ThreadComposer<Picker: View>: View {
     let state: ThreadState
+    var leadReadOnly = false
     let reading: ThreadReading
     let note: String?
     @Binding var draft: String
@@ -104,12 +105,14 @@ struct ThreadComposer<Picker: View>: View {
 
     private var availability: some View {
         HStack(spacing: 12) {
-            Image(systemName: state.activity.symbol)
+            Image(systemName: leadReadOnly ? "lock" : state.activity.symbol)
                 .font(.title3)
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 switch state.activity {
+                case _ where leadReadOnly:
+                    notice("Read-only for now", detail: "Check the Lead on your Mac to send again.", compact: "Read-only")
                 case .received:
                     notice("Answer received", detail: "Waiting for the agent to read it.", compact: "Answer sent")
                 case .stopped:

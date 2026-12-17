@@ -4,24 +4,26 @@ import SwiftUI
 struct ThreadTitle: View {
     let task: NiruxCloud.TaskSummary
     let activity: TaskList.Activity
+    let readOnly: Bool
+    private var status: String { readOnly ? "Read-only" : activity.title }
     @AppStorage("animatesInterface") private var animates = true
 
     var body: some View {
         HStack(spacing: 8) {
-            if task.role?.kind == .agent {
+            if task.role != nil {
                 AgentBadge(
                     character: task.role?.character, state: activity.pose, side: 36,
-                    moves: animates && (activity == .working || activity == .asking)
+                    moves: animates && (activity == .working || activity == .asking), isLead: task.role?.kind == .lead
                 )
                 .padding(2)
                 .background { AgentPane(character: task.role?.character).clipShape(.circle) }
                 .accessibilityHidden(true)
             }
-            VStack(alignment: task.role?.kind == .agent ? .leading : .center, spacing: 1) {
-                Text(task.title).font(.headline)
+            VStack(alignment: task.role != nil ? .leading : .center, spacing: 1) {
+                Text(task.role?.kind == .lead ? "Lead · " + (task.space?.name ?? "") : task.title).font(.headline)
                 HStack(spacing: 4) {
                     Image(systemName: task.owner == .mac ? "laptopcomputer" : "cloud")
-                    Text("\(task.owner == .mac ? "Mac" : "Cloud") · \(activity.title)").fontWeight(.medium)
+                    Text("\(task.owner == .mac ? "Mac" : "Cloud") · \(status)").fontWeight(.medium)
                 }
                 .font(.caption)
                 .foregroundStyle(.primary)
@@ -30,7 +32,7 @@ struct ThreadTitle: View {
             .dynamicTypeSize(...DynamicTypeSize.large)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(task.title), \(TaskTitle.line(task, status: nil)), \(activity.title)")
+        .accessibilityLabel("\(task.title), \(TaskTitle.line(task, status: nil)), \(status)")
         .accessibilityAddTraits(.isHeader)
     }
 }
@@ -111,13 +113,16 @@ struct ThreadView: View {
 
     private func delivery(_ line: ThreadHistory.Line) -> ThreadDelivery? {
         guard let id = line.message, let phase = line.phase else {
-            return live.history.receipts[line.moment.id].map(ThreadDelivery.reply)
+            let receipt = live.history.receipts[line.moment.id]
+            if task.requiresLeadAccess, receipt == .missed { return .uncertain }
+            return receipt.map(ThreadDelivery.reply)
         }
         let activation = list.notes.activation
         let cancel: (() -> Void)? = line.mine ? { if list.notes.isActive(activation) { list.cancelDirect(id) } } : nil
         let retry = { if list.notes.isActive(activation) { list.retryDirect(id) } }
         switch phase {
         case .local: return .pending(cancel: cancel)
+        case .unconfirmed: return list.sendingDirect.contains(task.id) ? .pending(cancel: nil) : .uncertain
         case .cancelling:
             if case .retry(let reason) = list.directProblem(id) {
                 return .failed(reason: reason, retry: retry)
@@ -181,7 +186,7 @@ struct ThreadView: View {
             }
         case .said(let seq, .agent, let text, _):
             ThreadMessage(
-                author: task.role?.kind == .agent ? task.title : task.agentName, text: text,
+                author: task.role != nil ? task.title : task.agentName, text: text,
                 question: state.question.flatMap { live.history.questions[$0.id] } == seq,
                 latest: seq == live.moments.last?.id
             )

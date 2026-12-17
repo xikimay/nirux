@@ -6,6 +6,7 @@ import SwiftUI
 struct TaskView: View {
     let task: NiruxCloud.TaskSummary
     let list: TaskList
+    private let visit: TaskList.LeadVisit?
     @State private var live: LiveTask
     @State private var reading = ThreadReading.latest
     @State private var position = ScrollPosition(edge: .bottom)
@@ -28,13 +29,17 @@ struct TaskView: View {
     init(task: NiruxCloud.TaskSummary, list: TaskList, opening: Binding<Ringer.Opened?> = .constant(nil)) {
         self.task = task
         self.list = list
+        visit = list.visits[task.id]
         _live = State(initialValue: LiveTask(id: task.id, journal: list.journal(of: task)))
         _opening = opening
     }
 
+    private var leadReadOnly: Bool { task.requiresLeadAccess && list.destination(task.id) == nil }
+
     private var state: ThreadState {
         ThreadState(
-            owner: task.owner, status: live.status ?? TaskList.status(task), waits: live.digest.current,
+            owner: task.owner, status: live.status ?? TaskList.status(task), waits: task.requiresLeadAccess
+                ? live.digest.current.filter { ($0 == live.digest.question && list.destination(task.id) != nil) || $0.answered } : live.digest.current,
             target: list.destination(task.id), selection: selection,
             suggests: { list.suggests($0, in: task) }
         ) {
@@ -59,7 +64,8 @@ struct TaskView: View {
                     .id(editing.id)
                     .layoutPriority(1)
             } else {
-                if let question = live.digest.question, !list.isAnswered(question, in: task), state.activity != .stopped {
+                if let question = live.digest.question, !list.isAnswered(question, in: task), state.activity != .stopped,
+                   !task.requiresLeadAccess || list.destination(task.id) != nil {
                     let hidden = list.isHidden(question, in: task)
                     Button {
                         list.setHidden(!hidden, for: question, in: task)
@@ -80,7 +86,7 @@ struct TaskView: View {
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbarBackground(HomeBackground.top(scheme), for: .navigationBar)
         .toolbar {
-            ToolbarItem(placement: .principal) { ThreadTitle(task: task, activity: state.activity) }
+            ToolbarItem(placement: .principal) { ThreadTitle(task: task, activity: state.activity, readOnly: leadReadOnly) }
             ToolbarItem(placement: .topBarTrailing) { actions }
         }
         .toolbarVisibility(.hidden, for: .tabBar)
@@ -106,7 +112,10 @@ struct TaskView: View {
     var body: some View {
         let activation = list.notes.activation
         return conversation
-            .task(id: activation) { await live.follow(through: list, activation: activation) }
+            .task(id: task.requiresLeadAccess && phase != .active ? nil : activation) {
+                guard !task.requiresLeadAccess || phase == .active else { return }
+                await live.follow(through: list, activation: activation)
+            }
             .onChange(of: reading) { markRead() }
             .onChange(of: live.digest, initial: true) { review() }
             .onChange(of: opening) { review() }
@@ -119,7 +128,7 @@ struct TaskView: View {
             .onChange(of: live.journal.last?.seq) {
                 markRead()
                 reconcile()
-                list.takeJournal(live.journal, for: task.id)
+                list.takeJournal(live.journal, for: task.id, visit: visit)
             }
             .onChange(of: phase) { markRead() }
             .onChange(of: list.notes.value.follows(task.id)) { markRead() }
@@ -215,6 +224,7 @@ struct TaskView: View {
     /// Takes a ring of this task once the journal has its wait, showing the wait while it waits.
     private func review() {
         guard visible, let ring = opening, ring.task == task.id else { return }
+        guard !task.requiresLeadAccess else { return opening = nil }
         if showingDrafts { return showingDrafts = false }
         guard let wait = ring.review else { return opening = nil }
         guard let found = live.digest.current.first(where: { $0.id == wait }) else { return }
@@ -240,7 +250,7 @@ struct TaskView: View {
         else if case .direct(let address) = state.input, address.mode == .resume { action = .resumeAndSend(submit) }
         else { action = .send(submit) }
         return ThreadComposer(
-            state: state, reading: reading, note: refusal ?? list.notes.failure ?? live.trouble.map { "Not live: \($0)" },
+            state: state, leadReadOnly: leadReadOnly, reading: reading, note: refusal ?? list.notes.failure ?? live.trouble.map { "Not live: \($0)" },
             draft: draft, photos: pictures,
             choose: {
                 selection = $0

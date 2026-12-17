@@ -80,6 +80,8 @@ final class PhoneTaskListTests: XCTestCase {
         await list.load()
         let task = try XCTUnwrap(list.tasks.first)
         let old = try XCTUnwrap(list.digests["a"]?.question)
+        XCTAssertNil(list.destination(task.id))
+        XCTAssertTrue(list.asks(old, in: task, among: list.waits(task)))
         list.setHidden(true, for: old, in: task)
         XCTAssertEqual(list.home(.needsYou, matching: "").ordered.map(\.id), ["b"])
         XCTAssertNil(list.page(in: list.home(.all, matching: "A on your Mac"), selected: nil))

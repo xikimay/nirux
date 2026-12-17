@@ -520,7 +520,8 @@ extension NiruxShellView {
     @discardableResult
     func enqueueForCodex(
         _ text: String, in column: ColumnState, runningSince: TimeInterval, snapshot: ProcessSnapshot, now: TimeInterval,
-        callerThread: AgentWake.CallerThread? = nil, stalled: @escaping @MainActor (NiruxShellView) -> Void,
+        callerThread: AgentWake.CallerThread? = nil, authorize: (@MainActor @Sendable () async -> Bool)? = nil,
+        stalled: @escaping @MainActor (NiruxShellView) -> Void,
         sending: (CodexQueue.Request) -> Void = { _ in }, done: @escaping @MainActor (CodexQueue.Outcome) -> Void
     ) -> Bool {
         guard !missionWaits.codexQueuing.contains(column.id),
@@ -534,12 +535,14 @@ extension NiruxShellView {
             command: command, thread: thread, message: message, codexHome: ProcessSnapshot.environment(of: codex.instance.pid)["CODEX_HOME"]
         )
         sending(request)
-        sideEffects.queueCodexMessage(request) { [weak self] outcome in
+        let finish: @MainActor @Sendable (CodexQueue.Outcome) -> Void = { [weak self] outcome in
             guard let self else { return }
             missionWaits.codexQueuing.remove(columnID)
             done(outcome)
             if outcome == .queued { checkStarted(codex.instance, in: pty, since: now, notice: stalled) }
         }
+        if let authorize { sideEffects.queueLeadMessage(request, authorize, finish) }
+        else { sideEffects.queueCodexMessage(request, finish) }
         missionWaits.noteTyped(into: column, at: now)
         return true
     }

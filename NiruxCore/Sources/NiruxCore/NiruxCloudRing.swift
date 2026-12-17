@@ -56,7 +56,7 @@ extension NiruxCloud {
     /// The ring of `wait` in `task` while it waits: nil once it has an answer
     /// or has closed, and the ring stays as APNs brought it.
     public static func ringing(of wait: String, in task: TaskSummary?, journal: [Entry]) -> Ringing? {
-        guard task?.role?.kind != .lead, task?.status != "stopped", let open = ringingWait(wait, in: journal) else { return nil }
+        guard task?.requiresLeadAccess != true, task?.status != "stopped", let open = ringingWait(wait, in: journal) else { return nil }
         return preview(open, in: task)
     }
 
@@ -97,7 +97,7 @@ extension PhoneLink {
     ) async throws -> (NiruxCloud.TaskSummary, NiruxCloud.Wait)? {
         guard ring.pairing == pairingID, let wait = ring.wait, current() else { return nil }
         let tasks = try await call { try await $0.phoneListing() }.tasks.filter { $0.id == ring.task }
-        guard tasks.count == 1, let task = tasks.first, task.role?.kind != .lead, current() else { return nil }
+        guard tasks.count == 1, let task = tasks.first, !task.requiresLeadAccess, current() else { return nil }
         let journal = try await call { try await $0.journal(of: ring.task, ringOpenedAt: ring.opened) }
         guard current() else { return nil }
         guard task.status != "stopped", let request = NiruxCloud.ringingWait(wait, in: journal),
@@ -141,7 +141,7 @@ extension PhoneLink {
 
 extension NiruxCloud.EntryData {
     /// Whether this entry answers `wait`.
-    func answers(_ wait: String) -> Bool {
+    public func answers(_ wait: String) -> Bool {
         switch self {
         case .permissionAnswered(let answered, _): answered == wait
         case .message(_, _, let answers, _): answers == wait

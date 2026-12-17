@@ -137,6 +137,22 @@ extension NiruxShellView {
         defaultsActions.settingsCodexMode = { Self.currentCodexLaunchMode() }
         defaultsActions.settingsAgyMode = { Self.currentAgyLaunchMode() }
         defaultsActions.cloudProblem = { [weak self] in await self?.cloudJournalProblem() }
+        defaultsActions.conversation = { [weak self] in
+            guard let share = self?.cloudJournalCenter.leads.active[spaceID] else { return nil }
+            return share.phone + " · " + CloudSettingsPane.name(share.withdrawal.server)
+        }
+        defaultsActions.withdrawing = { [weak self] in
+            guard let shares = self?.cloudJournalCenter.leads else { return nil }
+            return shares.withdrawals.values.first {
+                $0.space == spaceID && $0.generation != shares.active[spaceID]?.scope.access.generation
+                    && $0.generation != shares.pending[spaceID]
+            }?.server
+        }
+        defaultsActions.shareConversation = { [weak self] server in
+            guard let self else { return nil }
+            return await self.shareLead(in: spaceID, server: server, choose: self.chooseLeadPhone)
+        }
+        defaultsActions.stopConversation = { [weak self] in self?.stopSharingLead(in: spaceID) }
         defaultsActions.cloudServer = { Self.currentCloudServer() }
         defaultsActions.showsAllSpaces = { [weak self] in self?.cloudJournalCenter.showsAllSpaces ?? false }
         // Read when its pane first shows (`onTabShown`), not for each ⌘,.

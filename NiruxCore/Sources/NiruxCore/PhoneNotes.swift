@@ -24,6 +24,26 @@ public struct PhoneNotes: Codable, Equatable, Sendable {
     private var drafts: [String: [String: String]] = [:]
 
     public var space: String?
+    public private(set) var leadScopes: [String: NiruxCloud.LeadScope]?
+
+    public private(set) var retiredLeads: Set<String>?
+
+    public mutating func rememberLeads(_ scopes: [String: NiruxCloud.LeadScope], listed: Set<String>?) {
+        if let listed, let known = leadScopes {
+            retireLeads(Set(known.keys).subtracting(listed))
+        }
+        // Never reinterpret a dedicated journal as an ordinary task on a later listing.
+        if !scopes.isEmpty { leadScopes = (leadScopes ?? [:]).merging(scopes) { old, _ in old } }
+    }
+
+    public mutating func retireLeads(_ tasks: Set<String>) {
+        let removed = tasks.subtracting(retiredLeads ?? [])
+        guard !removed.isEmpty else { return }
+        retiredLeads = (retiredLeads ?? []).union(removed)
+        for task in removed { holdLeadDrafts(in: task) }
+        pending?.removeAll { removed.contains($0.task) && $0.phase != .unconfirmed }
+    }
+
     var pending: [Letter]?
     var attachments: [String: [String: [UUID]]]?
     var recovered: [RecoveredDraft]?
@@ -80,7 +100,7 @@ public struct PhoneNotes: Codable, Equatable, Sendable {
 
     public mutating func keep(_ tasks: Set<String>) {
         positions = positions.filter { tasks.contains($0.key) }
-        attachments = attachments?.filter { tasks.contains($0.key) }
-        drafts = drafts.filter { tasks.contains($0.key) }
+        attachments = attachments?.filter { tasks.contains($0.key) || leadScopes?[$0.key] != nil }
+        drafts = drafts.filter { tasks.contains($0.key) || leadScopes?[$0.key] != nil }
     }
 }
