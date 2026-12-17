@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import { readFileSync } from 'node:fs'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:https'
 import { join } from 'node:path'
 import { matchingCode } from '../src/pc.mjs'
@@ -21,16 +21,24 @@ const random = () => randomBytes(32).toString('base64url')
 
 export async function pcCheck(state) {
   const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
-  const key = privateKey.export({ format: 'pem', type: 'pkcs8' })
-  const cert = execFileSync('openssl', ['req', '-new', '-key', process.platform === 'win32' ? '-' : '/dev/stdin',
-    '-x509', '-days', '1', '-subj', '/CN=pc.invalid'], { input: key })
+  const passphrase = random()
+  const key = privateKey.export({ format: 'pem', type: 'pkcs8', cipher: 'aes-256-cbc', passphrase })
+  const file = join(state, 'test-tls.pem')
+  writeFileSync(file, key, { flag: 'wx', mode: 0o600 })
+  let cert
+  try {
+    cert = execFileSync('openssl', ['req', '-new', '-key', file, '-passin', 'stdin',
+      '-x509', '-days', '1', '-subj', '/CN=pc.invalid'], { input: passphrase + '\n' })
+  } finally {
+    rmSync(file)
+  }
   const pin = createHash('sha256').update(publicKey.export({ format: 'der', type: 'spki' })).digest('base64')
   let decision = 'pending'
   let offers = 0
   let expired = false
   let token
   const poll = random()
-  const server = createServer({ key, cert }, async (req, res) => {
+  const server = createServer({ key, cert, passphrase }, async (req, res) => {
     const url = 'https://' + req.headers.host + req.url
     const redirect = location => res.writeHead(302, { location }).end()
     const json = (body, status = 200) =>
