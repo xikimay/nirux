@@ -379,7 +379,7 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             let task = try XCTUnwrap(shell.activeWorkspace)
             let menu = shell.sidebar.workspaceActionMenu(workspaceIndex: try XCTUnwrap(shell.workspaces.firstIndex { $0 === task }), columnIndex: nil)
             harness.perform(["Resume with…"], in: menu)
-            XCTAssertEqual(harness.alerts.last, "Resume “Switch me” with another CLI?")
+            XCTAssertEqual(harness.alerts.last, "Resume “Switch me” with another agent?")
             XCTAssertTrue(harness.terminalRestarts.isEmpty, "Cancel preserves the current session")
         }
     }

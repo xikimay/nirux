@@ -337,18 +337,55 @@ final class CloudDevicesTests: XCTestCase {
         XCTAssertEqual(section.list.arrangedSubviews.count, 1)
         var answers = [false, true]
         section.confirmRemove = { _, answer in answer(answers.removeFirst()) }
-        let phone = try XCTUnwrap(section.paired.first)
-        section.remove(phone)
+        let first = try removeButton(in: section)
+        first.performClick(nil)
         section.refresh()
-        waitUntil("the second list") { server.requests.filter { $0.url?.path == "/devices" }.count == 2 }
+        waitUntil("the second list") { !first.isDescendant(of: section.list) }
         XCTAssertFalse(server.requests.contains { $0.httpMethod == "DELETE" }, "not without the user's word")
 
-        section.remove(phone)
+        try removeButton(in: section).performClick(nil)
         waitUntil("the list, now “\(section.statusLabel.stringValue)”") {
             section.paired.isEmpty && section.statusLabel.stringValue == "No phone paired yet."
         }
         XCTAssertTrue(server.requests.contains { $0.httpMethod == "DELETE" && $0.url?.path == "/devices/dev_0000000001" })
         XCTAssertTrue(section.list.arrangedSubviews.isEmpty)
+    }
+
+    @MainActor
+    func testSwitchingServersInvalidatesOldButtonsAndOpenConfirmationsEvenWithTheSameIDs() throws {
+        var current = address
+        let other = try XCTUnwrap(URL(string: "https://other.invalid"))
+        let (section, server, stores) = try devices(namesake: true, readServer: { current })
+        try stores.macs.save(mac, for: other)
+        server.device = .approved
+        section.refresh()
+        waitUntil("first server’s pairings") { section.paired.count == 2 }
+        let old = try removeButton(in: section)
+        var confirmation: ((Bool) -> Void)?
+        section.confirmRemove = { alert, answer in
+            XCTAssertTrue(alert.messageText.contains(NiruxCloud.name(current)))
+            confirmation = answer
+        }
+        old.performClick(nil)
+        let confirmOld = try XCTUnwrap(confirmation)
+        confirmation = nil
+        current = other
+        section.serverChanged()
+        XCTAssertTrue(section.paired.isEmpty)
+        XCTAssertTrue(section.list.arrangedSubviews.isEmpty)
+        section.removeAction(old)
+        XCTAssertNil(confirmation)
+        waitUntil("second server’s pairings") { section.paired.count == 2 }
+        let fresh = try removeButton(in: section)
+        XCTAssertEqual(old.identifier, fresh.identifier)
+        old.performClick(nil)
+        XCTAssertNil(confirmation)
+        confirmOld(true)
+        fresh.performClick(nil)
+        try XCTUnwrap(confirmation)(true)
+        waitUntil("the second server lost only its second pairing") { section.paired.map(\.id) == ["dev_9000000001"] }
+        let removed = server.requests.filter { $0.httpMethod == "DELETE" }
+        XCTAssertEqual(removed.compactMap { $0.url?.absoluteString }, ["https://other.invalid/devices/dev_0000000001"])
     }
 
     @MainActor
@@ -414,17 +451,23 @@ final class CloudDevicesTests: XCTestCase {
 
     // MARK: - Helpers
 
+    @MainActor
+    private func removeButton(in section: CloudDevicesSection) throws -> NSButton {
+        let row = try XCTUnwrap(section.list.arrangedSubviews.last as? NSStackView)
+        return try XCTUnwrap(row.arrangedSubviews.last as? NSButton)
+    }
+
     /// The section on its own, the Mac connected, the phones' token saved
     /// unless not `phonesSaved`; `PairingServer` answers.
     @MainActor
     private func devices(
-        phonesSaved: Bool = true, namesake: Bool = false
+        phonesSaved: Bool = true, namesake: Bool = false, readServer: (() -> URL?)? = nil
     ) throws -> (CloudDevicesSection, PairingServer, (macs: MemoryTokens, phones: MemoryTokens)) {
         let stores = (macs: MemoryTokens(), phones: MemoryTokens())
         try stores.macs.save(mac, for: address)
         if phonesSaved { try stores.phones.save(phones, for: address) }
         let server = PairingServer(namesake: namesake)
-        let section = CloudDevicesSection(phones: stores.phones, macs: stores.macs, readServer: { [address] in address }) {
+        let section = CloudDevicesSection(phones: stores.phones, macs: stores.macs, readServer: readServer ?? { [address] in address }) {
             NiruxCloudClient(server: $0, token: $1, transport: server.answer)
         }
         _ = section.views
