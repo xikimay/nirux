@@ -5,15 +5,15 @@ import XCTest
 
 @MainActor
 final class PhoneTaskListTests: XCTestCase {
-    private let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-    private let server = TaskServer()
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    let server = TaskServer()
 
     private func files() -> NoteFiles {
         // Why: macOS can deny complete protection even in a writable temporary directory.
         NoteFiles(root: root, defaults: UserDefaults(suiteName: root.lastPathComponent)!, protection: [])
     }
 
-    private func list(device: String = "one", host: String = "example.invalid", storage: NoteFiles? = nil, gone: @escaping (String?) -> Void = { _ in }) throws -> TaskList {
+    func list(device: String = "one", host: String = "example.invalid", storage: NoteFiles? = nil, gone: @escaping (String?) -> Void = { _ in }) throws -> TaskList {
         let phone = NiruxCloud.PairedPhone(.init(
             server: URL(string: "https://\(host)")!, device: device, secret: "unused",
             token: .init(clientID: "test", clientSecret: "test")
@@ -25,7 +25,7 @@ final class PhoneTaskListTests: XCTestCase {
         return list
     }
 
-    private func row(_ id: String, space: String, order: Int, name: String? = nil, status: String = "working", role: String? = nil) -> String {
+    func row(_ id: String, space: String, order: Int, name: String? = nil, status: String = "working", role: String? = nil) -> String {
         let field = role.map { #","role":\#($0)"# } ?? ""
         return #"""
         {"id":"\#(id)","title":"\#(id)","owner":"mac","wanted":"mac","agent":"codex","status":"\#(status)",
@@ -440,7 +440,7 @@ final class PhoneTaskListTests: XCTestCase {
         XCTAssertNil(reopened.task(for: original))
     }
 
-    private func card(
+    func card(
         _ id: String, cli: String, task: String? = nil, source: String = "mac", title: String? = nil, status: String = "idle", shape: String = "shield"
     ) -> String {
         let link = task.map { #","taskId":"\#($0)""# } ?? ""
@@ -638,7 +638,7 @@ final class PhoneTaskListTests: XCTestCase {
             XCTAssertEqual(list.home(.all, matching: "").agents.count, agents)
             benchmark("iPhone · Home · 500 tasks · \(space ?? "all")", expected: total) {
                 let home = list.home(.all, matching: "")
-                return home.groups.reduce(home.agents.count) { $0 + $1.tasks.count }
+                return home.agents.count + home.taskCount + home.historyCount
             }
         }
     }
@@ -948,7 +948,7 @@ final class PhoneTaskListTests: XCTestCase {
         let third = try XCTUnwrap(list.page(in: home, selected: second.next?.id))
         XCTAssertEqual(third.request.id, Asked(task: "b", wait: "w", opened: 2))
         XCTAssertEqual(third.next?.id, first.request.id)
-        let reordered = TaskList.Home(agents: [], groups: [.init(space: nil, tasks: list.tasks.reversed())])
+        let reordered = TaskList.Home(agents: [], groups: [.init(space: nil, tasks: list.tasks.reversed())], history: [])
         XCTAssertEqual(list.page(in: reordered, selected: third.request.id)?.number, 1)
         list.toggleFollow(third.request.task)
         defer { list.notes.finishSaving() }
@@ -1099,7 +1099,7 @@ final class PhoneTaskListTests: XCTestCase {
     }
 }
 
-private actor TaskServer {
+actor TaskServer {
     enum Listing: Equatable { case all, unknownOwner, removed, revoked, offline, partial, rows([String]), presence([String], [String]) }
     private(set) var messageKeys: [UUID] = []
     private(set) var read: Set<String> = []
