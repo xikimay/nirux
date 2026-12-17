@@ -180,16 +180,20 @@ final class ProductLinearTests: XCTestCase {
         wait(for: [done], timeout: 10)
     }
 
+    private func transport(through gate: Gate) -> NiruxCloudClient.Transport {
+        { [linear] in
+            await gate.pass(isWrite: linear.sees($0))
+            return try linear.answer($0)
+        }
+    }
+
     private func withProduct(
         _ keys: Keys, links: [String] = ["DEM-12"], _ body: (UIFlowHarness, ProductRegister.Store, ProductRegisterView) throws -> Void
     ) throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             shell.linearKeys = keys
-            shell.linearTransport = { [linear, gate] in
-                await gate.pass(isWrite: linear.sees($0))
-                return try linear.answer($0)
-            }
+            shell.linearTransport = transport(through: gate)
             shell.sideEffects.appIsActive = { true }
             let store = try XCTUnwrap(ProductRegister.Store(spaceID: shell.activeProfileID))
             try store.update { register in
@@ -501,22 +505,53 @@ final class ProductLinearTests: XCTestCase {
 
     func testAnAnswerToAnOldLinkOrAForgottenKeyIsDropped() throws {
         linear.set(.init(id: "a1", key: "DEM-12", title: "Pair two Macs", state: "Todo"), .init(id: "b2", key: "DEM-14", title: "Route", state: "Todo"))
-        waitFor { [gate] in await gate.close() }
+        let replacement = Gate()
+        waitFor { [gate] in
+            await gate.close()
+            await replacement.close()
+        }
         try withProduct(Keys(["demo": "lin_api_made_up"])) { harness, store, view in
+            defer {
+                waitFor { [gate] in
+                    await gate.open()
+                    await replacement.open()
+                }
+            }
+            harness.waitUntil("the original request reaches Linear") { !linear.singleReads.isEmpty }
+            XCTAssertEqual(linear.singleReads, ["DEM-12"])
+            let first = try XCTUnwrap(view.linear.asking)
             let id = try XCTUnwrap(view.selected?.id)
             let saved = try store.update {
                 try $0.edit(id, brief: .init(title: "Route", linearURL: "https://linear.app/demo/issue/DEM-14"), at: Date())
             }
-            let first = try XCTUnwrap(view.linear.asking)
+            harness.shell.linearTransport = transport(through: replacement)
             view.show(saved, selecting: id)
             waitFor { [gate] in
                 await gate.open()
                 await first.value
             }
-            XCTAssertNil(view.selected?.issue, "that was DEM-12’s")
-            view.readLinear()
-            harness.waitUntil("the new link is read") { view.selected?.issue?.id == "b2" && view.linear.asking == nil }
+            harness.shell.updateSidebar()
+            harness.waitUntil("the new request reaches Linear") { linear.singleReads.count >= 2 }
+            XCTAssertEqual(linear.singleReads, ["DEM-12", "DEM-14"])
+            XCTAssertEqual(linear.asked.count, 1)
+            XCTAssertNil(view.selected?.issue, "DEM-12 no longer belongs to this task")
+            XCTAssertEqual(view.register, saved)
+            XCTAssertEqual(try store.load(), saved)
+            XCTAssertEqual(view.linear.readings, LinearReadings())
+            XCTAssertEqual(LinearReadings(contentsOf: view.linearCopy), LinearReadings())
 
+            let current = try XCTUnwrap(view.linear.asking)
+            waitFor {
+                await replacement.open()
+                await current.value
+            }
+            XCTAssertNil(view.linear.asking)
+            XCTAssertEqual(view.selected?.issue?.id, "b2")
+            XCTAssertEqual(try store.load().item(id)?.issue?.id, "b2")
+            XCTAssertEqual(view.linear.readings.issues.map(\.key), ["b2"])
+            XCTAssertEqual(LinearReadings(contentsOf: view.linearCopy), view.linear.readings)
+
+            harness.shell.linearTransport = transport(through: gate)
             waitFor { [gate] in await gate.close() }
             view.readLinear(at: view.linear.next)
             let second = try XCTUnwrap(view.linear.asking)
@@ -527,6 +562,7 @@ final class ProductLinearTests: XCTestCase {
                 await second.value
             }
             XCTAssertEqual(view.linear.readings, LinearReadings())
+            XCTAssertEqual(LinearReadings(contentsOf: view.linearCopy), LinearReadings())
             XCTAssertTrue(shows("Connect to read its status here", in: view))
         }
     }
