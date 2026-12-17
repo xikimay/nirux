@@ -230,9 +230,9 @@ repo").
   or pull request, those lines stay empty; the row shows its folder.
 - **Its space** is the one it was started from (the Lead's, the parent
   task's), never one that anchors a folder above it.
-- **Nothing to clean up:** Clean Up Worktree… isn't offered, Clean Up Merged
-  Worktrees… skips it, even with its folder gone, and closing or archiving it
-  never deletes the folder. The user deletes it in Finder.
+- **Task folders.** Clean Up Worktree… isn't offered. Clean Up Merged
+  Worktrees… skips the task even if its folder is gone. Close and Archive
+  keep the folder. The Lead’s `close_task` can move it to Trash.
 - **The trust question.** Claude Code and Codex ask whether to trust each new
   folder, before any hook runs. Nirux reads it on the screen of these tasks'
   agents, from their launch until a hook or a key reaches them (at most 5

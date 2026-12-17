@@ -40,7 +40,7 @@ These AppKit samples start at `d8c9ff5f7`, after the first pass above. Each row 
 
 | Pane and action | Words | Lines | Height in points | Clicks |
 | --- | ---: | ---: | ---: | ---: |
-| [General](images/concise-general.png) · Toggle idle sleep prevention | 172 → 80 | 20 → 15 | 434 → 320 | 1 → 1 |
+| [General](images/concise-general.png) · Toggle idle sleep prevention | 172 → 85 | 20 → 15 | 434 → 320 | 1 → 1 |
 | Appearance · Toggle animation | 56 → 47 | 14 → 13 | 345 → 309 | 1 → 1 |
 | [Agents](images/concise-agents.png) · Choose a launch mode | 237 → 216 | 37 → 36 | 800 → 724 | 2 → 2 |
 | [Notifications](images/concise-notifications.png) · Toggle local usage warnings | 164 → 108 | 16 → 13 | 358 → 338 | 1 → 1 |

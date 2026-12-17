@@ -1258,8 +1258,13 @@ final class NewTaskFlowTests: UIFlowTestCase {
             XCTAssertTrue(agyLaunch.hasPrefix("command agy --mode auto -i 'Read .agy-handover.md for full context"), agyLaunch)
             XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder), [".claude-handover.md"], "the first one untouched")
 
-            // Its folder gone: still nothing to clean up, and the folder
-            // is never Nirux's to delete.
+            let second = try XCTUnwrap(shell.activeWorkspace)
+            harness.waitUntil("the second task to start") { !second.isStarting }
+            shell.closeWorkspace(at: try XCTUnwrap(shell.workspaces.firstIndex { $0 === second }))
+            harness.waitUntil("the second task to close") { !shell.workspaces.contains { $0 === second } }
+            XCTAssertTrue(FileManager.default.fileExists(atPath: folder + " 2/.agy-handover.md"), "manual close keeps the task folder")
+
+            // The first task's folder is gone.
             try FileManager.default.removeItem(atPath: folder)
             XCTAssertNil(shell.worktreeCleanupOffer(workspaceIndex: index))
             XCTAssertFalse(shell.worktreeCleanupCandidates().contains { $0.workspaceIDs.contains(task.id) })

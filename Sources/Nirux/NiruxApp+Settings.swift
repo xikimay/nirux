@@ -223,7 +223,7 @@ extension NiruxApp {
                         + "Edit the branch or folder name to skip Haiku.", under: nameTasks
                 ),
                 SettingsForm.row("Tasks without a repository", tasksFolderControl),
-                SettingsForm.hint("Each task gets a folder here. Nirux never deletes these folders.")
+                SettingsForm.hint("Closing a task yourself keeps its folder. The Lead can move it to Trash on close.")
             ],
             [
                 SettingsForm.row("Open files in", openFilesIn, help:

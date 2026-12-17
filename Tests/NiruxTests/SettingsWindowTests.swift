@@ -823,6 +823,10 @@ final class SettingsWindowTests: XCTestCase {
             let settings = try XCTUnwrap(app.settingsController)
             settings.select(.app("general"))
             let pane = try XCTUnwrap(settings.selectedView)
+            let folderHint = "Closing a task yourself keeps its folder. The Lead can move it to Trash on close."
+            XCTAssertTrue(Self.descendants(of: pane).contains {
+                ($0 as? NSTextField)?.stringValue == folderHint && !$0.isHiddenOrHasHiddenAncestor
+            })
             let help = try XCTUnwrap(Self.descendants(of: pane).compactMap { $0 as? SettingsHelpButton }
                 .first { $0.accessibilityLabel() == "Help for “Open files in”" })
             XCTAssertEqual(app.settingsKeepAwakeCheckbox?.accessibilityLabel(), "Keep Mac awake while agents work or a merge queue runs")
