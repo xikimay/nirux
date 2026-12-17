@@ -427,6 +427,342 @@ final class CloudJournalFlowTests: XCTestCase {
         control.sendAction(control.action, to: control.target)
     }
 
+    private func withSharedLead(
+        _ agent: CodingAgent = .claude, _ body: (UIFlowHarness, WorkspaceState, ColumnState, JournalCloud, AgentStandIn) throws -> Void
+    ) throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try harness.makeLead().workspace
+            let column = try XCTUnwrap(lead.leadTerminal)
+            let worker = AgentStandIn()
+            defer {
+                worker.remove()
+                AgentHookCenter.shared.resolver = nil
+                AgentHookCenter.shared.onTurnSaid = nil
+                AgentHookCenter.shared.journalsFinalMessages = false
+            }
+            let command = worker.command(named: agent.rawValue, launchPrompt: agent == .codex ? "Review" : nil)
+            column.launch("exec /bin/zsh -fic " + NiruxShellView.shellQuotedArgument("(\(command)); source /dev/stdin"), agent: agent)
+            harness.waitUntil("Lead prompt") { column.pty?.foregroundProcess(snapshot: harness.shownReading())?.name == agent.rawValue }
+            AgentHookCenter.shared.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
+            AgentHookCenter.shared.onTurnSaid = { [weak shell] resolution, words, conversation in
+                shell?.cloudJournalSaid(words, of: conversation, by: resolution.column, in: resolution.workspace)
+            }
+            column.onAgentAttention = { _ in }
+            if agent == .codex {
+                let pty = try XCTUnwrap(column.pty)
+                let front = try XCTUnwrap(pty.foregroundProcess(snapshot: harness.shownReading()))
+                let event = try XCTUnwrap(AgentHookEvent(kind: .codex, payload: [
+                    "type": "agent-turn-complete", "thread-id": UUID().uuidString.lowercased(),
+                    "input-messages": ["Review"], "last-assistant-message": "Done"
+                ], env: ["NIRUX_AGENT_UUID": try XCTUnwrap(column.agentUUID)], now: Date().timeIntervalSince1970, emitterProcess: front.instance))
+                shell.applyAgentHookEvents([try XCTUnwrap(AgentHookCenter.shared.dispatch(event))])
+                pty.onProgramStatus?(.init(state: .done, kind: nil, message: nil, agent: .codex))
+                shell.sideEffects.queueLeadMessage = { _, _, done in
+                    XCTFail("Unexpected queue submission")
+                    done(.refused("Test"))
+                }
+            } else {
+                try hook(.sessionStart, of: column, in: shell)
+            }
+            let cloud = JournalCloud()
+            cloud.version = 7
+            cloud.supportsPresence = true
+            cloud.direct = true
+            cloud.leads = true
+            XCTAssertTrue(Persistence.updateSettings(liveLayout: shell.persistedState()) { $0.cloudServer = Self.server.absoluteString })
+            shell.sideEffects.cloudToken = { _ in .init(clientID: "test", clientSecret: "test") }
+            shell.sideEffects.cloudTransport = { request in try await MainActor.run { try cloud.answer(request) } }
+            shell.cloudJournalCenter.retryDelay = 0
+            let intended = try XCTUnwrap(shell.leadDestination(lead, snapshot: harness.shownReading()))
+            XCTAssertEqual(intended.worker, lead.leadAgentUUID)
+            XCTAssertFalse(NiruxShellView.isTask(lead))
+            XCTAssertEqual(shell.showsInCloud(lead), false)
+            var finished = false
+            Task {
+                let reason = await shell.shareLead(in: lead.profileID, server: Self.server) { phones, _, _ in
+                    XCTAssertEqual(phones.count, 2)
+                    XCTAssertNotEqual(phones.first?.leadLabel, phones.last?.leadLabel)
+                    return phones.last
+                }
+                XCTAssertNil(reason)
+                finished = true
+            }
+            harness.waitUntil("explicit approval") { finished }
+            _ = try XCTUnwrap(lead.cloudJournal)
+            sync(harness, until: "the first Lead offer") { cloud.offered != nil }
+            XCTAssertThrowsError(try shell.cloudWorker(lead).get())
+            XCTAssertNil(shell.persistedState().workspaces.first { $0.id == lead.id }?.cloudJournal)
+            XCTAssertEqual(cloud.chosen, "dev_fiction00002")
+            XCTAssertTrue(cloud.started.isEmpty)
+            XCTAssertTrue(cloud.snapshots.isEmpty)
+            try body(harness, lead, column, cloud, worker)
+        }
+    }
+
+    func testLeadWaitsForIdleAndRechecksTheClaimBeforeSubmission() throws {
+        try withSharedLead { harness, lead, column, cloud, worker in
+            let shell = harness.shell
+            try hook(.userPromptSubmit, of: column, in: shell)
+            let polls = cloud.polls
+            cloud.directText = "Check my notebook"
+            sync(harness, until: "working with a fresh offer") { cloud.polls > polls }
+            XCTAssertEqual(cloud.takes, 0)
+            XCTAssertNotNil(cloud.offered)
+            try hook(.stop, of: column, in: shell, saying: "Ready.")
+            sync(harness, until: "the Lead gets one message") { cloud.outcomes == ["delivered"] }
+            XCTAssertEqual(cloud.takes, 1)
+            XCTAssertTrue(worker.input.contains("Check my notebook"))
+            XCTAssertEqual(cloud.checks, 2)
+            let saved = LeadConversations()
+            saved.restore()
+            let journal = try XCTUnwrap(lead.cloudJournal)
+            let share = try XCTUnwrap(shell.leadShare(lead, journal: journal))
+            let intent = try XCTUnwrap(saved.withdrawals[share.scope.access.generation])
+            let attempt = try XCTUnwrap(intent.directAttempts?.first)
+            XCTAssertFalse(try share.recordAttempt(attempt))
+            XCTAssertFalse(cloud.entries.contains { ["agent.session", "steps", "wait.opened"].contains($0.type) })
+            XCTAssertNil(shell.cloudAnswerWait(lead, snapshot: harness.shownReading()))
+        }
+    }
+
+    func testLeadExpiredClaimBlocksDeliveryWithoutRevokingTheThread() throws {
+        try withSharedLead { harness, lead, column, cloud, worker in
+            let shell = harness.shell
+            let journal = try XCTUnwrap(lead.cloudJournal)
+            try hook(.userPromptSubmit, of: column, in: shell)
+            try hook(.stop, of: column, in: shell, saying: "Ready.")
+            let polls = cloud.polls
+            cloud.expireClaim = true
+            cloud.directText = "Expired"
+            sync(harness, until: "the original Lead renews its offer") { cloud.checks == 1 && cloud.polls >= polls + 2 }
+            XCTAssertEqual(cloud.takes, 1)
+            XCTAssertEqual(cloud.deletes, 0)
+            XCTAssertNotNil(shell.leadShare(lead, journal: journal))
+            XCTAssertFalse(worker.input.contains("Expired"))
+        }
+    }
+
+    func testLeadRemovalDuringTakeBlocksDeliveryAndSurvivesOffline() throws {
+        try withSharedLead { harness, lead, column, cloud, worker in
+            let shell = harness.shell
+            try hook(.userPromptSubmit, of: column, in: shell)
+            try hook(.stop, of: column, in: shell, saying: "Ready.")
+            let old = try XCTUnwrap(lead.cloudJournal)
+            let space = lead.profileID
+            cloud.onTake = { [weak cloud, weak shell] in
+                cloud?.isDown = true
+                shell?.stopSharingLead(in: space)
+            }
+            cloud.directText = "Never pasted"
+            sync(harness, until: "revoked while offline") { cloud.missed > 0 }
+            XCTAssertNil(lead.cloudJournal)
+            XCTAssertNil(shell.cloudJournalCenter.mail[old.line.key])
+            XCTAssertEqual(cloud.deletes, 0)
+            XCTAssertTrue(cloud.outcomes.isEmpty)
+            XCTAssertFalse(worker.input.contains("Never pasted"))
+            XCTAssertEqual(cloud.takes, 1)
+            let restored = LeadConversations()
+            restored.restore()
+            XCTAssertEqual(restored.withdrawals.count, 1)
+            XCTAssertTrue(restored.active.isEmpty)
+            XCTAssertNil(shell.leadShare(lead, journal: old))
+            var blocked = false
+            Task {
+                let reason = await shell.shareLead(in: space, server: Self.server) { _, _, _ in
+                    XCTFail("An offline withdrawal still owns this space")
+                    return nil
+                }
+                blocked = reason != nil
+            }
+            harness.waitUntil("new activation blocked") { blocked }
+            XCTAssertNil(lead.cloudJournal)
+            cloud.isDown = false
+            sync(harness, until: "withdrawal acknowledged") { shell.cloudJournalCenter.leads.withdrawals.isEmpty }
+            XCTAssertEqual(cloud.deletes, 1)
+            XCTAssertEqual(cloud.takes, 1)
+            XCTAssertTrue(cloud.outcomes.isEmpty)
+            XCTAssertFalse(worker.input.contains("Never pasted"))
+        }
+    }
+
+    func testLeadOnlyAnswersAnOpenQuestionOnce() throws {
+        try withSharedLead { harness, lead, column, cloud, worker in
+            let shell = harness.shell
+            try hook(.userPromptSubmit, of: column, in: shell)
+            try hook(.stop, of: column, in: shell, saying: "Internal update?")
+            column.pty?.typePromptFromUser("Report\r")
+            try hook(.userPromptSubmit, of: column, in: shell)
+            try hook(.stop, of: column, in: shell, saying: "Should I send the report?")
+            sync(harness, until: "the Lead asks") { cloud.entries.contains { $0.type == "wait.opened" } }
+            let wait = try XCTUnwrap(cloud.entries.first { $0.type == "wait.opened" }?.fields["wait"] as? String)
+            XCTAssertFalse(cloud.entries.contains { $0.fields["text"] as? String == "Internal update?" })
+            let seq = cloud.answer("Keep it here", to: wait)
+            cloud.onCheckAnswer = {
+                let restored = LeadConversations()
+                restored.restore()
+                XCTAssertEqual(restored.withdrawals.values.first?.lastAnswer, seq)
+            }
+            sync(harness, until: "the answer closes its own question") { cloud.entries.contains { $0.fields["by"] as? Int == seq } }
+            XCTAssertEqual(cloud.checkedAnswers, [seq, seq])
+            XCTAssertEqual(worker.input.components(separatedBy: "Keep it here").count, 2)
+            let restored = LeadConversations()
+            restored.restore()
+            XCTAssertEqual(restored.withdrawals.values.first?.lastAnswer, seq)
+            XCTAssertNil(shell.cloudAnswerWait(lead, snapshot: harness.shownReading()))
+        }
+    }
+
+    func testLeadQuestionWithdrawnWhileCheckingTheAnswer() throws {
+        try withSharedLead { harness, lead, column, cloud, worker in
+            let shell = harness.shell
+            column.pty?.typePromptFromUser("Report\r")
+            try hook(.userPromptSubmit, of: column, in: shell)
+            try hook(.stop, of: column, in: shell, saying: "Send the report?")
+            sync(harness, until: "the question opens") { cloud.entries.contains { $0.type == "wait.opened" } }
+            let id = try XCTUnwrap(cloud.entries.first { $0.type == "wait.opened" }?.fields["wait"] as? String)
+            let seq = cloud.answer("Withdrawn answer", to: id)
+            cloud.onCheckAnswer = { [weak shell, weak column] in
+                guard let shell, let column else { return }
+                try self.hook(.userPromptSubmit, of: column, in: shell)
+            }
+            sync(harness, until: "question withdrawn") { cloud.entries.contains { $0.type == "wait.closed" } }
+            XCTAssertEqual(cloud.checkedAnswers, [seq])
+            XCTAssertFalse(cloud.entries.contains { $0.fields["by"] as? Int == seq })
+            XCTAssertFalse(worker.input.contains("Withdrawn answer"))
+            XCTAssertNil(lead.cloudJournal?.line.runner?.toGive.first)
+        }
+    }
+
+    func testLeadSameProcessReturnsButAnExitRetiresTheGrant() throws {
+        try withSharedLead { harness, lead, column, cloud, _ in
+            let shell = harness.shell
+            let old = try XCTUnwrap(lead.cloudJournal)
+            let share = try XCTUnwrap(shell.leadShare(lead, journal: old))
+            let pty = try XCTUnwrap(column.pty)
+            let pid = try XCTUnwrap(pty.shellPID)
+            let claude = try XCTUnwrap(pty.foregroundProcess(snapshot: harness.shownReading()))
+            let away = terminal(pid, claude: claude, front: pid)
+            shell.readsProcesses = { ProcessSnapshot(entries: away) }
+            shell.syncCloudJournals(snapshot: ProcessSnapshot(entries: away))
+            XCTAssertNil(shell.leadShare(lead, journal: old))
+            XCTAssertEqual(lead.cloudJournal?.leadGeneration, old.leadGeneration)
+            shell.readsProcesses = { ProcessSnapshot() }
+            XCTAssertTrue(shell.leadShare(lead, journal: old) === share)
+            XCTAssertEqual(kill(claude.instance.pid, SIGTERM), 0)
+            harness.waitUntil("stand-in exited") { !ProcessSnapshot().contains(claude.instance) }
+            sync(harness, until: "stopped Lead revoked") { cloud.deletes == 1 }
+            XCTAssertNil(lead.cloudJournal)
+            XCTAssertNil(shell.leadShare(lead, journal: old))
+            XCTAssertTrue(shell.cloudJournalCenter.retiring.isEmpty)
+        }
+    }
+
+    func testLeadRenewalUsesTheSameStarAndAnIndependentGrant() throws {
+        try withSharedLead { harness, lead, _, cloud, _ in
+            let shell = harness.shell
+            let old = try XCTUnwrap(lead.cloudJournal)
+            let first = try XCTUnwrap(shell.leadShare(lead, journal: old))
+            shell.stopSharingLead(in: lead.profileID)
+            sync(harness, until: "first grant retired") { shell.cloudJournalCenter.leads.withdrawals.isEmpty }
+            cloud.leadTask = "task_fiction00002"
+            var finished = false
+            Task {
+                cloud.confirmedDevice = first.scope.access.deviceId
+                let refused = await shell.shareLead(in: lead.profileID, server: Self.server) { phones, _, _ in phones.first }
+                XCTAssertNotNil(refused)
+                XCTAssertNil(lead.cloudJournal)
+                XCTAssertEqual(cloud.requests.filter { $0 == "POST /leads" }.count, 1)
+                cloud.confirmedDevice = nil
+                let reason = await shell.shareLead(in: lead.profileID, server: Self.server) { phones, _, _ in phones.first }
+                XCTAssertNil(reason)
+                finished = true
+            }
+            harness.waitUntil("another approved phone") { finished }
+            let other = try XCTUnwrap(shell.cloudJournalCenter.leads.active[lead.profileID])
+            XCTAssertEqual(other.scope.access.identity, first.scope.access.identity)
+            XCTAssertNotEqual(other.scope.access.generation, first.scope.access.generation)
+            XCTAssertNotEqual(other.scope.access.target, first.scope.access.target)
+            XCTAssertNotEqual(other.scope.task, first.scope.task)
+            XCTAssertNotEqual(other.scope.access.deviceId, first.scope.access.deviceId)
+            XCTAssertEqual(other.scope.access.deviceId, "dev_fiction00001")
+            XCTAssertEqual(cloud.requests.filter { $0 == "POST /leads" }.count, 2)
+            XCTAssertNil(shell.leadShare(lead, journal: old))
+        }
+    }
+
+    func testLeadCodexDeliversOnlyToTheBoundQueueAndSharesItsReply() throws {
+        try withSharedLead(.codex) { harness, lead, column, cloud, worker in
+            let shell = harness.shell
+            let session = try XCTUnwrap(lead.cloudJournal?.conversation?.session)
+            var submitted: [String] = []
+            shell.sideEffects.queueLeadMessage = { request, authorize, done in
+                XCTAssertEqual(request.thread, session)
+                Task {
+                    guard await authorize() else { return done(.refused("Unexpected withdrawal")) }
+                    submitted.append(request.message)
+                    done(.queued)
+                }
+            }
+            var receipts: [[String: String]] = []
+            cloud.onFinish = { [weak cloud] receipt in
+                guard receipt["state"] == "delivered" else { return }
+                receipts.append(receipt)
+                if receipts.count == 1 {
+                    cloud?.isDown = true
+                    throw URLError(.networkConnectionLost)
+                }
+            }
+            cloud.directText = "Check that"
+            sync(harness, until: "the queue accepted the message but the receipt was lost") { cloud.missed > 0 }
+            XCTAssertEqual(submitted, ["Check that"])
+            cloud.isDown = false
+            sync(harness, until: "the original receipt is acknowledged") { !cloud.outcomes.isEmpty }
+            XCTAssertEqual(receipts.count, 2)
+            XCTAssertEqual(receipts.first, receipts.last)
+            XCTAssertEqual(cloud.takes, 1)
+            XCTAssertEqual(submitted, ["Check that"])
+            XCTAssertEqual(cloud.outcomes, ["delivered"])
+            XCTAssertFalse(worker.input.contains("Check that"))
+            let front = try XCTUnwrap(column.pty?.foregroundProcess(snapshot: harness.shownReading()))
+            let event = try XCTUnwrap(AgentHookEvent(kind: .codex, payload: [
+                "type": "agent-turn-complete", "thread-id": session, "input-messages": submitted, "last-assistant-message": "Checked."
+            ], env: ["NIRUX_AGENT_UUID": try XCTUnwrap(column.agentUUID)], now: Date().timeIntervalSince1970, emitterProcess: front.instance))
+            shell.applyAgentHookEvents([try XCTUnwrap(AgentHookCenter.shared.dispatch(event))])
+            sync(harness, until: "visible final reply") { cloud.entries.contains { $0.fields["text"] as? String == "Checked." } }
+            XCTAssertEqual(cloud.checks, 2)
+        }
+    }
+
+    func testLeadCodexRevocationAtDequeuePreventsHandoff() throws {
+        try withSharedLead(.codex) { harness, lead, _, cloud, worker in
+            let shell = harness.shell
+            let space = lead.profileID
+            let session = try XCTUnwrap(lead.cloudJournal?.conversation?.session)
+            var denied = false
+            shell.sideEffects.queueLeadMessage = { [weak shell] request, authorize, done in
+                XCTAssertEqual(request.thread, session)
+                shell?.stopSharingLead(in: space)
+                Task {
+                    denied = await !authorize()
+                    done(.refused("Withdrawn"))
+                }
+            }
+            cloud.directText = "Queue me"
+            sync(harness, until: "dequeue rechecks approval") { denied }
+            XCTAssertEqual(cloud.takes, 1)
+            XCTAssertFalse(worker.input.contains("Queue me"))
+            XCTAssertFalse(cloud.outcomes.contains("delivered"))
+        }
+    }
+
+    func testLeadPrivateMessagesAreWithheld() {
+        for text in ["[Nirux] Restart", "NIRUX_LEAD=1", "/Users/test/work", "-----BEGIN PRIVATE KEY-----", "token=abc123456789xyz"] {
+            XCTAssertNil(NiruxShellView.sharedLeadMessage(text))
+        }
+        XCTAssertEqual(NiruxShellView.sharedLeadMessage("Ready."), "Ready.")
+    }
+
     func testLeadAloneSharesOnlyItsCardWithExplicitConsentAndRenewsWhileAway() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -2824,6 +3160,17 @@ private final class JournalCloud {
     private(set) var journalOnly: [String] = []
     private(set) var sources: [String] = []
     private(set) var revisions: [Int] = []
+    var leads = false
+    var chosen: String?
+    var confirmedDevice: String?
+    var generation = ""
+    var secret = ""
+    var deletes = 0
+    var checks = 0
+    var expireClaim = false
+    var checkedAnswers: [Int] = []
+    var onCheckAnswer: (() throws -> Void)?
+    var leadTask = "task_fiction00001"
     var direct = false
     var mode: String?
     var offered: String?
@@ -2831,6 +3178,7 @@ private final class JournalCloud {
     var queuedTarget: String?
     var polls = 0
     var onTake: (() throws -> Void)?
+    var onFinish: (([String: String]) throws -> Void)?
     var takes = 0
     var outcomes: [String] = []
     private let directID = UUID().uuidString
@@ -2880,10 +3228,52 @@ private final class JournalCloud {
         let method = request.httpMethod ?? "GET"
         requests.append("\(method) \(url.path)")
         if turnsTokensDown { return (Data(), HTTPURLResponse(url: url, statusCode: 403, httpVersion: nil, headerFields: nil)!) }
-        let parts = url.path.split(separator: "/").map(String.init)
+        var parts = url.path.split(separator: "/").map(String.init)
         let body = try request.httpBody.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         func reply(_ object: Any, status: Int = 200) throws -> (Data, URLResponse) {
             (try JSONSerialization.data(withJSONObject: object), HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
+        }
+        if leads {
+            let device: (String) -> [String: String] = {
+                ["id": $0, "name": "Same phone", "createdAt": "2026-12-16", "expiresAt": "2026-12-17", "state": "approved"]
+            }
+            switch (method, parts) {
+            case ("GET", ["devices"]): return try reply([device("dev_fiction00001"), device("dev_fiction00002")])
+            case ("GET", _) where parts.first == "devices": return try reply(device(try XCTUnwrap(confirmedDevice ?? parts.last)))
+            case ("POST", ["leads"]):
+                let body = try XCTUnwrap(body)
+                chosen = body["deviceId"] as? String
+                secret = try XCTUnwrap(body["secret"] as? String)
+                generation = try XCTUnwrap(body["generation"] as? String)
+                XCTAssertEqual(Set(body.keys), ["secret", "deviceId", "space", "id", "generation", "line", "agent", "title", "target"])
+                var scope = body.filter { ["id", "deviceId", "generation", "target"].contains($0.key) }
+                scope["source"] = CloudTask.digest(secret)
+                let space = try XCTUnwrap(body["space"])
+                entries = [
+                    Entry(seq: 1, type: "task.created", fields: [:]), Entry(seq: 2, type: "task.space", fields: ["space": space]),
+                    Entry(seq: 3, type: "task.role", fields: ["role": ["kind": "lead"]]),
+                    Entry(seq: 4, type: "side.speaks", fields: ["side": "mac", "protocol": 7])
+                ]
+                return try reply(["id": leadTask, "title": "Lead", "owner": "mac", "wanted": "mac",
+                                  "status": "idle", "space": space, "agent": try XCTUnwrap(body["agent"]), "role": ["kind": "lead"], "leadConversationV1": scope], status: 201)
+            case ("DELETE", _) where parts.first == "leads":
+                XCTAssertEqual(parts.last, generation)
+                XCTAssertEqual(request.value(forHTTPHeaderField: "X-Nirux-Source"), secret)
+                deletes += 1
+                return try reply([:], status: 204)
+            default: break
+            }
+            if parts.first == "tasks" {
+                XCTAssertEqual(parts[1], leadTask)
+                XCTAssertEqual(request.value(forHTTPHeaderField: "X-Nirux-Source"), secret)
+                XCTAssertEqual(request.value(forHTTPHeaderField: "X-Nirux-Lead"), generation)
+                if parts.last == "check" {
+                    checkedAnswers.append(try XCTUnwrap(body?["seq"] as? Int))
+                    try onCheckAnswer?()
+                    return try reply(["current": true])
+                }
+                parts[1] = "task_1"
+            }
         }
         if let picture = pictures[url.path], method == "GET" {
             return (picture, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "image/png"])!)
@@ -2898,12 +3288,17 @@ private final class JournalCloud {
                 guard let mode, let offered, let directText else { return try reply([:]) }
                 let message: [String: Any] = ["target": offered, "mode": mode, "id": directID, "text": directText, "images": []]
                 return try reply(["head": message])
+            case "check":
+                checks += 1
+                if expireClaim { return try reply(["error": "conversation unavailable"], status: 409) }
+                return try reply(["current": true])
             case "take":
                 takes += 1
                 try onTake?()
                 directText = nil
                 return try reply(["granted": true, "receipt": ["id": directID, "state": "claimed"]])
             case "finish":
+                try onFinish?(XCTUnwrap(body as? [String: String]))
                 let state = try XCTUnwrap(body["state"] as? String)
                 outcomes.append(state)
                 return try reply(["receipt": ["id": directID, "state": state]])
@@ -2912,7 +3307,7 @@ private final class JournalCloud {
         }
         switch (method, parts) {
         case ("GET", ["protocol"]):
-            return try reply(["version": version, "agentPresence": supportsPresence ? 1 : 0, "directMessagesV1": direct])
+            return try reply(["version": version, "phones": leads, "agentPresence": supportsPresence ? 1 : 0, "directMessagesV1": direct, "leadConversationV1": leads])
         case ("PUT", _) where parts.first == "agents":
             let secret = try XCTUnwrap(body?["secret"] as? String)
             let source = try XCTUnwrap(parts.last)

@@ -109,7 +109,7 @@ public enum TurnProse {
 extension TurnProse {
     /// Protocol 7 reports a turn boundary, even for an acknowledgement. Only
     /// the closing prose (possibly followed by choices) can ask for input.
-    static func asksForReply(_ message: String) -> Bool {
+    public static func asksForReply(_ message: String) -> Bool {
         for line in linesFromTheEnd(of: message) {
             guard line.kind == .prose else { continue }
             let item = listItemText(line.trimmed)

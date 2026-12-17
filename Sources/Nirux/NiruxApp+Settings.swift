@@ -607,6 +607,7 @@ extension NiruxApp {
     func writeCloudServer(_ server: URL?) -> Bool {
         guard Persistence.updateSettings(liveLayout: shell?.persistedState(), { $0.cloudServer = server?.absoluteString }) else { return false }
         if let center = shell?.cloudJournalCenter {
+            shell?.stopSharingLeads()
             center.server = (server, Date())
             center.tokenReads.values.forEach { $0.cancel() }
             center.tokenReads = [:]

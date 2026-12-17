@@ -22,8 +22,7 @@ struct ReplySheet: View {
     }
 
     private var current: NiruxCloud.TaskSummary? {
-        guard let visit, visit == list.notes.readings.visit(request.task.id) else { return nil }
-        return list.tasks.first { $0.id == request.task.id }
+        list.readableTask(request.task, visit: visit)
     }
 
     var body: some View {
@@ -61,7 +60,8 @@ struct ReplySheet: View {
                 }
             }
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            ThreadTitle(task: task, activity: list.activity(task), replying: true).frame(maxWidth: .infinity)
+            ThreadTitle(task: task, activity: list.activity(task), replying: true, readOnly: availability == .readOnly)
+                .frame(maxWidth: .infinity)
             Group {
                 if inThread {
                     Menu("Thread options", systemImage: "ellipsis") {
@@ -88,7 +88,7 @@ struct ReplySheet: View {
             ScrollView {
                 if case .reply(let said) = wait.ask {
                     ThreadMessage(
-                        author: task.role?.kind == .agent ? task.title : task.agentName,
+                        author: task.role != nil ? task.title : task.agentName,
                         text: said ?? "The agent is waiting for your reply.", question: availability == .open,
                         latest: sequence == live.history.latestReply
                     )

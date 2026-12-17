@@ -62,7 +62,8 @@ struct RecoveredEditor: View {
             if failure == nil { finished() }
         }
         return ThreadComposer(
-            state: state, note: failure ?? list.notes.failure, draft: text, photos: photos,
+            state: state, leadReadOnly: message.visit != nil && list.destination(message.task) == nil,
+            note: failure ?? list.notes.failure, draft: text, photos: photos,
             choose: { _ in }, viewQuestion: nil,
             action: draft.address.mode == .resume ? .resumeAndSend(submit) : .send(submit)
         ) {

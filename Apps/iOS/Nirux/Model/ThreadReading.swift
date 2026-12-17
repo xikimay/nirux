@@ -17,26 +17,35 @@ final class ThreadReadings {
         let space: String?
         let target: UUID?
         let binding: String?
+        let leadVisit: UUID?
     }
 
     private var destinations: [String: Destination] = [:]
     private var visits: [String: UUID] = [:]
     @ObservationIgnored private var marks: [String: ThreadMark] = [:]
 
-    func reconcile(tasks: [NiruxCloud.TaskSummary], identities: [String: String]) {
+    func reconcile(tasks: [NiruxCloud.TaskSummary], identities: [String: String], leads: [String: TaskList.LeadVisit] = [:]) {
         let current = tasks.reduce(into: [String: Destination]()) { result, task in
+            let lead = leads[task.id]
+            guard !task.requiresLeadAccess || lead != nil else { return }
             result[task.id] = Destination(
                 agent: task.agent, owner: task.owner, role: task.role?.kind, space: task.space?.id,
-                target: task.directMessagesV1?.target, binding: identities[task.id]
+                target: lead?.scope.access.target ?? task.directMessagesV1?.target, binding: identities[task.id],
+                leadVisit: lead?.id
             )
         }
         guard current != destinations else { return }
         for id in destinations.keys where current[id] != destinations[id] {
-            visits[id] = nil
-            marks[id] = nil
+            withdraw(id)
         }
         destinations = current
-        for id in current.keys where visits[id] == nil { visits[id] = UUID() }
+        for (id, destination) in current where visits[id] == nil { visits[id] = destination.leadVisit ?? UUID() }
+    }
+
+    func withdraw(_ id: String) {
+        destinations[id] = nil
+        visits[id] = nil
+        marks[id] = nil
     }
 
     func visit(_ task: String) -> UUID? { visits[task] }
@@ -46,5 +55,16 @@ final class ThreadReadings {
     func remember(_ mark: ThreadMark?, in task: String, visit: UUID?) {
         guard let visit, visit == visits[task] else { return }
         marks[task] = mark
+    }
+}
+
+extension TaskList {
+    func readableTask(_ task: NiruxCloud.TaskSummary, visit: UUID?) -> NiruxCloud.TaskSummary? {
+        guard let visit, visit == notes.readings.visit(task.id),
+              let row = tasks.first(where: { $0.id == task.id }) else { return nil }
+        if row.requiresLeadAccess {
+            guard visits[task.id]?.id == visit, currentLead(task) else { return nil }
+        }
+        return row
     }
 }

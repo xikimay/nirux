@@ -34,16 +34,22 @@ final class LiveTask {
     /// server does), and one that fails without handing anything after a
     /// growing pause.
     func follow(through list: TaskList, activation: UUID?) async {
+        guard let activation else { return }
+        let visit = list.visits[id]
         var pause = Duration.zero
         while !Task.isCancelled, list.notes.isActive(activation) {
             try? await Task.sleep(for: pause)
             guard !Task.isCancelled, list.notes.isActive(activation) else { return }
             let before = journal.last?.seq ?? 0
             do {
-                let entries = try await list.link.call { [id] in try await $0.wholeJournal(id, after: before) }
+                let entries = try await list.readJournal(id, after: before, activation: activation, visit: visit)
                 guard !Task.isCancelled, list.notes.isActive(activation) else { return }
                 take(entries)
                 trouble = nil
+                if visit != nil {
+                    pause = .seconds(2)
+                    continue
+                }
                 let start = journal.last?.seq ?? 0
                 do {
                     try await list.link.call { [id] client in
@@ -60,6 +66,13 @@ final class LiveTask {
                 pause = .seconds(1)
             } catch {
                 guard !Task.isCancelled, list.notes.isActive(activation) else { return }
+                if let visit {
+                    if list.visits[id] == visit {
+                        list.withdrawLead(id)
+                        trouble = list.reading(error)
+                    }
+                    return
+                }
                 trouble = list.reading(error)
                 pause = (journal.last?.seq ?? 0) > before ? .seconds(1) : min(max(pause * 2, .seconds(1)), .seconds(30))
             }

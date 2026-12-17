@@ -5,21 +5,24 @@ struct ThreadTitle: View {
     let task: NiruxCloud.TaskSummary
     let activity: TaskList.Activity
     var replying = false
+    var readOnly = false
+    private var status: String { readOnly ? "Read-only" : activity.title }
     @Environment(\.dynamicTypeSize) private var size
     @AppStorage("animatesInterface") private var animates = true
 
     var body: some View {
         HStack(spacing: 8) {
-            if task.role?.kind == .agent {
+            if task.role != nil {
                 AgentBadge(
                     character: task.role?.character, state: activity.pose, side: 36,
-                    moves: animates && !replying && (activity == .working || activity == .asking)
+                    moves: animates && !replying && !readOnly && (activity == .working || activity == .asking),
+                    isLead: task.role?.kind == .lead
                 )
                 .padding(2)
                 .background { AgentPane(character: task.role?.character).clipShape(.circle) }
                 .accessibilityHidden(true)
             }
-            VStack(alignment: task.role?.kind == .agent ? .leading : .center, spacing: 1) {
+            VStack(alignment: task.role != nil ? .leading : .center, spacing: 1) {
                 Text(task.title).font(.headline).truncationMode(.middle)
                 let space = task.space?.name ?? "No Space"
                 if size.isAccessibilitySize {
@@ -30,8 +33,8 @@ struct ThreadTitle: View {
                         Text(space).fontWeight(.semibold).layoutPriority(1)
                         Text("· \(task.agentName)")
                         if !replying {
-                            Image(systemName: activity.symbol)
-                            Text(activity.title)
+                            Image(systemName: readOnly ? "lock" : activity.symbol)
+                            Text(status)
                         }
                     }
                     .font(.caption)
@@ -43,7 +46,7 @@ struct ThreadTitle: View {
             .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(task.title), \(task.space?.name ?? "No Space"), \(task.agentName), \(task.owner == .mac ? "Mac" : "Cloud"), \(activity.title)")
+        .accessibilityLabel("\(task.title), \(task.space?.name ?? "No Space"), \(task.agentName), \(task.owner == .mac ? "Mac" : "Cloud"), \(status)")
         .accessibilityAddTraits(.isHeader)
         .accessibilityShowsLargeContentViewer {
             VStack {
@@ -140,7 +143,7 @@ struct ThreadView: View {
             if navigation.reading == .latest { navigation.bottom() }
         }
         .sheet(isPresented: $navigation.searching) {
-            ThreadSearch(lines: lines, author: task.role?.kind == .agent ? task.title : task.agentName) {
+            ThreadSearch(lines: lines, author: task.role != nil ? task.title : task.agentName) {
                 navigation.searching = false
                 navigation.go(to: $0)
             }
@@ -175,7 +178,9 @@ struct ThreadView: View {
 
     private func delivery(_ line: ThreadHistory.Line) -> ThreadDelivery? {
         guard let id = line.message, let phase = line.phase else {
-            return live.history.receipts[line.moment.id].map(ThreadDelivery.reply)
+            let receipt = live.history.receipts[line.moment.id]
+            if task.requiresLeadAccess, receipt == .missed { return .uncertain }
+            return receipt.map(ThreadDelivery.reply)
         }
         guard recovered != nil else { return nil }
         let activation = list.notes.activation
@@ -183,6 +188,7 @@ struct ThreadView: View {
         let retry = { if list.notes.isActive(activation) { list.retryDirect(id) } }
         switch phase {
         case .local: return .pending(cancel: cancel)
+        case .unconfirmed: return list.sendingDirect.contains(task.id) ? .pending(cancel: nil) : .uncertain
         case .cancelling:
             if case .retry(let reason) = list.directProblem(id) {
                 return .failed(reason: reason, retry: retry)
@@ -246,7 +252,7 @@ struct ThreadView: View {
             }
         case .said(let seq, .agent, let text, let images):
             ThreadMessage(
-                author: task.role?.kind == .agent ? task.title : task.agentName, text: text,
+                author: task.role != nil ? task.title : task.agentName, text: text,
                 question: state.question.flatMap { live.history.questions[$0.id] } == seq,
                 latest: seq == live.history.latestReply, line: line.id
             )
