@@ -35,6 +35,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             "testWhatItKnowsCommand": [NiruxShellView.whatItKnowsTitle],
             "testKeepAnEyeCommands": [NiruxShellView.keepAnEyeTitle, NiruxShellView.stopKeepingAnEyeTitle],
             "testFindSpaceDefaults": ["Space Defaults…"],
+            "testSpaceEditors": ["Space Brief…", "Task Templates…"],
             "testProjectMemoryCommand": ["Space Memory…"],
             "testResumeAllAgentsCommand": ["Resume All Sessions"],
             "testCloseFinishedTasksWithAnEmptyList": [NiruxShellView.closeFinishedTasksTitle],
@@ -374,6 +375,11 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             XCTAssertEqual(panel.tabTitle?.superview?.subviews.compactMap { ($0 as? NSTextField)?.stringValue }, ["What Health knows"])
             let model = try XCTUnwrap(panel.model)
             XCTAssertEqual(model.knowledge.count(.whenRelevant), 0, "no notes yet")
+            XCTAssertEqual(panel.addButton?.isHidden, false)
+            XCTAssertEqual(panel.editButton?.isHidden, true)
+            XCTAssertEqual(panel.deleteButton?.isHidden, true)
+            XCTAssertEqual(panel.openButton?.isHidden, true)
+            XCTAssertEqual(panel.searchField?.accessibilityLabel(), "Filter memory for Health")
             XCTAssertEqual(ProjectMemoryPanel.emptyText(model: model, filtered: false), "Health has no notes yet.", "no Claude in its terminal")
             // The tab says why it lists nothing: the window goes by the space's name again.
             try XCTUnwrap(harness.shell.spaceSettings).showMemoryPlaceholder("Nothing to read")
@@ -805,6 +811,9 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             harness.waitUntil("the memory panel again") { panel.isVisible && panel.rows.count == 5 }
             for _ in 0..<4 { harness.press(.down, in: field.window) }
             XCTAssertEqual(panel.selectedEntry?.title, "Gone")
+            XCTAssertEqual(panel.editButton?.isHidden, true)
+            XCTAssertEqual(panel.deleteButton?.isHidden, false)
+            XCTAssertEqual(panel.openButton?.isHidden, false)
             harness.press(.returnKey, in: field.window)
             harness.waitUntil("MEMORY.md in the editor") { editor.activePath == memory + "/MEMORY.md" }
             XCTAssertEqual(workspace.columns.compactMap(\.editorColumn).count, 1)
@@ -1291,6 +1300,43 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
 
     // MARK: - Setup
 
+    func testSpaceEditors() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let spaceID = shell.activeProfileID
+            harness.runPaletteCommand("Space Brief…")
+            let settings = try XCTUnwrap(shell.spaceSettings)
+            XCTAssertEqual(settings.spaceID, spaceID)
+            XCTAssertEqual(settings.selectedTab, .brief)
+            XCTAssertEqual(settings.brief.textView.accessibilityLabel(), "brief")
+            settings.panel?.performClose(nil)
+
+            harness.runPaletteCommand("Task Templates…")
+            let section = try XCTUnwrap(shell.spaceSettings)
+            XCTAssertEqual(section.spaceID, spaceID)
+            XCTAssertEqual(section.selectedTab, .templates)
+            let pane = section.templates
+            XCTAssertEqual(pane.textView.accessibilityLabel(), "task templates")
+            XCTAssertTrue(pane.statusLabel.stringValue.contains("built-in"))
+            XCTAssertTrue(pane.explanationLabel.stringValue.contains("## Name"))
+            pane.textView.string = "## Fix\nAdd a regression test."
+            pane.textDidChange(Notification(name: NSText.didChangeNotification))
+            let window = try XCTUnwrap(section.panel)
+            XCTAssertTrue(window.makeFirstResponder(pane.textView))
+            let save = try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: "s", charactersIgnoringModifiers: "s",
+                isARepeat: false, keyCode: 1
+            ))
+            XCTAssertTrue(window.performKeyEquivalent(with: save))
+            XCTAssertEqual(TaskTemplates.load(spaceID: spaceID).map(\.name), ["Fix"])
+            pane.load()
+            XCTAssertTrue(pane.statusLabel.isHidden)
+            XCTAssertFalse(pane.isDirty)
+            window.performClose(nil)
+        }
+    }
+
     func testFindSpaceDefaults() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -1308,6 +1354,10 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             XCTAssertEqual(matches("snap").first, "Resize Column (Cycle Width)")
             XCTAssertEqual(matches("Share Lead thread…").first, "Space Defaults…")
             XCTAssertEqual(matches("Use Sonnet for alerts").first, "Open Settings")
+            XCTAssertEqual(matches("brief.md").first, "Space Brief…")
+            XCTAssertEqual(matches("task-templates.md").first, "Task Templates…")
+            XCTAssertEqual(matches("space memory").first, "Space Memory…")
+            XCTAssertEqual(matches("Summarize missed updates").first, "Open Settings")
             let defaults = try XCTUnwrap(commands.first { $0.title == "Space Defaults…" })
             for query in ["task budget", "Lead card", "Lead conversation", "Share Lead thread", "iPhone", "environment"] {
                 XCTAssertNotNil(PaletteRanking.score(query: query, candidate: defaults.rankingCandidate), query)

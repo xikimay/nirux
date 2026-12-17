@@ -25,6 +25,7 @@ final class SpaceFileEditorPane: NSObject, NSTextViewDelegate {
         let write: (String) throws -> Void
         /// The text shown while the file doesn't exist.
         let template: () -> String
+        var missingHint: String? = nil
         /// What the text weighs, beside the buttons (the brief's size); nil
         /// shows nothing.
         var sizeNote: ((String) -> (text: String, color: NSColor, toolTip: String))? = nil
@@ -42,7 +43,7 @@ final class SpaceFileEditorPane: NSObject, NSTextViewDelegate {
     let view = NSView()
     let textView = NSTextView()
     let explanationLabel = NSTextField(wrappingLabelWithString: "")
-    let statusLabel = NSTextField(labelWithString: "")
+    let statusLabel = NSTextField(wrappingLabelWithString: "")
     let sizeLabel = NSTextField(labelWithString: "")
     let saveButton = NSButton(title: "Save", target: nil, action: nil)
     let revertButton = NSButton(title: "Revert", target: nil, action: nil)
@@ -56,6 +57,7 @@ final class SpaceFileEditorPane: NSObject, NSTextViewDelegate {
     /// The text as last loaded or saved: typing anything else makes the
     /// pane dirty.
     private var baseline = ""
+    private var clearStatusOnEdit = false
 
     /// Saved; in a sheet, the sheet should close.
     var onSaved: (() -> Void)?
@@ -85,6 +87,7 @@ final class SpaceFileEditorPane: NSObject, NSTextViewDelegate {
     func replaceSource(_ source: Source) {
         self.source = source
         explanationLabel.stringValue = source.explanation
+        textView.setAccessibilityLabel(source.documentName)
         if !isDirty { load() }
     }
 
@@ -96,7 +99,7 @@ final class SpaceFileEditorPane: NSObject, NSTextViewDelegate {
         switch contents {
         case .missing:
             baseline = source.template()
-            setStatus("")
+            setStatus(source.missingHint ?? "")
         case .text(let text):
             baseline = text
             setStatus("")
@@ -114,11 +117,14 @@ final class SpaceFileEditorPane: NSObject, NSTextViewDelegate {
     private func updateSize() {
         guard let note = source.sizeNote?(textView.string) else {
             sizeLabel.stringValue = ""
+            sizeLabel.toolTip = nil
+            sizeLabel.setAccessibilityHelp(nil)
             return
         }
         sizeLabel.stringValue = note.text
         sizeLabel.textColor = note.color
         sizeLabel.toolTip = note.toolTip
+        sizeLabel.setAccessibilityHelp(note.toolTip)
     }
 
     @objc func revert() {
@@ -150,7 +156,7 @@ final class SpaceFileEditorPane: NSObject, NSTextViewDelegate {
         // A setup script with only comments is deleted: the template shows.
         if contents == .missing { textView.string = source.template() }
         baseline = textView.string
-        setStatus("Saved.")
+        setStatus("Saved.", clearOnEdit: true)
         updateButtons()
         onSaved?()
         return true
@@ -159,10 +165,9 @@ final class SpaceFileEditorPane: NSObject, NSTextViewDelegate {
     private func askToReplaceChangedFile() {
         guard let window = view.window else { return }
         let alert = NSAlert()
-        alert.messageText = "The \(documentName) changed on disk"
-        alert.informativeText = "It changed since you opened it, perhaps edited by an agent. Replace it with your text, "
-            + "or keep editing (Revert shows what it holds now)."
-        alert.addButton(withTitle: "Replace")
+        alert.messageText = "Replace the \(documentName) on disk?"
+        alert.informativeText = "The file changed since you opened it. Replacing it discards those changes."
+        alert.addButton(withTitle: "Replace").hasDestructiveAction = true
         alert.addButton(withTitle: "Keep Editing")
         askInSheet(alert, window) { [weak self] response in
             guard let self, response == .alertFirstButtonReturn else { return }
@@ -175,10 +180,11 @@ final class SpaceFileEditorPane: NSObject, NSTextViewDelegate {
         let current = source.read()
         guard current != contents else { return }
         if isDirty {
-            setStatus("The \(documentName) changed on disk: Save replaces it, Revert shows it.".asWarning, color: .niruxWarning)
+            let revert = mode == .tab ? " Revert discards your edits and reloads the file." : ""
+            setStatus(("File changed on disk. Save asks before replacing it." + revert).asWarning, color: .niruxWarning)
         } else {
             load(current)
-            setStatus("Updated: the file changed on disk.")
+            if case .text = current { setStatus("Reloaded from disk.", clearOnEdit: true) }
         }
     }
 
@@ -199,7 +205,7 @@ final class SpaceFileEditorPane: NSObject, NSTextViewDelegate {
     }
 
     func textDidChange(_ notification: Notification) {
-        if statusLabel.stringValue == "Saved." { setStatus("") }
+        if clearStatusOnEdit { setStatus("") }
         updateButtons()
     }
 
@@ -209,8 +215,10 @@ final class SpaceFileEditorPane: NSObject, NSTextViewDelegate {
         revertButton.isEnabled = mode == .sheet || isDirty
     }
 
-    private func setStatus(_ text: String, color: NSColor = .secondaryLabelColor) {
+    private func setStatus(_ text: String, color: NSColor = .secondaryLabelColor, clearOnEdit: Bool = false) {
+        clearStatusOnEdit = clearOnEdit
         statusLabel.stringValue = text
+        statusLabel.isHidden = text.isEmpty
         statusLabel.textColor = color
         statusLabel.toolTip = text.isEmpty ? nil : text
     }
@@ -231,6 +239,7 @@ final class SpaceFileEditorPane: NSObject, NSTextViewDelegate {
         scroll.autohidesScrollers = true
         scroll.borderType = .bezelBorder
         textView.isRichText = false
+        textView.setAccessibilityLabel(source.documentName)
         textView.allowsUndo = true
         textView.usesFindBar = true
         textView.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
@@ -250,12 +259,19 @@ final class SpaceFileEditorPane: NSObject, NSTextViewDelegate {
         scroll.documentView = textView
 
         statusLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        statusLabel.lineBreakMode = .byTruncatingTail
-        statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        statusLabel.preferredMaxLayoutWidth = Self.size.width - 48
+        let editor = NSStackView(views: [scroll, statusLabel])
+        editor.orientation = .vertical
+        editor.alignment = .leading
+        editor.spacing = 8
         sizeLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         sizeLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
 
         revertButton.title = mode == .sheet ? "Cancel" : "Revert"
+        if mode == .tab {
+            revertButton.toolTip = "Discard your edits and reload the file"
+            revertButton.setAccessibilityHelp(revertButton.toolTip)
+        }
         revertButton.bezelStyle = .rounded
         revertButton.target = self
         revertButton.action = #selector(revertAction(_:))
@@ -266,7 +282,7 @@ final class SpaceFileEditorPane: NSObject, NSTextViewDelegate {
         saveButton.keyEquivalent = "s"
         saveButton.keyEquivalentModifierMask = .command
 
-        for subview in [explanationLabel, scroll, sizeLabel, statusLabel, revertButton, saveButton] as [NSView] {
+        for subview in [explanationLabel, editor, sizeLabel, revertButton, saveButton] as [NSView] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(subview)
         }
@@ -276,10 +292,11 @@ final class SpaceFileEditorPane: NSObject, NSTextViewDelegate {
             explanationLabel.topAnchor.constraint(equalTo: view.topAnchor, constant: 18),
             explanationLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
             explanationLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
-            scroll.topAnchor.constraint(equalTo: explanationLabel.bottomAnchor, constant: 10),
-            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
-            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
-            scroll.bottomAnchor.constraint(equalTo: saveButton.topAnchor, constant: -14),
+            editor.topAnchor.constraint(equalTo: explanationLabel.bottomAnchor, constant: 10),
+            editor.leadingAnchor.constraint(equalTo: explanationLabel.leadingAnchor),
+            editor.trailingAnchor.constraint(equalTo: explanationLabel.trailingAnchor),
+            editor.bottomAnchor.constraint(equalTo: saveButton.topAnchor, constant: -14),
+            scroll.widthAnchor.constraint(equalTo: editor.widthAnchor),
             saveButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
             saveButton.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -18),
             saveButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 84),
@@ -288,13 +305,7 @@ final class SpaceFileEditorPane: NSObject, NSTextViewDelegate {
             revertButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 84),
             sizeLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
             sizeLabel.centerYAnchor.constraint(equalTo: saveButton.centerYAnchor),
-            // After the size, when the file has one.
-            statusLabel.leadingAnchor.constraint(
-                equalTo: source.sizeNote == nil ? view.leadingAnchor : sizeLabel.trailingAnchor,
-                constant: source.sizeNote == nil ? 24 : 12
-            ),
-            statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: revertButton.leadingAnchor, constant: -12),
-            statusLabel.centerYAnchor.constraint(equalTo: saveButton.centerYAnchor)
+            sizeLabel.trailingAnchor.constraint(lessThanOrEqualTo: revertButton.leadingAnchor, constant: -12)
         ])
     }
 }
@@ -330,14 +341,11 @@ extension SpaceFileEditorPane.Source {
         guard let url = SpaceBrief.briefURL(spaceID: spaceID, stateDirectory: stateDirectory) else { return nil }
         return Self(
             documentName: "brief",
-            explanation: "Goals, priorities and workflow rules every Claude and Codex session started in this space reads. "
-                + "New sessions get it once saved. Keep it short: it goes with every request. "
-                + "Text inside <!-- --> isn’t sent.",
+            explanation: "New Claude and Codex sessions here send the saved brief with each request, excluding <!-- comments -->.",
             read: { .read(url) },
             write: { try writeText($0, to: url) },
             template: { SpaceBrief.template(spaceName: spaceName) },
             sizeNote: { text in
-                // Short: the status after it needs the room.
                 LearnedRuleSheet.sizeText(
                     before: LearnedRules.characterCount(of: text), after: nil, max: SpaceBrief.maxCharacters, prefix: "", unit: ""
                 )
@@ -350,11 +358,11 @@ extension SpaceFileEditorPane.Source {
         guard let url = TaskTemplates.fileURL(spaceID: spaceID, stateDirectory: stateDirectory) else { return nil }
         return Self(
             documentName: "task templates",
-            explanation: "Ways of working New Task… offers, one “## Name” section each: the one picked goes into the "
-                + "task’s handover, after its description. Until you save, New Task… offers these defaults.",
+            explanation: "Start each template with “## Name”. New Task adds the chosen section after the task description.",
             read: { .read(url) },
             write: { try writeText($0, to: url) },
-            template: { TaskTemplates.template(spaceName: spaceName) }
+            template: { TaskTemplates.template(spaceName: spaceName) },
+            missingHint: "New Task uses the built-in templates until you save."
         )
     }
 
@@ -362,8 +370,8 @@ extension SpaceFileEditorPane.Source {
     static func setupScript(url: URL, anchorName: String) -> Self {
         Self(
             documentName: "setup script",
-            explanation: "Runs once, with /bin/sh -e and no input, in each new worktree of \(anchorName) that Nirux "
-                + "makes for you, before the agent starts. Keep it idempotent. Saving only comments removes it.",
+            explanation: "Runs once before the agent in each new \(anchorName) worktree Nirux creates (/bin/sh -e, no input). "
+                + "Make it safe to repeat. Saving only comments removes it.",
             // Never through a link: a new worktree doesn't run one either.
             read: { .read(url, maxBytes: SpaceSetupScript.maxFileBytes, followingLinks: false) },
             write: { try SpaceSetupScript.save($0, to: url) },

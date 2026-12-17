@@ -189,15 +189,15 @@ final class ProjectMemoryPreview: NSView {
         case .rule:
             guard let (file, rule) = knowledge.rule(of: entry) else { return }
             meta.append(entry.scope == .team
-                ? "In the repository’s \(file.label): change it there, in a commit"
-                : "Every session Nirux starts in this space gets it")
+                ? "Edit and commit \(file.label) in the repository"
+                : "New Claude and Codex sessions in this space")
             body = Self.text(of: rule.text, in: knowledge.memory)
             let lines = rule.lines.count == 1 ? "line \(rule.lines.lowerBound)" : "lines \(rule.lines.lowerBound)–\(rule.lines.upperBound)"
             sourceLabel.stringValue = "Source: \(file.label), \(lines)"
             sourceLabel.toolTip = file.url.path
         case .memory:
             guard let memory = knowledge.memory(of: entry), let contents = knowledge.memory else { return }
-            meta.append(location.disabledBy == nil ? "Claude Code reads it when it needs it" : "Unused while auto-memory is off")
+            meta.append(location.disabledBy == nil ? "Claude Code" : "Unused while auto-memory is off")
             if let type = memory.type { meta.append(type.lowercased()) }
             if let modified = memory.modified { meta.append(Self.dateFormatter.string(from: modified)) }
             if let line = memory.indexLine {
@@ -222,11 +222,10 @@ final class ProjectMemoryPreview: NSView {
             }
             sourceLabel.toolTip = contents.directory.appendingPathComponent(memory.fileName).path
         case .missingFile(let line):
-            meta.append("Its file is gone")
+            meta.append("Missing file")
             description = line.hook
             body = NSAttributedString(
-                string: "\(ProjectMemory.indexFileName) lists \(line.fileName), which isn’t in Claude Code’s memory folder: "
-                    + "sessions read this line but find nothing behind it.",
+                string: "\(ProjectMemory.indexFileName) lists \(line.fileName), but Claude Code can’t find it in the memory folder.",
                 attributes: Self.bodyAttributes
             )
             sourceLabel.stringValue = "Source: \(ProjectMemory.indexFileName), line \(line.number)"
@@ -272,6 +271,7 @@ final class ProjectMemoryPreview: NSView {
             }
         }
         metaLabel.stringValue = meta.joined(separator: " · ")
+        metaLabel.toolTip = metaLabel.stringValue
         descriptionLabel.stringValue = description
         descriptionLabel.isHidden = description.isEmpty
         textView.textStorage?.setAttributedString(body)

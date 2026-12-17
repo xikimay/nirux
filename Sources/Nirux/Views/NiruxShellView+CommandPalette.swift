@@ -156,7 +156,8 @@ extension NiruxShellView {
             },
             PaletteAction(
                 icon: .symbol(Theme.Symbol.projectMemory), title: "Space Memory…",
-                subtitle: "What Claude Code remembers about this repository", shortcut: nil
+                subtitle: "Brief rules, team files and Claude Code notes", shortcut: nil,
+                aliases: ["What Claude Code remembers about this repository", "Space Settings Memory"]
             ) { [weak self] in
                 self?.showProjectMemory()
             },
@@ -264,6 +265,22 @@ extension NiruxShellView {
                 self?.showOnboardingChecklist()
             },
             PaletteAction(
+                icon: .symbol(SpaceSettingsSection.Tab.brief.symbol), title: "Space Brief…",
+                subtitle: "Instructions for new Claude and Codex sessions", shortcut: nil,
+                aliases: ["Space Settings Brief", "Edit brief.md"]
+            ) { [weak self] in
+                guard let self else { return }
+                showSpaceSettings(profileID: activeProfileID, tab: .brief)
+            },
+            PaletteAction(
+                icon: .symbol(SpaceSettingsSection.Tab.templates.symbol), title: "Task Templates…",
+                subtitle: "Edit templates for New Task in this space", shortcut: nil,
+                aliases: ["Space Settings Templates", "Edit task-templates.md"]
+            ) { [weak self] in
+                guard let self else { return }
+                showSpaceSettings(profileID: activeProfileID, tab: .templates)
+            },
+            PaletteAction(
                 icon: .symbol("slider.horizontal.3"), title: "Space Defaults…",
                 subtitle: "Agents, task budget and sharing", shortcut: nil,
                 aliases: [
@@ -281,7 +298,8 @@ extension NiruxShellView {
                     "Agent launch modes, Missions and notifications", "Keep Mac awake",
                     "Claude Code permissions", "Animate the interface", "Terminal opacity", "Usage limits",
                     "Nirux Cloud settings", "Pair iPhone", "Devices", "Service token", "Smarter alerts with Sonnet",
-                    "Use Sonnet for alerts and task status"
+                    "Use Sonnet for alerts and task status", "Summarize missed updates", "Warn about usage limits",
+                    "Resume agents on launch", "Open files in", "Keep Mac awake for pull request checks"
                 ]
             ) {
                 NSApp.sendAction(#selector(NiruxApp.showSettings(_:)), to: nil, from: nil)
