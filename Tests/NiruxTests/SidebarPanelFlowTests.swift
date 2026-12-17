@@ -17,7 +17,7 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
         kind: .sidebarMenuItem,
         tests: [
             "testWorkspaceMenuItems": [
-                "Focus Column", "Close Column", "Close Workspace", "Clean Up Worktree…", "View/Edit Context…",
+                "Focus Column", "Close Column", "Close Workspace", "Clean Up Worktree…", "Edit Context…",
                 "Rename Workspace"
             ],
             "testOrganizeMenuItems": ["Organize"],
@@ -121,7 +121,7 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
                 "Review Branch", "Ask Agent Why CI Failed", "Rerun Failed CI Jobs…",
                 NiruxShellView.keepTitle, NiruxShellView.discardTitle, "",
                 "Resume with…", "Effort", NiruxShellView.promoteToLeadTitle, NiruxShellView.promoteToAgentTitle, "New Sub-task…", "Organize", "",
-                "Rename Workspace", "View/Edit Context…", SidebarView.addRuleTitle, "",
+                "Rename Workspace", "Edit Context…", SidebarView.addRuleTitle, "",
                 "Clean Up Worktree…", "Close Workspace"
             ])
             // The folder is gone: Clean Up comes up among the state actions,
@@ -792,7 +792,7 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
         }
     }
 
-    /// "Add a Rule to the Brief…": the sheet, where it was learned filled
+    /// "Add Rule to Brief…": the sheet, where it was learned filled
     /// with the task's branch; Add writes the rule into its space's brief.
     func testAddRuleMenuItem() throws {
         try UIFlowHarness.run { harness in
@@ -828,7 +828,7 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
                 return shell.sidebar.workspaceActionMenu(workspaceIndex: index, columnIndex: column)
             }
 
-            harness.perform(["View/Edit Context…"], in: try menu(for: workspace))
+            harness.perform(["Edit Context…"], in: try menu(for: workspace))
             let nextStep = try XCTUnwrap(harness.waitForField(placeholder: "What should happen next?"))
             let contextPanel = try XCTUnwrap(nextStep.window)
             nextStep.stringValue = "Ship the harness"

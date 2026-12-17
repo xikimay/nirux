@@ -29,7 +29,7 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
     private var alertsOff = false
 
     func silence(for id: String) -> String? {
-        unregistered ?? serverSilent[id] ?? (alertsOff ? "Notifications are off for Nirux: turn them on in Settings › Notifications › Nirux." : nil)
+        unregistered ?? serverSilent[id] ?? (alertsOff ? "Enable alerts in Settings › Notifications › Nirux." : nil)
     }
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
@@ -45,7 +45,7 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
     }
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) {
-        unregistered = "iOS gave Nirux no address to ring this iPhone at: \(error.localizedDescription)"
+        unregistered = "Couldn’t register for notifications. \(error.localizedDescription)"
     }
 
     func register(_ list: TaskList) async {
@@ -133,7 +133,7 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
     }
 
     private func answer(_ command: NiruxCloud.Command, ring: PhoneRing) async {
-        let awake = Awake { Self.note("Nirux may not have answered. Open the task to check.", for: command, ring: ring) }
+        let awake = Awake { Self.note("Answer unconfirmed. Check the task.", for: command, ring: ring) }
         defer { awake.end() }
         let store = PhoneStore()
         guard let list = phone.list(for: ring) else { return }
@@ -144,9 +144,9 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
             )
             switch result {
             case .sent: return
-            case .answeredBefore(let earlier): said = "This wait already had your answer: \(earlier)."
-            case .closed: said = "This request is no longer available. Open the conversation to check."
-            case .needsOwner: said = "Allowing a push or a merge takes Face ID: open the task to allow it."
+            case .answeredBefore(let earlier): said = "Previous answer was \(earlier)."
+            case .closed: said = "Request unavailable. Check the thread."
+            case .needsOwner: said = "Open the task to approve a push or merge with Face ID or your passcode."
             }
         } catch {
             said = "Nirux couldn’t answer: \(list.reading(error))"

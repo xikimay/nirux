@@ -230,7 +230,7 @@ final class SettingsWindowTests: XCTestCase {
 
             shell.showTurnReadingOfferIfDue(now: dayLater)
             let card = try XCTUnwrap(shell.turnReadingOfferCard)
-            XCTAssertTrue(card.text.contains("Smarter alerts"))
+            XCTAssertTrue(card.text.contains("Claude alerts and task status"))
             XCTAssertIdentical(card.superview, shell)
             try withTurnReadingDoubles {
                 card.primaryButton.performClick(nil)

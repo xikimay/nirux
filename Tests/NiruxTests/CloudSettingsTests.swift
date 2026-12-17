@@ -185,7 +185,7 @@ final class CloudSettingsTests: XCTestCase {
         }
     }
 
-    /// ⌘P › Add a Device…: Settings › Nirux Cloud, with the pairing sheet over it.
+    /// ⌘P › Pair iPhone…: Settings › Nirux Cloud, with the pairing sheet over it.
     @MainActor
     func testAddADeviceShowsThePairingSheetOverSettings() throws {
         try withCloudSettings(saved: server) { app, pane, _ in
@@ -288,11 +288,14 @@ final class CloudSettingsTests: XCTestCase {
     func testOpenNiruxCloudShowsOnlyOnceAServerIsSaved() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
-            XCTAssertNil(shell.columnPaletteActions().first { $0.title == "Open Nirux Cloud" || $0.title == "Add a Device…" })
+            XCTAssertNil(shell.columnPaletteActions().first { $0.title == "Open Nirux Cloud" || $0.title == "Pair iPhone…" })
             XCTAssertTrue(Persistence.updateSettings(liveLayout: shell.persistedState()) { $0.cloudServer = "http://localhost:9" })
             let open = try XCTUnwrap(shell.columnPaletteActions().first { $0.title == "Open Nirux Cloud" })
             XCTAssertEqual(open.subtitle, "localhost:9")
-            XCTAssertNotNil(shell.columnPaletteActions().first { $0.title == "Add a Device…" })
+            let pair = try XCTUnwrap(shell.columnPaletteActions().first { $0.title == "Pair iPhone…" })
+            for query in ["Add a Device", "QR code", "Pair iPhone", "localhost:9"] {
+                XCTAssertNotNil(PaletteRanking.score(query: query, candidate: pair.rankingCandidate), query)
+            }
             open.action()
             let workspace = try XCTUnwrap(shell.activeWorkspace)
             let page = URL(string: try XCTUnwrap(workspace.columns[safe: workspace.focusedIndex]?.webViewColumn?.currentURL))

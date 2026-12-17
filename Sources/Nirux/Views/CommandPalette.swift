@@ -11,6 +11,7 @@ struct PaletteAction {
     /// its subtitle. A workspace's title, branch, space and folder, inactive
     /// ones below the active ones that match as well.
     var ranking: PaletteRanking.Candidate?
+    var aliases: [String] = []
     /// Shown on the right instead of a shortcut: a workspace's agent state.
     var badge: PaletteBadge?
     /// The title dimmed: an inactive workspace.
@@ -20,7 +21,7 @@ struct PaletteAction {
     let action: () -> Void
 
     var rankingCandidate: PaletteRanking.Candidate {
-        ranking ?? PaletteRanking.Candidate(title: title, keys: [subtitle])
+        ranking ?? PaletteRanking.Candidate(title: title, keys: [subtitle] + aliases)
     }
 }
 
@@ -805,7 +806,7 @@ final class CommandPalette: NSObject {
     // MARK: - Filtering
 
     var actionsPlaceholder: String {
-        sections.isEmpty ? "Type a command..." : "Type a command, a workspace or a session..."
+        sections.isEmpty ? "Type a command..." : "Find commands, workspaces or sessions…"
     }
 
     /// The actions, first: at equal standing a query ranks them above the

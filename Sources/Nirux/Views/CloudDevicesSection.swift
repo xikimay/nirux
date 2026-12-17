@@ -1,7 +1,7 @@
 import AppKit
 
-/// Settings › Nirux Cloud › Devices: the phones' service token, Add a
-/// Device…, and the phones paired with the server, each with Remove…. A
+/// Settings › Nirux Cloud › Devices: the phones' service token, Pair
+/// iPhone…, and the phones paired with the server, each with Remove…. A
 /// phone gets in with a token of its own, never the Mac's: its QR code
 /// carries the phones' one, which stays in the Keychain like the Mac's. The
 /// list asks the server only while the pane shows.
@@ -12,7 +12,8 @@ final class CloudDevicesSection: NSObject {
     let phoneIDField = NSTextField()
     let phoneSecretField = NSSecureTextField()
     let saveButton = NSButton(title: "Save", target: nil, action: nil)
-    let addButton = NSButton(title: "Add a Device…", target: nil, action: nil)
+    static let pairTitle = "Pair iPhone…"
+    let addButton = NSButton(title: CloudDevicesSection.pairTitle, target: nil, action: nil)
     let list = DeviceList()
     let statusLabel = SettingsForm.hint("")
     private(set) lazy var views = build()
@@ -203,7 +204,7 @@ final class CloudDevicesSection: NSObject {
         guard let window = list.window else { return answer(false) }
         let alert = NSAlert()
         alert.messageText = "Remove “\(device.name ?? "this phone")”?"
-        alert.informativeText = "It loses access to Nirux Cloud at once. To pair it again, add it with a new QR code."
+        alert.informativeText = "Access to this server ends immediately. Pair again with a new QR code to restore it."
         alert.addButton(withTitle: "Remove")
         alert.addButton(withTitle: "Cancel")
         alert.beginSheetModal(for: window) { answer($0 == .alertFirstButtonReturn) }
@@ -270,13 +271,14 @@ final class CloudDevicesSection: NSObject {
         return [
             SettingsForm.header("Devices"),
             SettingsForm.hint(
-                "Pair your iPhone with this server: Add a Device… shows a QR code to scan with the Nirux app, then you "
-                    + "allow it here once both screens show the same code. Phones get in with a service token of their "
-                    + "own, never this Mac’s: make a second one in Zero Trust › Access › Service credentials, add it to "
-                    + "the same Service Auth policy, set it on the server (nirux-cloud’s deploy/README.md, Phones), "
-                    + "then enter it here. When this pane opens, Nirux asks the server which phones are paired."
+                "Use a separate phone token, never this Mac’s. Add it to the same Service Auth policy and configure it on "
+                    + "the server (deploy/README.md, Phones). This pane requests the paired phones list."
             ),
-            grid, buttons, list, statusLabel
+            grid, buttons,
+            SettingsForm.hint(
+                "Pairing lets an iPhone view and answer shared tasks. Share the Lead thread separately in Space Settings › Defaults."
+            ),
+            list, statusLabel
         ]
     }
 }

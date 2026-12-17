@@ -5,7 +5,7 @@ import AppKit
 extension NiruxShellView {
     func columnPaletteActions() -> [PaletteAction] {
         let openBrowser = PaletteAction(
-            icon: .symbol("globe"), title: "Open Browser", subtitle: "Open a URL in a new WebView column",
+            icon: .symbol("globe"), title: "Open Browser", subtitle: "Open a URL in a new column",
             shortcut: .openBrowser
         ) { [weak self] in
             self?.commandPalette?.switchToURLMode()
@@ -23,7 +23,7 @@ extension NiruxShellView {
         ]
         let openTestBrowser = PaletteAction(
             icon: .symbol(Theme.Symbol.testBrowser), title: "Open Isolated Test Browser",
-            subtitle: "Test a local app with cookies and storage scoped to this task",
+            subtitle: "Local app · Cookies and storage isolated to this task",
             shortcut: nil
         ) { [weak self] in
             self?.openIsolatedTestBrowser()
@@ -32,7 +32,7 @@ extension NiruxShellView {
         let openBoard = !showsBoard(inSpace: activeProfileID) ? [] : [
             PaletteAction(
                 icon: .symbol("tablecells"), title: "Open Board",
-                subtitle: "Branches, agents and pull requests of the current space",
+                subtitle: "Branches, agents and pull requests",
                 shortcut: .board
             ) { [weak self] in
                 self?.openProjectBoard()
@@ -47,46 +47,46 @@ extension NiruxShellView {
             },
             PaletteAction(
                 icon: .symbol("arrow.left.and.right"), title: "Resize Column (Cycle Width)",
-                subtitle: "Snap the focused column through width presets",
+                subtitle: "Cycle through preset widths",
                 shortcut: .cycleWidth
             ) { [weak self] in
                 self?.cycleActiveColumnWidth()
             },
             PaletteAction(
                 icon: .symbol("chevron.left.forwardslash.chevron.right"), title: "Open Editor",
-                subtitle: "Edit files in the current workspace", shortcut: nil
+                subtitle: "Edit workspace files", shortcut: nil
             ) { [weak self] in
                 self?.openEditorColumn()
             }
         ] + [openInYourEditorAction()].compactMap { $0 } + openBoard + [
             PaletteAction(
                 icon: .symbol("square.stack.3d.up"), title: "Open Product",
-                subtitle: "Briefs, sessions and delivery evidence in this space", shortcut: .product
+                subtitle: "Briefs, sessions and delivery evidence", shortcut: .product
             ) { [weak self] in
                 self?.showProductRegister()
             },
             PaletteAction(
                 icon: .symbol(Theme.Symbol.branchReview), title: "Review Branch",
-                subtitle: "Read the current workspace’s branch on one page", shortcut: nil
+                subtitle: "Changes on this branch", shortcut: nil
             ) { [weak self] in
                 self?.openBranchReview(in: self?.activeWorkspace)
             },
             PaletteAction(
-                icon: .symbol("magnifyingglass"), title: "Search Workspace", subtitle: "Find text across files in the current workspace",
+                icon: .symbol("magnifyingglass"), title: "Search Workspace", subtitle: "Search files in this workspace",
                 shortcut: .searchWorkspace
             ) { [weak self] in
                 self?.showWorkspaceSearch()
             },
             PaletteAction(
                 icon: .symbol("text.magnifyingglass"), title: "Search Everywhere",
-                subtitle: "Find text in every terminal's scrollback and every Claude session's transcript",
+                subtitle: "Terminal scrollback and Claude session transcripts",
                 shortcut: .searchEverywhere
             ) { [weak self] in
                 self?.showGlobalSearch()
             },
             PaletteAction(
                 icon: .symbol("chart.bar.xaxis"), title: "Token Usage",
-                subtitle: "Where the agents’ tokens went, by agent, day, task and space", shortcut: .usage
+                subtitle: "By agent, day, task and space", shortcut: .usage
             ) { [weak self] in
                 self?.showUsageWindow()
             },
@@ -118,7 +118,7 @@ extension NiruxShellView {
         let restartLead = leadWorkspace(inSpace: activeProfileID) == nil ? [] : [
             PaletteAction(
                 icon: .agent(.claude), title: Self.restartLeadTitle,
-                subtitle: "End the Lead’s current session and start a fresh conversation with the space’s launch options", shortcut: nil
+                subtitle: "End this session and restart the Lead with this space’s launch options", shortcut: nil
             ) { [weak self] in
                 guard let self else { return }
                 self.requestRestartLead(spaceID: self.activeProfileID)
@@ -143,14 +143,14 @@ extension NiruxShellView {
         } + (!hasSessionHistory(inSpace: activeProfileID) ? [] : [
             PaletteAction(
                 icon: .symbol(Theme.Symbol.sessionHistory), title: "Session History…",
-                subtitle: "Every session of this space, to go back to or resume", shortcut: nil
+                subtitle: "Open or resume a session in this space", shortcut: nil
             ) { [weak self] in
                 self?.showSessionHistory()
             }
         ]) + [
             PaletteAction(
                 icon: .symbol("tray.and.arrow.down"), title: "Import Conversations…",
-                subtitle: "Bring back your recent Claude and Codex conversations and your worktrees as tasks", shortcut: nil
+                subtitle: "Restore Claude, Codex and worktrees as tasks", shortcut: nil
             ) { [weak self] in
                 self?.showConversationImport()
             },
@@ -162,7 +162,7 @@ extension NiruxShellView {
             },
             PaletteAction(
                 icon: .symbol("hourglass"), title: "Next Waiting Task",
-                subtitle: "Jump to the task blocked on you the longest, then the next",
+                subtitle: "Longest wait first",
                 shortcut: .nextWaitingAgent
             ) { [weak self] in
                 self?.jumpToNextWaitingAgent()
@@ -178,8 +178,8 @@ extension NiruxShellView {
     private func resumeAllAgentsSubtitle() -> String {
         switch deferredAgentCount {
         case 0: return "Every restored session is running"
-        case 1: return "Start the restored session that hasn't resumed yet"
-        case let count: return "Start the \(count) restored sessions that haven't resumed yet"
+        case 1: return "Resume one restored session"
+        case let count: return "Resume \(count) restored sessions"
         }
     }
 
@@ -187,20 +187,20 @@ extension NiruxShellView {
         [
             PaletteAction(
                 icon: .symbol(Theme.Symbol.newWorkspace), title: "New…",
-                subtitle: "Start a task on a new branch, or open a shell in this space",
+                subtitle: "New task branch or shell in this space",
                 shortcut: .newWorkspace
             ) { [weak self] in
                 self?.showNewPanel()
             },
             PaletteAction(
                 icon: .symbol("folder"), title: "Open Worktree",
-                subtitle: "Open an existing worktree, or go back to its workspace", shortcut: nil
+                subtitle: "Open an existing worktree or its workspace", shortcut: nil
             ) { [weak self] in
                 self?.showWorktreeListPalette()
             },
             PaletteAction(
                 icon: .symbol("camera"), title: "Save Checkpoint…",
-                subtitle: "Save the current workspace’s tracked changes locally", shortcut: nil
+                subtitle: "Save tracked changes locally", shortcut: nil
             ) { [weak self] in
                 self?.requestCheckpoint(in: self?.activeWorkspace)
             },
@@ -212,7 +212,7 @@ extension NiruxShellView {
             },
             PaletteAction(
                 icon: .symbol("checklist"), title: Self.closeFinishedTasksTitle,
-                subtitle: "Choose which finished tasks to close in this space", shortcut: nil
+                subtitle: "Choose finished tasks to close", shortcut: nil
             ) { [weak self] in
                 self?.closeFinishedTasks()
             },
@@ -230,7 +230,7 @@ extension NiruxShellView {
                 self?.toggleSidebar()
             },
             PaletteAction(
-                icon: .symbol("archivebox"), title: "Show/Hide Archived", subtitle: "Unfold or fold the sidebar's archived list",
+                icon: .symbol("archivebox"), title: "Show/Hide Archived", subtitle: "Archived tasks in the sidebar",
                 shortcut: nil
             ) { [weak self] in
                 self?.toggleArchivedTasks()
@@ -244,14 +244,14 @@ extension NiruxShellView {
             PaletteAction(
                 icon: .symbol("puzzlepiece.extension"),
                 title: "Install Skills",
-                subtitle: "Worktree workspaces + open code in the editor, from Claude Code or Codex",
+                subtitle: "Worktrees and editor links for Claude Code and Codex",
                 shortcut: nil
             ) { [weak self] in
                 self?.installAgentSkills()
             },
             PaletteAction(
                 icon: .symbol("terminal"), title: Self.installNiruxCommandTitle,
-                subtitle: "In a terminal, “nirux .” opens its folder in Nirux", shortcut: nil
+                subtitle: "Open the current folder with “nirux .”", shortcut: nil
             ) { [weak self] in
                 self?.installNiruxCommand()
             },
@@ -264,8 +264,24 @@ extension NiruxShellView {
                 self?.showOnboardingChecklist()
             },
             PaletteAction(
-                icon: .symbol("gearshape"), title: "Open Settings", subtitle: "Agent launch modes, Missions and notifications",
-                shortcut: .settings
+                icon: .symbol("slider.horizontal.3"), title: "Space Defaults…",
+                subtitle: "Agents, task budget and sharing", shortcut: nil,
+                aliases: [
+                    "Space Settings Defaults", "Environment variables",
+                    "Follow up on pull requests", "Show tasks in Nirux Cloud", "Show agent profiles on iPhone",
+                    "Show a read-only Lead card on iPhone", "Share the Lead conversation with one iPhone", "Share Lead thread"
+                ]
+            ) { [weak self] in
+                guard let self else { return }
+                showSpaceSettings(profileID: activeProfileID, tab: .defaults)
+            },
+            PaletteAction(
+                icon: .symbol("gearshape"), title: "Open Settings", subtitle: "Agents, alerts and appearance",
+                shortcut: .settings, aliases: [
+                    "Agent launch modes, Missions and notifications", "Keep Mac awake",
+                    "Claude Code permissions", "Animate the interface", "Terminal opacity", "Usage limits",
+                    "Nirux Cloud settings", "Pair iPhone", "Devices", "Service token", "Smarter alerts with Sonnet"
+                ]
             ) {
                 NSApp.sendAction(#selector(NiruxApp.showSettings(_:)), to: nil, from: nil)
             }

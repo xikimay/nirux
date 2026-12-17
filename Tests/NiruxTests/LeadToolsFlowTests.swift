@@ -993,7 +993,7 @@ final class LeadToolsFlowTests: XCTestCase {
     }
 
     /// set_task_context keeps a task's next step and blocker, shown on its
-    /// row and in list_tasks. What the user types in View/Edit Context…
+    /// row and in list_tasks. What the user types in Edit Context…
     /// stays theirs (a field they didn't touch stays the Lead's, even one
     /// it changed while the panel was open) until they clear it.
     func testTheLeadKeepsATasksNextStepAndBlocker() throws {

@@ -55,9 +55,9 @@ extension SidebarView {
         to menu: NSMenu, pullRequest: PRInfo?, flakyReason: String? = nil, act: @escaping (WorkspaceSidebarAction) -> Void
     ) {
         guard let pullRequest, !CIFailure.redChecks(pullRequest).isEmpty else { return }
-        let ask = { _ = menu.addClosureItem(title: "Ask Agent Why CI Failed") { act(.askWhyCIFailed) } }
+        let ask = { _ = menu.addClosureItem(title: NiruxNotifier.CIFailureAction.whyFailed.title) { act(.askWhyCIFailed) } }
         let rerun = {
-            menu.addClosureItem(title: "Rerun Failed CI Jobs…") { act(.rerunFailedCI) }
+            menu.addClosureItem(title: NiruxNotifier.CIFailureAction.rerunFailed.title) { act(.rerunFailedCI) }
                 .isEnabled = !CIFailure.runs(pullRequest).isEmpty
         }
         guard let flakyReason else {

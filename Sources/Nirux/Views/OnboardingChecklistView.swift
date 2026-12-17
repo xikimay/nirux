@@ -85,7 +85,7 @@ final class OnboardingChecklistView: NSView {
         let close = OnboardingChecklistButton(title: "×", style: .close) { [weak self] in
             self?.onAction?(.close)
         }
-        close.toolTip = "Hide this checklist. Reopen it from ⌘P → Show Getting Started."
+        close.toolTip = "Reopen with ⌘P › Show Getting Started."
         close.setAccessibilityLabel("Hide Getting Started")
         close.frame = NSRect(
             x: width - Metrics.insetX - 18 + 4, y: Metrics.insetY - 1,

@@ -10,7 +10,7 @@ enum OwnerCheck: Equatable {
         var unable: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &unable) else {
             return (unable as? LAError)?.code == .passcodeNotSet
-                ? .failed("This iPhone has no passcode: set one to allow pushes and merges from it.")
+                ? .failed("Set an iPhone passcode to approve pushes and merges.")
                 : .failed(unable?.localizedDescription ?? "This iPhone can’t confirm it’s you.")
         }
         do {

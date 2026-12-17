@@ -314,14 +314,13 @@ extension ProductRegisterView {
             popup.selectItem(at: statuses.firstIndex { $0.id == suggested[stage]?.id }.map { $0 + 1 } ?? 0)
             return (stage, popup)
         }
-        let message = "When a linked task changes stage, Nirux sends the status you choose for “\(team.name)”. It sends nothing now. "
-            + "Nirux checks the status before sending and asks if it changed. A change between that check and the update can still be overwritten. "
-            + "The key needs the Write permission."
+        let message = "Future stage changes update linked issues for “\(team.name)”. Requires Write access. Nothing is sent now. "
+            + "Nirux asks if the status changed, but edits made after the check can still be overwritten."
         present(form, title: "Send the stage to Linear  ·  \(team.name)", message: message, action: "Turn on", focus: form) { [weak self] in
             let says = Dictionary(uniqueKeysWithValues: choices.compactMap { stage, popup in
                 popup.indexOfSelectedItem > 0 ? (stage, statuses[popup.indexOfSelectedItem - 1].state) : nil
             })
-            guard !says.isEmpty else { throw ProductRegister.Problem("Choose the status of one stage at least.") }
+            guard !says.isEmpty else { throw ProductRegister.Problem("Choose a status for at least one stage.") }
             self?.changeLinearSync { $0.turnOn(says, forTeam: team.id, in: workspace) }
         }
     }

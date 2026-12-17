@@ -27,7 +27,7 @@ struct RequestBody: View {
                 case .permission(let tool, let summary):
                     Button { review(request) } label: {
                         VStack(alignment: .leading, spacing: 4) {
-                            Label("Asks to use \(tool)", systemImage: "hand.raised").font(.subheadline.weight(.semibold))
+                            Label("Request to use \(tool)", systemImage: "hand.raised").font(.subheadline.weight(.semibold))
                             Text(summary).font(.caption.monospaced()).lineLimit(lines).foregroundStyle(.secondary)
                         }
                         .multilineTextAlignment(.leading)
@@ -48,7 +48,7 @@ struct RequestBody: View {
                     }
                     .disabled(!request.canDecide(in: list))
                 case .reply(let said):
-                    Text(said ?? "The agent is waiting for your reply.").font(.headline).lineLimit(lines)
+                    Text(said ?? "Waiting for your reply.").font(.headline).lineLimit(lines)
                     let drafted = list.notes.value.draftReplies(task.id).contains(wait.id)
                     let layout = typeSize.isAccessibilitySize || drafted ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(spacing: 8))
                     layout {
@@ -57,7 +57,7 @@ struct RequestBody: View {
                         }
                             .font(.subheadline.weight(.medium))
                             .buttonStyle(.glass)
-                            .accessibilityHint("Restore this request from the conversation. Keeps your draft.")
+                            .accessibilityHint("Keeps your draft. Restore from the thread.")
                         Button { reply(request) } label: {
                             Text(drafted ? "Resume Draft" : "Reply")
                                 .frame(maxWidth: .infinity)

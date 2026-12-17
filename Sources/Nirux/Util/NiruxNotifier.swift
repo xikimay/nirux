@@ -74,6 +74,13 @@ final class NiruxNotifier: NSObject, UNUserNotificationCenterDelegate {
     /// The buttons of a CI failure notification (docs/design/ci-failure-actions.md).
     enum CIFailureAction: String {
         case whyFailed, rerunFailed
+
+        var title: String {
+            switch self {
+            case .whyFailed: "Ask Agent Why CI Failed"
+            case .rerunFailed: "Rerun Failed CI Jobs…"
+            }
+        }
     }
 
     private static let ciFailureCategory = "ciFailure"
@@ -98,9 +105,9 @@ final class NiruxNotifier: NSObject, UNUserNotificationCenterDelegate {
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         // Foreground: both actions act in the app, and a rerun asks first.
-        let whyFailed = UNNotificationAction(identifier: CIFailureAction.whyFailed.rawValue, title: "Ask Agent Why CI Failed",
+        let whyFailed = UNNotificationAction(identifier: CIFailureAction.whyFailed.rawValue, title: CIFailureAction.whyFailed.title,
                                              options: [.foreground])
-        let rerunFailed = UNNotificationAction(identifier: CIFailureAction.rerunFailed.rawValue, title: "Rerun Failed CI Jobs…",
+        let rerunFailed = UNNotificationAction(identifier: CIFailureAction.rerunFailed.rawValue, title: CIFailureAction.rerunFailed.title,
                                                options: [.foreground])
         // A locked Mac asks for an unlock before a reply goes anywhere.
         let reply = UNTextInputNotificationAction(
@@ -233,7 +240,7 @@ final class NiruxNotifier: NSObject, UNUserNotificationCenterDelegate {
         let content = UNMutableNotificationContent()
         content.title = "Setup script failed"
         content.subtitle = workspaceTitle
-        content.body = "The agent started anyway: its terminal shows what failed."
+        content.body = "Agent started. Check its terminal for errors."
         content.sound = .default
         content.userInfo = ["workspaceID": workspaceID, "columnIndex": 0]
         post(content)
@@ -266,8 +273,8 @@ final class NiruxNotifier: NSObject, UNUserNotificationCenterDelegate {
     func postQuotaCompactRefused(workspaceID: String) {
         guard !NSApp.isActive else { return }
         let content = UNMutableNotificationContent()
-        content.title = "Compact at turn end no longer applies"
-        content.body = "Its claude is no longer mid-turn with a heavy context: its row offers what applies now."
+        content.title = "Compaction unavailable"
+        content.body = "Claude’s turn ended or its context shrank. Check the task row."
         content.userInfo = ["workspaceID": workspaceID]
         post(content)
     }

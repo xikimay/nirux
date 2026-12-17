@@ -134,10 +134,10 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         conversationSwitch.isEnabled = active != nil || (waiting == nil && choosingPhone == nil && loaded.isRead && loaded.isWritable
             && loaded.defaults.hasTeam && leadServer != nil)
         let server = leadServer.map { CloudSettingsPane.name($0) } ?? "Connect a server in Settings › Nirux Cloud."
-        let sharing = active ?? (choosingPhone != nil ? "Checking sharing with the server…" : server)
+        let sharing = active ?? (choosingPhone != nil ? "Checking access…" : server)
         if let waiting {
             let name = CloudSettingsPane.name(waiting)
-            conversationScope.stringValue = sharing + "\nWaiting for \(name) to confirm removal of the earlier thread."
+            conversationScope.stringValue = sharing + "\nWaiting for \(name) to confirm thread removal."
         } else {
             conversationScope.stringValue = sharing
         }
@@ -500,70 +500,64 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         form.rowAlignment = .firstBaseline
 
         let formHint = Self.hint(
-            "New Task… preselects this agent; a plain new workspace stays a shell. A launch uses these modes unless "
-                + "you choose one for it, and Settings’ modes when they say Same as Settings. A task past its budget warns on "
-                + "its row, and its pull request’s follow-ups wait."
+            "New Task uses these defaults unless you override them. New workspaces open a shell. Over budget, a task "
+                + "shows a warning and pauses pull request follow-ups."
         )
 
         let followUp = switchRow(
             followUpSwitch, action: #selector(followUpChanged(_:)), title: "Follow up on pull requests",
-            hint: "When a task’s Claude sits idle, Nirux asks it to fix what keeps its pull request from merging: a conflict "
-                + "with the base, a failed check that isn’t a likely flake, new review feedback. Three rounds per pull "
-                + "request, then it’s yours. On by default; it spends your Claude usage on its own."
+            hint: "Idle Claude tasks can fix conflicts, failed checks (except likely flakes) and review feedback. Up to "
+                + "three rounds per pull request, using your Claude quota. On by default."
         )
         let relaunch = switchRow(
             relaunchSwitch, action: #selector(relaunchChanged(_:)), title: "Resume work after a relaunch",
-            hint: "When Nirux comes back (an update, a crash), the Lead, the tasks that were working and those a "
-                + "Mission message waits for start again on their own. Off, each waits for Resume."
+            hint: "Restart the Lead, active tasks and tasks with pending Mission messages. Turn off to resume manually."
         )
         let manageSpaces = switchRow(
             manageSpacesSwitch, action: #selector(manageSpacesChanged(_:)), title: "Tasks can manage spaces",
-            hint: "When you ask, a task’s agent lists, creates, edits and deletes spaces and moves tasks between them, as "
-                + "a Lead does; deleting a space still asks you first. On by default in General. An agent started while "
-                + "it was off gets the tools when it starts again."
+            hint: "Agents can list, create, edit and delete spaces and move tasks. Deletion needs your approval. On by "
+                + "default in General. Restart agents to enable."
         )
         let models = switchRow(
             modelsSwitch, action: #selector(modelsChanged(_:)), title: "Lead on Fable, subagents on Opus",
-            hint: "Every subagent of the Claude sessions this space starts runs on Opus, whatever its call asks. A new Lead "
-                + "conversation runs on Fable; a resumed one keeps the model it ran. Off, Claude Code picks as usual."
+            hint: "Force Opus for all Claude subagents. New Lead sessions use Fable. Resumed sessions keep their model. Turn "
+                + "off to let Claude Code choose."
         )
         let knowledge = switchRow(
             knowledgeSwitch, action: #selector(knowledgeChanged(_:)), title: "Give agents the space’s bricks",
-            hint: "A fact you validated in Space Memory reaches an agent when it reads or edits a file it concerns, once per "
-                + "session and about 750 tokens at most. Nirux rechecks each proof when the base branch moves and every day. "
-                + "Off, no agent gets them and nothing is rechecked."
+            hint: "Agents get relevant facts from Space Memory on file access, once per session (about 750 tokens max). "
+                + "Nirux verifies them daily and when the base branch changes. Turning this off stops both."
         )
         let cloud = switchRow(
             cloudSwitch, action: #selector(cloudChanged(_:)), title: "Show tasks in Nirux Cloud",
-            hint: "Claude and Codex tasks share their title, repository address, branch, status, space, Claude conversation ID, "
-                + "tools and targets, updates between calls and final messages. Any screen can answer a turn. A clean prompt takes the answer automatically. "
-                + "After Ctrl-G or Ctrl-Z, or with a draft, click Paste it on the task row, then press Enter in Claude when ready. "
-                + "Requires a server and token in Settings › Nirux Cloud. Show all my spaces keeps this on for every space. Off by default.",
+            hint: "Shares Claude and Codex task titles, repository URLs, branches, status, space, Claude conversation IDs, "
+                + "tools, targets, updates and final messages. Any connected screen can reply. Codex queues replies. Claude "
+                + "accepts them at an empty prompt. With a draft or after Ctrl-G or Ctrl-Z, click Paste it, then press "
+                + "Enter in Claude. Connect in Settings › Nirux Cloud. Off by default unless Show all my spaces is on.",
             note: cloudProblemLabel
         )
 
         let profiles = switchRow(
-            profilesSwitch, action: #selector(profilesChanged(_:)), title: "Include read-only agent profiles on iPhone",
-            hint: "In this shared space, show promoted agents even without a conversation. Paired iPhones see the name, space, "
-                + "appearance, CLI and status. Profiles share no messages or terminal history and allow no commands. The Lead has a separate switch."
+            profilesSwitch, action: #selector(profilesChanged(_:)), title: "Show agent profiles on iPhone",
+            hint: "Paired iPhones see promoted agents’ names, spaces, appearance, CLI and status. Profiles are read-only, "
+                + "with no messages, terminal history or commands. The Lead is separate."
         )
         let lead = switchRow(
-            leadProfileSwitch, action: #selector(leadProfileChanged(_:)), title: "Show a read-only Lead card on iPhone",
-            hint: "While this space shares tasks and has a Lead, show only “Lead” and the space. "
-                + "The card includes no activity, messages or controls. Off by default, even with Show all my spaces.",
+            leadProfileSwitch, action: #selector(leadProfileChanged(_:)), title: "Show Lead card on iPhone",
+            hint: "Read-only. Shows just “Lead” and the space, even with Antigravity (agy). Requires task sharing. "
+                + "No activity, messages or controls.",
             note: leadScope
         )
         let conversation = switchRow(
-            conversationSwitch, action: #selector(conversationChanged(_:)), title: "Share the Lead conversation with one iPhone…",
-            hint: "Choose a paired iPhone to read new replies, send messages and photos, and answer questions. "
-                + "Requires a running Claude or Codex Lead. Other phones get only the card if enabled above.",
+            conversationSwitch, action: #selector(conversationChanged(_:)), title: "Share Lead thread…",
+            hint: "One paired iPhone can read new replies, answer questions and send messages and photos. Requires a running "
+                + "Claude or Codex Lead. The card is optional.",
             note: conversationScope
         )
         conversation.isHidden = !NiruxShellView.spaceCanHaveLead(spaceID)
         lead.isHidden = !NiruxShellView.spaceCanHaveLead(spaceID)
 
-        let header = NSTextField(labelWithString: "Environment")
-        header.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+        let header = SettingsForm.header("Environment")
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -591,9 +585,8 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         buttons.spacing = 8
 
         let envHint = Self.hint(
-            "Set in new shells of the workspaces you start in this space, not in ones opened from outside Nirux. "
-                + "Values are literal: $PATH isn’t expanded. NIRUX_ names are reserved. They are kept in this space’s "
-                + "defaults.json, readable only by you: keep secrets in the Keychain or a secret manager instead."
+            "Applies to new shells started here in Nirux. Values are literal ($PATH stays $PATH). NIRUX_ is reserved. "
+                + "Only you can read defaults.json. Keep secrets in the Keychain or a secret manager."
         )
         problemsLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         problemsLabel.textColor = .systemRed
@@ -613,7 +606,8 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         environment.alignment = .leading
         environment.spacing = 8
 
-        let stack = NSStackView(views: [bannerLabel, form, formHint, followUp, relaunch, manageSpaces, models, knowledge, cloud, profiles, lead, conversation, environment])
+        let stack = NSStackView(views: [bannerLabel, form, formHint, followUp, relaunch, manageSpaces, models, knowledge,
+                                          SettingsForm.header("Nirux Cloud"), cloud, profiles, lead, conversation, environment])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 14
@@ -647,6 +641,7 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         titleLabel.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
         titleLabel.setAccessibilityElement(false)
         let hintLabel = Self.hint(hint)
+        hintLabel.setAccessibilityElement(false)
         hintLabel.preferredMaxLayoutWidth = Self.contentWidth - 60
         hintLabel.widthAnchor.constraint(equalToConstant: Self.contentWidth - 60).isActive = true
         toggle.setAccessibilityHelp(hint)

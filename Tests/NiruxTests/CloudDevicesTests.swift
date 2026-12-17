@@ -47,6 +47,7 @@ final class CloudDevicesTests: XCTestCase {
         XCTAssertEqual(code.token, phones, "the QR code carries the phones' token, never the Mac's")
         XCTAssertEqual(NiruxCloud.PairingCode(url: code.url), code)
         XCTAssertNotNil(sheet.qrView.image)
+        XCTAssertTrue(sheet.detailLabel.stringValue.contains("Scan QR Code"))
         XCTAssertTrue(sheet.allowButton.isHidden)
         section.addDevice()
         XCTAssertEqual(server.requests.filter { $0.httpMethod == "POST" && $0.url?.path == "/devices" }.count, 1, "one pairing at a time")
@@ -54,6 +55,8 @@ final class CloudDevicesTests: XCTestCase {
         server.device = .claimed
         waitUntil("the claim, now \(sheet.stage)") { if case .claimed = sheet.stage { true } else { false } }
         XCTAssertEqual(sheet.codeLabel.stringValue, "123 456")
+        XCTAssertTrue(sheet.detailLabel.stringValue.contains("only if both codes match"))
+        XCTAssertTrue(sheet.detailLabel.stringValue.contains("answer shared tasks on nirux.example.com"))
         XCTAssertEqual(sheet.titleLabel.stringValue, "“Test iPhone” wants to pair")
         XCTAssertFalse(sheet.allowButton.isHidden || sheet.denyButton.isHidden)
         XCTAssertEqual(sheet.allowButton.keyEquivalent, "", "a stray Return never lets a phone in")
@@ -363,7 +366,7 @@ final class CloudDevicesTests: XCTestCase {
     }
 
     /// A server from before phones (protocol 4 has steps, not pairing): Devices
-    /// and Add a Device… say to update it, and ask it nothing it lacks.
+    /// and Pair iPhone… say to update it, and ask it nothing it lacks.
     @MainActor
     func testAnOlderServerAsksForAnUpdate() throws {
         let (section, server, _) = try devices()
@@ -400,7 +403,7 @@ final class CloudDevicesTests: XCTestCase {
         return (section, server, stores)
     }
 
-    /// Add a Device…, with the sheet kept off screen, once it shows the QR code.
+    /// Pair iPhone…, with the sheet kept off screen, once it shows the QR code.
     @MainActor
     private func openSheet(_ section: CloudDevicesSection) throws -> DevicePairingSheet {
         var shown: DevicePairingSheet?

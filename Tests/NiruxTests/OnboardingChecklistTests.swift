@@ -162,7 +162,7 @@ final class OnboardingChecklistTests: XCTestCase {
         ]
         let row = checklist(claude: false, codex: false, tools: InstallTools(homebrew: true)).agentRow
         XCTAssertEqual(row.mark, .todo)
-        XCTAssertTrue(row.detail?.contains("close this if you already have it") == true)
+        XCTAssertTrue(row.detail?.contains("Already installed? Close this checklist.") == true)
         XCTAssertEqual(row.controls, [
             .button("Install Claude Code", .install(.claude)), .button("Install Codex", .install(.codex))
         ] + links)
@@ -246,7 +246,7 @@ final class OnboardingChecklistTests: XCTestCase {
 
         let waiting = checklist(hooksClaude: false, hooksCodex: false, hooksWait: true).hooksRow
         XCTAssertEqual(waiting.mark, .off)
-        XCTAssertEqual(waiting.title, "Status hooks come with your first agent")
+        XCTAssertEqual(waiting.title, "Status hooks on first launch")
         XCTAssertTrue(waiting.detail?.contains("~/.claude/settings.json") == true)
         XCTAssertEqual(checklist(hooksClaude: false, hooksCodex: false, installsHooks: false, hooksWait: true).hooksRow.title,
                        "Status hooks off in this build")
@@ -272,7 +272,7 @@ final class OnboardingChecklistTests: XCTestCase {
 
     func testShortcutsUseAppVocabulary() {
         XCTAssertEqual(OnboardingChecklist.shortcuts.map(\.key), ["⌘P", "⌘T", "⌘N"])
-        XCTAssertEqual(OnboardingChecklist.shortcuts.map(\.label), ["palette", "column", "new"])
+        XCTAssertEqual(OnboardingChecklist.shortcuts.map(\.label), ["palette", "terminal", "task"])
     }
 }
 

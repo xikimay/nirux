@@ -31,7 +31,7 @@ struct AgentCard: View {
                 .clipShape(.rect(cornerRadius: 28))
                 .environment(\.colorScheme, .dark)
                 VStack(alignment: .leading, spacing: 10) {
-                    Label(card.isLead ? "On your Mac" : card.agentName, systemImage: "laptopcomputer").font(.headline)
+                    Label(card.isLead ? "Lead thread" : card.agentName, systemImage: "laptopcomputer").font(.headline)
                     Text(reason).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -45,15 +45,18 @@ struct AgentCard: View {
     }
 
     private var reason: String {
-        if card.isLead { return "Only your Mac shows the Lead’s activity and conversation. Open this space on your Mac to talk to the Lead." }
-        if activity == .stopped { return "This agent is stopped. Resume it on your Mac." }
+        if card.isLead {
+            return "Requires Claude or Codex. Antigravity (agy) only shows cards.\n"
+                + "Choose one iPhone in Space Settings › Defaults on Mac."
+        }
+        if activity == .stopped { return "Stopped. Resume on your Mac." }
         switch card.cli {
         case "claude", "codex":
-            return "Your Mac hasn’t confirmed a shared conversation for this agent. Check its terminal on your Mac."
+            return "Thread unconfirmed. Check the agent’s terminal on your Mac."
         case "agy", "grok", "gemini", "opencode":
-            return "Nirux can show this agent, but conversations with \(card.agentName) aren’t available on iPhone. Open the terminal on your Mac."
+            return "\(card.agentName) threads aren’t available on iPhone. Use the terminal on your Mac."
         default:
-            return "Nirux couldn’t identify a compatible terminal. Check this agent on your Mac."
+            return "No compatible terminal found. Check the agent on your Mac."
         }
     }
 }

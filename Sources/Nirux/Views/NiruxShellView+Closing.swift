@@ -146,7 +146,7 @@ extension NiruxShellView {
     /// main-queue work keeps running under the modal alert.
     func confirmCloseColumn(_ column: ColumnState, in workspace: WorkspaceState) -> Bool {
         if protectsCloudWorker(column, in: workspace) {
-            showToast("Bring this task back with Resume Here before closing its worker terminal.", tone: .error)
+            showToast("Choose Resume Here before closing the task’s terminal.", tone: .error)
             return false
         }
         let agent = column.pty == nil ? nil : column.liveAgent(snapshot: ProcessSnapshot())

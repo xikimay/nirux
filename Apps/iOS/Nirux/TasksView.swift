@@ -87,15 +87,12 @@ struct TasksView: View {
                         } else if filter == .followed {
                             ContentUnavailableView(
                                 "No Followed Tasks", systemImage: "star",
-                                description: Text("Swipe right on a task or tap its star to follow it here. Notifications stay the same.")
+                                description: Text("Swipe right or tap a star to follow. Notifications stay the same.")
                             )
                         } else if filter == .needsYou {
-                            ContentUnavailableView(
-                                "Nothing Needs You", systemImage: "checkmark.circle",
-                                description: Text("Your agents’ questions and permission requests show here.")
-                            )
+                            ContentUnavailableView("No Open Requests", systemImage: "checkmark.circle")
                         } else {
-                            ContentUnavailableView("No Tasks", systemImage: "tray", description: Text("Tasks you start in Nirux Cloud show here."))
+                            ContentUnavailableView("No Tasks", systemImage: "tray", description: Text("Share tasks from your computer or start one in Nirux Cloud."))
                         }
                     }
                     .allowsHitTesting(false)
@@ -134,14 +131,15 @@ struct TasksView: View {
                 Button("Cancel", role: .cancel) {}
                 Button("Save") { phone.rename(pairing.id, to: name) }
             } message: {
-                Text("Choose a name for \(pairing.address) on this iPhone.")
+                Text("Local name for \(pairing.address)")
             }
             .confirmationDialog("Unpair from \(pairing.address)?", isPresented: $confirmingUnpair, titleVisibility: .visible) {
                 Button("Unpair", role: .destructive) {
                     Task { await phone.unpair(pairing) }
                 }
             } message: {
-                Text("This removes its drafts, photos, queued messages and follows from this iPhone. To reconnect, pair again from your Mac.")
+                Text("Deletes this pairing’s drafts, photos, queued messages and follows from this iPhone. Pair again to "
+                    + "reconnect.")
             }
     }
 
@@ -168,7 +166,7 @@ struct TasksView: View {
                     .foregroundStyle(.orange)
             }
             if list.incomplete {
-                Label("Some sessions couldn’t be read. Refresh to try again.", systemImage: "exclamationmark.triangle")
+                Label("Some sessions couldn’t load. Refresh to retry.", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.orange)
             }
             if let failure = list.notes.failure {
@@ -445,7 +443,7 @@ struct TasksView: View {
 private struct AgentUnavailable: View {
     var body: some View {
         ContentUnavailableView("Agent Unavailable", systemImage: "person.crop.circle.badge.questionmark",
-                               description: Text("Return to Sessions to see the agents currently shared by your Mac."))
+                               description: Text("See shared agents in Sessions."))
     }
 }
 
@@ -471,10 +469,10 @@ private struct TaskDestination: View {
         } else if let task = list.tasks.first(where: { $0.id == id && !$0.requiresLeadAccess }) {
             TaskView(task: task, list: list, opening: $opening)
         } else if let asked, list.listed > asked {
-            ContentUnavailableView("No Such Task", systemImage: "questionmark.circle", description: Text("It may have been removed."))
+            ContentUnavailableView("Task Unavailable", systemImage: "questionmark.circle", description: Text("It may have been removed."))
         } else if let asked, list.landed > asked {
             ContentUnavailableView {
-                Label("Couldn’t Read the Tasks", systemImage: "exclamationmark.triangle")
+                Label("Couldn’t Load Tasks", systemImage: "exclamationmark.triangle")
             } description: {
                 Text(list.failure ?? "")
             } actions: {

@@ -81,7 +81,7 @@ function localPanel(task) {
   const shared = state.cloud.sharing?.[task.spaceId] && task.agent === 'codex'
   heading('#localHead', task.character, task.title, detail.join('   /   '),
     button(task.private ? 'Private' : shared ? 'Shared' : 'Local only', () => {
-      if (!task.private || confirm('Include this task when sharing the space?')) call('privacy', id)
+      if (!task.private || confirm(`Include “${task.title}” when sharing this space?`)) call('privacy', id)
     }), button(task.character ? 'Unpin agent' : 'Promote agent', () => call('promote', id)))
   const tabs = ['Agent', 'Shell', 'Changes'].map(name => button(name, async () => {
     tab = name
@@ -97,7 +97,7 @@ function localPanel(task) {
   if (!changes) tabs.push(button(run ? 'Stop' : tab === 'Shell' ? 'Start shell' : task.thread ? 'Resume Codex' : 'Start new session',
     async () => {
       if (run) {
-        if (confirm('Stop this process? Files in the worktree will be kept.')) await call('stop', key)
+        if (confirm(`Stop ${tab} in “${task.title}”? Worktree files stay on this PC.`)) await call('stop', key)
       } else {
         await call('start', id, tab === 'Shell')
         terminals.get(activeKey)?.term.focus()
@@ -188,7 +188,7 @@ function compose(id) {
   spaces.value = id || state.spaces[0].id
   spaces.onchange = form.elements.agent.onchange = form.elements.private.onchange = () => {
     $('#consent').textContent = !form.elements.private.checked && state.cloud.sharing?.[spaces.value] && form.elements.agent.value === 'codex'
-      ? 'Shared space · Codex replies will be visible in Nirux Cloud.' : 'Local task · Starts from the current Git commit.'
+      ? 'Nirux Cloud will show this task and Codex replies.' : 'Local · Starts at the current Git commit.'
   }
   spaces.onchange()
   $('#compose').showModal()

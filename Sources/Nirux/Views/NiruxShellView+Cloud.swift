@@ -16,7 +16,7 @@ extension NiruxShellView {
         window?.makeKeyAndOrderFront(nil)
     }
 
-    /// Open Nirux Cloud and Add a Device…, once Settings › Nirux Cloud has a
+    /// Open Nirux Cloud and Pair iPhone…, once Settings › Nirux Cloud has a
     /// server; Send Task Online… or Resume Task Here for the task shown, as
     /// its row offers.
     func cloudPaletteActions() -> [PaletteAction] {
@@ -39,8 +39,10 @@ extension NiruxShellView {
                 self?.openCloudPage(server)
             },
             PaletteAction(
-                icon: .symbol("iphone"), title: "Add a Device…", subtitle: "Pair your iPhone with \(CloudSettingsPane.name(server))",
-                shortcut: nil
+                icon: .symbol("iphone"), title: CloudDevicesSection.pairTitle, subtitle: CloudSettingsPane.name(server),
+                shortcut: nil, aliases: [
+                    "Add a Device…", "Pair your iPhone with \(CloudSettingsPane.name(server))", "QR code", "Devices"
+                ]
             ) {
                 NSApp.sendAction(#selector(NiruxApp.showAddDevice(_:)), to: nil, from: nil)
             }

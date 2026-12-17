@@ -16,8 +16,8 @@ extension TaskList {
 
     private func enqueue(_ message: NiruxCloud.DirectMessage, in task: String, from draft: PhoneNotes.RecoveredDraft?) -> String? {
         guard notes.activation != nil, message.matches(destination(task)) else { return "The conversation changed. Check the Mac before sending." }
-        guard !NiruxCloud.DirectMessage.readsAsCommand(message.text) else { return "Send a message here. Commands must be run on your Mac." }
-        guard message.valid else { return "Shorten this message or remove an attachment. Your draft is still here." }
+        guard !NiruxCloud.DirectMessage.readsAsCommand(message.text) else { return "Run commands on your Mac. Send only messages here." }
+        guard message.valid else { return "Shorten the message or remove an attachment. Draft kept." }
         guard notes.value.stage(message, in: task, from: draft) else { return "The draft changed. Check it before sending." }
         flushOutbox()
         return nil
@@ -82,10 +82,10 @@ extension TaskList {
 
     private func hold(_ letter: PhoneNotes.Letter) -> String? {
         guard let message = letter.message, message.valid, message.matches(destination(letter.task)) else {
-            return "Waiting for the original conversation and send mode. Nothing new will be sent."
+            return "Waiting for the original thread and send mode. Nothing new will be sent."
         }
         guard notes.missing(message.images).isEmpty else {
-            return "An attachment is missing on this iPhone. Copy your text, cancel this message and attach the photo again."
+            return "Missing attachment. Copy your text, cancel this message and reattach the photo."
         }
         return nil
     }

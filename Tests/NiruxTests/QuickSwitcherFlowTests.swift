@@ -43,7 +43,7 @@ final class QuickSwitcherFlowTests: XCTestCase {
             // Without a query: this space's workspaces, then the actions.
             let space = shell.workspaceStore.activeProfile.name
             let all = try search("", in: harness)
-            XCTAssertEqual(all.searchField?.placeholderString, "Type a command, a workspace or a session...")
+            XCTAssertEqual(all.searchField?.placeholderString, "Find commands, workspaces or sessions…")
             XCTAssertEqual(headers(all), [space, "Actions"])
             XCTAssertEqual(all.filteredActions.prefix(3).map(\.title), ["repo", "billing-fix", "Open Browser"])
             XCTAssertTrue(all.filteredActions.first?.subtitle.hasPrefix("Current · ") == true)
@@ -65,7 +65,7 @@ final class QuickSwitcherFlowTests: XCTestCase {
             all.switchToURLMode()
             all.switchToActionsMode()
             XCTAssertEqual(headers(all), [space, "Actions"])
-            XCTAssertEqual(all.searchField?.placeholderString, "Type a command, a workspace or a session...")
+            XCTAssertEqual(all.searchField?.placeholderString, "Find commands, workspaces or sessions…")
 
             // A dialog has waited 12 minutes in it.
             let column = try XCTUnwrap(billing.columns.first)
