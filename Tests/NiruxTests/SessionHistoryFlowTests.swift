@@ -352,7 +352,7 @@ final class SessionHistoryFlowTests: XCTestCase {
             XCTAssertEqual(workspace.title, "gone-task")
             XCTAssertEqual(workspace.cwd, gone)
             XCTAssertTrue(harness.agentLaunches[0].hasPrefix("command claude --resume '\(Self.goneID)'"))
-            XCTAssertEqual(harness.shell.toast?.message, "The worktree is back at \(gone.abbreviatedPath())")
+            XCTAssertEqual(harness.shell.toast?.message, "Restored worktree at \(gone.abbreviatedPath())")
 
             harness.shell.resumeSession(sibling, spaceID: harness.shell.activeProfileID)
             harness.waitUntil("the second resume") { harness.agentLaunches.count == 2 }
@@ -452,7 +452,7 @@ final class SessionHistoryFlowTests: XCTestCase {
             // One checkout, whole: two `worktree add` at once break it.
             XCTAssertEqual(GitWorktree.currentBranch(at: gone), "feat/gone")
             XCTAssertEqual(try UIFlowHarness.git(["status", "--porcelain"], at: gone), "")
-            XCTAssertEqual(harness.shell.toast?.message, "The worktree is back at \(gone.abbreviatedPath())")
+            XCTAssertEqual(harness.shell.toast?.message, "Restored worktree at \(gone.abbreviatedPath())")
         }
     }
 
