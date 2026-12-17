@@ -43,17 +43,83 @@ export function safeText(text) {
     !/\p{Cc}/u.test(text.replace(/[\n\r\t]/g, ''))
 }
 
-export class Cloud {
-  constructor(server, access, transport = fetch) {
-    this.server = endpoint(server)
-    this.access = access
-    this.transport = transport
+export async function decode(response, image = false) {
+  const chunks = []
+  let size = 0
+  for await (const chunk of response.body) {
+    size += chunk.length
+    check(size <= (image ? 1_000_000 : 16_000_000), 'Cloud response too large.')
+    chunks.push(chunk)
+  }
+  const bytes = Buffer.concat(chunks)
+  if (image) return { type: response.headers.get('content-type'), bytes }
+  try { return JSON.parse(bytes.toString()) } catch { throw new Error('No Nirux Cloud API at this address.') }
+}
+
+export class TaskClient {
+  constructor(server, pageSize = 0) {
+    this.server = server
+    this.pageSize = pageSize
     this.controller = new AbortController()
     this.id = randomUUID()
   }
 
   close() {
     this.controller.abort()
+  }
+
+  async journal(id, after = 0) {
+    check(taskId.test(id))
+    const entries = []
+    for (;;) {
+      const page = await this.call('tasks/' + id + '/journal?after=' + after)
+      check(Array.isArray(page) && (!this.pageSize || page.length <= this.pageSize))
+      if (!page.length) return entries
+      for (const entry of page) {
+        check(entry.taskId === id && entry.seq === ++after && entry.data && entries.length < 50000,
+          'Incomplete or mismatched journal.')
+        entries.push(entry)
+      }
+      if (page.length < this.pageSize) return entries
+    }
+  }
+
+  async read(id) {
+    const caps = await this.protocol()
+    const task = (await this.list(caps)).find(row => row.id === id && !row.readOnly)
+    check(task, 'This session is no longer shared.')
+    const entries = await this.journal(id)
+    return { task, entries, destination: destination(this.id, task, entries, caps) }
+  }
+
+  async reply(id, target, key, text, allow) {
+    check(typeof key === 'string' && uuid.test(key) && target, 'Select an open request.')
+    const current = await this.read(id)
+    check(target === current.destination, 'The destination changed. Review the thread again.')
+    const { wait, permission } = JSON.parse(target)
+    let body
+    if (permission) {
+      check(typeof allow === 'boolean')
+      body = { type: 'permission.answer', requestId: wait, allow }
+    } else {
+      check(allow === undefined && safeText(text), 'Use a plain message of up to 8,000 characters.')
+      body = { type: 'message', text, ...(wait && { answers: wait }) }
+    }
+    const entry = await this.call('tasks/' + id + '/commands', 'POST',
+      { idempotencyKey: key, taskId: id, body })
+    check(entry.taskId === id && (permission
+      ? entry.type === 'permission.answered' && entry.data.requestId === wait && entry.data.allow === allow
+      : entry.type === 'message' && entry.data.from === 'user' &&
+        entry.data.text === text && entry.data.answers === (wait || undefined)))
+    return entry.seq
+  }
+}
+
+export class Cloud extends TaskClient {
+  constructor(server, access, transport = fetch) {
+    super(endpoint(server))
+    this.access = access
+    this.transport = transport
   }
 
   async call(path, method = 'GET', body, image = false) {
@@ -75,16 +141,7 @@ export class Cloud {
         : code === 409 ? 'This request is no longer available.' : 'Cloud returned HTTP ' + code
       throw Object.assign(new Error(reason), { status: code })
     }
-    const chunks = []
-    let size = 0
-    for await (const chunk of response.body) {
-      size += chunk.length
-      check(size <= (image ? 1_000_000 : 16_000_000), 'Cloud response too large.')
-      chunks.push(chunk)
-    }
-    const bytes = Buffer.concat(chunks)
-    if (image) return { type: response.headers.get('content-type'), bytes }
-    try { return JSON.parse(bytes.toString()) } catch { throw new Error('No Nirux Cloud API at this address.') }
+    return decode(response, image)
   }
 
   async protocol() {
@@ -132,51 +189,6 @@ export class Cloud {
     return [...agents, ...rows]
   }
 
-  async journal(id, after = 0) {
-    check(taskId.test(id))
-    const entries = []
-    for (;;) {
-      const page = await this.call('tasks/' + id + '/journal?after=' + after)
-      check(Array.isArray(page))
-      if (!page.length) return entries
-      for (const entry of page) {
-        check(entry.taskId === id && entry.seq === ++after && entry.data && entries.length < 50000,
-          'Incomplete or mismatched journal.')
-        entries.push(entry)
-      }
-    }
-  }
-
-  async read(id) {
-    const caps = await this.protocol()
-    const task = (await this.list(caps)).find(row => row.id === id && !row.readOnly)
-    check(task, 'This session is no longer shared.')
-    const entries = await this.journal(id)
-    return { task, entries, destination: destination(this.id, task, entries, caps) }
-  }
-
-  async reply(id, target, key, text, allow) {
-    check(uuid.test(key) && target, 'Select an open request.')
-    const current = await this.read(id)
-    check(target === current.destination, 'The destination changed. Review the thread again.')
-    const { wait, permission } = JSON.parse(target)
-    let body
-    if (permission) {
-      check(typeof allow === 'boolean')
-      body = { type: 'permission.answer', requestId: wait, allow }
-    } else {
-      check(allow === undefined && safeText(text), 'Use a plain message of up to 8,000 characters.')
-      body = { type: 'message', text, ...(wait && { answers: wait }) }
-    }
-    const entry = await this.call('tasks/' + id + '/commands', 'POST',
-      { idempotencyKey: key, taskId: id, body })
-    check(entry.taskId === id && (permission
-      ? entry.type === 'permission.answered' && entry.data.requestId === wait && entry.data.allow === allow
-      : entry.type === 'message' && entry.data.from === 'user' &&
-        entry.data.text === text && entry.data.answers === (wait || undefined)))
-    return entry.seq
-  }
-
   async append(id, item) {
     check(taskId.test(id))
     const entry = await this.call('tasks/' + id + '/journal', 'POST',
@@ -211,7 +223,7 @@ export class Cloud {
 
 export function destination(connection, task, entries, caps) {
   if (task.readOnly || task.ambiguous || task.owner !== task.wanted || task.role?.kind === 'lead' ||
-      task.status === 'stopped' || caps.version < 2) return null
+      task.status === 'stopped' || (!caps.pc && caps.version < 2)) return null
   const open = new Map()
   const closed = new Set()
   for (const { type, data } of entries) {
@@ -224,6 +236,7 @@ export function destination(connection, task, entries, caps) {
   }
   for (const wait of closed) open.delete(wait)
   const [wait, permission] = open.entries().next().value || [null, false]
+  if (caps.pc && (!caps.reply || !wait || permission)) return null
   if (!wait && task.owner !== 'cloud') return null
   return JSON.stringify({ connection, id: task.id, created: task.createdAt, owner: task.owner,
     profile: task.binding, space: task.space?.id, agent: task.agent, wait, permission })

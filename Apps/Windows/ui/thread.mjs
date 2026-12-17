@@ -38,6 +38,7 @@ export class Thread {
   clear() {
     this.selected = null
     this.destination = null
+    $('#remoteHead').replaceChildren()
     $('article').replaceChildren()
     $('#answer').replaceChildren()
   }

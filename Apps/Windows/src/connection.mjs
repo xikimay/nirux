@@ -1,8 +1,9 @@
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { atomic } from './workspace.mjs'
 import { Cloud, check, endpoint, token } from './cloud.mjs'
+import { PC, pcOrigin } from './pc.mjs'
 import { Sharing, newSharing } from './sharing.mjs'
 
 export function vault(file, storage) {
@@ -25,8 +26,10 @@ export function vault(file, storage) {
 }
 
 export class Connection {
-  constructor(store, dir, workspace, terminals, changed, transport) {
-    Object.assign(this, { store, dir, workspace, terminals, changed, transport })
+  constructor(store, dir, workspace, terminals, changed, transport, accessFor) {
+    Object.assign(this, { store, dir, workspace, terminals, changed, transport, accessFor })
+    this.saved = null
+    this.pending = null
     this.current = null
     this.error = ''
   }
@@ -35,6 +38,94 @@ export class Connection {
     const current = this.current
     check(current && current.client.id === id, 'Connection changed. Open the session again.')
     return current
+  }
+
+  desktop(id) {
+    const active = this.require(id)
+    check(active.sharing, 'PC pairing cannot share spaces or manage devices.')
+    return active
+  }
+
+  async connectPC(address, name, savedId) {
+    check(!this.current && !this.connecting && !this.pending && this.saved?.id === savedId,
+      'Connection changed. Open Nirux Cloud again.')
+    const server = pcOrigin(this.saved ? this.saved.record.origin : address)
+    const client = new PC(server, this.accessFor(server))
+    const pending = this.pending = { client, reconnect: !!this.saved }
+    const show = offer => {
+      if (this.pending !== pending) return
+      pending.offer = offer
+      this.changed()
+    }
+    this.error = ''
+    this.changed()
+    try {
+      if (this.saved) await client.authorize(this.saved.record)
+      else await client.pair(name.trim(), show)
+      const rows = await client.list()
+      if (this.pending !== pending) return
+      if (!this.saved) this.store.save({ pc: client.record })
+      this.saved = { id: randomUUID(), record: client.record }
+      this.current = { client, rows }
+    } catch (error) {
+      if (this.pending !== pending) return
+      client.close()
+      this.pcError(error)
+    } finally {
+      if (this.pending === pending) {
+        this.pending = null
+        this.changed()
+      }
+    }
+  }
+
+  cancelPC(id) {
+    if (!this.pending || this.pending.client.id !== id) return
+    this.pending.client.close()
+    this.pending = null
+    this.error = 'Connection cancelled.'
+    this.changed()
+  }
+
+  pcError(error) {
+    this.error = error.message
+    if (error.code === 'revoked') {
+      this.saved = null
+      this.store.clear()
+    }
+  }
+
+  suspend(active, error) {
+    if (active !== this.current) return
+    active.client.close()
+    this.current = null
+    this.pcError(error)
+    this.changed()
+  }
+
+  async task(id, action, task, ...args) {
+    check(action === 'read' || action === 'reply')
+    const active = this.require(id)
+    if (!this.saved) return active.client[action](task, ...args)
+    check(typeof task === 'string' && active.rows.some(row => row.id === task),
+      'This task is not available on this PC.')
+    try {
+      const result = await active.client[action](task, ...args)
+      this.require(id)
+      check(active.rows.some(row => row.id === task), 'This task is no longer shared.')
+      return result
+    } catch (error) {
+      if (error.code === 'not_found') {
+        active.rows = active.rows.filter(row => row.id !== task)
+        this.changed()
+      } else if (['revoked', 'access_denied', 'not_allowed'].includes(error.code)) this.suspend(active, error)
+      else if (error.code === 'session_expired' && active === this.current) {
+        active.client.expires = 0
+        active.rows = []
+        this.changed()
+      }
+      throw error
+    }
   }
 
   install(record, caps, rows = []) {
@@ -56,14 +147,15 @@ export class Connection {
   restore() {
     try {
       const record = this.store.load()
-      if (record) this.install(record)
+      if (record?.pc) this.saved = { id: randomUUID(), record: record.pc }
+      else if (record) this.install(record)
     } catch {
       this.error = 'Could not open the saved connection. Check your Windows account or reconnect.'
     }
   }
 
   async connect(address, id, secret) {
-    check(!this.current && !this.connecting, 'Disconnect before changing server.')
+    check(!this.current && !this.saved && !this.pending && !this.connecting, 'Disconnect before changing server.')
     this.connecting = true
     try {
       const server = endpoint(address)
@@ -80,6 +172,15 @@ export class Connection {
   }
 
   async disconnect(id) {
+    if (this.saved) {
+      check(id === (this.current?.client.id ?? this.saved.id) && !this.pending, 'Connection changed.')
+      this.store.clear()
+      this.current?.client.close()
+      this.current = this.saved = null
+      this.error = ''
+      this.changed()
+      return
+    }
     const active = this.require(id)
     active.record.sharing.spaces = {}
     active.sharing.reconcile()
@@ -103,7 +204,7 @@ export class Connection {
   }
 
   share(id, spaceId, enabled, profiles) {
-    const { record, sharing, caps } = this.require(id)
+    const { record, sharing, caps } = this.desktop(id)
     this.workspace.space(spaceId)
     if (enabled === true) {
       check(caps?.version >= 3, 'Sharing needs a server that supports spaces.')
@@ -125,6 +226,21 @@ export class Connection {
   }
 
   async sync(active) {
+    if (this.saved) {
+      const { client } = active
+      try {
+        if (client.expires <= Date.now()) await client.authorize(client.record)
+        active.rows = await client.list()
+        if (active === this.current) this.error = ''
+      } catch (error) {
+        if (active !== this.current) return
+        if (error.code !== 'session_expired') return this.suspend(active, error)
+        active.rows = []
+        client.expires = 0
+        this.error = 'Refreshing PC access…'
+      }
+      return
+    }
     try {
       active.caps = await active.client.protocol()
       await active.sharing.sync(active.caps)
@@ -138,7 +254,7 @@ export class Connection {
   }
 
   async offer(id, phoneId, secret) {
-    const { record, client } = this.require(id)
+    const { record, client } = this.desktop(id)
     const phones = phoneId || secret ? token(phoneId, secret) : record.phones
     check(phones, 'Enter the separate phone service token.')
     const offer = await client.offer(phones)
@@ -150,6 +266,15 @@ export class Connection {
 
   snapshot() {
     const active = this.current
+    if (this.pending) {
+      const { client, offer, reconnect } = this.pending
+      return { pairing: { id: client.id, server: client.server, offer, reconnect } }
+    }
+    if (this.saved) {
+      const { name, account, origin, id } = this.saved.record
+      return { id: active?.client.id, savedId: this.saved.id, server: origin, alias: name,
+        pc: { id, account, scope: active?.client.scope }, error: this.error, rows: active?.rows || [] }
+    }
     if (!active) return { error: this.error }
     const { client, caps, rows, record, alias, sharing } = active
     const own = record.sharing.lines.filter(line => sharing.current(line) && sharing.confirmed.has(line.key))

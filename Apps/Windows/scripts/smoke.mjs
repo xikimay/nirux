@@ -1,3 +1,4 @@
+import { pcCheck } from './pc-check.mjs'
 import { cloudCheck } from './cloud-check.mjs'
 import { _electron as electron } from 'playwright-core'
 import { execFileSync } from 'node:child_process'
@@ -44,19 +45,26 @@ process.stdin.on('data', chunk => console.log('Received ' + String(chunk).trim()
 `, { mode: 0o755 })
 
 let app
+const pc = await pcCheck(state)
 const cloud = await cloudCheck(state)
 const errors = []
 async function launch() {
   const env = { ...process.env, NIRUX_STATE_DIR: state, CODEX_HOME: join(root, 'codex') }
   for (const key of Object.keys(env)) if (key.toLowerCase() === 'path') delete env[key]
   env.PATH = bin + delimiter + process.env.PATH
-  app = await electron.launch({ executablePath, args: packaged ? [] : ['.'], env, timeout: 30000 })
+  app = await electron.launch({ executablePath, args: [...(packaged ? [] : ['.']), ...pc.args], env, timeout: 30000 })
   const window = await app.firstWindow()
   window.setDefaultTimeout(15000)
   window.on('pageerror', error => errors.push(error.message))
   window.on('console', message => { if (message.type() === 'error') console.error(message.text()) })
   await app.evaluate(({ dialog }, repo) => { dialog.showOpenDialog = async () => ({ filePaths: [repo] }) }, repo)
   await window.waitForFunction(() => document.querySelector('#waiting').textContent.includes('waiting'))
+  if (!windows) {
+    await app.evaluate(({ safeStorage }) => {
+      safeStorage.isEncryptionAvailable = () => true
+      safeStorage.encryptString = () => Buffer.from('mock vault')
+    })
+  }
   return window
 }
 
@@ -80,12 +88,6 @@ try {
   await page.locator('#diff', { hasText: 'routes.md' }).waitFor()
   const before = await page.evaluate(async () => (await window.nirux.call('snapshot')).value.tasks[0])
   assert.ok(before.thread)
-  if (!windows) {
-    await app.evaluate(({ safeStorage }) => {
-      safeStorage.isEncryptionAvailable = () => true
-      safeStorage.encryptString = () => Buffer.from('mock vault')
-    })
-  }
   await cloud.connect(page)
   if (!windows) await cloud.disconnect(page)
   await app.close()
@@ -95,18 +97,30 @@ try {
   await page.getByText('Resume Codex', { exact: true }).click()
   await page.locator('.xterm-rows', { hasText: 'Resumed ' + before.thread }).waitFor()
   await page.screenshot({ path: 'out/screens/resumed.png' })
-  if (windows) await cloud.disconnect(page)
+  if (windows) {
+    await cloud.disconnect(page)
+    await page.keyboard.press('Escape')
+  }
+  await pc.pair(app, page)
+  if (windows) {
+    await app.close()
+    app = undefined
+    page = await launch()
+  }
+  await pc.resume(app, page, windows)
   assert.deepEqual(errors, [])
   console.log('Git, PTY input, Codex notification fixture, diff, avatar and restart passed on', process.platform)
 } catch (error) {
   const page = app?.windows()[0]
   if (page) {
-    console.error(await page.locator('body').innerText({ timeout: 2000 }))
+    if (await page.locator('#settings').isVisible()) console.error(await page.locator('#connectionError').textContent())
+    else console.error(await page.locator('body').innerText({ timeout: 2000 }))
     if (!await page.locator('#settings').isVisible()) await page.screenshot({ path: 'out/screens/failure.png' })
   }
   throw error
 } finally {
   cloud.close()
+  pc.close()
   await app?.close()
   rmSync(root, { force: true, recursive: true, maxRetries: 5 })
 }

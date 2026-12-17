@@ -1,0 +1,173 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createPublicKey, randomUUID, verify } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { PC, matchingCode, signedText } from '../src/pc.mjs'
+import { Connection } from '../src/connection.mjs'
+
+const source = process.env.NIRUX_PC_FIXTURE
+const contract = { skip: !source && 'Set NIRUX_PC_FIXTURE to an installed Cloud PC pairing checkout' }
+const cloud = file => import(pathToFileURL(resolve(source, 'apps/api/src', file)))
+
+test('Cloud v1 examples · matching digits, signed bytes, DER signature and command', contract, async () => {
+  const wire = JSON.parse(readFileSync(resolve(source, 'docs/pc-pairing.json')))
+  const { pointJwk } = await cloud('edge/keys.ts')
+  const point = Buffer.from(wire.pair.request.publicKey, 'base64url')
+  const key = createPublicKey({ format: 'jwk', key: pointJwk(point) })
+  assert.equal(matchingCode(point), wire.pair.response.matchingCode)
+  assert.equal(signedText(wire.pair.response, wire.challenge.response.challenge), wire.token.signedText)
+  assert.ok(verify('sha256', Buffer.from(wire.token.signedText), key, Buffer.from(wire.token.request.signature, 'base64url')))
+  const client = new PC(wire.start.origin, { fetch: async (url, init) => {
+    const path = new URL(url).pathname
+    if (path === '/pc/tasks') return Response.json(wire.tasks)
+    if (path.endsWith('/journal')) return Response.json(wire.journal.response.map((e, i) => ({ ...e, seq: i + 1 })))
+    assert.equal(path, wire.commands.path)
+    assert.deepEqual(JSON.parse(init.body), wire.commands.request)
+    return Response.json(wire.commands.response)
+  } })
+  client.record = wire.pair.response
+  client.token = wire.token.response.token
+  client.expires = Date.now() + 10000
+  client.scope = { spaces: wire.token.response.spaces, reply: true }
+  const { taskId, idempotencyKey, body } = wire.commands.request
+  const { destination } = await client.read(taskId)
+  assert.equal(await client.reply(taskId, destination, idempotencyKey, body.text), wire.commands.response.seq)
+})
+
+async function fixture(t) {
+  const { pcServer, pcClients, slot } = await cloud('edge/pc-fixture.ts')
+  const { memoryDatabase } = await cloud('edge/memory.ts')
+  const { db, close } = await memoryDatabase()
+  t.after(close)
+  const server = pcServer(db, () => new Date().toISOString())
+  const { start: { origin }, api, issue, seed } = server
+  const { owner, client } = pcClients(server)
+  const jwt = issue('pc')
+  const post = async (path, body) => {
+    const response = await owner(path, body)
+    assert.ok(response.ok, path + ' HTTP ' + response.status)
+    return response.json()
+  }
+  const pc = () => {
+    let saved
+    const store = { save: value => { saved = structuredClone(value) }, load: () => saved, clear: () => { saved = null } }
+    const access = {
+      signIn: async () => 'https://team.cloudflareaccess.com',
+      fetch(url, init) {
+        assert.ok(url.startsWith(origin + '/pc/'))
+        return api.fetch(new Request(url, { ...init, headers: { ...init.headers, 'cf-access-jwt-assertion': jwt } }))
+      }, close() {}
+    }
+    const open = () => new Connection(store, '', null, null, () => {}, undefined, () => access)
+    const connection = open()
+    const { promise, resolve } = Promise.withResolvers()
+    connection.changed = () => {
+      const offer = connection.snapshot().pairing?.offer
+      if (offer) resolve(offer)
+    }
+    const done = connection.connectPC(origin, 'Studio')
+    return { open, connection, done, offer: Promise.race([promise, done.then(() => {
+      throw new Error(connection.error || 'Missing offer')
+    })]) }
+  }
+  return { pc, post, seed, slot, client, issue, db }
+}
+
+test('Cloud PC API · two homonyms, manual approval, scoped pages, reply, restart and selective revocation',
+  contract, async t => {
+    const { pc, post, seed, slot: space, client, issue, db } = await fixture(t)
+    const other = { ...space, id: 'other' }
+    const visible = await seed(space)
+    const hidden = await seed(other)
+    const lead = await seed(space)
+    await lead.record({ type: 'task.role', data: { role: { kind: 'lead' } } })
+    for (let i = 0; i < 499; i++)
+      await visible.record({ type: 'message', data: { from: 'agent', text: 'Question ' + i } })
+    const a = pc()
+    const b = pc()
+    async function approve(candidate, rights) {
+      const { code, matchingCode } = await candidate.offer
+      const lookup = await post('/pcs/lookup', { code })
+      assert.equal(lookup.matchingCode, matchingCode)
+      assert.equal(lookup.name, 'Studio')
+      const decision = { id: lookup.id, code, matchingCode, rights, spaces: [space] }
+      assert.equal((await post('/pcs/approve', decision)).state, 'approved')
+      await assert.rejects(post('/pcs/approve', decision), /409/)
+    }
+    await Promise.all([approve(a, ['read', 'reply']), approve(b, ['read'])])
+    await Promise.all([a.done, b.done])
+    const one = a.connection.snapshot()
+    const two = b.connection.snapshot()
+    assert.equal(one.error, '')
+    assert.equal(two.error, '')
+    assert.notEqual(one.pc.id, two.pc.id)
+    assert.deepEqual(one.rows.map(row => row.id), [visible.id])
+    assert.deepEqual(two.rows, one.rows)
+    const read = (conn, id) => conn.task(conn.snapshot().id, 'read', id)
+    const first = await read(a.connection, visible.id)
+    assert.equal(first.entries.at(-1).seq, 503)
+    assert.equal((await read(b.connection, visible.id)).destination, null)
+    await assert.rejects(read(a.connection, hidden.id))
+    const token = a.connection.current.client.token
+    const signedIn = client(issue('pc'), token)
+    const journal = id => signedIn('/pc/tasks/' + id + '/journal')
+    for (const jwt of [issue('web'), issue('pc', { email: 'wrong@example.test' }), issue('pc', { exp: 1 })])
+      assert.equal((await client(jwt, token)('/pc/tasks')).status, 403)
+    assert.equal((await journal(hidden.id)).status, 404)
+    assert.equal((await journal(lead.id)).status, 404)
+    await assert.rejects(b.connection.task(two.id, 'reply', visible.id, first.destination, randomUUID(), 'No'))
+    const key = randomUUID()
+    const send = () => a.connection.task(one.id, 'reply', visible.id, first.destination, key, 'main')
+    assert.equal(await send(), 504)
+    await assert.rejects(send())
+    assert.equal((await read(b.connection, visible.id)).entries.at(-1).data.text, 'main')
+    const restored = a.open()
+    restored.restore()
+    assert.equal(restored.snapshot().id, undefined)
+    await restored.connectPC(null, null, restored.snapshot().savedId)
+    assert.equal(restored.snapshot().pc.id, one.pc.id)
+    assert.equal(restored.snapshot().rows.length, 1)
+    const session = client(issue('pc'), restored.current.client.token)
+    await post('/pcs/revoke', { id: one.pc.id })
+    assert.equal((await session('/pc/tasks')).status, 403)
+    await restored.refresh()
+    assert.match(restored.error, /revoked/)
+    assert.equal(restored.snapshot().id, undefined)
+    assert.equal((await read(b.connection, visible.id)).entries.at(-1).seq, 504)
+    await visible.record({ type: 'task.space', data: { space: other } })
+    await b.connection.refresh()
+    assert.deepEqual(b.connection.snapshot().rows, [])
+    await assert.rejects(read(b.connection, visible.id))
+    await b.connection.disconnect(two.id)
+    const next = b.open()
+    next.restore()
+    assert.equal(next.snapshot().pc, undefined)
+    assert.equal((await db.query("select count(*) from pc_pairing where state='approved'")).rows[0].count, 1)
+  })
+
+test('Cloud PC API · cancellation, denial and expiry invalidate manual codes', contract, async t => {
+  const { pc, post, db } = await fixture(t)
+  const cancelled = pc()
+  const denied = pc()
+  const expired = pc()
+  const [a, b, c] = await Promise.all([cancelled.offer, denied.offer, expired.offer])
+  const lookup = code => post('/pcs/lookup', { code })
+  const { id } = await lookup(b.code)
+  await post('/pcs/deny', { id, code: b.code, matchingCode: b.matchingCode })
+  await db.query("update pc_pairing set expires_at=now() - interval '1 minute' where id=$1", [(await lookup(c.code)).id])
+  const completed = Promise.withResolvers()
+  const access = cancelled.connection.pending.client.access
+  access.close = completed.resolve
+  cancelled.connection.cancelPC(cancelled.connection.snapshot().pairing.id)
+  await Promise.all([completed.promise, cancelled.done, denied.done, expired.done])
+  assert.match(denied.connection.error, /declined/)
+  assert.match(expired.connection.error, /expired/)
+  for (const offer of [a, b, c]) await assert.rejects(lookup(offer.code), /409/)
+  for (const device of [cancelled, denied, expired]) {
+    const next = device.open()
+    next.restore()
+    assert.equal(next.snapshot().pc, undefined)
+  }
+})
