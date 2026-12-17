@@ -27,6 +27,8 @@ The checklist also shows [agent skills](agent-skills.md), [status hooks](agent-s
 2. Choose **Add Repository…**, select your repository and click **Create Space**.
 3. Press **⌘N**, describe the change, choose an agent and press **Return**.
 
+![New task in Nirux with Claude Code selected](images/new-task.png)
+
 Nirux fetches the base branch and starts your agent on a new branch in a separate folder (a Git worktree). Your checkout stays untouched. Press **⌘N** again to start another task in parallel.
 
 Each task opens a workspace in the sidebar. Its columns can show a terminal, editor or browser side by side. For a plain shell, press **⌘N** and then **Return** with an empty prompt.
