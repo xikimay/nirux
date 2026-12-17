@@ -77,13 +77,15 @@ extension NiruxShellView {
                     try await client.finishDirect(receipt, in: id, line: line)
                     box.receipt = nil
                 }
-                if task.isLead || task.isInactive {
+                if task.isInactive && !task.isLead {
                     _ = try await client.directHead(id, line: line, offering: nil)
                     box.next = Date().addingTimeInterval(30)
                     return
                 }
                 guard directAllowed(task, journal: journal), hooksReadBeforeTyping() else { return }
-                if let resume = box.resuming {
+                if task.isLead, let answer = task.cloudJournal?.line.runner?.toGive.first {
+                    try await deliverLeadAnswer(answer, in: task, journal: journal, binding: binding, client: client, id: id)
+                } else if let resume = box.resuming {
                     await finishResume(resume, in: task, journal: journal, binding: binding, box: box, now: now)
                 } else if let watch = box.watch {
                     if directActivity(watch, in: task, binding: binding) {
@@ -99,8 +101,22 @@ extension NiruxShellView {
                     try await client.finishDirect(receipt, in: id, line: line)
                     box.receipt = nil
                 }
-            } catch NiruxCloudClient.Failure.answered(409, _) {
-                box.receipt = nil
+            } catch NiruxCloudClient.Failure.answered(let status, _) where [403, 404, 409].contains(status) {
+                if journal.leadGeneration != nil, task.cloudJournal?.line.key == line {
+                    box.receipt = nil
+                    // An expired offer and withdrawn access can both refuse a delivery.
+                    do {
+                        _ = try await client.journal(id, after: journal.line.runner?.seen ?? 0)
+                    } catch NiruxCloudClient.Failure.answered(let readStatus, _) where [403, 404, 409].contains(readStatus) {
+                        if task.cloudJournal?.line.key == line { stopSharingLead(in: task.profileID) }
+                    } catch {
+                        box.next = Date().addingTimeInterval(min(10, center.retryDelay))
+                    }
+                } else if status == 409 {
+                    box.receipt = nil
+                } else {
+                    box.next = Date().addingTimeInterval(min(10, center.retryDelay))
+                }
             } catch {
                 box.next = Date().addingTimeInterval(min(10, center.retryDelay))
             }
@@ -129,7 +145,8 @@ extension NiruxShellView {
     }
 
     private func directAllowed(_ task: WorkspaceState, journal: CloudJournal) -> Bool {
-        !task.isLead && !task.isInactive && showsInCloud(task) == true && task.cloudJournal?.line.key == journal.line.key
+        if task.isLead || journal.leadGeneration != nil { return leadShare(task, journal: journal) != nil }
+        return !task.isInactive && showsInCloud(task) == true && task.cloudJournal?.line.key == journal.line.key
             && task.cloudJournal?.line.isLost == false && Self.currentCloudServer() == journal.server
             && cloudJournalCenter.directServers.contains(journal.server) && cloudJournalCenter.turnedDown[journal.server] == nil
             && workspaces.contains { $0 === task }
@@ -151,6 +168,7 @@ extension NiruxShellView {
         case .away, .returned: return
         }
         guard directAllowed(task, journal: journal), task.cloudJournal?.conversation == binding else { return }
+        guard !task.isLead || mode == .send else { return }
         let capability = mode.map { NiruxCloud.DirectTarget(target: binding.target, mode: $0) }
         guard let message = try await client.directHead(id, line: line, offering: capability) else {
             if mode != .send { box.next = Date().addingTimeInterval(10) }
@@ -185,10 +203,71 @@ extension NiruxShellView {
             box.resuming = .init(message: message, words: words, until: Date().addingTimeInterval(60))
             box.receipt = nil
         } else {
-            guard let ready = directPrompt(task, binding: binding, process: binding.process, snapshot: readsProcesses()) else { return }
-            await deliverDirect(message.id, words: words, to: ready, in: task, journal: journal, box: box)
+            let proof: LeadProof? = task.isLead ? .direct(client, id, message) : nil
+            if let proof {
+                guard let share = leadShare(task, journal: journal) else { return }
+                guard try share.recordAttempt(message.id) else {
+                    box.receipt = .init(message.id, .uncertain)
+                    return
+                }
+                guard try await proof.current(line: line, target: binding.target) else { return }
+            }
+            guard readyToTake(), let ready = directPrompt(task, binding: binding, process: binding.process, snapshot: readsProcesses()) else { return }
+            await deliverDirect(message.id, words: words, to: ready, in: task, journal: journal, box: box, proof: proof)
         }
         keepFiles = true
+    }
+
+    private enum LeadProof {
+        case direct(NiruxCloudClient, String, NiruxCloud.DirectMessage)
+        case answer(NiruxCloudClient, String, NiruxCloud.Runner.Answer)
+
+        func current(line: UUID, target: UUID) async throws -> Bool {
+            switch self {
+            case .direct(let client, let task, let message): try await client.checkDirect(message, in: task, line: line)
+            case .answer(let client, let task, let answer): try await client.checkAnswer(answer.seq, in: task, line: line, target: target)
+            }
+        }
+    }
+
+    private func deliverLeadAnswer(
+        _ answer: NiruxCloud.Runner.Answer, in task: WorkspaceState, journal: CloudJournal, binding: CloudJournal.Conversation,
+        client: NiruxCloudClient, id: String
+    ) async throws {
+        guard let share = leadShare(task, journal: journal), share.question == answer.stop,
+              case .text(_, let images) = answer.reply, CloudReplyPictures.words(answer.reply) != nil,
+              (share.withdrawal.lastAnswer ?? 0) < answer.seq else { return }
+        func ready() -> DirectPrompt? {
+            guard hooksReadBeforeTyping(), leadShare(task, journal: journal) === share else { return nil }
+            return directPrompt(task, binding: binding, process: binding.process, snapshot: readsProcesses(), answer: answer)
+        }
+        guard ready() != nil else { return }
+        let paths = images.isEmpty ? [] : try await CloudReplyPictures.fetch(
+            images, task: id, client: client, under: FileManager.default.temporaryDirectory
+        )
+        var keepFiles = false
+        defer {
+            if !keepFiles, let first = paths.first { try? FileManager.default.removeItem(at: first.deletingLastPathComponent()) }
+        }
+        guard let words = CloudReplyPictures.prompt(answer, pictures: .ready(answer.seq, paths)), ready() != nil else { return }
+        var intent = share.withdrawal
+        intent.lastAnswer = answer.seq
+        try intent.save()
+        share.withdrawal = intent
+        let proof = LeadProof.answer(client, id, answer)
+        var delivered = false
+        defer {
+            if task.cloudJournal?.line.key == share.line, task.cloudJournal?.line.runner?.toGive.first == answer,
+               let line = task.cloudJournal?.line {
+                share.question = nil
+                let event: NiruxCloud.Runner.Event = delivered ? .gives(seq: answer.seq) : .waits(at: [])
+                task.cloudJournal?.line = line.after(.agent(event))
+            }
+        }
+        guard try await proof.current(line: share.line, target: binding.target), let prompt = ready() else { return }
+        let result = await handMessage(words, to: prompt, in: task, journal: journal, proof: proof)
+        keepFiles = result != .refused
+        delivered = result == .delivered
     }
 
     private struct DirectPrompt {
@@ -199,15 +278,24 @@ extension NiruxShellView {
     }
 
     private func directPrompt(
-        _ task: WorkspaceState, binding: CloudJournal.Conversation, process: ProcessInstance?, snapshot: ProcessSnapshot
+        _ task: WorkspaceState, binding: CloudJournal.Conversation, process: ProcessInstance?, snapshot: ProcessSnapshot,
+        answer: NiruxCloud.Runner.Answer? = nil
     ) -> DirectPrompt? {
         guard let journal = task.cloudJournal, journal.conversation == binding, journal.pendingPaste == nil,
-              journal.line.runner?.toGive.isEmpty == true, !cloudJournalCenter.pasting.contains(journal.line.key),
-              !resumingTasks.contains(task.id), !task.isClosing, !task.isLead,
+              journal.line.runner?.toGive == (answer.map { [$0] } ?? []), !cloudJournalCenter.pasting.contains(journal.line.key),
+              !resumingTasks.contains(task.id), !task.isClosing,
               case .foreground(let column, let pty, let front)? = cloudAgent(in: task, snapshot: snapshot),
-              front.instance == process, taskWorker(task, snapshot: snapshot) === column, column.agentUUID == binding.worker,
+              front.instance == process, (task.isLead ? task.leadTerminal : taskWorker(task, snapshot: snapshot)) === column, column.agentUUID == binding.worker,
               conversation(of: column, foreground: front) == binding.session, !column.isRestartingShell,
               !pty.hasExited, !pty.isPasting, !pty.dialogWaitsForKeys, pty.agentVisibleDialog(foreground: front) == nil else { return nil }
+        if task.isLead {
+            guard let share = leadShare(task, journal: journal), !sideEffects.sharesTerminalInput(snapshot, front.instance) else { return nil }
+            if let answer {
+                guard share.question == answer.stop,
+                      let turn = cloudTurnEnd(of: column, pty: pty, foreground: front, snapshot: snapshot),
+                      Self.cloudTurnStop(turn.at) == answer.stop else { return nil }
+            }
+        }
         let now = Date().timeIntervalSince1970
         switch front.interactiveAgent {
         case .codex?:
@@ -225,49 +313,95 @@ extension NiruxShellView {
     }
 
     private func deliverDirect(
-        _ id: UUID, words: String, to prompt: DirectPrompt, in task: WorkspaceState, journal: CloudJournal, box: DirectMailbox
+        _ id: UUID, words: String, to prompt: DirectPrompt, in task: WorkspaceState, journal: CloudJournal,
+        box: DirectMailbox, proof: LeadProof? = nil
     ) async {
+        let since = Date().timeIntervalSince1970
+        let result = await handMessage(words, to: prompt, in: task, journal: journal, proof: proof)
+        box.receipt = .init(id, result)
+        if result == .delivered { box.watch = .init(id: id, process: prompt.foreground.instance, since: since) }
+    }
+
+    private func handMessage(
+        _ words: String, to prompt: DirectPrompt, in task: WorkspaceState, journal: CloudJournal, proof: LeadProof?
+    ) async -> NiruxCloud.DirectReceipt.State {
         let now = Date().timeIntervalSince1970
         let process = prompt.foreground.instance
         let line = journal.line.key
+        let share = task.isLead ? leadShare(task, journal: journal) : nil
+        guard (!task.isLead && journal.leadGeneration == nil) || (proof != nil && share != nil) else { return .refused }
         cloudJournalCenter.pasting.insert(line)
         defer { cloudJournalCenter.pasting.remove(line) }
-        let result: NiruxCloud.DirectReceipt.State = await withCheckedContinuation { done in
-            switch prompt.foreground.interactiveAgent {
-            case .codex?:
-                let sent = enqueueForCodex(words, in: prompt.column, runningSince: now, snapshot: prompt.snapshot, now: now, stalled: { _ in }) {
+        let recheck: @MainActor @Sendable () async -> Bool = { [self] in
+            guard let proof else { return !task.isLead }
+            guard let share, (try? await proof.current(line: line, target: share.scope.access.target)) == true,
+                  hooksReadBeforeTyping(), leadShare(task, journal: journal) === share else { return false }
+            let snapshot = readsProcesses()
+            guard case .foreground(let column, let pty, let front)? = cloudAgent(in: task, snapshot: snapshot),
+                  front == prompt.foreground, column === prompt.column, pty === prompt.pty,
+                  !pty.dialogWaitsForKeys, pty.agentVisibleDialog(foreground: front) == nil,
+                  !sideEffects.sharesTerminalInput(snapshot, process) else { return false }
+            if front.interactiveAgent == .codex, column.codexMissionRefusal(runningSince: now, snapshot: snapshot) != nil { return false }
+            switch proof {
+            case .direct(_, _, let message):
+                guard share.withdrawal.directAttempts?.contains(message.id) == true else { return false }
+            case .answer(_, _, let answer):
+                guard share.withdrawal.lastAnswer == answer.seq, share.question == answer.stop,
+                      task.cloudJournal?.line.runner?.toGive.first == answer,
+                      let end = cloudTurnEnd(of: column, pty: pty, foreground: front, snapshot: snapshot),
+                      Self.cloudTurnStop(end.at) == answer.stop else { return false }
+            }
+            return true
+        }
+        switch prompt.foreground.interactiveAgent {
+        case .codex?:
+            return await withCheckedContinuation { done in
+                let sent = enqueueForCodex(
+                    words, in: prompt.column, runningSince: now, snapshot: prompt.snapshot, now: now,
+                    authorize: proof == nil ? nil : recheck, stalled: { _ in }
+                ) {
                     switch $0 {
-                    case .queued: done.resume(returning: .delivered)
+                    case .queued:
+                        if let share, let text = TypedPromptSanitizer.sanitize(words) {
+                            share.codexInputs.append(CodexLaunch.promptDigest(text))
+                        }
+                        done.resume(returning: .delivered)
                     case .refused: done.resume(returning: .refused)
                     case .unconfirmed: done.resume(returning: .uncertain)
                     }
                 }
                 if !sent { done.resume(returning: .refused) }
-            case .claude?:
-                guard let paste = TypedPromptSanitizer.bracketedPaste(for: words) else { return done.resume(returning: .refused) }
-                let pty = prompt.pty
-                let turn = pty.agentLastTurnEndedAt
-                sideEffects.pasteCloudAnswer(pty, paste, process) { [self] result, typedAt in
-                    guard result.written > 0 else { return done.resume(returning: .refused) }
-                    let snapshot = readsProcesses()
-                    guard result.outcome == .pasted, result.written == paste.utf8.count, hooksReadBeforeTyping(),
-                          directAllowed(task, journal: journal), taskWorker(task, snapshot: snapshot) === prompt.column,
-                          case .foreground(_, let current, let front)? = cloudAgent(in: task, snapshot: snapshot),
-                          current === pty, front == prompt.foreground, let binding = task.cloudJournal?.conversation,
-                          binding.worker == prompt.column.agentUUID, conversation(of: prompt.column, foreground: front) == binding.session,
-                          !task.isClosing, pty.agentVisibleDialog(foreground: front) == nil,
-                          turn == 0 ? pty.agentLastTurnEndedAt == 0 : pty.acceptsCloudAnswer(to: turn, foreground: front, clicked: true),
-                          !sideEffects.sharesTerminalInput(snapshot, process), !PtySession.sessionRecord(of: process).showsWait(of: process),
-                          pty.lastDraftInputAt <= typedAt, pty.mayPressEnter(after: typedAt, for: process, snapshot: snapshot),
-                          pty.submitPastedPrompt(keepingInFront: process) else { return done.resume(returning: .uncertain) }
-                    missionWaits.noteTyped(into: prompt.column, at: now)
-                    done.resume(returning: .delivered)
-                }
-            default: done.resume(returning: .refused)
             }
+        case .claude?:
+            guard let paste = TypedPromptSanitizer.bracketedPaste(for: words) else { return .refused }
+            let pty = prompt.pty
+            let turn = pty.agentLastTurnEndedAt
+            let (result, typedAt): (PtySession.PasteResult, TimeInterval) = await withCheckedContinuation { done in
+                if let cancelled = share?.cancelled {
+                    pty.pasteInBackground(paste, keepingInFront: process, cancelled: { cancelled.withLock { $0 } }) {
+                        done.resume(returning: ($0, $1))
+                    }
+                } else {
+                    sideEffects.pasteCloudAnswer(pty, paste, process) { done.resume(returning: ($0, $1)) }
+                }
+            }
+            guard result.written > 0 else { return .refused }
+            guard result.outcome == .pasted, result.written == paste.utf8.count, await recheck() else { return .uncertain }
+            let snapshot = readsProcesses()
+            guard hooksReadBeforeTyping(), directAllowed(task, journal: journal),
+                  (task.isLead ? task.leadTerminal : taskWorker(task, snapshot: snapshot)) === prompt.column,
+                  case .foreground(_, let current, let front)? = cloudAgent(in: task, snapshot: snapshot),
+                  current === pty, front == prompt.foreground, let binding = task.cloudJournal?.conversation,
+                  binding.worker == prompt.column.agentUUID, conversation(of: prompt.column, foreground: front) == binding.session,
+                  !task.isClosing, pty.agentVisibleDialog(foreground: front) == nil,
+                  turn == 0 ? pty.agentLastTurnEndedAt == 0 : pty.acceptsCloudAnswer(to: turn, foreground: front, clicked: true),
+                  !sideEffects.sharesTerminalInput(snapshot, process), !PtySession.sessionRecord(of: process).showsWait(of: process),
+                  pty.lastDraftInputAt <= typedAt, pty.mayPressEnter(after: typedAt, for: process, snapshot: snapshot),
+                  pty.submitPastedPrompt(keepingInFront: process) else { return .uncertain }
+            missionWaits.noteTyped(into: prompt.column, at: now)
+            return .delivered
+        default: return .refused
         }
-        box.receipt = .init(id, result)
-        if result == .delivered { box.watch = .init(id: id, process: process, since: now) }
     }
 
     private func directActivity(_ watch: DirectMailbox.Watch, in task: WorkspaceState, binding: CloudJournal.Conversation) -> Bool {
@@ -305,7 +439,7 @@ extension NiruxShellView {
 
 extension NiruxShellView {
     func stoppedWorker(_ task: WorkspaceState, binding: CloudJournal.Conversation, journal: CloudJournal, snapshot: ProcessSnapshot) -> ColumnState? {
-        guard directAllowed(task, journal: journal), case .stopped? = cloudAgent(in: task, snapshot: snapshot),
+        guard !task.isLead, directAllowed(task, journal: journal), case .stopped? = cloudAgent(in: task, snapshot: snapshot),
               let column = taskWorker(task, snapshot: snapshot), column.agentUUID == binding.worker, let pty = column.pty,
               !column.isRestartingShell, !needsCodexModeConfirmation(column, in: task), pty.taskResumeDraft == nil,
               !resumingTasks.contains(task.id), !AgentSessionHolder.mentions(binding.session, in: Self.liveSessionIDs(in: workspaces))

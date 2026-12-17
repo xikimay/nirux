@@ -34,7 +34,7 @@ struct AgentShelf: View {
             if !expanded {
                 ScrollView(.horizontal) {
                     LazyHStack(alignment: .top, spacing: 0) {
-                        ForEach(agents) { agent in
+                        ForEach(agents, id: \.displayID) { agent in
                             portrait(agent)
                                 .containerRelativeFrame(.horizontal, count: columns, span: 1, spacing: 0)
                                 .contextMenu {
@@ -87,6 +87,7 @@ struct AgentShelf: View {
                     .accessibilityHidden(true)
                     .overlay(alignment: .bottomTrailing) {
                         if agent.task == nil { mark("lock.fill", "Profile only", .white) }
+                        else if agent.isLead, let task = agent.task, list.destination(task.id) == nil { mark("book.closed.fill", "Read-only", .white) }
                         else if activity == .asking { mark("bubble.left.fill", "Needs you", .orange) }
                         else if activity == .working { mark("waveform", "Working", .mint) }
                     }

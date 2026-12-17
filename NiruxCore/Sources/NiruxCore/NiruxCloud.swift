@@ -23,6 +23,9 @@ public enum NiruxCloud {
         public var space: Space?
         public var role: Role?
         public var directMessagesV1: DirectTarget?
+        public var leadConversationV1: LeadConversation?
+
+        public var requiresLeadAccess: Bool { role?.kind == .lead || leadConversationV1 != nil }
 
         /// "An agent" when the record names none this knows.
         public var agentName: String { agent.flatMap(Agent.init(rawValue:))?.name ?? "An agent" }
@@ -193,13 +196,19 @@ extension NiruxCloud.TaskSummary {
     /// A space this side can't read leaves the task readable, without its space.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        let lead = try container.decodeIfPresent(NiruxCloud.LeadConversation.self, forKey: .leadConversationV1)
+        let direct = if lead != nil {
+            try container.decodeIfPresent(NiruxCloud.DirectTarget.self, forKey: .directMessagesV1)
+        } else {
+            try? container.decodeIfPresent(NiruxCloud.DirectTarget.self, forKey: .directMessagesV1)
+        }
         self.init(
             id: try container.decode(String.self, forKey: .id), title: try container.decode(String.self, forKey: .title),
             owner: try container.decode(NiruxCloud.Side.self, forKey: .owner), wanted: try container.decode(NiruxCloud.Side.self, forKey: .wanted),
             status: try container.decodeIfPresent(String.self, forKey: .status), agent: try container.decodeIfPresent(String.self, forKey: .agent),
             space: try? container.decodeIfPresent(NiruxCloud.Space.self, forKey: .space),
             role: try? container.decodeIfPresent(NiruxCloud.Role.self, forKey: .role),
-            directMessagesV1: try? container.decodeIfPresent(NiruxCloud.DirectTarget.self, forKey: .directMessagesV1)
+            directMessagesV1: direct, leadConversationV1: lead
         )
     }
 }

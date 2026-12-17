@@ -3,16 +3,26 @@ import NiruxCore
 struct SessionRoute: Hashable {
     let id: String
     let binding: AgentBinding?
+    let cardSpace: String?
 
     init(id: String, binding: AgentBinding? = nil) {
         self.id = id
         self.binding = binding
+        cardSpace = nil
     }
 
     @MainActor
     init(_ agent: AgentRow, in list: TaskList) {
-        id = agent.task?.id ?? agent.id
-        binding = agent.task.flatMap { _ in list.binding(for: agent.id) }
+        switch agent {
+        case .journal(_, let task):
+            id = task.id
+            binding = list.binding(of: task.id)
+            cardSpace = nil
+        case .card(let card):
+            id = card.id
+            binding = nil
+            cardSpace = card.space.id
+        }
     }
 }
 
@@ -26,8 +36,13 @@ extension TaskList {
         return tasks.first { $0.id == route.id && $0.role == nil && $0.owner == $0.wanted }?.space?.id
     }
 
+    func card(for route: SessionRoute) -> NiruxCloud.AgentPresence? {
+        cards.first { $0.id == route.id && $0.space.id == route.cardSpace }
+    }
+
     func space(of route: SessionRoute) -> NiruxCloud.Space? {
         if let binding = route.binding { return task(for: binding)?.space }
-        return cards.first { $0.id == route.id }?.space ?? tasks.first { $0.id == route.id }?.space
+        if route.cardSpace != nil { return card(for: route)?.space }
+        return tasks.first { $0.id == route.id && !$0.requiresLeadAccess }?.space
     }
 }
