@@ -10,7 +10,10 @@ struct RequestBody: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let task = request.task
+        if let task = request.current(in: list) { content(in: task) }
+    }
+
+    @ViewBuilder private func content(in task: NiruxCloud.TaskSummary) -> some View {
         let wait = request.wait
         let lines: Int? = typeSize.isAccessibilitySize ? nil : vertical == .compact ? 1 : 3
         VStack(alignment: .leading, spacing: 10) {
@@ -33,22 +36,25 @@ struct RequestBody: View {
                     .accessibilityHint("Review the full request")
                     let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(spacing: 12))
                     layout {
-                        Button(role: .destructive) { decide(false) } label: { Text("Deny").frame(maxWidth: .infinity) }
+                        Button(role: .destructive) { request.decide(false, in: list) } label: { Text("Deny").frame(maxWidth: .infinity) }
                             .buttonStyle(.glass)
                         Button {
-                            if wait.pushesOrMerges { review(request) } else { decide(true) }
+                            if wait.pushesOrMerges { review(request) } else { request.decide(true, in: list) }
                         } label: {
                             Label(wait.pushesOrMerges ? "Review…" : "Allow", systemImage: wait.pushesOrMerges ? "faceid" : "checkmark")
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.glassProminent)
                     }
+                    .disabled(!request.canDecide(in: list))
                 case .reply(let said):
                     Text(said ?? "The agent is waiting for your reply.").font(.headline).lineLimit(lines)
                     let drafted = list.notes.value.draftReplies(task.id).contains(wait.id)
                     let layout = typeSize.isAccessibilitySize || drafted ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(spacing: 8))
                     layout {
-                        Button("Hide on this iPhone") { list.setHidden(true, for: wait, in: task) }
+                        Button("Hide on this iPhone") {
+                            if request.current(in: list) != nil { list.setHidden(true, for: wait, in: task) }
+                        }
                             .font(.subheadline.weight(.medium))
                             .buttonStyle(.glass)
                             .accessibilityHint("Restore this request from the conversation. Keeps your draft.")
@@ -65,16 +71,6 @@ struct RequestBody: View {
             }
         }
         .controlSize(.large)
-    }
-
-    private func decide(_ allow: Bool) {
-        let task = request.task
-        let wait = request.wait
-        let activation = list.notes.activation
-        Task {
-            guard list.notes.isActive(activation) else { return }
-            await list.answer(task, .permission(wait: wait.id, allow: allow), wait: wait, among: list.waits(task))
-        }
     }
 }
 

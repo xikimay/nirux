@@ -1,9 +1,32 @@
+import Foundation
 import NiruxCore
 
 struct TaskRequest: Identifiable {
     let task: NiruxCloud.TaskSummary
     let wait: NiruxCloud.Wait
+    let visit: UUID?
     var id: Asked { Asked(task, wait) }
+
+    @MainActor func current(in list: TaskList) -> NiruxCloud.TaskSummary? {
+        list.readableTask(task, visit: visit)
+    }
+
+    @MainActor func permissionOpen(in list: TaskList) -> Bool {
+        guard case .permission = wait.ask, let row = current(in: list) else { return false }
+        return list.asks(wait, in: row, among: list.waits(row))
+    }
+
+    @MainActor func canDecide(in list: TaskList) -> Bool {
+        permissionOpen(in: list) && !list.isAnswering(wait, in: task)
+    }
+
+    @MainActor func decide(_ allow: Bool, in list: TaskList, completion: (@MainActor (Bool) -> Void)? = nil) {
+        guard canDecide(in: list) else { return }
+        Task {
+            let accepted = await list.answer(self, allow: allow)
+            if current(in: list) != nil { completion?(accepted) }
+        }
+    }
 }
 
 struct RequestPage {
@@ -33,7 +56,8 @@ extension TaskList {
     }
 
     func requests(_ task: NiruxCloud.TaskSummary) -> [TaskRequest] {
-        waits(task).compactMap { suggests($0, in: task) ? TaskRequest(task: task, wait: $0) : nil }
+        let visit = notes.readings.visit(task.id)
+        return waits(task).compactMap { suggests($0, in: task) ? TaskRequest(task: task, wait: $0, visit: visit) : nil }
     }
 
     func page(in home: Home, selected: Asked?) -> RequestPage? {

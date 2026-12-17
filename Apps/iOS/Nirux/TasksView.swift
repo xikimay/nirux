@@ -122,9 +122,7 @@ struct TasksView: View {
                 ReplySheet(request: replying, list: list)
             }
             .sheet(item: $reviewing) { reviewing in
-                PermissionSheet(
-                    task: reviewing.task, wait: reviewing.wait, list: list, waits: list.waits(reviewing.task)
-                )
+                PermissionSheet(request: reviewing, list: list)
             }
             .sheet(isPresented: $browsingSpaces) {
                 SpacePicker(spaces: list.spaces, selected: path.last.map { list.space(of: $0)?.id } ?? list.shownSpace?.id,
@@ -324,11 +322,11 @@ struct TasksView: View {
     }
 
     private func review(_ request: TaskRequest) {
-        reviewing = request
+        if request.canDecide(in: list) { reviewing = request }
     }
 
     private func reply(_ request: TaskRequest) {
-        replying = request
+        if request.current(in: list) != nil { replying = request }
     }
 
     private func agentRow(_ agent: AgentRow) -> some View {

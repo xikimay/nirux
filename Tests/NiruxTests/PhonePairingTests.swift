@@ -252,6 +252,7 @@ final class PhonePairingTests: XCTestCase {
         defer { fixture.clean() }
         let (phone, a, b, task) = try await fixture.twoLists()
         let wait = try XCTUnwrap(a.waits(task).first { $0.id == "w" })
+        let approval = try XCTUnwrap(a.requests(task).first { $0.wait.pushesOrMerges })
         let ring = try XCTUnwrap(phone.pairings.ring(["pairing": a.link.pairingID, "taskId": task.id, "wait": wait.id, "opened": 2]))
         let origin = try XCTUnwrap(phone.list(for: ring))
         a.notes.value.edit("A draft", in: task.id, wait: wait.id)
@@ -267,7 +268,7 @@ final class PhonePairingTests: XCTestCase {
         XCTAssertNil(a.notes.activation)
         let count = fixture.requests.count
         let reply = await a.reply("stale", pictures: [], to: task, target: .wait(wait)) { [wait] }
-        let answer = await a.answer(task, .message("stale", answers: wait.id), wait: wait, among: [wait])
+        let answer = await a.answer(approval, allow: true)
         let stop = await a.send(.stop, to: task, key: UUID())
         XCTAssertNotNil(reply)
         XCTAssertFalse(answer)
@@ -323,6 +324,7 @@ final class PhonePairingTests: XCTestCase {
         let (phone, a, b, task) = try await fixture.twoLists()
         let wait = try XCTUnwrap(a.waits(task).first { $0.pushesOrMerges })
         for call in [PairingFixture.Call.command, .challenge, .token] {
+            if a.tasks.isEmpty { await a.load() }
             fixture.hold = call
             fixture.expire = .command
             let answer = try await fixture.requestApproval(a, task: task, wait: wait)
@@ -654,7 +656,8 @@ private final class PairingFixture {
     }
 
     func requestApproval(_ list: TaskList, task: NiruxCloud.TaskSummary, wait: NiruxCloud.Wait) async throws -> Task<Bool, Never> {
-        let answer = Task { await list.answer(task, .permission(wait: wait.id, allow: true), wait: wait, among: [wait]) }
+        let request = try XCTUnwrap(list.requests(task).first { $0.wait == wait })
+        let answer = Task { await list.answer(request, allow: true) }
         try await waitUntil("owner prompt") { self.owner != nil }
         return answer
     }

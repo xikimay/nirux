@@ -12,6 +12,7 @@ struct ThreadBlock: Equatable {
     var marker: String?
     var depth = 0
     var quoted = false
+    var cells: [AttributedString] = []
 
     static func parse(_ source: String) -> [Self] {
         guard let message = try? AttributedString(markdown: source), !message.characters.isEmpty else {
@@ -70,10 +71,11 @@ struct ThreadBlock: Equatable {
     // Foundation omits empty cells. Keep their place even when a row wraps.
     private func joining(_ cells: [AttributedString]) -> Self {
         var row = self
+        row.cells = cells.map { $0.characters.isEmpty ? AttributedString("—") : $0 }
         row.content = AttributedString()
-        for (index, cell) in cells.enumerated() {
+        for (index, cell) in row.cells.enumerated() {
             if index > 0 { row.content.append(AttributedString("  │  ")) }
-            row.content.append(cell.characters.isEmpty ? AttributedString("—") : cell)
+            row.content.append(cell)
         }
         return row
     }

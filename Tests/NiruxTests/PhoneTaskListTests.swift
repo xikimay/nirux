@@ -355,7 +355,8 @@ final class PhoneTaskListTests: XCTestCase {
         let first = try XCTUnwrap(phone.task(for: binding))
         let reply = try XCTUnwrap(state(first).reply)
         let second = try XCTUnwrap(phone.tasks.first { $0.id == "two" })
-        let approval = try XCTUnwrap(phone.waits(second).first)
+        let approvalRequest = try XCTUnwrap(phone.requests(second).first)
+        let approval = approvalRequest.wait
         XCTAssertTrue(approval.pushesOrMerges)
         let other = NiruxCloud.DirectMessage(id: UUID(), to: .init(target: UUID(), mode: .send), text: "Other", images: [])
         XCTAssertNotNil(phone.enqueue(other, in: first.id))
@@ -367,7 +368,7 @@ final class PhoneTaskListTests: XCTestCase {
         let refusal = await phone.reply("Late", pictures: [], to: first, target: .wait(reply)) { phone.waits(first) }
         XCTAssertNotNil(refusal)
         guard !phone.asks(approval, in: second, among: phone.waits(second)) else { return XCTFail("Permission still open") }
-        let accepted = await phone.answer(second, .permission(wait: approval.id, allow: true), wait: approval, among: phone.waits(second))
+        let accepted = await phone.answer(approvalRequest, allow: true)
         XCTAssertFalse(accepted)
         phone.forget()
         XCTAssertNil(phone.task(for: binding))
@@ -577,6 +578,60 @@ final class PhoneTaskListTests: XCTestCase {
         XCTAssertTrue(final.pictures([photo.id]).isEmpty)
         XCTAssertEqual(final.draftPhotos("a", wait: nil).pictures, [other])
         XCTAssertEqual(final.draftPhotos("b", wait: "q").pictures, [other])
+    }
+
+    func testReadingBelongsToOneContinuousVisitAndNeverGrantsAccess() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let list = try list()
+        let readings = list.notes.readings
+        let paper = row("one", space: "s", order: 0)
+        let first = card("w", cli: "codex", task: "one")
+        let second = card("z", cli: "codex", task: "one")
+        await server.list(.presence([paper], [first]))
+        await list.load()
+        let visit = try XCTUnwrap(readings.visit("one"))
+        let mark = ThreadMark(line: .journal(67), offset: 812, through: 73)
+        readings.remember(mark, in: "one", visit: visit)
+        readings.remember(nil, in: "one", visit: nil)
+        await list.load()
+        XCTAssertEqual(readings.mark("one"), mark)
+        XCTAssertNil(readings.mark("other"))
+
+        await server.list(.presence([paper], [second]))
+        await list.load()
+        XCTAssertNil(readings.mark("one"))
+        XCTAssertNotEqual(visit, readings.visit("one"))
+        readings.remember(mark, in: "one", visit: visit)
+        XCTAssertNil(readings.mark("one"))
+        readings.remember(mark, in: "one", visit: readings.visit("one"))
+        await server.list(.offline)
+        await list.load()
+        XCTAssertNil(readings.visit("one"))
+        XCTAssertNil(readings.mark("one"))
+
+        await server.list(.rows([paper]))
+        await list.load()
+        let ordinary = try XCTUnwrap(readings.visit("one"))
+        readings.remember(mark, in: "one", visit: ordinary)
+        await server.list(.rows([]))
+        await list.load()
+        await server.list(.rows([paper]))
+        await list.load()
+        XCTAssertNil(readings.mark("one"))
+        XCTAssertNotEqual(ordinary, readings.visit("one"))
+
+        readings.remember(mark, in: "one", visit: readings.visit("one"))
+        list.setSelected(false)
+        XCTAssertNil(readings.mark("one"))
+        list.setSelected(true)
+        await list.load()
+        XCTAssertNil(readings.mark("one"))
+        readings.remember(mark, in: "one", visit: readings.visit("one"))
+        list.forget()
+        XCTAssertNil(readings.visit("one"))
+        XCTAssertNil(readings.mark("one"))
+        let calls = await server.commands
+        XCTAssertEqual(calls, 0)
     }
 
     func testReplyFromFollowedTaskThatStopsWithWaitStillInJournal() async throws {
@@ -897,12 +952,10 @@ final class PhoneTaskListTests: XCTestCase {
                 let decision = recorded ? "Allow" : "Deny"
                 let refusal = #"{"error":"\#(decision) was already recorded"}"#
                 await server.record(status == 200 ? result : refusal, status: status, then: "[\(permission),\(question),\(result),\(closed)]")
-                let command = NiruxCloud.Command.permission(wait: request.wait.id, allow: chosen)
-                let waits = list.waits(request.task)
-                let accepted = await list.answer(request.task, command, wait: request.wait, among: waits)
+                let accepted = await list.answer(request, allow: chosen)
                 XCTAssertEqual(accepted, chosen == recorded)
                 XCTAssertTrue(list.isAnswered(request.wait, in: request.task))
-                let repeated = await list.answer(request.task, command, wait: request.wait, among: waits)
+                let repeated = await list.answer(request, allow: chosen)
                 XCTAssertFalse(repeated)
                 XCTAssertEqual(list.page(in: home, selected: request.id)?.request.wait.id, "w1")
                 try await waitUntil("the permission closed and the refresh cleared its refusal") {
@@ -933,8 +986,7 @@ final class PhoneTaskListTests: XCTestCase {
         await list.load()
         let request = try XCTUnwrap(list.page(in: list.home(.all, matching: ""), selected: nil)?.request)
         await server.record(#"{"error":"this permission request is no longer open"}"#, status: 409, then: journal)
-        let command = NiruxCloud.Command.permission(wait: request.wait.id, allow: false)
-        let accepted = await list.answer(request.task, command, wait: request.wait, among: list.waits(request.task))
+        let accepted = await list.answer(request, allow: false)
         XCTAssertFalse(accepted)
         XCTAssertFalse(list.isAnswered(request.wait, in: request.task))
         XCTAssertNotNil(list.refusal(request.wait, in: request.task))

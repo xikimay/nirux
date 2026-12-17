@@ -21,14 +21,14 @@ enum ReplyAvailability {
 
 extension TaskRequest {
     @MainActor func availability(in list: TaskList) -> ReplyAvailability {
-        let waits = list.waits(task)
+        guard let current = current(in: list) else { return .closed }
+        let waits = list.waits(current)
         if list.isAnswering(wait, in: task) { return .answering }
         if list.isAnswered(wait, in: task) || waits.contains(where: { Asked(task, $0) == id && $0.answered }) {
             return .answered
         }
         guard list.notes.activation != nil, !list.unread.contains(task.id) else { return .checking }
-        guard let current = list.tasks.first(where: { $0.id == task.id }),
-              TaskList.status(current) != .stopped else { return .closed }
+        guard TaskList.status(current) != .stopped else { return .closed }
         if current.requiresLeadAccess, list.digests[current.id]?.question == wait, list.destination(current.id) == nil {
             return .readOnly
         }
