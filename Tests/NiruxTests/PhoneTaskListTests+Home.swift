@@ -122,6 +122,10 @@ extension PhoneTaskListTests {
         let renewed = SessionRoute(id: "paper", in: phone)
         XCTAssertNotEqual(renewed, paper)
         XCTAssertEqual(phone.openShortcut(renewed, over: both), [renewed])
+        await server.list(.rows([replaced, studio] + ["a", "b"].map { row($0, space: "s", order: 0) }))
+        await phone.load()
+        for id in ["a", "b"] { phone.notes.value.edit("Draft", in: id) }
+        XCTAssertEqual(phone.openShortcut(renewed, over: [paper]), [renewed])
         await server.list(.partial)
         await phone.load()
         XCTAssertEqual(phone.openShortcut(renewed, over: [other]), [other])

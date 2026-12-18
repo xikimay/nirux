@@ -473,11 +473,12 @@ struct TasksView: View {
             layout {
                 Label(title, systemImage: systemImage)
                 if !typeSize.isAccessibilitySize { Spacer() }
-                if count > 0 { Text(count, format: .number).monospacedDigit() }
-                if !typeSize.isAccessibilitySize { Image(systemName: "chevron.right").font(.caption).accessibilityHidden(true) }
+                Group {
+                    if count > 0 { Text(count, format: .number).monospacedDigit() }
+                    if !typeSize.isAccessibilitySize { Image(systemName: "chevron.right").font(.caption).accessibilityHidden(true) }
+                }
+                .foregroundStyle(Color(uiColor: .secondaryLabel))
             }
-            // Why: in a button, .secondary is a pale tint.
-            .foregroundStyle(Color.secondary)
         }
     }
 

@@ -49,7 +49,7 @@ struct AgentShelf: View {
                     VStack(spacing: 14) {
                         ForEach(Array(stride(from: 0, to: people.count, by: count)), id: \.self) { start in
                             let row = people[start..<min(start + count, people.count)]
-                            HStack(alignment: .top, spacing: 4) {
+                            HStack(alignment: .top, spacing: 6) {
                                 ForEach(row, id: \.displayID) { agent in member(agent) }
                                 ForEach(row.count..<count, id: \.self) { _ in Color.clear.frame(height: 0) }
                             }
@@ -68,20 +68,28 @@ struct AgentShelf: View {
 
     private func columns(for people: [AgentRow]) -> Int {
         if size.isAccessibilitySize { return 1 }
-        let longest = people.flatMap { $0.title.split(whereSeparator: \.isWhitespace) }.map(\.count).max() ?? 0
+        let names = people.map { $0.title.split(whereSeparator: \.isWhitespace) }
+        let longest = names.joined().map(\.count).max() ?? 0
         if longest > 14 { return 2 }
-        if showsSpace || size > .xxLarge || longest > 8 { return 3 }
+        if showsSpace || longest > 8 || (size > .xxLarge && names.contains { $0.first?.count ?? 0 > 5 }) { return 3 }
         return 5
     }
 
     @ViewBuilder private func title(_ agent: AgentRow, horizontal: Bool) -> some View {
         let parts = agent.title.split(maxSplits: 1, whereSeparator: \.isWhitespace)
-        if !horizontal, parts.count == 2 {
-            Text(parts[0]).font(.subheadline.weight(.semibold))
-            Text(parts[1]).font(.caption).opacity(0.82)
+        if !horizontal, let name = parts.first {
+            words(name).font(.subheadline.weight(.semibold))
+            if parts.count == 2 { words(parts[1]).font(.caption).opacity(0.82) }
         } else {
             Text(agent.title).font(agent.isLead ? .title2.bold() : .subheadline.weight(.semibold))
         }
+    }
+
+    /// Why: at large text sizes, a word wider than its column shrinks instead of breaking in two.
+    private func words(_ text: Substring) -> some View {
+        Text(text)
+            .lineLimit(text.split(whereSeparator: \.isWhitespace).count)
+            .minimumScaleFactor(0.6)
     }
 
     private func member(_ agent: AgentRow) -> some View {

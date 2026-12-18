@@ -146,7 +146,7 @@ final class TaskList {
 
     /// Opens a shortcut over `path`, on the thread already there unless its visit has ended.
     func openShortcut(_ route: SessionRoute, over path: [SessionRoute]) -> [SessionRoute] {
-        guard let target = restorableSpace(route), shortcuts(in: target).contains(where: { $0.id == route.id }) else { return path }
+        guard let target = restorableSpace(route), shortcuts(in: target, here: path.last?.id).contains(where: { $0.id == route.id }) else { return path }
         if let left = path.last, let source = restorableSpace(left), source != target { lastThreads[source] = left }
         guard let previous = path.firstIndex(where: { $0.id == route.id && $0.cardSpace == nil }) else { return path + [route] }
         return path[..<previous] + [path[previous].visit == route.visit ? path[previous] : route]
