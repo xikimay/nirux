@@ -20,7 +20,7 @@ struct TasksView: View {
     @State private var filter = TaskList.Filter.all
     @State private var query = ""
     @State private var searching = false
-    @State private var agentsCollapsed = false
+    @State private var collapsedSpaces: Set<String?> = []
     @FocusState private var searchFocused: Bool
     @AppStorage("animatesInterface") private var animates = true
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -29,7 +29,7 @@ struct TasksView: View {
     @Environment(\.scenePhase) private var phase
 
     private enum Panel: Hashable, Identifiable {
-        case spaces, history, device, pairings, profile(SessionRoute)
+        case spaces, history(everywhere: Bool), drafts, device, pairings, profile(SessionRoute)
         var id: Self { self }
     }
 
@@ -51,15 +51,15 @@ struct TasksView: View {
     var body: some View {
         let home = list.home(filter, matching: query)
         NavigationStack(path: $path) { navigation(home) }
-            .tint(scheme == .dark ? Color(uiColor: Theme.Color.accent) : Color(red: 0.06, green: 0.31, blue: 0.66))
             .sheet(item: $panel) { sheet in
                 switch sheet {
                 case .spaces:
                     SpacePicker(list: list, selected: path.last.map { list.space(of: $0)?.id } ?? list.shownSpace?.id,
-                                choose: switchSpace, open: openShortcut)
+                                here: path.last?.id, choose: switchSpace, open: openShortcut)
                 case .pairings: PairingPicker(phone: phone)
                 case .device: deviceMenu
-                case .history: history
+                case .history(let everywhere): history(everywhere: everywhere)
+                case .drafts: drafts
                 case .profile(let route):
                     NavigationStack {
                         Group {
@@ -75,23 +75,76 @@ struct TasksView: View {
                     .presentationDragIndicator(.visible)
                 }
             }
+            // Why: a sheet takes the tint of the view that presents it.
+            .tint(Color(uiColor: Theme.Color.tint))
     }
 
-    private var history: some View {
-        let groups = list.home(.all, matching: "").history
-        return NavigationStack {
-            List { taskSections(groups, history: true) }
-                .overlay {
-                    if groups.isEmpty { ContentUnavailableView("No History", systemImage: "clock") }
+    private func history(everywhere: Bool) -> some View {
+        let groups = list.home(.all, matching: "", everywhere: everywhere).history
+        return library("History", empty: groups.isEmpty ? "No History" : nil, systemImage: "clock") {
+            taskSections(groups, history: true, named: everywhere)
+        }
+    }
+
+    private var drafts: some View {
+        let groups = list.drafts
+        return library("Drafts", empty: groups.isEmpty ? "No Drafts" : nil, systemImage: "square.and.pencil") {
+            ForEach(groups) { group in
+                Section(group.space?.name ?? String(localized: "No Space")) {
+                    ForEach(group.tasks, id: \.id) { task in
+                        SessionLink(task: task, list: list) {
+                            open(SessionRoute(.journal(task.id, task), in: list))
+                        } detail: {
+                            DraftDetail(task: task, list: list, showsText: true)
+                        }
+                    }
                 }
+                .listRowBackground(RowPane())
+            }
+        }
+    }
+
+    private func library(
+        _ title: LocalizedStringKey, empty: LocalizedStringKey?, systemImage: String, @ViewBuilder rows: () -> some View
+    ) -> some View {
+        NavigationStack {
+            List(content: rows)
+                .overlay {
+                    if let empty {
+                        if !list.loaded, list.failure == nil {
+                            ProgressView()
+                        } else if let failure = list.failure {
+                            ContentUnavailableView("Couldn’t Load Tasks", systemImage: "exclamationmark.triangle", description: Text(failure))
+                        } else if !list.incomplete {
+                            ContentUnavailableView(empty, systemImage: systemImage)
+                        }
+                    }
+                }
+                .safeAreaInset(edge: .bottom, spacing: 0) { incomplete }
                 .scrollContentBackground(.hidden)
                 .background(HomeBackground())
-                .navigationTitle("History")
+                .navigationTitle(title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button("Done") { panel = nil } }
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+    }
+
+    @ViewBuilder private var incomplete: some View {
+        if list.incomplete {
+            HStack {
+                Label("Incomplete list", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button { Task { await list.load() } } label: {
+                    Label("Retry", systemImage: "arrow.clockwise").frame(minHeight: 44).contentShape(.rect)
+                }
+            }
+            .font(.subheadline)
+            .padding(.horizontal, 20)
+            .background(.bar)
+        }
     }
 
     private func sessionList(_ home: TaskList.Home) -> some View {
@@ -105,7 +158,7 @@ struct TasksView: View {
                 }
             }
             .navigationDestination(for: SessionRoute.self) { route in
-                TaskDestination(route: route, list: list, opening: $opening, browse: { panel = .spaces })
+                TaskDestination(route: route, list: list, origin: list.origin(of: route, in: path)?.name, opening: $opening, browse: { panel = .spaces })
                     .id(route)
                     .toolbar {
                         if multiple { ToolbarItem(placement: .secondaryAction) { pairingButton } }
@@ -118,27 +171,31 @@ struct TasksView: View {
                     Group {
                         if hasQuery {
                             ContentUnavailableView.search(text: query)
-                        } else if filter == .drafts {
-                            ContentUnavailableView("No Drafts", systemImage: "square.and.pencil")
-                        } else if filter == .followed {
-                            ContentUnavailableView(
-                                "No Followed Tasks", systemImage: "star",
-                                description: Text("Swipe right or tap a star to follow. Notifications stay the same.")
-                            )
-                        } else if filter == .needsYou {
-                            ContentUnavailableView("No Requests to Show", systemImage: "tray")
+                        } else if filter != .all {
+                            ContentUnavailableView {
+                                switch filter {
+                                case .drafts: Label("No Drafts", systemImage: "square.and.pencil")
+                                case .followed: Label("No Followed Tasks", systemImage: "star")
+                                default: Label("No Requests to Show", systemImage: "tray")
+                                }
+                            } description: {
+                                if filter == .followed { Text("Swipe right or tap a star to follow. Notifications stay the same.") }
+                            } actions: {
+                                Button("All sessions") { filter = .all }
+                            }
                         } else {
                             ContentUnavailableView("No Tasks", systemImage: "tray", description: Text("Share tasks from your computer or start one in Nirux Cloud."))
                         }
                     }
-                    .allowsHitTesting(false)
+                    .allowsHitTesting(filter != .all)
                 }
             }
     }
 
     private func navigation(_ home: TaskList.Home) -> some View {
         sessionList(home)
-            .navigationTitle("Sessions")
+            // Why: VoiceOver reads this title on the Back button of a thread.
+            .navigationTitle(list.shownSpace?.name ?? String(localized: "All Spaces"))
             .toolbar(.hidden, for: .navigationBar)
             .onChange(of: opened, initial: true) { _, ring in openRing(ring) }
             .onChange(of: path) {
@@ -191,21 +248,7 @@ struct TasksView: View {
             taskSections(home.groups, history: false)
             if !foldsHistory { taskSections(home.history, history: true) }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if list.incomplete {
-                HStack {
-                    Label("Incomplete list", systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button { Task { await list.load() } } label: {
-                        Label("Retry", systemImage: "arrow.clockwise").frame(minHeight: 44).contentShape(.rect)
-                    }
-                }
-                .font(.subheadline)
-                .padding(.horizontal, 20)
-                .background(.bar)
-            }
-        }
+        .safeAreaInset(edge: .bottom, spacing: 0) { incomplete }
         .listSectionSpacing(6)
         .contentMargins(.top, 4, for: .scrollContent)
         .scrollContentBackground(.hidden)
@@ -217,7 +260,7 @@ struct TasksView: View {
         Section {
             if !detailed {
                 AgentShelf(agents: home.portraits, list: list, showsSpace: list.shownSpace == nil, moves: moves,
-                           collapsed: $agentsCollapsed, open: open)
+                           collapsed: agentsCollapsed, open: open)
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(AgentPane(character: nil))
             } else {
@@ -232,22 +275,30 @@ struct TasksView: View {
         }
     }
 
+    private var agentsCollapsed: Binding<Bool> {
+        let space = list.shownSpace?.id
+        return Binding(
+            get: { collapsedSpaces.contains(space) },
+            set: { if $0 { collapsedSpaces.insert(space) } else { collapsedSpaces.remove(space) } }
+        )
+    }
+
     private var hasQuery: Bool { query.contains { !$0.isWhitespace } }
     private var foldsHistory: Bool { filter == .all && !hasQuery }
 
-    private func taskSections(_ groups: [TaskList.Group], history: Bool) -> some View {
-        let showsSpace = (hasQuery || list.shownSpace == nil) && groups.count == 1
+    private func taskSections(_ groups: [TaskList.Group], history: Bool, named: Bool = false) -> some View {
+        let showsSpace = !named && (hasQuery || list.shownSpace == nil) && groups.count == 1
         return ForEach(groups) { group in
             Section {
                 ForEach(group.tasks, id: \.id) { task in
                     SessionRow(task: task, list: list, history: history, showsSpace: showsSpace,
-                               open: { open(SessionRoute(id: task.id, in: list)) }, review: review, reply: reply)
+                               open: { open(SessionRoute(id: task.id, in: list)) }, review: review, reply: reply, read: read)
                         .listRowInsets(EdgeInsets(top: 5, leading: 3, bottom: 5, trailing: 3))
                         .listRowBackground(Color.clear)
                         .listRowSeparatorTint(.secondary.opacity(0.2))
                 }
             } header: {
-                if (hasQuery || list.shownSpace == nil) && groups.count > 1 {
+                if named || ((hasQuery || list.shownSpace == nil) && groups.count > 1) {
                     Text(group.space?.name ?? String(localized: "No Space")).font(.headline).foregroundStyle(.primary)
                 }
                 if history && !foldsHistory && group.id == groups.first?.id {
@@ -274,7 +325,7 @@ struct TasksView: View {
             } label: {
                 HStack(spacing: 6) {
                     Text(filter.title).font(.title3.bold()).foregroundStyle(.primary)
-                    Text(home.taskCount, format: .number).font(.subheadline.bold()).monospacedDigit().foregroundStyle(.secondary)
+                    Text(foldsHistory ? home.taskCount : home.count, format: .number).font(.subheadline.bold()).monospacedDigit().foregroundStyle(.secondary)
                     Image(systemName: "chevron.down").font(.caption.weight(.semibold)).foregroundStyle(.tint)
                 }
                 .frame(minHeight: 44)
@@ -284,7 +335,7 @@ struct TasksView: View {
             .accessibilityHint("Filter sessions and agents")
             if foldsHistory && home.historyCount > 0 {
                 if !typeSize.isAccessibilitySize { Spacer() }
-                Button { panel = .history } label: {
+                Button { panel = .history(everywhere: false) } label: {
                     Label("History", systemImage: "clock.arrow.circlepath").frame(minHeight: 44).contentShape(.rect)
                 }
                 .buttonStyle(.borderless)
@@ -299,7 +350,11 @@ struct TasksView: View {
     }
 
     private func reply(_ request: TaskRequest) {
-        if let route = SessionRoute(reply: request, in: list) { open(route) }
+        if let route = SessionRoute(request, writes: true, in: list) { open(route) }
+    }
+
+    private func read(_ request: TaskRequest) {
+        if let route = SessionRoute(request, writes: false, in: list) { open(route) }
     }
 
     private func agentRow(_ agent: AgentRow) -> some View {
@@ -366,7 +421,6 @@ struct TasksView: View {
         let destination = list.switchSpace(to: id, leaving: path.last)
         opening = nil
         resetSearch()
-        agentsCollapsed = false
         path = destination.map { [$0] } ?? []
     }
 
@@ -413,20 +467,34 @@ struct TasksView: View {
         .padding(.horizontal, 12).padding(.vertical, 5)
     }
 
+    private func libraryRow(_ title: LocalizedStringKey, systemImage: String, count: Int, opens sheet: Panel) -> some View {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+        return Button { panel = sheet } label: {
+            layout {
+                Label(title, systemImage: systemImage)
+                if !typeSize.isAccessibilitySize { Spacer() }
+                if count > 0 { Text(count, format: .number).monospacedDigit() }
+                if !typeSize.isAccessibilitySize { Image(systemName: "chevron.right").font(.caption).accessibilityHidden(true) }
+            }
+            // Why: in a button, .secondary is a pale tint.
+            .foregroundStyle(Color.secondary)
+        }
+    }
+
     private var deviceMenu: some View {
         NavigationStack {
             List {
                 Section("Library") {
-                    Button("Drafts", systemImage: "square.and.pencil") {
-                        panel = nil
-                        filter = .drafts
-                    }
-                    Button("History", systemImage: "clock.arrow.circlepath") { panel = .history }
+                    libraryRow("Drafts", systemImage: "square.and.pencil", count: list.drafts.reduce(0) { $0 + $1.tasks.count }, opens: .drafts)
+                    libraryRow("History", systemImage: "clock.arrow.circlepath",
+                               count: list.home(.all, matching: "", everywhere: true).historyCount, opens: .history(everywhere: true))
                     Button("Refresh", systemImage: "arrow.clockwise") {
                         panel = nil
                         Task { await list.load() }
                     }
                 }
+                .labelStyle(.row)
+                .listRowBackground(RowPane())
                 Section("Connection") {
                     Label(pairing.name, systemImage: "server.rack").font(.headline)
                     if multiple { pairingButton }
@@ -438,23 +506,31 @@ struct TasksView: View {
                         name = pairing.name
                         renaming = true
                     }
-                    Button("Unpair This iPhone", systemImage: "iphone.slash", role: .destructive) {
-                        confirmingUnpair = true
+                    Button(role: .destructive) { confirmingUnpair = true } label: {
+                        Label("Unpair This iPhone", systemImage: "iphone.slash").labelStyle(.destructiveRow)
                     }
                 }
+                .labelStyle(.row)
+                .listRowBackground(RowPane())
                 Toggle("Animate the interface", systemImage: "figure.walk.motion", isOn: $animates)
+                    .labelStyle(.row)
+                    .listRowBackground(RowPane())
             }
             .scrollContentBackground(.hidden)
             .background(HomeBackground())
             .alert("Rename This Nirux", isPresented: $renaming) {
                 TextField(pairing.address, text: $name)
                 Button("Cancel", role: .cancel) {}
-                Button("Save") { phone.rename(pairing.id, to: name) }
+                Button("Save") {
+                    // Why: the failure shows in an alert under this sheet.
+                    if !phone.rename(pairing.id, to: name) { panel = nil }
+                }
             } message: {
                 Text("Local name for \(pairing.address)")
             }
             .confirmationDialog("Unpair from \(pairing.address)?", isPresented: $confirmingUnpair, titleVisibility: .visible) {
                 Button("Unpair", role: .destructive) {
+                    panel = nil
                     Task { await phone.unpair(pairing) }
                 }
             } message: {
@@ -491,6 +567,7 @@ private struct TaskDestination: View {
     let route: SessionRoute
     private var id: String { route.id }
     let list: TaskList
+    let origin: String?
     @Binding var opening: Ringer.Opened?
     let browse: () -> Void
     /// The loads started when this asked the list again.
@@ -501,7 +578,7 @@ private struct TaskDestination: View {
             ContentUnavailableView("Session no longer available", systemImage: "bubble.left.and.exclamationmark.bubble.right")
         } else if let binding = route.binding {
             if let task = list.task(for: binding), task.id == id {
-                TaskView(task: task, list: list, opening: $opening, reply: route.question(in: list), browse: browse)
+                TaskView(task: task, list: list, opening: $opening, question: route.question(in: list), writes: route.writes, origin: origin, browse: browse)
             } else {
                 AgentUnavailable()
             }
@@ -510,7 +587,7 @@ private struct TaskDestination: View {
         } else if route.cardSpace != nil || (id.hasPrefix("agent:") && list.loaded) {
             AgentUnavailable()
         } else if let task = list.tasks.first(where: { $0.id == id && !$0.requiresLeadAccess }) {
-            TaskView(task: task, list: list, opening: $opening, reply: route.question(in: list), browse: browse)
+            TaskView(task: task, list: list, opening: $opening, question: route.question(in: list), writes: route.writes, origin: origin, browse: browse)
         } else if let asked, list.listed > asked {
             ContentUnavailableView("Task Unavailable", systemImage: "questionmark.circle", description: Text("It may have been removed."))
         } else if let asked, list.landed > asked {

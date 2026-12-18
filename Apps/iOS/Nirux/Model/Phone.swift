@@ -121,10 +121,11 @@ final class Phone {
         list(for: ring) != nil && select(ring.pairing)
     }
 
-    func rename(_ id: String, to name: String) {
+    @discardableResult
+    func rename(_ id: String, to name: String) -> Bool {
         var updated = pairings
         updated.rename(id, to: name)
-        _ = commit(updated)
+        return commit(updated)
     }
 
     func scan() {

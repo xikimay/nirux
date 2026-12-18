@@ -676,21 +676,22 @@ final class PhoneLeadTests: XCTestCase {
         await list.load()
         let row = try XCTUnwrap(list.tasks.first)
         let request = try XCTUnwrap(list.requests(row).first)
-        let route = try XCTUnwrap(SessionRoute(reply: request, in: list))
+        let route = try XCTUnwrap(SessionRoute(request, writes: true, in: list))
         let image = try XCTUnwrap(NiruxCloud.Picture(id: UUID(), format: .png, bytes: Data([1])))
         list.notes.value.edit("Use it", in: task, wait: request.wait.id)
         list.notes.attach([image], in: task, wait: request.wait.id)
         cloud.holdImage = true
         let sent = Task { await list.reply("Use it", pictures: [image], to: row, target: .wait(request.wait)) { list.waits(row) } }
         try await waitUntil("image upload held") { cloud.held != nil }
+        list.remember(.reply(request.wait), in: task)
         XCTAssertNil(list.switchSpace(to: nil, leaving: route))
         let journal = list.journal(of: row)
         let last = try XCTUnwrap(journal.last).seq
         list.takeJournal(journal + [
             .init(seq: last + 1, data: .waitClosed(request.wait.id, by: nil)), .init(seq: last + 2, data: .waitOpened("question-2"))
         ], for: task, visit: list.visits[task])
-        XCTAssertEqual(list.switchSpace(to: "studio", leaving: nil), route)
-        XCTAssertNil(route.question(in: list))
+        XCTAssertEqual(list.switchSpace(to: "studio", leaving: nil)?.question(in: list), request.wait)
+        XCTAssertNotEqual(request.availability(in: list), .open)
         cloud.held?.resume()
         let failure = await sent.value
         XCTAssertNotNil(failure)
@@ -706,7 +707,7 @@ final class PhoneLeadTests: XCTestCase {
         await list.load()
         let row = try XCTUnwrap(list.tasks.first)
         let request = try XCTUnwrap(list.requests(row).first)
-        let route = try XCTUnwrap(SessionRoute(reply: request, in: list))
+        let route = try XCTUnwrap(SessionRoute(request, writes: true, in: list))
         XCTAssertEqual(route.question(in: list), request.wait)
         list.notes.value.edit("Oui", in: task, wait: request.wait.id)
         XCTAssertEqual(list.draftedQuestion(in: task), request.wait)
@@ -714,8 +715,9 @@ final class PhoneLeadTests: XCTestCase {
         cloud.clock.withLock { $0.addTimeInterval(121) }
         await list.load()
         XCTAssertTrue(route.isCurrent(in: list))
-        XCTAssertNil(route.question(in: list))
-        XCTAssertNil(SessionRoute(reply: request, in: list))
+        XCTAssertEqual(route.question(in: list), request.wait)
+        XCTAssertEqual(request.availability(in: list), .readOnly)
+        XCTAssertNil(SessionRoute(request, writes: true, in: list))
         XCTAssertNil(list.draftedQuestion(in: task))
         let offered = cloud.leads
         var offer = try XCTUnwrap(offered[0]["directMessagesV1"] as? [String: Any])

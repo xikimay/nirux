@@ -31,6 +31,7 @@ struct SessionRow: View {
     let open: () -> Void
     let review: (TaskRequest) -> Void
     let reply: (TaskRequest) -> Void
+    let read: (TaskRequest) -> Void
     @Environment(\.dynamicTypeSize) private var size
     @Environment(\.colorScheme) private var scheme
 
@@ -49,7 +50,7 @@ struct SessionRow: View {
             } else {
                 sessionButton(singleQuestion: requests.count == 1 && requests.first?.permission == nil)
                 ForEach(requests) { request in
-                    RequestBody(request: request, list: list, review: review, reply: reply, read: open)
+                    RequestBody(request: request, list: list, review: review, reply: reply, read: read)
                 }
             }
         }
@@ -57,14 +58,10 @@ struct SessionRow: View {
         .padding(.vertical, requests.isEmpty ? 7 : 12)
         .background {
             if !requests.isEmpty {
-                if scheme == .dark {
-                    if permission != nil {
-                        Color.orange.opacity(0.09).clipShape(.rect(cornerRadius: 21))
-                    } else {
-                        AgentPane(character: nil).clipShape(.rect(cornerRadius: 23))
-                    }
+                if scheme == .dark, permission != nil {
+                    Color.orange.opacity(0.09).clipShape(.rect(cornerRadius: 21))
                 } else {
-                    Color(uiColor: .secondarySystemGroupedBackground).clipShape(.rect(cornerRadius: 23))
+                    RowPane().clipShape(.rect(cornerRadius: 23))
                 }
             }
         }
@@ -92,6 +89,7 @@ struct SessionRow: View {
                     caveats
                     Text(summary).font(.subheadline).foregroundStyle(.secondary).lineLimit(size.isAccessibilitySize ? nil : 2)
                 }
+                SessionMarks(list: list, task: task)
                 Spacer(minLength: 0)
                 if size <= .xLarge {
                     Text("Permission").font(.caption.weight(.semibold)).foregroundStyle(tint)

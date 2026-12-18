@@ -105,6 +105,11 @@
 "Select text" = "Sélectionner le texte";
 "Nothing Yet" = "Aucun échange";
 "Live updates from the agent appear here." = "Les messages et les actions de l’agent s’affichent ici en direct.";
+"1 session" = "1 session";
+"%lld sessions" = "%lld sessions";
+"Here" = "Ici";
+"Answered" = "Répondu";
+"Quote, %@" = "Citation, %@";
 "1 step" = "1 étape";
 "%lld steps" = "%lld étapes";
 "%lld earlier steps not sent" = "%lld étapes précédentes non transmises";
@@ -193,6 +198,10 @@
 "Review in the thread." = "Examine-la dans le fil.";
 "Review…" = "Examiner…";
 "Push or merge. Confirm with Face ID, Touch ID or your passcode." = "Push ou fusion. Confirme avec Face ID, Touch ID ou ton code.";
+"Copy passage" = "Copier le passage";
+"“%@”" = "« %@ »";
+"a reply with images" = "une réponse avec des images";
+"“%@” with images" = "« %@ » avec des images";
 "Allow" = "Autoriser";
 "Deny" = "Refuser";
 "Allowed" = "Autorisée";

@@ -27,48 +27,103 @@ struct SpaceSwitcher: View {
     }
 }
 
+struct SessionLink<Detail: View>: View {
+    let task: NiruxCloud.TaskSummary
+    let list: TaskList
+    var here = false
+    let open: () -> Void
+    @ViewBuilder let detail: Detail
+    @Environment(\.dynamicTypeSize) private var size
+
+    var body: some View {
+        let large = size.isAccessibilitySize
+        let layout = large ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 12))
+        Button(action: open) {
+            layout {
+                if let role = task.role {
+                    AgentBadge(character: role.character, state: .idle, side: 24, isLead: role.kind == .lead).accessibilityHidden(true)
+                } else if !large {
+                    Image(systemName: "doc.text").foregroundStyle(.tint)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(task.title).font(.headline)
+                    detail.font(.subheadline).foregroundStyle(.secondary)
+                }
+                if !large { Spacer() }
+                SessionMarks(list: list, task: task, showsDraft: false)
+                if here {
+                    HStack(spacing: 4) {
+                        Image(systemName: "checkmark").accessibilityHidden(true)
+                        Text("Here")
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.tint)
+                } else if !large {
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Open session")
+    }
+}
+
+struct DraftDetail: View {
+    let task: NiruxCloud.TaskSummary
+    let list: TaskList
+    var showsText = false
+    @Environment(\.dynamicTypeSize) private var size
+
+    var body: some View {
+        let draft = list.draft(of: task.id)
+        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 5))
+        layout {
+            Text(showsText && !draft.text.isEmpty ? draft.text : String(localized: "Draft")).lineLimit(showsText ? 2 : 1)
+            if draft.photos > 0 {
+                HStack(spacing: 5) {
+                    Image(systemName: "photo")
+                    Text(draft.photos, format: .number)
+                }
+            }
+        }
+    }
+}
+
 struct SpacePicker: View {
     let list: TaskList
     let selected: String?
+    let here: String?
     let choose: (String?) -> Void
     let open: (SessionRoute) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var size
     @State private var query = ""
 
     var body: some View {
+        let counts = list.sessionCounts
         NavigationStack {
             List {
-                if query.isEmpty { item(nil, title: String(localized: "All Spaces")) }
+                if query.isEmpty { item(nil, title: String(localized: "All Spaces"), count: nil).listRowBackground(RowPane()) }
                 ForEach(list.spaces, id: \.id) { space in
                     let matches = query.isEmpty || space.name.localizedStandardContains(query)
-                    let rows = list.shortcuts(in: space.id).filter { matches || $0.title.localizedStandardContains(query) }
+                    let rows = list.shortcuts(in: space.id, here: here).filter { matches || $0.title.localizedStandardContains(query) }
                     if matches || !rows.isEmpty {
                         Section {
-                            item(space.id, title: space.name)
+                            item(space.id, title: space.name, count: counts[space.id])
                             ForEach(rows, id: \.id) { task in
-                                Button {
+                                SessionLink(task: task, list: list, here: task.id == here) {
                                     let route = SessionRoute(id: task.id, in: list)
                                     guard list.restorableSpace(route) == space.id else { return }
                                     open(route)
-                                } label: {
-                                    HStack(spacing: 12) {
-                                        Image(systemName: "doc.text").foregroundStyle(.tint)
-                                        VStack(alignment: .leading, spacing: 4) {
-                                            Text(task.title).font(.headline)
-                                            detail(task).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                                        }
-                                        Spacer()
-                                        SessionMarks(list: list, task: task, showsDraft: false)
-                                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-                                    }
-                                    .frame(minHeight: 44)
-                                    .contentShape(.rect)
+                                } detail: {
+                                    detail(task).lineLimit(1)
                                 }
-                                .buttonStyle(.plain)
                                 .accessibilityValue(space.name)
-                                .accessibilityHint("Open session")
                             }
                         }
+                        .listRowBackground(RowPane())
                     }
                 }
             }
@@ -85,17 +140,8 @@ struct SpacePicker: View {
     }
 
     @ViewBuilder private func detail(_ task: NiruxCloud.TaskSummary) -> some View {
-        let saved = list.notes.value
-        if saved.hasDraft(task.id) {
-            let count = ([nil] + saved.draftReplies(task.id).map(Optional.some))
-                .reduce(0) { $0 + saved.pictures(task.id, wait: $1).count }
-            HStack(spacing: 5) {
-                Text("Draft")
-                if count > 0 {
-                    Image(systemName: "photo")
-                    Text(count, format: .number)
-                }
-            }
+        if list.notes.value.hasDraft(task.id) {
+            DraftDetail(task: task, list: list)
         } else if list.requests(task).contains(where: { $0.permission != nil }) {
             Text("Permission")
         } else if list.activity(task) == .asking {
@@ -110,11 +156,16 @@ struct SpacePicker: View {
         }
     }
 
-    private func item(_ id: String?, title: String) -> some View {
+    private func item(_ id: String?, title: String, count: Int?) -> some View {
         Button { choose(id) } label: {
             HStack(spacing: 12) {
-                Image(systemName: "square.stack.3d.up").foregroundStyle(.tint)
-                Text(title).font(.headline)
+                if !size.isAccessibilitySize { Image(systemName: "square.stack.3d.up").foregroundStyle(.tint) }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.headline)
+                    if let count {
+                        Text(count == 1 ? "1 session" : "\(count) sessions").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
                 Spacer()
                 if id == selected { Image(systemName: "checkmark").foregroundStyle(.tint) }
             }

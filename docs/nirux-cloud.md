@@ -47,15 +47,15 @@ For each task, the server gets its title, its repository's origin address (a Git
 
 The current space opens with its **Agents**: the Lead first, then each promoted agent under its own name. A lock marks a profile without a conversation. Tap **Agents** to fold the panel. An orange bubble stays visible when one of them needs you.
 
-**Sessions** lists the other tasks. Tap the title to show those that need you, the ones you follow or your drafts. Stopped sessions are under **History**. Search covers every space and the history.
+**Sessions** lists the other tasks. Tap the title to show those that need you, the ones you follow or your drafts. Stopped sessions are under **History**. Search covers every space and the history. So do **Drafts** and **History** in the **…** menu, for the selected Nirux.
 
 | Agents and sessions | Reply in the thread | Spaces and shortcuts |
 | --- | --- | --- |
 | ![The Lead first, then five agents and a session with its question](images/iphone-home.png) | ![A quoted line and a reply in the thread, with the destination above the keyboard](images/iphone-reply.png) | ![Two sessions named Paper, in Design and in Studio](images/iphone-spaces.png) |
 
-**Reply** opens the thread at the question. The line above the text field names the space, session and agent that get the answer. The reply arrow beside a passage quotes its first line. Remove the quote and your text stays. A permission request has its own sheet. **Leave pending** closes it without an answer.
+**Reply** opens the thread at the question with the keyboard up. **Read thread** opens it at the same question without the keyboard. The line above the text field names the space, session and agent that get the answer. The reply arrow beside a passage quotes its first line. Remove the quote and your text stays. If the question closes before you send, your text stays with it: only you can start a new message. A question shows **Answered** once your reply reaches the agent. A permission request has its own sheet. **Leave pending** closes it without an answer.
 
-Tap the space name, or the title of a thread, to change space or open a recent session. Coming back to a space reopens the thread you left there. Text and photos stay with the question or conversation you wrote them for, even when two sessions share a name.
+Tap the space name, or the title of a thread, to change space or open a recent session. Coming back to a space reopens the thread you left there. When a thread belongs to another space, the name beside the back arrow is the space you return to. Text and photos stay with the question or conversation you wrote them for, even when two sessions share a name.
 
 The app follows the iPhone’s language: French, or English for every other language. Notification text and what your agents write stay as sent.
 

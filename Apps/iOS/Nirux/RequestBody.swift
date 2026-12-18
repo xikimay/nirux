@@ -6,7 +6,7 @@ struct RequestBody: View {
     let list: TaskList
     let review: (TaskRequest) -> Void
     let reply: (TaskRequest) -> Void
-    var read: (() -> Void)?
+    var read: ((TaskRequest) -> Void)?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var size
 
@@ -49,7 +49,7 @@ struct RequestBody: View {
                         let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
                         layout {
                             if let read {
-                                Button(action: read) {
+                                Button { read(request) } label: {
                                     HStack(spacing: 5) {
                                         Text("Read thread")
                                         Image(systemName: "chevron.right").font(.caption)

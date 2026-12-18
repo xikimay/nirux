@@ -12,6 +12,38 @@ extension LabelStyle where Self == TapTargetLabelStyle {
     static var tapTarget: Self { .init() }
 }
 
+struct RowLabelStyle: LabelStyle {
+    let title: Color
+    let icon: Color
+    @Environment(\.dynamicTypeSize) private var size
+
+    init(title: Color, icon: Color) {
+        self.title = title
+        self.icon = icon
+    }
+
+    func makeBody(configuration: Configuration) -> some View {
+        if size.isAccessibilitySize {
+            configuration.title.foregroundStyle(title)
+        } else {
+            Label { configuration.title.foregroundStyle(title) } icon: { configuration.icon.foregroundStyle(icon) }
+        }
+    }
+}
+
+extension LabelStyle where Self == RowLabelStyle {
+    static var row: Self { .init(title: .primary, icon: Color(uiColor: Theme.Color.tint)) }
+    static var destructiveRow: Self { .init(title: Color(uiColor: Theme.Color.removed), icon: Color(uiColor: Theme.Color.removed)) }
+}
+
+struct RowPane: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        if scheme == .dark { AgentPane(character: nil) } else { Color(uiColor: .secondarySystemGroupedBackground) }
+    }
+}
+
 struct HomeBackground: View {
     @Environment(\.colorScheme) private var scheme
 

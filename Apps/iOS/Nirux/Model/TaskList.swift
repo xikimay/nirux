@@ -98,8 +98,20 @@ final class TaskList {
     }
 
     @ObservationIgnored private var lastThreads: [String: SessionRoute] = [:]
+    /// What each thread last wrote to, for the way back to its space.
+    @ObservationIgnored private var inputs: [String: ThreadState.Input] = [:]
 
-    func shortcuts(in space: String) -> [NiruxCloud.TaskSummary] {
+    func remember(_ input: ThreadState.Input?, in id: String) { inputs[id] = input }
+
+    /// The way back aims where the thread was left, unless that question closed with nothing left to send.
+    private func returning(to route: SessionRoute) -> SessionRoute {
+        guard case .reply(let wait) = inputs[route.id] else { return route.aiming(at: nil) }
+        let asked = digests[route.id]?.question
+        let open = asked?.id == wait.id && asked?.opened == wait.opened
+        return route.aiming(at: open || notes.value.draftReplies(route.id).contains(wait.id) ? wait : nil)
+    }
+
+    func shortcuts(in space: String, here: String? = nil) -> [NiruxCloud.TaskSummary] {
         guard loaded, listed == landed, !incomplete, notes.activation != nil else { return [] }
         let candidates = tasks.filter {
             $0.space?.id == space && $0.role == nil && !$0.requiresLeadAccess &&
@@ -107,9 +119,10 @@ final class TaskList {
         }
         let saved = lastThreads[space]
         func rank(_ task: NiruxCloud.TaskSummary) -> Int {
-            if task.id == saved?.id { return 0 }
-            if notes.value.hasDraft(task.id) { return 1 }
-            return 2 + activity(task).priority
+            if task.id == here { return 0 }
+            if task.id == saved?.id { return 1 }
+            if notes.value.hasDraft(task.id) { return 2 }
+            return 3 + activity(task).priority
         }
         return Array(candidates.sorted { rank($0) < rank($1) }.prefix(2))
     }
@@ -128,7 +141,7 @@ final class TaskList {
         }
         guard let target, let saved = lastThreads.removeValue(forKey: target),
               restorableSpace(saved) == target else { return nil }
-        return saved
+        return returning(to: saved)
     }
 
     /// Opens a shortcut over `path`, on the thread already there unless its visit has ended.
@@ -159,6 +172,7 @@ final class TaskList {
         var requestCount = 0
         var taskCount: Int { groups.reduce(0) { $0 + $1.tasks.count } }
         var historyCount: Int { history.reduce(0) { $0 + $1.tasks.count } }
+        var count: Int { agents.count + taskCount + historyCount }
         var isEmpty: Bool { agents.isEmpty && groups.isEmpty && history.isEmpty }
         var ordered: [NiruxCloud.TaskSummary] { agents.compactMap(\.task) + groups.flatMap(\.tasks) }
     }
@@ -169,16 +183,16 @@ final class TaskList {
         var id: String? { space?.id }
     }
 
-    /// A search reaches outside the selected space.
-    func found(_ query: String) -> [NiruxCloud.TaskSummary] {
+    /// A search reaches outside the selected space, and so does `everywhere`.
+    func found(_ query: String, everywhere: Bool = false) -> [NiruxCloud.TaskSummary] {
         if query.contains(where: { !$0.isWhitespace }) { return tasks.filter { $0.matches(query) } }
-        guard let shownSpace else { return tasks }
+        guard !everywhere, let shownSpace else { return tasks }
         return tasks.filter { $0.space?.id == shownSpace.id }
     }
 
-    func foundCards(_ query: String) -> [NiruxCloud.AgentPresence] {
+    func foundCards(_ query: String, everywhere: Bool = false) -> [NiruxCloud.AgentPresence] {
         if query.contains(where: { !$0.isWhitespace }) { return cards.filter { $0.matches(query) } }
-        guard let shownSpace else { return cards }
+        guard !everywhere, let shownSpace else { return cards }
         return cards.filter { $0.space.id == shownSpace.id }
     }
 
@@ -195,9 +209,36 @@ final class TaskList {
         return pending
     }
 
-    func home(_ filter: Filter, matching query: String) -> Home {
-        let matches = found(query)
-        let profiles = foundCards(query)
+    /// The sessions with something unsent, whatever the space on screen.
+    var drafts: [Group] {
+        let saved = Dictionary(grouping: tasks.filter { notes.value.hasDraft($0.id) }, by: { $0.space?.id })
+        return (spaces.map(Optional.some) + [nil]).compactMap { space in
+            saved[space?.id].map { Group(space: space, tasks: $0) }
+        }
+    }
+
+    func draft(of id: String) -> (text: String, photos: Int) {
+        let saved = notes.value
+        let waits = [nil] + saved.draftReplies(id).map(Optional.some)
+        let recovered = saved.recoveredDrafts.filter { $0.task == id }
+        let texts = waits.map { saved.text(id, wait: $0) } + recovered.map(\.text)
+        return (
+            texts.map { ThreadQuote.removing(from: $0).trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty } ?? "",
+            waits.reduce(0) { $0 + saved.pictures(id, wait: $1).count } + recovered.reduce(0) { $0 + $1.images.count }
+        )
+    }
+
+    /// The sessions of each space outside its history, once the whole list is known.
+    var sessionCounts: [String: Int] {
+        guard loaded, listed == landed, !incomplete else { return [:] }
+        return home(.all, matching: "", everywhere: true).groups.reduce(into: [:]) { counts, group in
+            if let space = group.space?.id { counts[space] = group.tasks.count }
+        }
+    }
+
+    func home(_ filter: Filter, matching query: String, everywhere: Bool = false) -> Home {
+        let matches = found(query, everywhere: everywhere)
+        let profiles = foundCards(query, everywhere: everywhere)
         let kept = matches.filter { task in
             switch filter {
             case .all: true

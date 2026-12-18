@@ -203,7 +203,7 @@ struct ThreadView: View {
                 ThreadDelivery.cancelled.frame(maxWidth: .infinity, alignment: .trailing)
             } else {
                 VStack(alignment: .trailing, spacing: 0) {
-                    ThreadReply(text: text, delivery: delivery(line)) {
+                    ThreadReply(text: text, hasPhotos: !images.isEmpty, delivery: delivery(line)) {
                         ForEach(images, id: \.self) { id in
                             if line.phase != .local && !declined || list.notes.missing([id]).isEmpty {
                                 ReplyPhoto(id: id, task: task.id, visit: visit, list: list)
@@ -243,6 +243,7 @@ struct ThreadView: View {
             ThreadMessage(
                 author: task.role != nil ? task.title : task.agentName, text: text,
                 question: state.question.flatMap { live.history.sequence(for: $0) } == seq,
+                answered: live.history.answered.contains(seq),
                 line: line.id
             )
             .environment(navigation)

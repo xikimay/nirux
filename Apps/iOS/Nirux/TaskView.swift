@@ -6,6 +6,8 @@ import SwiftUI
 struct TaskView: View {
     let task: NiruxCloud.TaskSummary
     let list: TaskList
+    /// The space Back returns to, when it isn't this thread's.
+    let origin: String?
     let browse: () -> Void
     @State private var live: LiveTask
     @State private var navigation: ThreadNavigation
@@ -16,6 +18,7 @@ struct TaskView: View {
     @State private var refusal: String?
     @State private var failed: ThreadSubmission?
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dismiss) private var dismiss
     @State private var confirmingStop = false
     @State private var showingDrafts = false
     @State private var editing: TaskList.LocalMessage?
@@ -27,7 +30,8 @@ struct TaskView: View {
     @Environment(\.scenePhase) private var phase
 
     init(task: NiruxCloud.TaskSummary, list: TaskList, opening: Binding<Ringer.Opened?>,
-         reply: NiruxCloud.Wait?, browse: @escaping () -> Void) {
+         question: NiruxCloud.Wait?, writes: Bool, origin: String?, browse: @escaping () -> Void) {
+        self.origin = origin
         self.browse = browse
         self.task = task
         self.list = list
@@ -35,10 +39,10 @@ struct TaskView: View {
         _live = State(initialValue: live)
         _visit = State(initialValue: list.notes.readings.visit(task.id))
         let navigation = ThreadNavigation(restoring: list.notes.readings.mark(task.id) != nil)
-        if let reply {
-            _selection = State(initialValue: .reply(reply))
-            navigation.focusComposer = true
-            if let sequence = live.history.sequence(for: reply) { navigation.go(to: sequence) }
+        if let question {
+            _selection = State(initialValue: .reply(question))
+            navigation.focusComposer = writes
+            if let sequence = live.history.sequence(for: question) { navigation.go(to: sequence) }
         } else if let drafted = list.draftedQuestion(in: task.id) {
             _selection = State(initialValue: .reply(drafted))
         }
@@ -87,12 +91,22 @@ struct TaskView: View {
                 composer.layoutPriority(1)
             }
         }
-        .tint(scheme == .dark ? Color(uiColor: Theme.Color.accent) : Color(red: 0.06, green: 0.31, blue: 0.66))
+        .onChange(of: selection, initial: true) { list.remember(selection, in: task.id) }
         .navigationTitle(task.space?.name ?? task.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbarBackground(HomeBackground.top(scheme), for: .navigationBar)
         .toolbar {
+            if let origin {
+                // Why: iOS hides the title of its Back button, which keeps the swipe and what VoiceOver reads.
+                ToolbarItem(placement: .topBarLeading) {
+                    WidthLimit(width: 110) { Text(origin).lineLimit(1).accessibilityHidden(true) }
+                        .foregroundStyle(.tint)
+                        .contentShape(.rect)
+                        .onTapGesture { dismiss() }
+                }
+                .sharedBackgroundVisibility(.hidden)
+            }
             ToolbarItem(placement: .principal) {
                 Button(action: browse) {
                     ThreadTitle(task: task, activity: state.activity, readOnly: leadReadOnly)
@@ -237,7 +251,9 @@ struct TaskView: View {
                 ForEach(drafts, id: \.self) { wait in
                     VStack(alignment: .leading) {
                         Text(wait == nil ? "Message" : "Reply").font(.headline)
-                        Text(list.notes.value.text(task.id, wait: wait)).textSelection(.enabled)
+                        let (quote, text) = ThreadQuote.split(list.notes.value.text(task.id, wait: wait))
+                        if let quote { Text(quote).font(.subheadline).foregroundStyle(.secondary) }
+                        Text(text).textSelection(.enabled)
                         ReplyPhotoPreviews(photos: attachments(wait))
                     }
                     .swipeActions {
@@ -420,5 +436,19 @@ struct PermissionCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .background(.fill.quaternary, in: .rect(cornerRadius: 16))
+    }
+}
+
+/// Why: a toolbar squeezes a flexible frame to its smallest size, so this asks for its content's width up to a limit.
+private struct WidthLimit: Layout {
+    let width: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let ideal = subviews.first?.sizeThatFits(.unspecified) ?? .zero
+        return CGSize(width: min(ideal.width, width), height: ideal.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: .init(bounds.size))
     }
 }

@@ -95,9 +95,9 @@ struct AgentShelf: View {
                            moves: moves && activity != .stopped, isLead: agent.isLead)
                     .accessibilityHidden(true)
                     .overlay(alignment: .bottomTrailing) {
-                        if agent.task == nil { mark("lock.fill", "Profile only", .white) }
+                        if activity == .asking { mark("bubble.left.fill", "Needs you", .orange) }
+                        else if agent.task == nil { mark("lock.fill", "Profile only", .white) }
                         else if readOnly { mark("book.closed.fill", "Read-only", .white) }
-                        else if activity == .asking { mark("bubble.left.fill", "Needs you", .orange) }
                         else if activity == .working { mark("waveform", "Working", .mint) }
                     }
                     .overlay(alignment: .topTrailing) {
@@ -109,7 +109,7 @@ struct AgentShelf: View {
                         .fixedSize(horizontal: false, vertical: true)
                     if showsSpace { Text(agent.space?.name ?? String(localized: "No Space")).font(.caption).opacity(0.8) }
                     if horizontal {
-                        Text(agent.task == nil ? String(localized: "Profile only") : readOnly ? String(localized: "Read-only") : activity.title)
+                        Text(activity == .asking ? activity.title : agent.task == nil ? String(localized: "Profile only") : readOnly ? String(localized: "Read-only") : activity.title)
                             .font(.subheadline).opacity(0.78)
                     }
                 }
