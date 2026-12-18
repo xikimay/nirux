@@ -127,7 +127,7 @@ extension NiruxShellView {
             glow.show(alert.map { .alert($0.signal) }, moving: moves)
         }
         columnIndicator.pulses = moves
-        sidebar.animates = moves
+        setSidebarMotion(moves)
         commandBarToolbar?.bar.lifts = moves
     }
 

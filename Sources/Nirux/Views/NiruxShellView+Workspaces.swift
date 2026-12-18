@@ -646,20 +646,36 @@ extension NiruxShellView {
         let generation = sidebarToggleGeneration
         saveState()
 
-        if expanding {
-            refreshOnboardingChecklist()
-            sidebar.fadeOutRail {
-                self.relayout(animated: true)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
-                    // Toggled again meanwhile: that toggle decides.
-                    guard let self, self.sidebarToggleGeneration == generation, self.isSidebarExpanded else { return }
-                    self.sidebar.isExpanded = true
-                }
-            }
-        } else {
+        guard expanding else {
             sidebar.isExpanded = false
-            relayout(animated: true)
+            relayout(animated: agentLightsMayMove)
+            return
         }
+        refreshOnboardingChecklist()
+        setSidebarMotion(agentLightsMayMove)
+        sidebar.fadeOutRail(afterCommit: sideEffects.afterCommit) { [weak self] in
+            guard let self, sidebarToggleGeneration == generation, isSidebarExpanded else { return }
+            let moves = sidebar.isRailHidden && agentLightsMayMove
+            relayout(animated: moves)
+            guard moves else {
+                sidebar.isExpanded = true
+                return
+            }
+            sideEffects.afterCommit(Self.chromeDuration) { [weak self] in
+                guard let self, sidebarToggleGeneration == generation, isSidebarExpanded else { return }
+                sidebar.isExpanded = true
+            }
+        }
+    }
+
+    func setSidebarMotion(_ moves: Bool) {
+        guard sidebar.animates != moves else { return }
+        sidebar.animates = moves
+        // The rail stays hidden through both the fade and the widening.
+        guard !moves, isSidebarExpanded, sidebar.isRailHidden else { return }
+        sidebarToggleGeneration += 1
+        relayout(animated: false)
+        sidebar.isExpanded = true
     }
 
     // MARK: - Layout Helpers
