@@ -50,10 +50,6 @@ final class ProjectMemoryPanel: NSObject {
     /// Whose knowledge shows: the panel's heading, and for a kept agent the window's title.
     static func title(of model: Model) -> String { model.agent.map { "What \($0) knows" } ?? heading }
 
-    static func placeholder(of model: Model) -> String {
-        model.agent.map { "Filter what \($0) knows…" } ?? "Filter what agents know about \(model.repository)…"
-    }
-
     /// The Space Settings tab's view the list fills, and what fills it.
     private weak var host: NSView?
     private var background: NSView?
@@ -164,7 +160,9 @@ final class ProjectMemoryPanel: NSObject {
         if background == nil || self.host !== host { createContent(in: host) }
         guard let searchField else { return }
         searchField.stringValue = ""
-        searchField.placeholderString = Self.placeholder(of: model)
+        let filter = "Filter memory for \(model.agent ?? model.repository)"
+        searchField.placeholderString = filter + "…"
+        searchField.setAccessibilityLabel(filter)
         layoutTabs(title: Self.title(of: model))
         scopeControl?.selectedSegment = 0
         let notice = model.notice
@@ -237,6 +235,7 @@ final class ProjectMemoryPanel: NSObject {
         guard let knowledge = model?.knowledge else { return }
         rows = ProjectMemory.entries(in: knowledge, text: searchField?.stringValue ?? "", scope: scope)
         summaryLabel?.stringValue = ProjectMemory.summary(of: knowledge, shown: isFiltered ? rows.count : nil)
+        summaryLabel?.isHidden = knowledge.entries.isEmpty
         tableView?.reloadData()
         if rows.isEmpty {
             updateSelection()
@@ -293,14 +292,19 @@ final class ProjectMemoryPanel: NSObject {
     private func updateButtons() {
         let target = selectedTarget
         let isEditing = editing != nil
-        openButton?.isEnabled = !isEditing && selectedFile != nil
+        let editable = target.flatMap(Self.editableText) != nil
+        openButton?.isHidden = isEditing || selectedFile == nil
+        openButton?.isEnabled = !isEditing && !isWriting && selectedFile != nil
         addButton?.isHidden = isEditing
-        editButton?.isHidden = isEditing
-        deleteButton?.isHidden = isEditing
+        editButton?.isHidden = isEditing || !editable
+        deleteButton?.isHidden = isEditing || target == nil
+        if let previous = editable ? editButton : addButton {
+            deleteButton?.frame.origin.x = previous.frame.maxX + Theme.Space.sm
+        }
         saveButton?.isHidden = !isEditing
         cancelButton?.isHidden = !isEditing
         addButton?.isEnabled = !isWriting
-        editButton?.isEnabled = !isWriting && target.flatMap(Self.editableText) != nil
+        editButton?.isEnabled = !isWriting && editable
         deleteButton?.isEnabled = !isWriting && target != nil
         saveButton?.isEnabled = !isWriting
         preview?.scopeControl.isEnabled = !isWriting
@@ -309,10 +313,11 @@ final class ProjectMemoryPanel: NSObject {
 
     static func emptyText(model: Model, filtered: Bool) -> String {
         guard model.knowledge.entries.isEmpty else { return filtered ? "Nothing matches." : "" }
-        if let agent = model.agent { return "\(agent) has no notes yet." + (model.agentCLI == .claude ? " It writes them as it works." : "") }
-        return "Agents know nothing about \(model.repository) yet.\n\n"
-            + "The space brief’s rules (Space Settings › Brief) apply to every session; "
-            + "Claude Code notes what it learns as its sessions work."
+        if let agent = model.agent {
+            return "\(agent) has no notes yet." + (model.agentCLI == .claude && model.allowsMemory ? " It writes them as it works." : "")
+        }
+        let note = model.allowsMemory ? " or a note for Claude Code" : ""
+        return "No rules or notes for \(model.repository) yet.\n\nAdd a rule to the space brief\(note)."
     }
 
     /// What a write would act on for the selected item; nil for a team rule.
@@ -461,9 +466,9 @@ final class ProjectMemoryPanel: NSObject {
         let alert = NSAlert()
         alert.messageText = "Delete “\(entry.title)”?"
         switch target {
-        case .briefRule: alert.informativeText = "It leaves the space brief."
-        case .memory: alert.informativeText = "Its file goes to the Trash and its line leaves MEMORY.md."
-        case .missingFile: alert.informativeText = "Its line leaves MEMORY.md."
+        case .briefRule: alert.informativeText = "Removes this rule from the space brief."
+        case .memory: alert.informativeText = "Moves the file to Trash and removes any entry in MEMORY.md."
+        case .missingFile: alert.informativeText = "Removes only the entry in MEMORY.md. The file is already missing."
         }
         alert.addButton(withTitle: "Delete").hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel")
@@ -480,8 +485,7 @@ final class ProjectMemoryPanel: NSObject {
         if action == .close {
             let alert = NSAlert()
             alert.messageText = "Close this brick?"
-            alert.informativeText = "Agents stop getting it, for good: a brick is never edited. If the fact changed, "
-                + "a new brick replaces it."
+            alert.informativeText = "Agents permanently stop receiving this brick. Add a new brick to replace it."
             alert.addButton(withTitle: "Close Brick").hasDestructiveAction = true
             alert.addButton(withTitle: "Cancel")
             guard actions.confirm(alert) else { return }
@@ -496,8 +500,8 @@ final class ProjectMemoryPanel: NSObject {
         if case .memory = target, scope == .always {
             let alert = NSAlert()
             alert.messageText = "Move “\(entry.title)” to Always?"
-            alert.informativeText = "It joins the space brief, which every session Nirux starts in this space gets. "
-                + "Its memory file goes to the Trash."
+            alert.informativeText = "Adds this note to the brief for new Claude and Codex sessions in this space. "
+                + "Moves the file to Trash and removes any entry in MEMORY.md."
             alert.addButton(withTitle: "Move")
             alert.addButton(withTitle: "Cancel")
             guard actions.confirm(alert) else { return }
@@ -674,6 +678,7 @@ final class ProjectMemoryPanel: NSObject {
         )
         // The keyboard stays in the field, whatever is clicked.
         scopes.refusesFirstResponder = true
+        scopes.setAccessibilityLabel("Filter by scope")
         scopes.selectedSegmentBezelColor = Theme.Color.accent
         scopes.controlSize = .small
         scopes.font = Theme.Font.caption

@@ -78,7 +78,7 @@ extension NiruxShellView {
         let workspace = projectMemoryWorkspace(inProject: spaceID)
         guard let folder = workspace?.cwd ?? profiles.first(where: { $0.id == spaceID })?.defaultFolder else {
             settings.showMemoryPlaceholder(
-                "Open a workspace in this space, or add a repository in General, to see what agents know."
+                "Open a workspace here or add a repository in General to see its memory."
             )
             return
         }
