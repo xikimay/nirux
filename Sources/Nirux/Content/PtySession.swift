@@ -202,6 +202,18 @@ final class PtySession: @unchecked Sendable {
 
     var agentTurnEmitter: ProcessInstance? { state.machine.turnEmitter }
 
+    /// See `AgentStatusMachine.hasBackgroundWork`.
+    var agentHasBackgroundWork: Bool { state.machine.hasBackgroundWork }
+
+    /// See `AgentStatusMachine.reportsHooks`.
+    func agentReportsHooks(since startedAt: TimeInterval) -> Bool { state.machine.reportsHooks(since: startedAt) }
+
+    /// Its last turn failed as a plan limit fails one: Claude names a rate
+    /// limit, which may pass in a moment; Codex only says that it failed.
+    func wasCutByPlanLimit(snapshot: ProcessSnapshot) -> Bool {
+        agentTurnFailure?.isRateLimit == true || programStatus(of: foregroundProcess(snapshot: snapshot))?.state == .error
+    }
+
     /// See `AgentStatusMachine.lastTurnEndedAt`.
     var agentLastTurnEndedAt: TimeInterval { state.machine.lastTurnEndedAt }
 

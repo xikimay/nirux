@@ -97,6 +97,9 @@ struct AgentStatusMachine {
     /// it reports threads the user doesn't see too (a title's, a /side fork's).
     private(set) var codexTurnEnds: [String: TimeInterval] = [:]
     private(set) var turnEmitter: ProcessInstance?
+    /// The last Stop listed work Claude still runs in the background: its
+    /// end starts a turn, whose Stop lists what is left.
+    private(set) var hasBackgroundWork = false
     /// Claude's last main-thread turn end (Stop, StopFailure).
     private var mainTurnEndedAt: TimeInterval = 0
     /// A Stop hook kept a turn of this conversation going after its Stop
@@ -546,6 +549,7 @@ struct AgentStatusMachine {
             closeDialogs { event.sessionID == nil || $0.sessionID == event.sessionID }
             lastAttentionReason = nil
             hookAgent = nil
+            hasBackgroundWork = false
             turnFailure = nil
             // The exit was a clean one after all.
             midTurnExit = nil
@@ -754,6 +758,7 @@ struct AgentStatusMachine {
         }
         askedQuestion = nil
         turnEmitter = event.emitterProcess
+        if event.agentID == nil, let listed = event.hasBackgroundWork { hasBackgroundWork = listed }
         mainTurnEndedAt = now
         turnEndQuestionIsBehind = false
         mainTurnEndIsLast = event.stopHookActive == true || !stopHooksKeepGoing
@@ -1949,6 +1954,7 @@ struct AgentStatusMachine {
         turnEndedAt = 0
         codexTurnEnds = [:]
         turnEmitter = nil
+        hasBackgroundWork = false
         mainTurnEndedAt = 0
         stopHooksKeepGoing = false
         mainTurnEndIsLast = true

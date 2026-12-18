@@ -22,6 +22,8 @@ struct AgentTurnFailure: Equatable, Sendable {
     /// login — that fires no hook and that Enter would answer.
     static let resumableKinds: Set<String> = ["overloaded", "server_error", "unknown", "max_output_tokens"]
 
+    var isRateLimit: Bool { kind == "rate_limit" }
+
     var isResumable: Bool { kind.map(Self.resumableKinds.contains) ?? true }
 
     var reason: AgentAttentionReason { .apiError(kind: kind, detail: detail) }

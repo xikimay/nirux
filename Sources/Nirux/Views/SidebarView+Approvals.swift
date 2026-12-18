@@ -130,6 +130,8 @@ extension SidebarView {
             return SidebarHoverTarget.cloudButtonKey(offer: offer)
         case let .wakeOffer(_, workspaceID):
             return SidebarHoverTarget.wakeOfferButtonKey(workspaceID: workspaceID)
+        case let .handoffOffer(_, offer):
+            return SidebarHoverTarget.handoffButtonKey(offer: offer)
         case let .talkChoice(_, questionID, allows):
             return SidebarHoverTarget.talkChoiceButtonKey(questionID: questionID, allows: allows)
         case let .missionTypeNow(workspaceIndex, columnIndex, since):
@@ -248,6 +250,17 @@ extension SidebarView {
         guard clickCount == 1, armedAtPress, armedAtRelease,
               case let .wakeOffer(_, pressedTask) = pressed,
               case let .wakeOffer(workspaceIndex, releasedTask)? = released, releasedTask == pressedTask else { return nil }
+        return workspaceIndex
+    }
+
+    /// The row whose handoff a click starts, queues or cancels, if any: the
+    /// same rules, for the same task and button.
+    static func handoffClick(
+        pressed: SidebarHitRegion, released: SidebarHitRegion?, clickCount: Int, armedAtPress: Bool, armedAtRelease: Bool
+    ) -> Int? {
+        guard clickCount == 1, armedAtPress, armedAtRelease, let released,
+              case .handoffOffer = pressed, case let .handoffOffer(workspaceIndex, _) = released,
+              armedButtonKey(for: pressed) == armedButtonKey(for: released) else { return nil }
         return workspaceIndex
     }
 
@@ -446,6 +459,12 @@ extension SidebarView {
         ) {
             lastButtonActionAt = time
             onWorkspaceAction?(.wakeNow, workspaceIndex)
+        } else if let workspaceIndex = Self.handoffClick(
+            pressed: pressed, released: released, clickCount: clickCount,
+            armedAtPress: armedAtPress, armedAtRelease: armedAtRelease
+        ) {
+            lastButtonActionAt = time
+            onWorkspaceAction?(.continueWithOtherAgent, workspaceIndex)
         } else if let talk = Self.talkChoiceClick(
             pressed: pressed, released: released, clickCount: clickCount,
             armedAtPress: armedAtPress, armedAtRelease: armedAtRelease

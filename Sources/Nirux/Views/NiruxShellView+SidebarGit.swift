@@ -12,9 +12,10 @@ extension NiruxShellView {
             productRegister?.refreshSessions(snapshot: snapshot)
         }
         noteShown(snapshot)
+        let now = date.timeIntervalSince1970
+        runQuotaHandoffs(snapshot: snapshot, now: now)
         runCompactsAtTurnEnd(snapshot: snapshot)
         let processTableRead = !snapshot.isEmpty
-        let now = date.timeIntervalSince1970
         // The store's order: the sidebar lists Finished apart itself, and drags count in this order.
         let visibleIndices = workspaceStore.visibleWorkspaceIndices
         let parents = workspaceStore.activeParents(in: activeProfileID)
@@ -78,6 +79,7 @@ extension NiruxShellView {
             var info = sidebarWorkspaceInfo(
                 at: index, columns: colInfos, isActive: isActive, parentTitle: parents[index].map { workspaces[$0].title }, snapshot: snapshot
             )
+            info.handoff = rowHandoffOffer(of: workspace, isActive: isActive, snapshot: snapshot)
             info.finish = finish(of: workspace, missions: missions[workspace.id] ?? [], leads: leads, now: now)
             if info.finish != nil {
                 info.unpushedCommits = Self.countsCommits(workspace) ? workspace.unpushed.count : 0

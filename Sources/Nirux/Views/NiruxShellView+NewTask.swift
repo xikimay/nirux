@@ -372,9 +372,11 @@ extension NiruxShellView {
     }
 
     /// The agent a space's tasks start with unless the sheet says otherwise:
-    /// its default (Space Settings › Defaults), else Claude Code.
+    /// its default (Space Settings › Defaults), else Claude Code, or who
+    /// stands in for it at its plan limit.
     func defaultTaskAgent(forSpace spaceID: String) -> CodingAgent {
-        SpaceDefaultsStore.defaults(forSpace: spaceID).taskAgent
+        let defaults = SpaceDefaultsStore.defaults(forSpace: spaceID)
+        return taskAgent(standingInFor: defaults.taskAgent, inSpace: spaceID, defaults: defaults)
     }
 
     /// The space's repositories and folders the sheet can start from: those

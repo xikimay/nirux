@@ -1,0 +1,164 @@
+import Foundation
+
+/// Claude or Codex going on with the other one's task around a plan limit,
+/// judged from `PlanStanding` alone: a task budget, a heavy context or an
+/// overloaded service never makes one.
+struct QuotaHandoff: Hashable {
+    let from: CodingAgent
+    let to: CodingAgent
+    /// When the limit fills at its pace; nil: it is full.
+    let stopsAt: TimeInterval?
+    let resetsAt: TimeInterval?
+    /// No recent reading says the other has room: only the user may choose it.
+    let targetIsUnread: Bool
+
+    /// The limit is full, which holds until its reset however old the
+    /// reading, and the other's, read lately, has room.
+    var isCertain: Bool { stopsAt == nil && !targetIsUnread }
+
+    /// Nil while `agent` has nothing to fear, or the other one is stopped,
+    /// about to stop, or nearly full too.
+    init?(from agent: CodingAgent, standings: [PlanStanding]) {
+        guard let other = Self.other(agent), let source = standings.first(where: { $0.agent == agent }) else { return nil }
+        switch source.outlook {
+        case .fine: return nil
+        case .stops(let at):
+            guard source.leading?.stale == false else { return nil }
+            stopsAt = at
+        case .out: stopsAt = nil
+        }
+        guard Self.isOpen(other, standings: standings) else { return nil }
+        (from, to, resetsAt) = (agent, other, source.resetsAt)
+        targetIsUnread = standings.first { $0.agent == other }?.hasRoom != true
+    }
+
+    /// Whether the user may move a task to `agent`: no reading says it is
+    /// stopped, about to stop or nearly full.
+    static func isOpen(_ agent: CodingAgent, standings: [PlanStanding]) -> Bool {
+        guard let standing = standings.first(where: { $0.agent == agent }), let leading = standing.leading else { return true }
+        return !standing.isInTrouble && (leading.stale || standing.hasRoom)
+    }
+
+    /// The same full window, as each reading dates its reset.
+    func isSameWindow(as other: QuotaHandoff) -> Bool {
+        guard from == other.from, let resetsAt, let otherReset = other.resetsAt else { return false }
+        return abs(resetsAt - otherReset) <= QuotaPace.sameWindow
+    }
+
+    static func other(_ agent: CodingAgent) -> CodingAgent? {
+        switch agent {
+        case .claude: .codex
+        case .codex: .claude
+        default: nil
+        }
+    }
+
+    static func name(_ agent: CodingAgent) -> String { agent.rawValue.capitalized }
+}
+
+/// Whether a worker can be replaced now without cutting or losing anything.
+enum QuotaHandoffMoment: Equatable {
+    /// At its prompt. `interrupted`: its last turn ended on an error.
+    case atRest(interrupted: Bool)
+    /// Its turn is over, on a question to the user.
+    case asked
+    /// A turn, a tool, a dialog or background work goes on, or Nirux can't tell.
+    case busy
+    case draft
+    /// No agent runs there.
+    case gone
+}
+
+/// A task's handoff on its way: in memory only, a relaunch forgets it.
+enum QuotaHandoffProgress: Equatable {
+    /// Starts once the turn in `column` ends.
+    case queued(QuotaHandoff, column: UUID)
+    /// The replacement didn't start: offered again from the same agent.
+    case failed(QuotaHandoff)
+}
+
+/// What a queued handoff does at a sidebar pass. The user chose it: a pace
+/// that slows meanwhile doesn't undo it.
+enum QueuedHandoff: Equatable {
+    /// `yield`: it doesn't happen, and the user hears why.
+    case wait, start, drop, yield(String)
+
+    static func of(_ moment: QuotaHandoffMoment, to agent: CodingAgent, isOpen: Bool) -> QueuedHandoff {
+        switch moment {
+        case .busy: .wait
+        case .gone: .drop
+        case .draft: .yield("its prompt holds a draft")
+        case .asked: .yield("it asks you something first")
+        case .atRest: isOpen ? .start : .yield("\(QuotaHandoff.name(agent)) is at its limit too")
+        }
+    }
+}
+
+/// The automatic handoffs already made: one per task and full window,
+/// whatever came of it, across relaunches.
+struct QuotaHandoffLog {
+    private(set) var made: [String: TimeInterval]
+    private let store: QuotaAlertStore
+
+    init(store: QuotaAlertStore = QuotaAlertStore(url: Persistence.stateDirectory.appendingPathComponent("quota-handoffs.json"))) {
+        self.store = store
+        made = store.load()
+    }
+
+    /// False when this window already had its one, or has no known end.
+    mutating func take(_ handoff: QuotaHandoff, taskID: String, now: TimeInterval) -> Bool {
+        guard let resetsAt = handoff.resetsAt, resetsAt > now else { return false }
+        let key = "\(taskID).\(handoff.from.rawValue)"
+        if let last = made[key], abs(last - resetsAt) <= QuotaPace.sameWindow { return false }
+        made = made.filter { $0.value > now }
+        made[key] = resetsAt
+        store.save(made)
+        return true
+    }
+}
+
+/// A row's words for a handoff, and its button.
+struct SidebarHandoffOffer: Hashable {
+    enum Step: Hashable { case now, atTurnEnd, queued, retry, lead }
+
+    let workspaceID: String
+    let handoff: QuotaHandoff
+    let step: Step
+
+    var button: String {
+        let name = QuotaHandoff.name(handoff.to)
+        return switch step {
+        case .now, .retry: "Continue with \(name)"
+        case .atTurnEnd: "Continue with \(name) at turn end"
+        case .queued: "Cancel"
+        case .lead: "Continue with \(name)…"
+        }
+    }
+
+    func caption(now: TimeInterval, calendar: Calendar) -> String {
+        let (from, to) = (QuotaHandoff.name(handoff.from), QuotaHandoff.name(handoff.to))
+        let clock = { (time: TimeInterval) in ClaudeUsageLimits.clockText(time, now: now, calendar: calendar) }
+        switch step {
+        case .queued: return "Switches to \(to) when this turn ends"
+        case .retry: return "\(to) didn’t start"
+        case .now, .atTurnEnd, .lead: break
+        }
+        if let stopsAt = handoff.stopsAt { return "\(from) stops ≈ \(clock(stopsAt))" }
+        return "\(from) is out" + (handoff.resetsAt.map { " · back \(clock($0))" } ?? "")
+    }
+
+    /// What the button does, and what it can't promise.
+    var toolTip: String {
+        let (from, to) = (QuotaHandoff.name(handoff.from), QuotaHandoff.name(handoff.to))
+        let unread = handoff.targetIsUnread ? " Nirux hasn’t read \(to)’s limit lately: it may be full too." : ""
+        if step == .lead {
+            return "Restart Lead with \(to): a new conversation that keeps the tasks, their questions, the rules and the brief." + unread
+        }
+        return "\(to) starts a new conversation in this terminal, with the request, progress and next step. Same branch, changes and "
+            + "pull request; \(to)’s default model and this space’s \(to) permissions. \(from)’s conversation stays in Session History." + unread
+    }
+
+    func accessibilityLabel(of title: String) -> String {
+        step == .queued ? "Cancel the switch to \(QuotaHandoff.name(handoff.to)) for \(title)" : "\(button): \(title)"
+    }
+}

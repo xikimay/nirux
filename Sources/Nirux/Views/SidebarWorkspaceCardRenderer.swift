@@ -986,6 +986,10 @@ final class SidebarWorkspaceCardRenderer {
             ).render())
         case let .budget(offer):
             add(SidebarBudgetBlockRenderer(offer: offer, workspaceIndex: workspace.index, x: x, width: width, top: top).render())
+        case let .handoff(offer):
+            add(SidebarHandoffBlockRenderer(
+                offer: offer, title: workspace.title, workspaceIndex: workspace.index, x: x, width: width, top: top, now: date
+            ).render())
         case let .cloud(offer):
             add(SidebarButtonRow.render(
                 SidebarActionButton.secondary(offer.action, symbol: "icloud.and.arrow.down", label: "\(offer.action): \(workspace.title), \(offer.place)"),

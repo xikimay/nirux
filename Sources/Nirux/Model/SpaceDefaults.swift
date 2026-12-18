@@ -49,6 +49,9 @@ struct SpaceDefaults: Equatable, Sendable {
     /// Space Settings › Defaults, "Resume work after a relaunch"
     /// (`RelaunchResume`). Nil: on; only false turns it off.
     var resumeWorkOnRelaunch: Bool?
+    /// Space Settings › Defaults, "Continue with the other agent at a plan
+    /// limit" (`QuotaHandoff`). Nil: off.
+    var continueAtPlanLimit: Bool?
     /// Space Settings › Defaults, "Lead on Fable, subagents on Opus". Nil:
     /// on.
     var claudeModelSplit: Bool?
@@ -104,6 +107,7 @@ struct SpaceDefaults: Equatable, Sendable {
     /// Whether Nirux types the rounds its tasks' pull requests need.
     var followsUpPullRequests: Bool { prFollowUp ?? true }
     var resumesWorkOnRelaunch: Bool { resumeWorkOnRelaunch ?? true }
+    var continuesAtPlanLimit: Bool { continueAtPlanLimit ?? false }
     var splitsClaudeModels: Bool { claudeModelSplit ?? true }
     var plansTheDay: Bool { hasTeam && (dayPlan ?? false) }
     var servesKnowledge: Bool { knowledgeBricks ?? true }
@@ -193,6 +197,7 @@ struct SpaceDefaults: Equatable, Sendable {
             (\.leadFreshStart, .leadFreshStart, false),
             (\.prFollowUp, .prFollowUp, false),
             (\.resumeWorkOnRelaunch, .resumeWorkOnRelaunch, false),
+            (\.continueAtPlanLimit, .continueAtPlanLimit, false),
             (\.claudeModelSplit, .claudeModelSplit, false),
             (\.knowledgeBricks, .knowledgeBricks, false),
             (\.tasksManageSpaces, .tasksManageSpaces, false),
@@ -317,7 +322,7 @@ extension SpaceDefaults: Codable {
         case leadStartsTasks, leadStartsMergeQueue, leadStartsMergeQueueWithoutLocalReview, leadDailyPass, leadDailyPassHour, prFollowUp, resumeWorkOnRelaunch
         case leadGroupsResults, reviewChecklist
         case leadFreshStart, tasksManageSpaces, dayPlan, team
-        case claudeModelSplit, taskBudget, knowledgeBricks
+        case claudeModelSplit, taskBudget, knowledgeBricks, continueAtPlanLimit
         case claudeTrustsRepositories, claudeDeniesIrreversible, claudeSandbox, claudeAllow, claudeEnvironment
         case keepsConversations, cloudJournal, cloudAgentProfiles, cloudLeadProfileID
     }
@@ -348,6 +353,7 @@ extension SpaceDefaults: Codable {
         prFollowUp = (try? container.decodeIfPresent(Bool.self, forKey: .prFollowUp)) ?? nil
         leadFreshStart = (try? container.decodeIfPresent(Bool.self, forKey: .leadFreshStart)) ?? nil
         resumeWorkOnRelaunch = (try? container.decodeIfPresent(Bool.self, forKey: .resumeWorkOnRelaunch)) ?? nil
+        continueAtPlanLimit = (try? container.decodeIfPresent(Bool.self, forKey: .continueAtPlanLimit)) ?? nil
         claudeModelSplit = (try? container.decodeIfPresent(Bool.self, forKey: .claudeModelSplit)) ?? nil
         knowledgeBricks = (try? container.decodeIfPresent(Bool.self, forKey: .knowledgeBricks)) ?? nil
         taskBudget = ((try? container.decodeIfPresent(Int.self, forKey: .taskBudget)) ?? nil).flatMap { $0 >= 0 ? $0 : nil }
@@ -388,6 +394,7 @@ extension SpaceDefaults: Codable {
         try container.encodeIfPresent(prFollowUp, forKey: .prFollowUp)
         try container.encodeIfPresent(leadFreshStart, forKey: .leadFreshStart)
         try container.encodeIfPresent(resumeWorkOnRelaunch, forKey: .resumeWorkOnRelaunch)
+        try container.encodeIfPresent(continueAtPlanLimit, forKey: .continueAtPlanLimit)
         try container.encodeIfPresent(claudeModelSplit, forKey: .claudeModelSplit)
         try container.encodeIfPresent(knowledgeBricks, forKey: .knowledgeBricks)
         try container.encodeIfPresent(taskBudget, forKey: .taskBudget)

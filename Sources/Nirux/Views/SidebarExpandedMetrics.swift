@@ -182,7 +182,7 @@ enum SidebarExpandedMetrics {
         case .approval(_, _, let approval): return approvalBlockHeight(for: approval)
         case .resume(_, _, _, _, let resume): return resumeBlockHeight(for: resume)
         case .interrupt, .cloud, .wake: return buttonHeight
-        case .contextOffer, .budget: return actionLineHeight + buttonHeight
+        case .contextOffer, .budget, .handoff: return actionLineHeight + buttonHeight
         case .talk(let consent): return SidebarTalkBlockRenderer.height(of: consent, width: width)
         case .turnQuestion(_, let question): return turnQuestionBlockHeight(for: question, width: width)
         case .missionRecommendation(_, let question): return SidebarMissionRecommendationBlockRenderer.height(of: question, width: width)

@@ -128,6 +128,9 @@ struct AgentHookEvent: Codable, Equatable {
     /// empty once none is: a review run in the background outlives the turn
     /// that started it. Nil from older receivers and on other events.
     var backgroundAgents: [String]?
+    /// On a Stop, whether its `background_tasks` lists any work still going
+    /// on: a command run in the background too. Nil as for `backgroundAgents`.
+    var hasBackgroundWork: Bool?
     /// On a Codex turn end whose thread holds one message, its
     /// `CodexLaunch.promptDigest`, never the text: it proves the thread its
     /// launch prompt started (a fork holds the forked ones too). Nil from
@@ -241,6 +244,7 @@ struct AgentHookEvent: Codable, Equatable {
             backgroundAgents = name == .stop ? (payload["background_tasks"] as? [[String: Any]])?.compactMap { task in
                 task["type"] as? String == "subagent" ? task["id"] as? String : nil
             } : nil
+            hasBackgroundWork = name == .stop ? (payload["background_tasks"] as? [[String: Any]]).map { !$0.isEmpty } : nil
             reviewPasses = switch name {
             case .userPromptSubmit:
                 (payload["prompt"] as? String).flatMap(ReviewPass.passes(inPrompt:))?.map(\.rawValue)

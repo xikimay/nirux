@@ -127,7 +127,9 @@ extension NiruxShellView {
             if case .success = saved {
                 self?.leadWorkspace(inSpace: spaceID)?.leadOptionsCache = nil
                 self?.spaceDefaultsSaved(defaults, replacing: loaded.defaults, spaceID: spaceID)
-                if defaults.taskBudget != loaded.defaults.taskBudget { self?.refreshTaskBudgets() }
+                if defaults.taskBudget != loaded.defaults.taskBudget || defaults.continueAtPlanLimit != loaded.defaults.continueAtPlanLimit {
+                    self?.refreshTaskBudgets()
+                }
                 if defaults.servesKnowledge != loaded.defaults.servesKnowledge { self?.recheckKnowledge(spaceIDs: [spaceID]) }
             }
             return saved

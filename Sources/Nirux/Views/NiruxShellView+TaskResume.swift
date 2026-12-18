@@ -49,10 +49,11 @@ extension NiruxShellView {
 
     /// `freshStart`: the same CLI may take over, in a new conversation.
     /// `opening`: what its prompt says first, instead of continuing (a wake's).
+    /// `notes`: what the replacement must know of the switch.
     func resumeTask(
         _ task: WorkspaceState, with choice: TaskAgentChoice, interactive: Bool = false, freshStart: Bool = false,
         wakeWorker: ColumnState? = nil, session: String? = nil, opening: String? = nil, openingSource: AgentNoteSource.Context? = nil,
-        stillAllowed: @escaping @MainActor () -> Bool = { true }, answer: @escaping LeadAnswer
+        notes: [String] = [], stillAllowed: @escaping @MainActor () -> Bool = { true }, answer: @escaping LeadAnswer
     ) {
         guard !task.isClosing, !task.isInactive, workspaces.contains(where: { $0 === task }), Self.isTask(task),
               Self.existingDirectory(task.cwd) != nil else { return answer("The task or its folder is no longer open.", true) }
@@ -117,7 +118,7 @@ extension NiruxShellView {
                   pty.foregroundProcess(snapshot: latest)?.instance == foreground?.instance,
                   Self.existingDirectory(task.cwd) != nil else { return finish("The task changed before the switch. Try again.", true) }
             let prompt = session == nil ? TaskResumeHandover.prompt(
-                task: task, previous: previous, agent: choice.agent, missions: store.missions, thread: context, opening: opening
+                task: task, previous: previous, agent: choice.agent, missions: store.missions, thread: notes + context, opening: opening
             ) : nil
             guard let agentLaunch = Self.launch(of: choice.agent, resume: session.map(AgentResumeTarget.session), model: choice.model, in: task) else {
                 return finish("Choose a CLI Nirux can launch.", true)
@@ -130,7 +131,11 @@ extension NiruxShellView {
                 worktreeBranch: task.gitBranch, handoverPrompt: prompt, executablePath: executable
             )
             sideEffects.restartTaskTerminal(column, command + " || exit 1", {
-                guard stillAllowed(), AgentCLILocator.isExecutableFile(executable) else {
+                guard stillAllowed() else {
+                    finish("The task changed before the switch. Try again.", true)
+                    return false
+                }
+                guard AgentCLILocator.isExecutableFile(executable) else {
                     finish(missingCLI, true)
                     return false
                 }
@@ -233,6 +238,6 @@ extension TaskResumeHandover {
         if task.nextStep == nil, opening == nil {
             lines.append("Check the current changes and the latest instructions before continuing. Ask about any missing decision.")
         }
-        return lines.joined(separator: "\n")
+        return TranscriptLastMessage.withholdingSecrets(lines.joined(separator: "\n")).text
     }
 }

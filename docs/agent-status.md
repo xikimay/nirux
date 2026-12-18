@@ -103,6 +103,21 @@ Expand an agent to see its other windows. Exhausted groups stay visible at **0%*
 
 ![The title bar at three widths and the panel with a predicted stop, a full model group, an exhausted plan and missing or stale readings](images/readout-after.png)
 
+### Continue with the other agent
+
+When Claude or Codex is about to stop, or is out, the selected task’s row says when (`Claude stops ≈ 16:40`, `Claude is out · back 18:00`) and offers **Continue with Codex** (or **Claude**). The same button is on the task’s row in the capsule’s panel.
+
+- **What happens.** The other agent starts a new conversation in the same terminal, as with **Resume with…**: same task, Mission, branch, uncommitted changes and pull request. It gets the request, progress and next step, never the whole conversation; lines that look like secrets are withheld. It uses its own default model and the space’s permissions for it. The previous conversation stays in Session History.
+- **When.** At once if the agent is at its prompt. While it works, the button reads **Continue with Codex at turn end**, then **Cancel**. Nirux waits for tools, dialogs and Claude’s background commands. A draft or a question at the end of the turn calls it off, and Nirux says so.
+- **If it fails to start**, the row says so and keeps the button.
+- **By itself.** Off by default: **Space Settings › Defaults › Continue with the other agent at a plan limit**. It acts only when a full limit cut the turn short and the other agent’s recent reading shows room, once per task and limit. Nothing moves back at the reset.
+- **New tasks** in that space, or in one where you just pressed the button, start with the other agent until the reset. An agent or a model you choose always wins, and your defaults don’t change.
+- **The Lead** never switches by itself. At rest, its row offers **Continue with Codex…**, which opens **Restart Lead** with Codex selected.
+
+It needs the readout above. When the other agent’s limit has no recent reading, only you can switch, and the button’s tooltip says so. A task budget, a heavy context or an overloaded service never triggers it. Kept agents and tasks on Nirux Cloud don’t offer it. A switch waiting for a turn’s end is forgotten if Nirux quits. Nirux can’t see commands Codex runs in the background.
+
+![A task near Claude’s limit, one at work, one queued and one after a failed start](images/plan-limit-handoff.png)
+
 **Usage…** or ⇧⌘U opens **Token Usage**. With the plan readout on, the same rows appear here for all three agents. The time selector changes the history below them. Choose **24 Hours** or **7 Days**, then **Agents**, **Tasks**, **Spaces** or **Causes**. The numbers and bars in this list show weighted tokens used and each row’s share of the total. Causes can overlap.
 
 **Details** shows session counts, token weights and extra task information. The daily chart starts in weighted tokens and uses the agent bars as its legend. When Claude Code’s weekly limit has risen, **Claude quota** shows the portion used each day. The split between tasks is an estimate. Hover a day for its breakdown.
