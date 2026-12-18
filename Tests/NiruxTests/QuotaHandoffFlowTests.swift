@@ -81,6 +81,7 @@ final class QuotaHandoffFlowTests: XCTestCase {
             let file = URL(fileURLWithPath: task.cwd).appendingPathComponent("pending.txt")
             try Data("unfinished".utf8).write(to: file)
             task.nextStep = "Keep the invoice format"
+            task.purpose = String(repeating: "a", count: 590) + " ghp_\(String(repeating: "a1B2", count: 9))"
             task.blocker = "Key ghp_\(String(repeating: "a1B2", count: 9)) expired"
             worker.hook(.userPromptSubmit)
             worker.hook(.stop)
@@ -135,6 +136,10 @@ final class QuotaHandoffFlowTests: XCTestCase {
             worker.hook(.stop, inBackground: true)
             shell.updateSidebar()
             XCTAssertEqual(worker.step, .queued, "a command still runs in the background")
+            try worker.press()
+            XCTAssertEqual(worker.step, .background, "the user may, told that it stops")
+            worker.hook(.userPromptSubmit)
+            try worker.press()
             // Its pace slowed meanwhile: the user's choice stands.
             plans(.init(.claude, used: 60), .init(.codex, used: 10), in: harness)
             worker.hook(.userPromptSubmit)
@@ -274,6 +279,22 @@ final class QuotaHandoffFlowTests: XCTestCase {
         }
     }
 
+    /// Resume with… answered first: the queued switch was for the agent it replaced.
+    func testAnotherSwitchTakesAQueuedOnesPlace() throws {
+        try withWorker(.claude) { worker in
+            let (harness, shell) = (worker.harness, worker.harness.shell)
+            plans(.init(.claude, used: 100), .init(.codex, used: 10), in: harness)
+            worker.hook(.userPromptSubmit)
+            try worker.press()
+            shell.resumeTask(worker.task, with: TaskAgentChoice(agent: .codex, model: nil)) { _, _ in }
+            worker.waitForAgent("codex")
+            worker.codex(.done)
+            shell.updateSidebar()
+            XCTAssertTrue(shell.quotaHandoffs.isEmpty)
+            XCTAssertEqual(harness.terminalRestarts.count, 1)
+        }
+    }
+
     /// A failed turn lists no background work: what an earlier one left may
     /// still run, so only the user switches, told what it stops.
     func testAFailedTurnAfterBackgroundWorkLeavesTheChoiceToTheUser() throws {
@@ -286,7 +307,7 @@ final class QuotaHandoffFlowTests: XCTestCase {
             plans(.init(.claude, used: 100), .init(.codex, used: 10), in: harness)
             shell.updateSidebar()
             XCTAssertTrue(harness.terminalRestarts.isEmpty)
-            XCTAssertEqual(worker.step, .unsure)
+            XCTAssertEqual(worker.step, .background)
             XCTAssertTrue(worker.offer?.toolTip.contains("background commands stop") == true)
             try worker.press()
             worker.waitForAgent("codex")

@@ -46,13 +46,13 @@ enum MissionAnswerContext {
     /// Mission of `missions` to that child (its parent's, a Lead's one-way),
     /// which may change one. The latest `maxLines` within
     /// `maxContextUTF16`, the newest cut if it alone doesn't fit; nil for
-    /// none.
-    static func text(for mission: Mission, among missions: [Mission]) -> String? {
+    /// none. `shown`: what each message says there, before it is cut.
+    static func text(for mission: Mission, among missions: [Mission], shown: (String) -> String = { $0 }) -> String? {
         let round = mission.events.lastIndex { $0.kind == .completed }.map { mission.events.index(after: $0) } ?? mission.events.startIndex
         var firstReceived: TimeInterval?
         let lines = mission.events[round...].filter { $0.kind == .question }.map { question in
             let kind = question.questionKind.map { "\($0.rawValue): " } ?? ""
-            let asked = "- \(kind)“\(clipped(question.message, maxQuestionLength))” → "
+            let asked = "- \(kind)“\(clipped(shown(question.message), maxQuestionLength))” → "
             guard let answer = mission.events.first(where: { $0.kind == .response && $0.inReplyTo == question.id }) else {
                 return asked + "still open"
             }
@@ -64,9 +64,9 @@ enum MissionAnswerContext {
             guard question.questionKind != .access else {
                 return asked + "answered; what it gave isn't repeated here: use it where you put it then"
             }
-            return asked + "“\(clipped(answer.message, maxAnswerLength))”" + notes(of: answer, owner: "your")
+            return asked + "“\(clipped(shown(answer.message), maxAnswerLength))”" + notes(of: answer, owner: "your")
         }
-        let later = firstReceived.map { laterMessages(to: mission, among: missions, since: $0) } ?? []
+        let later = firstReceived.map { laterMessages(to: mission, among: missions, since: $0, shown: shown) } ?? []
         let laterSection = later.isEmpty ? "" : "\nMessages you were given after those answers, oldest first; they may change one:\n"
             + later.joined(separator: "\n")
         let header = "\(MissionPromptText.prefix) Your questions in this task since it last reported, oldest first, "
@@ -88,7 +88,7 @@ enum MissionAnswerContext {
 
     /// The messages typed into `mission`'s child's prompt after `since`,
     /// the latest `maxLaterMessages`, oldest first, each a clipped line.
-    private static func laterMessages(to mission: Mission, among missions: [Mission], since: TimeInterval) -> [String] {
+    private static func laterMessages(to mission: Mission, among missions: [Mission], since: TimeInterval, shown: (String) -> String) -> [String] {
         let typed: [(at: TimeInterval, message: String)] = missions
             .filter { $0.childWorkspaceID == mission.childWorkspaceID && $0.childAgentUUID == mission.childAgentUUID }
             .flatMap(\.events)
@@ -97,7 +97,7 @@ enum MissionAnswerContext {
                 return (at, event.message)
             }
         return typed.sorted { $0.at < $1.at }.suffix(maxLaterMessages).map { entry in
-            let line: String = prefix(clipped(entry.message, maxLaterLength), utf16: maxLaterLength * 2)
+            let line: String = prefix(clipped(shown(entry.message), maxLaterLength), utf16: maxLaterLength * 2)
             return "- “" + line + "”"
         }
     }

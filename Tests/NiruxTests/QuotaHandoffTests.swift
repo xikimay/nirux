@@ -74,7 +74,7 @@ final class QuotaHandoffTests: XCTestCase {
     /// click counts only for that.
     func testTheRowDrawsItsButtonAndTakesItsClick() throws {
         let full = try XCTUnwrap(handoff(.claude, .init(.claude, used: 100), .init(.codex, used: 10)))
-        for step in [SidebarHandoffOffer.Step.now, .unsure, .atTurnEnd, .queued, .retry, .lead] {
+        for step in [SidebarHandoffOffer.Step.now, .background, .atTurnEnd, .queued, .retry, .lead] {
             let offer = SidebarHandoffOffer(workspaceID: "ws", handoff: full, step: step)
             let result = SidebarHandoffBlockRenderer(
                 offer: offer, title: "Fix the parser", workspaceIndex: 0, x: 30, width: 200, top: 100, now: Date(timeIntervalSince1970: now)
@@ -105,7 +105,8 @@ final class QuotaHandoffTests: XCTestCase {
         XCTAssertEqual(of(.atRest(interrupted: true)), .start)
         XCTAssertEqual(of(.gone), .drop)
         XCTAssertEqual(of(.busy, isPast: true), .yield("Claude’s limit has reset"))
-        XCTAssertEqual(of(.unsure), .yield("a background command may still run"))
+        XCTAssertEqual(of(.background(interrupted: false)), .wait)
+        XCTAssertEqual(of(.background(interrupted: true)), .yield("a background command may still run"))
         XCTAssertEqual(of(.draft), .yield("its prompt holds a draft"))
         XCTAssertEqual(of(.asked), .yield("it asks you something first"))
         XCTAssertEqual(of(.atRest(interrupted: false), isOpen: false), .yield("Codex is at its limit too"))
