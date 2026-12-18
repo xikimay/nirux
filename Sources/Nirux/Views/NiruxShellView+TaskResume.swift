@@ -10,6 +10,7 @@ extension NiruxShellView {
         }
         let agents = terminals.filter { $0.runningOrDeferredAgent(snapshot: snapshot)?.isLaunchable == true }
         if agents.count == 1 { return agents.first }
+        if agents.isEmpty, case .failed(_, let columnID)? = quotaHandoffs[task.id] { return terminals.first { $0.id == columnID } }
         return terminals.count == 1 ? terminals.first : nil
     }
 
@@ -49,10 +50,11 @@ extension NiruxShellView {
 
     /// `freshStart`: the same CLI may take over, in a new conversation.
     /// `opening`: what its prompt says first, instead of continuing (a wake's).
+    /// `notes`: what the replacement must know of the switch.
     func resumeTask(
         _ task: WorkspaceState, with choice: TaskAgentChoice, interactive: Bool = false, freshStart: Bool = false,
         wakeWorker: ColumnState? = nil, session: String? = nil, opening: String? = nil, openingSource: AgentNoteSource.Context? = nil,
-        stillAllowed: @escaping @MainActor () -> Bool = { true }, answer: @escaping LeadAnswer
+        notes: [String] = [], stillAllowed: @escaping @MainActor () -> Bool = { true }, answer: @escaping LeadAnswer
     ) {
         guard !task.isClosing, !task.isInactive, workspaces.contains(where: { $0 === task }), Self.isTask(task),
               Self.existingDirectory(task.cwd) != nil else { return answer("The task or its folder is no longer open.", true) }
@@ -117,7 +119,7 @@ extension NiruxShellView {
                   pty.foregroundProcess(snapshot: latest)?.instance == foreground?.instance,
                   Self.existingDirectory(task.cwd) != nil else { return finish("The task changed before the switch. Try again.", true) }
             let prompt = session == nil ? TaskResumeHandover.prompt(
-                task: task, previous: previous, agent: choice.agent, missions: store.missions, thread: context, opening: opening
+                task: task, previous: previous, agent: choice.agent, missions: store.missions, thread: notes + context, opening: opening
             ) : nil
             guard let agentLaunch = Self.launch(of: choice.agent, resume: session.map(AgentResumeTarget.session), model: choice.model, in: task) else {
                 return finish("Choose a CLI Nirux can launch.", true)
@@ -130,7 +132,11 @@ extension NiruxShellView {
                 worktreeBranch: task.gitBranch, handoverPrompt: prompt, executablePath: executable
             )
             sideEffects.restartTaskTerminal(column, command + " || exit 1", {
-                guard stillAllowed(), AgentCLILocator.isExecutableFile(executable) else {
+                guard stillAllowed() else {
+                    finish("The task changed before the switch. Try again.", true)
+                    return false
+                }
+                guard AgentCLILocator.isExecutableFile(executable) else {
                     finish(missingCLI, true)
                     return false
                 }
@@ -213,26 +219,29 @@ extension NiruxShellView {
 }
 
 extension TaskResumeHandover {
+    /// Secrets go before each text is cut: half a token looks like none.
     @MainActor static func prompt(
         task: WorkspaceState, previous: AgentSessionRecord?, agent: CodingAgent, missions: [Mission], thread: [String], opening: String? = nil
     ) -> String {
-        var lines = [opening ?? "Continue the existing Nirux task “\(MissionAnswerContext.clipped(task.title, 160))” in this checkout. Preserve work in progress."]
+        var lines = opening == nil
+            ? ["Continue the existing Nirux task “\(MissionAnswerContext.clipped(withholdingSecrets(task.title), 160))” in this checkout. Preserve work in progress."] : []
         lines += thread
         for (label, value) in [("Goal", task.purpose), ("Last update", task.lastSummary), ("Next step", task.nextStep), ("Blocker", task.blocker)] {
-            if let value, let text = AgentText.clean(value, maxLength: 600) { lines.append("\(label): \(text)") }
+            if let value, let text = AgentText.clean(withholdingSecrets(value), maxLength: 600) { lines.append("\(label): \(text)") }
         }
         if let pr = task.prInfo { lines.append("Pull request #\(pr.number)") }
         if let previous { lines.append("Previous conversation in Session History: \(previous.agent.rawValue) \(previous.sessionID).") }
         if let mission = missions.first(where: { $0.id == task.missionID }) {
-            if let answers = MissionAnswerContext.text(for: mission, among: missions) { lines.append(answers) }
+            if let answers = MissionAnswerContext.text(for: mission, among: missions, shown: withholdingSecrets) { lines.append(answers) }
             for event in mission.events.filter({ ($0.kind == .instruction && $0.childConsumedAt != nil) || $0.kind == .completed }).suffix(3) {
-                lines.append("\(event.kind == .completed ? "Last result" : "Parent instruction"): \(MissionAnswerContext.clipped(event.message, 400))")
+                lines.append("\(event.kind == .completed ? "Last result" : "Parent instruction"): \(MissionAnswerContext.clipped(withholdingSecrets(event.message), 400))")
             }
             lines.append(agent == .claude ? NiruxShellView.typedAnswerMission : NiruxShellView.waitingMission)
         }
         if task.nextStep == nil, opening == nil {
             lines.append("Check the current changes and the latest instructions before continuing. Ask about any missing decision.")
         }
-        return lines.joined(separator: "\n")
+        // The wake's own words go back to the agent they were left for.
+        return ((opening.map { [$0] } ?? []) + lines.map(withholdingSecrets)).joined(separator: "\n")
     }
 }

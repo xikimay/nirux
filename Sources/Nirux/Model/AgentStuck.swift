@@ -11,6 +11,8 @@ struct AgentTurnFailure: Equatable, Sendable {
     let failedAt: TimeInterval
     /// The `claude` that reported it: Resume types into that process only.
     let emitter: ProcessInstance?
+    /// See `AgentHookEvent.reachedUsageLimit`.
+    var reachedUsageLimit = false
     /// When Resume last typed `continue` (epoch seconds), and the
     /// keystroke time that left: a later keystroke is the user's.
     var resumeSentAt: TimeInterval?
@@ -21,6 +23,8 @@ struct AgentTurnFailure: Equatable, Sendable {
     /// too long), and some come with a menu of Claude's own — rate limits,
     /// login — that fires no hook and that Enter would answer.
     static let resumableKinds: Set<String> = ["overloaded", "server_error", "unknown", "max_output_tokens"]
+
+    var isRateLimit: Bool { kind == "rate_limit" }
 
     var isResumable: Bool { kind.map(Self.resumableKinds.contains) ?? true }
 

@@ -32,8 +32,10 @@ struct AgentStandIn {
     }
 
     @MainActor
-    func launch(in column: ColumnState, as agent: CodingAgent = .claude, arguments: [String] = []) {
-        column.launch("(\(command(named: agent.rawValue, arguments: arguments)))", agent: agent)
+    /// `holding`: a file it keeps open, as Codex does its thread's rollout.
+    func launch(in column: ColumnState, as agent: CodingAgent = .claude, arguments: [String] = [], holding file: URL? = nil) {
+        let hold = file.map { "exec 7<'\($0.path)'; " } ?? ""
+        column.launch("(\(hold)\(command(named: agent.rawValue, arguments: arguments)))", agent: agent)
     }
 
     private static let lineModeOff = "set +m; stty -icanon min 1 time 0; "

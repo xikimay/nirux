@@ -10,6 +10,7 @@ struct PullRequestObservation: Sendable {
     let startedAt = Date().timeIntervalSince1970
     fileprivate let generation: UInt64
     fileprivate let context: GitContext
+    fileprivate let space: String
 }
 
 struct DiffStatsObservation: Sendable {
@@ -223,6 +224,8 @@ final class WorkspaceState {
     }
     private var gitContextObservationGeneration: UInt64 = 0
     private var gitContextObservation: GitContextObservation?
+    var sessionPulls: [SessionPullRequests.Observation] = []
+    private var pullRequestSpace: String?
     private(set) var pullRequestReadFailed = false
     private var pullRequestObservationGeneration: UInt64 = 0
     private var pullRequestObservation: PullRequestObservation?
@@ -666,6 +669,12 @@ extension WorkspaceState {
         else { return false }
         pullRequestReadFailed = false
         pullRequestReadAt = readStartedAt
+        pullRequestSpace = profileID
+        if !isInactive, let info,
+           let seen = SessionPullRequests.Observation(info, space: profileID, branch: context.branch,
+                                                      date: Date(timeIntervalSince1970: readStartedAt), linked: false) {
+            remember(seen)
+        }
         if lastMergedAt != info?.mergedAt { lastMergedAt = info?.mergedAt }
         guard prInfo != info else { return false }
         prInfo = info
@@ -693,7 +702,7 @@ extension WorkspaceState {
         pullRequestObservationGeneration &+= 1
         let observation = PullRequestObservation(
             generation: pullRequestObservationGeneration,
-            context: context
+            context: context, space: profileID
         )
         pullRequestObservation = observation
         return observation
@@ -703,7 +712,7 @@ extension WorkspaceState {
         _ observation: PullRequestObservation,
         for context: GitContext
     ) -> Bool {
-        observation.generation == pullRequestObservationGeneration
+        observation.space == profileID && observation.generation == pullRequestObservationGeneration
             && pullRequestObservation?.generation == observation.generation
             && observation.context == context
             && gitContext == context
@@ -1954,4 +1963,38 @@ struct UnpushedCommits: Equatable {
     var newest: TimeInterval?
     var landed: Read?
     var asked: Read?
+}
+
+extension WorkspaceState {
+    func remember(_ reading: SessionPullRequests.Observation) {
+        guard reading.space == profileID else { return }
+        if let index = sessionPulls.firstIndex(where: { $0.space == profileID && $0.url == reading.url }) {
+            let previous = sessionPulls[index]
+            guard previous.date <= reading.date else { return }
+            var updated = reading
+            if reading.status == .open, previous.status == .failed, reading.head != nil, reading.head == previous.head {
+                updated = previous
+            }
+            updated.linked = previous.linked && reading.linked
+            sessionPulls[index] = updated
+        } else {
+            sessionPulls.append(reading)
+        }
+    }
+
+    var pullInSpace: PRInfo? {
+        pullRequestSpace == nil || pullRequestSpace == profileID ? prInfo : nil
+    }
+
+    var currentPull: SessionPullRequests.Reading? {
+        guard let info = pullInSpace, let key = SessionPullRequests.Key(info.url, number: info.number) else { return nil }
+        let head = GitHub.objectID(info.headRefOid)
+        let local = GitHub.objectID(gitContext?.identity.head)
+        var status = SessionPullRequests.Status.status(info)
+        if status.isCI, head == nil || (local != nil && head != local) {
+            status = .stale
+        }
+        return .init(key: key, status: status, date: pullRequestReadAt.map(Date.init(timeIntervalSince1970:)),
+                     head: head, branch: gitBranch, source: "GitHub", failed: pullRequestReadFailed)
+    }
 }

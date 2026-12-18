@@ -103,6 +103,25 @@ Expand an agent to see its other windows. Exhausted groups stay visible at **0%*
 
 ![The title bar at three widths and the panel with a predicted stop, a full model group, an exhausted plan and missing or stale readings](images/readout-after.png)
 
+### Continue with the other agent
+
+When Claude or Codex is about to stop, or is out, the selected task’s row says when (`Claude stops ≈ 16:40`, `Claude is out · back 18:00`) and offers **Continue with Codex** (or **Claude**). The same button is on the task’s row in the capsule’s panel.
+
+- **What happens.** The other agent starts a new conversation in the same terminal, as with **Resume with…**: same task, Mission, branch, uncommitted changes and pull request. It gets the request, progress and next step, never the whole conversation; sentences that look like they hold a secret are withheld. It uses its own default model and the space’s permissions for it. The previous conversation stays in Session History.
+- **When.** At once if the agent is at its prompt. While it works, the button reads **Continue with Codex at turn end**, then **Cancel**: Nirux waits for its tools, dialogs and Claude’s background commands. A question at the end of the turn, another conversation opened in Claude, the same CLI started again in that terminal, a task moved to another space, a limit that resets first, or no recent reading with room for the other agent calls it off, and Nirux says so. Where Claude is at its prompt with a command in the background, the row says so: switching there stops it, and only you can.
+- **With an unsent draft** in the prompt, there already or typed while the switch is being prepared, the row reads **Waits for your unsent draft** and keeps **Cancel**. Nirux neither sends, erases nor passes on the draft. Once you send it, the switch waits for that turn’s end, then checks the session and both limits again. A message sent to Codex isn’t quoted to Claude; from Claude, the last conversation entry is, as in any switch. Nirux can’t see a draft erased by hand: it still counts, until you send a message or discard it with **Resume with…**.
+- **Checked three times.** When you press, just before the first agent stops, and again before the other one starts. If something changed after the stop, nothing starts: the row keeps the button until an agent runs there again, even once the limit has reset, and **Resume with…** still works.
+- **By itself.** Off by default: **Space Settings › Defaults › Continue with the other agent at a plan limit**. It happens once per task and limit, and nothing moves back at the reset. It needs all of these:
+  - a recent reading that shows the limit full, and a recent one with room for the other agent (recent: 30 minutes for a 5-hour window, a day for a week);
+  - the agent’s own word that the plan’s usage limit ended this turn, after the limit’s last known room. Claude says it in its error. Codex records it in its session file (read in the source of Codex 0.171). After a network error, a busy server or an error with no stated cause, or while Codex holds several conversations open, the task stays and the row keeps the button;
+  - a record of the switch on disk (`quota-handoffs.json` in Nirux’s state folder). If Nirux can’t read or write that file, only you can switch.
+- **New tasks** start with the other agent only in a space where that option is on, while recent readings show the limit full. Once the full limit’s last reading is old, or you turn the option off, they start with your default again. The button moves its own task and no other. An agent or a model you choose always wins, and your defaults don’t change.
+- **The Lead** never switches by itself. At rest, its row offers **Continue with Codex…**, which opens **Restart Lead** with Codex selected.
+
+It needs the readout above. When either limit has no recent reading, only you can switch, and the button’s tooltip says so. A task budget, a heavy context or an overloaded service never triggers it. Kept agents and tasks on Nirux Cloud don’t offer it. A switch waiting for a turn’s end is forgotten if Nirux quits. Nirux can’t see the commands Codex runs in the background, that it ended its turn on a question, nor that you opened another conversation in it (`/new`).
+
+![A task near Claude’s limit, one at work, one queued and one after a failed start](images/plan-limit-handoff.png)
+
 **Usage…** or ⇧⌘U opens **Token Usage**. With the plan readout on, the same rows appear here for all three agents. The time selector changes the history below them. Choose **24 Hours** or **7 Days**, then **Agents**, **Tasks**, **Spaces** or **Causes**. The numbers and bars in this list show weighted tokens used and each row’s share of the total. Causes can overlap.
 
 **Details** shows session counts, token weights and extra task information. The daily chart starts in weighted tokens and uses the agent bars as its legend. When Claude Code’s weekly limit has risen, **Claude quota** shows the portion used each day. The split between tasks is an estimate. Hover a day for its breakdown.

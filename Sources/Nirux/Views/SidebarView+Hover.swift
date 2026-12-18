@@ -131,7 +131,7 @@ extension SidebarView {
              .deferredAgentResume(let workspaceIndex, _, _), .turnAnswer(let workspaceIndex, _, _, _),
              .missionAnswer(let workspaceIndex, _, _, _), .contextOffer(let workspaceIndex, _, _, _),
              .budgetChoice(let workspaceIndex, _, _), .cloudAction(let workspaceIndex, _),
-             .wakeOffer(let workspaceIndex, _), .talkChoice(let workspaceIndex, _, _):
+             .wakeOffer(let workspaceIndex, _), .handoffOffer(let workspaceIndex, _), .talkChoice(let workspaceIndex, _, _):
             if let key = Self.armedButtonKey(for: area.region) {
                 setHoverTarget(.approvalButton(workspaceIndex: workspaceIndex, key: key))
             }

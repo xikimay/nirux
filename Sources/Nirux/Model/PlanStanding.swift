@@ -27,6 +27,8 @@ struct PlanStanding: Equatable {
     let hasRoom: Bool
 
     private(set) var claudeReports = true
+    /// The leading limit's, for Claude and Codex (see `QuotaLimit.hadRoomAt`).
+    private(set) var hadRoomAt: TimeInterval?
 
     static func unread(_ agent: CodingAgent, claudeReports: Bool = true) -> Self {
         Self(agent: agent, balances: [], outlook: .fine, limitName: nil, resetsAt: nil, hasRoom: false, claudeReports: claudeReports)
@@ -61,7 +63,8 @@ struct PlanStanding: Equatable {
         let balances = ([binding] + others).map { QuotaBalance.limit($0, now: now, calendar: calendar) }
         return PlanStanding(
             agent: agent, balances: balances, outlook: outlook, limitName: UsageText.windowName(of: binding),
-            resetsAt: binding.latest.resetsAt, hasRoom: outlook == .fine && balances.allSatisfy(\.leavesRoom)
+            resetsAt: binding.latest.resetsAt, hasRoom: outlook == .fine && balances.allSatisfy(\.leavesRoom),
+            hadRoomAt: binding.hadRoomAt
         )
     }
 

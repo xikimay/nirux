@@ -32,13 +32,23 @@ enum TaskResumeHandover {
         for line in data.split(separator: 10) {
             guard let entry = try? decoder.decode(Entry.self, from: line), let text = entry.text else { continue }
             switch entry.kind {
-            case "request": request = AgentText.clean(text, maxLength: 1_500)
+            case "request": request = AgentText.clean(withholdingSecrets(text), maxLength: 1_500)
             case "status":
-                if let line = AgentText.clean(text, maxLength: 240), statuses.last != line { statuses.append(line) }
+                if let line = AgentText.clean(withholdingSecrets(text), maxLength: 240), statuses.last != line { statuses.append(line) }
             default: break
             }
         }
         return [request.map { "Original request: \($0)" }].compactMap { $0 } + statuses.suffix(3).map { "Progress: \($0)" }
     }
 
+    /// Only the sentences that hold one go: the rest of a request still says
+    /// what to do.
+    static func withholdingSecrets(_ text: String) -> String {
+        guard HistorySearch.holdsSecret(text) else { return text }
+        let sentences = text.replacingOccurrences(of: #"(?<=[.!?;])\s+"#, with: "\n", options: .regularExpression)
+        let kept = TranscriptLastMessage.withholdingSecrets(sentences).text
+        // One cut in two by the split shows once the lines are joined again.
+        let joined = kept.replacingOccurrences(of: "\n", with: " ")
+        return HistorySearch.holdsSecret(joined) ? "[withheld: it looks like a secret]" : kept
+    }
 }

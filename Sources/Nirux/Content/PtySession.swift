@@ -202,6 +202,38 @@ final class PtySession: @unchecked Sendable {
 
     var agentTurnEmitter: ProcessInstance? { state.machine.turnEmitter }
 
+    /// See `AgentStatusMachine.hasBackgroundWork`.
+    func agentHasBackgroundWork(of process: ProcessInstance) -> Bool {
+        state.machine.hasBackgroundWork && state.machine.turnEmitter.map { $0 == process } ?? true
+    }
+
+    /// The agent in front isn't `process`, or opened another conversation
+    /// after `since` (`/clear`, `/resume`), which only Claude says.
+    func agentChangedConversation(of process: ProcessInstance?, since: TimeInterval, snapshot: ProcessSnapshot) -> Bool {
+        guard let foreground = foregroundProcess(snapshot: snapshot), foreground.interactiveAgent != nil else { return false }
+        return foreground.instance != process || state.machine.conversationChangedAt > since
+    }
+
+    /// See `AgentStatusMachine.reportsHooks`.
+    func agentReportsHooks(since startedAt: TimeInterval) -> Bool { state.machine.reportsHooks(since: startedAt) }
+
+    /// Its agent named the plan's usage limit as what ended its last turn:
+    /// Claude in its hook, Codex in the one conversation file it holds open
+    /// (its status says only that the turn failed).
+    /// `hadRoomAt`: the limit's last known room, which a failure it caused follows.
+    func wasCutByPlanLimit(hadRoomAt: TimeInterval, snapshot: ProcessSnapshot) -> Bool {
+        guard let foreground = foregroundProcess(snapshot: snapshot) else { return false }
+        if foreground.interactiveAgent == .claude {
+            guard let failure = agentTurnFailure, let emitter = failure.emitter else { return false }
+            return failure.isRateLimit && failure.reachedUsageLimit && failure.failedAt > hadRoomAt
+                && snapshot.ownsEmitter(emitter, foreground: foreground)
+        }
+        guard programStatus(of: foreground)?.state == .error else { return false }
+        let rollouts = Set(NiruxShellView.rollouts(heldBy: foreground.instance, in: snapshot))
+        guard rollouts.count == 1, let path = rollouts.first else { return false }
+        return CodexTurnFailure.last(inRolloutAt: path).map { $0.reachedUsageLimit && $0.failedAt > hadRoomAt } ?? false
+    }
+
     /// See `AgentStatusMachine.lastTurnEndedAt`.
     var agentLastTurnEndedAt: TimeInterval { state.machine.lastTurnEndedAt }
 
@@ -1091,6 +1123,10 @@ final class PtySession: @unchecked Sendable {
         return state.machine.hasDraft
     }
 
+    /// Words were at the prompt when its terminal exited, or typed since:
+    /// they stay on screen until it restarts.
+    var leftDraft: Bool { state.exitedWithDraft || hasPromptDraft }
+
     var shellInterruptKeyName: String? {
         guard let byte = state.shellInterruptByte else { return nil }
         switch byte {
@@ -1291,6 +1327,8 @@ final class PtySession: @unchecked Sendable {
             // the dead shell's identity.
             state.childPid = 0
             state.hasExited = true
+            state.recordPendingTerminalInput()
+            state.exitedWithDraft = state.machine.hasDraft
             state.machine.reset()
             state.expirePromptWatchers()
             state.onProcessExit?()
@@ -1377,6 +1415,7 @@ private final class PtyState: @unchecked Sendable {
     /// Ctrl+L redraw nudge. Once open, a TUI repaint can still resurface
     /// an old URL — at most one proposal per port, and only if listening.
     private var hasTypedInput = false
+    var exitedWithDraft = false
     private(set) var shellInterruptAt: TimeInterval = 0
 
     var shellInterruptByte: UInt8? {
@@ -1453,6 +1492,7 @@ private final class PtyState: @unchecked Sendable {
         expirePromptWatchers()
         localServerStateIsStale = true
         hasTypedInput = false
+        exitedWithDraft = false
     }
 
     /// A Branch Review paste waiting for its prompt (see

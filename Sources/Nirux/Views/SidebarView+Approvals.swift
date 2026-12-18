@@ -130,6 +130,8 @@ extension SidebarView {
             return SidebarHoverTarget.cloudButtonKey(offer: offer)
         case let .wakeOffer(_, workspaceID):
             return SidebarHoverTarget.wakeOfferButtonKey(workspaceID: workspaceID)
+        case let .handoffOffer(_, offer):
+            return SidebarHoverTarget.handoffButtonKey(offer: offer)
         case let .talkChoice(_, questionID, allows):
             return SidebarHoverTarget.talkChoiceButtonKey(questionID: questionID, allows: allows)
         case let .missionTypeNow(workspaceIndex, columnIndex, since):
@@ -249,6 +251,17 @@ extension SidebarView {
               case let .wakeOffer(_, pressedTask) = pressed,
               case let .wakeOffer(workspaceIndex, releasedTask)? = released, releasedTask == pressedTask else { return nil }
         return workspaceIndex
+    }
+
+    /// The row whose handoff a click starts, queues or cancels, if any: the
+    /// same rules, for the same task and button.
+    static func handoffClick(
+        pressed: SidebarHitRegion, released: SidebarHitRegion?, clickCount: Int, armedAtPress: Bool, armedAtRelease: Bool
+    ) -> (workspaceIndex: Int, offer: SidebarHandoffOffer)? {
+        guard clickCount == 1, armedAtPress, armedAtRelease, let released,
+              case .handoffOffer = pressed, case let .handoffOffer(workspaceIndex, offer) = released,
+              armedButtonKey(for: pressed) == armedButtonKey(for: released) else { return nil }
+        return (workspaceIndex, offer)
     }
 
     /// The row and question whose Not Now or Allow a click presses, if
@@ -446,6 +459,12 @@ extension SidebarView {
         ) {
             lastButtonActionAt = time
             onWorkspaceAction?(.wakeNow, workspaceIndex)
+        } else if let handoff = Self.handoffClick(
+            pressed: pressed, released: released, clickCount: clickCount,
+            armedAtPress: armedAtPress, armedAtRelease: armedAtRelease
+        ) {
+            lastButtonActionAt = time
+            onWorkspaceAction?(.continueWithOtherAgent(handoff.offer), handoff.workspaceIndex)
         } else if let talk = Self.talkChoiceClick(
             pressed: pressed, released: released, clickCount: clickCount,
             armedAtPress: armedAtPress, armedAtRelease: armedAtRelease

@@ -56,12 +56,14 @@ struct QuotaBurnRow: Equatable {
         case contextOffer(ContextOffer.Choice, column: UUID)
         case compactAtTurnEnd(column: UUID)
         case budget(BudgetChoice)
+        case handoff(SidebarHandoffOffer)
 
         var title: String {
             switch self {
             case .contextOffer(let choice, _): choice.title
             case .compactAtTurnEnd: "Compact at turn end"
             case .budget(let choice): choice.title
+            case .handoff(let offer): offer.step.isQueued ? "Cancel switch to \(QuotaHandoff.name(offer.handoff.to))" : offer.button
             }
         }
     }

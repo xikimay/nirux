@@ -462,6 +462,9 @@ extension NiruxShellView {
         guard workspaces.indices.contains(workspaceIndex) else { return }
         let didChange: Bool
         switch action {
+        case .sessionPullRequests:
+            showSessionPullRequests(workspaces[workspaceIndex])
+            return
         case .rename:
             showRenamePanel(workspaceIndex: workspaceIndex)
             return
@@ -531,6 +534,9 @@ extension NiruxShellView {
             return
         case .whatItKnows:
             showWhatItKnows(workspaces[workspaceIndex])
+            return
+        case .continueWithOtherAgent(let offer):
+            takeQuotaHandoff(offer, of: workspaces[workspaceIndex])
             return
         case .wakeNow:
             wakeNow(workspaces[workspaceIndex])

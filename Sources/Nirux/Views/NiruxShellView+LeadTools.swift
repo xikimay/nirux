@@ -76,9 +76,11 @@ extension NiruxShellView {
         _ arguments: [String: Any], parent: NewTask.MissionParent, spaceID: String, answer: @escaping LeadAnswer,
         then start: @escaping @MainActor (TaskAgentSelection) -> Void
     ) {
+        let model = LeadTools.string(arguments, "model")
+        // A model named alone is one of the space's own agent's.
         let agent = LeadTools.string(arguments, "agent").flatMap(CodingAgent.init(launchable:))
-            ?? defaultTaskAgent(forSpace: spaceID)
-        let selection = TaskAgentSelection(agent: agent, model: LeadTools.string(arguments, "model"))
+            ?? (model == nil ? defaultTaskAgent(forSpace: spaceID) : SpaceDefaultsStore.defaults(forSpace: spaceID).taskAgent)
+        let selection = TaskAgentSelection(agent: agent, model: model)
         if LeadTools.string(arguments, "effort") != nil, let refusal = AgentEffort.refusal(for: agent) { return answer(refusal, true) }
         guard arguments["agent"] != nil || selection.model != nil else { return start(selection) }
         let validate = sideEffects.validateTaskAgent

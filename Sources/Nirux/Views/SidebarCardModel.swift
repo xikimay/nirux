@@ -290,6 +290,7 @@ extension WorkspaceInfo {
                 workspaceID: id, budget: budget, choices: agentsRest ? BudgetChoice.allCases : [.keepGoing, .close]
             )))
         }
+        if let handoff { actions.append(.handoff(handoff)) }
         if let offer = wake.flatMap({ SidebarWakeOffer($0.state) }) { actions.append(.wake(offer)) }
         if let consent = talk?.consent { actions.append(.talk(consent)) }
         // The blocker is the status line's, or waits behind what comes
@@ -373,6 +374,8 @@ enum SidebarCardAction: Hashable {
     /// A task past its space's budget (D4): Continue, Fresh start or
     /// Close…; its follow-ups wait meanwhile.
     case budget(SidebarBudgetOffer)
+    /// Going on with the other agent at a plan limit.
+    case handoff(SidebarHandoffOffer)
     /// What a kept agent's due wake offers the user to press.
     case wake(SidebarWakeOffer)
     /// A kept agent's first question to another, over Not Now and Allow.
@@ -392,7 +395,7 @@ enum SidebarCardAction: Hashable {
     var isQuiet: Bool {
         switch self {
         case .next, .reviewBadges, .ruleProposals, .dailyPass, .heldMessages, .frontPill, .leadRecovery, .contextOffer, .budget, .cloud,
-             .moveToFeature, .wake:
+             .moveToFeature, .wake, .handoff:
             return true
         case .missionQuestion(_, let question): return question.handOff == nil
         case .approval, .resume, .interrupt, .startAgain, .showStartup, .cleanup, .turnQuestion, .dialog, .waitingMessages, .missionRecommendation, .talk:

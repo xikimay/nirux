@@ -929,7 +929,7 @@ final class SidebarView: NSView {
              .deferredAgentResume(let workspaceIndex, _, _), .turnAnswer(let workspaceIndex, _, _, _),
              .missionAnswer(let workspaceIndex, _, _, _), .contextOffer(let workspaceIndex, _, _, _),
              .budgetChoice(let workspaceIndex, _, _), .cloudAction(let workspaceIndex, _),
-             .wakeOffer(let workspaceIndex, _), .talkChoice(let workspaceIndex, _, _):
+             .wakeOffer(let workspaceIndex, _), .handoffOffer(let workspaceIndex, _), .talkChoice(let workspaceIndex, _, _):
             clearHover()
             if let key = Self.armedButtonKey(for: area.region) {
                 setHoverTarget(.approvalButton(workspaceIndex: workspaceIndex, key: key))
@@ -1024,6 +1024,9 @@ final class SidebarView: NSView {
             } else if url.hasPrefix(Self.moveToFeatureActionPrefix) {
                 featureMenu(moving: String(url.dropFirst(Self.moveToFeatureActionPrefix.count)))
                     .popUp(positioning: nil, at: convert(event.locationInWindow, from: nil), in: self)
+            } else if url.hasPrefix(Self.sessionPullsPrefix) {
+                let id = String(url.dropFirst(Self.sessionPullsPrefix.count))
+                if let index = currentIndex(ofWorkspace: id) { onWorkspaceAction?(.sessionPullRequests, index) }
             } else if let workspaceID = Self.prFeedbackActionWorkspaceID(url) {
                 prFeedbackMenu?(workspaceID)?.popUp(positioning: nil, at: convert(event.locationInWindow, from: nil), in: self)
             } else if let (workspaceIndex, url) = Self.openActionTarget(url),
@@ -1039,7 +1042,7 @@ final class SidebarView: NSView {
             workspaceActionMenu(workspaceIndex: workspaceIndex, columnIndex: nil)
                 .popUp(positioning: nil, at: point, in: self)
         case .permissionDecision, .agentResume, .agentInterrupt, .missionTypeNow, .deferredAgentResume, .turnAnswer, .missionAnswer,
-             .contextOffer, .budgetChoice, .cloudAction, .wakeOffer, .talkChoice, .actionBlock, .inert:
+             .contextOffer, .budgetChoice, .cloudAction, .wakeOffer, .handoffOffer, .talkChoice, .actionBlock, .inert:
             break // buttons go through trackApprovalClick; the block is inert
         }
     }
@@ -1139,6 +1142,7 @@ final class SidebarView: NSView {
         // A kept agent is called an agent, and has a branch only once its folder is a repository.
         let isAgent = workspace?.isResident == true
         if !isAgent || workspace?.gitBranch != nil { menu.addClosureItem(title: "Review Branch") { act(.reviewBranch) } }
+        menu.addClosureItem(title: "Session Pull Requests…") { act(.sessionPullRequests) }
         addCIFailureItems(to: menu, pullRequest: workspace?.prInfo, flakyReason: workspace?.ciFlakyReason, act: act)
         // The card's own Dismiss, for each question the row says: also
         // while its card has no buttons to put it next to.
@@ -1319,7 +1323,7 @@ final class SidebarView: NSView {
                 return MenuTarget(workspaceIndex: workspaceIndex, columnIndex: columnIndex)
             case .workspace(let workspaceIndex), .workspaceMenu(let workspaceIndex),
                  .actionBlock(let workspaceIndex), .budgetChoice(let workspaceIndex, _, _), .cloudAction(let workspaceIndex, _),
-                 .wakeOffer(let workspaceIndex, _), .talkChoice(let workspaceIndex, _, _):
+                 .wakeOffer(let workspaceIndex, _), .handoffOffer(let workspaceIndex, _), .talkChoice(let workspaceIndex, _, _):
                 return MenuTarget(workspaceIndex: workspaceIndex, columnIndex: nil)
             case .spacePicker, .newTask, .planAdd, .archivedToggle, .product, .board, .history, .doneYesterday, .finishedToggle, .finishedClose, .inert,
                  .link, .catchUp,
@@ -1456,6 +1460,8 @@ final class SidebarView: NSView {
     static func seeChangesActionURL(workspaceIndex: Int) -> String {
         seeChangesActionPrefix + String(workspaceIndex)
     }
+
+    static let sessionPullsPrefix = "action:session-pulls:"
 
     static func prFeedbackActionURL(workspaceID: String) -> String {
         "action:pr-feedback:\(workspaceID)"
