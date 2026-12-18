@@ -62,6 +62,113 @@ final class IconRailFlowTests: XCTestCase {
         }
     }
 
+    private func prepareAnimatedRail(_ shell: NiruxShellView) {
+        shell.sideEffects.windowShows = { _ in true }
+        shell.sideEffects.reducesMotion = { false }
+        shell.agentLights.isDisplayAsleep = false
+        shell.animatesInterface = true
+        shell.applyAgentLights()
+        fold(shell)
+    }
+
+    private func railFade(in sidebar: SidebarView) throws -> CALayer {
+        try XCTUnwrap(sidebar.layer?.sublayers?.first { $0.animation(forKey: "fadeOut") != nil })
+    }
+
+    func testUnfoldShowsTheCardsEvenWhenTheRailFadeStalls() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let sidebar = shell.sidebar
+            self.prepareAnimatedRail(shell)
+            let task = try XCTUnwrap(shell.activeWorkspace)
+            let width = shell.bounds.width
+            let generation = shell.sidebarToggleGeneration + 1
+            shell.toggleSidebar()
+            let fade = try self.railFade(in: sidebar)
+            fade.speed = 0
+            defer { fade.speed = 1 }
+            XCTAssertTrue(shell.isSidebarExpanded)
+            XCTAssertFalse(sidebar.isExpanded)
+            guard harness.waitUntil("the task card to appear despite a stalled rail fade", {
+                sidebar.isExpanded && sidebar.frame.width == shell.sidebarFold.expandedWidth(in: width)
+                    && !sidebar.contentScrollView.isHidden && sidebar.rowFrame(workspaceID: task.id) != nil
+            }) else { return }
+            XCTAssertEqual(shell.bounds.width, width)
+            XCTAssertEqual(shell.sidebarToggleGeneration, generation)
+            XCTAssertTrue(shell.isSidebarExpanded)
+            XCTAssertNil(fade.superlayer)
+        }
+    }
+
+    func testAQuickFoldCancelsBothStagesOfAnUnfold() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let sidebar = shell.sidebar
+            self.prepareAnimatedRail(shell)
+            let steps = TimedSteps(on: shell)
+            let editor = NSTextView(frame: NSRect(x: 0, y: 0, width: 100, height: 30))
+            shell.addSubview(editor)
+            shell.toggleSidebar()
+            let first = try self.railFade(in: sidebar)
+            self.fold(shell)
+            XCTAssertNil(first.superlayer)
+            XCTAssertTrue(sidebar.showsRail)
+            shell.toggleSidebar()
+            let second = try self.railFade(in: sidebar)
+            XCTAssertTrue(harness.window.makeFirstResponder(editor))
+            XCTAssertTrue(steps.runNext(), "first fade")
+            XCTAssertIdentical(second.superlayer, sidebar.layer)
+            XCTAssertEqual(sidebar.frame.width, SidebarView.foldedWidth)
+            XCTAssertTrue(steps.runNext(), "second fade")
+            XCTAssertNil(second.superlayer)
+            XCTAssertEqual(steps.durations, [NiruxShellView.chromeDuration])
+
+            self.fold(shell)
+            shell.toggleSidebar()
+            XCTAssertTrue(steps.runNext(), "the previous widening")
+            XCTAssertFalse(sidebar.isExpanded, "only the latest unfold may bring in cards")
+            self.fold(shell)
+            XCTAssertTrue(steps.runNext(), "last fade")
+            XCTAssertTrue(steps.durations.isEmpty)
+            XCTAssertTrue(sidebar.showsRail)
+            XCTAssertFalse(sidebar.iconRail.isHidden)
+            XCTAssertTrue(harness.window.firstResponder === editor)
+        }
+    }
+
+    func testUnfoldFinishesImmediatelyWhenMotionStops() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            self.prepareAnimatedRail(shell)
+            let steps = TimedSteps(on: shell)
+            shell.toggleSidebar()
+            let fade = try self.railFade(in: shell.sidebar)
+            shell.sideEffects.reducesMotion = { true }
+            shell.applyAgentLights()
+            XCTAssertNil(fade.superlayer)
+            XCTAssertTrue(shell.sidebar.isExpanded)
+            XCTAssertEqual(shell.sidebar.frame.width, SidebarFold.defaultWidth)
+            self.fold(shell)
+            XCTAssertTrue(steps.runNext())
+            XCTAssertTrue(shell.sidebar.showsRail)
+            shell.toggleSidebar()
+            XCTAssertTrue(shell.sidebar.isExpanded, "Reduce Motion")
+            XCTAssertTrue(steps.durations.isEmpty)
+
+            self.prepareAnimatedRail(shell)
+            shell.toggleSidebar()
+            XCTAssertTrue(steps.runNext())
+            shell.animatesInterface = false
+            XCTAssertTrue(shell.sidebar.isExpanded)
+            self.fold(shell)
+            XCTAssertTrue(steps.runNext())
+            XCTAssertTrue(shell.sidebar.showsRail)
+            shell.toggleSidebar()
+            XCTAssertTrue(shell.sidebar.isExpanded, "Animate the interface off")
+            XCTAssertTrue(steps.durations.isEmpty)
+        }
+    }
+
     /// Below 900 pt the sidebar folds at once, and unfolds back when the
     /// window widens: the saved choice stays the user's. Unfolded while
     /// narrow, it stays until the window crosses the width again; folded
