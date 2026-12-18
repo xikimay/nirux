@@ -1,0 +1,337 @@
+import AppKit
+import XCTest
+@testable import Nirux
+
+@MainActor
+final class SessionPullRequestsTests: XCTestCase {
+    private typealias Pulls = SessionPullRequests
+    private let date = Date(timeIntervalSince1970: 10_000)
+    private let sha = String(repeating: "a", count: 40)
+
+    private func info(_ number: Int, _ repository: String = "acme/mac", ci: String = "SUCCESS") -> PRInfo {
+        PRInfo(number: number, state: .open, isDraft: false, ciStatus: ci, checks: [], reviewDecision: nil,
+               mergeable: nil, url: "https://github.com/\(repository)/pull/\(number)", additions: nil, deletions: nil,
+               changedFiles: nil, headRefOid: sha)
+    }
+
+    private func task(_ id: String, with pull: PRInfo) throws -> Pulls.Task {
+        var register = ProductRegister()
+        let task = UUID()
+        try register.add(.init(title: "Offline search"), id: task, at: date)
+        try register.record(.session(id: id, title: "Search"), on: task, at: date)
+        try register.record(.session(id: "other", title: "Sync"), on: task, at: date)
+        try register.settle(task, [.init(number: pull.number, url: pull.url, state: .open, head: sha,
+                                         tests: [.init("Tests", .failed)])], at: date)
+        return Pulls.Task(try XCTUnwrap(register.item(task)))
+    }
+
+    private func list(_ count: Int) throws -> Pulls {
+        let current = info(1224)
+        let history = (0..<max(0, count - 2)).map { offset in
+            AgentSessionRecord.PullRequest(number: 1200 + offset, url: info(1200 + offset).url, state: "MERGED")
+        }
+        let key = try XCTUnwrap(Pulls.Key(current.url))
+        let live = Pulls.Reading(key: key, status: .passed, date: date, head: sha, branch: "feat/search", source: "GitHub")
+        return Pulls(session: "here", tasks: count >= 2 ? [try task("here", with: info(1225, "acme/ios"))] : [],
+                     history: ["here": history], saved: [], live: count > 0 ? ["here": live] : [:])
+    }
+
+    func testCountsDistinctPullsAndShowsTaskFailureAheadOfGreenBranch() throws {
+        for count in [0, 1, 3, 8] {
+            let pulls = try list(count)
+            XCTAssertEqual(pulls.count, count)
+            guard count > 1 else { XCTAssertNil(pulls.summary(at: date)); continue }
+            let summary = try XCTUnwrap(pulls.summary(at: date))
+            XCTAssertEqual(summary, .init(count: count, repository: "ios", number: 1225, status: .failed, cached: false))
+            XCTAssertEqual(pulls.groups.map(\.title), ["P-1 · Offline search", "This session"])
+            XCTAssertEqual(pulls.observed.count, count - 1)
+            XCTAssertFalse(pulls.observed.contains(pulls.groups[0].pulls[0].key))
+            XCTAssertEqual(pulls.current?.number, 1224)
+            XCTAssertEqual(pulls.summary(at: date.addingTimeInterval(600))?.cached, true)
+        }
+    }
+
+    func testRepositoryIdentityScopeAndNewHeadReplaceOldCI() throws {
+        let local = info(7, "one/mac")
+        let foreign = info(7, "two/mac")
+        let product = try task("here", with: foreign)
+        let history = ["here": [NiruxShellView.sessionPullRequest(local), NiruxShellView.sessionPullRequest(info(7, "One/Mac"))],
+                       "unrelated": [NiruxShellView.sessionPullRequest(info(8))]]
+        let alone = Pulls(session: "here", tasks: [try task("elsewhere", with: foreign)], history: history, saved: [], live: [:])
+        XCTAssertEqual(alone.count, 1)
+        XCTAssertEqual(alone.summary(at: date)?.repository, "mac")
+        let combined = Pulls(session: "here", tasks: [product], history: history, saved: [], live: [:])
+        XCTAssertEqual(combined.count, 2)
+        XCTAssertEqual(combined.summary(at: date)?.repository, "two/mac")
+        let key = try XCTUnwrap(Pulls.Key(foreign.url))
+        let new = Pulls.Reading(key: key, status: .pending, date: date.addingTimeInterval(10),
+                                head: String(repeating: "b", count: 40), source: "GitHub")
+        let refreshed = Pulls(session: "here", tasks: [product], history: history, saved: [], live: ["other": new])
+        XCTAssertEqual(refreshed.count, 2)
+        XCTAssertEqual(refreshed.summary(at: date)?.status, .pending)
+        XCTAssertFalse(refreshed.observed.contains(key))
+    }
+
+    func testOnlyChecksOfTheSameRevisionFillInAMissingRollup() throws {
+        let pull = info(7)
+        let product = try task("here", with: pull)
+        let key = try XCTUnwrap(Pulls.Key(pull.url))
+        for head in [sha, String(repeating: "b", count: 40)] {
+            let recent = Pulls.Reading(key: key, status: .open, date: date.addingTimeInterval(600), head: head, source: "GitHub")
+            let pulls = Pulls(session: "here", tasks: [product], history: [:], saved: [], live: ["here": recent])
+            let reading = try XCTUnwrap(pulls.groups.first?.pulls.first)
+            XCTAssertEqual(reading.status, head == sha ? .failed : .open)
+            XCTAssertEqual(reading.isCached(at: date.addingTimeInterval(600)), head == sha)
+        }
+    }
+
+    func testAReadInFlightAndThePreviousSpaceCannotPopulateTheNewSpace() throws {
+        let workspace = WorkspaceState(cwd: "/tmp/fake", profileID: "one", createDefaultColumn: false)
+        let context = GitContext(branch: "feat/search", identity: .init(repositoryRoot: workspace.cwd, head: sha))
+        workspace.updateGitContext(context)
+        workspace.applyPullRequestInfo(info(1), for: context)
+        let request = try XCTUnwrap(workspace.beginPullRequestObservation(for: context))
+        workspace.profileID = "two"
+        XCTAssertFalse(workspace.applyPullRequestInfo(info(2), for: context, observation: request))
+        XCTAssertNil(workspace.currentPull)
+        XCTAssertEqual(workspace.sessionPulls.map(\.space), ["one"])
+    }
+
+    func testSidebarFollowsProductLinksAndTheirRemovalWithoutChangingTheCurrentPull() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let workspace = try XCTUnwrap(shell.activeWorkspace)
+            let space = workspace.profileID
+            let current = info(1224)
+            workspace.prInfo = current
+            var register = ProductRegister()
+            let task = UUID()
+            try register.add(.init(title: "Offline search"), id: task, at: date)
+            try register.record(.session(id: workspace.id, title: workspace.title), on: task, at: date)
+            try register.settle(task, [.init(number: 1225, url: info(1225, "acme/ios").url, state: .open,
+                                             head: sha, tests: [.init("Tests", .failed)])], at: date)
+            shell.indexPullRequests(register, in: "other")
+            shell.updateSidebar(at: date)
+            XCTAssertNil(shell.sidebar.lastInfos.first { $0.id == workspace.id }?.pullSummary)
+            shell.indexPullRequests(register, in: space)
+            shell.updateSidebar(at: date)
+            let row = try XCTUnwrap(shell.sidebar.lastInfos.first { $0.id == workspace.id })
+            XCTAssertEqual(row.pullSummary?.number, 1225)
+            XCTAssertEqual(row.pullSummary?.count, 2)
+            XCTAssertEqual(row.prInfo, current)
+            shell.indexPullRequests(ProductRegister(), in: space)
+            shell.updateSidebar(at: date)
+            XCTAssertNil(shell.sidebar.lastInfos.first { $0.id == workspace.id }?.pullSummary)
+        }
+    }
+
+    func testChangingBranchesRetainsTheLastObservationAcrossRestoreAndReadFailure() throws {
+        let workspace = WorkspaceState(cwd: "/tmp/fake", profileID: "one", createDefaultColumn: false)
+        for number in [1, 2] {
+            let context = GitContext(branch: "feat/\(number)", identity: .init(repositoryRoot: workspace.cwd, head: sha))
+            workspace.updateGitContext(context)
+            workspace.applyPullRequestInfo(info(number, ci: number == 1 ? "FAILURE" : "SUCCESS"),
+                                           for: context, readStartedAt: date.timeIntervalSince1970)
+        }
+        let current = try XCTUnwrap(workspace.gitContext)
+        let observation = try XCTUnwrap(workspace.beginPullRequestObservation(for: current))
+        workspace.finishPullRequestObservation(observation)
+        XCTAssertTrue(try XCTUnwrap(workspace.currentPull).isCached(at: date))
+        XCTAssertEqual(workspace.prInfo?.number, 2)
+        let persisted = PersistedWorkspace(title: "Example", cwd: workspace.cwd, columns: [], focusedColumnIndex: 0,
+                                            sessionPulls: workspace.sessionPulls)
+        let restored = try JSONDecoder().decode(PersistedWorkspace.self, from: JSONEncoder().encode(persisted))
+        let pulls = Pulls(session: workspace.id, tasks: [], history: [:], saved: try XCTUnwrap(restored.sessionPulls), live: [:])
+        XCTAssertEqual(pulls.count, 2)
+        XCTAssertEqual(pulls.summary(at: date)?.number, 1)
+        XCTAssertNil(pulls.current)
+        let context = GitContext(branch: "feat/2", identity: .init(repositoryRoot: workspace.cwd, head: String(repeating: "b", count: 40)))
+        workspace.updateGitContext(context)
+        workspace.applyPullRequestInfo(info(2), for: context)
+        XCTAssertEqual(workspace.currentPull?.status, .stale)
+    }
+
+    private func answer(_ info: PRInfo) -> GitHub.CLI.Runner {
+        let data = Data("""
+        {"number":\(info.number),"state":"OPEN","url":"\(info.url)","headRefOid":"\(info.headRefOid ?? "")","headRefName":"feat/search"}
+        """.utf8)
+        return { call in
+            guard call.arguments.prefix(2) == ["pr", "view"], call.folder == nil else { return .failure(.ghMissing) }
+            return .success(.init(status: 0, standardOutput: data, standardError: Data()))
+        }
+    }
+
+    func testExplicitLinkRequiresTheSameRepositoryNumberAndRevision() throws {
+        let pull = info(7)
+        let key = try XCTUnwrap(Pulls.Key(pull.url))
+        for bad in ["7", "#7", "Offline search", "http://github.com/o/r/pull/7", pull.url + "/files",
+                    "https://user@github.com/o/r/pull/7", "https://github.com/o/../pull/7", pull.url + "?token=1"] {
+            XCTAssertNil(Pulls.Key(bad))
+        }
+        var missing = pull
+        missing.headRefOid = nil
+        for wrong in [info(7, "other/mac"), info(8), missing] {
+            XCTAssertNil(Pulls.verify(key, space: "one", date: date, read: answer(wrong)))
+        }
+        XCTAssertNil(Pulls.verify(key, space: "one", date: date, read: { _ in .failure(.ghMissing) }))
+        let linked = try XCTUnwrap(Pulls.verify(key, space: "one", date: date, read: answer(pull)))
+        XCTAssertTrue(linked.linked)
+        let workspace = WorkspaceState(cwd: "/tmp/fake", profileID: "two", createDefaultColumn: false)
+        workspace.remember(linked)
+        XCTAssertTrue(workspace.sessionPulls.isEmpty)
+    }
+
+    func testLinkAndUnlinkDoNotChangeCheckoutOrTheGitActionTarget() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let workspace = try XCTUnwrap(shell.activeWorkspace)
+            let current = workspace.prInfo
+            let pull = info(42)
+            shell.showSessionPullRequests(workspace, read: answer(pull))
+            let panel = try XCTUnwrap(harness.window.childWindows?.compactMap { $0 as? SessionPullRequestsPanel }.first)
+            defer { panel.close() }
+            panel.address.stringValue = "#42"
+            panel.linkAddress()
+            XCTAssertTrue(panel.message.stringValue.contains("full GitHub"))
+            XCTAssertTrue(workspace.sessionPulls.isEmpty)
+            panel.address.stringValue = pull.url
+            panel.linkAddress()
+            harness.waitUntil("the verified link was saved") { workspace.sessionPulls.first?.url == pull.url }
+            XCTAssertEqual(shell.persistedState().workspaces.first { $0.id == workspace.id }?.sessionPulls, workspace.sessionPulls)
+            XCTAssertEqual(workspace.prInfo, current)
+            XCTAssertIdentical(shell.activeWorkspace, workspace)
+            let content = try XCTUnwrap(panel.contentView)
+            let button = try XCTUnwrap(UIFlowHarness.descendant(of: content, as: NSButton.self) { $0.title == "Unlink" })
+            XCTAssertFalse(button.isHidden)
+            button.performClick(nil)
+            XCTAssertTrue(workspace.sessionPulls.isEmpty)
+        }
+    }
+}
+
+extension SessionPullRequestsTests {
+    private func cards(_ count: Int) throws -> [WorkspaceInfo] {
+        let demo = try list(3).summary(at: date)
+        let many = try list(8).summary(at: date)
+        var column = ColumnInfo(index: 0, processName: "claude", abbreviatedCwd: nil, isFocused: false, isWebView: false,
+                                webTitle: nil, terminalTitle: nil, agentStatus: .needsAttention, isEditor: false, editorFileName: nil,
+                                attentionReason: .permission(tool: "Bash", summary: "swift test"))
+        var request = AgentPermissionRequest(toolName: "Bash", summary: "swift test", key: "key", agentID: nil, sessionID: "s", requestedAt: 0)
+        request.approval = PermissionApprovalTicket(requestID: "r", deadline: 100, text: "swift test")
+        column.permissionApproval = SidebarPermissionApproval(request, now: 1)
+        let titles = ["Offline search", "Index attachments", "Keyboard shortcuts", "Sync preferences", "Recent files"]
+        return (0..<count).map { index in
+            let columns = index == 1 ? [column] : []
+            var card = WorkspaceInfo(id: "w\(index)", index: index, title: titles[safe: index] ?? "Task \(index)",
+                                     profileID: WorkspaceProfile.defaultID, isInactive: false, columnCount: columns.count,
+                                     focusedColumn: 0, gitBranch: "feat/search", notification: nil, isActive: index == 0,
+                                     columns: columns, prInfo: index < 2 ? info(1224) : nil, diffStats: nil, purpose: nil,
+                                     nextStep: nil, blocker: nil, phase: .active, lastSummary: nil, lastActivityAt: nil)
+            card.pullSummary = index == 0 ? demo : index == 1 ? many : nil
+            return card
+        }
+    }
+
+    private func sidebar(_ cards: [WorkspaceInfo], width: CGFloat) -> (SidebarView, NSWindow) {
+        _ = NSApplication.shared
+        let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: width, height: 480))
+        let window = NSWindow(contentRect: sidebar.bounds, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = sidebar
+        sidebar.isExpanded = true
+        sidebar.update(profiles: [], workspaces: cards)
+        sidebar.layoutSubtreeIfNeeded()
+        return (sidebar, window)
+    }
+
+    func testCompactAndDenseRowsKeepApprovalTargetsAndRouteOneClickByID() throws {
+        for width: CGFloat in [240, 260, 360] {
+            for count in [9, 36] {
+                let (sidebar, window) = sidebar(try cards(count), width: width)
+                defer { window.close() }
+                let approvals = sidebar.hitAreas.filter { if case .permissionDecision = $0.region { return true }; return false }
+                XCTAssertEqual(approvals.count, 2)
+                let links = sidebar.hitAreas.filter { area in
+                    guard case .link(let url, _) = area.region else { return false }
+                    return url.hasPrefix(SidebarView.sessionPullsPrefix)
+                }
+                XCTAssertEqual(links.count, 2)
+                let link = try XCTUnwrap(links.last)
+                XCTAssertFalse(approvals.contains { $0.frame.intersects(link.frame) })
+                guard case .link(_, let label) = link.region else { return XCTFail("No summary") }
+                XCTAssertTrue(label.stringValue.contains("8 PRs · ios #1225 · CI failed"))
+                XCTAssertLessThanOrEqual(label.fittingSize.width, label.frame.width)
+                var opened: [Int] = []
+                sidebar.workspaceIndexForID = { $0 == "w1" ? 7 : nil }
+                sidebar.onWorkspaceAction = { action, index in
+                    if case .sessionPullRequests = action { opened.append(index) }
+                }
+                sidebar.onWorkspaceClicked = { _ in XCTFail("Reading the list must preserve focus") }
+                let point = sidebar.contentDocumentView.convert(NSPoint(x: link.frame.midX, y: link.frame.midY), to: nil)
+                sidebar.mouseDown(with: try XCTUnwrap(NSEvent.mouseEvent(
+                    with: .leftMouseDown, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0
+                )))
+                XCTAssertEqual(opened, [7])
+            }
+        }
+    }
+
+    func testLongRepositoryKeepsNumberAndStateAtCompactWidth() throws {
+        var card = try XCTUnwrap(cards(1).first)
+        let repository = "another-owner/repository-with-a-very-long-name"
+        card.pullSummary = .init(count: 8, repository: repository, number: 1225, status: .changes, cached: true)
+        let row = SidebarWorkspaceCardRenderer(workspace: card, sidebarWidth: 240, yOffset: 500, date: date).render()
+        let field = try XCTUnwrap(row.views.compactMap { $0 as? NSTextField }.first { $0.stringValue.hasPrefix("8 PRs") })
+        XCTAssertLessThanOrEqual(field.fittingSize.width, field.frame.width)
+        XCTAssertTrue(field.stringValue.contains("#1225 · Last Changes"))
+        XCTAssertTrue(field.toolTip?.contains(repository) == true)
+    }
+
+    func testKeyboardOpensOnlyTheSelectedURL() throws {
+        let panel = SessionPullRequestsPanel(title: "Offline search", branch: "Current · acme/mac · feat/search", pulls: try list(8), at: date)
+        var opened: [URL] = []
+        panel.onOpen = { opened.append($0) }
+        XCTAssertEqual(panel.table.numberOfRows, 10)
+        XCTAssertTrue(panel.makeFirstResponder(panel.table))
+        let down = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                                 windowNumber: panel.windowNumber, context: nil, characters: "\u{f701}",
+                                                 charactersIgnoringModifiers: "\u{f701}", isARepeat: false, keyCode: 125))
+        panel.table.keyDown(with: down)
+        XCTAssertEqual(panel.table.selectedRow, 3)
+        let enter = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                                  windowNumber: panel.windowNumber, context: nil, characters: "\r",
+                                                  charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+        XCTAssertTrue(panel.performKeyEquivalent(with: enter))
+        XCTAssertEqual(opened.map(\.absoluteString), [info(1224).url])
+    }
+}
+
+extension SessionPullRequestsTests {
+    func testNativeCaptures() throws {
+        guard let directory = ProcessInfo.processInfo.environment["NIRUX_SESSION_PR_CAPTURES"] else { return }
+        func capture(_ view: NSView, _ name: String) throws {
+            view.layoutSubtreeIfNeeded()
+            view.displayIfNeeded()
+            let image = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: image)
+            try XCTUnwrap(image.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: directory).appendingPathComponent(name + ".png"))
+        }
+        let rows = try cards(36)
+        for width: CGFloat in [240, 260, 360] {
+            for before in [true, false] {
+                var demo = rows
+                if before { for index in demo.indices { demo[index].pullSummary = nil } }
+                let (sidebar, window) = sidebar(demo, width: width)
+                defer { window.close() }
+                try capture(sidebar, (before ? "before" : "after") + "-\(Int(width))")
+            }
+        }
+        for count in [0, 1, 3, 8] {
+            let panel = SessionPullRequestsPanel(title: "Offline search", branch: "Current · acme/mac · feat/search", pulls: try list(count), at: date)
+            defer { panel.close() }
+            panel.appearance = NSAppearance(named: .darkAqua)
+            try capture(try XCTUnwrap(panel.contentView?.superview), "detail-\(count)")
+        }
+    }
+}

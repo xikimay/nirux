@@ -66,6 +66,12 @@ extension NiruxShellView {
                 self?.showProductRegister()
             },
             PaletteAction(
+                icon: .symbol("arrow.triangle.pull"), title: "Session Pull Requests…",
+                subtitle: "Open or link a pull request", shortcut: nil, aliases: ["PR", "GitHub"]
+            ) { [weak self] in
+                if let workspace = self?.activeWorkspace { self?.showSessionPullRequests(workspace) }
+            },
+            PaletteAction(
                 icon: .symbol(Theme.Symbol.branchReview), title: "Review Branch",
                 subtitle: "Changes on this branch", shortcut: nil
             ) { [weak self] in

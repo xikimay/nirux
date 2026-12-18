@@ -124,14 +124,16 @@ final class SidebarWorkspaceCardRenderer {
             cardHover.layer?.cornerRadius = layout.isCompact ? Theme.Radius.control : Theme.Radius.card
         }
         append(cardHover)
+        let body = NSRect(x: frame.minX, y: frame.minY + layout.pullHeight, width: frame.width, height: layout.bodyHeight)
+        if let summary = workspace.pullSummary { buildPullSummary(summary, bottom: frame.minY) }
         if layout.isPlanLine {
-            buildTitleRow(top: frame.maxY - (frame.height - Metrics.titleRowHeight) / 2)
+            buildTitleRow(top: body.maxY - (body.height - Metrics.titleRowHeight) / 2)
         } else if layout.isCompact {
-            buildCompactRow(frame: frame)
+            buildCompactRow(frame: body)
         } else if workspace.isLead {
-            buildLeadRow(frame: frame)
+            buildLeadRow(frame: body)
         } else {
-            buildRow(frame: frame)
+            buildRow(frame: body)
         }
         // A character's eyes say it works.
         if animates, layout.summary.mark == .working, layout.figure == nil { buildWorkingLine(frame: frame) }
@@ -153,6 +155,38 @@ final class SidebarWorkspaceCardRenderer {
     }
 
     // MARK: - Row
+
+    private func buildPullSummary(_ summary: SessionPullRequests.Summary, bottom: CGFloat) {
+        let font = Theme.Font.captionEmphasized
+        let width = max(0, layout.contentMaxX - layout.contentX)
+        let count = "\(summary.count) " + (summary.count == 1 ? "PR" : "PRs")
+        let prefix = count + " · "
+        let suffix = " #\(summary.number) · " + (summary.cached ? "Last " : "")
+        let full = prefix + summary.repository + suffix + summary.status.label + " ›"
+        var shown = full
+        func fits(_ text: String) -> Bool { text.size(withAttributes: [.font: font]).width + 4 <= width }
+        if !fits(full) {
+            let state = summary.status == .changes ? "Changes" : summary.status.label
+            var lower = 3, upper = max(lower, summary.repository.count)
+            func line(_ limit: Int) -> String {
+                prefix + NiruxShellView.middleTruncated(summary.repository, limit: limit) + suffix + state + " ›"
+            }
+            while lower < upper {
+                let mid = (lower + upper + 1) / 2
+                if fits(line(mid)) { lower = mid } else { upper = mid - 1 }
+            }
+            shown = line(lower)
+        }
+        let label = textLabel(shown, font: font, color: summary.status.needsAttention ? Theme.Color.error : Theme.Color.accent)
+        label.frame = NSRect(x: layout.contentX - 2, y: bottom + 2, width: width + 4, height: layout.pullHeight)
+        label.toolTip = full
+        label.setAccessibilityLabel(full)
+        label.setAccessibilityRole(.link)
+        append(label)
+        hitAreas.append(SidebarHitArea(frame: label.frame, region: .link(
+            url: SidebarView.sessionPullsPrefix + workspace.id, label: label
+        )))
+    }
 
     private func buildRow(frame: NSRect) {
         var top = frame.maxY - layout.paddingY

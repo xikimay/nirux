@@ -32,6 +32,7 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             "testNewSubtaskMenuItem": [SidebarView.newSubtaskTitle],
             "testAddRuleMenuItem": [SidebarView.addRuleTitle],
             "testCIFailureMenuItems": ["Ask Agent Why CI Failed", "Rerun Failed CI Jobs…"],
+            "testSessionPullRequestsMenuItem": ["Session Pull Requests…"],
             "testReviewBranchMenuItem": ["Review Branch"],
             "testKeepAndDiscardMenuItems": [NiruxShellView.keepTitle, NiruxShellView.discardTitle],
             "testLeadMenuItems": [NiruxShellView.restartLeadTitle, SidebarView.turnOffLeadTitle],
@@ -118,7 +119,7 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             // and Organize, then Rename, its context and Close.
             XCTAssertEqual(menus[0].items.map(\.title), [
                 "Focus Column", "Close Column", "",
-                "Review Branch", "Ask Agent Why CI Failed", "Rerun Failed CI Jobs…",
+                "Review Branch", "Session Pull Requests…", "Ask Agent Why CI Failed", "Rerun Failed CI Jobs…",
                 NiruxShellView.keepTitle, NiruxShellView.discardTitle, "",
                 "Resume with…", "Effort", NiruxShellView.promoteToLeadTitle, NiruxShellView.promoteToAgentTitle, "New Sub-task…", "Organize", "",
                 "Rename Workspace", "Edit Context…", SidebarView.addRuleTitle, "",
@@ -126,7 +127,7 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             ])
             // The folder is gone: Clean Up comes up among the state actions,
             // and it is no task to start a sub-task of.
-            XCTAssertEqual(menus[2].items.prefix(5).map(\.title), ["Review Branch", "Clean Up Worktree…", "", NiruxShellView.promoteToAgentTitle, "Organize"])
+            XCTAssertEqual(menus[2].items.prefix(6).map(\.title), ["Review Branch", "Session Pull Requests…", "Clean Up Worktree…", "", NiruxShellView.promoteToAgentTitle, "Organize"])
         }
     }
 
@@ -772,6 +773,22 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
         }
     }
 
+    func testSessionPullRequestsMenuItem() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let first = try XCTUnwrap(shell.activeWorkspace)
+            shell.addWorkspace(title: "Other", cwd: harness.worktree)
+            let other = try XCTUnwrap(shell.activeWorkspace)
+            shell.focusWorkspace(id: first.id)
+            let index = try XCTUnwrap(shell.workspaces.firstIndex { $0 === other })
+            harness.perform(["Session Pull Requests…"], in: shell.sidebar.workspaceActionMenu(workspaceIndex: index, columnIndex: nil))
+            let panel = try XCTUnwrap(harness.window.childWindows?.compactMap { $0 as? SessionPullRequestsPanel }.first)
+            XCTAssertEqual(panel.title, other.title)
+            panel.close()
+            XCTAssertIdentical(shell.activeWorkspace, first)
+        }
+    }
+
     func testReviewBranchMenuItem() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -889,7 +906,7 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
                 mergeable: nil, url: "https://example.test/pull/7", additions: nil, deletions: nil, changedFiles: nil
             )
             let merged = try menu(for: worktreeWorkspace)
-            XCTAssertEqual(merged.items.prefix(2).map(\.title), ["Review Branch", "Clean Up Worktree…"])
+            XCTAssertEqual(merged.items.prefix(3).map(\.title), ["Review Branch", "Session Pull Requests…", "Clean Up Worktree…"])
             XCTAssertEqual(merged.items.filter { $0.title == "Clean Up Worktree…" }.count, 1)
             harness.perform(["Clean Up Worktree…"], in: merged)
             harness.waitUntil("the clean-up verdict") { !harness.alerts.isEmpty && shell.worktreeCleanupsInFlight.isEmpty }

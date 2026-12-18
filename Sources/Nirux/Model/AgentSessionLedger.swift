@@ -88,7 +88,10 @@ final class AgentSessionLedger {
 
     private let stateDirectory: () -> URL
     private var loadedDirectory: URL?
-    private var spaces: [String: SpaceFile] = [:]
+    private var spaces: [String: SpaceFile] = [:] {
+        didSet { pullHistory.removeAll() }
+    }
+    private var pullHistory: [String: [String: [AgentSessionRecord.PullRequest]]] = [:]
     /// Every open session, with the agent process that proved it. Memory
     /// only: no agent outlives Nirux.
     private var openSessions: [String: OpenSession] = [:]
@@ -106,13 +109,14 @@ final class AgentSessionLedger {
         let key = observation.key
         guard !spaces.values.contains(where: { $0.foreignLines[key] != nil }) else { return }
         let existing = locate(key)
-        guard let updated = AgentSessionRecord.applying(observation, to: existing?.record) else { return }
+        guard var updated = AgentSessionRecord.applying(observation, to: existing?.record) else { return }
         var target = observation.isFromColumnAgent ? spaceID : existing?.spaceID ?? spaceID
         if !prepareSpace(target) {
             guard let existing else { return }
             target = existing.spaceID
         }
         if let existing, existing.spaceID != target {
+            updated.pullRequest = observation.pullRequest
             // The stale line left behind loses to this one at load.
             spaces[existing.spaceID]?.records[key] = nil
         }
@@ -157,22 +161,32 @@ final class AgentSessionLedger {
         closeOpenSessions(at: time) { _ in true }
     }
 
-    /// A pull request found for `branch` in the checkout at `worktreeRoot`:
-    /// every session that ran there learns it, ended ones included (the
-    /// pull request often comes after the session). One that already knows
-    /// another pull request keeps it. Only loaded files are touched.
-    func notePullRequest(_ pullRequest: AgentSessionRecord.PullRequest, branch: String, worktreeRoot: String) {
-        for (spaceID, space) in spaces {
-            for var record in space.records.values {
-                guard let checkout = record.checkout, checkout.branch == branch,
-                      checkout.worktreeRoot == worktreeRoot,
-                      record.pullRequest == nil || record.pullRequest?.number == pullRequest.number,
-                      record.pullRequest != pullRequest
-                else { continue }
-                record.pullRequest = pullRequest
-                store(record, in: spaceID)
-            }
+    /// A branch reused in another workspace or space says nothing about this session.
+    func notePullRequest(
+        _ pullRequest: AgentSessionRecord.PullRequest, branch: String, worktreeRoot: String, spaceID: String, workspaceID: String
+    ) {
+        guard let space = spaces[spaceID] else { return }
+        for var record in space.records.values {
+            guard record.workspaceID == workspaceID,
+                  let checkout = record.checkout, checkout.branch == branch, checkout.worktreeRoot == worktreeRoot,
+                  record.pullRequest == nil || record.pullRequest?.url.lowercased() == pullRequest.url.lowercased(),
+                  record.pullRequest != pullRequest
+            else { continue }
+            record.pullRequest = pullRequest
+            store(record, in: spaceID)
         }
+    }
+
+    func pullRequests(inSpace spaceID: String) -> [String: [AgentSessionRecord.PullRequest]] {
+        loadIfNeeded()
+        if let saved = pullHistory[spaceID] { return saved }
+        let records = sessions(inSpace: spaceID, matching: .init(pullRequest: .with, includesUnprompted: true))
+        var history: [String: [AgentSessionRecord.PullRequest]] = [:]
+        for record in records {
+            if let id = record.workspaceID, let pull = record.pullRequest { history[id, default: []].append(pull) }
+        }
+        pullHistory[spaceID] = history
+        return history
     }
 
     // MARK: - Reading

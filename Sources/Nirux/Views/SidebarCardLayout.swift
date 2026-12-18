@@ -203,7 +203,9 @@ struct SidebarCardLayout {
     let segmentsWidth: CGFloat
     /// The selected row's steps under its status line: "✓ N done", then each open one.
     let planStepLines: Int
-    let height: CGFloat
+    let bodyHeight: CGFloat
+    var pullHeight: CGFloat { workspace.pullSummary == nil ? 0 : Metrics.statusRowHeight + Theme.Space.xs }
+    var height: CGFloat { bodyHeight + pullHeight }
 
     init(workspace: WorkspaceInfo, sidebarWidth: CGFloat, now: Date) {
         self.workspace = workspace
@@ -329,12 +331,12 @@ struct SidebarCardLayout {
             actions, width: rowWidth + textX - Metrics.workspaceInsetX - Metrics.cardPaddingX, textWidth: rowWidth
         )
         if isCompact {
-            height = Metrics.compactRowHeight
+            bodyHeight = Metrics.compactRowHeight
         } else if workspace.isLead {
             // A block ends a row's padding above its edge, as on a task row.
-            height = leadRowHeight + blockHeight + (actions.isEmpty ? 0 : Metrics.rowPaddingY)
+            bodyHeight = leadRowHeight + blockHeight + (actions.isEmpty ? 0 : Metrics.rowPaddingY)
         } else if isClosed {
-            height = Metrics.glassLineHeight
+            bodyHeight = Metrics.glassLineHeight
         } else {
             var height = paddingY * 2 + Metrics.titleRowHeight + titleGap
                 + CGFloat(statusLineCount + agentLines.reduce(0) { $0 + $1.lineCount } + (goal == nil ? 0 : 1) + (statusBelowStep ? 1 : 0))
@@ -344,7 +346,7 @@ struct SidebarCardLayout {
             if lineCount > 0 {
                 height += Metrics.columnsGap + lineCount * Metrics.chipHeight + (lineCount - 1) * Metrics.chipGap
             }
-            self.height = height + blockHeight
+            bodyHeight = height + blockHeight
         }
     }
 
