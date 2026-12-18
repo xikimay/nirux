@@ -11,6 +11,7 @@ extension NiruxShellView {
                 shell: self, space: space, store: store, selection: productSelections[space.id] ?? .init()
             )
             productRegister = view
+            indexPullRequests(view.register, in: space.id)
             syncTerminalOcclusion()
             refreshSidebarNavigation()
             addSubview(view, positioned: .above, relativeTo: viewport)
@@ -151,6 +152,7 @@ extension NiruxShellView {
         let saved = try productStore(ofSpace: spaceID).update {
             try $0.started(.init(id: workspaceID, title: title), on: task, at: Date())
         }
+        indexPullRequests(saved, in: spaceID)
         if let view = productRegister, view.space.id == spaceID {
             view.accept(saved)
             view.refreshSessions(force: true)
@@ -177,6 +179,7 @@ extension NiruxShellView {
     func restoreProductStarts() {
         for space in profiles {
             guard let store = ProductRegister.Store(spaceID: space.id), let saved = try? store.load() else { continue }
+            indexPullRequests(saved, in: space.id)
             for task in saved.items where !task.isClosed {
                 for launch in task.launches where !task.sessions.contains(where: { $0.id == launch.workspace }) {
                     if let workspace = workspaces.first(where: { $0.id == launch.workspace && $0.profileID == space.id && !$0.isWaitingTask }) {

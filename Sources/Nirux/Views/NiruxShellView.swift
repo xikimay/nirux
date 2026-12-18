@@ -37,6 +37,7 @@ final class NiruxShellView: NSView {
     var productCheck: ProductEvidence.Check = ProductEvidence.check
     var productReads: Set<String> = []
     var nextProductRead: Date = .distantPast
+    var productPulls: [String: [String: [SessionPullRequests.Task]]] = [:]
     var productRegister: ProductRegisterView?
     var productSelections: [String: ProductRegisterView.Selection] = [:]
     /// The space as a plan, while it shows (NiruxShellView+SpacePlan); the

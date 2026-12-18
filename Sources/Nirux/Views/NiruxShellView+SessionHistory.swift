@@ -46,7 +46,7 @@ extension NiruxShellView {
             // A subagent's transcript is not the session's.
             transcriptPath: event.agentID == nil ? event.transcriptPath : nil,
             checkout: checkout,
-            pullRequest: checkout == nil ? nil : workspace.prInfo.map(Self.sessionPullRequest),
+            pullRequest: checkout == nil ? nil : workspace.pullInSpace.map(Self.sessionPullRequest),
             workspaceID: workspace.id,
             workspaceTitle: workspace.title,
             agentUUID: event.agentUUID,
@@ -81,10 +81,11 @@ extension NiruxShellView {
     /// The pull request of the workspace's checkout, for every session that
     /// ran in it.
     func noteSessionPullRequest(of workspace: WorkspaceState) {
-        guard let info = workspace.prInfo, let checkout = Self.sessionCheckout(context: workspace.gitContext, cwd: nil)
+        guard let info = workspace.pullInSpace, let checkout = Self.sessionCheckout(context: workspace.gitContext, cwd: nil)
         else { return }
         sessionLedger.notePullRequest(
-            Self.sessionPullRequest(info), branch: checkout.branch, worktreeRoot: checkout.worktreeRoot
+            Self.sessionPullRequest(info), branch: checkout.branch, worktreeRoot: checkout.worktreeRoot,
+            spaceID: workspace.profileID, workspaceID: workspace.id
         )
     }
 
