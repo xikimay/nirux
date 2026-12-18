@@ -444,7 +444,8 @@ extension MergeQueue {
             }
         }
         if let details = candidate.details {
-            if details.changesWorkflows {
+            let compared = (candidate.comparison ?? nil)?.diff
+            if details.changesWorkflows || compared?.paths.contains(where: isWorkflow) == true {
                 item.otherWarnings.append("It changes .github/workflows/: its checks ran its own version of the workflows.")
             } else if details.hasMoreFiles {
                 item.otherWarnings.append("It changes more than \(PullRequestDetails.maxFiles) files: Nirux didn’t check them "

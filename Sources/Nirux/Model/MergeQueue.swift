@@ -222,7 +222,7 @@ extension MergeQueue {
         /// The check runs and commit statuses of a commit.
         case checks(String)
         /// REST `compare/{base}...{head}`: each a branch or a commit.
-        case compare(base: String, head: String)
+        case compare(base: String, head: String, includeFiles: Bool = false)
         /// A commit's committer and parents.
         case commit(String)
         /// The post-merge workflow's runs on the base branch, any event.
@@ -395,7 +395,9 @@ extension MergeQueue {
         let headRefName: String
         let headOid: String
         let baseRefName: String
-        var baseOid: String?
+        /// GitHub's PR diff can still refer to an older commit of the target branch.
+        var diffBase: String?
+        var baseTip: String?
         /// Nil when GitHub no longer knows it (a deleted fork).
         let headRepository: GitHubRepository?
         /// MERGEABLE, CONFLICTING or UNKNOWN (GitHub is computing it).
@@ -423,7 +425,8 @@ extension MergeQueue {
         /// How many files GitHub counts as changed.
         var changedFiles: Int?
         var number: Int?
-        var baseCommit: String?
+        var diffBase: String?
+        var baseTip: String?
         /// The paths its renames took files from: changed as much as `files`.
         var movedFrom: [String] = []
 
@@ -434,8 +437,10 @@ extension MergeQueue {
         var paths: [String] { files + movedFrom }
 
         /// Its checks ran its own version of the workflows.
-        var changesWorkflows: Bool { paths.contains { $0.hasPrefix(".github/workflows/") } }
+        var changesWorkflows: Bool { paths.contains(where: MergeQueue.isWorkflow) }
     }
+
+    static func isWorkflow(_ path: String) -> Bool { path.hasPrefix(".github/workflows/") }
 
     struct CommitChecks: Equatable, Sendable {
         struct CheckRun: Equatable, Sendable {
@@ -492,6 +497,12 @@ extension MergeQueue {
         let behindBy: Int
         /// The base's commit: the base branch's tip, when it names a branch.
         let baseCommit: String
+
+        struct Diff: Equatable, Sendable {
+            let head: String
+            let paths: [String]
+        }
+        var diff: Diff?
     }
 
     struct CommitInfo: Equatable, Sendable {

@@ -81,7 +81,8 @@ extension MergeQueue {
             headRefName: headRefName,
             headOid: headOid,
             baseRefName: baseRefName,
-            baseOid: GitHub.objectID(json["baseRefOid"]),
+            diffBase: GitHub.objectID(json["baseRefOid"]),
+            baseTip: GitHub.objectID(GitHub.dig(json, "baseRef", "target", "oid")),
             headRepository: headRepository,
             mergeable: (json["mergeable"] as? String)?.uppercased() ?? "UNKNOWN",
             hasAutoMerge: !(autoMerge is NSNull),
@@ -105,12 +106,12 @@ extension MergeQueue {
             let path: String
             let changeType: String
 
-            var restStatus: String? {
+            var restStatus: RESTFile.Status? {
                 switch changeType {
-                case "ADDED": "added"
-                case "MODIFIED": "modified"
-                case "DELETED": "removed"
-                case "RENAMED": "renamed"
+                case "ADDED": .added
+                case "MODIFIED": .modified
+                case "DELETED": .removed
+                case "RENAMED": .renamed
                 default: nil
                 }
             }
@@ -129,12 +130,19 @@ extension MergeQueue {
         let revision: FileRevision
         let title: String
         let files: Files
+        let baseTip: String?
 
-        private enum CodingKeys: CodingKey { case title, files }
+        private struct BaseRef: Decodable {
+            struct Target: Decodable { let oid: String }
+            let target: Target
+        }
+        private enum CodingKeys: CodingKey { case title, files, baseRef }
 
         init(from decoder: Decoder) throws {
             revision = try FileRevision(from: decoder)
             let fields = try decoder.container(keyedBy: CodingKeys.self)
+            let ref = try fields.decodeIfPresent(BaseRef.self, forKey: .baseRef)
+            baseTip = GitHub.objectID(ref?.target.oid)
             title = try fields.decode(String.self, forKey: .title)
             files = try fields.decode(Files.self, forKey: .files)
         }
@@ -145,7 +153,7 @@ extension MergeQueue {
                 title: title, files: nodes.map(\.path), hasMoreFiles: !allPathsKnown && more,
                 head: GitHub.objectID(revision.headRefOid), baseBranch: revision.baseRefName,
                 allPathsKnown: allPathsKnown, changedFiles: revision.changedFiles, number: revision.number,
-                baseCommit: GitHub.objectID(revision.baseRefOid), movedFrom: movedFrom
+                diffBase: GitHub.objectID(revision.baseRefOid), baseTip: baseTip, movedFrom: movedFrom
             )
         }
     }
@@ -165,9 +173,10 @@ extension MergeQueue {
     }
 
     struct RESTFile: Decodable {
+        enum Status: String, Decodable { case added, modified, removed, renamed }
         let filename: String
         let previousFilename: String?
-        let status: String
+        let status: Status
     }
 
     static func validFilePath(_ path: String) -> Bool {
@@ -177,20 +186,25 @@ extension MergeQueue {
 
     /// REST alone names the source of a rename. Match by path, since the two APIs can order files differently.
     static func renameSources(_ files: [RESTFile], matching nodes: [FilePage.Node]) -> [String]? {
-        var expected: [String: String] = [:]
+        var expected: [String: RESTFile.Status] = [:]
         for node in nodes {
             guard let status = node.restStatus, expected.updateValue(status, forKey: node.path) == nil else { return nil }
         }
+        guard files.count == nodes.count, files.allSatisfy({ expected[$0.filename] == $0.status }) else { return nil }
+        return renameSources(files)
+    }
+
+    private static func renameSources(_ files: [RESTFile]) -> [String]? {
         var sources: [String] = []
-        var paths = Set(expected.keys)
+        var paths = Set<String>()
         for file in files {
-            guard expected.removeValue(forKey: file.filename) == file.status else { return nil }
-            if file.status == "renamed" {
+            guard validFilePath(file.filename), paths.insert(file.filename).inserted else { return nil }
+            if file.status == .renamed {
                 guard let old = file.previousFilename, validFilePath(old), paths.insert(old).inserted else { return nil }
                 sources.append(old)
             } else if file.previousFilename != nil { return nil }
         }
-        return expected.isEmpty ? sources : nil
+        return sources
     }
 
     /// The checks query: every suite's latest check runs, and the commit
@@ -248,13 +262,36 @@ extension MergeQueue {
         return .success(checks)
     }
 
-    /// The compare filter's `{status, ahead_by, behind_by, base_commit}`.
-    static func parseComparison(_ data: Data) -> Comparison? {
-        guard let json = object(data), let status = json["status"] as? String,
-              let ahead = json["ahead_by"] as? Int, let behind = json["behind_by"] as? Int,
-              let base = GitHub.objectID(json["base_commit"])
-        else { return nil }
-        return Comparison(status: status, aheadBy: ahead, behindBy: behind, baseCommit: base)
+    static func parseComparison(_ data: Data, includeFiles: Bool = false) -> Comparison? {
+        struct Summary: Decodable {
+            let status: String
+            let aheadBy: Int
+            let behindBy: Int
+            let baseCommit: String
+        }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        guard let summary = try? decoder.decode(Summary.self, from: data), let base = GitHub.objectID(summary.baseCommit) else { return nil }
+        var comparison = Comparison(status: summary.status, aheadBy: summary.aheadBy, behindBy: summary.behindBy, baseCommit: base)
+        if includeFiles { comparison.diff = comparisonDiff(data, decoder: decoder, comparison: comparison) }
+        return comparison
+    }
+
+    /// Compare stops at 300 files with no indication whether there were more.
+    private static func comparisonDiff(_ data: Data, decoder: JSONDecoder, comparison: Comparison) -> Comparison.Diff? {
+        struct Diff: Decodable {
+            let head: String
+            let mergeBase: String
+            let files: [RESTFile]
+        }
+        guard let diff = try? decoder.decode(Diff.self, from: data),
+              let head = GitHub.objectID(diff.head), let mergeBase = GitHub.objectID(diff.mergeBase),
+              comparison.aheadBy > 0, comparison.behindBy >= 0,
+              comparison.status == (comparison.behindBy == 0 ? "ahead" : "diverged"),
+              (mergeBase == comparison.baseCommit) == (comparison.behindBy == 0),
+              head != mergeBase, head != comparison.baseCommit,
+              (1..<300).contains(diff.files.count), let old = renameSources(diff.files) else { return nil }
+        return Comparison.Diff(head: head, paths: diff.files.map(\.filename) + old)
     }
 
     /// The commit filter's `{sha, committer, parents, tree}`.

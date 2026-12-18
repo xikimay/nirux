@@ -359,10 +359,10 @@ struct GitHubCLIQueueClient: MergeQueueGitHub {
             return call(Self.checksArguments(repository: repository, sha: sha)).flatMap { output in
                 MergeQueue.parseChecks(output, sha: sha).map { .checks($0) }
             }
-        case .compare(let base, let head):
-            switch call(Self.compareArguments(repository: repository, base: base, head: head)) {
+        case .compare(let base, let head, let includeFiles):
+            switch call(Self.compareArguments(repository: repository, base: base, head: head, includeFiles: includeFiles)) {
             case .success(let output):
-                return MergeQueue.parseComparison(output).map { .success(.comparison($0)) }
+                return MergeQueue.parseComparison(output, includeFiles: includeFiles).map { .success(.comparison($0)) }
                     ?? .failure(.unreadable("compare"))
             case .failure(.refused(404?, _)):
                 return .success(.comparison(nil))
@@ -421,7 +421,8 @@ struct GitHubCLIQueueClient: MergeQueueGitHub {
         let limit = cadence == .train ? MergeQueue.PullRequestDetails.trainLimit : size
         let incomplete = first.details(nodes: first.files.nodes, allPathsKnown: false)
         guard revision.number == number, revision.baseRefName == settings.baseBranch,
-              incomplete.head != nil, incomplete.baseCommit != nil, (1...limit).contains(count) else { return incomplete }
+              incomplete.head != nil, incomplete.diffBase != nil, (1...limit).contains(count),
+              cadence != .train || first.baseTip != nil else { return incomplete }
 
         let repository = settings.repository
         var nodes: [MergeQueue.FilePage.Node] = []
@@ -429,7 +430,8 @@ struct GitHubCLIQueueClient: MergeQueueGitHub {
         var cursors = Set<String>()
         var page = first
         for offset in stride(from: 0, to: count, by: size) {
-            guard page.revision == revision, page.files.nodes.count == min(size, count - offset) else { return incomplete }
+            guard page.revision == revision, page.baseTip == first.baseTip,
+                  page.files.nodes.count == min(size, count - offset) else { return incomplete }
             for node in page.files.nodes {
                 guard node.restStatus != nil, MergeQueue.validFilePath(node.path), paths.insert(node.path).inserted else { return incomplete }
                 nodes.append(node)
@@ -587,11 +589,12 @@ struct GitHubCLIQueueClient: MergeQueueGitHub {
         GitHub.CLI.graphQL(checksQuery, strings: GitHub.CLI.repositoryVariables(repository) + [("oid", sha)])
     }
 
-    /// Only the counts and the base commit: a compare lists up to 300
-    /// files and 250 commits.
-    static func compareArguments(repository: String, base: String, head: String) -> [String] {
-        ["api", "--hostname", GitHub.host, "repos/\(repository)/compare/\(pathComponent(base))...\(pathComponent(head))",
-         "--jq", "{status, ahead_by, behind_by, base_commit: .base_commit.sha}"]
+    static func compareArguments(repository: String, base: String, head: String, includeFiles: Bool = false) -> [String] {
+        let diff = includeFiles
+            ? ", head: .commits[-1].sha, merge_base: .merge_base_commit.sha, files: (.files | map({filename, previous_filename, status}))"
+            : ""
+        return ["api", "--hostname", GitHub.host, "repos/\(repository)/compare/\(pathComponent(base))...\(pathComponent(head))",
+                "--jq", "{status, ahead_by, behind_by, base_commit: .base_commit.sha\(diff)}"]
     }
 
     /// REST, not GraphQL: only REST names `web-flow` as the committer of a
@@ -690,7 +693,7 @@ struct GitHubCLIQueueClient: MergeQueueGitHub {
     """
 
     static let pullRequestFields = """
-    number state isDraft url headRefName headRefOid baseRefName baseRefOid \
+    number state isDraft url headRefName headRefOid baseRefName baseRefOid baseRef { target { oid } } \
     headRepository { name owner { login } } \
     mergeable isInMergeQueue \
     autoMergeRequest { enabledAt } \
@@ -711,7 +714,7 @@ struct GitHubCLIQueueClient: MergeQueueGitHub {
     query($owner: String!, $name: String!, $number: Int!, $after: String) {
       repository(owner: $owner, name: $name) {
         pullRequest(number: $number) {
-          number title headRefOid baseRefName baseRefOid changedFiles
+          number title headRefOid baseRefName baseRefOid baseRef { target { oid } } changedFiles
           files(first: \(MergeQueue.PullRequestDetails.maxFiles), after: $after) {
             pageInfo { hasNextPage endCursor } nodes { path changeType }
           }

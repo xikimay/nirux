@@ -212,10 +212,10 @@ final class MergeQueueBoardFlowTests: XCTestCase {
         try withBoard(queueClient: client) { shell, board in
             var green = MQ.World()
             for (number, head) in [(12, Self.a), (14, Self.b)] {
-                green.pullRequests[number] = MQ.pullRequest(number, head: head, baseOid: green.mainTip)
+                green.pullRequests[number] = MQ.pullRequest(number, head: head, diffBase: green.mainTip, baseTip: green.mainTip)
                 green.details[number] = MergeQueue.PullRequestDetails(title: "Change \(number)", files: ["Sources/\(number).swift"],
                     hasMoreFiles: false, head: head, baseBranch: "main", allPathsKnown: true,
-                    changedFiles: 1, number: number, baseCommit: green.mainTip)
+                    changedFiles: 1, number: number, diffBase: green.mainTip, baseTip: green.mainTip)
                 green.checks[head] = MQ.checks(MQ.checkRun(id: number))
             }
             green.baseRuns = [MQ.run(1, head: Self.a)]

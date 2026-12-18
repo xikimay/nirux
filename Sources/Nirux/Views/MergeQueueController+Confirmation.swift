@@ -147,7 +147,8 @@ extension MergeQueueController {
         case .success: candidate.checksError = "unexpected answer"
         case .failure(let error): candidate.checksError = error.message
         }
-        switch client.read(.compare(base: settings.baseBranch, head: head), settings: settings) {
+        let includeFiles = cadence == .train && pullRequest.diffBase != pullRequest.baseTip
+        switch client.read(.compare(base: settings.baseBranch, head: head, includeFiles: includeFiles), settings: settings) {
         case .success(.comparison(let comparison)): candidate.comparison = .some(comparison)
         case .success: candidate.compareError = "unexpected answer"
         case .failure(let error): candidate.compareError = error.message

@@ -371,7 +371,8 @@ final class MergeQueueBoardTests: XCTestCase {
 
     private static let base = "f7c2ef20ef5be796a5bd101820cf87a92b01eb7e"
 
-    private func page(_ number: Int, head: String, count: Int, offset: Int, added: Int = 0) -> String {
+    private func page(_ number: Int, head: String, count: Int, offset: Int, added: Int = 0,
+                      base: String = MergeQueueBoardTests.base, tip: String = MergeQueueBoardTests.base) -> String {
         let end = min(offset + 100, count)
         let nodes = (offset..<end).map { index in
             let type = index < added ? "ADDED" : "MODIFIED"
@@ -379,7 +380,7 @@ final class MergeQueueBoardTests: XCTestCase {
         }
         return """
         {"data":{"repository":{"pullRequest":{"number":\(number),"title":"Change","headRefOid":"\(head)",
-        "baseRefName":"main","baseRefOid":"\(Self.base)","changedFiles":\(count),"files":{
+        "baseRefName":"main","baseRefOid":"\(base)","baseRef":{"target":{"oid":"\(tip)"}},"changedFiles":\(count),"files":{
         "pageInfo":{"hasNextPage":\(end < count),"endCursor":"cursor-\(end)"},"nodes":[\(nodes.joined(separator: ","))]}}}}}
         """
     }
@@ -414,7 +415,7 @@ final class MergeQueueBoardTests: XCTestCase {
             }
             gh.answer(prefix: ["api", "--hostname", "github.com", "repos/acme/widgets/pulls/\(number)"],
                       stdout: revision(number, head: head, count: count))
-            world.pullRequests[number] = MQ.pullRequest(number, head: head, baseOid: Self.base)
+            world.pullRequests[number] = MQ.pullRequest(number, head: head, diffBase: Self.base, baseTip: Self.base)
             world.details[number] = try readFiles(number, gh: gh)
             XCTAssertEqual(world.details[number]?.files.count, count)
             world.checks[head] = MQ.checks(MQ.checkRun(id: number))
@@ -435,9 +436,9 @@ final class MergeQueueBoardTests: XCTestCase {
             XCTAssertNotNil(group.leadStartRefusal(confirmation: MergeQueue.confirmation(group), numbers: [1225, 1227, 1226], cadence: cadence))
         }
         let blockers: [(inout MergeQueue.ConfirmationReading.Candidate) -> Void] = [
-            { $0.details?.number = 1227 }, { $0.details?.head = MQ.sha("f") }, { $0.details?.baseCommit = nil },
-            { $0.details?.baseCommit = MQ.sha("b") }, { $0.details?.changedFiles = 115 }, { $0.details?.allPathsKnown = false },
-            { $0.pullRequest?.baseOid = nil },
+            { $0.details?.number = 1227 }, { $0.details?.head = MQ.sha("f") }, { $0.details?.diffBase = nil },
+            { $0.details?.diffBase = MQ.sha("b") }, { $0.details?.changedFiles = 115 }, { $0.details?.allPathsKnown = false },
+            { $0.pullRequest?.diffBase = nil },
             { $0.comparison = .some(.init(status: "ahead", aheadBy: 1, behindBy: 0, baseCommit: MQ.sha("b"))) },
             { $0.details?.movedFrom = [".github/workflows/old.yml"] }
         ]
@@ -457,6 +458,126 @@ final class MergeQueueBoardTests: XCTestCase {
         XCTAssertEqual(queue.engine?.entries.map(\.number), [1225, 1227])
         XCTAssertNil(queue.addFromLead(reading([1226]), numbers: [1226]))
         XCTAssertEqual(queue.engine?.entries.map(\.number), [1225, 1227, 1226])
+    }
+
+    private static let advanced = "9b70830f46d988ac2d2a2e49545873e54a14435c"
+
+    private func advancedReading(
+        _ number: Int, head: String, count: Int, effective: Int, base: String = MergeQueueBoardTests.base,
+        tip: String = MergeQueueBoardTests.advanced, secondTip: String? = nil, comparedTip: String? = nil, lastFile: String? = nil
+    ) -> MergeQueue.ConfirmationReading {
+        let gh = ScriptedGH()
+        let rest = ["api", "--hostname", "github.com"]
+        gh.answer(prefix: ["auth"], stdout: "")
+        gh.answer(prefix: rest + ["rate_limit"], stdout: MergeQueueGitHubTests.rateLimit)
+        gh.answer(prefix: rest, containing: "/rules/branches/", stdout: "[]")
+        gh.answer(prefix: ["api", "graphql"], containing: "mergeQueue(branch", stdout: #"{"data":{"repository":{"mergeQueue":null}}}"#)
+        gh.answer(prefix: ["api", "graphql"], containing: "checkSuites", stdout: MergeQueueGitHubTests.checks)
+        let snapshot = MergeQueueFlowTests.GitHubWorld.pullRequestJSON(number, .init(head: head))
+            .replacingOccurrences(of: #""baseRefName":"main""#, with:
+                #""baseRefName":"main","baseRefOid":"\#(base)","baseRef":{"target":{"oid":"\#(tip)"}}"#)
+        gh.answer(prefix: ["api", "graphql"], containing: "isInMergeQueue", stdout: snapshot)
+        for offset in stride(from: 0, to: count, by: 100) {
+            let current = offset == 0 ? tip : secondTip ?? tip
+            let json = page(number, head: head, count: count, offset: offset, base: base, tip: current)
+            gh.answer(prefix: ["api", "graphql"], containing: offset == 0 ? "changedFiles" : "after=cursor-\(offset)", stdout: json)
+        }
+        gh.answer(prefix: rest + ["repos/acme/widgets/pulls/\(number)"],
+                  stdout: revision(number, head: head, count: count).replacingOccurrences(of: Self.base, with: base))
+        let files = (0..<effective).map { index in
+            if index == effective - 1, let lastFile { return lastFile }
+            return #"{"filename":"Sources/\#(number)/\#(index).swift","status":"modified"}"#
+        }
+        gh.answer(prefix: rest + ["repos/acme/widgets/compare/main...\(head)"], stdout: """
+        {"status":"diverged","ahead_by":2,"behind_by":6,"base_commit":"\(comparedTip ?? tip)",
+         "head":"\(head)","merge_base":"d8c9ff5f76c6592be81ea00c23d655f273cfec94","files":[\(files.joined(separator: ","))]}
+        """)
+        var reading = MergeQueueController.fetchConfirmation(
+            settings: MQ.settings(postMergeWorkflow: nil), numbers: [number], cadence: .train, isDryRun: false,
+            client: GitHubCLIQueueClient(gh: gh.run), folders: [], inspect: { _, _, _, _, _ in .success(.init()) }
+        ).reading
+        XCTAssertTrue(gh.calls.contains { $0.last?.contains("previous_filename") == true })
+        for index in reading.candidates.indices { reading.candidates[index].local = .init() }
+        return reading
+    }
+
+    @MainActor
+    func testLeadStartsAndAddsAfterMainAdvancedPastDifferentPRBases() throws {
+        var group = advancedReading(1225, head: "9590346f21b89ab1ddc34936fb961b8b24fed6bc", count: 116, effective: 25)
+        let small = advancedReading(1231, head: "36381a1ee97fe0394e02c00b453df44d5cebae76", count: 14, effective: 14)
+        let later = advancedReading(1227, head: "7ce1b17cb2627cf8b5b5dcb0ed8e25de5931a856", count: 129, effective: 44,
+                                    base: "d8c9ff5f76c6592be81ea00c23d655f273cfec94")
+        group.candidates += small.candidates + later.candidates
+        let addition = advancedReading(1226, head: "282a8699aa81c25e14453800281399233936e67c", count: 136, effective: 53)
+        var world = MQ.World()
+        world.mainTip = Self.advanced
+        world.unscriptedComposition = .notFetched("offline")
+        for candidate in group.candidates + addition.candidates { world.pullRequests[candidate.number] = candidate.pullRequest }
+        let queue = controller(FakeQueueClient(world: world))
+        defer { queue.stop() }
+        XCTAssertNil(small.leadStartRefusal(confirmation: MergeQueue.confirmation(small), numbers: [1231], cadence: .train))
+        XCTAssertNil(queue.startFromLead(group, numbers: [1225, 1231, 1227], cadence: .train))
+        XCTAssertNil(queue.addFromLead(addition, numbers: [1226]))
+        XCTAssertEqual(queue.engine?.entries.map(\.number), [1225, 1231, 1227, 1226])
+    }
+
+    func testTrainRequiresOneLiveTipThroughoutTheReadAndAcrossTheGroup() {
+        let head = MQ.sha("a")
+        let other = MQ.sha("b")
+        func refusal(_ reading: MergeQueue.ConfirmationReading) -> String? {
+            reading.leadStartRefusal(confirmation: MergeQueue.confirmation(reading), numbers: reading.candidates.map(\.number), cadence: .train)
+        }
+        let good = advancedReading(12, head: head, count: 116, effective: 25)
+        XCTAssertNil(refusal(good))
+        XCTAssertNotNil(refusal(advancedReading(12, head: head, count: 116, effective: 25, secondTip: other)))
+        XCTAssertNotNil(refusal(advancedReading(12, head: head, count: 14, effective: 14, comparedTip: other)))
+        XCTAssertNotNil(refusal(advancedReading(12, head: head, count: 116, effective: 25, comparedTip: Self.base)))
+        var stale = good
+        stale.candidates[0].pullRequest?.baseTip = other
+        XCTAssertNotNil(refusal(stale))
+        var wrongHead = good
+        wrongHead.candidates[0].comparison = .some(.init(
+            status: "diverged", aheadBy: 2, behindBy: 6, baseCommit: Self.advanced, diff: .init(head: other, paths: ["file"])
+        ))
+        XCTAssertNotNil(refusal(wrongHead))
+        let later = advancedReading(14, head: MQ.sha("c"), count: 1, effective: 1, tip: other)
+        XCTAssertNil(refusal(later))
+        var group = good
+        group.candidates += later.candidates
+        XCTAssertNotNil(refusal(group))
+    }
+
+    func testEffectiveDiffChecksWorkflowRenamesAndRejectsUncertainLists() {
+        let head = MQ.sha("a")
+        func read(_ count: Int, last: String? = nil) -> MergeQueue.ConfirmationReading {
+            advancedReading(12, head: head, count: 14, effective: count, lastFile: last)
+        }
+        func refusal(_ reading: MergeQueue.ConfirmationReading) -> String? {
+            reading.leadStartRefusal(confirmation: MergeQueue.confirmation(reading), numbers: [12], cadence: .train,
+                                     allowWithoutLocalReview: true)
+        }
+        XCTAssertNil(refusal(read(299)))
+        XCTAssertNotNil(refusal(read(300)))
+        XCTAssertNotNil(refusal(read(0)))
+        for last in [
+            #"{"filename":"Sources/12/0.swift","status":"modified"}"#,
+            #"{"filename":"new","status":"renamed"}"#,
+            #"{"filename":"new","status":"renamed","previous_filename":"Sources/12/0.swift"}"#,
+            #"{"filename":"new","status":"modified","previous_filename":"old"}"#,
+            #"{"filename":"new","status":"unknown"}"#,
+            #"{"filename":"","status":"added"}"#
+        ] {
+            XCTAssertNotNil(refusal(read(2, last: last)), last)
+        }
+        for last in [
+            #"{"filename":"new","status":"renamed","previous_filename":".github/workflows/old.yml"}"#,
+            #"{"filename":".github/workflows/new.yml","status":"renamed","previous_filename":"old"}"#,
+            #"{"filename":".github/workflows/test.yml","status":"modified"}"#
+        ] {
+            let reading = read(2, last: last)
+            XCTAssertTrue(MergeQueue.confirmation(reading).canStart)
+            XCTAssertTrue(refusal(reading)?.contains(".github/workflows/") == true, last)
+        }
     }
 
     private func scriptedFiles(_ count: Int) -> ScriptedGH {
@@ -555,7 +676,7 @@ final class MergeQueueBoardTests: XCTestCase {
         for details in [changed, moved] {
             XCTAssertTrue(details.allPathsKnown)
             var candidate = MergeQueue.ConfirmationReading.Candidate(number: 12)
-            candidate.pullRequest = MQ.pullRequest(12, head: head, baseOid: Self.base)
+            candidate.pullRequest = MQ.pullRequest(12, head: head, diffBase: Self.base, baseTip: Self.base)
             candidate.comparison = .some(.init(status: "ahead", aheadBy: 1, behindBy: 0, baseCommit: Self.base))
             candidate.checks = MQ.checks()
             candidate.details = details
@@ -575,7 +696,8 @@ final class MergeQueueBoardTests: XCTestCase {
         let head = MQ.sha("a")
         for (type, count, known) in [("ADDED", 1, true), ("RENAMED", 1, false), ("", 1, false), ("MODIFIED", 2, false)] {
             let json = """
-            {"data":{"repository":{"pullRequest":{"number":12,"baseRefOid":"\(Self.base)","title":"Change",
+            {"data":{"repository":{"pullRequest":{"number":12,"baseRefOid":"\(Self.base)","baseRef":{"target":{"oid":"\(Self.base)"}},
+            "title":"Change",
             "headRefOid":"\(head)","baseRefName":"main","changedFiles":\(count),
             "files":{"pageInfo":{"hasNextPage":false},"nodes":[{"path":"new.swift","changeType":"\(type)"}]}}}}}
             """
@@ -592,7 +714,8 @@ final class MergeQueueBoardTests: XCTestCase {
     func testARenamedFilesOldPathComesFromRESTsListWhenThatListIsWholeAndOfTheSameHead() throws {
         let head = MQ.sha("a")
         let json = """
-        {"data":{"repository":{"pullRequest":{"number":12,"baseRefOid":"\(Self.base)","title":"Follow",
+        {"data":{"repository":{"pullRequest":{"number":12,"baseRefOid":"\(Self.base)","baseRef":{"target":{"oid":"\(Self.base)"}},
+        "title":"Follow",
         "headRefOid":"\(head)","baseRefName":"main","changedFiles":3,
         "files":{"pageInfo":{"hasNextPage":false},"nodes":[{"path":"Apps/iOS/Nirux/Model/OwnerCheck.swift","changeType":"RENAMED"},
         {"path":"Apps/iOS/Nirux/Model/TaskList.swift","changeType":"RENAMED"},{"path":"README.md","changeType":"MODIFIED"}]}}}}}

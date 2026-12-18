@@ -60,7 +60,7 @@ enum MQ {
         state: GitHub.PullRequestState = .open,
         isDraft: Bool = false,
         base: String = "main",
-        baseOid: String? = nil,
+        diffBase: String? = nil, baseTip: String? = nil,
         repository: GitHubRepository? = widgets,
         mergeable: String = "MERGEABLE",
         autoMerge: Bool = false,
@@ -70,7 +70,7 @@ enum MQ {
     ) -> MergeQueue.PullRequestSnapshot {
         MergeQueue.PullRequestSnapshot(
             number: number, state: state, isDraft: isDraft, headRefName: branch ?? "feat/\(number)", headOid: head,
-            baseRefName: base, baseOid: baseOid, headRepository: repository, mergeable: mergeable, hasAutoMerge: autoMerge,
+            baseRefName: base, diffBase: diffBase, baseTip: baseTip, headRepository: repository, mergeable: mergeable, hasAutoMerge: autoMerge,
             isInMergeQueue: inMergeQueue, mergeCommit: mergeCommit, mergeCommitParents: parents,
             url: "https://github.com/acme/widgets/pull/\(number)"
         )
@@ -148,7 +148,7 @@ enum MQ {
                     title: "Change \(number)", files: ["Sources/\(number).swift"], hasMoreFiles: false
                 ))
             case .checks(let sha): return .checks(checks[sha] ?? defaultChecks)
-            case .compare(let base, let head):
+            case .compare(let base, let head, _):
                 if let answer = compares[read] { return .comparison(answer) }
                 if base == "main" {
                     let count = behind[head, default: 0]

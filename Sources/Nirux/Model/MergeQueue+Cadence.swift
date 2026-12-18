@@ -49,19 +49,26 @@ extension MergeQueue {
             guard !details.hasMoreFiles, cadence == .train || details.files.count <= PullRequestDetails.maxFiles else {
                 return "#\(number) changes more than \(PullRequestDetails.maxFiles) files."
             }
+            guard details.allPathsKnown else { return "GitHub didn’t identify every changed path for #\(number)." }
+            var paths = details.paths
             if cadence == .train {
                 guard (1...PullRequestDetails.trainLimit).contains(details.files.count), details.changedFiles == details.files.count,
-                      details.number == number, pr.number == number, let base = details.baseCommit, base == pr.baseOid,
-                      base == candidates.first?.pullRequest?.baseOid,
-                      case .some(.some(let comparison)) = candidate.comparison, comparison.baseCommit == base else {
+                      details.number == number, pr.number == number, let base = pr.diffBase, details.diffBase == base,
+                      let tip = pr.baseTip, details.baseTip == tip, tip == candidates.first?.pullRequest?.baseTip,
+                      case .some(.some(let comparison)) = candidate.comparison, comparison.baseCommit == tip else {
                     return "The changed files for the confirmed base of #\(number) are unknown."
                 }
+                if base != tip {
+                    guard let diff = comparison.diff, diff.head == pr.headOid else {
+                        return "GitHub didn’t identify every changed path against \(settings.baseBranch) for #\(number)."
+                    }
+                    paths += diff.paths
+                }
             }
-            guard details.allPathsKnown else { return "GitHub didn’t identify every changed path for #\(number)." }
-            for path in details.paths {
+            for path in paths {
                 let key = path.folding(options: .caseInsensitive, locale: Locale(identifier: "en_US_POSIX"))
                     .precomposedStringWithCanonicalMapping
-                if key.hasPrefix(".github/workflows/") { return "#\(number) changes \(path)." }
+                if isWorkflow(key) { return "#\(number) changes \(path)." }
                 guard requireDisjoint else { continue }
                 if let owner = owners[key], owner != number { return "PR #\(owner) and #\(number) both touch \(path)." }
                 owners[key] = number

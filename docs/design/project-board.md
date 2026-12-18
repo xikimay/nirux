@@ -1135,13 +1135,16 @@ start for two moved files.
   stops and closes the train. A failed test goes to the triage or splits.
 - **Changed files.** For a Train start or addition, Nirux follows GraphQL
   cursors in pages of 100 up to 3,000 files per PR. Each page must agree on
-  PR number, head, base branch and commit, and file count. The base must also
-  match the snapshot and comparison. Other cadences keep the 100-file limit.
-  A rename requires the complete REST file list, with matching paths and
-  statuses and a source for each rename. After multiple pages or a rename,
-  Nirux reads the PR again to confirm the revision and count. Missing or
-  duplicate paths, inconsistent reads and changes to `.github/workflows/`
-  at either end of a rename require confirmation on the Board.
+  PR number, head, diff base, target branch, live tip and file count. A rename
+  requires a matching REST list with the old paths. After multiple pages or
+  a rename, Nirux checks the PR revision and count again. Other cadences
+  keep the 100-file limit.
+- **When the target advances.** Each PR keeps its own diff base. The live
+  target tip must stay the same across snapshots, pages and comparisons for
+  the group. When it differs from a PR's diff base, the Lead also checks
+  every path in the comparison against that tip. At 300 files GitHub may
+  truncate this second list. That limit, uncertain reads or workflow changes
+  in either list (including a rename's old path) require Board confirmation.
 
 ## 4. Guardrails
 
