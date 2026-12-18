@@ -48,17 +48,23 @@ let app
 const pc = await pcCheck(state)
 const cloud = await cloudCheck(state)
 const errors = []
+let checkingCloud = false
 async function launch() {
   const env = { ...process.env, NIRUX_STATE_DIR: state, CODEX_HOME: join(root, 'codex') }
   for (const key of Object.keys(env)) if (key.toLowerCase() === 'path') delete env[key]
   env.PATH = bin + delimiter + process.env.PATH
+  const run = cloud.trace.launch()
   app = await electron.launch({ executablePath, args: [...(packaged ? [] : ['.']), ...pc.args], env, timeout: 30000 })
+  app.process().once('exit', run.exit)
   const window = await app.firstWindow()
   window.setDefaultTimeout(15000)
-  window.on('pageerror', error => errors.push(error.message))
-  window.on('console', message => { if (message.type() === 'error') console.error(message.text()) })
+  window.on('pageerror', error => errors.push(checkingCloud ? 'Desktop Cloud page error' : error.message))
+  window.on('console', message => {
+    if (!checkingCloud && message.type() === 'error') console.error(message.text())
+  })
   await app.evaluate(({ dialog }, repo) => { dialog.showOpenDialog = async () => ({ filePaths: [repo] }) }, repo)
   await window.waitForFunction(() => document.querySelector('#waiting').textContent.includes('waiting'))
+  run.ready()
   if (!windows) {
     await app.evaluate(({ safeStorage }) => {
       safeStorage.isEncryptionAvailable = () => true
@@ -88,6 +94,7 @@ try {
   await page.locator('#diff', { hasText: 'routes.md' }).waitFor()
   const before = await page.evaluate(async () => (await window.nirux.call('snapshot')).value.tasks[0])
   assert.ok(before.thread)
+  checkingCloud = true
   await cloud.connect(page)
   if (!windows) await cloud.disconnect(page)
   await app.close()
@@ -101,6 +108,7 @@ try {
     await cloud.disconnect(page)
     await page.keyboard.press('Escape')
   }
+  checkingCloud = false
   await pc.pair(app, page)
   if (windows) {
     await app.close()
@@ -112,7 +120,9 @@ try {
   console.log('Git, PTY input, Codex notification fixture, diff, avatar and restart passed on', process.platform)
 } catch (error) {
   const page = app?.windows()[0]
-  if (page) {
+  if (checkingCloud) {
+    console.error('Desktop Cloud smoke', JSON.stringify(await cloud.trace.report(page)))
+  } else if (page) {
     if (await page.locator('#settings').isVisible()) console.error(await page.locator('#connectionError').textContent())
     else console.error(await page.locator('body').innerText({ timeout: 2000 }))
     if (!await page.locator('#settings').isVisible()) await page.screenshot({ path: 'out/screens/failure.png' })
