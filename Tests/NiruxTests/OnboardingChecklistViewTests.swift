@@ -367,7 +367,7 @@ extension OnboardingChecklistViewTests {
         XCTAssertEqual(layers(of: still).flatMap { $0.animationKeys() ?? [] }, [], "nothing moves without motion")
     }
 
-    /// Conversations found: "See What I Found" leads, with Return and the
+    /// Conversations found: "Review Import…" leads, with Return and the
     /// keyboard, Continue quiet beside it. None found, or no list to open:
     /// Continue alone.
     func testTheFirstRunScreenOffersWhatItFound() throws {

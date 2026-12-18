@@ -78,7 +78,7 @@ final class SpaceSettingsSafetyPane: NSObject {
         problemLabel.stringValue = model.problem?.asWarning ?? ""
         problemLabel.isHidden = model.problem == nil
         repositoriesLabel.stringValue = model.repositories.isEmpty
-            ? "This space has no repository yet: add one in General."
+            ? "Add a repository in General first."
             : model.repositories.map(Self.line).joined(separator: "\n")
         SettingsForm.select(model.periodDays, in: periodPopup)
         showRecap(model)
@@ -89,9 +89,8 @@ final class SpaceSettingsSafetyPane: NSObject {
         let prompts = model.recap.filter { !$0.isQuestion }.map(\.count).reduce(0, +)
         recapSummary.stringValue = prompts + questions == 0
             ? "No permission prompt or question in the last \(model.periodDays) days."
-            : "\(Self.counted(prompts, "permission prompt")) and \(Self.counted(questions, "question")) in this space’s "
-                + "Claude sessions, by tool and command. A line you add goes into the settings file at the next launch; "
-                + "nothing is added on its own."
+            : "\(Self.counted(prompts, "permission prompt")) and \(Self.counted(questions, "question")) in this space, "
+                + "by tool and command. Rules you add apply at the next Claude launch."
         if model.logFull {
             recapSummary.stringValue += " The log is full: new prompts aren’t counted until older ones are past 30 days."
         }
@@ -215,14 +214,14 @@ final class SpaceSettingsSafetyPane: NSObject {
     private static func hint(_ part: ClaudeSpaceSettings.Part) -> String {
         switch part {
         case .trustRepositories:
-            return "Auto mode is told they are yours, so pushing a branch or opening a pull request there isn’t held up."
+            return "Auto mode treats these repositories as yours for pushes and pull requests."
         case .denyIrreversible:
-            return "Their common forms are refused in every permission mode, bypass included, even inside a longer "
-                + "command line: .env files anywhere, ~/.ssh, and git commands that lose work. Shortened git options and "
-                + "grouped flags get past them; in auto mode, its own safety check is still behind them."
+            return "Blocks common commands targeting .env files, ~/.ssh or Git history that could lose work, even in longer "
+                + "commands or bypass mode. Short options and grouped flags can evade these rules. Auto mode still runs its "
+                + "safety check."
         case .sandbox:
-            return "Limits network access and writes outside the working folder: builds that fetch packages "
-                + "or write caches may fail."
+            return "Restricts network access and writes outside the working folder. Package downloads and cache writes may "
+                + "fail."
         }
     }
 
@@ -270,8 +269,7 @@ final class SpaceSettingsSafetyPane: NSObject {
         }
         rows.append(recapSection())
         let footer = Self.secondaryLabel(
-            "Passed with --settings to the space’s Claude Code sessions as they start, on top of your own Claude Code "
-                + "settings, which Nirux leaves as they are. Codex, Antigravity, Gemini CLI and OpenCode don’t read them."
+            "Applies only to new Claude Code sessions in this space via --settings. Your own settings stay unchanged."
         )
         footer.preferredMaxLayoutWidth = Self.width - Self.insets.left - Self.insets.right
         rows.append(footer)
@@ -294,7 +292,7 @@ final class SpaceSettingsSafetyPane: NSObject {
     }
 
     private func recapSection() -> NSView {
-        let title = NSTextField(labelWithString: "Where you’re still in the loop")
+        let title = NSTextField(labelWithString: "Recent requests")
         title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
         for days in Self.periods {
             periodPopup.addItem(withTitle: "Last \(days) days")

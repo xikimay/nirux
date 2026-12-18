@@ -1207,7 +1207,7 @@ final class SidebarView: NSView {
             menu.addItem(.separator())
         }
         menu.addClosureItem(title: isAgent ? Self.renameAgentTitle : "Rename Workspace") { act(.rename) }
-        menu.addClosureItem(title: "View/Edit Context…") { act(.editContext) }
+        menu.addClosureItem(title: Self.contextTitle) { act(.editContext) }
         menu.addClosureItem(title: Self.addRuleTitle) { act(.addRuleToBrief) }
         // Apart, so a click aimed at the context doesn't close the workspace.
         menu.addItem(.separator())
@@ -1236,11 +1236,12 @@ final class SidebarView: NSView {
         id.flatMap { workspaceIndexForID?($0) }
     }
 
+    static let contextTitle = "Edit Context…"
     static let newSubtaskTitle = "New Sub-task…"
     static let sendOnlineTitle = "Send Online…"
     static let resumeHereTitle = "Resume Here"
     static let turnOffLeadTitle = "Turn Off Lead…"
-    static let addRuleTitle = "Add a Rule to the Brief…"
+    static let addRuleTitle = "Add Rule to Brief…"
     static let dismissQuestionTitle = "Dismiss Question"
     static let keepInTasksTitle = "Keep in Tasks"
 

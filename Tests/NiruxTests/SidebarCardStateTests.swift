@@ -141,7 +141,7 @@ final class SidebarCardStateTests: XCTestCase {
         let views = SidebarWorkspaceCardRenderer(workspace: row, sidebarWidth: 260, yOffset: 500).render().views
         let label = try XCTUnwrap(views.compactMap { $0 as? NSTextField }.first { $0.stringValue == row.rowSummary.status.text })
         XCTAssertTrue(label.toolTip?.contains("Keep the old format?") == true)
-        XCTAssertTrue(label.toolTip?.contains("Waiting for “Lead” to answer") == true)
+        XCTAssertTrue(label.toolTip?.contains("Waiting for “Lead”. You can answer instead.") == true)
     }
 
     // MARK: - Project switcher ring

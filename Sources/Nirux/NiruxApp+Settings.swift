@@ -22,7 +22,7 @@ extension NiruxApp {
         settingsController?.show()
     }
 
-    /// ⌘P › Add a Device…: Settings › Nirux Cloud, with the pairing sheet over it.
+    /// ⌘P › Pair iPhone…: Settings › Nirux Cloud, with the pairing sheet over it.
     @objc func showAddDevice(_ sender: Any?) {
         showSettings(nil)
         settingsController?.show(.app("cloud"))
@@ -66,7 +66,7 @@ extension NiruxApp {
         let keepAwake = keepAwakeCheckbox()
         let nameTasks = taskNamesCheckbox()
         let turnReading = SettingsForm.checkbox(
-            "Smarter alerts with Sonnet", target: self, action: #selector(settingsTurnReadingChanged(_:))
+            "Use Sonnet for alerts and task status", target: self, action: #selector(settingsTurnReadingChanged(_:))
         )
         // Mixed: one of the two options behind it is on.
         turnReading.allowsMixedState = true
@@ -84,13 +84,12 @@ extension NiruxApp {
                 keepAwake,
                 nameTasks,
                 SettingsForm.hint(
-                    "⌘N sends the task's description to Haiku, on your Claude subscription, for a short title.",
+                    "Start sends your task description to Haiku on your Claude subscription for a title and goal.",
                     under: nameTasks
                 ),
                 turnReading,
                 SettingsForm.hint(
-                    "Sonnet reads the last message of each Claude Code turn, on your Claude subscription: Nirux "
-                        + "alerts only when an agent needs you, and each task's row says where it stands.",
+                    NiruxShellView.turnReadingOfferText,
                     under: turnReading
                 )
             ],
@@ -179,7 +178,7 @@ extension NiruxApp {
     private func generalPane() -> NSView {
         let keepAwake = keepAwakeCheckbox()
         let keepAwakeForChecks = SettingsForm.checkbox(
-            "Keep Mac awake while pull request checks run, on the power adapter",
+            "Keep Mac awake for pull request checks when plugged in",
             target: self, action: #selector(settingsKeepAwakeForChecksChanged(_:))
         )
         keepAwakeForChecks.state = NiruxShellView.currentKeepMacAwakeForChecksEnabled() ? .on : .off
@@ -206,49 +205,40 @@ extension NiruxApp {
         tasksFolderControl.alignment = .firstBaseline
         tasksFolderControl.spacing = 8
 
+        let sleep = "Idle sleep resumes one minute after work stops. The display can sleep. Closing the lid still "
+            + "puts your Mac to sleep outside clamshell mode."
+        let checks = "Only checks Nirux follows count. Sleep delays follow-ups, merge waits and Lead actions."
+        keepAwake.setAccessibilityLabel(keepAwake.title)
+        keepAwake.title = "While agents work or a merge queue runs"
+        keepAwake.setAccessibilityHelp(sleep)
+        keepAwakeForChecks.setAccessibilityLabel(keepAwakeForChecks.title)
+        keepAwakeForChecks.title = "During pull request checks when plugged in"
+        keepAwakeForChecks.setAccessibilityHelp(checks)
         return SettingsForm.pane([
             [
-                keepAwake,
-                SettingsForm.hint(
-                    "Prevents idle sleep while an agent is working or a merge queue runs, until a minute after the "
-                        + "last one stops: a queue asleep stops polling GitHub. The display still sleeps, and closing a "
-                        + "MacBook's lid still sleeps it (except in clamshell mode).",
-                    under: keepAwake
-                ),
-                keepAwakeForChecks,
-                SettingsForm.hint(
-                    "Checks of a pull request Nirux follows: a follow-up round, a merge wait or the Lead acts on "
-                        + "their result, which a sleeping Mac never reads. Not on battery.",
-                    under: keepAwakeForChecks
-                )
-            ],
-            [
+                SettingsForm.header("Tasks"),
                 nameTasks,
                 SettingsForm.hint(
-                    "At Start, ⌘N sends the task description to Haiku on your Claude subscription for a short English title and goal. "
-                        + "Editing the branch or folder name skips Haiku.", under: nameTasks
+                    "Start sends your description to Haiku on your Claude subscription for an English title and goal. "
+                        + "Edit the branch or folder name to skip Haiku.", under: nameTasks
                 ),
                 SettingsForm.row("Tasks without a repository", tasksFolderControl),
-                SettingsForm.hint(
-                    "Each one gets a new folder here, named after it, instead of a worktree. Nirux never deletes "
-                        + "these folders."
+                SettingsForm.hint("Closing a task yourself keeps its folder. The Lead can move it to Trash on close.")
+            ],
+            [
+                SettingsForm.row("Open files in", openFilesIn, help:
+                    "⌘-click a terminal link to open the file at that line. Choose an installed editor to open workspace "
+                        + "folders with ⌘P too. Other files open in Nirux."
+                ),
+                SettingsForm.row("Resume agents on launch", resume, help:
+                    "Claude and Codex resume when visible or when you click Resume. Resume All Sessions starts the rest. "
+                        + "All at once starts every agent with the window."
                 )
             ],
             [
-                SettingsForm.row("Open files in", openFilesIn),
-                SettingsForm.hint(
-                    "Where a file you ⌘-click in a terminal opens, at its line: Nirux’s editor, or Zed, Cursor or "
-                        + "VS Code once installed. With one set, ⌘P also offers to open the workspace’s folder in it. "
-                        + "Everything else opens in Nirux’s editor."
-                )
-            ],
-            [
-                SettingsForm.row("Resume agents on launch", resume),
-                SettingsForm.hint(
-                    "When Nirux reopens your workspaces, each Claude Code or Codex column resumes once it shows on "
-                        + "screen, or when you click Resume (Resume All Sessions starts the rest). All at once resumes "
-                        + "every agent with the window."
-                )
+                SettingsForm.header("Keep Mac awake", help: sleep + "\n\n" + checks),
+                keepAwake,
+                keepAwakeForChecks
             ]
         ])
     }
@@ -270,9 +260,8 @@ extension NiruxApp {
         slider.setAccessibilityLabel("Terminal background opacity")
         let percent = NSTextField(labelWithString: Self.percent(opacity))
         let terminalsNote = TransparencySummary(text:
-            "Below 100%, the desktop shows through each terminal's background, blurred, whatever the interface's "
-                + "level, and text keeps a minimum contrast unless your Ghostty config sets one. Ghostty's own "
-                + "background-opacity isn't used."
+            "Below 100%, terminals blur the desktop independently of the interface. Nirux respects Ghostty’s "
+                + "minimum contrast and ignores background-opacity."
         )
         terminalsNote.onResize = { [weak self] in self?.settingsController?.fitToContent() }
         percent.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
@@ -298,9 +287,7 @@ extension NiruxApp {
             [
                 animations,
                 SettingsForm.hint(
-                    "A column's edge breathes in green while its agent works and pulses in amber when it waits for "
-                        + "you, and a working task's row runs a line of light. Off, the same colors show without "
-                        + "moving, as they do while macOS reduces motion.",
+                    "Green means working, amber means waiting for you. Reduce Motion keeps colors still.",
                     under: animations
                 )
             ]
@@ -310,8 +297,12 @@ extension NiruxApp {
     private func agentsPane() -> NSView {
         let claudeMode = claudeLaunchModePopup()
 
-        let noFlicker = SettingsForm.checkbox("No-flicker mode", target: self, action: #selector(settingsNoFlickerChanged(_:)))
+        let noFlicker = SettingsForm.checkbox(
+            "No-flicker mode in Claude Code", target: self, action: #selector(settingsNoFlickerChanged(_:))
+        )
         noFlicker.state = Persistence.load()?.settings?.claudeNoFlicker != false ? .on : .off
+        noFlicker.toolTip = "Sets CLAUDE_CODE_NO_FLICKER=1 for Claude Code."
+        noFlicker.setAccessibilityHelp(noFlicker.toolTip)
         settingsNoFlickerCheckbox = noFlicker
 
         let usageLimits = SettingsForm.checkbox(
@@ -349,47 +340,38 @@ extension NiruxApp {
         SettingsForm.select(current, in: stuck)
         settingsStuckAgentPopup = stuck
 
-        // A tooltip, not a paragraph under it: the pane is as tall as a
-        // 13-inch screen allows.
         let circling = SettingsForm.checkbox(
-            "Hint when a working agent may be stuck", target: self, action: #selector(settingsCirclingHintChanged(_:))
+            "Show “Stuck?” for repeated Claude failures", target: self, action: #selector(settingsCirclingHintChanged(_:))
         )
         circling.state = NiruxShellView.currentCirclingHintEnabled() ? .on : .off
-        circling.toolTip = "A working Claude Code task's row says \"Stuck?\" in grey, in place of \"Working\", once 3 "
-            + "of its commands ran past their time limit close together, or one command failed 5 times in a row. Counted on "
-            + "your Mac from Claude Code's hooks: the agent isn't interrupted, and nothing alerts."
+        circling.toolTip = "After three nearby timeouts or five consecutive failures of one command, Claude’s row shows “Stuck?”. "
+            + "Checked locally. No alerts or interruptions."
         circling.setAccessibilityHelp(circling.toolTip)
         settingsCirclingHintCheckbox = circling
 
         return SettingsForm.pane([
             [
-                SettingsForm.header("Claude Code"),
-                SettingsForm.row("Launch mode", claudeMode),
-                noFlicker,
-                SettingsForm.hint(
-                    "Launch mode: Claude Code default passes no flag, so your defaultMode applies, else Auto where "
-                        + "auto mode is available. The others pass --permission-mode (Skip all: --dangerously-skip-permissions). "
-                        + "No-flicker: sets CLAUDE_CODE_NO_FLICKER=1."
-                ),
-                usageLimits,
-                SettingsForm.hint(Self.usageLimitsHint(for: claudeStatusLineStateReader()), under: usageLimits)
-            ],
-            [
                 SettingsForm.header("Launch modes"),
+                SettingsForm.row("Claude Code", claudeMode),
+                SettingsForm.hint("Bypass and the older Skip all setting skip permission checks."),
                 SettingsForm.row("Codex", codexMode),
                 SettingsForm.hint(
-                    "Default = no flags; Codex's own config applies. "
-                        + "Full Auto = no sandbox, never asks, web search. Workspace Write = sandboxed."
+                    "Workspace Write uses a sandbox. Full Auto allows web search and runs without a sandbox or approval prompts."
                 ),
                 SettingsForm.row("Antigravity", agyMode)
             ],
             [
+                SettingsForm.header("Display"),
+                noFlicker,
+                usageLimits,
+                SettingsForm.hint(Self.usageLimitsHint(for: claudeStatusLineStateReader()), under: usageLimits)
+            ],
+            [
                 SettingsForm.header("Stuck agents"),
-                SettingsForm.row("Flag a dialog waiting after", stuck),
+                SettingsForm.row("Flag unanswered requests after", stuck),
                 SettingsForm.hint(
-                    "A permission or question dialog open this long marks its agent as stuck: "
-                        + "a badge on its card and one notification. So does a Claude turn with no sign "
-                        + "of life for as long, 20 minutes at least, and 20 minutes with this off."
+                    "One badge and alert. Silent Claude turns use the same delay with a 20-minute minimum. "
+                        + "“Never” still flags silence after 20 minutes."
                 ),
                 circling
             ],
@@ -432,10 +414,8 @@ extension NiruxApp {
             SettingsForm.row("Explain with", explainModel),
             SettingsForm.row("Effort", explainEffort),
             SettingsForm.hint(
-                "Explain runs claude -p, reading a read-only copy of the branch, on the account claude is logged "
-                    + "in with. Opus 5.5 at medium found the most in tests, in a minute or two. A higher effort takes "
-                    + "longer and costs more: a run stops after 6 minutes or $3 at API prices, which Extra high and "
-                    + "Max can reach on a large branch."
+                "Explain runs claude -p on a read-only branch copy using your signed-in account. Higher effort takes "
+                    + "longer and costs more. Stops at 6 minutes or $3 at API rates."
             )
         ]
     }
@@ -443,7 +423,7 @@ extension NiruxApp {
     private func notificationsPane() -> NSView {
         let current = PersistedSettings.effective(Persistence.load()?.settings)
         let onlyAsks = SettingsForm.checkbox(
-            "Alert only when Claude asks something", target: self, action: #selector(settingsAlertOnlyWhenClaudeAsksChanged(_:))
+            "Only alert when Claude needs me", target: self, action: #selector(settingsAlertOnlyWhenClaudeAsksChanged(_:))
         )
         onlyAsks.state = current.alertOnlyWhenClaudeAsks ? .on : .off
         settingsAlertOnlyWhenClaudeAsksCheckbox = onlyAsks
@@ -453,65 +433,52 @@ extension NiruxApp {
         turnStatus.state = current.showTurnStatus ? .on : .off
         settingsTurnStatusCheckbox = turnStatus
         let catchUp = SettingsForm.checkbox(
-            "Show what happened while you were away", target: self, action: #selector(settingsCatchUpChanged(_:))
+            "Show finished turns after 15 minutes away", target: self, action: #selector(settingsCatchUpChanged(_:))
         )
         catchUp.state = current.showCatchUp ? .on : .off
         settingsCatchUpCheckbox = catchUp
         let flakyCI = SettingsForm.checkbox(
-            "Say when a CI failure looks flaky", target: self, action: #selector(settingsTriageCIFailuresChanged(_:))
+            "Flag likely flaky CI failures", target: self, action: #selector(settingsTriageCIFailuresChanged(_:))
         )
         flakyCI.state = current.triageCIFailures ? .on : .off
         settingsTriageCIFailuresCheckbox = flakyCI
         let quota = SettingsForm.checkbox(
-            "Warn before a plan limit fills", target: self, action: #selector(settingsWarnQuotaForecastChanged(_:))
+            "Warn before and at Claude or Codex usage limits", target: self, action: #selector(settingsWarnQuotaForecastChanged(_:))
         )
         quota.state = current.warnQuotaForecast ? .on : .off
         settingsWarnQuotaForecastCheckbox = quota
 
+        let turnData = "Each option sends every turn’s last message to Sonnet (claude -p, Claude subscription)."
+        let disclosure = SettingsForm.hint(turnData)
+        disclosure.setAccessibilityElement(false)
+        let fallback = "If the check fails, you still get an alert. Other agents alert after every turn."
+        turnStatus.setAccessibilityHelp(turnData)
+        let quotaTiming = "One warning per window if Claude or Codex may hit a limit 20+ minutes before reset, "
+            + "then one at the limit. Claude alerts name the top task."
+        quota.setAccessibilityHelp(quotaTiming + " Nothing is sent.")
+        catchUp.setAccessibilityHelp("Shows which tasks finished a turn. Nothing is sent.")
         return SettingsForm.pane([
             [
+                SettingsForm.header("Claude Code"),
+                disclosure,
                 onlyAsks,
-                SettingsForm.hint(
-                    "When a Claude Code turn ends, Sonnet reads its last message (claude -p, on a Claude "
-                        + "subscription only) and Nirux alerts when the work needs your input. When that check "
-                        + "can't run, the turn alerts. Codex and other agents alert at every turn end.",
-                    under: onlyAsks
-                ),
-                turnStatus,
-                SettingsForm.hint(
-                    "When a Claude Code turn ends, Sonnet reads its last message (claude -p, on a Claude "
-                        + "subscription only) and writes where the task stands on its row, in a few words. "
-                        + "Every turn's last message is sent, including the turns you watch.",
-                    under: turnStatus
-                ),
-                catchUp,
-                SettingsForm.hint(
-                    "Back after 15 minutes or more away (another app, another macOS account, the screen locked "
-                        + "or asleep), a card above the tasks lists those whose turn ended meanwhile. Nothing is sent.",
-                    under: catchUp
-                ),
+                SettingsForm.hint(fallback, under: onlyAsks, help: turnData + " " + fallback),
+                turnStatus
+            ],
+            [
                 flakyCI,
                 SettingsForm.hint(
-                    "When a pull request's checks fail, Nirux reads the failed job's log with gh and says \"likely "
-                        + "flaky\" when a rerun would probably pass: a job that never ran, a failed download, tests "
-                        + "that passed on a rerun before. For failing tests the pull request doesn't edit, Sonnet "
-                        + "reads their messages and source (claude -p, on a Claude subscription only, and only when "
-                        + "the workspace's Claude Code runs on that account). XCTest and Swift build logs only. "
-                        + "Nirux never reruns by itself.",
+                    "Nirux checks XCTest and Swift build logs via gh. For failing tests outside the change, Sonnet reads "
+                        + "errors and test source via claude -p on the workspace’s Claude subscription. No automatic reruns.",
                     under: flakyCI
-                ),
-                quota,
-                SettingsForm.hint(
-                    "Once per window: when the pace of a Claude or Codex limit fills it 20 minutes or more before "
-                        + "its reset, then once it is full. Claude's alerts name the task that spends it most. Read "
-                        + "from the agents in Nirux; nothing is sent.",
-                    under: quota
-                ),
-                SettingsForm.hint(
-                    "Banners and sounds, shown while Nirux is in the background, follow System Settings › "
-                        + "Notifications › Nirux."
                 )
-            ]
+            ],
+            [
+                SettingsForm.header("Local alerts · Nothing sent", help: quotaTiming),
+                catchUp,
+                quota
+            ],
+            [SettingsForm.hint("Banners and sounds are in System Settings › Notifications › Nirux.")]
         ])
     }
 
@@ -521,15 +488,13 @@ extension NiruxApp {
         let handoffs = SettingsForm.checkbox("Mission handoffs", target: self, action: #selector(settingsMissionHandoffsChanged(_:)))
         handoffs.state = NiruxShellView.currentMissionHandoffsEnabled() ? .on : .off
         settingsMissionHandoffsCheckbox = handoffs
-        // A tooltip, as the circling hint's: the pane can't grow.
         let missionHook = SettingsForm.checkbox(
-            "Hand Mission messages to Claude Code without typing",
+            "Deliver Mission messages via Claude hooks",
             target: self, action: #selector(settingsClaudeMissionHookChanged(_:))
         )
         missionHook.state = NiruxShellView.currentClaudeMissionHook() ? .on : .off
-        missionHook.toolTip = "Claude Code 2.1.331 or later takes them through Nirux's hook, idle or mid-turn, and a draft "
-            + "in its prompt stays. Off: Nirux types them at its next free prompt. Sessions started before a change keep "
-            + "their hook until they restart."
+        missionHook.toolTip = "Claude Code 2.1.331+ receives messages even mid-turn. Drafts stay intact. Turn off to type messages at "
+            + "the next empty prompt. Restart sessions to apply."
         missionHook.setAccessibilityHelp(missionHook.toolTip)
         settingsClaudeMissionHookCheckbox = missionHook
         let approvals = SettingsForm.checkbox(
@@ -542,15 +507,14 @@ extension NiruxApp {
             SettingsForm.header("Missions"),
             handoffs,
             SettingsForm.hint(
-                "Worktree agents and the agent that started them exchange questions, answers, and results. "
-                    + "A space’s Lead and its tasks always do. New terminals pick up changes.",
+                "New worktree agents exchange questions and results with their parent. Always on for Leads and their tasks.",
                 under: handoffs
             ),
             missionHook,
             approvals,
             SettingsForm.hint(
-                "Allow or deny once for columns you are not looking at: short commands, reads, "
-                    + "web fetches and searches, shown in full. Never \"always allow\".",
+                "Allow or deny once in background columns. Only short commands, reads, web fetches and searches shown in "
+                    + "full. No permanent approvals.",
                 under: approvals
             )
         ]
@@ -561,14 +525,12 @@ extension NiruxApp {
     static func usageLimitsHint(for state: AgentHookInstaller.ClaudeStatusLineState) -> String {
         switch state {
         case .none, .nirux:
-            return "Claude Code reports them only to its status line, so Nirux takes that place in sessions it hosts. "
-                + "The line stays blank, and Claude Code then hides its \"? for shortcuts\" hint in every session."
+            return "Nirux uses Claude’s status line for limits in hosted sessions. The line stays blank and Claude hides “? "
+                + "for shortcuts” in every session."
         case .foreign:
-            return "Claude Code reports them only to its status line, and yours is set in ~/.claude/settings.json: "
-                + "Nirux leaves it as it is, so Claude’s limits are unavailable."
+            return "Your status line in ~/.claude/settings.json stays unchanged. Claude limits are unavailable."
         case .unreadable:
-            return "Claude Code reports them only to its status line, and ~/.claude/settings.json can't be read: "
-                + "Nirux leaves it as it is, so Claude’s limits are unavailable."
+            return "Can’t read ~/.claude/settings.json. Nirux leaves it unchanged. Claude limits are unavailable."
         }
     }
 

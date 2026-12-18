@@ -264,18 +264,18 @@ struct SidebarMissionQuestion: Hashable {
     /// The popover's line under the question.
     var explanation: String {
         switch handOff {
-        case .parentClosed: return "“\(parentTitle)” was closed, so the question comes to you."
-        case .parentUnavailable: return "“\(parentTitle)” isn’t running a supported agent, so the question comes to you."
+        case .parentClosed: return "“\(parentTitle)” closed. Answer here."
+        case .parentUnavailable: return "“\(parentTitle)” has no supported agent running. Answer here."
         case .parentNotAtPrompt:
-            return "Nirux can’t deliver this question to “\(parentTitle)” yet. You can answer it here."
+            return "Can’t reach “\(parentTitle)” yet. You can answer here."
         case .parentRestarted:
-            return "“\(parentTitle)” restarted after it got the question, so the question comes to you."
-        case .parentDidNotAnswer: return "“\(parentTitle)” ended its turn without answering, so the question comes to you."
+            return "“\(parentTitle)” restarted after receiving the question. Answer here."
+        case .parentDidNotAnswer: return "“\(parentTitle)” ended its turn without answering. Answer here."
         case .unanswered(let minutes):
-            return "“\(parentTitle)” hasn’t answered in \(minutes) minutes. You can answer instead."
+            return "No answer from “\(parentTitle)” in \(minutes) minutes. You can reply."
         case .handedOver(let why):
             return "“\(parentTitle)” passed this one to you: \(why)"
-        case nil: return "Waiting for “\(parentTitle)” to answer. You can answer instead."
+        case nil: return "Waiting for “\(parentTitle)”. You can answer instead."
         }
     }
 }
@@ -739,7 +739,7 @@ enum WorkspaceSidebarAction {
     /// A task without GitHub (NiruxShellView+LocalMerge).
     case keepInProject, discardTask
     case askWhyCIFailed, rerunFailedCI
-    /// "Add a Rule to the Brief…" (see LearnedRules).
+    /// "Add Rule to Brief…" (see LearnedRules).
     case addRuleToBrief
 }
 

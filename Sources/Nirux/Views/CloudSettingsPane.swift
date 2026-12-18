@@ -210,8 +210,8 @@ final class CloudSettingsPane: NSObject {
         guard let window = view.window else { return answer(false) }
         let alert = NSAlert()
         alert.messageText = "Disconnect from \(Self.name(server))?"
-        alert.informativeText = "Nirux deletes the service token from the Keychain. Cloudflare shows a token’s secret "
-            + "only once, when it is made: to connect again, you need it or a new token."
+        alert.informativeText = "Disconnecting deletes this Mac’s server and phone tokens from the Keychain. Paired phones keep access. "
+            + "Cloudflare shows secrets only once. To reconnect, you’ll need the secrets or new tokens."
         alert.addButton(withTitle: "Disconnect")
         alert.addButton(withTitle: "Cancel")
         alert.beginSheetModal(for: window) { answer($0 == .alertFirstButtonReturn) }
@@ -297,40 +297,37 @@ final class CloudSettingsPane: NSObject {
             [
                 SettingsForm.header("Nirux Cloud"),
                 SettingsForm.hint(
-                    "Run tasks on your own nirux-cloud server while your Mac is closed. Cloudflare Access stands in front "
-                        + "of it and lets in two kinds of visitors:"
+                    "Run tasks on your server while your Mac sleeps. Sign in through Cloudflare Access in your browser."
                 ),
                 SettingsForm.hint(
-                    "• You, in a browser: Open Nirux Cloud shows the server’s page, where you sign in as the Access "
-                        + "application’s policy for people asks (your email, for instance)."
-                ),
-                SettingsForm.hint(
-                    "• Nirux, from this Mac: with a service token. Make one in Zero Trust › Access › Service credentials, "
-                        + "add a policy with the Service Auth action that includes it to the server’s Access application, "
-                        + "then enter its Client ID and Client Secret here."
+                    "For this Mac, create a token in Zero Trust › Access › Service credentials. Add it to the server’s Service "
+                        + "Auth policy. Enter its ID and secret below."
                 )
             ],
-            [grid, buttons, statusLabel],
+            [
+                grid,
+                SettingsForm.hint(
+                    "Connect saves the token in your login Keychain and lists tasks over HTTPS (HTTP only on this Mac). "
+                        + "Leave both fields blank to reuse the saved token, even on a different server."
+                ),
+                buttons, statusLabel
+            ],
             devices?.views ?? [],
             [
                 allSpacesBox,
                 SettingsForm.hint(
-                    "Share Claude and Codex tasks across all spaces. Off, each space’s own switch decides. "
-                        + "Agent profiles, the read-only Lead card and Lead conversations each need separate permission in Space Settings › Defaults.",
+                    "Share Claude and Codex tasks in every space. Turn off to choose per space. Agent profiles, Lead cards and "
+                        + "Lead threads each need separate approval in Space Settings › Defaults.",
                     under: allSpacesBox
                 )
             ],
             [
                 SettingsForm.hint(
-                    "The Client ID and the Client Secret stay in your login Keychain, and go only to this server, over "
-                        + "HTTPS unless it runs on this Mac. Connect saves them and asks the server for its list of tasks; "
-                        + "Test Connection asks again. Nothing else leaves your Mac until you send a task, or show tasks here or in a "
-                        + "space’s settings."
+                    "Test Connection lists tasks again. Tasks stay local until shared or sent."
                 ),
                 SettingsForm.hint(
-                    "Send a Claude task online from its row’s menu (right-click, or ⋯) or ⌘P › Send Task Online…. Its code "
-                        + "and conversation go straight to the server: no GitHub token is needed. While it is online, its "
-                        + "row and its terminal say so, with Resume Here."
+                    "⌘P › Send Task Online… transfers Claude’s code and conversation. Choose Resume Here on the task to bring "
+                        + "it back."
                 )
             ]
         ])

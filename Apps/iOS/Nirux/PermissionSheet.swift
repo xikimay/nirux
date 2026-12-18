@@ -1,33 +1,37 @@
 import NiruxCore
 import SwiftUI
 
-/// A permission in full on a partial-height sheet: what the agent would
-/// run, then Deny or Allow, which takes Face ID for a push or a merge.
 struct PermissionSheet: View {
     let request: TaskRequest
     let list: TaskList
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var height: CGFloat = 320
     /// Why this sheet's answer didn't hold, kept once the wait has closed.
     @State private var refusal: String?
 
     var body: some View {
-        Group {
-            if let task = request.current(in: list) {
-                permission(in: task)
-            } else {
-                VStack(spacing: 16) {
-                    Text("Session no longer available").font(.headline)
-                    Button("Close") { dismiss() }.buttonStyle(.glassProminent)
-                }
-            }
+        ScrollView {
+            content
+                .padding(24)
+                .padding(.top, 8)
+                .frame(maxWidth: .infinity)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         }
-        .padding(24)
-        .padding(.top, 8)
-        .fixedSize(horizontal: false, vertical: true)
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        .scrollBounceBehavior(.basedOnSize)
         .presentationDetents([.height(height)])
         .presentationDragIndicator(.visible)
+    }
+
+    @ViewBuilder private var content: some View {
+        if let task = request.current(in: list) {
+            permission(in: task)
+        } else {
+            VStack(spacing: 16) {
+                Text("Session no longer available").font(.headline)
+                Button("Close") { dismiss() }.buttonStyle(.glassProminent)
+            }
+        }
     }
 
     private func permission(in task: NiruxCloud.TaskSummary) -> some View {
@@ -36,23 +40,18 @@ struct PermissionSheet: View {
         return VStack(alignment: .leading, spacing: 16) {
             if case .permission(let tool, let summary) = wait.ask {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Asks to use \(tool)").font(.title3.weight(.semibold))
+                    Text("Allow \(tool)?").font(.title3.weight(.semibold))
                     Text(task.title).font(.subheadline).foregroundStyle(.secondary)
                 }
-                ScrollView {
-                    Text(summary)
-                        .font(.callout.monospaced())
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(maxHeight: 180)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(12)
-                .background(.fill.quaternary, in: .rect(cornerRadius: 12))
+                Text(summary)
+                    .font(.callout.monospaced())
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+                    .background(.fill.quaternary, in: .rect(cornerRadius: 12))
             }
             if wait.pushesOrMerges {
-                Label("This pushes or merges: Face ID confirms it’s you.", systemImage: "faceid")
+                Label("Push or merge. Confirm with Face ID, Touch ID or your passcode.", systemImage: "lock.shield")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -61,11 +60,12 @@ struct PermissionSheet: View {
             } else if let refusal = refusal ?? list.refusal(wait, in: task) {
                 Text(refusal).font(.footnote).foregroundStyle(.orange)
             }
-            HStack(spacing: 12) {
+            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(spacing: 12))
+            layout {
                 Button(role: .destructive) { decide(false) } label: { Text("Deny").frame(maxWidth: .infinity) }
                     .buttonStyle(.glass)
                 Button { decide(true) } label: {
-                    Label("Allow", systemImage: wait.pushesOrMerges ? "faceid" : "checkmark").frame(maxWidth: .infinity)
+                    Label("Allow", systemImage: wait.pushesOrMerges ? "lock.shield" : "checkmark").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.glassProminent)
             }

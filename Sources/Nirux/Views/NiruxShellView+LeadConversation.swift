@@ -76,7 +76,8 @@ extension NiruxShellView {
         }
         guard let lead = leadWorkspace(inSpace: space), let intended = leadDestination(lead, snapshot: readsProcesses()),
               lead.cloudJournal == nil else {
-            return "Start Claude or Codex in this space’s Lead and wait for its conversation to be identified."
+            return "Start a Claude or Codex Lead in this space. Once Nirux identifies the session, try again. Antigravity "
+                + "(agy) supports the card only."
         }
         let generation = UUID()
         let line = UUID()
@@ -98,7 +99,7 @@ extension NiruxShellView {
             let client = NiruxCloudClient(server: server, token: token, transport: sideEffects.cloudTransport)
             let capabilities = try await client.capabilities()
             try current()
-            guard capabilities.offersLeadConversations else { return "This server doesn’t support Lead conversations." }
+            guard capabilities.offersLeadConversations else { return "This server doesn’t support Lead threads." }
             let phones = Self.leadPhones(try await client.devices())
             try current()
             guard !phones.isEmpty else { return "Pair an iPhone in Settings › Nirux Cloud › Devices first." }
@@ -106,7 +107,7 @@ extension NiruxShellView {
             try current()
             let checked = try await client.device(phone.id)
             try current()
-            guard checked == phone, checked.state == .approved else { return "That pairing changed. Choose an approved iPhone again." }
+            guard checked == phone, checked.state == .approved else { return "Pairing changed. Choose a paired iPhone again." }
             let presence = try center.presence[server] ?? CloudPresence(server: server)
             center.presence[server] = presence
             let secret = try presence.leadSecret()

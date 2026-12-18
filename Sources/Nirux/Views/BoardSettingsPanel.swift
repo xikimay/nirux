@@ -254,7 +254,7 @@ final class BoardSettingsPanel: NSObject, NSTextViewDelegate {
         guard let window = hostView?.window else { return answer(.cancel) }
         let alert = NSAlert()
         alert.messageText = "Save the changes to “\(name)”?"
-        alert.informativeText = "They are lost if you show another repository without saving them."
+        alert.informativeText = "Switching repositories discards unsaved changes."
         alert.addButton(withTitle: "Save")
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Don’t Save")
@@ -325,8 +325,7 @@ final class BoardSettingsPanel: NSObject, NSTextViewDelegate {
 
         let path = (content.filePath as NSString).abbreviatingWithTildeInPath
         y = addWrappingLabel(
-            "The Board and its merge queue use these settings. They are kept in \(path), "
-                + "never in the repository. Nothing is written before Save.",
+            "Save writes Board and queue settings to \(path), outside the repository.",
             x: 24, y: y, width: Self.width - 48, size: 11.5, alpha: 0.5, in: view
         ) + 12
 
@@ -349,7 +348,7 @@ final class BoardSettingsPanel: NSObject, NSTextViewDelegate {
             repositoryPopup.frame = NSRect(x: Self.fieldX, y: y - 1, width: 240, height: 26)
             view.addSubview(repositoryPopup)
             y += 28
-            y = addHint("Each repository of the space has its own settings and its own merge queue.", y: y, in: view) + 14
+            y = addHint("Each repository has its own settings and merge queue.", y: y, in: view) + 14
         }
 
         y = addLabel(repositoryChoices.isEmpty ? "Repository" : "GitHub repository", y: y, in: view)
@@ -368,8 +367,8 @@ final class BoardSettingsPanel: NSObject, NSTextViewDelegate {
         let checks = isUnread ? [] : saved?.requiredChecks ?? BoardConfig.defaultRequiredChecks
         y = addChecksView(text: checks.joined(separator: "\n"), y: y, in: view)
         y = addHint(
-            "One per line: a check run’s name, or Workflow / job, without the (pull_request) the pull request "
-                + "page adds. The queue merges only when each is green; a name that never shows up stops it.",
+            "One check or Workflow / job per line. Omit (pull_request). All must pass. A missing check stops the "
+                + "queue.",
             y: y, in: view
         ) + 10
 
@@ -391,7 +390,7 @@ final class BoardSettingsPanel: NSObject, NSTextViewDelegate {
         mergeMethodPopup.frame = NSRect(x: Self.fieldX, y: y - 1, width: 200, height: 26)
         view.addSubview(mergeMethodPopup)
         y += 28
-        y = addHint("Never rebase: the queue checks that each merge sits on the base it tested.", y: y, in: view) + 10
+        y = addHint("No rebase. Each merge must use the tested base.", y: y, in: view) + 10
 
         y = addTimeoutRow(
             "Checks timeout", field: checksTimeoutField,
@@ -402,7 +401,7 @@ final class BoardSettingsPanel: NSObject, NSTextViewDelegate {
             minutes: isUnread ? nil : saved?.postMergeTimeoutMinutes ?? BoardConfig.defaultTimeoutMinutes, y: y, in: view
         )
         y = addHint(
-            "Minutes the queue waits for the required checks, and for the post-merge run, before it stops.",
+            "The queue stops when either timeout expires (minutes).",
             y: y, in: view
         ) + 16
 

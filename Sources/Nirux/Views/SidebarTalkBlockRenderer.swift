@@ -26,7 +26,7 @@ struct SidebarTalkBlockRenderer {
             text.append(NSAttributedString(string: words, attributes: [.font: Metrics.questionFont, .foregroundColor: Theme.Color.textPrimary]))
             return text
         }
-        let note = NSAttributedString(string: "Allow also lets its next questions to \(consent.answerer) go without this card.", attributes: [
+        let note = NSAttributedString(string: "Allow includes future questions to \(consent.answerer).", attributes: [
             .font: Theme.Font.caption, .foregroundColor: Theme.Color.textTertiary,
         ])
         return [(headed("About", consent.subject), .max, indent), (headed("Shares", consent.fields ?? "the subject alone"), .max, indent), (note, 2, 0)]
@@ -51,9 +51,9 @@ struct SidebarTalkBlockRenderer {
     }
 
     static func toolTip(of consent: SidebarTalkConsent) -> String {
-        "Allow lets this question go to “\(consent.answerer)”, and the next ones from “\(consent.asker)” to it without this card, "
-            + "until you choose \(NiruxShellView.stopLettingAskTitle(consent.asker, consent.answerer)) in its menu. "
-            + "Not Now ends this question: “\(consent.asker)” is told, and its next question to “\(consent.answerer)” shows this card again."
+        "Allow sends this and future questions from “\(consent.asker)” to “\(consent.answerer)” without asking again. "
+            + "To revoke, choose \(NiruxShellView.stopLettingAskTitle(consent.asker, consent.answerer)) in the menu. "
+            + "Not Now ends this question and tells “\(consent.asker)”. Future questions still need approval."
     }
 
     func render() -> SidebarApprovalBlockRenderer.Result {
@@ -75,7 +75,7 @@ struct SidebarTalkBlockRenderer {
         var right = x + width
         for allows in [true, false] {
             let button = allows
-                ? SidebarActionButton.primary("Allow", label: "Allow \(consent.asker) to ask \(consent.answerer)")
+                ? SidebarActionButton.primary("Allow", label: "Allow this and future questions from \(consent.asker) to \(consent.answerer)")
                 : SidebarActionButton.secondary("Not Now", label: "Not now: \(consent.asker) doesn't ask \(consent.answerer)")
             button.frame = NSRect(x: right - button.fittingWidth, y: bottom, width: button.fittingWidth, height: Metrics.buttonHeight)
             button.toolTip = toolTip

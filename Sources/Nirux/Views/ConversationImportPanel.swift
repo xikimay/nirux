@@ -96,16 +96,16 @@ final class ConversationImportPanel: NSObject {
         panel.backgroundColor = Theme.Color.base
 
         let container = NSView(frame: NSRect(origin: .zero, size: size))
-        let heading = NSTextField(labelWithString: "Bring Back Your Conversations and Worktrees")
+        let heading = NSTextField(labelWithString: "Import Conversations and Worktrees")
         heading.font = Theme.Font.display
         heading.textColor = Theme.Color.textPrimary
         heading.frame = NSRect(x: 24, y: size.height - 46, width: size.width - 48, height: 22)
         container.addSubview(heading)
 
         let explanation = NSTextField(wrappingLabelWithString:
-            "Each checked conversation becomes a task and picks up where it left off, in the folder or worktree it "
-            + "ran in, brought back if it was removed. A worktree comes as it is, with its newest conversation. Nirux "
-            + "reads the conversations Claude Code and Codex keep on this Mac, and never changes them.")
+            "Selected Claude Code and Codex conversations resume as tasks in their original folders or restored "
+                + "worktrees. Worktrees include their latest conversation. Nirux reads local histories without changing "
+                + "them.")
         explanation.font = Theme.Font.caption
         explanation.textColor = Theme.Color.textSecondary
         explanation.frame = NSRect(x: 24, y: size.height - 110, width: size.width - 48, height: 56)

@@ -9,7 +9,7 @@
 <body>
   <header>
     <div class="brand"><img src="icon.png" alt="">Nirux</div>
-    <input id="search" type="search" placeholder="Find a task or agent                              Ctrl + P" aria-label="Find a task or agent">
+    <input id="search" type="search" placeholder="Find task or agent · Ctrl P" aria-label="Find a task or agent">
     <button id="waiting"></button>
     <button id="cloud">Nirux Cloud</button>
   </header>
@@ -23,7 +23,7 @@
       <section id="welcome">
         <img src="icon.png" alt="">
         <h1>Your workspaces</h1>
-        <p>Open a trusted Git repository to create a space.<br>Each task gets a separate worktree on this PC.</p>
+        <p>Open a trusted Git repository. Each task gets its own worktree on this PC.</p>
         <button class="primary" id="firstCloud">Connect by QR code</button>
         <button id="first">Open repository</button>
       </section>
@@ -46,9 +46,9 @@
       <h2>New task</h2>
       <label>Space<select name="space"></select></label>
       <label>Agent<select name="agent"><option value="codex">Codex</option><option value="claude">Claude Code · local terminal</option></select></label>
-      <label>Task title<input name="title" maxlength="200" required autofocus placeholder="Refine the onboarding flow"></label>
-      <label>First prompt<textarea name="prompt" rows="5" required maxlength="12000" placeholder="Describe the work for the agent…"></textarea></label>
-      <label><input name="private" type="checkbox"> Keep this task private on this PC</label>
+      <label>Title<input name="title" maxlength="200" required autofocus placeholder="Refine the onboarding flow"></label>
+      <label>First prompt<textarea name="prompt" rows="5" required maxlength="12000" placeholder="Describe the task…"></textarea></label>
+      <label><input name="private" type="checkbox"> Keep private on this PC</label>
       <p id="consent"></p>
       <div class="actions"><button type="button" class="cancel">Cancel</button><button class="primary">Create and start</button></div>
     </form>
@@ -69,7 +69,7 @@
           <label>Server<input name="address" placeholder="https://cloud.example.com" required></label>
           <label>Client ID<input name="id" type="password" required></label>
           <label>Client secret<input name="secret" type="password" required></label>
-          <p>Use a Cloudflare Access service token. Nirux stores both fields with Windows account encryption.</p>
+          <p>Windows encrypts both fields of your Cloudflare Access token for your account.</p>
           <button class="primary">Connect</button>
         </form>
       </details>
@@ -97,13 +97,13 @@
       <button id="disconnect">Disconnect</button>
       <div id="phones" hidden>
         <h3>Paired iPhones</h3>
-        <p>Pairing grants access to the shared spaces on this server, across computers. Older clients may call this PC a Mac.</p>
+        <p>Paired iPhones can view and answer shared tasks across computers on this server. Older clients may label this PC “Mac”.</p>
         <div id="devices"></div>
         <form autocomplete="off" id="pair">
           <label>Phones’ Client ID<input name="id" type="password"></label>
           <label>Phones’ Client secret<input name="secret" type="password"></label>
           <p id="phoneTip"></p>
-          <button>Pair an iPhone</button>
+          <button>Pair iPhone</button>
         </form>
         <div id="offer"></div>
       </div>
@@ -115,9 +115,9 @@
       <h2>Share this space</h2>
       <p id="shareName"></p>
       <label><input name="share" type="checkbox"> Show Codex tasks in Nirux Cloud</label>
-      <p>Shares current and future task titles, space, status, promoted avatars and future final replies. Other screens can answer Codex. Private tasks stay on this PC. Turning this off stops updates. Existing history stays on the server.</p>
-      <label><input name="profiles" type="checkbox"> Include read-only agent profiles on iPhone</label>
-      <p>Includes promoted agents without a shared thread. Requires agent presence on the server.</p>
+      <p>Shares current and future titles, space, status, promoted avatars and new final replies. Other screens can answer Codex. Private tasks stay local. Turning this off stops updates and leaves server history intact.</p>
+      <label><input name="profiles" type="checkbox"> Show agent profiles on iPhone</label>
+      <p>Read-only, even without a shared thread. Requires server support for agent profiles.</p>
       <div class="actions"><button type="button" class="cancel">Cancel</button><button class="primary">Save</button></div>
     </form>
   </dialog>

@@ -126,13 +126,13 @@ struct ThreadComposer<Picker: View>: View {
             VStack(alignment: .leading, spacing: 2) {
                 switch state.activity {
                 case _ where leadReadOnly:
-                    notice("Read-only for now", detail: "Check the Lead on your Mac to send again.", compact: "Read-only")
+                    notice("Read-only for now", detail: "Check the Lead on your Mac.", compact: "Read-only")
                 case .received:
-                    notice("Answer received", detail: "Waiting for the agent to read it.", compact: "Answer sent")
+                    notice("Answer received", detail: "Waiting for the agent to read it.", compact: "Answer received")
                 case .stopped:
-                    notice("Session stopped on your Mac", detail: "Resume on your Mac to continue.", compact: "Stopped on Mac")
+                    notice("Session stopped", detail: "Resume on your Mac.", compact: "Stopped on Mac")
                 case .asking:
-                    notice("Permission requested", detail: "Review the request in the conversation.", compact: "Review request")
+                    notice("Permission requested", detail: "Review in the thread.", compact: "Review request")
                 default:
                     notice(
                         state.activity == .working ? "Working on your Mac" : "No open question",

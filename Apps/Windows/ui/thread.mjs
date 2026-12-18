@@ -45,10 +45,10 @@ export class Thread {
 
   select(connection, row) {
     this.clear()
-    this.selected = { connection, id: row.id, binding: row.binding, readOnly: row.readOnly }
+    this.selected = { connection, id: row.id, title: row.title, binding: row.binding, readOnly: row.readOnly }
     heading('#remoteHead', row.profile?.character || row.role?.character, row.title,
       [machine(row), row.space?.name, row.agent].filter(Boolean).join('   /   '))
-    if (row.readOnly) $('article').append(node('p', 'Read-only profile. No verified thread is available.'))
+    if (row.readOnly) $('article').append(node('p', 'Read-only profile · No verified thread'))
     else this.refresh()
   }
 
@@ -81,7 +81,7 @@ export class Thread {
         selection.seq = entries.length
       }
       if (this.destination !== destination || !$('#answer').childElementCount)
-        this.compose(selection, destination)
+        this.compose(selection, destination, entries)
     } catch (error) {
       if (selection !== this.selected) return
       this.destination = null
@@ -93,19 +93,20 @@ export class Thread {
     }
   }
 
-  compose(selection, destination) {
+  compose(selection, destination, entries) {
     this.destination = destination
     const box = $('#answer')
     if (!destination) {
-      box.replaceChildren(node('p', 'Read only · No open request for this desktop.'))
+      box.replaceChildren(node('p', 'Read-only on this PC'))
       return
     }
     const { permission, wait } = JSON.parse(destination)
+    const request = permission && entries.find(e => e.type === 'permission.requested' && e.data.requestId === wait)?.data
     const draft = this.drafts.get(destination) || { text: '', binding: selection.binding }
     this.drafts.set(destination, draft)
     const send = async allow => {
       if (draft.busy || selection !== this.selected || this.destination !== destination) return
-      if (permission && !confirm((allow ? 'Allow' : 'Deny') + ' the selected permission request?')) return
+      if (permission && !confirm(`${allow ? 'Allow' : 'Deny'} ${request?.tool || 'request'} in “${selection.title}”?\n${request?.summary || wait}`)) return
       draft.busy = true
       draft.key ??= crypto.randomUUID()
       for (const child of box.children) child.disabled = true
@@ -114,7 +115,7 @@ export class Thread {
         this.drafts.delete(destination)
         if (selection === this.selected && destination === this.destination) {
           this.destination = null
-          box.replaceChildren(node('p', 'Recorded. Waiting for the session…'))
+          box.replaceChildren(node('p', 'Recorded · Awaiting delivery'))
         }
       } catch (error) {
         notice(error.message + ' Check the thread before retrying.')
@@ -131,7 +132,8 @@ export class Thread {
     } else {
       const text = node('textarea')
       text.rows = 2
-      text.placeholder = wait ? 'Reply to this request…' : 'Message the Cloud agent…'
+      text.placeholder = wait ? 'Reply…' : 'Message Cloud agent…'
+      text.setAttribute('aria-label', wait ? 'Reply to request' : 'Message Cloud agent')
       text.value = draft.text
       text.oninput = () => { draft.text = text.value; delete draft.key }
       text.onkeydown = event => { if (event.ctrlKey && event.key === 'Enter') send() }

@@ -93,12 +93,12 @@ final class SpaceSettingsGeneralPane: NSObject, NSTableViewDataSource, NSTableVi
         conversationsLabel.stringValue = model.conversations.map(Self.keptText) ?? ""
         conversationsLabel.isHidden = model.conversations == nil
         if model.isGeneral {
-            noteLabel.stringValue = "General takes the workspaces no other space claims: it has no repositories."
+            noteLabel.stringValue = "General holds unassigned workspaces and has no repositories."
         } else if model.anchorsLocked {
             noteLabel.stringValue = NiruxShellView.anchorsLockedMessage + "."
         } else {
-            noteLabel.stringValue = "A plain new workspace opens in the default one. A worktree Nirux makes for you "
-                + "runs its repository’s setup script before the agent starts."
+            noteLabel.stringValue = "New workspaces open in the default repository. New Nirux worktrees run the repository’s setup script "
+                + "before the agent starts."
         }
     }
 
@@ -313,7 +313,7 @@ final class SpaceSettingsGeneralPane: NSObject, NSTableViewDataSource, NSTableVi
             button.target = self
             button.action = action
         }
-        addFolderButton.toolTip = "A folder of its own, even inside a repository: workspaces opened in it or below join the space."
+        addFolderButton.toolTip = "Workspaces in this folder or its subfolders join this space, even inside a repository."
         let buttons = NSStackView(views: [addRepositoryButton, addFolderButton, NSView(), removeButton])
         buttons.orientation = .horizontal
         buttons.spacing = 8
@@ -351,8 +351,8 @@ final class SpaceSettingsGeneralPane: NSObject, NSTableViewDataSource, NSTableVi
     }
 
     private func buildConversationsRow() -> NSView {
-        let hint = "Claude Code deletes a conversation 30 days after its last message. Nirux keeps a compressed copy "
-            + "of each one started in this space for a year, readable only by your account, on this Mac."
+        let hint = "Claude Code deletes conversations after 30 days of inactivity. Nirux keeps a compressed copy of each "
+            + "conversation started here for one year on this Mac. Only your account can read it."
         conversationsSwitch.target = self
         conversationsSwitch.action = #selector(conversationsChanged(_:))
         conversationsSwitch.setAccessibilityLabel("Keep conversations")

@@ -17,13 +17,18 @@ export function settings(state) {
     if (!cloud.caps?.phones) return
     const list = await call('devices', cloud.id)
     if (!panel.open || cloud.id !== state().cloud.id) return
-    const rows = list.filter(d => d.state === 'approved').map(d => {
+    const paired = list.filter(d => d.state === 'approved')
+    const rows = paired.map(d => {
       const row = node('div', undefined, 'device')
-      row.append(node('span', d.name || d.id), button('Revoke', async () => {
-        if (!confirm('Remove this iPhone’s access to the whole server?')) return
+      const duplicate = paired.some(other => other.id !== d.id && other.name === d.name)
+      const label = d.name && duplicate ? `${d.name} · ${d.id}` : d.name || d.id
+      const revoke = button('Revoke', async () => {
+        if (!confirm(`Revoke “${label}” on ${cloud.server}? Access ends across all spaces on this server.`)) return
         await call('device', cloud.id, d.id, 'remove')
         await devices()
-      }))
+      })
+      revoke.setAttribute('aria-label', 'Revoke ' + label)
+      row.append(node('span', label), revoke)
       return row
     })
     $('#devices').replaceChildren(...rows)
@@ -31,14 +36,14 @@ export function settings(state) {
   function update() {
     const { cloud } = state()
     $('#cloud').className = cloud.error ? 'offline' : cloud.id ? 'online' : ''
-    $('#cloud').textContent = cloud.error ? 'Cloud · Retry' : cloud.id ? 'Cloud · ' + cloud.rows.length : 'Nirux Cloud'
+    $('#cloud').textContent = cloud.error ? 'Cloud · Offline' : cloud.id ? 'Cloud · ' + cloud.rows.length : 'Nirux Cloud'
     pc.update(cloud)
     const count = cloud.rows?.length
     const sessions = count === 1 ? '1 session' : count + ' sessions'
     $('#account').textContent = [cloud.alias, cloud.server, cloud.id ? sessions : 'Offline'].join(' · ')
     $('#phones').hidden = !cloud.caps?.phones
-    $('#phoneTip').textContent = cloud.phonesSaved ? 'Leave both empty to use the saved phone token.' :
-      'Use a separate service token for phones. Compare the six digits on both screens before allowing access.'
+    $('#phoneTip').textContent = cloud.phonesSaved ? 'Leave blank to reuse the saved phone token.' :
+      'Use a separate service token for phones.'
   }
   $('#cloud').onclick = $('#firstCloud').onclick = () => {
     panel.showModal()
@@ -53,7 +58,7 @@ export function settings(state) {
   $('#refresh').onclick = async () => { await call('refresh'); await devices() }
   $('#disconnect').onclick = async () => {
     if (state().cloud.pc) return pc.disconnect()
-    if (!confirm('Forget both tokens and stop sharing from this PC? Paired phones keep access until revoked.')) return
+    if (!confirm(`Disconnect from ${state().cloud.server}? Deletes both tokens on this PC and stops sharing. Paired phones keep access until revoked.`)) return
     const id = state().cloud.id
     await cancel()
     await call('disconnect', id)
@@ -87,9 +92,9 @@ export function settings(state) {
           reset()
           await devices()
         }
-        $('#offer').replaceChildren(node('p', 'Compare with ' + (device.name || 'your iPhone')),
+        $('#offer').replaceChildren(node('p', `Check the code on ${device.name || 'your iPhone'}. Allow only if it matches.`),
           node('strong', device.code), button('Deny', () => decide('deny')),
-          button('Codes match · Allow', () => decide('approve'), 'primary'))
+          button('Allow', () => decide('approve'), 'primary'))
         return
       }
       if (device.state !== 'offered') {
@@ -111,9 +116,9 @@ export function settings(state) {
     }
     const qr = node('img')
     qr.src = result.qr
-    qr.alt = 'Scan this single-use code in Nirux on your iPhone'
+    qr.alt = 'Pairing QR code'
     $('#pair').hidden = true
-    $('#offer').replaceChildren(node('p', qr.alt), qr, button('Cancel pairing', cancel))
+    $('#offer').replaceChildren(node('p', 'Scan this single-use code only in Nirux on your iPhone.'), qr, button('Cancel pairing', cancel))
     qr.scrollIntoView()
     pending = { id: result.id, expiresAt: result.expiresAt, connection }
     poll(pending)

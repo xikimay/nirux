@@ -27,7 +27,7 @@ The row of the workspace on screen also lists its columns, its changes and its p
 In a row's `⋯` menu:
 
 - `Rename Workspace` changes the title. A double-click on the row does too.
-- `View/Edit Context…` holds notes on the work: purpose, phase, latest summary, next step, blocker. They are saved with the workspace.
+- `Edit Context…` holds notes on the work: purpose, phase, latest summary, next step, blocker. They are saved with the workspace.
 - `Organize › Archive` puts a finished workspace away. Archived workspaces wait behind the **Archived** row near the bottom of the sidebar, above History, and don't poll GitHub.
 
 `Ctrl+Cmd+S` folds the sidebar into a rail of icons: the space's Lead, then one state icon per task with the task's initials in its ring, ringed in amber only when an agent is waiting for you (the reason then takes the place of the initials, as an error's "!" does), and a working one breathes. Hover an icon for its name and what its row says. A click goes where a click on its row goes (a task whose agent waits for you opens on that agent), and a right-click opens the task's menu; drag and double-click to rename stay in the unfolded sidebar. Under the rail: the archived tasks (unfolds the sidebar with the Archived list open), a new task, and the Board. The sidebar also folds by itself when the window is narrower than 900 points, and unfolds again from 940 points if you had it unfolded.

@@ -47,7 +47,7 @@ For each task, the server gets its title, its repository's origin address (a Git
 
 Each Nirux Cloud installation has its own list of sessions and spaces. Two Macs connected to the same Cloud account share that list. Pair the iPhone once for both Macs. Use the same Cloud address on each Mac, since the phone can’t tell whether two different addresses are aliases for one installation.
 
-Your existing pairing stays on the iPhone when you update. To add an independent installation, open **Sessions › … › Add a Nirux**. On the other Mac, open **Settings › Nirux Cloud › Devices › Add a Device…**. Scan the QR code, compare the six digits and choose **Allow** on the Mac. Cancelling or denying the request leaves the previous pairing selected.
+Your existing pairing stays on the iPhone when you update. To add an independent installation, open **Sessions › … › Add a Nirux**. On the other Mac, open **Settings › Nirux Cloud › Devices › Pair iPhone…**. Scan the QR code, compare the six digits and choose **Allow** on the Mac. Cancelling or denying the request leaves the previous pairing selected.
 
 The new Nirux opens after approval. Its address is the default name. Use **… › Rename This Nirux** to give it a name on this iPhone. Tap the button beside **All Spaces** to switch, even when the current server is offline. The picker shows the addresses as well as custom names. Nirux remembers your last selection and keeps the selected space, follows, drafts, attachments and messages separate for each installation.
 
@@ -61,7 +61,7 @@ A notification with a known destination opens its original Nirux. Answering dire
 
 ### Promoted agents on iPhone
 
-In a space already sharing tasks, open **Space Settings › Defaults** and turn on **Include read-only agent profiles on iPhone**. This choice is saved for that space. It starts off even when **Show all my spaces** is on. It covers promoted agents only. The Lead has a separate switch.
+In a space already sharing tasks, open **Space Settings › Defaults** and turn on **Show agent profiles on iPhone**. This choice is saved for that space. It starts off even when **Show all my spaces** is on. It covers promoted agents only. The Lead has a separate switch.
 
 On a server advertising `agentPresence: 1`, the Mac shares the workspace ID, current name, space, character, recognized CLI and known status of each promoted agent. A rename, a new face or a different terminal updates the same profile. A confirmed Claude or Codex journal opens the existing task. Without a compatible journal, tapping the agent opens a read-only profile with a reason. Profiles carry no messages or terminal history and allow no commands. [Older clients](images/iphone-agents-legacy.png) and older servers keep the journal list.
 
@@ -75,7 +75,7 @@ Turn off the profile switch to remove the profiles and keep sharing the same jou
 
 ### Show the Lead on iPhone
 
-On the Mac, open **Space Settings › Defaults** for a space with a Lead. Check that the space already shares tasks and that the server shown is the one you want. Turn on **Show a read-only Lead card on iPhone**. This starts off on upgrade, even with **Show all my spaces** or agent profiles enabled. You can show the Lead without enabling other profiles.
+On the Mac, open **Space Settings › Defaults** for a space with a Lead. Check that the space already shares tasks and that the server shown is the one you want. Turn on **Show Lead card on iPhone**. This starts off on upgrade, even with **Show all my spaces** or agent profiles enabled. You can show the Lead without enabling other profiles.
 
 ![The two independent switches in Space Settings](images/lead-card-settings.png)
 
@@ -91,7 +91,7 @@ On protocol 7 with `agentPresence: 1`, [iPhone build 7](images/iphone-lead-build
 
 ### Talk to the Lead from one iPhone
 
-Start Claude or Codex in the space’s Lead. On the Mac, open **Space Settings › Defaults › Share the Lead conversation with one iPhone…**. Check the space and server, select the approved pairing by name and device ID, then choose **Share Conversation**. This requires a protocol 7 server with `phones`, `directMessagesV1` and `leadConversationV1` enabled. Each space needs its own approval. The card, task sharing and **Show all my spaces** leave this switch off.
+Start Claude or Codex in the space’s Lead. On the Mac, open **Space Settings › Defaults › Share Lead thread…**. Check the space and server, select the approved pairing by name and device ID, then choose **Share Thread**. This requires a protocol 7 server with `phones`, `directMessagesV1` and `leadConversationV1` enabled. Each space needs its own approval. The card, task sharing and **Show all my spaces** leave this switch off.
 
 The selected pairing sees one starred **Lead** in the space, even with the card enabled. Other pairings can still see the card if you enabled it. The server stores the space, the Lead’s CLI and status, new final replies to user prompts, questions and the phone’s messages, answers and photos. Review what the Lead can access before sharing. A reply can include sensitive information. Mac prompts, earlier turns, terminal history, tool activity and internal notices stay on the Mac.
 

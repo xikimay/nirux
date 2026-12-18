@@ -319,7 +319,7 @@ final class SpaceSettingsLeadPane: NSObject {
         restartButton.controlSize = .small
         restartButton.target = self
         restartButton.action = #selector(restartClicked(_:))
-        restartButton.toolTip = "End the Lead’s current session and start a fresh conversation with the space’s launch options"
+        restartButton.toolTip = "End this session and restart the Lead with this space’s launch options"
         let texts = NSStackView(views: [titleLabel, descriptionLabel, restartButton])
         texts.orientation = .vertical
         texts.alignment = .leading
@@ -330,13 +330,13 @@ final class SpaceSettingsLeadPane: NSObject {
         leadRow.spacing = 12
 
         buildSwitchRow(teamRow, control: teamSwitch, action: #selector(teamChanged(_:)), title: Self.teamTitle,
-                       hint: "An agent that starts and follows your tasks, with the Board and the merge queue. Per space.")
+                       hint: "The Lead starts and follows tasks in this space. Includes the Board and merge queue.")
 
         buildSwitchRow(startsTasksRow, control: startsTasksSwitch, action: #selector(startsTasksChanged(_:)),
-                       title: "Starts tasks without asking", hint: "Off: it proposes each task and you click Start in a sheet like ⌘N.")
+                       title: "Starts tasks without asking", hint: "Turn off to review each proposal before clicking Start.")
         buildSwitchRow(startsMergeQueueRow, control: startsMergeQueueSwitch, action: #selector(startsMergeQueueChanged(_:)),
                        title: "Allow Lead to start the merge queue",
-                       hint: "The Lead can start a queue when every check passes. Workflow changes, conflicts and dry-run builds still need your review and confirmation.")
+                       hint: "All checks must pass. Workflow changes, conflicts and dry-run builds still need your approval.")
         buildSwitchRow(startsMergeQueueWithoutLocalReviewRow, control: startsMergeQueueWithoutLocalReviewSwitch,
                        action: #selector(startsMergeQueueWithoutLocalReviewChanged(_:)),
                        title: "Allow without local code review",
@@ -349,23 +349,19 @@ final class SpaceSettingsLeadPane: NSObject {
         buildDailyPassRow()
         buildSwitchRow(reviewChecklistRow, control: reviewChecklistSwitch, action: #selector(reviewChecklistChanged(_:)),
                        title: "Review checklist",
-                       hint: "Each /code-review or /premortem gets, as its reviewer starts, the kinds of finding the Lead "
-                           + "recorded in two tasks or more over the last 30 days, with their pull requests. Claude Code only.")
+                       hint: "Claude Code adds recurring findings and their pull requests to /code-review and /premortem (at least two "
+                           + "tasks in 30 days).")
         buildSwitchRow(groupResultsRow, control: groupResultsSwitch, action: #selector(groupResultsChanged(_:)),
                        title: "Group task results",
-                       hint: "Results its tasks report within 3 minutes reach the Lead together, in one message: it wakes once "
-                           + "for them. Questions never wait.")
+                       hint: "Send results to the Lead in three-minute batches. Questions arrive immediately.")
         buildSwitchRow(freshStartRow, control: freshStartSwitch, action: #selector(freshStartChanged(_:)),
                        title: "Fresh start after an idle hour",
-                       hint: "With 200k of context or more, a Claude Lead idle for an hour starts a new conversation: "
-                           + "its next message would write the whole context again. Its tasks, questions and brief stay.")
+                       hint: "After an idle hour, Claude Leads with 200k+ tokens start a new conversation. Tasks, questions and the "
+                           + "brief stay.")
         buildSwitchRow(dayPlanRow, control: dayPlanSwitch, action: #selector(dayPlanChanged(_:)),
                        title: "Day plan (preview)",
-                       hint: "The day planned with the Lead: in the sidebar, features that fold, to-dos with their steps, the "
-                           + "Lead's lines and planned sessions, which Start begins; + writes a to-do or a feature, a click checks "
-                           + "a to-do or your step. With a Lead, an island in the title bar, where Done checks a to-do and the "
-                           + "Lead's proposals are added, started or dropped. Moving lines and Make It a Task come next. "
-                           + "Agents running now get its tools when they next start.")
+                       hint: "Plan features, to-dos, steps and sessions with the Lead in the sidebar. Use the title bar to accept, "
+                           + "start or drop proposals. Restart agents to enable plan tools.")
         agentPopup.addItems(withTitles: CodingAgent.leadAgents.map(\.productName))
         agentPopup.target = self
         agentPopup.action = #selector(agentChanged(_:))
@@ -450,8 +446,8 @@ final class SpaceSettingsLeadPane: NSObject {
         let title = NSTextField(labelWithString: "Daily pass")
         title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
         title.setAccessibilityElement(false)
-        let hint = NSTextField(wrappingLabelWithString: "Once a day, once the Lead and you are idle, it reads the space’s day "
-            + "and proposes the rules that would have spared its friction. Nothing reaches the brief without you.")
+        let hint = NSTextField(wrappingLabelWithString: "Once a day, while you and the Lead are idle, the Lead reviews the day and suggests rules. Only you can "
+            + "add them to the brief.")
         hint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         hint.textColor = .secondaryLabelColor
         hint.isSelectable = false

@@ -194,7 +194,7 @@ extension ProductRegisterView {
             let empty = register.items.isEmpty
             page.label(empty ? "Start with a brief" : "No matching tasks", NSRect(x: 20, y: 58, width: w - 40, height: 24),
                        font: Theme.Font.display, alignment: .center)
-            let message = empty ? "Describe the outcome. Link a session or verify it yourself." : "Try another title, reference or Linear issue."
+            let message = empty ? "Describe the outcome and how to verify it." : "Search by title, reference or Linear issue."
             page.label(message, NSRect(x: 22, y: 86, width: w - 44, height: 50), color: Theme.Color.textSecondary, alignment: .center, wrap: true)
             page.button(empty ? "New task" : "Clear search", NSRect(x: floor((w - 122) / 2), y: 134, width: 122, height: 24), kind: .secondary) {
                 [weak self] in
