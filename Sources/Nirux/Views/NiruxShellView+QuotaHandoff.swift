@@ -164,7 +164,7 @@ extension NiruxShellView {
                   hooksReadBeforeTyping(), MissionEventCenter.shared.drain() else { continue }
             let source = QuotaHandoffSource(column: column.id, process: process, space: task.profileID, since: now)
             guard stillStands(handoff, of: task, in: column, source: source, byUser: false) else { continue }
-            judgedTurnFailures[task.id]?.limitReachedAt = nil
+            judgedTurnFailures[task.id]?.finding = .settled
             guard quotaHandoffLog.take(handoff, taskID: task.id, now: now) else { continue }
             startHandoff(handoff, of: task, column: column, moment: moment, source: source, byUser: false)
         }
@@ -177,18 +177,25 @@ extension NiruxShellView {
     ) -> TimeInterval? {
         guard let pty = column.pty, let foreground = pty.foregroundProcess(snapshot: snapshot), let failedAt = pty.turnFailedAt(of: foreground)
         else { return nil }
-        if let judged = judgedTurnFailures[task.id], judged.process == foreground.instance, judged.failedAt == failedAt { return judged.limitReachedAt }
-        var judged = JudgedTurnFailure(process: foreground.instance, failedAt: failedAt)
-        if !quotaHandoffLog.hasMade(handoff, taskID: task.id) {
-            switch pty.turnFailureCause(of: foreground, snapshot: snapshot) {
-            case .usageLimit(let at): judged.limitReachedAt = at
-            case .other: break
-            case .unrecorded: guard now - failedAt > JudgedTurnFailure.recordGrace else { return nil }
+        var judged = JudgedTurnFailure(process: foreground.instance, failedAt: failedAt, finding: .unrecorded(since: now))
+        if let last = judgedTurnFailures[task.id], last.process == judged.process, last.failedAt == failedAt { judged = last }
+        switch judged.finding {
+        case .cut(let at): return at
+        case .settled: return nil
+        case .unrecorded(let since):
+            if quotaHandoffLog.hasMade(handoff, taskID: task.id) {
+                judged.finding = .settled
+            } else {
+                switch pty.turnFailureCause(of: foreground, snapshot: snapshot) {
+                case .usageLimit(let at): judged.finding = .cut(at: at)
+                case .other: judged.finding = .settled
+                case .unrecorded: if now - since > JudgedTurnFailure.recordGrace { judged.finding = .settled }
+                }
             }
         }
         judgedTurnFailures = judgedTurnFailures.filter { id, _ in workspaces.contains { $0.id == id } }
         judgedTurnFailures[task.id] = judged
-        return judged.limitReachedAt
+        return if case .cut(let at) = judged.finding { at } else { nil }
     }
 
     /// Why `task` is no longer what `source` was chosen for, if anything.

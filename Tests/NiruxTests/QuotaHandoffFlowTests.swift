@@ -574,9 +574,15 @@ final class QuotaHandoffFlowTests: XCTestCase {
             shell.runQuotaHandoffs(snapshot: ProcessSnapshot(), now: Date().timeIntervalSince1970 + 60)
             try worker.record(limit)
             shell.updateSidebar()
-            XCTAssertFalse(shell.resumingTasks.contains(worker.task.id), "long after")
+            XCTAssertFalse(shell.resumingTasks.contains(worker.task.id), "long after the first look")
 
+            // Full only known minutes after the failure: the wait starts then.
+            plans(.init(.codex, used: 60), .init(.claude, used: 10), in: harness)
+            worker.pty.clock = { Date().addingTimeInterval(-120) }
             try failsUnexplained()
+            worker.pty.clock = { Date() }
+            plans(.init(.codex, used: 100), .init(.claude, used: 10), in: harness)
+            shell.updateSidebar()
             try worker.record(limit)
             shell.updateSidebar()
             worker.waitForAgent("claude")

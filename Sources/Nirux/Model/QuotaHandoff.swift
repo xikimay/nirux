@@ -138,8 +138,16 @@ enum QueuedHandoff: Equatable {
 struct JudgedTurnFailure: Equatable {
     let process: ProcessInstance
     let failedAt: TimeInterval
-    /// When the plan's limit cut it; nil when nothing more comes of it.
-    var limitReachedAt: TimeInterval?
+    var finding: Finding
+
+    enum Finding: Equatable {
+        /// The plan's limit cut it.
+        case cut(at: TimeInterval)
+        /// Codex's file didn't say why, first asked at `since`.
+        case unrecorded(since: TimeInterval)
+        /// Nothing more comes of it.
+        case settled
+    }
 
     /// How long Codex may take to write the end of a turn it said failed.
     static let recordGrace: TimeInterval = 10

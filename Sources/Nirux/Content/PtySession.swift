@@ -241,9 +241,10 @@ final class PtySession: @unchecked Sendable {
             return .usageLimit(at: failure.failedAt)
         }
         let rollouts = Set(NiruxShellView.rollouts(heldBy: foreground.instance, in: snapshot))
-        // An end from before Codex last said it works is an earlier turn's.
+        // An end from well before Codex last said it works is an earlier
+        // turn's; Nirux may hear that word late.
         guard rollouts.count == 1, let path = rollouts.first, let end = CodexTurnEnd.last(inRolloutAt: path),
-              end.at + 0.001 >= state.machine.codexWorked?.at ?? 0 else { return .unrecorded }
+              end.at + 5 >= state.machine.codexWorked?.at ?? 0 else { return .unrecorded }
         return end.reachedUsageLimit ? .usageLimit(at: end.at) : .other
     }
 
