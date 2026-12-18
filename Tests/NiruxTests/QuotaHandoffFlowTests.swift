@@ -195,7 +195,7 @@ final class QuotaHandoffFlowTests: XCTestCase {
             worker.waitForAgent("claude")
             shell.updateSidebar()
             XCTAssertEqual(harness.terminalRestarts.count, 1)
-            XCTAssertFalse(harness.terminalRestarts[0].contains(draft), "Claude never reads it")
+            XCTAssertFalse(harness.terminalRestarts[0].contains(draft), "Claude doesn't get it")
         }
     }
 
@@ -232,7 +232,27 @@ final class QuotaHandoffFlowTests: XCTestCase {
                 shell.updateSidebar()
                 worker.waitForAgent("codex")
                 XCTAssertEqual(harness.terminalRestarts.count, 1)
-                XCTAssertFalse(harness.terminalRestarts[0].contains(draft))
+            }
+        }
+    }
+
+    /// One sent by then holds it as well, while another conversation calls
+    /// it off.
+    func testAMessageOrAnotherConversationDuringThePreparationIsNeverCut() throws {
+        for clears in [false, true] {
+            try withWorker(.claude) { worker in
+                let (harness, shell) = (worker.harness, worker.harness.shell)
+                plans(.init(.claude, used: 100), .init(.codex, used: 10), in: harness)
+                worker.hook(.userPromptSubmit)
+                worker.hook(.stop)
+                try worker.press()
+                XCTAssertTrue(shell.resumingTasks.contains(worker.task.id), "being prepared")
+                worker.hook(clears ? .sessionStart : .userPromptSubmit, source: clears ? "clear" : nil)
+                harness.waitUntil("the switch stood back") { !shell.resumingTasks.contains(worker.task.id) }
+                shell.updateSidebar()
+                XCTAssertTrue(harness.terminalRestarts.isEmpty)
+                XCTAssertEqual(worker.step, clears ? .now : .queued)
+                XCTAssertEqual(shell.toast?.message, clears ? "The task changed before the switch. Try again." : nil)
             }
         }
     }
@@ -243,19 +263,21 @@ final class QuotaHandoffFlowTests: XCTestCase {
         try withWorker(.claude) { worker in
             let (harness, shell) = (worker.harness, worker.harness.shell)
             let open = PlanFixture(.codex, used: 10)
-            let cases: [(target: PlanFixture, clears: Bool, reason: String)] = [
-                (.init(.codex, used: 100), false, "Codex is at its limit too"),
-                (.init(.codex, used: 10, age: 3600), false, "Nirux hasn’t read Codex’s limit lately"),
-                (open, true, "its conversation changed")
+            let full = PlanFixture(.claude, used: 100)
+            let cases: [(source: PlanFixture, target: PlanFixture, clears: Bool, reason: String)] = [
+                (full, .init(.codex, used: 100), false, "Codex is at its limit too"),
+                (full, .init(.codex, used: 10, age: 3600), false, "Nirux hasn’t read Codex’s limit lately"),
+                (.init(.claude, used: 5), open, false, "Claude has room again"),
+                (full, open, true, "its conversation changed")
             ]
             worker.hook(.userPromptSubmit)
             worker.hook(.stop)
-            for (target, clears, reason) in cases {
-                plans(.init(.claude, used: 100), open, in: harness)
+            for (source, target, clears, reason) in cases {
+                plans(full, open, in: harness)
                 worker.pty.sendRaw("Keep this")
                 try worker.press()
                 XCTAssertEqual(worker.step, .queuedOnDraft)
-                plans(.init(.claude, used: 100), target, in: harness)
+                plans(source, target, in: harness)
                 shell.updateSidebar()
                 XCTAssertEqual(worker.step, .queuedOnDraft, "the draft still holds it")
                 if clears {

@@ -44,6 +44,7 @@ struct QuotaHandoff: Hashable {
     /// it did.
     func refusal(standings: [PlanStanding], now: TimeInterval) -> String? {
         if hasReset(by: now) { return "\(Self.name(from))’s limit has reset" }
+        if stopsAt == nil, standings.first(where: { $0.agent == from })?.hasRoom == true { return "\(Self.name(from)) has room again" }
         guard Self.isOpen(to, standings: standings) else { return "\(Self.name(to)) is at its limit too" }
         let isRead = standings.first { $0.agent == to }?.hasRoom == true
         return isRead || targetIsUnread ? nil : "Nirux hasn’t read \(Self.name(to))’s limit lately"
@@ -189,8 +190,8 @@ struct SidebarHandoffOffer: Hashable {
         let warning = switch step {
         case .background: " \(from)’s background commands stop, if any still run."
         case .afterDraft, .queuedOnDraft:
-            " Your draft stays in \(from)’s prompt: send it, and \(to) takes over when that turn ends. Erased by hand, it still counts: "
-                + "Resume with… in the task’s menu can discard it."
+            " Your draft stays in \(from)’s prompt, and \(to) doesn’t get it. Once you send it, \(to) takes over when that turn ends. "
+                + "Erased by hand, it still counts: Resume with… in the task’s menu can discard it."
         case .atTurnEnd where handoff.from == .codex: " Nirux can’t tell when Codex ends its turn on a question."
         default: ""
         }

@@ -195,18 +195,20 @@ extension NiruxShellView {
         let notes = cut ? ["\(from) stopped mid-turn: its last command may have run or not. Check its effects before you run anything again."] : []
         resumeTask(task, with: TaskAgentChoice(agent: handoff.to, model: nil), notes: notes, stillAllowed: { [weak self, weak column] in
             guard let self, let column else { return false }
-            let moment = Self.handoffMoment(of: column, snapshot: ProcessSnapshot())
+            let snapshot = ProcessSnapshot()
+            let moment = Self.handoffMoment(of: column, snapshot: snapshot)
             guard moment != .gone, !column.isRestartingShell else { return true }
-            return (byUser ? moment.allowsUser : moment == .atRest(interrupted: true))
+            return column.pty?.agentChangedConversation(since: since, snapshot: snapshot) == false && (byUser ? moment.allowsUser : moment == .atRest(interrupted: true))
                 && handoff.refusal(standings: planStandings, now: Date().timeIntervalSince1970) == nil
         }) { [weak self, weak task, weak column] message, failed in
             guard let self, let task else { return }
             if failed, let column {
-                switch Self.handoffMoment(of: column, snapshot: ProcessSnapshot()) {
+                let snapshot = ProcessSnapshot()
+                switch Self.handoffMoment(of: column, snapshot: snapshot) {
                 case .gone:
                     quotaHandoffs[task.id] = .failed(handoff, column: column.id)
-                case .draft:
-                    // Typed meanwhile, so nothing was stopped: the switch waits for it.
+                case .draft, .busy where column.pty?.agentChangedConversation(since: since, snapshot: snapshot) == false:
+                    // Typed or sent meanwhile, so nothing was stopped: the switch waits for it.
                     if byUser { quotaHandoffs[task.id] = .queued(handoff, column: column.id, since: since) }
                     else { quotaHandoffLog.giveBack(handoff, taskID: task.id) }
                     return updateSidebar()
