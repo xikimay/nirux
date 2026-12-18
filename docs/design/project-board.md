@@ -837,8 +837,8 @@ pull request.
   (each next one starts as one ends), until the sheet closes:
   `gh auth status`, `rate_limit`, whether the base needs GitHub's merge queue,
   the post-merge runs on the base; then each pull request's snapshot, its title
-  and first 100 files (GraphQL, which gives a renamed file's new path only: REST's list of files adds
-  the old ones, section 3.11),
+  and first 100 files (Train reads further and REST adds rename sources,
+  section 3.11),
   the checks of its head, its comparison with the base and its worktrees.
   Nothing is guessed: a pull request that couldn't be read, a head GitHub can't
   compare, a worktree that can't be checked is left out; checks, files or a
@@ -859,7 +859,7 @@ pull request.
   request's worktree (it joins; the queue waits for it before merging, up to
   10 minutes), a red check that isn't required (the
   queue never merges with one), a required check that ended skipped or neutral,
-  more than 100 changed files. "The last post-merge run" is the last completed
+  an incomplete file list. "The last post-merge run" is the last completed
   one. Nothing that can join refuses Start too.
 - **Nightlies**: one per merge. A dry run says how many a real queue would
   publish, and that it publishes none. Another post-merge workflow is said to
@@ -1133,15 +1133,18 @@ start for two moved files.
 - **What stays as before.** A cancellation without that proof (someone
   cancelled it, a timeout, a job that can't be read) runs again once, then
   stops and closes the train. A failed test goes to the triage or splits.
-- **Renamed files.** GraphQL's `files` names a renamed file's new path only,
-  so such a pull request had unknown paths: no Express, no Lead start. The
-  details read now completes it from REST (`pulls/<n>/files`, each file's
-  `previous_filename`), and takes the result only when the list is whole (at
-  most 100 files, as many as `changedFiles`, the names GraphQL gave, none
-  twice, every status known, every rename with its old path) and a read made
-  after it finds the same head. The old paths then count like the new ones,
-  for `.github/workflows/` and for what two pull requests share. Anything
-  short of that keeps the confirmation.
+- **Changed files.** For a Train start or addition, Nirux follows GraphQL
+  cursors in pages of 100 up to 3,000 files per PR. Each page must agree on
+  PR number, head, diff base, target branch, live tip and file count. A rename
+  requires a matching REST list with the old paths. After multiple pages or
+  a rename, Nirux checks the PR revision and count again. Other cadences
+  keep the 100-file limit.
+- **When the target advances.** Each PR keeps its own diff base. The live
+  target tip must stay the same across snapshots, pages and comparisons for
+  the group. When it differs from a PR's diff base, the Lead also checks
+  every path in the comparison against that tip. At 300 files GitHub may
+  truncate this second list. That limit, uncertain reads or workflow changes
+  in either list (including a rename's old path) require Board confirmation.
 
 ## 4. Guardrails
 

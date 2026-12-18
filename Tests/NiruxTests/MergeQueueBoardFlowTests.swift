@@ -212,9 +212,10 @@ final class MergeQueueBoardFlowTests: XCTestCase {
         try withBoard(queueClient: client) { shell, board in
             var green = MQ.World()
             for (number, head) in [(12, Self.a), (14, Self.b)] {
-                green.pullRequests[number] = MQ.pullRequest(number, head: head)
+                green.pullRequests[number] = MQ.pullRequest(number, head: head, diffBase: green.mainTip, baseTip: green.mainTip)
                 green.details[number] = MergeQueue.PullRequestDetails(title: "Change \(number)", files: ["Sources/\(number).swift"],
-                                                                     hasMoreFiles: false, head: head, baseBranch: "main", allPathsKnown: true)
+                    hasMoreFiles: false, head: head, baseBranch: "main", allPathsKnown: true,
+                    changedFiles: 1, number: number, diffBase: green.mainTip, baseTip: green.mainTip)
                 green.checks[head] = MQ.checks(MQ.checkRun(id: number))
             }
             green.baseRuns = [MQ.run(1, head: Self.a)]
@@ -225,6 +226,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             XCTAssertFalse(started.isError, started.text)
             let queue = shell.mergeQueue(projectID: board.projectID, repository: MQ.widgets)
             XCTAssertEqual(queue.engine?.cadence, .train)
+            XCTAssertTrue(client.reads.contains(.pullRequestDetails(14, cadence: .train)))
             try body(shell, board, queue, client)
             XCTAssertTrue(queue.isRunning, String(describing: queue.engine?.phase))
             XCTAssertEqual(queue.engine.map { engine in engine.riders.map { engine.entries[$0].number } }, [14], "the train keeps its batch")
@@ -252,6 +254,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             XCTAssertFalse(added.isError, added.text)
             XCTAssertTrue(added.text.hasPrefix("acme/widgets's running queue has #12 for the train after the one running"), added.text)
             XCTAssertEqual(queue.engine?.entries.map(\.number), [14, 12])
+            XCTAssertTrue(client.reads.contains(.pullRequestDetails(12, cadence: .train)))
             XCTAssertEqual(queue.selection, [14, 12])
             XCTAssertEqual(queue.engine?.addedByLead, true, "its own too, whoever started it")
 
