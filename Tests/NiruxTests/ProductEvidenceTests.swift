@@ -446,8 +446,8 @@ final class ProductEvidenceTests: XCTestCase {
             XCTAssertNotNil(action("Deliver…"), "nothing asks for the merge yet")
             view.edit(view.selected)
             try answer(harness, "Save") { root in
-                let wait = UIFlowHarness.descendant(of: root, as: NSPopUpButton.self) { $0.accessibilityLabel() == "Before delivery, also wait for" }
-                XCTAssertEqual(wait?.itemTitles, ["Nothing else", "The merge"], "no nightly comes from this repository")
+                let wait = UIFlowHarness.descendant(of: root, as: NSPopUpButton.self) { $0.accessibilityLabel() == "Delivery requires" }
+                XCTAssertEqual(wait?.itemTitles, ["No extra check", "The merge"], "no nightly comes from this repository")
                 try XCTUnwrap(wait).selectItem(withTitle: "The merge")
             }
             XCTAssertEqual(view.selected?.brief.fact, .merged)

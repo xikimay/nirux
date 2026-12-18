@@ -231,7 +231,7 @@ extension NiruxShellView {
         }
         let path = plan.directory
         // Checkout hooks and large repositories can take a while.
-        showToast("Bringing the worktree back at \(path.abbreviatedPath())…")
+        showToast("Restoring worktree at \(path.abbreviatedPath())…")
         sessionResume.queue(for: record).async {
             let recreation = AgentSessionResume.recreateWorktree(at: path, ref: ref, mainCheckout: mainCheckout)
             // A failing post-checkout hook leaves the worktree behind.
@@ -244,11 +244,11 @@ extension NiruxShellView {
                     // plan from what is there now (its branch may differ).
                     return planResume(record, spaceID: spaceID, asTask: asTask)
                 case .done:
-                    showToast("The worktree is back at \(path.abbreviatedPath())")
+                    showToast("Restored worktree at \(path.abbreviatedPath())")
                 case .failed(let error):
                     guard isBack else {
                         sessionResume.inFlight.remove(record.key)
-                        return showToast("Couldn’t bring the worktree back: \(error)", tone: .error)
+                        return showToast("Couldn’t restore worktree: \(error)", tone: .error)
                     }
                     showToast("The worktree is back, but git reported: \(error)", tone: .error)
                 }

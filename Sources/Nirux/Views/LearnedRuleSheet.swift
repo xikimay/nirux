@@ -207,7 +207,7 @@ final class LearnedRuleSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate 
 
         let isProposal: Bool
         if case .proposal = origin { isProposal = true } else { isProposal = false }
-        titleLabel.stringValue = isProposal ? "The Lead Proposes a Rule" : "Add a Rule to the Brief"
+        titleLabel.stringValue = isProposal ? "The Lead Proposes a Rule" : "Add Rule to Brief"
         titleLabel.font = Theme.Font.title
         titleLabel.textColor = Theme.Color.textPrimary
         y -= 18

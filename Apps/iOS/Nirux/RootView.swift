@@ -27,7 +27,7 @@ struct RootView: View {
                 }
             case .scanning: ScanView(phone: phone)
             case .claiming: WaitView(title: "Pairing…", code: nil, cancel: phone.cancel)
-            case .waiting(let code): WaitView(title: "Check the code on your Mac", code: code, cancel: phone.cancel)
+            case .waiting(let code): WaitView(title: "Compare codes", code: code, cancel: phone.cancel)
             }
         }
         .background {
@@ -63,22 +63,46 @@ struct RootView: View {
     }
 }
 
+private enum Pairing {
+    static let scan = "Scan QR Code"
+    static let instructions = "Choose Pair iPhone\nMac · Settings › Nirux Cloud › Devices\nWindows · Nirux Cloud"
+}
+
 private struct UnpairedView: View {
     let scan: () -> Void
 
     var body: some View {
-        VStack(spacing: 20) {
-            Spacer()
+        PairingPage {
             Text("Nirux").font(.largeTitle.bold())
-            Text("Pair this iPhone with Nirux on your Mac: open Settings › Nirux Cloud › Devices and choose Add a Device…")
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
-            Spacer()
-            Button("Scan the Code", systemImage: "qrcode.viewfinder", action: scan)
+            Text("View and answer shared tasks.")
+            Text(Pairing.instructions).foregroundStyle(.secondary)
+        } action: {
+            Button(Pairing.scan, systemImage: "qrcode.viewfinder", action: scan)
                 .buttonStyle(.glassProminent)
                 .controlSize(.large)
         }
-        .padding(32)
+    }
+}
+
+private struct PairingPage<Content: View, Action: View>: View {
+    @ViewBuilder let content: () -> Content
+    @ViewBuilder let action: () -> Action
+
+    var body: some View {
+        GeometryReader { area in
+            ScrollView {
+                VStack(spacing: 20) {
+                    Spacer()
+                    content()
+                    Spacer()
+                    action()
+                }
+                .multilineTextAlignment(.center)
+                .padding(24)
+                .frame(maxWidth: .infinity, minHeight: area.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
     }
 }
 
@@ -98,27 +122,29 @@ private struct ScanView: View {
                     QRScanner(read: read) { note = "The camera didn’t start: \($0.localizedDescription)" }
                         .ignoresSafeArea()
                         .overlay(alignment: .bottom) {
-                            Text(note ?? "On your Mac, open Settings › Nirux Cloud › Devices and choose Add a Device…")
+                            Text(note ?? "Scan the code shown in Nirux on your computer.")
                                 .multilineTextAlignment(.center)
                                 .padding().glassEffect(in: .rect(cornerRadius: 22)).padding()
                         }
                 } else {
-                    VStack(spacing: 16) {
-                        Text("On your Mac, open Settings › Nirux Cloud › Devices and choose Add a Device…")
-                            .multilineTextAlignment(.center)
-                        Text(camera == false ? "Nirux needs the camera to scan the code: allow it in Settings › Apps › Nirux." : "This device can’t scan codes.")
-                            .multilineTextAlignment(.center)
-                        #if targetEnvironment(simulator)
-                        TextField("nirux://pair?…", text: $pasted).textFieldStyle(.roundedBorder)
-                        Button("Pair") { _ = read(pasted) }.disabled(pasted.isEmpty)
-                        if let note { Text(note).foregroundStyle(.orange) }
-                        #endif
+                    ScrollView {
+                        VStack(spacing: 16) {
+                            Text(Pairing.instructions)
+                            Text(camera == false ? "Allow camera access in Settings › Apps › Nirux." : "This device can’t scan codes.")
+                            #if targetEnvironment(simulator)
+                            TextField("nirux://pair?…", text: $pasted).textFieldStyle(.roundedBorder)
+                            Button("Pair") { _ = read(pasted) }.disabled(pasted.isEmpty)
+                            if let note { Text(note).foregroundStyle(.orange) }
+                            #endif
+                        }
+                        .multilineTextAlignment(.center)
+                        .padding(24)
                     }
-                    .padding(32)
+                    .scrollBounceBehavior(.basedOnSize)
                 }
             }
             .task { camera = await AVCaptureDevice.requestAccess(for: .video) }
-            .navigationTitle("Scan the Code")
+            .navigationTitle(Pairing.scan)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Cancel", role: .cancel, action: phone.cancel) }
         }
@@ -130,7 +156,7 @@ extension ScanView {
     private func read(_ text: String) -> Bool {
         if phone.scanned(text) { return true }
         if text.lowercased().hasPrefix("nirux:") {
-            note = "This Nirux code isn’t a pairing code this iPhone reads: update Nirux on your Mac and here."
+            note = "Unrecognized pairing code. Update Nirux on both devices."
         }
         return false
     }
@@ -142,22 +168,22 @@ private struct WaitView: View {
     let cancel: (() -> Void)?
 
     var body: some View {
-        VStack(spacing: 20) {
-            Spacer()
+        PairingPage {
             Text(title).font(.title2.bold())
             if let code {
-                Text(code).font(.system(size: 48, weight: .semibold, design: .monospaced)).kerning(6)
-                Text("If your Mac shows the same code, choose Allow there.")
-                    .multilineTextAlignment(.center)
+                Text(code)
+                    .font(.system(size: 48, weight: .semibold, design: .monospaced)).kerning(6)
+                    .lineLimit(1).minimumScaleFactor(0.6)
+                    .accessibilityLabel(code.map(String.init).joined(separator: " "))
+                Text("On your computer, choose Allow only if both codes match.")
                     .foregroundStyle(.secondary)
             } else {
                 ProgressView()
             }
-            Spacer()
+        } action: {
             if let cancel {
                 Button("Cancel", role: .cancel, action: cancel).buttonStyle(.glass)
             }
         }
-        .padding(32)
     }
 }

@@ -170,6 +170,7 @@ final class SidebarView: NSView {
         didSet {
             if !isExpanded { finishComposing() }
             if isExpanded != oldValue { taskPreview.dismissHover() }
+            railFade = nil
             isRailHidden = false
             // Reset on each switch so the new mode follows the active
             // workspace instead of staying at whatever offset was left.
@@ -733,13 +734,16 @@ final class SidebarView: NSView {
         return hasher.finalize()
     }
 
-    /// Fade the rail out, then call completion: the sidebar widens empty
-    /// and the cards come in once it's wide.
-    func fadeOutRail(completion: @escaping () -> Void) {
-        guard let bitmapRep = bitmapImageRepForCachingDisplay(in: bounds) else {
-            completion()
-            return
-        }
+    private var railFade: CALayer? {
+        didSet { oldValue?.removeFromSuperlayer() }
+    }
+
+    /// The sidebar widens empty and the cards come in once it's wide.
+    func fadeOutRail(
+        afterCommit: @MainActor (CFTimeInterval, @escaping @MainActor () -> Void) -> Void = { ColumnState.afterCommit($0, $1) },
+        completion: @escaping @MainActor () -> Void
+    ) {
+        guard animates, let layer, let bitmapRep = bitmapImageRepForCachingDisplay(in: bounds) else { return completion() }
         cacheDisplay(in: bounds, to: bitmapRep)
 
         let fadeLayer = CALayer()
@@ -747,19 +751,15 @@ final class SidebarView: NSView {
         fadeLayer.contents = bitmapRep.cgImage
         // The picture may leave out the sidebar's own colour (the window's,
         // behind the rail), which the cards' takes over at once.
-        fadeLayer.backgroundColor = layer?.backgroundColor
-        layer?.addSublayer(fadeLayer)
+        fadeLayer.backgroundColor = layer.backgroundColor
+        railFade = fadeLayer
+        layer.addSublayer(fadeLayer)
 
         // Hide the rail so it doesn't show behind the fade, nor come back
         // while the sidebar widens.
         isRailHidden = true
         rebuildContent()
 
-        CATransaction.begin()
-        CATransaction.setCompletionBlock { [weak fadeLayer] in
-            fadeLayer?.removeFromSuperlayer()
-            completion()
-        }
         let anim = CABasicAnimation(keyPath: "opacity")
         anim.fromValue = 1.0
         anim.toValue = 0.0
@@ -767,7 +767,11 @@ final class SidebarView: NSView {
         anim.fillMode = .forwards
         anim.isRemovedOnCompletion = false
         fadeLayer.add(anim, forKey: "fadeOut")
-        CATransaction.commit()
+        afterCommit(anim.duration) { [weak self, weak fadeLayer] in
+            guard let self, let fadeLayer, railFade === fadeLayer else { return }
+            railFade = nil
+            completion()
+        }
     }
 
     var displayedWorkspaceInfos: [WorkspaceInfo] {
@@ -1207,7 +1211,7 @@ final class SidebarView: NSView {
             menu.addItem(.separator())
         }
         menu.addClosureItem(title: isAgent ? Self.renameAgentTitle : "Rename Workspace") { act(.rename) }
-        menu.addClosureItem(title: "View/Edit Context…") { act(.editContext) }
+        menu.addClosureItem(title: Self.contextTitle) { act(.editContext) }
         menu.addClosureItem(title: Self.addRuleTitle) { act(.addRuleToBrief) }
         // Apart, so a click aimed at the context doesn't close the workspace.
         menu.addItem(.separator())
@@ -1236,11 +1240,12 @@ final class SidebarView: NSView {
         id.flatMap { workspaceIndexForID?($0) }
     }
 
+    static let contextTitle = "Edit Context…"
     static let newSubtaskTitle = "New Sub-task…"
     static let sendOnlineTitle = "Send Online…"
     static let resumeHereTitle = "Resume Here"
     static let turnOffLeadTitle = "Turn Off Lead…"
-    static let addRuleTitle = "Add a Rule to the Brief…"
+    static let addRuleTitle = "Add Rule to Brief…"
     static let dismissQuestionTitle = "Dismiss Question"
     static let keepInTasksTitle = "Keep in Tasks"
 

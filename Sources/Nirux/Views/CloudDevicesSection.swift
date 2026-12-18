@@ -1,7 +1,7 @@
 import AppKit
 
-/// Settings › Nirux Cloud › Devices: the phones' service token, Add a
-/// Device…, and the phones paired with the server, each with Remove…. A
+/// Settings › Nirux Cloud › Devices: the phones' service token, Pair
+/// iPhone…, and the phones paired with the server, each with Remove…. A
 /// phone gets in with a token of its own, never the Mac's: its QR code
 /// carries the phones' one, which stays in the Keychain like the Mac's. The
 /// list asks the server only while the pane shows.
@@ -12,15 +12,17 @@ final class CloudDevicesSection: NSObject {
     let phoneIDField = NSTextField()
     let phoneSecretField = NSSecureTextField()
     let saveButton = NSButton(title: "Save", target: nil, action: nil)
-    let addButton = NSButton(title: "Add a Device…", target: nil, action: nil)
+    static let pairTitle = "Pair iPhone…"
+    let addButton = NSButton(title: CloudDevicesSection.pairTitle, target: nil, action: nil)
     let list = DeviceList()
     let statusLabel = SettingsForm.hint("")
     private(set) lazy var views = build()
     /// The section changed height: the window fits the pane again.
     var onResize: (() -> Void)?
     /// Asks before Remove…; tests answer for the user.
-    lazy var confirmRemove: (NiruxCloud.Device, @escaping (Bool) -> Void) -> Void = { [weak self] device, answer in
-        self?.askToRemove(device, answer: answer)
+    lazy var confirmRemove: (NSAlert, @escaping (Bool) -> Void) -> Void = { [weak self] alert, answer in
+        guard let window = self?.list.window else { return answer(false) }
+        alert.beginSheetModal(for: window) { answer($0 == .alertFirstButtonReturn) }
     }
     /// Shows the pairing sheet, false when no window shows the pane; tests keep it off screen.
     lazy var present: (DevicePairingSheet) -> Bool = { [weak self] sheet in
@@ -29,8 +31,13 @@ final class CloudDevicesSection: NSObject {
         return true
     }
     private(set) var sheet: DevicePairingSheet?
-    /// The phones the list shows, in its order.
-    private(set) var paired: [NiruxCloud.Device] = []
+    private struct Pairings {
+        let server: URL
+        let devices: [NiruxCloud.Device]
+    }
+
+    private var displayed: Pairings?
+    var paired: [NiruxCloud.Device] { displayed?.devices ?? [] }
 
     private let phones: any CloudTokenStore
     private let macs: any CloudTokenStore
@@ -52,8 +59,8 @@ final class CloudDevicesSection: NSObject {
     }
 
     /// The Mac's own client, once a server and its token are saved.
-    private func client() throws -> NiruxCloudClient {
-        guard let server = readServer() else {
+    private func client(for server: URL?) throws -> NiruxCloudClient {
+        guard let server else {
             throw Unready(errorDescription: "Connect to your server first: phones pair with the server this Mac uses.")
         }
         let token: NiruxCloud.ServiceToken?
@@ -70,6 +77,7 @@ final class CloudDevicesSection: NSObject {
 
     /// Connect or Disconnect above changed the server: its controls and phones.
     func serverChanged() {
+        render(nil, status: "")
         showControls()
         refresh()
     }
@@ -112,7 +120,7 @@ final class CloudDevicesSection: NSObject {
         guard sheet == nil else { return }
         let client: NiruxCloudClient
         do {
-            client = try self.client()
+            client = try self.client(for: readServer())
         } catch {
             return show(error.localizedDescription)
         }
@@ -138,12 +146,12 @@ final class CloudDevicesSection: NSObject {
     /// Lists the phones paired with the server, under `said` when the last request said something.
     func refresh(saying said: String = "") {
         listing?.cancel()
-        guard readServer() != nil else { return render([], status: said) }
+        guard let server = readServer() else { return render(nil, status: said) }
         let client: NiruxCloudClient
         do {
-            client = try self.client()
+            client = try self.client(for: server)
         } catch {
-            return render([], status: said.isEmpty ? error.localizedDescription : said)
+            return render(nil, status: said.isEmpty ? error.localizedDescription : said)
         }
         listing = Task { [weak self] in
             let found: (paired: [NiruxCloud.Device], status: String)
@@ -157,33 +165,37 @@ final class CloudDevicesSection: NSObject {
             } catch {
                 found = ([], "Nirux couldn’t list the phones. " + NiruxCloud.diagnosis(of: error, server: client.server))
             }
-            guard !Task.isCancelled else { return }
-            self?.render(found.paired, status: said.isEmpty ? found.status : said)
+            guard !Task.isCancelled, let self, readServer() == client.server else { return }
+            render(Pairings(server: client.server, devices: found.paired), status: said.isEmpty ? found.status : said)
         }
     }
 
-    func remove(_ device: NiruxCloud.Device) {
-        confirmRemove(device) { [weak self] confirmed in
-            guard confirmed, let self else { return }
+    @objc func removeAction(_ sender: NSButton) {
+        guard let server = displayed?.server, server == readServer(), sender.isDescendant(of: list),
+              let device = paired.first(where: { $0.id == sender.identifier?.rawValue }) else { return }
+        let name = label(for: device)
+        let alert = NSAlert()
+        alert.messageText = "Remove “\(name)” from \(NiruxCloud.name(server))?"
+        alert.informativeText = "Access to all spaces on this server ends immediately. Pair again with a new QR code to restore it."
+        alert.addButton(withTitle: "Remove")
+        alert.addButton(withTitle: "Cancel")
+        confirmRemove(alert) { [weak self] confirmed in
+            guard confirmed, let self, server == readServer(), sender.isDescendant(of: list) else { return }
             let client: NiruxCloudClient
             do {
-                client = try self.client()
+                client = try self.client(for: server)
             } catch {
                 return self.show(error.localizedDescription)
             }
             self.ask {
                 _ = try await client.removeDevice(device.id)
                 return ""
-            } failure: { "\(device.name ?? "The phone") wasn’t removed. " + $0 }
+            } failure: { "\(name) wasn’t removed. " + $0 }
         }
     }
 
     @objc func saveAction(_ sender: Any?) { savePhonesToken() }
     @objc func addAction(_ sender: Any?) { addDevice() }
-
-    @objc func removeAction(_ sender: NSButton) {
-        paired.first { $0.id == sender.identifier?.rawValue }.map(remove)
-    }
 
     /// A request that runs to its end, never cancelled; then the list again, under what it said.
     private func ask(_ request: @escaping @Sendable () async throws -> String, failure: @escaping (String) -> String) {
@@ -199,27 +211,23 @@ final class CloudDevicesSection: NSObject {
         }
     }
 
-    private func askToRemove(_ device: NiruxCloud.Device, answer: @escaping (Bool) -> Void) {
-        guard let window = list.window else { return answer(false) }
-        let alert = NSAlert()
-        alert.messageText = "Remove “\(device.name ?? "this phone")”?"
-        alert.informativeText = "It loses access to Nirux Cloud at once. To pair it again, add it with a new QR code."
-        alert.addButton(withTitle: "Remove")
-        alert.addButton(withTitle: "Cancel")
-        alert.beginSheetModal(for: window) { answer($0 == .alertFirstButtonReturn) }
-    }
-
     // MARK: - Showing
+
+    private func label(for device: NiruxCloud.Device) -> String {
+        let duplicate = paired.contains { $0.id != device.id && $0.pairingName == device.pairingName }
+        return duplicate ? device.leadLabel : device.pairingName
+    }
 
     private func show(_ status: String) {
         statusLabel.stringValue = status
         onResize?()
     }
 
-    private func render(_ devices: [NiruxCloud.Device], status: String) {
-        paired = devices
+    private func render(_ pairings: Pairings?, status: String) {
+        displayed = pairings
         list.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        for device in devices {
+        for device in paired {
+            let name = label(for: device)
             let since = device.approvedAt.flatMap(DevicePairingSheet.date).map {
                 " · paired " + $0.formatted(date: .abbreviated, time: .omitted)
             } ?? ""
@@ -227,8 +235,10 @@ final class CloudDevicesSection: NSObject {
             remove.bezelStyle = .rounded
             remove.controlSize = .small
             remove.identifier = NSUserInterfaceItemIdentifier(device.id)
-            remove.setAccessibilityLabel("Remove \(device.name ?? "phone")")
-            let row = NSStackView(views: [NSTextField(labelWithString: (device.name ?? "Phone") + since), remove])
+            remove.setAccessibilityLabel("Remove \(name)")
+            let title = NSTextField(wrappingLabelWithString: name + since)
+            title.preferredMaxLayoutWidth = 390
+            let row = NSStackView(views: [title, remove])
             row.spacing = 8
             list.addArrangedSubview(row)
         }
@@ -270,13 +280,14 @@ final class CloudDevicesSection: NSObject {
         return [
             SettingsForm.header("Devices"),
             SettingsForm.hint(
-                "Pair your iPhone with this server: Add a Device… shows a QR code to scan with the Nirux app, then you "
-                    + "allow it here once both screens show the same code. Phones get in with a service token of their "
-                    + "own, never this Mac’s: make a second one in Zero Trust › Access › Service credentials, add it to "
-                    + "the same Service Auth policy, set it on the server (nirux-cloud’s deploy/README.md, Phones), "
-                    + "then enter it here. When this pane opens, Nirux asks the server which phones are paired."
+                "Use a separate phone token, never this Mac’s. Add it to the same Service Auth policy and configure it on "
+                    + "the server (deploy/README.md, Phones). This pane requests the paired phones list."
             ),
-            grid, buttons, list, statusLabel
+            grid, buttons,
+            SettingsForm.hint(
+                "Pairing lets an iPhone view and answer shared tasks. Share the Lead thread separately in Space Settings › Defaults."
+            ),
+            list, statusLabel
         ]
     }
 }

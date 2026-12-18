@@ -1,7 +1,7 @@
 import AppKit
 import CoreImage.CIFilterBuiltins
 
-/// Add a Device…: a sheet on Settings that asks the server for a pairing,
+/// Pair iPhone…: a sheet on Settings that asks the server for a pairing,
 /// shows it as a QR code for the iPhone, then, once a phone claims it, the
 /// code both screens show with Allow and Deny (nirux-cloud's
 /// specs/Pairing.tla). Closing it before Allow cancels the pairing.
@@ -275,15 +275,14 @@ final class DevicePairingSheet: NSObject {
         var shown: NSImage?
         switch stage {
         case .asking:
-            (title, detail) = ("Add a Device", "Asking \(NiruxCloud.name(client.server)) for a pairing…")
+            (title, detail) = ("Pair iPhone", "Requesting a code from \(NiruxCloud.name(client.server))…")
         case .showing(let pairing, let expiresAt):
             if qr?.url != pairing.url { qr = (pairing.url, Self.qrImage(pairing.url.absoluteString)) }
             shown = qr?.image
             let left = max(0, Int(expiresAt.timeIntervalSinceNow.rounded()))
             (title, detail) = (
-                "Scan with your iPhone",
-                "Open Nirux on your iPhone, tap Scan the Code, and scan this code there: never with another app. "
-                    + "It works once, for \(left / 60):\(String(format: "%02d", left % 60)) more."
+                "Scan in Nirux on your iPhone",
+                "Use Scan QR Code in Nirux only. This single-use code expires in \(left / 60):\(String(format: "%02d", left % 60))."
             )
         case .claimed(let device, _), .answered(let device, _):
             code = device.code.map { "\($0.prefix(3)) \($0.dropFirst(3))" } ?? ""
@@ -297,23 +296,22 @@ final class DevicePairingSheet: NSObject {
                 detail = "\(note) Answer again only if your iPhone still shows the same code."
                 buttons.allow = true
             default:
-                detail = "Allow it only if your iPhone shows the same code. It can then follow and answer your tasks on \(name), "
-                    + "until you remove it here."
+                detail = "Allow only if both codes match. This iPhone can view and answer shared tasks on \(name) until removed."
                 buttons.allow = true
             }
         case .paired(let name):
-            (title, detail) = ("Paired", "\(name) can now reach \(NiruxCloud.name(client.server)).")
+            (title, detail) = ("Paired", "\(name) can access shared tasks on \(NiruxCloud.name(client.server)). Lead threads need separate approval.")
             buttons.close = "Done"
         case .denied:
-            (title, detail) = ("Denied", "That phone didn’t pair. The code it scanned no longer works.")
+            (title, detail) = ("Denied", "This iPhone didn’t pair. The code is no longer valid.")
             buttons = (false, true, "Close")
         case .ended:
-            (title, detail) = ("The pairing ended", "No phone was allowed in time, or the pairing was removed: show a new code to try again.")
+            (title, detail) = ("The pairing ended", "Pairing expired or was removed. Request a new code.")
             buttons = (false, true, "Close")
         case .unanswered(let reason):
             (title, detail) = (
                 "No answer from \(NiruxCloud.name(client.server))",
-                "\(reason) It may have taken your answer: Devices lists the phones it let in."
+                "\(reason) Your answer may have arrived. Check Devices before retrying."
             )
             buttons.close = "Close"
         case .failed(let reason):

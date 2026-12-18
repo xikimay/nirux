@@ -47,6 +47,7 @@ final class CloudDevicesTests: XCTestCase {
         XCTAssertEqual(code.token, phones, "the QR code carries the phones' token, never the Mac's")
         XCTAssertEqual(NiruxCloud.PairingCode(url: code.url), code)
         XCTAssertNotNil(sheet.qrView.image)
+        XCTAssertTrue(sheet.detailLabel.stringValue.contains("Scan QR Code"))
         XCTAssertTrue(sheet.allowButton.isHidden)
         section.addDevice()
         XCTAssertEqual(server.requests.filter { $0.httpMethod == "POST" && $0.url?.path == "/devices" }.count, 1, "one pairing at a time")
@@ -54,6 +55,8 @@ final class CloudDevicesTests: XCTestCase {
         server.device = .claimed
         waitUntil("the claim, now \(sheet.stage)") { if case .claimed = sheet.stage { true } else { false } }
         XCTAssertEqual(sheet.codeLabel.stringValue, "123 456")
+        XCTAssertTrue(sheet.detailLabel.stringValue.contains("only if both codes match"))
+        XCTAssertTrue(sheet.detailLabel.stringValue.contains("answer shared tasks on nirux.example.com"))
         XCTAssertEqual(sheet.titleLabel.stringValue, "“Test iPhone” wants to pair")
         XCTAssertFalse(sheet.allowButton.isHidden || sheet.denyButton.isHidden)
         XCTAssertEqual(sheet.allowButton.keyEquivalent, "", "a stray Return never lets a phone in")
@@ -334,18 +337,81 @@ final class CloudDevicesTests: XCTestCase {
         XCTAssertEqual(section.list.arrangedSubviews.count, 1)
         var answers = [false, true]
         section.confirmRemove = { _, answer in answer(answers.removeFirst()) }
-        let phone = try XCTUnwrap(section.paired.first)
-        section.remove(phone)
+        let first = try removeButton(in: section)
+        first.performClick(nil)
         section.refresh()
-        waitUntil("the second list") { server.requests.filter { $0.url?.path == "/devices" }.count == 2 }
+        waitUntil("the second list") { !first.isDescendant(of: section.list) }
         XCTAssertFalse(server.requests.contains { $0.httpMethod == "DELETE" }, "not without the user's word")
 
-        section.remove(phone)
+        try removeButton(in: section).performClick(nil)
         waitUntil("the list, now “\(section.statusLabel.stringValue)”") {
             section.paired.isEmpty && section.statusLabel.stringValue == "No phone paired yet."
         }
         XCTAssertTrue(server.requests.contains { $0.httpMethod == "DELETE" && $0.url?.path == "/devices/dev_0000000001" })
         XCTAssertTrue(section.list.arrangedSubviews.isEmpty)
+    }
+
+    @MainActor
+    func testSwitchingServersInvalidatesOldButtonsAndOpenConfirmationsEvenWithTheSameIDs() throws {
+        var current = address
+        let other = try XCTUnwrap(URL(string: "https://other.invalid"))
+        let (section, server, stores) = try devices(namesake: true, readServer: { current })
+        try stores.macs.save(mac, for: other)
+        server.device = .approved
+        section.refresh()
+        waitUntil("first server’s pairings") { section.paired.count == 2 }
+        let old = try removeButton(in: section)
+        var confirmation: ((Bool) -> Void)?
+        section.confirmRemove = { alert, answer in
+            XCTAssertTrue(alert.messageText.contains(NiruxCloud.name(current)))
+            confirmation = answer
+        }
+        old.performClick(nil)
+        let confirmOld = try XCTUnwrap(confirmation)
+        confirmation = nil
+        current = other
+        section.serverChanged()
+        XCTAssertTrue(section.paired.isEmpty)
+        XCTAssertTrue(section.list.arrangedSubviews.isEmpty)
+        section.removeAction(old)
+        XCTAssertNil(confirmation)
+        waitUntil("second server’s pairings") { section.paired.count == 2 }
+        let fresh = try removeButton(in: section)
+        XCTAssertEqual(old.identifier, fresh.identifier)
+        old.performClick(nil)
+        XCTAssertNil(confirmation)
+        confirmOld(true)
+        fresh.performClick(nil)
+        try XCTUnwrap(confirmation)(true)
+        waitUntil("the second server lost only its second pairing") { section.paired.map(\.id) == ["dev_9000000001"] }
+        let removed = server.requests.filter { $0.httpMethod == "DELETE" }
+        XCTAssertEqual(removed.compactMap { $0.url?.absoluteString }, ["https://other.invalid/devices/dev_0000000001"])
+    }
+
+    @MainActor
+    func testRemoveDistinguishesTwoPhonesWithTheSameNameAndDate() throws {
+        let (section, server, _) = try devices(namesake: true)
+        server.device = .approved
+        section.refresh()
+        waitUntil("both pairings") { section.paired.count == 2 }
+        let ids = ["dev_9000000001", "dev_0000000001"]
+        let buttons = try section.list.arrangedSubviews.enumerated().map { index, view in
+            let row = try XCTUnwrap(view as? NSStackView)
+            let label = try XCTUnwrap(row.arrangedSubviews.first as? NSTextField)
+            let remove = try XCTUnwrap(row.arrangedSubviews.last as? NSButton)
+            let name = "Test iPhone · \(ids[index])"
+            XCTAssertTrue(label.stringValue.hasPrefix(name))
+            XCTAssertEqual(remove.accessibilityLabel(), "Remove \(name)")
+            return remove
+        }
+        section.confirmRemove = { alert, answer in
+            XCTAssertEqual(alert.messageText, "Remove “Test iPhone · dev_0000000001” from nirux.example.com?")
+            XCTAssertTrue(alert.informativeText.contains("all spaces"))
+            answer(true)
+        }
+        try XCTUnwrap(buttons.last).performClick(nil)
+        waitUntil("only the first pairing remains") { section.paired.map(\.id) == [ids[0]] }
+        XCTAssertEqual(server.requests.filter { $0.httpMethod == "DELETE" }.compactMap { $0.url?.path }, ["/devices/\(ids[1])"])
     }
 
     @MainActor
@@ -363,7 +429,7 @@ final class CloudDevicesTests: XCTestCase {
     }
 
     /// A server from before phones (protocol 4 has steps, not pairing): Devices
-    /// and Add a Device… say to update it, and ask it nothing it lacks.
+    /// and Pair iPhone… say to update it, and ask it nothing it lacks.
     @MainActor
     func testAnOlderServerAsksForAnUpdate() throws {
         let (section, server, _) = try devices()
@@ -385,22 +451,30 @@ final class CloudDevicesTests: XCTestCase {
 
     // MARK: - Helpers
 
+    @MainActor
+    private func removeButton(in section: CloudDevicesSection) throws -> NSButton {
+        let row = try XCTUnwrap(section.list.arrangedSubviews.last as? NSStackView)
+        return try XCTUnwrap(row.arrangedSubviews.last as? NSButton)
+    }
+
     /// The section on its own, the Mac connected, the phones' token saved
     /// unless not `phonesSaved`; `PairingServer` answers.
     @MainActor
-    private func devices(phonesSaved: Bool = true) throws -> (CloudDevicesSection, PairingServer, (macs: MemoryTokens, phones: MemoryTokens)) {
+    private func devices(
+        phonesSaved: Bool = true, namesake: Bool = false, readServer: (() -> URL?)? = nil
+    ) throws -> (CloudDevicesSection, PairingServer, (macs: MemoryTokens, phones: MemoryTokens)) {
         let stores = (macs: MemoryTokens(), phones: MemoryTokens())
         try stores.macs.save(mac, for: address)
         if phonesSaved { try stores.phones.save(phones, for: address) }
-        let server = PairingServer()
-        let section = CloudDevicesSection(phones: stores.phones, macs: stores.macs, readServer: { [address] in address }) {
+        let server = PairingServer(namesake: namesake)
+        let section = CloudDevicesSection(phones: stores.phones, macs: stores.macs, readServer: readServer ?? { [address] in address }) {
             NiruxCloudClient(server: $0, token: $1, transport: server.answer)
         }
         _ = section.views
         return (section, server, stores)
     }
 
-    /// Add a Device…, with the sheet kept off screen, once it shows the QR code.
+    /// Pair iPhone…, with the sheet kept off screen, once it shows the QR code.
     @MainActor
     private func openSheet(_ section: CloudDevicesSection) throws -> DevicePairingSheet {
         var shown: DevicePairingSheet?
@@ -421,7 +495,7 @@ final class CloudDevicesTests: XCTestCase {
         func delete(for server: URL) throws { kept[server] = nil }
     }
 
-    /// nirux-cloud's pairing routes, for one pairing in the state a test sets.
+    /// nirux-cloud's pairing routes, with an optional second phone of the same name.
     private final class PairingServer: @unchecked Sendable {
         enum Stage: String { case offered, claimed, approved, denied, expired, revoked }
 
@@ -441,6 +515,12 @@ final class CloudDevicesTests: XCTestCase {
         private var allowAnswer: Result<(Int, String), URLError>?
         /// The code the request being answered carries.
         private var approvalCode: String?
+
+        private let namesake: Bool
+
+        init(namesake: Bool = false) {
+            self.namesake = namesake
+        }
 
         var requests: [URLRequest] { lock.withLock { kept } }
         var device: Stage {
@@ -526,7 +606,9 @@ final class CloudDevicesTests: XCTestCase {
                     .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
                 return (201, #"{"id":"dev_0000000001","secret":"\#(secret)","expiresAt":"\#(iso(expiry))"}"#)
             case ("GET", "/devices"):
-                return (200, stage == .approved ? "[\(shown)]" : "[]")
+                var rows = stage == .approved ? [shown] : []
+                if namesake { rows.insert(record("dev_9000000001", .approved), at: 0) }
+                return (200, "[" + rows.joined(separator: ",") + "]")
             case ("GET", pairing):
                 if lost { return (404, "Not Found") }
                 if forgotten { return (404, #"{"error":"device not found"}"#) }
@@ -562,9 +644,12 @@ final class CloudDevicesTests: XCTestCase {
             }
         }
 
-        private var shown: String {
+        private var shown: String { record("dev_0000000001", stage) }
+
+        private func record(_ id: String, _ stage: Stage) -> String {
             let claimed = stage == .offered ? "" : #","name":"Test iPhone","code":"123456""#
-            return #"{"id":"dev_0000000001","state":"\#(stage.rawValue)"\#(claimed),"#
+            let approved = stage == .approved ? #","approvedAt":"2026-12-10T10:00:00.000Z""# : ""
+            return #"{"id":"\#(id)","state":"\#(stage.rawValue)"\#(claimed)\#(approved),"#
                 + #""createdAt":"2026-12-10T10:00:00.000Z","expiresAt":"\#(iso(expiry))"}"#
         }
 

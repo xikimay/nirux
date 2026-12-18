@@ -2,10 +2,11 @@ import AppKit
 import NiruxCore
 
 extension NiruxCloud.Device {
-    var leadLabel: String {
-        let title = name?.components(separatedBy: .newlines).joined(separator: " ") ?? "iPhone"
-        return "\(title.prefix(36)) · \(id)"
+    var pairingName: String {
+        name?.components(separatedBy: .newlines).joined(separator: " ") ?? "iPhone"
     }
+
+    var leadLabel: String { "\(pairingName.prefix(36)) · \(id)" }
 }
 
 extension NiruxShellView {
@@ -45,20 +46,20 @@ extension NiruxShellView {
 
     func chooseLeadPhone(_ phones: [NiruxCloud.Device], space: String, server: URL) -> NiruxCloud.Device? {
         let picker = NSPopUpButton(frame: .zero, pullsDown: false)
-        picker.addItem(withTitle: "Choose an approved iPhone…")
+        picker.addItem(withTitle: "Choose a paired iPhone…")
         picker.addItems(withTitles: phones.map(\.leadLabel))
-        picker.setAccessibilityLabel("iPhone allowed to talk to the Lead")
+        picker.setAccessibilityLabel("iPhone for this Lead thread")
         picker.sizeToFit()
         let alert = NSAlert()
-        alert.messageText = "Share the Lead conversation in “\(space)”?"
+        alert.messageText = "Share the Lead thread in “\(space)”?"
         alert.informativeText = """
-            \(CloudSettingsPane.name(server)) will store the space, Lead status, new final replies and questions, and messages and photos sent from the selected iPhone. Only that pairing can open this thread. The Lead can direct other tasks with its existing permissions.
+            \(CloudSettingsPane.name(server)) stores the space, Lead agent and status, new final replies and questions, and this iPhone’s messages, answers and photos. Only this pairing can open the thread. The Lead keeps its permissions to direct tasks.
 
-            Mac prompts, terminal history, tool activity and earlier messages stay on this Mac. Replies can contain sensitive details. Turning off sharing blocks new delivery on this Mac immediately. Server access ends once the server receives the change. Messages already handed over cannot be recalled.
+            Replies may contain sensitive details. Mac prompts, terminal history, tool activity and past messages stay here. Stopping sharing blocks new delivery here immediately. Server access ends when the change arrives. Sent messages can’t be recalled.
             """
         alert.accessoryView = picker
         alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Share Conversation")
+        alert.addButton(withTitle: "Share Thread")
         guard runModal(alert) == .alertSecondButtonReturn, picker.indexOfSelectedItem > 0 else { return nil }
         return phones[safe: picker.indexOfSelectedItem - 1]
     }

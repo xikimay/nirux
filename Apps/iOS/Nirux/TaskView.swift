@@ -152,7 +152,7 @@ struct TaskView: View {
             .sheet(item: $reviewing) { PermissionSheet(request: $0, list: list) }
             // Why: a task pushed over this one (a ring tapped) shows, not this one's sheet.
             .onDisappear { (reviewing, confirmingStop, showingDrafts, visible) = (nil, false, false, false) }
-            .confirmationDialog("Stop this task?", isPresented: $confirmingStop, titleVisibility: .visible) {
+            .confirmationDialog("Stop “\(task.title)”?", isPresented: $confirmingStop, titleVisibility: .visible) {
                 Button("Stop", role: .destructive) {
                     Task {
                         guard list.notes.isActive(activation) else { return }
@@ -161,7 +161,7 @@ struct TaskView: View {
                     }
                 }
             } message: {
-                Text("The agent stops where it is. You can say more afterwards.")
+                Text("Stops the agent now. You can message it later.")
             }
     }
 
@@ -362,19 +362,19 @@ struct PermissionCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label("Asks to use \(tool)", systemImage: "hand.raised").font(.subheadline.weight(.semibold))
+            Label("Request to use \(tool)", systemImage: "hand.raised").font(.subheadline.weight(.semibold))
             Text(summary).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(8).textSelection(.enabled)
             switch (allowed, request) {
             case (true?, _): Label("Allowed", systemImage: "checkmark.circle").font(.footnote).foregroundStyle(.green)
             case (false?, _): Label("Denied", systemImage: "xmark.circle").font(.footnote).foregroundStyle(.red)
             case (nil, let request?) where list.isAnswered(request.wait, in: request.task):
-                Label("Answered: the agent goes on once it reads it.", systemImage: "checkmark.circle").font(.footnote).foregroundStyle(.secondary)
+                Label("Answer received. Waiting for the agent to read it.", systemImage: "checkmark.circle").font(.footnote).foregroundStyle(.secondary)
             case (nil, _?) where review == nil:
                 Label("Review in the session", systemImage: "hand.raised").font(.footnote)
             case (nil, let request?):
                 HStack {
                     Button("Deny", role: .destructive) { request.decide(false, in: list) }.buttonStyle(.glass)
-                    Button(request.wait.pushesOrMerges ? "Allow…" : "Allow") {
+                    Button(request.wait.pushesOrMerges ? "Review…" : "Allow") {
                         if request.wait.pushesOrMerges { review?(request) } else { request.decide(true, in: list) }
                     }
                     .buttonStyle(.glassProminent)

@@ -84,7 +84,7 @@ extension NiruxShellView {
         showLearnedRuleSheet(origin: .proposal(proposal), spaceID: spaceID, evidence: proposal.evidence)
     }
 
-    /// "Add a Rule to the Brief…" on a task's row: where it was learned
+    /// "Add Rule to Brief…" on a task's row: where it was learned
     /// filled with the task's pull request, else its branch.
     func showAddRuleSheet(for workspace: WorkspaceState) {
         let evidence = workspace.prInfo.map { "#\($0.number)" } ?? workspace.gitBranch ?? ""

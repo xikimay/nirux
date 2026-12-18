@@ -34,6 +34,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             "testWakeCommands": [NiruxShellView.wakeNowTitle, NiruxShellView.cancelWakeTitle],
             "testWhatItKnowsCommand": [NiruxShellView.whatItKnowsTitle],
             "testKeepAnEyeCommands": [NiruxShellView.keepAnEyeTitle, NiruxShellView.stopKeepingAnEyeTitle],
+            "testFindSpaceDefaults": ["Space Defaults…"],
             "testProjectMemoryCommand": ["Space Memory…"],
             "testResumeAllAgentsCommand": ["Resume All Sessions"],
             "testCloseFinishedTasksWithAnEmptyList": [NiruxShellView.closeFinishedTasksTitle],
@@ -706,7 +707,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             let field = try XCTUnwrap(panel.searchField)
             harness.type("nothing-like-it", into: field)
             XCTAssertEqual(panel.items, [])
-            XCTAssertEqual(panel.actionLabel?.stringValue, "No session matches")
+            XCTAssertEqual(panel.actionLabel?.stringValue, "No matching sessions")
             harness.type("", into: field)
             try pick(1, of: panel.pullRequestControl)
             XCTAssertEqual(titles(panel), ["reviewed-task"])
@@ -832,7 +833,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             // After a URL, the palette opens on the commands again.
             harness.shell.showCommandPalette()
             XCTAssertEqual(palette.mode, .actions)
-            XCTAssertEqual(palette.searchField?.placeholderString, "Type a command, a workspace or a session...")
+            XCTAssertEqual(palette.searchField?.placeholderString, "Find commands, workspaces or sessions…")
             palette.dismiss()
 
             // Reaches the focused browser column; the inspector itself
@@ -1289,6 +1290,47 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
     }
 
     // MARK: - Setup
+
+    func testFindSpaceDefaults() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try harness.makeLead()
+            shell.addWorkspace(title: "Atlas", cwd: harness.worktree, profileID: lead.space)
+            let commands = harness.paletteCommands()
+            let candidates = commands.map(\.rankingCandidate)
+            func matches(_ query: String) -> [String] {
+                PaletteRanking.rank(query: query, sections: [candidates]).flatMap { section in
+                    section.rows.map { commands[$0].title }
+                }
+            }
+            XCTAssertEqual(matches("WebView").first, "Open Browser")
+            XCTAssertEqual(matches("find text").prefix(2), ["Search Workspace", "Search Everywhere"])
+            XCTAssertEqual(matches("snap").first, "Resize Column (Cycle Width)")
+            XCTAssertEqual(matches("Share Lead thread…").first, "Space Defaults…")
+            XCTAssertEqual(matches("Use Sonnet for alerts").first, "Open Settings")
+            let defaults = try XCTUnwrap(commands.first { $0.title == "Space Defaults…" })
+            for query in ["task budget", "Lead card", "Lead conversation", "Share Lead thread", "iPhone", "environment"] {
+                XCTAssertNotNil(PaletteRanking.score(query: query, candidate: defaults.rankingCandidate), query)
+            }
+            let settings = try XCTUnwrap(commands.first { $0.title == "Open Settings" })
+            for query in ["launch modes", "Missions", "notifications", "alerts", "opacity", "Smarter alerts"] {
+                XCTAssertNotNil(PaletteRanking.score(query: query, candidate: settings.rankingCandidate), query)
+            }
+            harness.runPaletteCommand("Space Defaults…")
+            let section = try XCTUnwrap(shell.spaceSettings)
+            XCTAssertEqual(section.spaceID, lead.space)
+            XCTAssertEqual(section.selectedTab, .defaults)
+            let pane = section.defaults
+            XCTAssertEqual(pane.leadProfileSwitch.accessibilityLabel(), "Show Lead card on iPhone")
+            let card = try XCTUnwrap(pane.leadProfileSwitch.accessibilityHelp())
+            XCTAssertTrue(card.contains("Read-only") && card.contains("agy"))
+            XCTAssertEqual(pane.conversationSwitch.accessibilityLabel(), "Share Lead thread…")
+            let thread = try XCTUnwrap(pane.conversationSwitch.accessibilityHelp())
+            XCTAssertTrue(thread.contains("One paired iPhone") && thread.contains("Claude or Codex"))
+            XCTAssertEqual(pane.conversationSwitch.state, .off)
+            section.panel?.performClose(nil)
+        }
+    }
 
     func testSetupCommands() throws {
         try UIFlowHarness.run { harness in

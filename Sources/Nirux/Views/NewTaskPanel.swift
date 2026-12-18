@@ -259,7 +259,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
 
 
     private let reportHint = NSTextField(wrappingLabelWithString:
-        "The Lead follows this task and answers its questions. Only what needs you reaches you, in amber.")
+        "The Lead tracks this task and answers questions. Amber means it needs you.")
 
     /// How Start's work ended.
     enum Outcome: Equatable {
@@ -309,8 +309,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     static let chooseRepositoryTitle = "Choose Repository…"
     static let cloneProjectTitle = "Clone from GitHub…"
     static let newProjectTitle = "New Project…"
-    static let asksText = "Choose the repository the agent works in: its space takes its name. "
-        + "No Repository gives the task a folder of its own."
+    static let asksText = "The repository names the space. Choose No Repository for a separate folder."
     /// Tags of the repository popup's items that add one instead of
     /// selecting it.
     static let addSuggestedTag = 1
@@ -952,7 +951,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     /// The request for the values on screen, or nil with the reason shown.
     private func draftRequest() -> NewTask.Request? {
         guard info != nil else {
-            showError(selectedRepository == nil ? "Nirux is still reading the space’s templates." : "Nirux is still reading the repository.")
+            showError(selectedRepository == nil ? "Reading templates…" : "Reading repository…")
             return nil
         }
         let place: NewTask.Place
@@ -1126,12 +1125,12 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
                 setLine("Creating the folder…", secondary)
             } else {
                 let fetching = startsWithoutFetch ? nil : info?.target?.remoteBranchName.map { "Fetching \($0), then creating" }
-                setLine((fetching ?? "Creating") + " the worktree… Close keeps it going: the workspace opens when it’s ready.", secondary)
+                setLine((fetching ?? "Creating") + " the worktree… You can close this window. The workspace opens when ready.", secondary)
             }
         } else if taskText.isEmpty, subtaskParentID != nil {
             setLine("Describe the sub-task.", secondary)
         } else if taskText.isEmpty {
-            setLine("Nothing typed: Start opens a shell in \(tildePath(selectedRepository?.folder ?? homeFolder)).", secondary)
+            setLine("Start opens a shell in \(tildePath(selectedRepository?.folder ?? homeFolder)).", secondary)
         } else if asksForRepository, subtaskParentID == nil {
             setLine(Self.asksText, secondary)
         } else if let reason = noTaskReason {

@@ -154,7 +154,7 @@ struct ThreadView: View {
             if lines.isEmpty {
                 ContentUnavailableView(
                     "Nothing Yet", systemImage: "text.bubble",
-                    description: Text("What the agent says and does shows here as it happens.")
+                    description: Text("Live updates from the agent appear here.")
                 )
             }
         }
@@ -168,7 +168,7 @@ struct ThreadView: View {
                 }
             }
         } message: { _ in
-            Text("This removes the local text and any photos that aren’t used elsewhere.")
+            Text("Deletes local text and photos unused elsewhere.")
         }
     }
 

@@ -34,9 +34,9 @@ final class FirstRunHelloView: NSView {
 
         var line: String {
             switch self {
-            case .folder: "A repository already on this Mac"
-            case .gitHub: "Paste a link: it’s cloned into \(NiruxShellView.projectsFolderTitle)"
-            case .newProject: "An empty folder in \(NiruxShellView.projectsFolderTitle), with git"
+            case .folder: "Local repository"
+            case .gitHub: "Clone a link into \(NiruxShellView.projectsFolderTitle)"
+            case .newProject: "New Git repository in \(NiruxShellView.projectsFolderTitle)"
             }
         }
 
@@ -71,7 +71,7 @@ final class FirstRunHelloView: NSView {
     static let fadeOut: CFTimeInterval = 0.24
 
     var onContinue: (() -> Void)?
-    /// "See What I Found", with the screen's scan.
+    /// "Review Import…", with the screen's scan.
     var onImport: ((FirstRunScan) -> Void)?
     /// A tile: the way to a project to start from scratch in.
     var onPickProject: ((Way) -> Void)?
@@ -89,7 +89,7 @@ final class FirstRunHelloView: NSView {
     /// The greeting and the line under it, rising together.
     let heading: NSView = FlippedView()
     let title = FirstRunHelloView.label("Hello.", font: Theme.Font.hero, color: Theme.Color.textPrimary)
-    static let scanLine = "Let’s see what you already have."
+    static let scanLine = "Looking for local projects and agents…"
     let subtitle = FirstRunHelloView.label(scanLine, font: Theme.Font.heroLine, color: Theme.Color.textSecondary)
     let progress = FirstRunProgress()
     let rows = Row.allCases.map { FirstRunRow($0) }
@@ -112,7 +112,7 @@ final class FirstRunHelloView: NSView {
     private(set) var isLeaving = false
     private let continueAlone = NiruxButton(title: "Continue", kind: .primary, focusable: true)
     private let continueBeside = NiruxButton(title: "Continue", kind: .secondary, focusable: true)
-    let importButton = NiruxButton(title: "See What I Found", kind: .primary, focusable: true)
+    let importButton = NiruxButton(title: "Review Import…", kind: .primary, focusable: true)
     let launchButton = NiruxButton(title: "Launch", kind: .primary, focusable: true)
     private let readOnly = FirstRunHelloView.label("Only read, never sent", font: Theme.Font.caption, color: Theme.Color.textTertiary)
     private let lock = NSImageView()

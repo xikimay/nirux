@@ -60,7 +60,7 @@ struct PairingPicker: View {
                         .accessibilityAddTraits(item.id == phone.pairings.selected ? .isSelected : [])
                     }
                 } footer: {
-                    Text("Macs using the same Nirux Cloud share one list of sessions and spaces.")
+                    Text("Computers on the same server share sessions and spaces.")
                 }
                 Button("Add a Nirux", systemImage: "qrcode.viewfinder") {
                     dismiss()
