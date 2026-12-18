@@ -31,12 +31,16 @@ final class SessionPullRequestsPanel: NSPanel, NSTableViewDataSource, NSTableVie
         let size = NSSize(width: width, height: listHeight + 184)
         super.init(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable], backing: .buffered, defer: false)
         self.title = title
+        appearance = Theme.appearance
+        backgroundColor = Theme.Color.base
         isReleasedWhenClosed = false
-        heading.font = .systemFont(ofSize: 16, weight: .semibold)
+        heading.font = Theme.Font.display
+        heading.textColor = Theme.Color.textPrimary
         heading.frame = NSRect(x: 18, y: size.height - 36, width: width - 36, height: 22)
         checkout.stringValue = branch
         checkout.toolTip = branch
-        checkout.textColor = .secondaryLabelColor
+        checkout.font = Theme.Font.bodyMedium
+        checkout.textColor = Theme.Color.textSecondary
         checkout.lineBreakMode = .byTruncatingMiddle
         checkout.frame = NSRect(x: 18, y: size.height - 58, width: width - 36, height: 20)
         let list = NSScrollView(frame: NSRect(x: 16, y: 116, width: width - 32, height: listHeight))
@@ -62,7 +66,7 @@ final class SessionPullRequestsPanel: NSPanel, NSTableViewDataSource, NSTableVie
         address.cell?.sendsActionOnEndEditing = false
         address.target = self
         address.action = #selector(linkAddress)
-        message.font = .systemFont(ofSize: 11)
+        message.font = Theme.Font.caption
         message.frame = NSRect(x: 18, y: 55, width: width - 36, height: 18)
         for view in [heading, checkout, list, address, message] { contentView?.addSubview(view) }
         func button(_ button: NSButton, at x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ action: Selector) {
@@ -120,7 +124,7 @@ final class SessionPullRequestsPanel: NSPanel, NSTableViewDataSource, NSTableVie
 
     func setMessage(_ text: String, error: Bool = false, busy: Bool = false) {
         message.stringValue = text
-        message.textColor = error ? .systemRed : .secondaryLabelColor
+        message.textColor = error ? Theme.Color.error : Theme.Color.textSecondary
         link.isEnabled = !busy
         address.isEnabled = !busy
         updateButtons()
@@ -185,7 +189,7 @@ final class SessionPullRequestsPanel: NSPanel, NSTableViewDataSource, NSTableVie
         switch rows[row] {
         case .title(let title):
             cell.textField = label(title, NSRect(x: 4, y: 2, width: width - 8, height: 18),
-                                   .systemFont(ofSize: 12, weight: .semibold), .secondaryLabelColor)
+                                   Theme.Font.bodyEmphasized, Theme.Color.textSecondary)
         case .pull(let pull):
             let current = pulls.current == pull.key
             let scope = current ? "Current" : pulls.linked.contains(pull.key) ? "Linked" :
@@ -195,10 +199,10 @@ final class SessionPullRequestsPanel: NSPanel, NSTableViewDataSource, NSTableVie
             let detail = ([scope, origin, time] + [pull.branch].compactMap { $0 }).joined(separator: " · ")
             let state = (pull.isCached(at: date) && !pull.status.isFinal ? "Last " : "") + pull.status.label
             cell.textField = label(pull.address, NSRect(x: 8, y: 21, width: width - 173, height: 19),
-                                   .systemFont(ofSize: 13, weight: .medium), .labelColor)
-            label(state, NSRect(x: width - 165, y: 21, width: 156, height: 18), .systemFont(ofSize: 12, weight: .medium),
-                  pull.status.needsAttention ? .systemRed : .labelColor).alignment = .right
-            _ = label(detail, NSRect(x: 8, y: 3, width: width - 16, height: 17), .systemFont(ofSize: 11), .secondaryLabelColor)
+                                   Theme.Font.listTitle, Theme.Color.textPrimary)
+            label(state, NSRect(x: width - 165, y: 21, width: 156, height: 18), Theme.Font.bodyMedium,
+                  pull.status.needsAttention ? Theme.Color.error : Theme.Color.textPrimary).alignment = .right
+            _ = label(detail, NSRect(x: 8, y: 3, width: width - 16, height: 17), Theme.Font.caption, Theme.Color.textSecondary)
         }
         return cell
     }

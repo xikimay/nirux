@@ -330,7 +330,6 @@ extension SessionPullRequestsTests {
         for count in [0, 1, 3, 8] {
             let panel = SessionPullRequestsPanel(title: "Offline search", branch: "Current · acme/mac · feat/search", pulls: try list(count), at: date)
             defer { panel.close() }
-            panel.appearance = NSAppearance(named: .darkAqua)
             try capture(try XCTUnwrap(panel.contentView?.superview), "detail-\(count)")
         }
     }
