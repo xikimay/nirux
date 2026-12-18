@@ -4,11 +4,12 @@ import Foundation
 extension BranchReview {
     struct Receipt: Codable, Equatable, Sendable {
         enum Status: String, Codable, Sendable {
-            case passed, failed, running, unknown
+            case passed, failed, skipped, running, unknown
         }
 
         enum Provenance: Codable, Equatable, Sendable {
             case ci(url: String?)
+            case junit
             case local
             case agent
         }
@@ -48,7 +49,7 @@ extension BranchReview {
         let summary: String?
         let provenance: Provenance
         let recordedAt: Date
-        let head: String
+        let head: String?
         let workingTreeDigest: String?
         let browserCapture: BrowserArtifact?
 
@@ -60,7 +61,7 @@ extension BranchReview {
             summary: String?,
             provenance: Provenance,
             recordedAt: Date,
-            head: String,
+            head: String?,
             workingTreeDigest: String?,
             browserCapture: BrowserArtifact? = nil
         ) {
@@ -77,15 +78,18 @@ extension BranchReview {
         }
 
         func freshness(head currentHead: String, tree: WorkingTree) -> Freshness {
-            guard tree != .incomplete else { return .unverified }
+            guard provenance != .junit, let head, tree != .incomplete else { return .unverified }
             guard head == currentHead else { return .stale(.earlierCommit) }
             return workingTreeDigest == tree.digest ? .fresh : .stale(.localEdits)
         }
 
         var fitsStorage: Bool {
             guard !id.isEmpty, id.utf8.count <= 256, !title.isEmpty, title.utf8.count <= 512,
-                  (command?.utf8.count ?? 0) <= 4096, (summary?.utf8.count ?? 0) <= 4096,
-                  BranchReview.isCommitID(head) else { return false }
+                  (command?.utf8.count ?? 0) <= 4096, (summary?.utf8.count ?? 0) <= 4096 else { return false }
+            if provenance == .junit {
+                return head == nil && workingTreeDigest == nil && browserCapture == nil && command == nil
+            }
+            guard let head, BranchReview.isCommitID(head) else { return false }
             if let workingTreeDigest, workingTreeDigest.utf8.count != 64 || !BranchReview.isCommitID(workingTreeDigest) { return false }
             if case .ci(let url) = provenance { return (url?.utf8.count ?? 0) <= 4096 && browserCapture == nil }
             if let browserCapture {

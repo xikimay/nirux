@@ -6,6 +6,28 @@ import XCTest
 final class BranchReviewSnapshotTests: BranchReviewRepositoryTestCase {
     // MARK: - Reading the diff
 
+    func testReimportingAnXMLFileCannotVerifyANewCheckout() throws {
+        let xml = Data(#"<testsuite><testcase name="demo"/></testsuite>"#.utf8)
+        let a = try snapshot()
+        let original = try BranchReview.JUnit.receipt(from: xml, filename: "run.xml", at: .distantPast)
+        try write("new.txt", "two")
+        try commit("second checkout")
+        let b = try snapshot()
+        XCTAssertNotEqual(a.head, b.head)
+        let copy = try BranchReview.JUnit.receipt(from: xml, filename: "copy.xml", at: Date())
+        XCTAssertEqual(original.status, .passed)
+        XCTAssertEqual(copy.status, .passed)
+        XCTAssertEqual(original.freshness(head: a.head, tree: a.workingTree), .unverified)
+        XCTAssertEqual(copy.freshness(head: b.head, tree: b.workingTree), .unverified)
+        var record = BranchReview.Record()
+        XCTAssertTrue(record.addReceipt(original))
+        XCTAssertTrue(record.addReceipt(copy))
+        XCTAssertEqual(record.receipts.map(\.id), [original.id])
+        let other = try BranchReview.JUnit.receipt(from: Data("<testsuite/>".utf8), filename: "copy.xml", at: .distantPast)
+        XCTAssertTrue(record.addReceipt(other))
+        XCTAssertEqual(record.receipts.map(\.status), [.unknown, .passed])
+    }
+
     func testReceiptFollowsEditsAtTheSameHeadIncludingUntrackedAndUnreadFiles() throws {
         let clean = try snapshot()
         let ci = BranchReview.Receipt(id: "ci", title: "build", command: nil, status: .passed, summary: nil,
