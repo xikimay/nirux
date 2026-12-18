@@ -767,7 +767,8 @@ struct AgentStatusMachine {
         mainTurnEndAsks = false
         turnFailure = event.name == .stopFailure
             ? AgentTurnFailure(
-                kind: event.errorKind, detail: event.detail, failedAt: now, emitter: event.emitterProcess
+                kind: event.errorKind, detail: event.detail, failedAt: now, emitter: event.emitterProcess,
+                reachedUsageLimit: event.reachedUsageLimit == true
             )
             : nil
         let reason = turnFailure?.reason ?? .turnFinished

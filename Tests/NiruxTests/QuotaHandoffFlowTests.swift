@@ -14,19 +14,38 @@ final class QuotaHandoffFlowTests: XCTestCase {
         let pty: PtySession
         let process: ProcessInstance
         let standIn: AgentStandIn
+        /// What Codex holds open.
+        let rollout: URL
         let sessionID = UUID().uuidString
 
-        @MainActor func hook(_ name: AgentHookEvent.Name, errorKind: String? = nil, inBackground: Bool? = nil, source: String? = nil) {
+        @MainActor func hook(_ name: AgentHookEvent.Name, errorKind: String? = nil, atPlanLimit: Bool = true, inBackground: Bool? = nil, source: String? = nil) {
             var event = AgentHookEvent(
                 kind: .claude, name: name, agentUUID: column.agentUUID, sessionID: sessionID, emitterProcess: process,
                 source: source, errorKind: errorKind, timestamp: Date().timeIntervalSince1970
             )
             event.hasBackgroundWork = inBackground
+            event.reachedUsageLimit = errorKind == "rate_limit" && atPlanLimit
             _ = pty.applyAgentHook(event, isUserFocused: false)
         }
 
         @MainActor func codex(_ state: AgentProgramStatus.State) {
             pty.onProgramStatus?(AgentProgramStatus(state: state, kind: nil, message: nil, agent: .codex))
+        }
+
+        /// Its turn fails, `cause` as its rollout names it.
+        @MainActor func codexFails(_ cause: String, at time: Date = Date()) throws {
+            codex(.working)
+            try record(["type": "task_complete", "turn_id": "t", "error": ["message": "It stopped", "codex_error_info": cause]], at: time)
+            codex(.error)
+        }
+
+        func record(_ event: [String: Any], at time: Date = Date()) throws {
+            let stamp = time.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+            let line = try JSONSerialization.data(withJSONObject: ["timestamp": stamp, "type": "event_msg", "payload": event])
+            let file = try FileHandle(forWritingTo: rollout)
+            defer { try? file.close() }
+            try file.seekToEnd()
+            try file.write(contentsOf: line + Data("\n".utf8))
         }
 
         @MainActor var offer: SidebarHandoffOffer? { harness.shell.handoffOffer(of: task, snapshot: ProcessSnapshot()) }
@@ -54,10 +73,17 @@ final class QuotaHandoffFlowTests: XCTestCase {
         let task = try XCTUnwrap(harness.shell.workspaces.first { $0.title == title })
         let column = try XCTUnwrap(task.columns.first)
         let pty = try XCTUnwrap(column.pty)
-        standIn.launch(in: column, as: agent)
+        let rollout = URL(fileURLWithPath: task.cwd).appendingPathComponent("rollout-\(UUID().uuidString).jsonl")
+        try Data().write(to: rollout)
+        standIn.launch(in: column, as: agent, holding: agent == .codex ? rollout : nil)
         harness.waitUntil("the original worker") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == agent.rawValue }
         let process = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
-        return Worker(harness: harness, lead: lead, task: task, column: column, pty: pty, process: process, standIn: standIn)
+        return Worker(harness: harness, lead: lead, task: task, column: column, pty: pty, process: process, standIn: standIn, rollout: rollout)
+    }
+
+    private func continueByItself(_ allows: Bool = true, in worker: Worker) {
+        worker.harness.shell.changeSpaceDefaults(spaceID: worker.lead.space) { $0.continueAtPlanLimit = allows }
+        worker.harness.shell.refreshTaskBudgets()
     }
 
     private func withWorker(_ agent: CodingAgent, _ body: @MainActor (Worker) throws -> Void) throws {
@@ -301,9 +327,8 @@ final class QuotaHandoffFlowTests: XCTestCase {
         try withWorker(.codex) { worker in
             let (harness, shell) = (worker.harness, worker.harness.shell)
             let claude = harness.restartedAgent
-            worker.codex(.working)
-            worker.codex(.error)
             plans(.init(.codex, used: 100), .init(.claude, used: 10), in: harness)
+            try worker.codexFails("usage_limit_exceeded")
             shell.updateSidebar()
             XCTAssertTrue(harness.terminalRestarts.isEmpty, "off until the space turns it on")
 
@@ -438,20 +463,195 @@ final class QuotaHandoffFlowTests: XCTestCase {
         }
     }
 
-    /// An error from before the limit filled has another cause.
-    func testAnErrorOlderThanTheFullLimitMovesNothing() throws {
+    /// Codex lost its connection after the limit's last known room, then
+    /// another task filled it: only the limit Codex itself names for that
+    /// turn moves the task.
+    func testOnlyAUsageLimitCodexNamesMovesItsTask() throws {
         try withWorker(.codex) { worker in
             let (harness, shell) = (worker.harness, worker.harness.shell)
-            shell.changeSpaceDefaults(spaceID: worker.lead.space) { $0.continueAtPlanLimit = true }
-            shell.refreshTaskBudgets()
-            worker.codex(.working)
-            worker.pty.clock = { Date().addingTimeInterval(-600) }
-            worker.codex(.error)
-            worker.pty.clock = { Date() }
+            continueByItself(in: worker)
+            @MainActor func staysPut(_ why: String, line: UInt = #line) {
+                shell.updateSidebar()
+                XCTAssertTrue(harness.terminalRestarts.isEmpty, why, line: line)
+                XCTAssertFalse(shell.resumingTasks.contains(worker.task.id), why, line: line)
+                XCTAssertEqual(worker.step, .now, "the user may", line: line)
+            }
             plans(.init(.codex, used: 100, step: 10), .init(.claude, used: 10), in: harness)
+            try worker.codexFails("other")
+            staysPut("a network error")
+            worker.codex(.working)
+            worker.codex(.error)
+            staysPut("no cause on record for this one")
+            try worker.codexFails("usage_limit_exceeded", at: Date().addingTimeInterval(-600))
+            staysPut("the window before")
+            try worker.codexFails("usage_limit_exceeded")
+            try worker.record(["type": "task_started", "turn_id": "t2"])
+            staysPut("another turn's")
+            try worker.codexFails("usage_limit_exceeded")
+            shell.updateSidebar()
+            worker.waitForAgent("claude")
+            XCTAssertEqual(harness.terminalRestarts.count, 1)
+        }
+    }
+
+    /// Full an hour ago, Claude may have room since: nothing moves by itself,
+    /// a new task included.
+    func testAnOldFullReadingMovesNothingByItself() throws {
+        try withWorker(.claude) { worker in
+            let (harness, shell) = (worker.harness, worker.harness.shell)
+            continueByItself(in: worker)
+            worker.hook(.userPromptSubmit)
+            worker.hook(.stopFailure, errorKind: "rate_limit")
+            plans(.init(.claude, used: 100, age: 3600), .init(.codex, used: 10), in: harness)
             shell.updateSidebar()
             XCTAssertTrue(harness.terminalRestarts.isEmpty)
+            XCTAssertFalse(shell.resumingTasks.contains(worker.task.id))
+            XCTAssertEqual(shell.defaultTaskAgent(forSpace: worker.lead.space), .claude)
             XCTAssertEqual(worker.step, .now, "the user may")
+
+            plans(.init(.claude, used: 100), .init(.codex, used: 10), in: harness)
+            XCTAssertEqual(shell.defaultTaskAgent(forSpace: worker.lead.space), .codex)
+            shell.updateSidebar()
+            worker.waitForAgent("codex")
+            XCTAssertEqual(harness.terminalRestarts.count, 1)
+        }
+    }
+
+    /// What allowed it is checked again before Claude stops, and it comes
+    /// back once that is true again.
+    func testALostReasonDuringThePreparationStopsNothing() throws {
+        try withWorker(.claude) { worker in
+            let (harness, shell) = (worker.harness, worker.harness.shell)
+            let (full, open) = (PlanFixture(.claude, used: 100), PlanFixture(.codex, used: 10))
+            shell.createSpace(NewSpacePanel.Draft(name: "Other", colorHex: WorkspaceProfile.palette[1].hex, anchors: []))
+            let other = try XCTUnwrap(shell.profiles.last).id
+            worker.hook(.userPromptSubmit)
+            worker.hook(.stopFailure, errorKind: "rate_limit")
+            let losses: [(String, @MainActor () -> Void)] = [
+                ("consent", { self.continueByItself(false, in: worker) }),
+                ("Codex's reading", { self.plans(full, .init(.codex, used: 10, age: 3600), in: harness) }),
+                ("Codex's only reading", { self.plans(full, in: harness) }),
+                ("Claude's reading", { self.plans(.init(.claude, used: 100, age: 3600), open, in: harness) }),
+                ("the space", { shell.moveWorkspaceToSpace(workspaceID: worker.task.id, profileID: other, refocusing: false) })
+            ]
+            for (what, lose) in losses {
+                plans(full, open, in: harness)
+                continueByItself(in: worker)
+                shell.updateSidebar()
+                XCTAssertTrue(shell.resumingTasks.contains(worker.task.id), "before \(what): being prepared")
+                lose()
+                harness.waitUntil("the switch stood back without \(what)") { !shell.resumingTasks.contains(worker.task.id) }
+                XCTAssertTrue(harness.terminalRestarts.isEmpty, what)
+                XCTAssertNil(shell.quotaHandoffs[worker.task.id], what)
+                XCTAssertEqual(worker.pty.foregroundProcess(snapshot: ProcessSnapshot())?.instance, worker.process, what)
+            }
+        }
+    }
+
+    /// Once Claude has stopped, Codex starts only if all still holds;
+    /// otherwise the row keeps the way on, whatever the limits say next.
+    func testALostReasonAfterTheStopLeavesTheRestartToTheUser() throws {
+        let open = PlanFixture(.codex, used: 10)
+        let losses: [(byUser: Bool, lose: @MainActor (Worker) -> Void)] = [
+            (true, { self.plans(.init(.claude, used: 100), .init(.codex, used: 10, age: 3600), in: $0.harness) }),
+            (true, { $0.pty.sendRaw("Wait") }),
+            (false, { self.plans(.init(.claude, used: 100, resetsIn: 4 * 3600), open, in: $0.harness) }),
+            (false, { self.continueByItself(false, in: $0) })
+        ]
+        for (byUser, lose) in losses {
+            try withWorker(.claude) { worker in
+                let (harness, shell) = (worker.harness, worker.harness.shell)
+                plans(.init(.claude, used: 100), open, in: harness)
+                worker.hook(.userPromptSubmit)
+                worker.hook(.stopFailure, errorKind: "rate_limit")
+                let restart = shell.sideEffects.restartTaskTerminal
+                shell.sideEffects.restartTaskTerminal = { [weak shell] column, command, canStop, starts in
+                    restart(column, command, canStop) { remaining in
+                        lose(worker)
+                        shell?.sideEffects.restartTaskTerminal = restart
+                        return starts(remaining)
+                    }
+                }
+                if byUser { try worker.press() } else { continueByItself(in: worker) }
+                shell.updateSidebar()
+                harness.waitUntil("the stop") { shell.quotaHandoffs[worker.task.id] != nil }
+                XCTAssertEqual(worker.column.pty?.hasExited, true, "Codex never started")
+
+                plans(.init(.claude, used: 5), open, in: harness)
+                shell.updateSidebar()
+                XCTAssertEqual(worker.step, .retry)
+                XCTAssertEqual(harness.terminalRestarts.count, 1, "never by itself")
+                try worker.press()
+                worker.waitForAgent("codex")
+                shell.updateSidebar()
+                XCTAssertNil(shell.quotaHandoffs[worker.task.id])
+            }
+        }
+    }
+
+    /// The same CLI in the same terminal isn't the same process, and another
+    /// space has its own rules.
+    func testAQueuedSwitchIsForItsProcessAndItsSpace() throws {
+        try withWorker(.claude) { worker in
+            let (harness, shell) = (worker.harness, worker.harness.shell)
+            plans(.init(.claude, used: 100), .init(.codex, used: 10), in: harness)
+            worker.hook(.userPromptSubmit)
+            try worker.press()
+            guard case .queued(let handoff, let source)? = shell.quotaHandoffs[worker.task.id] else { return XCTFail("not queued") }
+            XCTAssertEqual(source.process, worker.process)
+            shell.quotaHandoffs[worker.task.id] = .queued(handoff, QuotaHandoffSource(
+                column: source.column, process: ProcessInstance(pid: worker.process.pid, startedAt: worker.process.startedAt - 60),
+                space: source.space, since: source.since
+            ))
+            shell.updateSidebar()
+            XCTAssertEqual(shell.toast?.message, "“Review invoices” didn’t switch to Codex: its conversation changed.")
+            XCTAssertNil(shell.quotaHandoffs[worker.task.id])
+
+            shell.createSpace(NewSpacePanel.Draft(name: "Other", colorHex: WorkspaceProfile.palette[1].hex, anchors: []))
+            let other = try XCTUnwrap(shell.profiles.last).id
+            try worker.press()
+            shell.moveWorkspaceToSpace(workspaceID: worker.task.id, profileID: other, refocusing: false)
+            worker.hook(.stop)
+            shell.updateSidebar()
+            XCTAssertEqual(shell.toast?.message, "“Review invoices” didn’t switch to Codex: it moved to another space.")
+            XCTAssertNil(shell.quotaHandoffs[worker.task.id])
+
+            try worker.press()
+            XCTAssertTrue(shell.resumingTasks.contains(worker.task.id), "being prepared")
+            worker.pty.sendRaw("Keep this")
+            shell.moveWorkspaceToSpace(workspaceID: worker.task.id, profileID: worker.lead.space, refocusing: false)
+            harness.waitUntil("the late answer") { !shell.resumingTasks.contains(worker.task.id) }
+            XCTAssertNil(shell.quotaHandoffs[worker.task.id], "the draft holds nothing for the space it left")
+            XCTAssertTrue(harness.terminalRestarts.isEmpty)
+            XCTAssertEqual(worker.pty.foregroundProcess(snapshot: ProcessSnapshot())?.instance, worker.process)
+        }
+    }
+
+    /// A switch Nirux can't record could start again at each launch: only
+    /// the user makes it.
+    func testNothingMovesByItselfOffTheRecord() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("quota-handoffs-\(UUID().uuidString)")
+        let (unwritable, corrupt) = (folder.appendingPathComponent("missing/log.json"), folder.appendingPathComponent("log.json"))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try Data("{".utf8).write(to: corrupt)
+        try withWorker(.claude) { worker in
+            let (harness, shell) = (worker.harness, worker.harness.shell)
+            plans(.init(.claude, used: 100), .init(.codex, used: 10), in: harness)
+            worker.hook(.userPromptSubmit)
+            worker.hook(.stopFailure, errorKind: "rate_limit")
+            for (file, launch) in [(unwritable, 1), (unwritable, 2), (corrupt, 1), (corrupt, 2)] {
+                shell.quotaHandoffLog = QuotaHandoffLog(store: QuotaAlertStore(url: file))
+                continueByItself(in: worker)
+                for _ in 0..<3 { shell.updateSidebar() }
+                XCTAssertFalse(shell.resumingTasks.contains(worker.task.id), "\(file.lastPathComponent), launch \(launch)")
+            }
+            XCTAssertTrue(harness.terminalRestarts.isEmpty)
+            XCTAssertEqual(try Data(contentsOf: corrupt), Data("{".utf8))
+            XCTAssertEqual(worker.step, .now)
+            try worker.press()
+            worker.waitForAgent("codex")
+            XCTAssertEqual(harness.terminalRestarts.count, 1)
         }
     }
 
@@ -515,11 +715,14 @@ final class QuotaHandoffFlowTests: XCTestCase {
             plans(.init(.claude, used: 40), .init(.codex, used: 10), in: harness)
             shell.updateSidebar()
             XCTAssertTrue(harness.terminalRestarts.isEmpty)
-            worker.hook(.userPromptSubmit)
-            worker.hook(.stopFailure, errorKind: "overloaded")
-            plans(.init(.claude, used: 100), .init(.codex, used: 10), in: harness)
-            shell.updateSidebar()
-            XCTAssertTrue(harness.terminalRestarts.isEmpty)
+            for (kind, atPlanLimit) in [("overloaded", true), ("rate_limit", false)] {
+                worker.hook(.userPromptSubmit)
+                worker.hook(.stopFailure, errorKind: kind, atPlanLimit: atPlanLimit)
+                plans(.init(.claude, used: 100), .init(.codex, used: 10), in: harness)
+                shell.updateSidebar()
+                XCTAssertTrue(harness.terminalRestarts.isEmpty, kind)
+                XCTAssertFalse(shell.resumingTasks.contains(worker.task.id), kind)
+            }
             worker.hook(.userPromptSubmit)
             worker.hook(.stopFailure, errorKind: "rate_limit")
             shell.updateSidebar()
@@ -543,7 +746,7 @@ final class QuotaHandoffFlowTests: XCTestCase {
             old.launch(in: column)
             harness.waitUntil("the Lead's Claude") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
             let process = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
-            let worker = Worker(harness: harness, lead: lead, task: lead.workspace, column: column, pty: pty, process: process, standIn: old)
+            let worker = Worker(harness: harness, lead: lead, task: lead.workspace, column: column, pty: pty, process: process, standIn: old, rollout: URL(fileURLWithPath: "/dev/null"))
             plans(.init(.claude, used: 100), .init(.codex, used: 10), in: harness)
             worker.hook(.userPromptSubmit)
             XCTAssertNil(worker.step, "never mid-turn")

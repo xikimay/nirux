@@ -47,6 +47,15 @@ final class QuotaHandoffTests: XCTestCase {
         }
     }
 
+    /// Full until its reset, yet read an hour ago: an offer, never a proof.
+    func testAnOldFullReadingOnlyOffers() throws {
+        let offer = try XCTUnwrap(handoff(.claude, .init(.claude, used: 100, age: 3600), .init(.codex, used: 10)))
+        XCTAssertFalse(offer.isCertain)
+        XCTAssertFalse(offer.targetIsUnread)
+        let row = SidebarHandoffOffer(workspaceID: "task", handoff: offer, step: .now)
+        XCTAssertTrue(row.toolTip.contains("Nirux hasn’t read Claude’s limit lately"), row.toolTip)
+    }
+
     func testNoOfferTowardsAFullOrNearlyFullPlan() {
         for used in [100.0, 85] {
             XCTAssertNil(handoff(.claude, .init(.claude, used: 100), .init(.codex, used: used)))
@@ -120,11 +129,11 @@ final class QuotaHandoffTests: XCTestCase {
         let first = try XCTUnwrap(handoff(.claude, .init(.claude, used: 100), .init(.codex, used: 10)))
         let drifted = try XCTUnwrap(handoff(.claude, .init(.claude, used: 100, resetsIn: 3660), .init(.codex, used: 10)))
         let next = try XCTUnwrap(handoff(.claude, .init(.claude, used: 100, resetsIn: 4 * 3600), .init(.codex, used: 10)))
-        var log = QuotaHandoffLog(store: QuotaAlertStore(url: file))
+        let log = QuotaHandoffLog(store: QuotaAlertStore(url: file))
         XCTAssertTrue(log.take(first, taskID: "a", now: now))
         XCTAssertFalse(log.take(first, taskID: "a", now: now), "the same signal again")
         XCTAssertTrue(log.take(first, taskID: "b", now: now))
-        var relaunched = QuotaHandoffLog(store: QuotaAlertStore(url: file))
+        let relaunched = QuotaHandoffLog(store: QuotaAlertStore(url: file))
         XCTAssertFalse(relaunched.take(drifted, taskID: "a", now: now + 60))
         XCTAssertTrue(relaunched.take(next, taskID: "a", now: now + 60), "another window")
         XCTAssertFalse(relaunched.take(first, taskID: "c", now: now + 2 * 3600), "already reset")
@@ -137,6 +146,16 @@ final class QuotaHandoffTests: XCTestCase {
         let kept = TaskResumeHandover.withholdingSecrets("Fix the invoice dates. Use \(token) to push. Keep the format.")
         XCTAssertEqual(kept, "Fix the invoice dates.\n[withheld: it looks like a secret]\nKeep the format.")
         XCTAssertEqual(TaskResumeHandover.withholdingSecrets("Fix it. Then push."), "Fix it. Then push.")
+    }
+
+    func testOnlyClaudesUsageLimitWordsCountAsThePlans() {
+        func reached(_ payload: [String: Any]) -> Bool? {
+            let payload = payload.merging(["hook_event_name": "StopFailure", "session_id": "s", "error": "rate_limit"]) { $1 }
+            return AgentHookEvent(kind: .claude, payload: payload, env: [:], now: 1)?.reachedUsageLimit
+        }
+        XCTAssertEqual(reached(["error_details": "429", "last_assistant_message": "You've hit your session limit · resets 3pm"]), true)
+        XCTAssertEqual(reached(["last_assistant_message": "API Error: Rate limit reached"]), false)
+        XCTAssertEqual(reached(["error_details": "Server is temporarily limiting requests (not your usage limit)"]), false)
     }
 
     func testAStopWithBackgroundWorkHoldsUntilAStopWithoutAny() {

@@ -11,6 +11,8 @@ struct AgentTurnFailure: Equatable, Sendable {
     let failedAt: TimeInterval
     /// The `claude` that reported it: Resume types into that process only.
     let emitter: ProcessInstance?
+    /// See `AgentHookEvent.reachedUsageLimit`.
+    var reachedUsageLimit = false
     /// When Resume last typed `continue` (epoch seconds), and the
     /// keystroke time that left: a later keystroke is the user's.
     var resumeSentAt: TimeInterval?

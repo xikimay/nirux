@@ -9,12 +9,13 @@ struct QuotaHandoff: Hashable {
     /// When the limit fills at its pace; nil: it is full.
     let stopsAt: TimeInterval?
     let resetsAt: TimeInterval?
+    /// The full limit has no recent reading: only the user may choose it.
+    let sourceIsUnread: Bool
     /// No recent reading says the other has room: only the user may choose it.
     let targetIsUnread: Bool
 
-    /// The limit is full, which holds until its reset however old the
-    /// reading, and the other's, read lately, has room.
-    var isCertain: Bool { stopsAt == nil && !targetIsUnread }
+    /// Both read lately: the limit is full, and the other has room.
+    var isCertain: Bool { stopsAt == nil && !sourceIsUnread && !targetIsUnread }
 
     /// Nil while `agent` has nothing to fear, or the other one is stopped,
     /// about to stop, or nearly full too.
@@ -29,6 +30,7 @@ struct QuotaHandoff: Hashable {
         }
         guard Self.isOpen(other, standings: standings) else { return nil }
         (from, to, resetsAt) = (agent, other, source.resetsAt)
+        sourceIsUnread = source.leading?.stale != false
         targetIsUnread = standings.first { $0.agent == other }?.hasRoom != true
     }
 
@@ -48,6 +50,13 @@ struct QuotaHandoff: Hashable {
         guard Self.isOpen(to, standings: standings) else { return "\(Self.name(to)) is at its limit too" }
         let isRead = standings.first { $0.agent == to }?.hasRoom == true
         return isRead || targetIsUnread ? nil : "Nirux hasn’t read \(Self.name(to))’s limit lately"
+    }
+
+    /// Whether the latest readings still prove it, for the same window: what
+    /// a switch no one pressed needs.
+    func isStillCertain(standings: [PlanStanding], now: TimeInterval) -> Bool {
+        guard !hasReset(by: now), let latest = QuotaHandoff(from: from, standings: standings) else { return false }
+        return latest.isCertain && latest.isSameWindow(as: self)
     }
 
     func hasReset(by now: TimeInterval) -> Bool { resetsAt.map { $0 <= now } ?? false }
@@ -86,12 +95,22 @@ enum QuotaHandoffMoment: Equatable {
     case gone
 }
 
+/// What a switch was chosen for: one process, in the conversation it held at
+/// `since`, in one space.
+struct QuotaHandoffSource: Equatable {
+    let column: UUID
+    /// Nil where no agent ran any more.
+    let process: ProcessInstance?
+    let space: String
+    let since: TimeInterval
+}
+
 /// A task's handoff on its way: in memory only, a relaunch forgets it.
 enum QuotaHandoffProgress: Equatable {
-    /// Starts once `column`'s agent rests with no draft, in the conversation
-    /// it held at `since`.
-    case queued(QuotaHandoff, column: UUID, since: TimeInterval)
-    /// The replacement didn't start in `column`: offered again from the same agent.
+    /// Starts once its source rests with no draft.
+    case queued(QuotaHandoff, QuotaHandoffSource)
+    /// `column`'s agent stopped and the replacement didn't start: offered
+    /// until an agent runs there again.
     case failed(QuotaHandoff, column: UUID)
 }
 
@@ -117,30 +136,27 @@ enum QueuedHandoff: Equatable {
 /// The automatic handoffs already made: one per task and full window,
 /// whatever came of it, across relaunches.
 struct QuotaHandoffLog {
-    private(set) var made: [String: TimeInterval]
-    private let store: QuotaAlertStore
+    var store = QuotaAlertStore(url: Persistence.stateDirectory.appendingPathComponent("quota-handoffs.json"))
 
-    init(store: QuotaAlertStore = QuotaAlertStore(url: Persistence.stateDirectory.appendingPathComponent("quota-handoffs.json"))) {
-        self.store = store
-        made = store.load()
-    }
-
-    /// False when this window already had its one, or has no known end.
-    mutating func take(_ handoff: QuotaHandoff, taskID: String, now: TimeInterval) -> Bool {
-        guard let resetsAt = handoff.resetsAt, resetsAt > now else { return false }
-        let key = "\(taskID).\(handoff.from.rawValue)"
+    /// False when this window already had its one or has no known end, and
+    /// when the file can't be read or written: one not on record could start
+    /// again at the next launch.
+    func take(_ handoff: QuotaHandoff, taskID: String, now: TimeInterval) -> Bool {
+        guard let resetsAt = handoff.resetsAt, resetsAt > now, let made = try? store.read() else { return false }
+        let key = Self.key(handoff, taskID: taskID)
         if let last = made[key], abs(last - resetsAt) <= QuotaPace.sameWindow { return false }
-        made = made.filter { $0.value > now }
-        made[key] = resetsAt
-        store.save(made)
-        return true
+        return (try? store.write(made.filter { $0.value > now }.merging([key: resetsAt]) { $1 })) != nil
     }
 
-    /// One a draft stopped before anything changed doesn't count.
-    mutating func giveBack(_ handoff: QuotaHandoff, taskID: String) {
-        made["\(taskID).\(handoff.from.rawValue)"] = nil
+    /// One called off before anything stopped doesn't count. Left on record
+    /// if the file can't be written.
+    func giveBack(_ handoff: QuotaHandoff, taskID: String) {
+        guard var made = try? store.read() else { return }
+        made[Self.key(handoff, taskID: taskID)] = nil
         store.save(made)
     }
+
+    private static func key(_ handoff: QuotaHandoff, taskID: String) -> String { "\(taskID).\(handoff.from.rawValue)" }
 }
 
 /// A row's words for a handoff, and its button.
@@ -183,7 +199,8 @@ struct SidebarHandoffOffer: Hashable {
     /// What the button does, and what it can't promise.
     var toolTip: String {
         let (from, to) = (QuotaHandoff.name(handoff.from), QuotaHandoff.name(handoff.to))
-        let unread = handoff.targetIsUnread ? " Nirux hasn’t read \(to)’s limit lately: it may be full too." : ""
+        let unread = (handoff.sourceIsUnread ? " Nirux hasn’t read \(from)’s limit lately." : "")
+            + (handoff.targetIsUnread ? " Nirux hasn’t read \(to)’s limit lately: it may be full too." : "")
         if step == .lead {
             return "Restart Lead with \(to): a new conversation that keeps the tasks, their questions, the rules and the brief." + unread
         }

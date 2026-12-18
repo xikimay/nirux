@@ -207,23 +207,29 @@ final class PtySession: @unchecked Sendable {
         state.machine.hasBackgroundWork && state.machine.turnEmitter.map { $0 == process } ?? true
     }
 
-    /// The agent in front started after `since`, or opened another
-    /// conversation (`/clear`, `/resume`), which only Claude says.
-    func agentChangedConversation(since: TimeInterval, snapshot: ProcessSnapshot) -> Bool {
+    /// The agent in front isn't `process`, or opened another conversation
+    /// after `since` (`/clear`, `/resume`), which only Claude says.
+    func agentChangedConversation(of process: ProcessInstance?, since: TimeInterval, snapshot: ProcessSnapshot) -> Bool {
         guard let foreground = foregroundProcess(snapshot: snapshot), foreground.interactiveAgent != nil else { return false }
-        return max(foreground.instance.startedAt, state.machine.conversationChangedAt) > since
+        return foreground.instance != process || state.machine.conversationChangedAt > since
     }
 
     /// See `AgentStatusMachine.reportsHooks`.
     func agentReportsHooks(since startedAt: TimeInterval) -> Bool { state.machine.reportsHooks(since: startedAt) }
 
-    /// Its last turn failed as a plan limit fails one: Claude names a rate
-    /// limit, which may pass in a moment; Codex only says that it failed.
+    /// Its agent named the plan's usage limit as what ended its last turn:
+    /// Claude in its hook, Codex in the one conversation file it holds open
+    /// (its status says only that the turn failed).
     /// `hadRoomAt`: the limit's last known room, which a failure it caused follows.
     func wasCutByPlanLimit(hadRoomAt: TimeInterval, snapshot: ProcessSnapshot) -> Bool {
-        if let failure = agentTurnFailure { return failure.isRateLimit && failure.failedAt > hadRoomAt }
-        guard programStatus(of: foregroundProcess(snapshot: snapshot))?.state == .error, let report = state.machine.codexStatus else { return false }
-        return report.at > hadRoomAt
+        guard let foreground = foregroundProcess(snapshot: snapshot) else { return false }
+        if let failure = agentTurnFailure {
+            return failure.reachedUsageLimit && failure.failedAt > hadRoomAt && failure.emitter == foreground.instance
+        }
+        guard programStatus(of: foreground)?.state == .error else { return false }
+        let rollouts = Set(NiruxShellView.rollouts(heldBy: foreground.instance, in: snapshot))
+        guard rollouts.count == 1, let path = rollouts.first else { return false }
+        return CodexTurnFailure.last(inRolloutAt: path).map { $0.reachedUsageLimit && $0.failedAt > hadRoomAt } ?? false
     }
 
     /// See `AgentStatusMachine.lastTurnEndedAt`.

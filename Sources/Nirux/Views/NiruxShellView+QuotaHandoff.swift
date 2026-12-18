@@ -19,19 +19,22 @@ extension NiruxShellView {
     ) -> (handoff: QuotaHandoff, column: ColumnState, moment: QuotaHandoffMoment)? {
         guard let column = handoffColumn(of: workspace, snapshot: snapshot) else { return nil }
         let moment = Self.handoffMoment(of: column, snapshot: snapshot)
-        let source: CodingAgent?
+        let handoff: QuotaHandoff?
         switch (moment, quotaHandoffs[workspace.id]) {
-        case (.gone, .failed(let handoff, _)?): source = handoff.from
-        case (.gone, _): source = nil
-        default: source = column.pty?.runningAgent(snapshot: snapshot)
+        // Nothing runs there any more: the way on stays, whatever the limits say now.
+        case (.gone, .failed(let failed, _)?): handoff = QuotaHandoff(from: failed.from, standings: planStandings) ?? failed
+        case (.gone, _): handoff = nil
+        default: handoff = column.pty?.runningAgent(snapshot: snapshot).flatMap { QuotaHandoff(from: $0, standings: planStandings) }
         }
-        return source.flatMap { QuotaHandoff(from: $0, standings: planStandings) }.map { ($0, column, moment) }
+        return handoff.map { ($0, column, moment) }
     }
 
     /// Whether `column`'s agent can be replaced now, as its hooks (Claude)
     /// or its own status (Codex) say. One that says nothing is busy.
     static func handoffMoment(of column: ColumnState, snapshot: ProcessSnapshot) -> QuotaHandoffMoment {
-        guard !snapshot.isEmpty, !column.isRestartingShell, let pty = column.pty else { return .busy }
+        guard !column.isRestartingShell, let pty = column.pty else { return .busy }
+        guard !pty.hasExited else { return .gone }
+        guard !snapshot.isEmpty else { return .busy }
         guard let agent = pty.runningAgent(snapshot: snapshot) else { return .gone }
         guard let foreground = pty.foregroundProcess(snapshot: snapshot), foreground.interactiveAgent == agent else { return .busy }
         let interrupted: Bool
@@ -60,12 +63,13 @@ extension NiruxShellView {
     }
 
     func handoffOffer(of workspace: WorkspaceState, snapshot: ProcessSnapshot) -> SidebarHandoffOffer? {
-        if case .queued(let handoff, let columnID, _)? = quotaHandoffs[workspace.id] {
-            let column = workspace.columns.first { $0.id == columnID }
+        if case .queued(let handoff, let source)? = quotaHandoffs[workspace.id] {
+            let column = workspace.columns.first { $0.id == source.column }
             let hasDraft = column.map { Self.handoffMoment(of: $0, snapshot: snapshot) } == .draft
             return SidebarHandoffOffer(workspaceID: workspace.id, handoff: handoff, step: hasDraft ? .queuedOnDraft : .queued)
         }
-        guard planStandings.contains(where: \.isInTrouble), let (handoff, _, moment) = quotaHandoff(of: workspace, snapshot: snapshot)
+        guard quotaHandoffs[workspace.id] != nil || planStandings.contains(where: \.isInTrouble),
+              let (handoff, _, moment) = quotaHandoff(of: workspace, snapshot: snapshot)
         else { return nil }
         let step: SidebarHandoffOffer.Step
         switch moment {
@@ -104,7 +108,13 @@ extension NiruxShellView {
             return showToast("“\(workspace.title)” just changed. Check it, then try again.")
         }
         let name = QuotaHandoff.name(handoff.to)
-        let now = Date().timeIntervalSince1970
+        let source = QuotaHandoffSource(
+            column: column.id, process: column.pty?.foregroundProcess(snapshot: snapshot).flatMap { $0.interactiveAgent == nil ? nil : $0.instance },
+            space: workspace.profileID, since: Date().timeIntervalSince1970
+        )
+        guard moment == .gone || source.process != nil else {
+            return showToast("“\(workspace.title)” runs another program in front. Try again once it closes.")
+        }
         switch moment {
         case .draft where workspace.isLead:
             showToast("The Lead has an unsent draft. Send it, then continue with \(name).", tone: .error)
@@ -112,15 +122,17 @@ extension NiruxShellView {
             showToast("The Lead is working. Continue with \(name) once its turn ends.")
         case .busy, .draft:
             compactsAtTurnEnd[column.id] = nil
-            quotaHandoffs[workspace.id] = .queued(handoff, column: column.id, since: now)
+            quotaHandoffs[workspace.id] = .queued(handoff, source)
         case _ where workspace.isLead:
             leadHandover(workspace) { [weak self, weak column] handover in
                 self?.requestRestartLead(spaceID: workspace.profileID, agent: handoff.to, handover: handover) {
                     column.map { Self.handoffMoment(of: $0, snapshot: ProcessSnapshot()).allowsUser } ?? false
                 }
             }
+        case .gone where !QuotaHandoff.isOpen(handoff.to, standings: planStandings):
+            showToast("\(name) is at its limit too. Resume with… in the task’s menu can start another agent.", tone: .error)
         case .atRest, .background, .asked, .gone:
-            startHandoff(handoff, of: workspace, column: column, moment: moment, since: now, byUser: true)
+            startHandoff(handoff, of: workspace, column: column, moment: moment, source: source, byUser: true)
         }
     }
 
@@ -137,27 +149,57 @@ extension NiruxShellView {
             }
             switch progress {
             case .failed:
-                // An agent runs there again, or the limit is behind.
+                // An agent runs there again.
                 if quotaHandoff(of: task, snapshot: snapshot)?.moment != .gone { quotaHandoffs[taskID] = nil }
-            case .queued(let handoff, let columnID, let since):
-                runQueued(handoff, of: task, columnID: columnID, since: since, snapshot: snapshot, now: now)
+            case .queued(let handoff, let source):
+                runQueued(handoff, of: task, source: source, snapshot: snapshot, now: now)
             }
         }
         guard !handoffSpaces.isEmpty, planStandings.contains(where: { $0.outlook == .out }) else { return }
         for task in workspaces where handoffSpaces.contains(task.profileID) && !task.isLead && !task.usesChrome && quotaHandoffs[task.id] == nil {
             guard let (handoff, column, moment) = quotaHandoff(of: task, snapshot: snapshot), handoff.isCertain, moment == .atRest(interrupted: true),
+                  let process = column.pty?.foregroundProcess(snapshot: snapshot)?.instance,
                   let hadRoomAt = planStandings.first(where: { $0.agent == handoff.from })?.hadRoomAt,
                   column.pty?.wasCutByPlanLimit(hadRoomAt: hadRoomAt, snapshot: snapshot) == true,
-                  hooksReadBeforeTyping(), MissionEventCenter.shared.drain(),
+                  hooksReadBeforeTyping(), MissionEventCenter.shared.drain() else { continue }
+            let source = QuotaHandoffSource(column: column.id, process: process, space: task.profileID, since: now)
+            guard stillStands(handoff, of: task, in: column, source: source, byUser: false),
                   quotaHandoffLog.take(handoff, taskID: task.id, now: now) else { continue }
-            startHandoff(handoff, of: task, column: column, moment: moment, since: now, byUser: false)
+            startHandoff(handoff, of: task, column: column, moment: moment, source: source, byUser: false)
         }
     }
 
+    /// Why `task` is no longer what `source` was chosen for, if anything.
+    private func change(since source: QuotaHandoffSource, of task: WorkspaceState, in column: ColumnState?, snapshot: ProcessSnapshot) -> String? {
+        guard task.profileID == source.space else { return "it moved to another space" }
+        let changed = column?.pty?.agentChangedConversation(of: source.process, since: source.since, snapshot: snapshot) == true
+        return changed ? "its conversation changed" : nil
+    }
+
+    /// Checked again before anything stops, then before the other agent
+    /// starts. One no one pressed needs its space's consent and fresh proof.
+    private func stillStands(
+        _ handoff: QuotaHandoff, of task: WorkspaceState, in column: ColumnState, source: QuotaHandoffSource, byUser: Bool
+    ) -> Bool {
+        let (snapshot, now) = (ProcessSnapshot(), Date().timeIntervalSince1970)
+        let isAllowed = if !byUser {
+            SpaceDefaultsStore.defaults(forSpace: source.space).continuesAtPlanLimit && handoff.isStillCertain(standings: planStandings, now: now)
+        } else if source.process == nil {
+            QuotaHandoff.isOpen(handoff.to, standings: planStandings)
+        } else {
+            handoff.refusal(standings: planStandings, now: now) == nil
+        }
+        guard isAllowed, change(since: source, of: task, in: column, snapshot: snapshot) == nil else { return false }
+        let moment = Self.handoffMoment(of: column, snapshot: snapshot)
+        // Stopped for this switch, words typed as it ended stay on screen.
+        if moment == .gone { return source.process == nil || column.pty?.hasPromptDraft == false }
+        return byUser ? moment.allowsUser : moment == .atRest(interrupted: true)
+    }
+
     private func runQueued(
-        _ handoff: QuotaHandoff, of task: WorkspaceState, columnID: UUID, since: TimeInterval, snapshot: ProcessSnapshot, now: TimeInterval
+        _ handoff: QuotaHandoff, of task: WorkspaceState, source: QuotaHandoffSource, snapshot: ProcessSnapshot, now: TimeInterval
     ) {
-        let column = handoffColumn(of: task, snapshot: snapshot).flatMap { $0.id == columnID ? $0 : nil }
+        let column = handoffColumn(of: task, snapshot: snapshot).flatMap { $0.id == source.column ? $0 : nil }
         // Another switch may have put another agent there meanwhile.
         let runsIt = column?.pty?.runningAgent(snapshot: snapshot) == handoff.from
         let moment = runsIt ? column.map { Self.handoffMoment(of: $0, snapshot: snapshot) } ?? .gone : .gone
@@ -165,9 +207,7 @@ extension NiruxShellView {
             quotaHandoffs[task.id] = nil
             showToast("“\(task.title)” didn’t switch to \(QuotaHandoff.name(handoff.to)): \(reason).")
         }
-        if moment != .gone, column?.pty?.agentChangedConversation(since: since, snapshot: snapshot) == true {
-            return yield("its conversation changed")
-        }
+        if let change = change(since: source, of: task, in: runsIt ? column : nil, snapshot: snapshot) { return yield(change) }
         switch QueuedHandoff.of(moment, handoff, standings: planStandings, now: now) {
         case .wait:
             return
@@ -179,44 +219,42 @@ extension NiruxShellView {
             // Out of the queue first: a hook read now may pass here again.
             quotaHandoffs[task.id] = nil
             guard hooksReadBeforeTyping(), MissionEventCenter.shared.drain() else {
-                quotaHandoffs[task.id] = .queued(handoff, column: columnID, since: since)
+                quotaHandoffs[task.id] = .queued(handoff, source)
                 return
             }
-            if let column { startHandoff(handoff, of: task, column: column, moment: moment, since: since, byUser: true) }
+            if let column { startHandoff(handoff, of: task, column: column, moment: moment, source: source, byUser: true) }
         }
     }
 
     private func startHandoff(
-        _ handoff: QuotaHandoff, of task: WorkspaceState, column: ColumnState, moment: QuotaHandoffMoment, since: TimeInterval, byUser: Bool
+        _ handoff: QuotaHandoff, of task: WorkspaceState, column: ColumnState, moment: QuotaHandoffMoment, source: QuotaHandoffSource, byUser: Bool
     ) {
         compactsAtTurnEnd[column.id] = nil
         let (from, to) = (QuotaHandoff.name(handoff.from), QuotaHandoff.name(handoff.to))
         let cut = [.atRest(interrupted: true), .background(interrupted: true), .gone].contains(moment)
         let notes = cut ? ["\(from) stopped mid-turn: its last command may have run or not. Check its effects before you run anything again."] : []
-        resumeTask(task, with: TaskAgentChoice(agent: handoff.to, model: nil), notes: notes, stillAllowed: { [weak self, weak column] in
-            guard let self, let column else { return false }
-            let snapshot = ProcessSnapshot()
-            let moment = Self.handoffMoment(of: column, snapshot: snapshot)
-            guard moment != .gone, !column.isRestartingShell else { return true }
-            return column.pty?.agentChangedConversation(since: since, snapshot: snapshot) == false && (byUser ? moment.allowsUser : moment == .atRest(interrupted: true))
-                && handoff.refusal(standings: planStandings, now: Date().timeIntervalSince1970) == nil
+        resumeTask(task, with: TaskAgentChoice(agent: handoff.to, model: nil), notes: notes, stillAllowed: { [weak self, weak task, weak column] in
+            guard let self, let task, let column else { return false }
+            return stillStands(handoff, of: task, in: column, source: source, byUser: byUser)
         }) { [weak self, weak task, weak column] message, failed in
             guard let self, let task else { return }
             if failed, let column {
                 let snapshot = ProcessSnapshot()
-                switch Self.handoffMoment(of: column, snapshot: snapshot) {
-                case .gone:
+                let moment = Self.handoffMoment(of: column, snapshot: snapshot)
+                if moment == .gone {
                     quotaHandoffs[task.id] = .failed(handoff, column: column.id)
-                case .draft, .busy where column.pty?.agentChangedConversation(since: since, snapshot: snapshot) == false:
-                    // Typed or sent meanwhile, so nothing was stopped: the switch waits for it.
-                    if byUser { quotaHandoffs[task.id] = .queued(handoff, column: column.id, since: since) }
-                    else { quotaHandoffLog.giveBack(handoff, taskID: task.id) }
+                } else if !byUser, !stillStands(handoff, of: task, in: column, source: source, byUser: false) {
+                    // Called off before anything stopped, it may come back.
+                    quotaHandoffLog.giveBack(handoff, taskID: task.id)
                     return updateSidebar()
-                default: break
+                } else if byUser, [.draft, .busy].contains(moment), change(since: source, of: task, in: column, snapshot: snapshot) == nil {
+                    // Typed or sent meanwhile: the switch waits for it.
+                    quotaHandoffs[task.id] = .queued(handoff, source)
+                    return updateSidebar()
                 }
             } else if !failed {
                 quotaHandoffs[task.id] = nil
-                if byUser { handoffChoices[task.profileID] = handoff }
+                if byUser { handoffChoices[source.space] = handoff }
             }
             let back = handoff.resetsAt.map { " \(from) is back " + ClaudeUsageLimits.atClockText($0, now: Date().timeIntervalSince1970, calendar: .current) + "." }
             showToast(failed ? message : "“\(task.title)” continues with \(to) in a new conversation.\(back ?? "")", tone: failed ? .error : .info)

@@ -130,7 +130,7 @@ final class NiruxShellView: NSView {
     var handoffSpaces: Set<String> = []
     /// The user's last handoff in each space, for its next tasks while the same window is full.
     var handoffChoices: [String: QuotaHandoff] = [:]
-    lazy var quotaHandoffLog = QuotaHandoffLog()
+    var quotaHandoffLog = QuotaHandoffLog()
     /// The title bar's limits, held forecasts included, and the folder of
     /// their readings log, while the option is on: the Usage window's.
     var usageWindowQuota: (() -> (standings: [PlanStanding], readings: String)?)?
