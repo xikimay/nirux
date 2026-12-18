@@ -207,6 +207,13 @@ final class PtySession: @unchecked Sendable {
         state.machine.hasBackgroundWork && state.machine.turnEmitter.map { $0 == process } ?? true
     }
 
+    /// The agent in front started after `since`, or opened another
+    /// conversation (`/clear`, `/resume`), which only Claude says.
+    func agentChangedConversation(since: TimeInterval, snapshot: ProcessSnapshot) -> Bool {
+        guard let foreground = foregroundProcess(snapshot: snapshot), foreground.interactiveAgent != nil else { return false }
+        return max(foreground.instance.startedAt, state.machine.conversationChangedAt) > since
+    }
+
     /// See `AgentStatusMachine.reportsHooks`.
     func agentReportsHooks(since startedAt: TimeInterval) -> Bool { state.machine.reportsHooks(since: startedAt) }
 

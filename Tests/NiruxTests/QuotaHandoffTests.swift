@@ -74,7 +74,7 @@ final class QuotaHandoffTests: XCTestCase {
     /// click counts only for that.
     func testTheRowDrawsItsButtonAndTakesItsClick() throws {
         let full = try XCTUnwrap(handoff(.claude, .init(.claude, used: 100), .init(.codex, used: 10)))
-        for step in [SidebarHandoffOffer.Step.now, .background, .atTurnEnd, .queued, .retry, .lead] {
+        for step in [SidebarHandoffOffer.Step.now, .background, .atTurnEnd, .afterDraft, .queued, .queuedOnDraft, .retry, .lead] {
             let offer = SidebarHandoffOffer(workspaceID: "ws", handoff: full, step: step)
             let result = SidebarHandoffBlockRenderer(
                 offer: offer, title: "Fix the parser", workspaceIndex: 0, x: 30, width: 200, top: 100, now: Date(timeIntervalSince1970: now)
@@ -97,19 +97,19 @@ final class QuotaHandoffTests: XCTestCase {
 
     func testAQueuedHandoffWaitsStartsOrGivesWay() {
         guard let handoff = handoff(.claude, .init(.claude, used: 100), .init(.codex, used: 10)) else { return XCTFail("no handoff") }
-        func of(_ moment: QuotaHandoffMoment, isOpen: Bool = true, isPast: Bool = false) -> QueuedHandoff {
-            .of(moment, handoff, isOpen: isOpen, isPast: isPast)
+        func of(_ moment: QuotaHandoffMoment, target: PlanFixture = .init(.codex, used: 10), after elapsed: TimeInterval = 0) -> QueuedHandoff {
+            .of(moment, handoff, standings: PlanFixture.standings([target], now: now), now: now + elapsed)
         }
         XCTAssertEqual(of(.busy), .wait)
-        XCTAssertEqual(of(.busy, isOpen: false), .wait)
+        XCTAssertEqual(of(.busy, target: .init(.codex, used: 100)), .wait)
         XCTAssertEqual(of(.atRest(interrupted: true)), .start)
         XCTAssertEqual(of(.gone), .drop)
-        XCTAssertEqual(of(.busy, isPast: true), .yield("Claude’s limit has reset"))
+        XCTAssertEqual(of(.draft, after: 3600), .yield("Claude’s limit has reset"))
         XCTAssertEqual(of(.background(interrupted: false)), .wait)
         XCTAssertEqual(of(.background(interrupted: true)), .yield("a background command may still run"))
-        XCTAssertEqual(of(.draft), .yield("its prompt holds a draft"))
+        XCTAssertEqual(of(.draft), .wait)
         XCTAssertEqual(of(.asked), .yield("it asks you something first"))
-        XCTAssertEqual(of(.atRest(interrupted: false), isOpen: false), .yield("Codex is at its limit too"))
+        XCTAssertEqual(of(.atRest(interrupted: false), target: .init(.codex, used: 100)), .yield("Codex is at its limit too"))
     }
 
     /// One automatic handoff per task and window, its reset read a little
@@ -128,6 +128,8 @@ final class QuotaHandoffTests: XCTestCase {
         XCTAssertFalse(relaunched.take(drifted, taskID: "a", now: now + 60))
         XCTAssertTrue(relaunched.take(next, taskID: "a", now: now + 60), "another window")
         XCTAssertFalse(relaunched.take(first, taskID: "c", now: now + 2 * 3600), "already reset")
+        relaunched.giveBack(next, taskID: "a")
+        XCTAssertTrue(relaunched.take(next, taskID: "a", now: now + 60), "a draft had stopped it")
     }
 
     func testASecretTakesOnlyItsSentenceFromTheHandover() {

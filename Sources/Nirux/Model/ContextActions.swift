@@ -63,7 +63,7 @@ struct QuotaBurnRow: Equatable {
             case .contextOffer(let choice, _): choice.title
             case .compactAtTurnEnd: "Compact at turn end"
             case .budget(let choice): choice.title
-            case .handoff(let offer): offer.step == .queued ? "Cancel switch to \(QuotaHandoff.name(offer.handoff.to))" : offer.button
+            case .handoff(let offer): offer.step.isQueued ? "Cancel switch to \(QuotaHandoff.name(offer.handoff.to))" : offer.button
             }
         }
     }

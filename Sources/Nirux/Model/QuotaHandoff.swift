@@ -39,6 +39,18 @@ struct QuotaHandoff: Hashable {
         return !standing.isInTrouble && (leading.stale || standing.hasRoom)
     }
 
+    /// Why a switch chosen earlier may no longer start, if anything: its
+    /// limit has reset, or the other's latest reading doesn't show the room
+    /// it did.
+    func refusal(standings: [PlanStanding], now: TimeInterval) -> String? {
+        if hasReset(by: now) { return "\(Self.name(from))’s limit has reset" }
+        guard Self.isOpen(to, standings: standings) else { return "\(Self.name(to)) is at its limit too" }
+        let isRead = standings.first { $0.agent == to }?.hasRoom == true
+        return isRead || targetIsUnread ? nil : "Nirux hasn’t read \(Self.name(to))’s limit lately"
+    }
+
+    func hasReset(by now: TimeInterval) -> Bool { resetsAt.map { $0 <= now } ?? false }
+
     /// The same full window, as each reading dates its reset.
     func isSameWindow(as other: QuotaHandoff) -> Bool {
         guard from == other.from, let resetsAt, let otherReset = other.resetsAt else { return false }
@@ -75,8 +87,9 @@ enum QuotaHandoffMoment: Equatable {
 
 /// A task's handoff on its way: in memory only, a relaunch forgets it.
 enum QuotaHandoffProgress: Equatable {
-    /// Starts once the turn in `column` ends.
-    case queued(QuotaHandoff, column: UUID)
+    /// Starts once `column`'s agent rests with no draft, in the conversation
+    /// it held at `since`.
+    case queued(QuotaHandoff, column: UUID, since: TimeInterval)
     /// The replacement didn't start in `column`: offered again from the same agent.
     case failed(QuotaHandoff, column: UUID)
 }
@@ -87,16 +100,15 @@ enum QueuedHandoff: Equatable {
     /// `yield`: it doesn't happen, and the user hears why.
     case wait, start, drop, yield(String)
 
-    /// `isPast`: the limit it answers has reset.
-    static func of(_ moment: QuotaHandoffMoment, _ handoff: QuotaHandoff, isOpen: Bool, isPast: Bool) -> QueuedHandoff {
-        if isPast, moment != .gone { return .yield("\(QuotaHandoff.name(handoff.from))’s limit has reset") }
+    static func of(_ moment: QuotaHandoffMoment, _ handoff: QuotaHandoff, standings: [PlanStanding], now: TimeInterval) -> QueuedHandoff {
+        let refusal = handoff.refusal(standings: standings, now: now)
+        if let refusal, moment != .gone, handoff.hasReset(by: now) { return .yield(refusal) }
         return switch moment {
-        case .busy, .background(interrupted: false): .wait
+        case .busy, .draft, .background(interrupted: false): .wait
         case .gone: .drop
         case .background(interrupted: true): .yield("a background command may still run")
-        case .draft: .yield("its prompt holds a draft")
         case .asked: .yield("it asks you something first")
-        case .atRest: isOpen ? .start : .yield("\(QuotaHandoff.name(handoff.to)) is at its limit too")
+        case .atRest: refusal.map { .yield($0) } ?? .start
         }
     }
 }
@@ -122,11 +134,21 @@ struct QuotaHandoffLog {
         store.save(made)
         return true
     }
+
+    /// One a draft stopped before anything changed doesn't count.
+    mutating func giveBack(_ handoff: QuotaHandoff, taskID: String) {
+        made["\(taskID).\(handoff.from.rawValue)"] = nil
+        store.save(made)
+    }
 }
 
 /// A row's words for a handoff, and its button.
 struct SidebarHandoffOffer: Hashable {
-    enum Step: Hashable { case now, background, atTurnEnd, queued, retry, lead }
+    enum Step: Hashable {
+        case now, background, atTurnEnd, afterDraft, queued, queuedOnDraft, retry, lead
+
+        var isQueued: Bool { self == .queued || self == .queuedOnDraft }
+    }
 
     let workspaceID: String
     let handoff: QuotaHandoff
@@ -137,7 +159,8 @@ struct SidebarHandoffOffer: Hashable {
         return switch step {
         case .now, .background, .retry: "Continue with \(name)"
         case .atTurnEnd: "Continue with \(name) at turn end"
-        case .queued: "Cancel"
+        case .afterDraft: "Continue with \(name) after draft"
+        case .queued, .queuedOnDraft: "Cancel"
         case .lead: "Continue with \(name)…"
         }
     }
@@ -147,9 +170,10 @@ struct SidebarHandoffOffer: Hashable {
         let clock = { (time: TimeInterval) in ClaudeUsageLimits.clockText(time, now: now, calendar: calendar) }
         switch step {
         case .queued: return "Switches to \(to) when this turn ends"
+        case .queuedOnDraft: return "Waits for your unsent draft"
         case .retry: return "\(to) didn’t start"
         case .background: return "A background command may still run"
-        case .now, .atTurnEnd, .lead: break
+        case .now, .atTurnEnd, .afterDraft, .lead: break
         }
         if let stopsAt = handoff.stopsAt { return "\(from) stops ≈ \(clock(stopsAt))" }
         return "\(from) is out" + (handoff.resetsAt.map { " · back \(clock($0))" } ?? "")
@@ -164,6 +188,9 @@ struct SidebarHandoffOffer: Hashable {
         }
         let warning = switch step {
         case .background: " \(from)’s background commands stop, if any still run."
+        case .afterDraft, .queuedOnDraft:
+            " Your draft stays in \(from)’s prompt: send it, and \(to) takes over when that turn ends. Erased by hand, it still counts: "
+                + "Resume with… in the task’s menu can discard it."
         case .atTurnEnd where handoff.from == .codex: " Nirux can’t tell when Codex ends its turn on a question."
         default: ""
         }
@@ -172,6 +199,6 @@ struct SidebarHandoffOffer: Hashable {
     }
 
     func accessibilityLabel(of title: String) -> String {
-        step == .queued ? "Cancel the switch to \(QuotaHandoff.name(handoff.to)) for \(title)" : "\(button): \(title)"
+        step.isQueued ? "Cancel the switch to \(QuotaHandoff.name(handoff.to)) for \(title)" : "\(button): \(title)"
     }
 }

@@ -124,7 +124,7 @@ struct AgentStatusMachine {
     private var turnEndQuestionIsBehind = false
     /// The last new conversation in this process, or its end: a quick
     /// answer never crosses one (`acceptsQuickAnswer`).
-    private var conversationChangedAt: TimeInterval = 0
+    private(set) var conversationChangedAt: TimeInterval = 0
     /// Start of the current turn (epoch seconds): UserPromptSubmit, else
     /// the first turn event seen (a turn already running at launch). Nil
     /// between turns. Drives the "working · 12m" display.

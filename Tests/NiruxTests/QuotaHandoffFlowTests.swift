@@ -13,12 +13,13 @@ final class QuotaHandoffFlowTests: XCTestCase {
         let column: ColumnState
         let pty: PtySession
         let process: ProcessInstance
+        let standIn: AgentStandIn
         let sessionID = UUID().uuidString
 
-        @MainActor func hook(_ name: AgentHookEvent.Name, errorKind: String? = nil, inBackground: Bool? = nil) {
+        @MainActor func hook(_ name: AgentHookEvent.Name, errorKind: String? = nil, inBackground: Bool? = nil, source: String? = nil) {
             var event = AgentHookEvent(
                 kind: .claude, name: name, agentUUID: column.agentUUID, sessionID: sessionID, emitterProcess: process,
-                errorKind: errorKind, timestamp: Date().timeIntervalSince1970
+                source: source, errorKind: errorKind, timestamp: Date().timeIntervalSince1970
             )
             event.hasBackgroundWork = inBackground
             _ = pty.applyAgentHook(event, isUserFocused: false)
@@ -56,7 +57,7 @@ final class QuotaHandoffFlowTests: XCTestCase {
         standIn.launch(in: column, as: agent)
         harness.waitUntil("the original worker") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == agent.rawValue }
         let process = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
-        return Worker(harness: harness, lead: lead, task: task, column: column, pty: pty, process: process)
+        return Worker(harness: harness, lead: lead, task: task, column: column, pty: pty, process: process, standIn: standIn)
     }
 
     private func withWorker(_ agent: CodingAgent, _ body: @MainActor (Worker) throws -> Void) throws {
@@ -153,22 +154,122 @@ final class QuotaHandoffFlowTests: XCTestCase {
         }
     }
 
-    func testADraftIsNeverLost() throws {
+    /// Codex, idle with a draft, refuses the Lead's switch. The row's waits
+    /// for that draft, which no one else reads or touches, then for the turn
+    /// it starts.
+    func testADraftHoldsTheSwitchUntilItsTurnEnds() throws {
+        try withWorker(.codex) { worker in
+            let (harness, shell) = (worker.harness, worker.harness.shell)
+            let draft = "Keep the original invoice dates."
+            plans(.init(.codex, used: 100), .init(.claude, used: 10), in: harness)
+            worker.codex(.idle)
+            worker.pty.sendRaw(draft)
+            harness.waitUntil("the draft at Codex's prompt") { worker.standIn.input == draft }
+            @MainActor func isUntouched(line: UInt = #line) {
+                XCTAssertTrue(harness.terminalRestarts.isEmpty, line: line)
+                XCTAssertEqual(worker.standIn.input, draft, line: line)
+                XCTAssertEqual(worker.pty.foregroundProcess(snapshot: ProcessSnapshot())?.instance, worker.process, line: line)
+            }
+            let refused = try harness.callLeadTool(LeadTools.resumeTask, ["task": worker.task.title, "agent": "claude"], lead: worker.lead)
+            XCTAssertTrue(refused.isError && refused.text.contains("unsent draft"), refused.text)
+
+            XCTAssertEqual(worker.step, .afterDraft)
+            try worker.press()
+            shell.updateSidebar()
+            XCTAssertEqual(worker.step, .queuedOnDraft)
+            isUntouched()
+            try worker.press()
+            XCTAssertEqual(worker.step, .afterDraft, "cancelled")
+            try worker.press()
+            isUntouched()
+            XCTAssertTrue(harness.alerts.isEmpty, "no offer to discard it")
+
+            worker.pty.sendRaw("\r")
+            shell.updateSidebar()
+            XCTAssertTrue(harness.terminalRestarts.isEmpty, "Codex hasn't taken it yet")
+            worker.codex(.working)
+            shell.updateSidebar()
+            XCTAssertEqual(worker.step, .queued)
+            worker.codex(.done)
+            shell.updateSidebar()
+            worker.waitForAgent("claude")
+            shell.updateSidebar()
+            XCTAssertEqual(harness.terminalRestarts.count, 1)
+            XCTAssertFalse(harness.terminalRestarts[0].contains(draft), "Claude never reads it")
+        }
+    }
+
+    /// One typed while the switch is being prepared stops it before Claude
+    /// is. The user's waits for it, the space's comes back by itself.
+    func testADraftTypedDuringThePreparationHoldsTheSwitch() throws {
+        for byUser in [true, false] {
+            try withWorker(.claude) { worker in
+                let (harness, shell) = (worker.harness, worker.harness.shell)
+                let draft = "Keep the original invoice dates."
+                plans(.init(.claude, used: 100), .init(.codex, used: 10), in: harness)
+                worker.hook(.userPromptSubmit)
+                worker.hook(.stopFailure, errorKind: "rate_limit")
+                if byUser {
+                    try worker.press()
+                } else {
+                    shell.changeSpaceDefaults(spaceID: worker.lead.space) { $0.continueAtPlanLimit = true }
+                    shell.refreshTaskBudgets()
+                }
+                XCTAssertTrue(shell.resumingTasks.contains(worker.task.id), "being prepared")
+                worker.pty.sendRaw(draft)
+                harness.waitUntil("the draft held the switch") { !shell.resumingTasks.contains(worker.task.id) && worker.standIn.input == draft }
+                shell.updateSidebar()
+                XCTAssertEqual(worker.step, byUser ? .queuedOnDraft : .afterDraft)
+                XCTAssertTrue(harness.terminalRestarts.isEmpty)
+                XCTAssertEqual(worker.pty.foregroundProcess(snapshot: ProcessSnapshot())?.instance, worker.process)
+                XCTAssertNil(shell.toast, "the row says it")
+
+                worker.pty.sendRaw("\r")
+                worker.hook(.userPromptSubmit)
+                shell.updateSidebar()
+                XCTAssertTrue(harness.terminalRestarts.isEmpty, "its turn goes on")
+                worker.hook(.stopFailure, errorKind: "rate_limit")
+                shell.updateSidebar()
+                worker.waitForAgent("codex")
+                XCTAssertEqual(harness.terminalRestarts.count, 1)
+                XCTAssertFalse(harness.terminalRestarts[0].contains(draft))
+            }
+        }
+    }
+
+    /// Once the draft is gone, the switch checks the limits and the
+    /// conversation again.
+    func testALiftedDraftChecksTheLimitsAndTheConversationAgain() throws {
         try withWorker(.claude) { worker in
             let (harness, shell) = (worker.harness, worker.harness.shell)
-            plans(.init(.claude, used: 100), .init(.codex, used: 10), in: harness)
+            let open = PlanFixture(.codex, used: 10)
+            let cases: [(target: PlanFixture, clears: Bool, reason: String)] = [
+                (.init(.codex, used: 100), false, "Codex is at its limit too"),
+                (.init(.codex, used: 10, age: 3600), false, "Nirux hasn’t read Codex’s limit lately"),
+                (open, true, "its conversation changed")
+            ]
             worker.hook(.userPromptSubmit)
-            try worker.press()
-            worker.pty.sendRaw("Keep this")
             worker.hook(.stop)
-            shell.updateSidebar()
-            XCTAssertTrue(shell.quotaHandoffs.isEmpty)
-            XCTAssertEqual(shell.toast?.message, "“Review invoices” didn’t switch to Codex: its prompt holds a draft.")
-            try worker.press()
-            XCTAssertEqual(shell.toast?.message, "“Review invoices” has an unsent draft. Send or clear it, then continue with Codex.")
+            for (target, clears, reason) in cases {
+                plans(.init(.claude, used: 100), open, in: harness)
+                worker.pty.sendRaw("Keep this")
+                try worker.press()
+                XCTAssertEqual(worker.step, .queuedOnDraft)
+                plans(.init(.claude, used: 100), target, in: harness)
+                shell.updateSidebar()
+                XCTAssertEqual(worker.step, .queuedOnDraft, "the draft still holds it")
+                if clears {
+                    worker.hook(.sessionStart, source: "clear")
+                } else {
+                    worker.pty.sendRaw("\r")
+                    worker.hook(.userPromptSubmit)
+                    worker.hook(.stop)
+                }
+                shell.updateSidebar()
+                XCTAssertEqual(shell.toast?.message, "“Review invoices” didn’t switch to Codex: \(reason).")
+                XCTAssertTrue(shell.quotaHandoffs.isEmpty)
+            }
             XCTAssertTrue(harness.terminalRestarts.isEmpty)
-            XCTAssertTrue(harness.alerts.isEmpty, "no offer to discard it")
-            XCTAssertEqual(worker.pty.foregroundProcess(snapshot: ProcessSnapshot())?.instance, worker.process)
         }
     }
 
@@ -420,7 +521,7 @@ final class QuotaHandoffFlowTests: XCTestCase {
             old.launch(in: column)
             harness.waitUntil("the Lead's Claude") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
             let process = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
-            let worker = Worker(harness: harness, lead: lead, task: lead.workspace, column: column, pty: pty, process: process)
+            let worker = Worker(harness: harness, lead: lead, task: lead.workspace, column: column, pty: pty, process: process, standIn: old)
             plans(.init(.claude, used: 100), .init(.codex, used: 10), in: harness)
             worker.hook(.userPromptSubmit)
             XCTAssertNil(worker.step, "never mid-turn")
