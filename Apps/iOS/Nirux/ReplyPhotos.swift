@@ -138,7 +138,7 @@ struct ReplyPhotoPicker: View {
                 }
             }
             guard photos.pictures.count + pending.count <= NiruxCloud.Picture.perMessage else {
-                photos.preparation.failure = "Attach up to four images per reply."
+                photos.preparation.failure = "Up to four images per reply."
                 return
             }
             for item in pending {
@@ -148,7 +148,7 @@ struct ReplyPhotoPicker: View {
                     } attach: { photos.pictures.append($0) }
                 } catch {
                     guard !Task.isCancelled, notes.isActive(token) else { return }
-                    photos.preparation.failure = "An image couldn’t be prepared. Pick it again or try another."
+                    photos.preparation.failure = "Couldn’t prepare an image. Pick it again or choose another."
                 }
             }
         }
@@ -176,7 +176,7 @@ struct ReplyPhotoProblems: View {
 
     var body: some View {
         if !photos.missing.isEmpty {
-            Label("This draft has missing photos. Remove them to attach replacements or send without them.",
+            Label("Remove missing photos to replace them or send without them.",
                   systemImage: "exclamationmark.triangle")
                 .font(.footnote)
             Button("Remove missing photos") { photos.missing = [] }

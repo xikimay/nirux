@@ -58,6 +58,8 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
     private let leadScope = NSTextField(wrappingLabelWithString: "")
     private var leadServer: URL?
     let tableView = NSTableView()
+    private let environmentScroll = NSScrollView()
+    var onResize: (() -> Void)?
     let addButton = NSButton(title: "Add Variable", target: nil, action: nil)
     let removeButton = NSButton(title: "Remove", target: nil, action: nil)
     let problemsLabel = NSTextField(wrappingLabelWithString: "")
@@ -87,7 +89,7 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         self.loaded = loaded
         rows = loaded.defaults.environment
         fillPopups()
-        tableView.reloadData()
+        reloadVariables()
         let writable = loaded.isWritable
         for control in [agentPopup, claudePopup, codexPopup, agyPopup, budgetPopup, followUpSwitch, relaunchSwitch, manageSpacesSwitch, modelsSwitch, knowledgeSwitch, cloudSwitch, addButton, tableView]
             as [NSControl] {
@@ -134,10 +136,10 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         conversationSwitch.isEnabled = active != nil || (waiting == nil && choosingPhone == nil && loaded.isRead && loaded.isWritable
             && loaded.defaults.hasTeam && leadServer != nil)
         let server = leadServer.map { CloudSettingsPane.name($0) } ?? "Connect a server in Settings › Nirux Cloud."
-        let sharing = active ?? (choosingPhone != nil ? "Checking sharing with the server…" : server)
+        let sharing = active ?? (choosingPhone != nil ? "Checking access…" : server)
         if let waiting {
             let name = CloudSettingsPane.name(waiting)
-            conversationScope.stringValue = sharing + "\nWaiting for \(name) to confirm removal of the earlier thread."
+            conversationScope.stringValue = sharing + "\nWaiting for \(name) to confirm thread removal."
         } else {
             conversationScope.stringValue = sharing
         }
@@ -358,9 +360,19 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
 
     // MARK: - Environment
 
+    private func reloadVariables() {
+        let changesHeight = environmentScroll.isHidden != rows.isEmpty
+        environmentScroll.isHidden = rows.isEmpty
+        removeButton.isHidden = rows.isEmpty
+        tableView.reloadData()
+        if changesHeight { onResize?() }
+    }
+
     @objc func addVariable(_ sender: Any?) {
         rows.append(SpaceDefaults.EnvironmentVariable(name: "", value: ""))
-        tableView.reloadData()
+        reloadVariables()
+        view.window?.layoutIfNeeded()
+        environmentScroll.scrollToVisible(environmentScroll.bounds)
         let row = rows.count - 1
         tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
         tableView.editColumn(0, row: row, with: nil, select: true)
@@ -373,7 +385,7 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         // Ending the edit may have dropped an empty row.
         guard rows.indices.contains(row) else { return }
         rows.remove(at: row)
-        tableView.reloadData()
+        reloadVariables()
         commitEnvironment()
     }
 
@@ -396,7 +408,7 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         let typed = rows
         show(loaded)
         rows = typed
-        tableView.reloadData()
+        reloadVariables()
         showProblems()
     }
 
@@ -416,7 +428,7 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
     func commitEnvironment() {
         let before = rows.count
         rows.removeAll { $0.name.isEmpty && $0.value.isEmpty }
-        if rows.count != before { tableView.reloadData() }
+        if rows.count != before { reloadVariables() }
         var defaults = loaded.defaults
         defaults.environment = rows
         guard defaults.environmentProblems.isEmpty else { return showProblems() }
@@ -488,83 +500,77 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
             popup.setAccessibilityLabel(label)
         }
         let form = NSGridView(views: [
-            [Self.formLabel("Agent for new tasks"), agentPopup],
+            [Self.formLabel("Agent"), agentPopup],
             [Self.formLabel("Claude Code permissions"), claudePopup],
             [Self.formLabel("Codex mode"), codexPopup],
             [Self.formLabel("Antigravity mode"), agyPopup],
             [Self.formLabel("Task budget (7 days)"), budgetPopup]
         ])
-        form.rowSpacing = 10
+        form.rowSpacing = 6
         form.columnSpacing = 10
         form.column(at: 0).xPlacement = .trailing
         form.rowAlignment = .firstBaseline
 
-        let formHint = Self.hint(
-            "New Task… preselects this agent; a plain new workspace stays a shell. A launch uses these modes unless "
-                + "you choose one for it, and Settings’ modes when they say Same as Settings. A task past its budget warns on "
-                + "its row, and its pull request’s follow-ups wait."
+        let formHint = Self.hint("Over budget, tasks show a warning and pause pull request follow-ups.")
+        let taskHeader = SettingsForm.header("New tasks", help:
+            "You can override these defaults in New Task. New workspaces open a shell. "
+                + "By default, Nirux follows pull requests and only General lets tasks manage spaces."
         )
-
         let followUp = switchRow(
             followUpSwitch, action: #selector(followUpChanged(_:)), title: "Follow up on pull requests",
-            hint: "When a task’s Claude sits idle, Nirux asks it to fix what keeps its pull request from merging: a conflict "
-                + "with the base, a failed check that isn’t a likely flake, new review feedback. Three rounds per pull "
-                + "request, then it’s yours. On by default; it spends your Claude usage on its own."
+            hint: "Idle Claude tasks can fix conflicts, failed checks (except likely flakes) and review feedback. "
+                + "Up to three rounds per pull request, using your Claude quota."
         )
         let relaunch = switchRow(
-            relaunchSwitch, action: #selector(relaunchChanged(_:)), title: "Resume work after a relaunch",
-            hint: "When Nirux comes back (an update, a crash), the Lead, the tasks that were working and those a "
-                + "Mission message waits for start again on their own. Off, each waits for Resume."
+            relaunchSwitch, action: #selector(relaunchChanged(_:)), title: "Resume work on relaunch",
+            hint: "Restarts the Lead, active tasks and tasks with pending Mission messages."
         )
         let manageSpaces = switchRow(
             manageSpacesSwitch, action: #selector(manageSpacesChanged(_:)), title: "Tasks can manage spaces",
-            hint: "When you ask, a task’s agent lists, creates, edits and deletes spaces and moves tasks between them, as "
-                + "a Lead does; deleting a space still asks you first. On by default in General. An agent started while "
-                + "it was off gets the tools when it starts again."
+            hint: "Agents can list, create and edit spaces and move tasks. Deleting a space needs your approval. "
+                + "Restart agents to enable."
         )
         let models = switchRow(
-            modelsSwitch, action: #selector(modelsChanged(_:)), title: "Lead on Fable, subagents on Opus",
-            hint: "Every subagent of the Claude sessions this space starts runs on Opus, whatever its call asks. A new Lead "
-                + "conversation runs on Fable; a resumed one keeps the model it ran. Off, Claude Code picks as usual."
+            modelsSwitch, action: #selector(modelsChanged(_:)), title: "Use Fable for new Lead sessions and Opus for all Claude subagents",
+            hint: "Resumed Leads keep their model. Turn off to let Claude Code choose."
         )
         let knowledge = switchRow(
             knowledgeSwitch, action: #selector(knowledgeChanged(_:)), title: "Give agents the space’s bricks",
-            hint: "A fact you validated in Space Memory reaches an agent when it reads or edits a file it concerns, once per "
-                + "session and about 750 tokens at most. Nirux rechecks each proof when the base branch moves and every day. "
-                + "Off, no agent gets them and nothing is rechecked."
+            hint: "Agents get relevant facts on file access (once per session, up to about 750 tokens). "
+                + "Turning this off also stops daily checks and checks on base branch changes."
         )
+        let delivery = "With a draft or after Ctrl-G or Ctrl-Z, click Paste it, then press Enter in Claude. "
+            + "Connect in Settings › Nirux Cloud. Task sharing is off by default unless Show all my spaces is on."
         let cloud = switchRow(
             cloudSwitch, action: #selector(cloudChanged(_:)), title: "Show tasks in Nirux Cloud",
-            hint: "Claude and Codex tasks share their title, repository address, branch, status, space, Claude conversation ID, "
-                + "tools and targets, updates between calls and final messages. Any screen can answer a turn. A clean prompt takes the answer automatically. "
-                + "After Ctrl-G or Ctrl-Z, or with a draft, click Paste it on the task row, then press Enter in Claude when ready. "
-                + "Requires a server and token in Settings › Nirux Cloud. Show all my spaces keeps this on for every space. Off by default.",
-            note: cloudProblemLabel
+            hint: "Shares Claude and Codex task titles, repository URLs, branches, status, space, Claude conversation IDs, "
+                + "tools, targets, updates and final messages. Any connected screen can reply. "
+                + "Codex queues replies. Claude accepts them at an empty prompt.",
+            details: delivery, note: cloudProblemLabel
         )
 
         let profiles = switchRow(
-            profilesSwitch, action: #selector(profilesChanged(_:)), title: "Include read-only agent profiles on iPhone",
-            hint: "In this shared space, show promoted agents even without a conversation. Paired iPhones see the name, space, "
-                + "appearance, CLI and status. Profiles share no messages or terminal history and allow no commands. The Lead has a separate switch."
+            profilesSwitch, action: #selector(profilesChanged(_:)), title: "Show agent profiles on iPhone",
+            hint: "Paired iPhones see promoted agents’ names, spaces, appearance, CLI and status. Read-only. "
+                + "No messages, terminal history or commands. The Lead is separate."
         )
         let lead = switchRow(
-            leadProfileSwitch, action: #selector(leadProfileChanged(_:)), title: "Show a read-only Lead card on iPhone",
-            hint: "While this space shares tasks and has a Lead, show only “Lead” and the space. "
-                + "The card includes no activity, messages or controls. Off by default, even with Show all my spaces.",
+            leadProfileSwitch, action: #selector(leadProfileChanged(_:)), title: "Show Lead card on iPhone",
+            hint: "Read-only. Shows just “Lead” and the space, even with Antigravity (agy). Requires task sharing. "
+                + "No activity, messages or controls.",
             note: leadScope
         )
         let conversation = switchRow(
-            conversationSwitch, action: #selector(conversationChanged(_:)), title: "Share the Lead conversation with one iPhone…",
-            hint: "Choose a paired iPhone to read new replies, send messages and photos, and answer questions. "
-                + "Requires a running Claude or Codex Lead. Other phones get only the card if enabled above.",
+            conversationSwitch, action: #selector(conversationChanged(_:)), title: "Share Lead thread…",
+            hint: "One paired iPhone can read new replies, answer questions and send messages and photos. Requires a running "
+                + "Claude or Codex Lead. The card is optional.",
             note: conversationScope
         )
         conversation.isHidden = !NiruxShellView.spaceCanHaveLead(spaceID)
         lead.isHidden = !NiruxShellView.spaceCanHaveLead(spaceID)
 
-        let header = NSTextField(labelWithString: "Environment")
-        header.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
-        let scroll = NSScrollView()
+        let header = SettingsForm.header("Environment")
+        let scroll = environmentScroll
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.borderType = .bezelBorder
@@ -586,14 +592,13 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
             button.target = self
             button.action = action
         }
-        let buttons = NSStackView(views: [addButton, removeButton])
+        let buttons = NSStackView(views: [header, addButton, removeButton])
         buttons.orientation = .horizontal
         buttons.spacing = 8
 
         let envHint = Self.hint(
-            "Set in new shells of the workspaces you start in this space, not in ones opened from outside Nirux. "
-                + "Values are literal: $PATH isn’t expanded. NIRUX_ names are reserved. They are kept in this space’s "
-                + "defaults.json, readable only by you: keep secrets in the Keychain or a secret manager instead."
+            "New shells here use literal values ($PATH stays $PATH). NIRUX_ is reserved. Only you can read defaults.json. "
+                + "Keep secrets in Keychain or a secret manager."
         )
         problemsLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         problemsLabel.textColor = .systemRed
@@ -608,17 +613,18 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         bannerLabel.isSelectable = false
         bannerLabel.preferredMaxLayoutWidth = Self.contentWidth
 
-        let environment = NSStackView(views: [header, scroll, buttons, problemsLabel, warningsLabel, envHint])
+        let environment = NSStackView(views: [buttons, scroll, problemsLabel, warningsLabel, envHint])
         environment.orientation = .vertical
         environment.alignment = .leading
         environment.spacing = 8
 
-        let stack = NSStackView(views: [bannerLabel, form, formHint, followUp, relaunch, manageSpaces, models, knowledge, cloud, profiles, lead, conversation, environment])
+        let stack = NSStackView(views: [bannerLabel, taskHeader, form, formHint, followUp, relaunch, manageSpaces, models, knowledge,
+                                          SettingsForm.header("Nirux Cloud"), cloud, profiles, lead, conversation, environment])
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 14
-        stack.setCustomSpacing(22, after: formHint)
-        stack.setCustomSpacing(22, after: knowledge)
+        stack.spacing = 10
+        stack.setCustomSpacing(Theme.Space.lg, after: formHint)
+        stack.setCustomSpacing(Theme.Space.lg, after: knowledge)
         stack.edgeInsets = Self.insets
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
@@ -639,17 +645,19 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
     }
 
     /// A switch, its title and its hint, which is also its help.
-    private func switchRow(_ toggle: NSSwitch, action: Selector, title: String, hint: String, note: NSTextField? = nil) -> NSStackView {
+    private func switchRow(
+        _ toggle: NSSwitch, action: Selector, title: String, hint: String, details: String? = nil, note: NSTextField? = nil
+    ) -> NSStackView {
         toggle.target = self
         toggle.action = action
         toggle.setAccessibilityLabel(title)
-        let titleLabel = NSTextField(labelWithString: title)
-        titleLabel.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+        let titleLabel = details.map { SettingsForm.header(title, help: $0) } ?? SettingsForm.header(title)
         titleLabel.setAccessibilityElement(false)
         let hintLabel = Self.hint(hint)
+        hintLabel.setAccessibilityElement(false)
         hintLabel.preferredMaxLayoutWidth = Self.contentWidth - 60
         hintLabel.widthAnchor.constraint(equalToConstant: Self.contentWidth - 60).isActive = true
-        toggle.setAccessibilityHelp(hint)
+        toggle.setAccessibilityHelp([hint, details].compactMap { $0 }.joined(separator: " "))
         if let note {
             note.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
             note.isSelectable = false

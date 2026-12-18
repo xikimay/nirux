@@ -30,14 +30,14 @@ extension ProductRegisterView {
               let column = terminalColumn(target), let agent = column.agentUUID,
               shell.liveColumn(where: { $0.agentUUID == agent })?.column === column else { return }
         guard prompt.stringValue.unicodeScalars.count <= TypedPromptSanitizer.maxCharacters else {
-            return shell.showToast("Shorten the message before sending.", tone: .error)
+            return shell.showToast("Shorten your message.", tone: .error)
         }
         switch shell.sendTypedPrompt(agentUUID: agent, prompt: prompt.stringValue) {
         case .sent:
             prompt.stringValue = ""
             rememberDraft()
         case .emptyPrompt: return
-        case .blockedByDialog: shell.showToast("Answer the dialog in this terminal first.")
+        case .blockedByDialog: shell.showToast("Answer the terminal prompt first.")
         case .sessionUnavailable: shell.showToast("Open the terminal to check the agent.")
         }
     }

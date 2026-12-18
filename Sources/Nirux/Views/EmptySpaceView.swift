@@ -20,7 +20,7 @@ final class EmptySpaceView: NSView {
     }
 
     let titleLabel = NSTextField(labelWithString: "")
-    let detailLabel = NSTextField(labelWithString: "Nothing open yet. Press \(NiruxShortcuts.newWorkspaceDisplay) to start.")
+    let detailLabel = NSTextField(labelWithString: "Press \(NiruxShortcuts.newWorkspaceDisplay) to start.")
     let addRepositoryButton = NSButton(title: "Add Repository…", target: nil, action: nil)
     let startLeadButton = NSButton(title: "Start a Lead", target: nil, action: nil)
     let newButton = NSButton(title: "New…", target: nil, action: nil)

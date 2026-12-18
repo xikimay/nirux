@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, safeStorage } from 'electron'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { pcAccess } from './access.mjs'
 import { Workspace } from './workspace.mjs'
 import { character } from './character.mjs'
 import { Terminals, relay } from './terminal.mjs'
@@ -39,9 +40,10 @@ function desktopWindow(dir) {
   const terminals = new Terminals(workspace, notify, (...args) => send('data', ...args),
     () => {
       changed()
-      cloud.current?.sharing.reconcile()
-    }, (task, message) => cloud.current?.sharing.turn(task, message))
-  const cloud = new Connection(vault(join(dir, 'cloud.bin'), safeStorage), dir, workspace, terminals, changed)
+      cloud.current?.sharing?.reconcile()
+    }, (task, message) => cloud.current?.sharing?.turn(task, message))
+  const cloud = new Connection(vault(join(dir, 'cloud.bin'), safeStorage), dir, workspace, terminals,
+    changed, fetch, server => pcAccess(win, server))
 
   function snapshot() {
     return {
@@ -84,21 +86,24 @@ function desktopWindow(dir) {
       const task = workspace.task(id)
       task.private = !task.private
       workspace.save()
-      cloud.current?.sharing.reconcile()
+      cloud.current?.sharing?.reconcile()
       changed()
     },
     start: (id, shell) => terminals.start(workspace.task(id), shell === true),
     stop: key => terminals.stop(key),
     diff: id => workspace.diff(id),
+    pairPC: (server, name) => cloud.connectPC(server, name),
+    reconnectPC: id => cloud.connectPC(null, null, id),
+    cancelPC: id => cloud.cancelPC(id),
     connect: (...args) => cloud.connect(...args),
     disconnect: id => cloud.disconnect(id),
     refresh: () => cloud.refresh(),
     share: (...args) => cloud.share(...args),
-    read: (id, task) => cloud.require(id).client.read(task),
-    reply: (id, ...args) => cloud.require(id).client.reply(...args),
+    read: (id, task) => cloud.task(id, 'read', task),
+    reply: (id, ...args) => cloud.task(id, 'reply', ...args),
     offer: (...args) => cloud.offer(...args),
-    devices: id => cloud.require(id).client.call('devices'),
-    device: (id, ...args) => cloud.require(id).client.device(...args)
+    devices: id => cloud.desktop(id).client.call('devices'),
+    device: (id, ...args) => cloud.desktop(id).client.device(...args)
   }
 
   const authorized = event => event.senderFrame === view.mainFrame &&
@@ -116,6 +121,7 @@ function desktopWindow(dir) {
   win.on('closed', () => {
     clearInterval(poll)
     for (const key of terminals.runs.keys()) terminals.stop(key)
+    cloud.pending?.client.close()
     cloud.current?.client.close()
     app.quit()
   })

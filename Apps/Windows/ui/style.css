@@ -95,3 +95,20 @@ label input:not([type=checkbox]), select, textarea { width: 100%; margin-top: 6p
   #compose label { margin: 10px 0 }
   #compose textarea { height: 96px }
 }
+
+#settings { overflow-wrap: anywhere }
+#pcLogin button { width: 100% }
+#login { white-space: normal; border-top: 1px solid var(--line); padding-top: 16px; margin: 20px 0 0 }
+#login summary { color: var(--blue); width: fit-content }
+#login summary:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px }
+#signIn:has(details[open]) #pcLogin { display: none }
+#connectionError { color: var(--amber) }
+#pcStatus { color: var(--blue); font-size: 15px }
+#pcOffer { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 18px }
+#pcOffer img { border-radius: 10px; width: min(216px, 33vh); height: auto }
+#pcOffer > p { grid-column: 1 / -1; margin: 0 }
+#pcCode { font: 600 21px/1.5 Consolas, monospace; letter-spacing: 1px; margin-top: 6px }
+#pcTime { color: var(--amber); font-variant-numeric: tabular-nums }
+#pcPage { color: #eef0f6; user-select: all }
+#pcAccess { margin: 16px 0; padding: 14px; border-radius: 10px; background: #14161c }
+#pcAccess small { display: block; margin-top: 4px }

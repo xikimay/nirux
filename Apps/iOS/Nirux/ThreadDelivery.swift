@@ -34,7 +34,7 @@ enum ThreadDelivery: View {
         case .queued(let cancel):
             status("Queued in Cloud", symbol: "clock", button: "Cancel", action: cancel)
         case .deferred(let cancel):
-            status("In Cloud · waiting for Mac to reconnect", symbol: "wifi.slash", button: "Cancel", action: cancel)
+            status("In Cloud · awaiting Mac connection", symbol: "wifi.slash", button: "Cancel", action: cancel)
         case .cancelling: Label("Cancelling", systemImage: "clock")
         case .cancelled: Label("Cancelled", systemImage: "xmark.circle")
         case .claimed: Label("Received by Mac", systemImage: "laptopcomputer")

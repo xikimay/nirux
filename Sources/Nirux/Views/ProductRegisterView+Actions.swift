@@ -5,7 +5,7 @@ extension ProductRegisterView {
     func change(_ item: Item, whole: Bool = false, _ apply: (inout ProductRegister) throws -> Void) throws {
         let saved = try store.update { register in
             guard let latest = register.item(item.id), whole ? latest.course == item.course : !latest.isRewritten(since: item) else {
-                throw ProductRegister.Problem("This task changed. Reopen Product and review the current brief.")
+                throw ProductRegister.Problem("Task changed. Reopen Product to review the brief.")
             }
             try apply(&register)
         }
@@ -60,7 +60,7 @@ extension ProductRegisterView {
         priority.selectItem(at: priorities.firstIndex(of: brief.priority) ?? 1)
         let facts: [ProductTask.Criterion.Means?] = [nil, .merged]
             + (brief.fact == .nightly || item.map(canWaitForANightly) == true ? [.nightly] : [])
-        let fact = form.popup("Before delivery, also wait for", facts.map { $0 == nil ? "Nothing else" : $0 == .merged ? "The merge" : "A nightly" })
+        let fact = form.popup("Delivery requires", facts.map { $0 == nil ? "No extra check" : $0 == .merged ? "The merge" : "A nightly" })
         fact.selectItem(at: facts.firstIndex(of: brief.fact) ?? 0)
         let linear = form.field("Linear issue link  ·  optional, stored locally", brief.linearURL)
         present(form, title: item == nil ? "New product task" : "Edit \(item?.reference ?? "")",
@@ -86,7 +86,7 @@ extension ProductRegisterView {
         guard let shell, !item.isClosed else { return }
         let linked = Set(item.sessions.map(\.id))
         let candidates = shell.productSessions(in: space.id).filter { !linked.contains($0.id) }
-        guard !candidates.isEmpty else { return shell.showToast("No other session to link in this space.") }
+        guard !candidates.isEmpty else { return shell.showToast("No other sessions in this space.") }
         let form = ProductForm()
         let choices = candidates.map { session in
             let owners = register.tasks(ofSession: session.id).map(\.reference)
@@ -109,8 +109,8 @@ extension ProductRegisterView {
             guard let self, let shell, shell.workspaces.contains(where: { $0.id == id && $0.profileID == space.id && !$0.isClosing })
             else { return }
             switch shell.replyToThreadQuestion(question.questionID, in: id, text: reply.string) {
-            case .noLongerOpen: shell.showToast("This question is no longer open.")
-            case .retry: throw ProductRegister.Problem("The answer couldn’t be sent. Check the message and try again.")
+            case .noLongerOpen: shell.showToast("Question closed.")
+            case .retry: throw ProductRegister.Problem("Couldn’t send. Check your reply and retry.")
             case .sent: shell.updateSidebar()
             }
         }
@@ -120,7 +120,7 @@ extension ProductRegisterView {
         let form = ProductForm()
         let candidates = register.items.filter { $0.id != item.id }
         guard !candidates.isEmpty else {
-            shell?.showToast("Create another task in this space first.")
+            shell?.showToast("Add another task to this space first.")
             return
         }
         let choices = candidates.map {
@@ -137,7 +137,7 @@ extension ProductRegisterView {
     private func ready(_ item: Item) throws {
         if shell?.startingPlanLines.contains(.init(spaceID: space.id, id: item.dayID)) == true
             || item.launches.contains(where: { shell?.startingProductSessions.contains($0.workspace) == true }) {
-            throw ProductRegister.Problem("A session is starting for this task. Wait for it to open.")
+            throw ProductRegister.Problem("Wait for the session to open.")
         }
         if waiting(item) { throw ProductRegister.Problem("Reply to the open question before verification.") }
         if let first = register.outstanding(for: item).first { throw ProductRegister.Problem("Deliver \(first.reference) first.") }
@@ -185,7 +185,7 @@ extension ProductRegisterView {
     func drop(_ item: Item) {
         let form = ProductForm()
         let why = form.field("Why", "")
-        let message = "\(item.brief.title)\n\nIt moves to the end of the list and keeps its history. You can reopen it."
+        let message = "\(item.brief.title)\n\nMoves to the bottom. Keeps history. You can reopen it."
         present(form, title: "Drop \(item.reference)", message: message, action: "Drop", focus: why) { [weak self] in
             try self?.change(item) { try $0.record(.dropped(why: why.stringValue), on: item.id, at: Date()) }
         }
@@ -194,7 +194,7 @@ extension ProductRegisterView {
     func reopen(_ item: Item) {
         let form = ProductForm()
         let why = form.field("Why", "")
-        let message = item.isDropped ? "It comes back with its checks." : "Its criteria are checked again before another delivery."
+        let message = item.isDropped ? "Keeps existing checks." : "Recheck criteria before delivering again."
         present(form, title: "Reopen \(item.reference)", message: message, action: "Reopen", focus: why) { [weak self] in
             try self?.change(item) { try $0.record(.reopened(why: why.stringValue), on: item.id, at: Date()) }
         }
@@ -207,7 +207,7 @@ extension ProductRegisterView {
         let proofs = item.brief.criteria.map { [$0.text, item.verdict(on: $0)?.seen.note].compactMap { $0 }.joined(separator: "\n") }
         let left = item.pullRequests.filter { $0.standing == .open }.map { "#\($0.number) is still open." }
             + item.sessions.compactMap { sessions[$0.id]?.standing }.filter { $0.state == .working }.map { "\($0.title) is still working." }
-        let message = (proofs + [left.joined(separator: "\n"), "Confirm this has shipped. This closes the brief and keeps its proof."])
+        let message = (proofs + [left.joined(separator: "\n"), "Confirm delivery to close the brief and keep its evidence."])
             .filter { !$0.isEmpty }.joined(separator: "\n\n")
         var read = item
         present(form, title: "Deliver \(item.reference)", message: message, action: "Mark delivered", focus: release) { [weak self] in
@@ -222,7 +222,7 @@ extension ProductRegisterView {
         }) { [weak self] summary in
             guard let self, shell?.productRegister === self, let window, window.attachedSheet == nil else { return }
             guard let summary else {
-                shell?.showToast("No saved thread for this session.")
+                shell?.showToast("No saved thread.")
                 return
             }
             let alert = NSAlert()

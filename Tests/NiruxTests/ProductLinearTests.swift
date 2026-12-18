@@ -239,7 +239,7 @@ final class ProductLinearTests: XCTestCase {
         try withProduct(keys) { harness, store, view in
             let before = try store.load()
             view.readLinear(at: view.linear.next)
-            XCTAssertTrue(shows("Connect to read its status here", in: view))
+            XCTAssertTrue(shows("Connect to see issue status", in: view))
             XCTAssertEqual(linear.asked, [])
 
             try press("Connect…", in: view)
@@ -287,7 +287,7 @@ final class ProductLinearTests: XCTestCase {
 
             try press("Disconnect…", in: view)
             try answer(harness, "Disconnect")
-            harness.waitUntil("it is disconnected") { shows("Connect to read its status here", in: view) }
+            harness.waitUntil("it is disconnected") { shows("Connect to see issue status", in: view) }
             XCTAssertNil(keys.key(for: "demo"))
             XCTAssertFalse(shows("In Progress", in: view))
             let copy = store.fileURL.deletingLastPathComponent().appendingPathComponent("linear.json")
@@ -349,7 +349,7 @@ final class ProductLinearTests: XCTestCase {
             keys.deleteKey(for: "demo")
             let asked = linear.asked.count
             let noKey = try reopenedOffline(harness, over: copy, of: store)
-            XCTAssertTrue(shows("Connect to read its status here", in: noKey))
+            XCTAssertTrue(shows("Connect to see issue status", in: noKey))
             XCTAssertFalse(showsTheIssue(noKey))
             XCTAssertEqual(LinearReadings(contentsOf: copyURL(store)), LinearReadings())
             XCTAssertEqual(linear.asked.count, asked)
@@ -445,14 +445,14 @@ final class ProductLinearTests: XCTestCase {
         linear.set(.init(id: "a1", key: "DEM-12", title: "Pair two Macs", state: "Todo"))
         linear.refuse(429, ["Retry-After": "5400"])
         try withProduct(Keys(["demo": "lin_api_made_up"])) { harness, _, view in
-            harness.waitUntil("Linear asks to wait") { shows("Linear asks to wait", in: view) }
+            harness.waitUntil("Linear rate limit reached") { shows("Linear rate limit reached", in: view) }
             let asked = linear.asked.count
             let shell = harness.shell
             shell.dismissProduct()
             shell.showProductRegister()
             let view = try XCTUnwrap(shell.productRegister)
             XCTAssertNil(view.linear.asking)
-            XCTAssertTrue(shows("Linear asks to wait", in: view), "opened again, it still waits")
+            XCTAssertTrue(shows("Linear rate limit reached", in: view), "opened again, it still waits")
             XCTAssertNotNil(UIFlowHarness.descendant(of: view, as: NSButton.self) { $0.title == "Disconnect…" })
             view.readLinear(at: Date(timeIntervalSinceNow: 5300))
             XCTAssertNil(view.linear.asking, "it was told 5,400 seconds")
@@ -563,7 +563,7 @@ final class ProductLinearTests: XCTestCase {
             }
             XCTAssertEqual(view.linear.readings, LinearReadings())
             XCTAssertEqual(LinearReadings(contentsOf: view.linearCopy), LinearReadings())
-            XCTAssertTrue(shows("Connect to read its status here", in: view))
+            XCTAssertTrue(shows("Connect to see issue status", in: view))
         }
     }
 
@@ -914,7 +914,7 @@ final class ProductLinearTests: XCTestCase {
             } meanwhile: { linear.refuse(429, ["Retry-After": "5400"]) }
             harness.waitUntil("the read was refused") { view.linear.asking == nil }
             XCTAssertEqual(linear.writesAsked, 0)
-            XCTAssertTrue(shows("Linear asks to wait", in: view))
+            XCTAssertTrue(shows("Linear rate limit reached", in: view))
             linear.refuse(nil)
             let asked = linear.asked.count
             view.readLinear(at: Date(timeIntervalSinceNow: 5300))
@@ -1010,7 +1010,7 @@ final class ProductLinearTests: XCTestCase {
             linear.refuse(nil)
             view.readLinear(at: Date(timeIntervalSinceNow: 5300))
             XCTAssertNil(view.linear.asking)
-            XCTAssertTrue(shows("Linear asks to wait", in: view))
+            XCTAssertTrue(shows("Linear rate limit reached", in: view))
         }
     }
 
@@ -1106,7 +1106,7 @@ final class ProductLinearTests: XCTestCase {
             try view.linear.sync.write(to: side)
             try press("Disconnect…", in: view)
             try answer(harness, "Disconnect")
-            harness.waitUntil("it is disconnected") { shows("Connect to read its status here", in: view) }
+            harness.waitUntil("it is disconnected") { shows("Connect to see issue status", in: view) }
             for file in [view.linearSyncFile, side] {
                 XCTAssertEqual(LinearSync(contentsOf: file), LinearSync(), "connected again, no space sends anything by itself")
             }

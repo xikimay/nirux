@@ -69,14 +69,31 @@ final class PhoneTaskListTests: XCTestCase {
         XCTAssertEqual(list.home(.needsYou, matching: "").ordered.map(\.id), ["item5"])
     }
 
+    private static let questionJournal = #"""
+    [{"seq":1,"type":"message","data":{"from":"agent","text":"Which one?"}},
+     {"seq":2,"type":"wait.opened","data":{"wait":"turn-1"}}]
+    """#
+
+    func testHidingTheLastRequestLeavesTheQuestionOpen() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let list = try list()
+        await server.serve(["a": Self.questionJournal])
+        await list.load()
+        let task = try XCTUnwrap(list.tasks.first)
+        let question = try XCTUnwrap(list.requests(task).first?.wait)
+        list.setHidden(true, for: question, in: task)
+        XCTAssertTrue(list.home(.needsYou, matching: "").isEmpty)
+        XCTAssertTrue(list.asks(question, in: task, among: list.waits(task)))
+        list.setHidden(false, for: question, in: task)
+        XCTAssertEqual(list.requests(task).map(\.wait), [question])
+        let commands = await server.commands
+        XCTAssertEqual(commands, 0)
+    }
+
     func testHiddenOccurrenceAndStaleListCannotHideTheNextQuestionOrAnotherTask() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let list = try list()
-        let ask = #"""
-        [{"seq":1,"type":"message","data":{"from":"agent","text":"Which one?"}},
-         {"seq":2,"type":"wait.opened","data":{"wait":"turn-1"}}]
-        """#
-        await server.serve(["a": ask, "b": ask])
+        await server.serve(["a": Self.questionJournal, "b": Self.questionJournal])
         await list.load()
         let task = try XCTUnwrap(list.tasks.first)
         let old = try XCTUnwrap(list.digests["a"]?.question)

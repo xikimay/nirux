@@ -486,7 +486,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
             var sheet = try openSheet(harness, waitingForInfo: false)
             XCTAssertEqual(sheet.headingLabel.stringValue, "New in \(WorkspaceProfile.defaultProfile.name)")
             XCTAssertEqual(sheet.repositoryPopup.titleOfSelectedItem, "Choose Repository…", "the first task asks for one")
-            XCTAssertEqual(sheet.lineLabel.stringValue, "Nothing typed: Start opens a shell in ~.")
+            XCTAssertEqual(sheet.lineLabel.stringValue, "Start opens a shell in ~.")
             XCTAssertTrue(sheet.startButton.isEnabled)
             sheet.startButton.performClick(nil)
             XCTAssertNil(shell.newTaskPanel)
@@ -497,7 +497,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
 
             let space = try Self.anchoredSpace(harness)
             sheet = try openSheet(harness)
-            XCTAssertEqual(sheet.lineLabel.stringValue, "Nothing typed: Start opens a shell in \(harness.repo).")
+            XCTAssertEqual(sheet.lineLabel.stringValue, "Start opens a shell in \(harness.repo).")
             describe("   \n ", in: sheet)
             sheet.startButton.performClick(nil)
             let plain = try XCTUnwrap(shell.activeWorkspace)
@@ -523,7 +523,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
             XCTAssertFalse(sheet.repositoryPopup.isHidden)
             harness.waitUntil("the suggestion") { sheet.suggestion != nil }
             XCTAssertEqual(sheet.repositoryPopup.itemTitles, ["No Repository", "", "Add “repo”", "Add Repository…"])
-            XCTAssertEqual(sheet.lineLabel.stringValue, "Nothing typed: Start opens a shell in ~.")
+            XCTAssertEqual(sheet.lineLabel.stringValue, "Start opens a shell in ~.")
             // Without a repository, the task gets a folder of its own.
             describe("Wire the cache", in: sheet)
             XCTAssertEqual(sheet.lineLabel.stringValue, "Wire the cache  ·  new folder in ~/Nirux Tasks, no repository")
@@ -1258,8 +1258,13 @@ final class NewTaskFlowTests: UIFlowTestCase {
             XCTAssertTrue(agyLaunch.hasPrefix("command agy --mode auto -i 'Read .agy-handover.md for full context"), agyLaunch)
             XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder), [".claude-handover.md"], "the first one untouched")
 
-            // Its folder gone: still nothing to clean up, and the folder
-            // is never Nirux's to delete.
+            let second = try XCTUnwrap(shell.activeWorkspace)
+            harness.waitUntil("the second task to start") { !second.isStarting }
+            shell.closeWorkspace(at: try XCTUnwrap(shell.workspaces.firstIndex { $0 === second }))
+            harness.waitUntil("the second task to close") { !shell.workspaces.contains { $0 === second } }
+            XCTAssertTrue(FileManager.default.fileExists(atPath: folder + " 2/.agy-handover.md"), "manual close keeps the task folder")
+
+            // The first task's folder is gone.
             try FileManager.default.removeItem(atPath: folder)
             XCTAssertNil(shell.worktreeCleanupOffer(workspaceIndex: index))
             XCTAssertFalse(shell.worktreeCleanupCandidates().contains { $0.workspaceIDs.contains(task.id) })

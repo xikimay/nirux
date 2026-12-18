@@ -215,8 +215,8 @@ extension ProductRegisterView {
         let trouble: String? = if linear.checking == workspace { "Checking the key…" }
             else if let keychain = linear.keychain { "The Keychain doesn’t answer: \(keychain)" }
             else if let trouble = shell?.linearFailures[workspace]?.words ?? linear.troubles[item.id] { trouble }
-            else if linear.access[workspace] == nil { "Connect to read its status here." }
-            else if reading == nil { item.isClosed && item.issue == nil ? "Not read: the task is closed." : "Reading…" }
+            else if linear.access[workspace] == nil { "Connect to see issue status." }
+            else if reading == nil { item.isClosed && item.issue == nil ? "Task closed. Status unavailable." : "Reading…" }
             else { nil }
         let isFresh = trouble == nil && !item.isClosed
         let words = reading.map { reading in
@@ -232,10 +232,10 @@ extension ProductRegisterView {
         case LinearClient.Failure.keyRefused: "Linear refused the key: connect with another one."
         case LinearClient.Failure.forbidden: "Linear doesn’t let this key read that: connect with one that can."
         case LinearClient.Failure.notFound: "Linear shows no such issue to this key."
-        case LinearClient.Failure.rateLimited: "Linear asks to wait before reading again."
+        case LinearClient.Failure.rateLimited: "Linear rate limit reached. Try later."
         case LinearClient.Failure.unavailable(let status): "Linear is unavailable (HTTP \(status))."
         case LinearClient.Failure.answered(let message): "Linear answered: \(message)"
-        case LinearClient.Failure.unreadable: "Linear gave an answer Nirux can’t read."
+        case LinearClient.Failure.unreadable: "Unreadable Linear response."
         case is URLError: "Linear can’t be reached."
         default: error.localizedDescription
         }
@@ -244,8 +244,8 @@ extension ProductRegisterView {
     func connectLinear(_ workspace: String) {
         let form = ProductForm()
         let field = form.secret("Personal API key")
-        let message = "Nirux reads the issues linked here. It changes none, unless you have it send a team the stage of your tasks. Make a "
-            + "personal API key in Linear’s security settings: the Read permission is enough to read. It stays in this Mac’s Keychain."
+        let message = "Create a personal API key in Linear’s security settings. Read access covers linked issues. Nirux stores "
+            + "the key in this Mac’s Keychain and writes only if you enable stage updates."
         @MainActor func ask(error: String? = nil) {
             present(form, title: "Connect Linear  ·  \(workspace)", message: message, action: "Connect", focus: field, error: error) { [weak self] in
                 let key = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -277,8 +277,8 @@ extension ProductRegisterView {
 
     func disconnectLinear(_ workspace: String) {
         let form = ProductForm()
-        let message = "In every space, Nirux forgets this key and what it read in “\(workspace)”, and sends it nothing more. The links stay. "
-            + "If nothing else uses the key, revoke it in Linear."
+        let message = "All spaces stop sending updates to “\(workspace)” and forget its key and cached data. Links remain. "
+            + "Revoke the key in Linear if unused."
         present(form, title: "Disconnect Linear  ·  \(workspace)", message: message, action: "Disconnect", focus: form) { [weak self] in
             guard let self else { return }
             try turnOffLinearSync(with: workspace)

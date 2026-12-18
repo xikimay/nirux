@@ -230,7 +230,7 @@ final class SettingsWindowTests: XCTestCase {
 
             shell.showTurnReadingOfferIfDue(now: dayLater)
             let card = try XCTUnwrap(shell.turnReadingOfferCard)
-            XCTAssertTrue(card.text.contains("Smarter alerts"))
+            XCTAssertTrue(card.text.contains("Claude alerts and task status"))
             XCTAssertIdentical(card.superview, shell)
             try withTurnReadingDoubles {
                 card.primaryButton.performClick(nil)
@@ -661,7 +661,7 @@ final class SettingsWindowTests: XCTestCase {
             // section's gap below stays when the note hides.
             let summary = try XCTUnwrap(picker.superview?.subviews.compactMap { $0 as? TransparencySummary }.first)
             XCTAssertEqual(summary.line.stringValue, InterfaceTransparency.glass.summary)
-            XCTAssertEqual((summary.superview as? NSStackView)?.customSpacing(after: summary), 22)
+            XCTAssertEqual((summary.superview as? NSStackView)?.customSpacing(after: summary), Theme.Space.lg)
             XCTAssertFalse(summary.forcedOpaque.isBezeled, "a hint, as the others")
 
             let stateFile = Persistence.stateDirectory.appendingPathComponent("state.json")
@@ -815,8 +815,71 @@ final class SettingsWindowTests: XCTestCase {
 
     // MARK: - Window
 
-    /// The window keeps its width and top edge. Each pane fits vertically,
-    /// and a pane wider than the available screen keeps its left edge in view.
+    @MainActor
+    func testSettingsHelpOpensAndLeavesWithItsPane() throws {
+        try withIsolatedState {
+            let app = try openSettings()
+            defer { close(app) }
+            let settings = try XCTUnwrap(app.settingsController)
+            settings.select(.app("general"))
+            let pane = try XCTUnwrap(settings.selectedView)
+            let folderHint = "Closing a task yourself keeps its folder. The Lead can move it to Trash on close."
+            XCTAssertTrue(Self.descendants(of: pane).contains {
+                ($0 as? NSTextField)?.stringValue == folderHint && !$0.isHiddenOrHasHiddenAncestor
+            })
+            let help = try XCTUnwrap(Self.descendants(of: pane).compactMap { $0 as? SettingsHelpButton }
+                .first { $0.accessibilityLabel() == "Help for “Open files in”" })
+            XCTAssertEqual(app.settingsKeepAwakeCheckbox?.accessibilityLabel(), "Keep Mac awake while agents work or a merge queue runs")
+            let text = try XCTUnwrap(help.accessibilityHelp())
+            XCTAssertTrue(text.contains("⌘-click"))
+            XCTAssertEqual(app.settingsOpenFilesInPopup?.accessibilityHelp(), text)
+            XCTAssertEqual(help.window?.makeFirstResponder(help), true)
+            _ = help.accessibilityPerformPress()
+            @MainActor func shown() -> Bool {
+                NSApp.windows.contains { window in
+                    guard window.isVisible, let content = window.contentView else { return false }
+                    return Self.descendants(of: content).contains { ($0 as? NSTextField)?.stringValue == text && !$0.visibleRect.isEmpty }
+                }
+            }
+            waitUntil("editor help") { shown() }
+            settings.select(.app("agents"))
+            waitUntil("help dismissed") { !shown() }
+            settings.select(.app("notifications"))
+            for button in [app.settingsAlertOnlyWhenClaudeAsksCheckbox, app.settingsTurnStatusCheckbox] {
+                let disclosure = try XCTUnwrap(button?.accessibilityHelp())
+                XCTAssertTrue(disclosure.contains("last message") && disclosure.contains("Claude subscription"))
+            }
+            XCTAssertNil(Persistence.load())
+        }
+    }
+
+    @MainActor
+    func testSmallSettingsWindowScrollsToTheLastControl() throws {
+        try withIsolatedState {
+            let app = try openSettings(shell: makeShell())
+            defer { close(app) }
+            let settings = try XCTUnwrap(app.settingsController)
+            let window = try XCTUnwrap(app.settingsPanel)
+            settings.select(.space(.defaults))
+            let defaults = try XCTUnwrap(settings.space?.defaults)
+            window.setContentSize(NSSize(width: 800, height: 500))
+            window.layoutIfNeeded()
+            let scroll = try XCTUnwrap(defaults.view.enclosingScrollView)
+            let document = try XCTUnwrap(scroll.documentView)
+            let first = defaults.agentPopup.convert(defaults.agentPopup.bounds, to: document)
+            let last = defaults.addButton.convert(defaults.addButton.bounds, to: document)
+            XCTAssertTrue(scroll.documentVisibleRect.contains(first))
+            XCTAssertFalse(scroll.documentVisibleRect.intersects(last))
+            defaults.addButton.scrollToVisible(defaults.addButton.bounds)
+            waitUntil("Add Variable in view") { scroll.documentVisibleRect.contains(last) }
+            XCTAssertGreaterThan(scroll.documentVisibleRect.minY, 0)
+            settings.select(.app("general"))
+            window.layoutIfNeeded()
+            XCTAssertEqual(scroll.documentVisibleRect.origin, .zero)
+        }
+    }
+
+    /// Keep the top edge until a taller pane reaches the bottom of the screen.
     @MainActor
     func testTheSidebarAndEachPaneFitTheWindow() throws {
         try withIsolatedState {
@@ -839,25 +902,24 @@ final class SettingsWindowTests: XCTestCase {
             }
             let order = panes.sorted { height($0) > height($1) }
             settings.select(try XCTUnwrap(order.last))
-            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
             // From the window's own fit: AppKit may narrow a panel as it
             // shows on a small screen (CI's), before the window fits again.
             settings.fitToContent()
-            let top = window.frame.maxY
+            let screen = try XCTUnwrap(window.screen ?? NSScreen.main ?? NSScreen.screens.first).visibleFrame
+            var top = window.frame.maxY
             let width = window.frame.width
             for selection in order.reversed() + order {
                 settings.select(selection)
-                // Let AppKit run any resize it schedules on its own.
-                RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+                window.layoutIfNeeded()
                 let label = window.title
-                XCTAssertEqual(window.frame.maxY, top, accuracy: 0.5, "\(label): the top edge stays put")
+                top = max(top, screen.minY + window.frame.height)
+                XCTAssertEqual(window.frame.maxY, top, accuracy: 0.5, label)
                 XCTAssertEqual(window.frame.width, width, accuracy: 0.5, "\(label): the width stays")
                 let pane = try XCTUnwrap(settings.selectedView)
                 let content = try XCTUnwrap(window.contentView)
                 content.layoutSubtreeIfNeeded()
-                XCTAssertEqual(
-                    content.bounds.height, max(pane.fittingSize.height, settings.sidebar.contentHeight), accuracy: 1, label
-                )
+                let height = max(pane.fittingSize.height, settings.sidebar.contentHeight)
+                XCTAssertEqual(content.bounds.height, min(height, window.contentRect(forFrameRect: screen).height), accuracy: 1, label)
                 let host = try XCTUnwrap(pane.superview)
                 var controlArea = host.convert(host.bounds, to: content)
                 if pane.fittingSize.width > host.bounds.width {
@@ -884,7 +946,7 @@ final class SettingsWindowTests: XCTestCase {
             let settings = try XCTUnwrap(app.settingsController)
             let window = try XCTUnwrap(app.settingsPanel)
             settings.select(.app("general"))
-            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+            window.layoutIfNeeded()
             let general = try XCTUnwrap(settings.selectedView)
             let host = try XCTUnwrap(general.superview)
             XCTAssertEqual(general.frame.midX, host.bounds.midX, accuracy: 1, "centred")
@@ -894,10 +956,12 @@ final class SettingsWindowTests: XCTestCase {
             frame.size.width = 1024
             window.setFrame(frame, display: true)
             window.layoutIfNeeded()
-            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
             XCTAssertEqual(window.frame.width, 1024, accuracy: 0.5, "the window keeps the screen's width")
             let memory = try XCTUnwrap(settings.selectedView)
             XCTAssertEqual(memory.frame.minX, 0, accuracy: 0.5, "its left side in view")
+            let edge = NSRect(x: memory.bounds.maxX - 10, y: 0, width: 10, height: 10)
+            memory.scrollToVisible(edge)
+            waitUntil("right edge of Memory") { memory.visibleRect.contains(edge) }
         }
     }
 
