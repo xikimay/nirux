@@ -326,6 +326,45 @@ extension SessionPullRequestsTests {
         return (sidebar, window)
     }
 
+    private func click(_ frame: NSRect, in sidebar: SidebarView) throws {
+        let window = try XCTUnwrap(sidebar.window)
+        let point = sidebar.contentDocumentView.convert(NSPoint(x: frame.midX, y: frame.midY), to: nil)
+        sidebar.mouseDown(with: try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0
+        )))
+    }
+
+    func testMultiplePullsOmitChecksPassedAndKeepCurrentLinksAndPriority() throws {
+        let card = try XCTUnwrap(cards(1).first)
+        var single = card
+        single.pullSummary = try list(1).summary(at: date)
+        XCTAssertEqual(SidebarCardLayout(workspace: single, sidebarWidth: 240, now: date).statusText.string, "Checks passed")
+        let layout = SidebarCardLayout(workspace: card, sidebarWidth: 240, now: date)
+        XCTAssertEqual(layout.stepTitle, "Ready #1224")
+        XCTAssertEqual(layout.statusText.string, "")
+
+        let (sidebar, window) = sidebar([card], width: 240)
+        defer { window.close() }
+        var urls: [String] = []
+        var opened: [Int] = []
+        sidebar.workspaceIndexForID = { $0 == card.id ? card.index : nil }
+        sidebar.onWorkspaceURLClicked = { index, url in
+            XCTAssertEqual(index, card.index)
+            urls.append(url)
+        }
+        sidebar.onWorkspaceAction = { action, index in
+            if case .sessionPullRequests = action { opened.append(index) }
+        }
+        sidebar.onWorkspaceClicked = { _ in XCTFail("Reading the list must preserve focus") }
+        for area in sidebar.hitAreas {
+            if case .link = area.region { try click(area.frame, in: sidebar) }
+        }
+        let url = try XCTUnwrap(card.prInfo?.url)
+        XCTAssertEqual(urls, [url, url + "/checks"])
+        XCTAssertEqual(opened, [card.index])
+    }
+
     func testCompactAndDenseRowsKeepApprovalTargetsAndRouteOneClickByID() throws {
         for width: CGFloat in [240, 260, 360] {
             for count in [9, 36] {
@@ -349,11 +388,7 @@ extension SessionPullRequestsTests {
                     if case .sessionPullRequests = action { opened.append(index) }
                 }
                 sidebar.onWorkspaceClicked = { _ in XCTFail("Reading the list must preserve focus") }
-                let point = sidebar.contentDocumentView.convert(NSPoint(x: link.frame.midX, y: link.frame.midY), to: nil)
-                sidebar.mouseDown(with: try XCTUnwrap(NSEvent.mouseEvent(
-                    with: .leftMouseDown, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0
-                )))
+                try click(link.frame, in: sidebar)
                 XCTAssertEqual(opened, [7])
             }
         }

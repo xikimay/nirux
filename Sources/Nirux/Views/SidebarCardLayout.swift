@@ -256,8 +256,9 @@ struct SidebarCardLayout {
         if figure != nil {
             // No badge says a glass line's step: its words stay whole.
             if summary.status.tone == .branch { phrase = "" }
-        } else if summary.mark == .readyToMerge && step == .ready { phrase = "Checks passed" }
-        else if summary.status.tone == .branch || (step == .merged && phrase == "Merged") { phrase = "" }
+        } else if summary.mark == .readyToMerge && step == .ready {
+            phrase = (workspace.pullSummary?.count ?? 0) > 1 ? "" : "Checks passed"
+        } else if summary.status.tone == .branch || (step == .merged && phrase == "Merged") { phrase = "" }
         // The step's badge says Merged already: "in your build" alone. A link stays on the line it was found on.
         else if step == .merged, summary.status.linkText == nil, phrase.hasPrefix("Merged · ") { phrase = String(phrase.dropFirst("Merged · ".count)) }
         else if let prefix, phrase.hasPrefix(prefix) { phrase = String(phrase.dropFirst(prefix.count)) }
