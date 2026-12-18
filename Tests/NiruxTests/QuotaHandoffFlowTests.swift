@@ -487,6 +487,8 @@ final class QuotaHandoffFlowTests: XCTestCase {
             try worker.codexFails("usage_limit_exceeded")
             try worker.record(["type": "task_started", "turn_id": "t2"])
             staysPut("another turn's")
+            // A Claude that crashed there before says nothing of Codex.
+            worker.hook(.stopFailure, errorKind: "overloaded")
             try worker.codexFails("usage_limit_exceeded")
             shell.updateSidebar()
             worker.waitForAgent("claude")
@@ -552,13 +554,13 @@ final class QuotaHandoffFlowTests: XCTestCase {
     /// otherwise the row keeps the way on, whatever the limits say next.
     func testALostReasonAfterTheStopLeavesTheRestartToTheUser() throws {
         let open = PlanFixture(.codex, used: 10)
-        let losses: [(byUser: Bool, lose: @MainActor (Worker) -> Void)] = [
-            (true, { self.plans(.init(.claude, used: 100), .init(.codex, used: 10, age: 3600), in: $0.harness) }),
-            (true, { $0.pty.sendRaw("Wait") }),
-            (false, { self.plans(.init(.claude, used: 100, resetsIn: 4 * 3600), open, in: $0.harness) }),
-            (false, { self.continueByItself(false, in: $0) })
+        let losses: [(byUser: Bool, asItStops: Bool, lose: @MainActor (Worker) -> Void)] = [
+            (true, false, { self.plans(.init(.claude, used: 100), .init(.codex, used: 10, age: 3600), in: $0.harness) }),
+            (true, true, { $0.pty.sendRaw("Wait") }),
+            (false, false, { self.plans(.init(.claude, used: 100, resetsIn: 4 * 3600), open, in: $0.harness) }),
+            (false, false, { self.continueByItself(false, in: $0) })
         ]
-        for (byUser, lose) in losses {
+        for (byUser, asItStops, lose) in losses {
             try withWorker(.claude) { worker in
                 let (harness, shell) = (worker.harness, worker.harness.shell)
                 plans(.init(.claude, used: 100), open, in: harness)
@@ -566,8 +568,12 @@ final class QuotaHandoffFlowTests: XCTestCase {
                 worker.hook(.stopFailure, errorKind: "rate_limit")
                 let restart = shell.sideEffects.restartTaskTerminal
                 shell.sideEffects.restartTaskTerminal = { [weak shell] column, command, canStop, starts in
-                    restart(column, command, canStop) { remaining in
-                        lose(worker)
+                    restart(column, command, {
+                        guard canStop() else { return false }
+                        if asItStops { lose(worker) }
+                        return true
+                    }) { remaining in
+                        if !asItStops { lose(worker) }
                         shell?.sideEffects.restartTaskTerminal = restart
                         return starts(remaining)
                     }

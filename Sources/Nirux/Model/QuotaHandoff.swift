@@ -138,14 +138,18 @@ enum QueuedHandoff: Equatable {
 struct QuotaHandoffLog {
     var store = QuotaAlertStore(url: Persistence.stateDirectory.appendingPathComponent("quota-handoffs.json"))
 
-    /// False when this window already had its one or has no known end, and
-    /// when the file can't be read or written: one not on record could start
-    /// again at the next launch.
+    /// Whether this window already had its one: so it is when it has no
+    /// known end, or the file can't be read.
+    func hasMade(_ handoff: QuotaHandoff, taskID: String) -> Bool {
+        guard let resetsAt = handoff.resetsAt, let made = try? store.read() else { return true }
+        return made[Self.key(handoff, taskID: taskID)].map { abs($0 - resetsAt) <= QuotaPace.sameWindow } ?? false
+    }
+
+    /// True once it is on record: one that isn't could start again at the
+    /// next launch.
     func take(_ handoff: QuotaHandoff, taskID: String, now: TimeInterval) -> Bool {
-        guard let resetsAt = handoff.resetsAt, resetsAt > now, let made = try? store.read() else { return false }
-        let key = Self.key(handoff, taskID: taskID)
-        if let last = made[key], abs(last - resetsAt) <= QuotaPace.sameWindow { return false }
-        return (try? store.write(made.filter { $0.value > now }.merging([key: resetsAt]) { $1 })) != nil
+        guard let resetsAt = handoff.resetsAt, resetsAt > now, !hasMade(handoff, taskID: taskID), let made = try? store.read() else { return false }
+        return (try? store.write(made.filter { $0.value > now }.merging([Self.key(handoff, taskID: taskID): resetsAt]) { $1 })) != nil
     }
 
     /// One called off before anything stopped doesn't count. Left on record

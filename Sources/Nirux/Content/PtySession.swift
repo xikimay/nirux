@@ -223,8 +223,10 @@ final class PtySession: @unchecked Sendable {
     /// `hadRoomAt`: the limit's last known room, which a failure it caused follows.
     func wasCutByPlanLimit(hadRoomAt: TimeInterval, snapshot: ProcessSnapshot) -> Bool {
         guard let foreground = foregroundProcess(snapshot: snapshot) else { return false }
-        if let failure = agentTurnFailure {
-            return failure.reachedUsageLimit && failure.failedAt > hadRoomAt && failure.emitter == foreground.instance
+        if foreground.interactiveAgent == .claude {
+            guard let failure = agentTurnFailure, let emitter = failure.emitter else { return false }
+            return failure.isRateLimit && failure.reachedUsageLimit && failure.failedAt > hadRoomAt
+                && snapshot.ownsEmitter(emitter, foreground: foreground)
         }
         guard programStatus(of: foreground)?.state == .error else { return false }
         let rollouts = Set(NiruxShellView.rollouts(heldBy: foreground.instance, in: snapshot))
@@ -1121,6 +1123,10 @@ final class PtySession: @unchecked Sendable {
         return state.machine.hasDraft
     }
 
+    /// Words were at the prompt when its terminal exited, or typed since:
+    /// they stay on screen until it restarts.
+    var leftDraft: Bool { state.exitedWithDraft || hasPromptDraft }
+
     var shellInterruptKeyName: String? {
         guard let byte = state.shellInterruptByte else { return nil }
         switch byte {
@@ -1321,6 +1327,8 @@ final class PtySession: @unchecked Sendable {
             // the dead shell's identity.
             state.childPid = 0
             state.hasExited = true
+            state.recordPendingTerminalInput()
+            state.exitedWithDraft = state.machine.hasDraft
             state.machine.reset()
             state.expirePromptWatchers()
             state.onProcessExit?()
@@ -1407,6 +1415,7 @@ private final class PtyState: @unchecked Sendable {
     /// Ctrl+L redraw nudge. Once open, a TUI repaint can still resurface
     /// an old URL — at most one proposal per port, and only if listening.
     private var hasTypedInput = false
+    var exitedWithDraft = false
     private(set) var shellInterruptAt: TimeInterval = 0
 
     var shellInterruptByte: UInt8? {
@@ -1483,6 +1492,7 @@ private final class PtyState: @unchecked Sendable {
         expirePromptWatchers()
         localServerStateIsStale = true
         hasTypedInput = false
+        exitedWithDraft = false
     }
 
     /// A Branch Review paste waiting for its prompt (see

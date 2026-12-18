@@ -158,6 +158,7 @@ extension NiruxShellView {
         guard !handoffSpaces.isEmpty, planStandings.contains(where: { $0.outlook == .out }) else { return }
         for task in workspaces where handoffSpaces.contains(task.profileID) && !task.isLead && !task.usesChrome && quotaHandoffs[task.id] == nil {
             guard let (handoff, column, moment) = quotaHandoff(of: task, snapshot: snapshot), handoff.isCertain, moment == .atRest(interrupted: true),
+                  !quotaHandoffLog.hasMade(handoff, taskID: task.id),
                   let process = column.pty?.foregroundProcess(snapshot: snapshot)?.instance,
                   let hadRoomAt = planStandings.first(where: { $0.agent == handoff.from })?.hadRoomAt,
                   column.pty?.wasCutByPlanLimit(hadRoomAt: hadRoomAt, snapshot: snapshot) == true,
@@ -192,7 +193,7 @@ extension NiruxShellView {
         guard isAllowed, change(since: source, of: task, in: column, snapshot: snapshot) == nil else { return false }
         let moment = Self.handoffMoment(of: column, snapshot: snapshot)
         // Stopped for this switch, words typed as it ended stay on screen.
-        if moment == .gone { return source.process == nil || column.pty?.hasPromptDraft == false }
+        if moment == .gone { return source.process == nil || column.pty?.leftDraft == false }
         return byUser ? moment.allowsUser : moment == .atRest(interrupted: true)
     }
 
