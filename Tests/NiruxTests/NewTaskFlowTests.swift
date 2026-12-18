@@ -486,7 +486,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
             var sheet = try openSheet(harness, waitingForInfo: false)
             XCTAssertEqual(sheet.headingLabel.stringValue, "New in \(WorkspaceProfile.defaultProfile.name)")
             XCTAssertEqual(sheet.repositoryPopup.titleOfSelectedItem, "Choose Repository…", "the first task asks for one")
-            XCTAssertEqual(sheet.lineLabel.stringValue, "Nothing typed: Start opens a shell in ~.")
+            XCTAssertEqual(sheet.lineLabel.stringValue, "Start opens a shell in ~.")
             XCTAssertTrue(sheet.startButton.isEnabled)
             sheet.startButton.performClick(nil)
             XCTAssertNil(shell.newTaskPanel)
@@ -497,7 +497,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
 
             let space = try Self.anchoredSpace(harness)
             sheet = try openSheet(harness)
-            XCTAssertEqual(sheet.lineLabel.stringValue, "Nothing typed: Start opens a shell in \(harness.repo).")
+            XCTAssertEqual(sheet.lineLabel.stringValue, "Start opens a shell in \(harness.repo).")
             describe("   \n ", in: sheet)
             sheet.startButton.performClick(nil)
             let plain = try XCTUnwrap(shell.activeWorkspace)
@@ -523,7 +523,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
             XCTAssertFalse(sheet.repositoryPopup.isHidden)
             harness.waitUntil("the suggestion") { sheet.suggestion != nil }
             XCTAssertEqual(sheet.repositoryPopup.itemTitles, ["No Repository", "", "Add “repo”", "Add Repository…"])
-            XCTAssertEqual(sheet.lineLabel.stringValue, "Nothing typed: Start opens a shell in ~.")
+            XCTAssertEqual(sheet.lineLabel.stringValue, "Start opens a shell in ~.")
             // Without a repository, the task gets a folder of its own.
             describe("Wire the cache", in: sheet)
             XCTAssertEqual(sheet.lineLabel.stringValue, "Wire the cache  ·  new folder in ~/Nirux Tasks, no repository")

@@ -79,7 +79,7 @@ extension OnboardingChecklist {
         case (.some, .some):
             return OnboardingChecklistRow(
                 mark: .done, title: "Claude Code and Codex found",
-                detail: "Start one from ⌘P → Open Claude Code or Open Codex.", controls: []
+                detail: "⌘P › Open Claude Code or Open Codex", controls: []
             )
         case (.some(let path), nil):
             // The path shows where the lookup looked, since it can't run the
@@ -109,8 +109,8 @@ extension OnboardingChecklist {
                 + (tools.homebrew ? [.button("Install Codex", .install(.codex))] : [])
             return OnboardingChecklistRow(
                 mark: .todo, title: "Install Claude Code or Codex",
-                detail: "Nirux didn't find claude or codex in the usual places. Install runs the official installer "
-                    + "in a workspace of its own, then the agent, to sign in. Or close this if you already have it.",
+                detail: "No agent found. Install runs the official installer in a separate workspace, then opens the agent for "
+                    + "sign-in. Already installed? Close this checklist.",
                 controls: installs + [
                     .link("Claude Code ↗", Self.claudeProjectURL),
                     .link("Codex ↗", Self.codexProjectURL),
@@ -125,13 +125,13 @@ extension OnboardingChecklist {
         guard !tools.commandLineTools else { return nil }
         return OnboardingChecklistRow(
             mark: .todo, title: "Install Apple's command line tools",
-            detail: "Tasks need git, which comes with them. macOS asks before installing.",
+            detail: "Includes Git for tasks. macOS asks before installing.",
             controls: [.button("Install Tools", .install(.commandLineTools)), .action("Check again", .checkAgain)]
         )
     }
 
     var skillsRow: OnboardingChecklistRow {
-        let purpose = "Lets agents open worktree workspaces and show code in the editor."
+        let purpose = "Agents can open worktrees and show code in the editor."
         switch skills {
         case .installed:
             return OnboardingChecklistRow(
@@ -145,7 +145,7 @@ extension OnboardingChecklist {
         case .outdated:
             return OnboardingChecklistRow(
                 mark: .todo, title: "Update Skills",
-                detail: "The installed copies differ from this version of Nirux. Update replaces them.",
+                detail: "Installed skills differ. Update replaces them.",
                 controls: [.button("Update", .installSkills)]
             )
         }
@@ -156,8 +156,8 @@ extension OnboardingChecklist {
         let learnMore = OnboardingChecklistRow.Control.link("How status hooks work ↗", Self.hooksDocumentationURL)
         if !hooks.anyInstalled, hooks.installsHooks, hooks.waitsForFirstAgent {
             return OnboardingChecklistRow(
-                mark: .off, title: "Status hooks come with your first agent",
-                detail: "When Nirux starts its first agent, it adds entries to \(files) so each column shows exact agent status.",
+                mark: .off, title: "Status hooks on first launch",
+                detail: "Starting your first agent adds status hooks to \(files).",
                 controls: [learnMore]
             )
         }
@@ -179,7 +179,7 @@ extension OnboardingChecklist {
         }
         return OnboardingChecklistRow(
             mark: .done, title: title,
-            detail: "Nirux adds entries to \(files) so each column shows exact agent status.",
+            detail: "Agent status uses hooks in \(files).",
             controls: [learnMore]
         )
     }
@@ -187,7 +187,7 @@ extension OnboardingChecklist {
     /// Chords the card teaches, in display order.
     static let shortcuts: [(key: String, label: String)] = [
         (NiruxShortcuts.commandPalette.chord.display, "palette"),
-        (NiruxShortcuts.newTerminal.chord.display, "column"),
-        (NiruxShortcuts.newWorkspace.chord.display, "new")
+        (NiruxShortcuts.newTerminal.chord.display, "terminal"),
+        (NiruxShortcuts.newWorkspace.chord.display, "task")
     ]
 }

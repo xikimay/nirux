@@ -113,7 +113,7 @@ extension ProductRegisterView {
         }
         y += 34
         if item.sessions.isEmpty {
-            paragraph("Link an existing session or start one with this brief.")
+            paragraph("Link a session or delegate this brief.")
         }
         if editable {
             for suggestion in item.suggestions {
@@ -154,7 +154,7 @@ extension ProductRegisterView {
                 }
             } else {
                 page.button("Closed  ›", NSRect(x: w - 98, y: y, width: 80, height: 24)) { [weak self] in self?.thread(link) }
-                    .toolTip = "Read the archived session"
+                    .toolTip = "Read archived session"
             }
             y += 31
         }

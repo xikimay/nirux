@@ -20,9 +20,9 @@ extension NiruxShellView {
         let agents = CodingAgent.launchable.filter { $0 != current }
         let picker = NSPopUpButton(frame: .zero, pullsDown: false)
         picker.addItems(withTitles: agents.map(\.productName))
-        picker.setAccessibilityLabel("CLI")
+        picker.setAccessibilityLabel("New agent")
         let model = NSTextField()
-        model.placeholderString = "Model ID (CLI default if blank)"
+        model.placeholderString = "Model ID (blank for default)"
         model.setAccessibilityLabel("Model ID")
         let fields = NSStackView(views: [picker, model])
         fields.orientation = .vertical
@@ -31,8 +31,8 @@ extension NiruxShellView {
         fields.frame.size = NSSize(width: 310, height: 60)
         model.widthAnchor.constraint(equalToConstant: 310).isActive = true
         let alert = NSAlert()
-        alert.messageText = "Resume “\(task.title)” with another CLI?"
-        alert.informativeText = "The current worker ends. Its replacement gets the handover in the same terminal. "
+        alert.messageText = "Resume “\(task.title)” with another agent?"
+        alert.informativeText = "The current agent stops. The new agent gets the handover in this terminal. "
             + (current == .grok ? "Use /resume in Grok Build to reopen its conversation." : "The previous conversation stays in Session History.")
         alert.accessoryView = fields
         alert.addButton(withTitle: "Cancel")
@@ -103,7 +103,7 @@ extension NiruxShellView {
         if approvedDraft != nil {
             guard interactive else { return finish(draftRefusal, true) }
             guard confirmDestructiveClose(message: "Discard the draft in “\(task.title)”?",
-                                          details: ["Its unsent text will be lost when the CLI switches."],
+                                          details: ["Switching agents permanently deletes this unsent draft."],
                                           confirmTitle: "Discard Draft and Resume")
             else { return finish("Kept the draft and the current worker.", false) }
         }

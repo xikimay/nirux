@@ -46,7 +46,7 @@ extension CommandPalette {
         detectedURLs = Set(detected)
         urlSuggestions = Self.urlSuggestions(detected: detected, history: history)
         urlSelectedIndex = Self.defaultURLSelection(in: urlSuggestions, history: history)
-        searchField?.placeholderString = "Enter URL or search..."
+        searchField?.placeholderString = "Enter URL or search…"
         searchField?.stringValue = ""
         rebuildURLList()
         panel?.makeFirstResponder(searchField)
@@ -91,7 +91,7 @@ extension CommandPalette {
                 tag.font = .monospacedSystemFont(ofSize: 9, weight: .bold)
                 tag.textColor = NSColor.systemGreen.withAlphaComponent(0.85)
                 tag.alignment = .right
-                tag.toolTip = "Printed by a terminal in this workspace and listening now"
+                tag.toolTip = "Active server in this workspace"
                 tag.frame = NSRect(x: row.bounds.width - tagWidth - 12, y: 10, width: tagWidth, height: 16)
                 row.addSubview(tag)
             }

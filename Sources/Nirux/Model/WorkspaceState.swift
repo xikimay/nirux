@@ -503,7 +503,7 @@ extension WorkspaceState {
         noteThread(.goal, by: author, text: value)
     }
 
-    /// A summary saved from View/Edit Context…: it stays the user's until
+    /// A summary saved from Edit Context…: it stays the user's until
     /// they clear it.
     func setSummaryByHand(_ text: String?) {
         let value = Self.normalizedContextText(text)
@@ -527,7 +527,7 @@ extension WorkspaceState {
         onThreadEvent?(TaskThread.Event(time: time ?? Date().timeIntervalSince1970, kind: kind, by: author, text: text))
     }
 
-    /// A field saved from View/Edit Context…: one the user changed from
+    /// A field saved from Edit Context…: one the user changed from
     /// what the panel showed (`presented`) is theirs, and the Lead leaves
     /// it; one they cleared goes back to the Lead. One they didn't touch
     /// keeps what it holds now, which the Lead may have changed meanwhile.

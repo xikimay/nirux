@@ -90,7 +90,7 @@ struct ReplySheet: View {
                 if case .reply(let said) = wait.ask {
                     ThreadMessage(
                         author: task.role != nil ? task.title : task.agentName,
-                        text: said ?? "The agent is waiting for your reply.", question: availability == .open,
+                        text: said ?? "Waiting for your reply.", question: availability == .open,
                         latest: sequence == live.history.latestReply
                     )
                     .padding(.horizontal, 20).padding(.bottom, 20)

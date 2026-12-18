@@ -71,7 +71,7 @@ final class GlobalSearchPanel: NSObject {
     nonisolated static let maxSessionRows = 200
     nonisolated static let typingDelay: TimeInterval = 0.15
     static let panelSize = NSSize(width: 720, height: 480)
-    static let placeholder = "Search every terminal and Claude session…"
+    static let placeholder = "Search terminals and Claude sessions…"
 
     private var panel: NSPanel?
     private(set) var searchField: NSTextField?

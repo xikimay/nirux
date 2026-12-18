@@ -570,14 +570,14 @@ final class TaskList {
         if task.requiresLeadAccess || notes.value.leadScopes?[task.id] != nil {
             guard case .wait(let wait) = target,
                   canAnswer(task, wait: wait, command: .message(text, answers: wait.id, images: pictures.map(\.id))) else {
-                return "This Lead question is no longer available."
+                return "Lead question unavailable."
             }
         }
         if case .wait(let wait) = target, !asks(wait, in: task, among: waits()) || isAnswering(wait, in: task) {
-            return "This wait already has an answer, or has closed."
+            return "Question answered or closed."
         }
         if !pictures.isEmpty, !NiruxCloud.Picture.captionFits(text) {
-            return "This reply is too long to include images. Shorten it or remove the images. Your draft is still here."
+            return "Shorten the reply or remove images. Draft kept."
         }
         if case .message = target, !sendingMessages.insert(task.id).inserted { return "A message is already on its way." }
         defer { if case .message = target { sendingMessages.remove(task.id) } }
@@ -590,7 +590,7 @@ final class TaskList {
             }
         } catch {
             let why = reading(error)
-            return isCurrent(activation) ? "The photos didn’t go. " + why : Self.interrupted
+            return isCurrent(activation) ? "Photo upload failed. " + why : Self.interrupted
         }
         guard isCurrent(activation), visits[task.id] == visit else { return Self.interrupted }
         let ids = pictures.map(\.id)
@@ -630,7 +630,7 @@ final class TaskList {
         guard isCurrent(activation), canAnswer(task, wait: wait, command: command), !answering.contains(pending) else { return false }
         // Why: a sheet holds the wait it opened with; one answered or closed since takes no answer the agent won't read.
         guard asks(wait, in: task, among: waits) else {
-            refusals[asked] = "This wait already has an answer, or has closed."
+            refusals[asked] = "Request answered or closed."
             return false
         }
         answering.insert(pending)
@@ -662,7 +662,7 @@ final class TaskList {
             } else {
                 refusals[asked] = visit != nil && Self.deliveryUnconfirmed(error)
                     ? "Delivery unconfirmed. Check the original conversation before replying again."
-                    : "The answer didn’t go. " + why
+                    : "Answer failed. " + why
                 return false
             }
         }
@@ -685,7 +685,7 @@ final class TaskList {
                 id: asked, title: task.title, tool: tool, summary: summary, chosen: chosen, recorded: recorded
             ))
         }
-        refusals[asked] = earlier.map { "This wait already had your answer: \($0)." }
+        refusals[asked] = earlier.map { "Previous answer was \($0)." }
         refresh(after: activation)
         return refusals[asked] == nil
     }

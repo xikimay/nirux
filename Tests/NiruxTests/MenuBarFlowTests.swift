@@ -99,7 +99,7 @@ final class MenuBarFlowTests: XCTestCase {
             // The context of the workspace in front, not the first one.
             shell.addWorkspace(title: "second", cwd: harness.worktree)
             let second = try XCTUnwrap(shell.activeWorkspace)
-            bar.run(["Workspaces", "View/Edit Context…"])
+            bar.run(["Workspaces", "Edit Context…"])
             let nextStep = try XCTUnwrap(harness.waitForField(placeholder: "What should happen next?"))
             nextStep.stringValue = "From the menu bar"
             try XCTUnwrap(nextStep.window?.contentView.flatMap { UIFlowHarness.button(titled: "Save Context", in: $0) })

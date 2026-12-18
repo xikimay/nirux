@@ -346,7 +346,7 @@ extension NiruxApp {
         colMenu.addItem(withTitle: "New Terminal", action: #selector(newTerminalColumn(_:)), shortcut: .newTerminal)
         colMenu.addItem(withTitle: "Open Browser", action: #selector(openBrowser(_:)), shortcut: .openBrowser)
         colMenu.addItem(withTitle: "Open Editor", action: #selector(openEditor(_:)), keyEquivalent: "")
-        colMenu.addItem(withTitle: "Show or Hide Front Editor", action: #selector(toggleFrontEditor(_:)), shortcut: .frontEditor)
+        colMenu.addItem(withTitle: "Toggle Front Editor", action: #selector(toggleFrontEditor(_:)), shortcut: .frontEditor)
 
         // Cmd+1…9: jump straight to column N (iTerm-style tab switching), a shortcut only.
         for number in 1...9 {

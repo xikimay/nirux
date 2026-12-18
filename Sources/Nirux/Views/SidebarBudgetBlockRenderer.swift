@@ -13,12 +13,12 @@ struct SidebarBudgetBlockRenderer {
 
     func render() -> SidebarApprovalBlockRenderer.Result {
         let metrics = SidebarExpandedMetrics.self
-        let line = NSTextField(labelWithString: "Past its \(UsageText.tokens(offer.budget)) budget: follow-ups wait")
+        let line = NSTextField(labelWithString: "Over \(UsageText.tokens(offer.budget)) · Follow-ups paused")
         line.font = Theme.Font.caption
         line.textColor = Theme.Color.textSecondary
         line.lineBreakMode = .byTruncatingTail
-        line.toolTip = "Its last 7 days passed the space's budget (Space Settings › Defaults): Nirux types no follow-up "
-            + "round. Continue or Fresh start lifts it for this task for 7 days; Fresh start shows only while its agents rest."
+        line.toolTip = "Over the 7-day budget in Space Settings › Defaults. Continue or Fresh start lifts this task’s limit for 7 "
+            + "days. Fresh start requires idle agents."
         line.frame = NSRect(x: x, y: top - metrics.actionLineHeight, width: width, height: metrics.actionLineHeight)
         var views: [NSView] = [line]
         var hitAreas: [SidebarHitArea] = []

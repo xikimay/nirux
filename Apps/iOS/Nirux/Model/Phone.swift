@@ -137,7 +137,7 @@ final class Phone {
         guard stage == .scanning, let url = URL(string: text), let code = NiruxCloud.PairingCode(url: url) else { return false }
         if let existing = pairings.existing(code.server) {
             stage = .ready
-            notice = "\(existing.address) is already paired. Macs using this Nirux share one list."
+            notice = "\(existing.address) is already paired. Computers on this server share one list."
             return true
         }
         pair(code)
@@ -154,7 +154,7 @@ final class Phone {
         stage = .ready
     }
 
-    private static let deny = "If your Mac asks to allow this iPhone, choose Deny. If it lists the new pairing under Devices, remove it there."
+    private static let deny = "If approval is pending, choose Deny on your computer. If Nirux Cloud lists the new pairing, remove it."
 
     func unpair(_ item: PhonePairings.Saved) async {
         guard let list = lists[item.id] else { return }
@@ -167,7 +167,8 @@ final class Phone {
             _ = try await list.link.call { try await $0.removeDevice(item.phone.device) }
         } catch let failure as NiruxCloudClient.Failure where failure.saysThePhoneIsGone {
         } catch {
-            notice = "Unpaired here, but \(item.address) couldn’t be told. Remove this iPhone on your Mac in Settings › Nirux Cloud › Devices."
+            notice = "Unpaired here. \(item.address) didn’t confirm removal. In Nirux Cloud, remove this iPhone "
+                + "under Devices on Mac or revoke it under Paired iPhones on Windows."
         }
     }
 
@@ -221,8 +222,8 @@ final class Phone {
                         notice = [notice, Self.deny].compactMap { $0 }.joined(separator: " ")
                         return
                     }
-                case .denied: notice = "Your Mac denied this pairing."
-                case .expired: notice = "The code ran out, or your Mac cancelled it. Show a new code on your Mac, then scan it."
+                case .denied: notice = "Pairing denied on your computer."
+                case .expired: notice = "Code expired or cancelled. Scan a new code."
                 }
             } catch {
                 abandon()

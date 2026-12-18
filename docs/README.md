@@ -22,6 +22,7 @@
 | Page | What it covers |
 | --- | --- |
 | [Development](development.md) | Build, test, run, environment variables, where things are |
+| [UI copy](ui-copy.md) | Writing controls, pairing and sharing, screen comparisons |
 | [Release signing](release-signing.md) | The nightly workflow, signing and notarization, rolling back a build |
 
 ## Design records
