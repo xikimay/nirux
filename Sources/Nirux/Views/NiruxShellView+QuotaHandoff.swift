@@ -158,16 +158,37 @@ extension NiruxShellView {
         guard !handoffSpaces.isEmpty, planStandings.contains(where: { $0.outlook == .out }) else { return }
         for task in workspaces where handoffSpaces.contains(task.profileID) && !task.isLead && !task.usesChrome && quotaHandoffs[task.id] == nil {
             guard let (handoff, column, moment) = quotaHandoff(of: task, snapshot: snapshot), handoff.isCertain, moment == .atRest(interrupted: true),
-                  !quotaHandoffLog.hasMade(handoff, taskID: task.id),
                   let process = column.pty?.foregroundProcess(snapshot: snapshot)?.instance,
                   let hadRoomAt = planStandings.first(where: { $0.agent == handoff.from })?.hadRoomAt,
-                  column.pty?.wasCutByPlanLimit(hadRoomAt: hadRoomAt, snapshot: snapshot) == true,
+                  let cutAt = planLimitCut(of: task, in: column, handoff: handoff, snapshot: snapshot, now: now), cutAt > hadRoomAt,
                   hooksReadBeforeTyping(), MissionEventCenter.shared.drain() else { continue }
             let source = QuotaHandoffSource(column: column.id, process: process, space: task.profileID, since: now)
-            guard stillStands(handoff, of: task, in: column, source: source, byUser: false),
-                  quotaHandoffLog.take(handoff, taskID: task.id, now: now) else { continue }
+            guard stillStands(handoff, of: task, in: column, source: source, byUser: false) else { continue }
+            judgedTurnFailures[task.id]?.limitReachedAt = nil
+            guard quotaHandoffLog.take(handoff, taskID: task.id, now: now) else { continue }
             startHandoff(handoff, of: task, column: column, moment: moment, source: source, byUser: false)
         }
+    }
+
+    /// When the plan's limit cut the turn `task`'s agent just failed, unless
+    /// this window had its switch: read once per failure.
+    private func planLimitCut(
+        of task: WorkspaceState, in column: ColumnState, handoff: QuotaHandoff, snapshot: ProcessSnapshot, now: TimeInterval
+    ) -> TimeInterval? {
+        guard let pty = column.pty, let foreground = pty.foregroundProcess(snapshot: snapshot), let failedAt = pty.turnFailedAt(of: foreground)
+        else { return nil }
+        if let judged = judgedTurnFailures[task.id], judged.process == foreground.instance, judged.failedAt == failedAt { return judged.limitReachedAt }
+        var judged = JudgedTurnFailure(process: foreground.instance, failedAt: failedAt)
+        if !quotaHandoffLog.hasMade(handoff, taskID: task.id) {
+            switch pty.turnFailureCause(of: foreground, snapshot: snapshot) {
+            case .usageLimit(let at): judged.limitReachedAt = at
+            case .other: break
+            case .unrecorded: guard now - failedAt > JudgedTurnFailure.recordGrace else { return nil }
+            }
+        }
+        judgedTurnFailures = judgedTurnFailures.filter { id, _ in workspaces.contains { $0.id == id } }
+        judgedTurnFailures[task.id] = judged
+        return judged.limitReachedAt
     }
 
     /// Why `task` is no longer what `source` was chosen for, if anything.
@@ -247,6 +268,7 @@ extension NiruxShellView {
                 } else if !byUser, !stillStands(handoff, of: task, in: column, source: source, byUser: false) {
                     // Called off before anything stopped, it may come back.
                     quotaHandoffLog.giveBack(handoff, taskID: task.id)
+                    judgedTurnFailures[task.id] = nil
                     return updateSidebar()
                 } else if byUser, [.draft, .busy].contains(moment), change(since: source, of: task, in: column, snapshot: snapshot) == nil {
                     // Typed or sent meanwhile: the switch waits for it.

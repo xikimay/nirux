@@ -133,6 +133,18 @@ enum QueuedHandoff: Equatable {
     }
 }
 
+/// A failed turn the automatic handoff has read about: sidebar passes, several
+/// a second, read the record and Codex's file once for each.
+struct JudgedTurnFailure: Equatable {
+    let process: ProcessInstance
+    let failedAt: TimeInterval
+    /// When the plan's limit cut it; nil when nothing more comes of it.
+    var limitReachedAt: TimeInterval?
+
+    /// How long Codex may take to write the end of a turn it said failed.
+    static let recordGrace: TimeInterval = 10
+}
+
 /// The automatic handoffs already made: one per task and full window,
 /// whatever came of it, across relaunches.
 struct QuotaHandoffLog {

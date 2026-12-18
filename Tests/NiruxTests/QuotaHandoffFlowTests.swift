@@ -33,9 +33,9 @@ final class QuotaHandoffFlowTests: XCTestCase {
         }
 
         /// Its turn fails, `cause` as its rollout names it.
-        @MainActor func codexFails(_ cause: String, at time: Date = Date()) throws {
+        @MainActor func codexFails(_ cause: String, at time: Date? = nil) throws {
             codex(.working)
-            try record(["type": "task_complete", "turn_id": "t", "error": ["message": "It stopped", "codex_error_info": cause]], at: time)
+            try record(["type": "task_complete", "turn_id": "t", "error": ["message": "It stopped", "codex_error_info": cause]], at: time ?? Date())
             codex(.error)
         }
 
@@ -520,6 +520,70 @@ final class QuotaHandoffFlowTests: XCTestCase {
         }
     }
 
+    /// Passes run several times a second: what Codex's file and the record
+    /// say is read once per failed turn, and again only for the next one.
+    func testEachFailedTurnIsReadAboutOnce() throws {
+        let record = FileManager.default.temporaryDirectory.appendingPathComponent("quota-handoffs-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: record) }
+        try withWorker(.codex) { worker in
+            let (harness, shell) = (worker.harness, worker.harness.shell)
+            shell.quotaHandoffLog = QuotaHandoffLog(store: QuotaAlertStore(url: record))
+            plans(.init(.codex, used: 100), .init(.claude, used: 10), in: harness)
+            continueByItself(in: worker)
+            @MainActor func staysPut(_ why: String, line: UInt = #line) {
+                for _ in 0..<3 { shell.updateSidebar() }
+                XCTAssertFalse(shell.resumingTasks.contains(worker.task.id), why, line: line)
+                XCTAssertTrue(harness.terminalRestarts.isEmpty, why, line: line)
+            }
+            let limit: [String: Any] = ["type": "task_complete", "error": ["codex_error_info": "usage_limit_exceeded"]]
+            try worker.codexFails("other")
+            staysPut("a network error")
+            try worker.record(limit)
+            staysPut("its file read again")
+
+            let handoff = try XCTUnwrap(worker.offer).handoff
+            XCTAssertTrue(shell.quotaHandoffLog.take(handoff, taskID: worker.task.id, now: Date().timeIntervalSince1970))
+            try worker.codexFails("usage_limit_exceeded")
+            staysPut("this window had its switch")
+            try FileManager.default.removeItem(at: record)
+            staysPut("the record read again")
+
+            try worker.codexFails("usage_limit_exceeded")
+            shell.updateSidebar()
+            worker.waitForAgent("claude")
+            XCTAssertEqual(harness.terminalRestarts.count, 1, "another failure is read about")
+        }
+    }
+
+    /// Codex says its turn failed before it writes why: the passes wait for
+    /// that line a moment, and no more.
+    func testACauseWrittenLateStillCounts() throws {
+        try withWorker(.codex) { worker in
+            let (harness, shell) = (worker.harness, worker.harness.shell)
+            let limit: [String: Any] = ["type": "task_complete", "error": ["codex_error_info": "usage_limit_exceeded"]]
+            plans(.init(.codex, used: 100), .init(.claude, used: 10), in: harness)
+            continueByItself(in: worker)
+            @MainActor func failsUnexplained() throws {
+                worker.codex(.working)
+                try worker.record(["type": "task_started"])
+                worker.codex(.error)
+                shell.updateSidebar()
+                XCTAssertFalse(shell.resumingTasks.contains(worker.task.id), "no cause yet")
+            }
+            try failsUnexplained()
+            shell.runQuotaHandoffs(snapshot: ProcessSnapshot(), now: Date().timeIntervalSince1970 + 60)
+            try worker.record(limit)
+            shell.updateSidebar()
+            XCTAssertFalse(shell.resumingTasks.contains(worker.task.id), "long after")
+
+            try failsUnexplained()
+            try worker.record(limit)
+            shell.updateSidebar()
+            worker.waitForAgent("claude")
+            XCTAssertEqual(harness.terminalRestarts.count, 1)
+        }
+    }
+
     /// Full an hour ago, Claude may have room since: nothing moves by itself,
     /// a new task included.
     func testAnOldFullReadingMovesNothingByItself() throws {
@@ -668,9 +732,9 @@ final class QuotaHandoffFlowTests: XCTestCase {
         try withWorker(.claude) { worker in
             let (harness, shell) = (worker.harness, worker.harness.shell)
             plans(.init(.claude, used: 100), .init(.codex, used: 10), in: harness)
-            worker.hook(.userPromptSubmit)
-            worker.hook(.stopFailure, errorKind: "rate_limit")
             for (file, launch) in [(unwritable, 1), (unwritable, 2), (corrupt, 1), (corrupt, 2)] {
+                worker.hook(.userPromptSubmit)
+                worker.hook(.stopFailure, errorKind: "rate_limit")
                 shell.quotaHandoffLog = QuotaHandoffLog(store: QuotaAlertStore(url: file))
                 continueByItself(in: worker)
                 for _ in 0..<3 { shell.updateSidebar() }

@@ -217,21 +217,34 @@ final class PtySession: @unchecked Sendable {
     /// See `AgentStatusMachine.reportsHooks`.
     func agentReportsHooks(since startedAt: TimeInterval) -> Bool { state.machine.reportsHooks(since: startedAt) }
 
-    /// Its agent named the plan's usage limit as what ended its last turn:
-    /// Claude in its hook, Codex in the one conversation file it holds open
-    /// (its status says only that the turn failed).
-    /// `hadRoomAt`: the limit's last known room, which a failure it caused follows.
-    func wasCutByPlanLimit(hadRoomAt: TimeInterval, snapshot: ProcessSnapshot) -> Bool {
-        guard let foreground = foregroundProcess(snapshot: snapshot) else { return false }
+    /// When `foreground`'s agent said its last turn failed; nil once another
+    /// one started.
+    func turnFailedAt(of foreground: ForegroundProcess) -> TimeInterval? {
+        if foreground.interactiveAgent == .claude { return agentTurnFailure?.failedAt }
+        return programStatus(of: foreground)?.state == .error ? state.machine.codexStatus?.at : nil
+    }
+
+    enum TurnFailureCause: Equatable {
+        /// The agent named the plan's usage limit as what ended the turn.
+        case usageLimit(at: TimeInterval)
+        case other
+        /// Codex hasn't written this turn's end, or holds several conversations open.
+        case unrecorded
+    }
+
+    /// Claude says it in its hook, Codex in the one conversation file it
+    /// holds open (its status says only that the turn failed).
+    func turnFailureCause(of foreground: ForegroundProcess, snapshot: ProcessSnapshot) -> TurnFailureCause {
         if foreground.interactiveAgent == .claude {
-            guard let failure = agentTurnFailure, let emitter = failure.emitter else { return false }
-            return failure.isRateLimit && failure.reachedUsageLimit && failure.failedAt > hadRoomAt
-                && snapshot.ownsEmitter(emitter, foreground: foreground)
+            guard let failure = agentTurnFailure, let emitter = failure.emitter, failure.isRateLimit, failure.reachedUsageLimit,
+                  snapshot.ownsEmitter(emitter, foreground: foreground) else { return .other }
+            return .usageLimit(at: failure.failedAt)
         }
-        guard programStatus(of: foreground)?.state == .error else { return false }
         let rollouts = Set(NiruxShellView.rollouts(heldBy: foreground.instance, in: snapshot))
-        guard rollouts.count == 1, let path = rollouts.first else { return false }
-        return CodexTurnFailure.last(inRolloutAt: path).map { $0.reachedUsageLimit && $0.failedAt > hadRoomAt } ?? false
+        // An end from before Codex last said it works is an earlier turn's.
+        guard rollouts.count == 1, let path = rollouts.first, let end = CodexTurnEnd.last(inRolloutAt: path),
+              end.at + 0.001 >= state.machine.codexWorked?.at ?? 0 else { return .unrecorded }
+        return end.reachedUsageLimit ? .usageLimit(at: end.at) : .other
     }
 
     /// See `AgentStatusMachine.lastTurnEndedAt`.

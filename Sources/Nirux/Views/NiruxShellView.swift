@@ -129,6 +129,8 @@ final class NiruxShellView: NSView {
     /// The spaces that continue at a plan limit by themselves (`refreshTaskBudgets`).
     var handoffSpaces: Set<String> = []
     var quotaHandoffLog = QuotaHandoffLog()
+    /// Each task's last failed turn, once read about, by task ID.
+    var judgedTurnFailures: [String: JudgedTurnFailure] = [:]
     /// The title bar's limits, held forecasts included, and the folder of
     /// their readings log, while the option is on: the Usage window's.
     var usageWindowQuota: (() -> (standings: [PlanStanding], readings: String)?)?
