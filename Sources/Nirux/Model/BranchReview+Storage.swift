@@ -800,7 +800,7 @@ extension BranchReview.Record {
         guard let data = try? JSONEncoder().encode(item),
               let receipt = try? decoder.decode(BranchReview.Receipt.self, from: data),
               receipt.fitsStorage else { return nil }
-        return receipt
+        return BranchReview.JUnit.restoringLegacyImport(receipt)
     }
 
     var receipts: [BranchReview.Receipt] {

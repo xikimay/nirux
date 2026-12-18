@@ -4,28 +4,76 @@ import XCTest
 final class BranchReviewJUnitTests: XCTestCase {
     private typealias JUnit = BranchReview.JUnit
 
-    private func parse(_ xml: String, snapshot: BranchReview.Snapshot = BranchReviewPageTests.snapshot()) throws -> BranchReview.Receipt {
-        try JUnit.receipt(from: Data(xml.utf8), filename: "results.xml", snapshot: snapshot, id: "run", at: .distantPast)
+    private func parse(_ xml: String) throws -> BranchReview.Receipt {
+        try JUnit.receipt(from: Data(xml.utf8), filename: "results.xml", at: .distantPast)
     }
 
-    func testSuiteCountsAndSnapshotBinding() throws {
-        let dirty = BranchReviewPageTests.snapshot(hasUncommittedChanges: true)
-        let run = try parse(#"<testsuite name="Package" tests="142" skipped="2" time="12.400"/>"#, snapshot: dirty)
+    func testSkippedOnlyReportsHaveNoPassingExecution() throws {
+        let run = try parse(#"<testsuite tests="1"><testcase name="demo"><skipped/></testcase></testsuite>"#)
+        XCTAssertEqual(run.status, .skipped)
+        XCTAssertEqual(run.summary, "1 test, 0 failures, 1 skipped")
+        XCTAssertEqual(try parse(#"<testsuite tests="2" skipped="2"/>"#).status, .skipped)
+        XCTAssertEqual(try parse("<testsuites><testsuite><testcase><skipped/></testcase></testsuite></testsuites>").status, .skipped)
+        XCTAssertEqual(try parse(#"<testsuite tests="1" skipped="2"/>"#).status, .unknown)
+        XCTAssertEqual(try parse(#"<testsuite tests="1" skipped="1" errors="1"/>"#).status, .failed)
+        let mixed = try parse("<testsuite><testcase/><testcase><skipped/></testcase></testsuite>")
+        XCTAssertEqual(mixed.status, .passed)
+        XCTAssertEqual(mixed.summary, "2 tests, 0 failures, 1 skipped")
+    }
+
+    func testSuiteCountsAreIndependentOfTheCheckout() throws {
+        let run = try parse(#"<testsuite name="Package" tests="142" skipped="2" time="12.400"/>"#)
         XCTAssertEqual(run.title, "Package")
         XCTAssertEqual(run.summary, "142 tests, 0 failures, 2 skipped (12.4s)")
-        XCTAssertEqual(run.provenance, .local)
+        XCTAssertEqual(run.provenance, .junit)
         XCTAssertEqual(run.status, .passed)
-        XCTAssertEqual(run.head, dirty.head)
-        XCTAssertEqual(run.workingTreeDigest, try XCTUnwrap(dirty.workingTreeDigest))
-        XCTAssertEqual(run.freshness(head: dirty.head, tree: dirty.workingTree), .fresh)
-        var files = dirty.files
-        files[0].patchHash = "edited"
-        let edited = BranchReviewControllerTests.snapshot(dirty, files: files)
-        XCTAssertEqual(run.freshness(head: edited.head, tree: edited.workingTree), .stale(.localEdits))
-        files[0].omission = .notRead
-        XCTAssertThrowsError(try parse("<testsuite/>", snapshot: BranchReviewControllerTests.snapshot(dirty, files: files))) {
-            XCTAssertEqual($0 as? JUnit.Problem, .incomplete)
+        XCTAssertNil(run.head)
+        XCTAssertNil(run.workingTreeDigest)
+        let dirty = BranchReviewPageTests.snapshot(hasUncommittedChanges: true)
+        XCTAssertEqual(run.freshness(head: dirty.head, tree: dirty.workingTree), .unverified)
+        XCTAssertEqual(run.freshness(head: dirty.head, tree: .incomplete), .unverified)
+    }
+
+    func testMissingCaseIsNotAPassButAnIndependentSuiteCanReportOne() throws {
+        let partial = #"<testsuite tests="2"><testcase><skipped/></testcase></testsuite>"#
+        XCTAssertEqual(try parse(partial).status, .unknown)
+        let mixed = #"<testsuites>\#(partial)<testsuite tests="1" failures="0"/></testsuites>"#
+        XCTAssertEqual(try parse(mixed).status, .passed)
+    }
+
+    func testStorageRejectsInventedImportBindingsAndMissingLocalHeads() {
+        let head = BranchReviewPageTests.snapshot().head
+        func run(_ source: BranchReview.Receipt.Provenance, head: String?) -> BranchReview.Receipt {
+            .init(id: "run", title: "Run", command: nil, status: .passed, summary: nil,
+                  provenance: source, recordedAt: .distantPast, head: head, workingTreeDigest: nil)
         }
+        let fabricated = run(.junit, head: head)
+        XCTAssertFalse(fabricated.fitsStorage)
+        XCTAssertEqual(fabricated.freshness(head: head, tree: .clean), .unverified)
+        XCTAssertFalse(run(.local, head: nil).fitsStorage)
+        XCTAssertFalse(run(.ci(url: nil), head: nil).fitsStorage)
+    }
+
+    func testLegacyImportsLoseTheirAttachmentBindingWithoutChangingLocalCommands() throws {
+        let snapshot = BranchReviewPageTests.snapshot()
+        var record = BranchReview.Record()
+        func add(_ id: String, _ summary: String, command: String? = nil, status: BranchReview.Receipt.Status = .passed) {
+            let receipt = BranchReview.Receipt(
+                id: id, title: "Run", command: command, status: status, summary: summary,
+                provenance: .local, recordedAt: .distantPast, head: snapshot.head, workingTreeDigest: nil
+            )
+            XCTAssertTrue(record.addReceipt(receipt))
+        }
+        add("import", "1 test, 0 failures, 1 skipped (0.1s)")
+        add("mixed", "12 tests, 0 failures, 1 skipped")
+        add("failed", "1 test, 1 failure: Demo.test", status: .failed)
+        add("other", "1 test, 0 failures in the browser")
+        add("command", "1 test, 0 failures", command: "swift test")
+        let receipts = record.receipts
+        XCTAssertEqual(receipts.map(\.provenance), [.local, .local, .junit, .junit, .junit])
+        XCTAssertEqual(receipts.map(\.status), [.passed, .passed, .failed, .passed, .skipped])
+        XCTAssertEqual(receipts.map { $0.freshness(head: snapshot.head, tree: .clean) },
+                       [.fresh, .fresh, .unverified, .unverified, .unverified])
     }
 
     func testNestedSuitesMixReportedAndObservedCountsWithoutDoubleCounting() throws {
@@ -77,7 +125,7 @@ final class BranchReviewJUnitTests: XCTestCase {
             let prolog = #"<?xml version="1.0" encoding="\#(declaration)"?><!-- a comment -->"#
             func receipt(_ body: String) throws -> BranchReview.Receipt {
                 let data = try XCTUnwrap((prolog + body).data(using: encoding))
-                return try JUnit.receipt(from: data, filename: "run.xml", snapshot: BranchReviewPageTests.snapshot(), id: "run", at: .distantPast)
+                return try JUnit.receipt(from: data, filename: "run.xml", at: .distantPast)
             }
             XCTAssertEqual(try receipt("<testsuite><testcase/></testsuite>").status, .passed)
             for dtd in [#"<!DOCTYPE testsuite SYSTEM "missing.dtd">"#,
@@ -95,17 +143,16 @@ final class BranchReviewJUnitTests: XCTestCase {
         var data = Data("<testsuite/>".utf8)
         data.append(Data(repeating: 32, count: JUnit.maxBytes - data.count))
         try data.write(to: report)
-        let snapshot = BranchReviewPageTests.snapshot()
-        XCTAssertEqual(try JUnit.read(report, for: snapshot).title, "run.xml")
+        XCTAssertEqual(try JUnit.read(report).title, "run.xml")
         data.append(32)
         try data.write(to: report)
-        XCTAssertThrowsError(try JUnit.read(report, for: snapshot)) { XCTAssertEqual($0 as? JUnit.Problem, .tooLarge) }
+        XCTAssertThrowsError(try JUnit.read(report)) { XCTAssertEqual($0 as? JUnit.Problem, .tooLarge) }
         let link = temp.appendingPathComponent("link.xml")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: report)
         let pipe = temp.appendingPathComponent("pipe.xml")
         XCTAssertEqual(mkfifo(pipe.path, 0o600), 0)
         for url in [link, pipe, temp] {
-            XCTAssertThrowsError(try JUnit.read(url, for: snapshot)) { XCTAssertEqual($0 as? JUnit.Problem, .unreadable) }
+            XCTAssertThrowsError(try JUnit.read(url)) { XCTAssertEqual($0 as? JUnit.Problem, .unreadable) }
         }
     }
 
@@ -136,7 +183,7 @@ final class BranchReviewJUnitTests: XCTestCase {
         }
         try attach()
         let row = try page.waitFor("document.querySelector('.receipt')", then: "document.querySelector('.receipt').textContent")
-        XCTAssertTrue(row.contains("Passed · Local · Current"))
+        XCTAssertTrue(row.contains("Passed · JUnit import · Unverified"))
         XCTAssertEqual(store.load().record.receipts.map(\.title), ["Example"])
 
         try Data("<notJUnit/>".utf8).write(to: url)

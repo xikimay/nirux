@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 extension BranchReview {
@@ -10,23 +11,19 @@ extension BranchReview {
             case invalid = "The file is not a valid JUnit XML report."
             case doctype = "JUnit reports with a document type declaration cannot be imported."
             case encoding = "Save the JUnit report as UTF-8 or UTF-16 and try again."
-            case incomplete = "Refresh the review and try again once the full working tree can be read."
 
             var errorDescription: String? { rawValue }
         }
 
-        static func read(_ url: URL, for snapshot: Snapshot) throws -> Receipt {
+        static func read(_ url: URL) throws -> Receipt {
             guard let data = ProjectMemory.readData(url.path, limit: maxBytes + 1, followingSymlinks: false) else {
                 throw Problem.unreadable
             }
-            return try receipt(from: data, filename: url.lastPathComponent, snapshot: snapshot, id: UUID().uuidString, at: Date())
+            return try receipt(from: data, filename: url.lastPathComponent, at: Date())
         }
 
-        static func receipt(from data: Data, filename: String, snapshot: Snapshot,
-                            id: String, at date: Date) throws -> Receipt {
+        static func receipt(from data: Data, filename: String, at date: Date) throws -> Receipt {
             guard data.count <= maxBytes else { throw Problem.tooLarge }
-            let tree = snapshot.workingTree
-            guard tree != .incomplete else { throw Problem.incomplete }
             try checkProlog(data)
             let parser = XMLParser(data: data)
             parser.shouldResolveExternalEntities = false
@@ -45,9 +42,30 @@ extension BranchReview {
                 summary += " (\(seconds)s)"
             }
             if failed, !reader.names.isEmpty { summary += ": " + reader.names.joined(separator: ", ") }
-            return Receipt(id: id, title: label(reader.title ?? filename), command: nil,
-                           status: failed ? .failed : (tests > 0 ? .passed : .unknown), summary: summary,
-                           provenance: .local, recordedAt: date, head: snapshot.head, workingTreeDigest: tree.digest)
+            let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            let result = failed ? .failed : status(tests: tests, skipped: skipped, hasPass: reader.hasPass)
+            return Receipt(id: "junit-" + digest, title: label(reader.title ?? filename), command: nil,
+                           status: result, summary: summary,
+                           provenance: .junit, recordedAt: date, head: nil, workingTreeDigest: nil)
+        }
+
+        private static func status(tests: Int, skipped: Int, hasPass: Bool) -> Receipt.Status {
+            guard tests > 0, skipped <= tests else { return .unknown }
+            if skipped == tests { return .skipped }
+            return hasPass ? .passed : .unknown
+        }
+
+        // Older imports stored the attachment's checkout and kept counts only in the summary.
+        static func restoringLegacyImport(_ receipt: Receipt) -> Receipt {
+            guard receipt.provenance == .local, receipt.command == nil, receipt.browserCapture == nil,
+                  let summary = receipt.summary,
+                  let counts = summary.wholeMatch(
+                    of: /([0-9]+) tests?, [0-9]+ failures?(?:, [0-9]+ errors?)?(?:, ([0-9]+) skipped)?(?: \([0-9.]+s\))?(?:: (?s:.*))?/
+                  ),
+                  let tests = Int(counts.1), let skipped = Int(counts.2 ?? "0") else { return receipt }
+            let result = receipt.status == .passed ? status(tests: tests, skipped: skipped, hasPass: true) : receipt.status
+            return Receipt(id: receipt.id, title: receipt.title, command: nil, status: result, summary: summary,
+                           provenance: .junit, recordedAt: receipt.recordedAt, head: nil, workingTreeDigest: nil)
         }
 
         fileprivate static func label(_ value: String) -> String {
@@ -134,6 +152,7 @@ private final class JUnitReader: NSObject, XMLParserDelegate {
     private(set) var title: String?
     private(set) var duration: Double?
     private(set) var names: [String] = []
+    private(set) var hasPass = false
     private(set) var result: Counts?
 
     func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName: String?,
@@ -179,6 +198,7 @@ private final class JUnitReader: NSObject, XMLParserDelegate {
     func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
         if ignoredDepth > 0 { ignoredDepth -= 1; return }
         if name == "testcase", let test {
+            if test.outcomes.isEmpty { hasPass = true }
             let index = suites.count - 1
             var counts: Counts = [.tests: 1]
             for count in test.outcomes { counts[count] = 1 }
@@ -194,6 +214,9 @@ private final class JUnitReader: NSObject, XMLParserDelegate {
             guard value >= totals[key, default: 0] else { return parser.abortParsing() }
             totals[key] = value
         }
+        // A summary-only suite can report success. Missing cases in a partial listing cannot.
+        if suite.suiteCount == 0, suite.children.isEmpty,
+           totals[.tests, default: 0] > totals[.skipped, default: 0] { hasPass = true }
         let time = suite.duration ?? (suite.suiteCount > 0 ? suite.childDuration : nil)
         if suites.isEmpty {
             guard !rootIsCollection || suite.suiteCount > 0 || totals.values.allSatisfy({ $0 == 0 }) else {

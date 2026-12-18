@@ -24,7 +24,7 @@ extension BranchReviewController {
         view.showReportProblem(nil)
         chooseReport(window, URL(fileURLWithPath: worktree, isDirectory: true)) { [weak self] url in
             Self.inBackground(on: .global(qos: .userInitiated), {
-                Result { try BranchReview.JUnit.read(url, for: snapshot) }
+                Result { try BranchReview.JUnit.read(url) }
             }) { [weak self] result in
                 guard let self else { return }
                 guard self.reportGeneration == generation else { return self.view.showReportProblem(changed) }
