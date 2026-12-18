@@ -45,8 +45,15 @@ struct AgentShelf: View {
                 }
                 if !people.isEmpty {
                     let count = min(columns(for: people), people.count)
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4, alignment: .top), count: count), spacing: 14) {
-                        ForEach(people, id: \.displayID) { agent in member(agent) }
+                    // Why: in a List row, a lazy grid drops agents once the text size changes.
+                    VStack(spacing: 14) {
+                        ForEach(Array(stride(from: 0, to: people.count, by: count)), id: \.self) { start in
+                            let row = people[start..<min(start + count, people.count)]
+                            HStack(alignment: .top, spacing: 4) {
+                                ForEach(row, id: \.displayID) { agent in member(agent) }
+                                ForEach(row.count..<count, id: \.self) { _ in Color.clear.frame(height: 0) }
+                            }
+                        }
                     }
                     .padding(.vertical, 12)
                 }
