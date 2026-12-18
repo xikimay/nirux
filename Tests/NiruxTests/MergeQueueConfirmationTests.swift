@@ -20,9 +20,10 @@ final class MergeQueueConfirmationTests: XCTestCase {
         local: MergeQueue.LocalState = MergeQueue.LocalState()
     ) -> MergeQueue.ConfirmationReading.Candidate {
         var candidate = MergeQueue.ConfirmationReading.Candidate(number: number)
-        candidate.pullRequest = pullRequest ?? MQ.pullRequest(number, head: head)
+        candidate.pullRequest = pullRequest ?? MQ.pullRequest(number, head: head, diffBase: MQ.sha("0"), baseTip: MQ.sha("0"))
         candidate.details = MergeQueue.PullRequestDetails(title: "Change \(number)", files: files, hasMoreFiles: hasMoreFiles,
-                                                  head: head, baseBranch: "main", allPathsKnown: true)
+            head: head, baseBranch: "main", allPathsKnown: true, changedFiles: files.count, number: number,
+            diffBase: MQ.sha("0"), baseTip: MQ.sha("0"))
         candidate.checks = checks
         candidate.comparison = .some(MergeQueue.Comparison(
             status: behind > 0 ? "diverged" : "ahead", aheadBy: 1, behindBy: behind, baseCommit: MQ.sha("0")

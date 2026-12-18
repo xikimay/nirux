@@ -367,12 +367,15 @@ final class MergeQueueGitHubTests: XCTestCase {
         let head = MQ.sha("a")
         let rest = ["api", "--hostname", "github.com"]
         gh.answer(prefix: ["api"], containing: "changedFiles", stdout: """
-        {"data":{"repository":{"pullRequest":{"title":"Follow","headRefOid":"\(head)","baseRefName":"main","changedFiles":1,
+        {"data":{"repository":{"pullRequest":{"number":14,"baseRefOid":"\(MQ.sha("0"))","title":"Follow",
+        "headRefOid":"\(head)","baseRefName":"main","changedFiles":1,
         "files":{"pageInfo":{"hasNextPage":false},"nodes":[{"path":"Model/TaskList.swift","changeType":"RENAMED"}]}}}}}
         """)
-        gh.answer(prefix: rest + ["repos/acme/widgets/pulls/14/files?per_page=100"],
+        gh.answer(prefix: rest + ["repos/acme/widgets/pulls/14/files?per_page=100&page=1"],
                   stdout: #"[{"filename":"Model/TaskList.swift","previous_filename":"TaskList.swift","status":"renamed"}]"#)
-        gh.answer(prefix: rest + ["repos/acme/widgets/pulls/14"], stdout: head + "\n")
+        gh.answer(prefix: rest + ["repos/acme/widgets/pulls/14"], stdout: """
+        {"number":14,"headRefOid":"\(head)","baseRefName":"main","baseRefOid":"\(MQ.sha("0"))","changedFiles":1}
+        """)
         let client = GitHubCLIQueueClient(gh: gh.run)
         guard case .pullRequestDetails(let details) = try client.read(.pullRequestDetails(14), settings: MQ.settings()).get() else {
             return XCTFail("no details")
@@ -380,7 +383,7 @@ final class MergeQueueGitHubTests: XCTestCase {
         XCTAssertTrue(details.allPathsKnown)
         XCTAssertEqual(details.paths, ["Model/TaskList.swift", "TaskList.swift"])
         // A list GitHub doesn't give leaves the rename unknown: its confirmation stays.
-        gh.answer(prefix: rest + ["repos/acme/widgets/pulls/14/files?per_page=100"], status: 1, stderr: "gh: Server Error (HTTP 502)\n")
+        gh.answer(prefix: rest + ["repos/acme/widgets/pulls/14/files?per_page=100&page=1"], status: 1, stderr: "gh: Server Error (HTTP 502)\n")
         guard case .pullRequestDetails(let unknown) = try client.read(.pullRequestDetails(14), settings: MQ.settings()).get() else {
             return XCTFail("no details")
         }

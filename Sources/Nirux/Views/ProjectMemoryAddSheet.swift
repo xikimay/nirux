@@ -104,9 +104,9 @@ final class ProjectMemoryAddSheet: NSObject, NSTextFieldDelegate, NSTextViewDele
         descriptionField.isEnabled = isMemory
         if isMemory {
             let name = try? ProjectMemory.newFileName(for: item.title, taken: takenNames)
-            fileLabel.stringValue = name.map { "Claude Code memory: \($0)" } ?? "Its title names its file"
+            fileLabel.stringValue = name.map { "Claude Code memory: \($0)" } ?? "The title sets the filename."
         } else {
-            fileLabel.stringValue = "A rule of the space brief, in every session Nirux starts"
+            fileLabel.stringValue = "Space brief for new Claude and Codex sessions"
         }
         addButton?.isEnabled = isComplete(item)
     }
@@ -135,16 +135,17 @@ final class ProjectMemoryAddSheet: NSObject, NSTextFieldDelegate, NSTextViewDele
         let fieldWidth = size.width - fieldX - inset
         var y = size.height - inset - 22
 
-        func label(_ text: String, at y: CGFloat) {
+        func label(_ text: String, for control: NSView, at y: CGFloat) {
             let label = NSTextField(labelWithString: text)
             label.font = Theme.Font.body
             label.textColor = Theme.Color.textSecondary
             label.alignment = .right
             label.frame = NSRect(x: inset, y: y + 3, width: labelWidth - Theme.Space.sm, height: 16)
             content.addSubview(label)
+            control.setAccessibilityTitleUIElement(label)
         }
 
-        label("Title", at: y)
+        label("Title", for: titleField, at: y)
         titleField.frame = NSRect(x: fieldX, y: y, width: fieldWidth, height: 22)
         titleField.placeholderString = "Release train"
         titleField.delegate = self
@@ -157,7 +158,7 @@ final class ProjectMemoryAddSheet: NSObject, NSTextFieldDelegate, NSTextViewDele
         content.addSubview(fileLabel)
 
         y -= 34
-        label("Applies", at: y)
+        label("Applies", for: scopePopup, at: y)
         scopePopup.addItems(withTitles: scopes.map(\.title))
         scopePopup.target = self
         scopePopup.action = #selector(update)
@@ -165,16 +166,16 @@ final class ProjectMemoryAddSheet: NSObject, NSTextFieldDelegate, NSTextViewDele
         content.addSubview(scopePopup)
 
         y -= 34
-        label("Type", at: y)
+        label("Type", for: typePopup, at: y)
         typePopup.addItems(withTitles: ProjectMemory.Kind.allCases.map(\.title))
         typePopup.selectItem(at: ProjectMemory.Kind.allCases.firstIndex(of: .project) ?? 0)
         typePopup.frame = NSRect(x: fieldX - 3, y: y - 2, width: 180, height: 26)
         content.addSubview(typePopup)
 
         y -= 34
-        label("Description", at: y)
+        label("Description", for: descriptionField, at: y)
         descriptionField.frame = NSRect(x: fieldX, y: y, width: fieldWidth, height: 22)
-        descriptionField.placeholderString = "One line: what it is about"
+        descriptionField.placeholderString = "One-line summary"
         content.addSubview(descriptionField)
 
         let buttonsHeight: CGFloat = 52
@@ -199,7 +200,7 @@ final class ProjectMemoryAddSheet: NSObject, NSTextFieldDelegate, NSTextViewDele
         textView.textContainer?.widthTracksTextView = true
         scroll.documentView = textView
         content.addSubview(scroll)
-        label("Text", at: y - 22)
+        label("Text", for: textView, at: y - 22)
 
         let add = NSButton(title: Self.addTitle, target: self, action: #selector(add))
         add.keyEquivalent = "\r"

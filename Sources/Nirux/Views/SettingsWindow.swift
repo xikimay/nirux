@@ -78,9 +78,30 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     /// The widest pane's width, measured once per set of panes.
     private var paneWidth: CGFloat?
     let sidebar = SettingsSidebar()
-    private let paneHost = NSView()
+    private final class PaneHost: NSView { override var isFlipped: Bool { true } }
+    private let paneHost = PaneHost()
+    private let paneScroll = NSScrollView()
     private let divider = NSView()
     private weak var shownPane: NSView?
+
+    override init() {
+        super.init()
+        paneScroll.drawsBackground = false
+        paneScroll.hasVerticalScroller = true
+        paneScroll.hasHorizontalScroller = true
+        paneScroll.autohidesScrollers = true
+        paneHost.translatesAutoresizingMaskIntoConstraints = false
+        paneScroll.documentView = paneHost
+        let clip = paneScroll.contentView
+        let fill = paneHost.widthAnchor.constraint(equalTo: clip.widthAnchor)
+        fill.priority = .defaultLow
+        NSLayoutConstraint.activate([
+            paneHost.topAnchor.constraint(equalTo: clip.topAnchor),
+            paneHost.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
+            paneHost.widthAnchor.constraint(greaterThanOrEqualTo: clip.widthAnchor),
+            fill
+        ])
+    }
 
     var isVisible: Bool { panel?.isVisible == true }
 
@@ -190,18 +211,19 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     /// The window fits the pane shown again (a list grew, a banner showed).
     func fitToContent() {
         guard let panel, let pane = shownPane else { return }
-        var size = contentSize(for: pane)
-        // Never wider than the screen: a pane wider than its area then keeps
-        // its left side in view (see `place`). Before the panel is on a
-        // screen (and in xctest, where none is main), the first one, as
-        // AppKit constrains it when it shows.
-        if let screen = (panel.screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame {
-            size.width = min(size.width, screen.width)
-        }
+        let size = contentSize(for: pane)
         var frame = panel.frameRect(forContentRect: NSRect(origin: .zero, size: size))
         frame.origin = NSPoint(x: panel.frame.minX, y: panel.frame.maxY - frame.height)
+        if let screen = (panel.screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame {
+            frame.size.width = min(frame.width, screen.width)
+            frame.size.height = min(frame.height, screen.height)
+            frame.origin.x = min(max(frame.minX, screen.minX), screen.maxX - frame.width)
+            frame.origin.y = min(max(frame.minY, screen.minY), screen.maxY - frame.height)
+        }
         guard frame != panel.frame else { return }
-        panel.setFrame(frame, display: true, animate: panel.isVisible && NSApp.isActive)
+        let animate = panel.isVisible && NSApp.isActive && NiruxShellView.currentAnimatesInterface()
+            && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        panel.setFrame(frame, display: true, animate: animate)
     }
 
     // MARK: - Building
@@ -248,7 +270,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         sidebar.view.isHidden = !shows
         divider.isHidden = !shows
         let leading = shows ? Self.sidebarWidth + 1 : 0
-        paneHost.frame = NSRect(x: leading, y: 0, width: max(0, content.bounds.width - leading), height: content.bounds.height)
+        paneScroll.frame = NSRect(x: leading, y: 0, width: max(0, content.bounds.width - leading), height: content.bounds.height)
         // ↑ and ↓ walk the sidebar's panes; the essentials leave the keys alone.
         panel.initialFirstResponder = shows ? sidebar.table : nil
         if fromEssentials {
@@ -289,7 +311,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         }
         divider.wantsLayer = true
         divider.layer?.backgroundColor = Theme.Color.line.cgColor
-        for view in [sidebar.view, divider, paneHost] { content.addSubview(view) }
+        for view in [sidebar.view, divider, paneScroll] { content.addSubview(view) }
         panel.contentView = content
         // ↑ and ↓ walk the panes at once; Tab goes on into the pane shown.
         panel.initialFirstResponder = sidebar.table
@@ -301,8 +323,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         sidebar.view.autoresizingMask = [.height]
         divider.frame = NSRect(x: Self.sidebarWidth, y: 0, width: 1, height: bounds.height)
         divider.autoresizingMask = [.height]
-        paneHost.frame = NSRect(x: Self.sidebarWidth + 1, y: 0, width: bounds.width - Self.sidebarWidth - 1, height: bounds.height)
-        paneHost.autoresizingMask = [.width, .height]
+        paneScroll.frame = NSRect(x: Self.sidebarWidth + 1, y: 0, width: bounds.width - Self.sidebarWidth - 1, height: bounds.height)
+        paneScroll.autoresizingMask = [.width, .height]
         // Neither shows until the first pane picked.
         sidebar.view.isHidden = true
         self.panel = panel
@@ -328,14 +350,13 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         shownPane?.removeFromSuperview()
         pane.translatesAutoresizingMaskIntoConstraints = false
         paneHost.addSubview(pane)
-        // Below windowSizeStayPut: a pane wider than its area never makes
-        // AppKit widen the window past the screen; it overflows on the right.
-        let stayPut = NSLayoutConstraint.Priority.windowSizeStayPut.rawValue
-        let leading = pane.leadingAnchor.constraint(greaterThanOrEqualTo: paneHost.leadingAnchor)
-        leading.priority = NSLayoutConstraint.Priority(stayPut - 10)
-        let centred = pane.centerXAnchor.constraint(equalTo: paneHost.centerXAnchor)
-        centred.priority = NSLayoutConstraint.Priority(stayPut - 20)
-        NSLayoutConstraint.activate([pane.topAnchor.constraint(equalTo: paneHost.topAnchor), leading, centred])
+        NSLayoutConstraint.activate([
+            pane.topAnchor.constraint(equalTo: paneHost.topAnchor),
+            pane.bottomAnchor.constraint(equalTo: paneHost.bottomAnchor),
+            pane.leadingAnchor.constraint(greaterThanOrEqualTo: paneHost.leadingAnchor),
+            pane.centerXAnchor.constraint(equalTo: paneHost.centerXAnchor)
+        ])
+        paneHost.scroll(.zero)
         shownPane = pane
     }
 

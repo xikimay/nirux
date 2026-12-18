@@ -1,50 +1,12 @@
 # Nirux for Windows
 
-This preview targets Windows 11 x64. Local work needs Git for Windows and a signed-in Codex CLI with `codex queue` on PATH. The launcher accepts a native codex.exe or the standard global npm installation with node.exe. Claude Code is also available as a local interactive terminal. No Mac or Cloud account is needed to work locally.
+Run coding agents in separate Git worktrees on Windows 11 x64. You can work locally without a Mac or Cloud account.
 
-## Run the preview
+This preview is unsigned. Use a test repository and test credentials in a separate account or VM.
 
-Extract the complete Nirux-win32-x64 CI artifact to a writable folder and run Nirux.exe. Keep the resources and DLLs beside it. This development build is unsigned. Use a test repository, a separate Windows account or a VM, and test credentials only.
+Download `Nirux-win32-x64` from a successful [Windows build](https://github.com/xikimay/nirux/actions/workflows/windows.yml). Extract the entire archive to a writable folder and run `Nirux.exe`.
 
-1. Press **Ctrl+O** and pick a trusted Git repository with at least one commit. A space uses one repository.
-2. Enter a title and prompt. **Ctrl+N** creates another task. Each gets a sibling worktree on a new branch at the repository’s current HEAD. Uncommitted files stay in the original checkout. There is no automatic fetch, push, merge or deletion.
-3. Interact with Codex in **Agent**. Approve local folder access yourself. **Shell** opens PowerShell in that worktree. **Changes** shows Git status and a diff against the starting commit. **Promote agent** pins a task with its Nirux character. **Ctrl+P** filters the sidebar and **Ctrl+J** cycles through waiting tasks.
-4. Closing the window ends local processes. Reopen to restore spaces and the selected task. **Resume Codex** targets the saved UUID after a verified turn. Before a first turn completes, **Start new session** reuses the initial prompt. Terminal output is memory-only. Removing worktrees and branches is manual.
+- **[Connect by QR code](../../docs/windows.md#connect)** requires the Nirux Cloud PC pairing API and Cloudflare Access. The owner approves this PC in a browser.
+- For local work, install Git for Windows and choose **Open repository** (**Ctrl+O**). Pick a repository with at least one commit. For Codex tasks, sign in to the Codex CLI and check that `codex queue` is on your PATH.
 
-State lives under `%APPDATA%\Nirux Windows`. Set `NIRUX_STATE_DIR` to an empty absolute path for an isolated run. The workspace stores local paths, task prompts and thread IDs in JSON. Cloud credentials, source secret, creation keys and pending writes use Electron safeStorage with Windows DPAPI. Downloaded reply images stay in the state's attachments directory. Delete them after use.
-
-## Connect
-
-Follow [Nirux Cloud](../../docs/nirux-cloud.md) to create a desktop service token. Enter the server, Client ID and Client Secret in **Nirux Cloud**. Use HTTPS or loopback HTTP. Each API request sends the token without cookies or redirects. Disconnect forgets both tokens and disables local sharing. Server cleanup is best effort when disconnected. Revoking a phone is separate.
-
-- The sidebar lists authorized sessions. Cloud tasks accept messages. Other desktops accept answers to an open wait. Permission decisions require confirmation. Direct sends to another desktop are reserved to paired phones. A recorded reply counts as delivered only after a corresponding journal closure. A lost connection can leave delivery uncertain. Review the thread before retrying.
-- **Share** on a space explicitly includes its current and future Codex tasks. Mark a task private before creation to exclude it. Sharing publishes the title, space, status, promoted role and avatar, and final messages from subsequent verified turns (up to 3,000 UTF-16 units). Treat those messages as potentially sensitive. Nirux sends no terminal stream, prompt, source tree, origin, or local thread ID. The Lead stays private. Turning off sharing closes outstanding waits, retires the address and publishes stopped status. It cannot erase history already on the server.
-- **Show agent profiles on iPhone** is separate and off by default. This includes promoted Claude terminals without a journal. Profiles never grant command rights.
-- With phones enabled, enter the separate phones’ Access token under **Paired iPhones**. Scan the single-use QR in Nirux on iPhone, compare the code, then allow or deny it. **Revoke** removes a device from the server. Pairing grants access across the server's shared spaces, including other computers.
-- A direct message can wait through a network outage while the same Codex process stays open. Stopping or replacing that process retires its address, even offline. After resuming, complete a local turn, refresh the thread on the phone and send a new message. A command that started and then failed may already have reached Codex. Check the conversation before retrying an uncertain send.
-- Protocol 7 calls the desktop side `mac`. Older iPhone labels can still say Mac. Windows shows This PC, Remote desktop or Cloud. A random alias such as PC · A7F25B is stable per installation and server and prefixes published names only. It never authorizes delivery. A future optional machine field on task summaries and profiles would let clients show platform and alias independently of names, retaining existing owner values and creation-key checks.
-
-## Implementation and limits
-
-Electron keeps the UI, Cloud adapter and process coordination in a single JavaScript project. node-pty provides ConPTY and xterm.js renders the interactive CLI. The macOS shell uses AppKit and the Swift Cloud code depends on Apple frameworks including CryptoKit and Secure Enclave. This target follows NiruxCore's wire contracts and character selection without changing Apple targets. The renderer is sandboxed with no Node or network access.
-
-The desktop probes /protocol. It reads legacy task lists, publishes spaces from v3 and roles from v7, and negotiates agentPresence 1 and directMessagesV1 independently. The latter two follow nirux-cloud #40 and #39. A private per-server source key and increasing revisions identify profile snapshots. Disconnect removes that key. A local journal is confirmed with its creation key. Reply delivery additionally checks the worker, worktree notification, original prompt or resumed UUID, task ownership, sharing and target. Codex receives the exact thread through its queue. An unconfirmed attempt is never replayed automatically.
-
-This preview polls while open. It supports live direct delivery to verified Codex threads, without remote process launch or stopped-thread resume. Local resumption needs another completed turn before remote delivery. CLI status relies on a per-launch Codex notify override, leaving global files unchanged. Claude has process status only. Cloud handoff, editing, a browser column, PR tracking, inline image rendering, image upload and Lead orchestration remain outside this preview.
-
-## Build and verify
-
-Use Node 26.13.0 and npm in Apps/Windows. npm ci uses the lockfile. The build downloads Electron with its package checksums and copies node-pty's x64 prebuild and worker scripts.
-
-```powershell
-npm ci --ignore-scripts
-npm test
-npm run package
-node scripts/smoke.mjs --packaged
-```
-
-The packaged app is in out/Nirux-win32-x64. The Windows workflow runs the packaged UI with a temporary repository, fixture CLI, loopback Cloud server and DPAPI, then saves screenshots under out/screens. A separate step checks Codex 0.177.4 against the local model fixture. No release is published. For host development, use `npm start` or `npm run smoke` (the DPAPI flow runs on Windows only).
-
-Two additional isolated checks are available locally. `node scripts/codex-check.mjs` requires an installed Codex CLI. It creates a temporary trusted checkout, isolated CODEX_HOME and local Responses fixture to exercise a real TUI notification and queued follow-up.
-
-For the API contract tests, set `NIRUX_CLOUD_FIXTURE` to an installed nirux-cloud tree combining #39 (`6b0bd995`) and #40 (`1c200996`), then run `npm test`. The tests use Cloud's in-memory PGlite fixture with two PCs, a Mac journal and a simulated phone with an ephemeral P-256 key. They exercise pairing, revocation, offline stops, replacement without a stopped poll, lost acknowledgements and disconnect. The default Windows job runs the standalone tests without this separate repository.
+[Windows guide](../../docs/windows.md) · [Advanced access](../../docs/windows.md#advanced-desktop-access) · [Build and test](../../docs/windows.md#build-and-verify)

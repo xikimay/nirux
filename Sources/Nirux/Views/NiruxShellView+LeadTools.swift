@@ -1165,7 +1165,7 @@ extension NiruxShellView {
         let previousSelection = controller.selection
         let previousDriver = controller.driver
         let folders = controller.local.folders()
-        controller.readConfirmation(settings: settings, numbers: numbers) { [self] reading in
+        controller.readConfirmation(settings: settings, numbers: numbers, cadence: cadence) { [self] reading in
             defer { pendingLeadQueueStarts.remove(key) }
             if let problem = leadPreflightProblem(controller, board: board, section: section, settings: settings,
                                                   folders: folders, parent: parent) {
@@ -1235,7 +1235,7 @@ extension NiruxShellView {
         }
         let driver = controller.driver
         let folders = controller.local.folders()
-        controller.readConfirmation(settings: settings, numbers: numbers) { [self] reading in
+        controller.readConfirmation(settings: settings, numbers: numbers, cadence: .train) { [self] reading in
             defer { pendingLeadQueueStarts.remove(key) }
             if let problem = leadPreflightProblem(controller, board: board, section: section, settings: settings,
                                                   folders: folders, parent: parent) {

@@ -17,6 +17,7 @@ extension MergeQueueController {
     func readConfirmation(
         settings: BoardConfig.QueueSettings,
         numbers: [Int],
+        cadence: MergeQueue.Cadence = .standard,
         then completion: @escaping @MainActor @Sendable (MergeQueue.ConfirmationReading) -> Void
     ) -> MergeQueueReadCancellation {
         let client = self.client
@@ -26,7 +27,7 @@ extension MergeQueueController {
         let cancellation = MergeQueueReadCancellation()
         MergeQueueDriver.runOffMain({
             Self.fetchConfirmation(
-                settings: settings, numbers: numbers, isDryRun: isDryRun, client: client, folders: folders, inspect: inspect,
+                settings: settings, numbers: numbers, cadence: cadence, isDryRun: isDryRun, client: client, folders: folders, inspect: inspect,
                 cancellation: cancellation
             )
         }, then: { [weak self] fetched in
@@ -64,6 +65,7 @@ extension MergeQueueController {
     nonisolated static func fetchConfirmation(
         settings: BoardConfig.QueueSettings,
         numbers: [Int],
+        cadence: MergeQueue.Cadence = .standard,
         isDryRun: Bool,
         client: any MergeQueueGitHub,
         folders: [String],
@@ -98,7 +100,7 @@ extension MergeQueueController {
             defer { window.signal() }
             guard !cancellation.isCancelled else { return }
             let read = readCandidate(
-                numbers[index], settings: settings, client: client, folders: folders, inspect: inspect,
+                numbers[index], settings: settings, cadence: cadence, client: client, folders: folders, inspect: inspect,
                 cancellation: cancellation
             )
             results.set(read, at: index)
@@ -113,6 +115,7 @@ extension MergeQueueController {
     private nonisolated static func readCandidate(
         _ number: Int,
         settings: BoardConfig.QueueSettings,
+        cadence: MergeQueue.Cadence,
         client: any MergeQueueGitHub,
         folders: [String],
         inspect: MergeQueueLocalAccess.Inspect,
@@ -126,7 +129,7 @@ extension MergeQueueController {
         }
         // Unread (a rate limit, say): no more calls for it.
         guard candidate.pullRequest != nil, !cancellation.isCancelled else { return (candidate, nil) }
-        switch client.read(.pullRequestDetails(number), settings: settings) {
+        switch client.read(.pullRequestDetails(number, cadence: cadence), settings: settings) {
         case .success(.pullRequestDetails(let details)): candidate.details = details
         case .success: candidate.detailsError = "unexpected answer"
         case .failure(let error): candidate.detailsError = error.message
@@ -144,7 +147,8 @@ extension MergeQueueController {
         case .success: candidate.checksError = "unexpected answer"
         case .failure(let error): candidate.checksError = error.message
         }
-        switch client.read(.compare(base: settings.baseBranch, head: head), settings: settings) {
+        let includeFiles = cadence == .train && pullRequest.diffBase != pullRequest.baseTip
+        switch client.read(.compare(base: settings.baseBranch, head: head, includeFiles: includeFiles), settings: settings) {
         case .success(.comparison(let comparison)): candidate.comparison = .some(comparison)
         case .success: candidate.compareError = "unexpected answer"
         case .failure(let error): candidate.compareError = error.message

@@ -520,7 +520,12 @@ final class SpaceSettingsFlowTests: XCTestCase {
                     pane.controlTextDidEndEditing(Notification(name: NSControl.textDidEndEditingNotification, object: field))
                 }
             }
-            pane.addVariable(nil)
+            XCTAssertTrue(pane.tableView.isHiddenOrHasHiddenAncestor)
+            XCTAssertTrue(pane.removeButton.isHidden)
+            pane.addButton.performClick(nil)
+            XCTAssertFalse(pane.tableView.isHiddenOrHasHiddenAncestor)
+            XCTAssertFalse(pane.removeButton.isHidden)
+            XCTAssertFalse(pane.tableView.visibleRect.isEmpty)
             try edit(0, row: 0, to: "1BAD")
             XCTAssertFalse(pane.problemsLabel.isHidden)
             XCTAssertEqual(store.load().defaults.environment, [], "not written")
@@ -550,6 +555,11 @@ final class SpaceSettingsFlowTests: XCTestCase {
             pane.addVariable(nil)
             try edit(0, row: 1, to: "")
             XCTAssertEqual(pane.rows.count, 1)
+            pane.tableView.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+            pane.removeButton.performClick(nil)
+            XCTAssertTrue(pane.tableView.isHiddenOrHasHiddenAncestor)
+            XCTAssertFalse(pane.addButton.isHiddenOrHasHiddenAncestor)
+            XCTAssertTrue(store.load().defaults.environment.isEmpty)
         }
     }
 
@@ -779,7 +789,12 @@ final class SpaceSettingsFlowTests: XCTestCase {
             shell.showSpaceSettings(profileID: space.id, tab: .brief)
             let pane = try XCTUnwrap(shell.spaceSettings?.brief)
             var answer = NSApplication.ModalResponse.alertSecondButtonReturn
-            pane.askInSheet = { _, _, reply in reply(answer) }
+            pane.askInSheet = { alert, _, reply in
+                XCTAssertEqual(alert.messageText, "Replace the brief on disk?")
+                XCTAssertTrue(alert.informativeText.contains("discards"))
+                XCTAssertEqual(alert.buttons.first?.hasDestructiveAction, true)
+                reply(answer)
+            }
             XCTAssertEqual(pane.textView.string, "First rule.\n")
             XCTAssertFalse(pane.saveButton.isEnabled, "nothing to save")
 
@@ -790,7 +805,13 @@ final class SpaceSettingsFlowTests: XCTestCase {
             pane.textView.string = "Mine.\n"
             pane.textDidChange(Notification(name: NSText.didChangeNotification))
             try "Agent again.\n".write(to: brief, atomically: true, encoding: .utf8)
+            pane.statusLabel.font = .systemFont(ofSize: 24)
             pane.checkDisk()
+            pane.view.layoutSubtreeIfNeeded()
+            XCTAssertTrue(pane.statusLabel.stringValue.contains("Revert discards"))
+            XCTAssertGreaterThan(pane.statusLabel.frame.height, 40)
+            XCTAssertFalse(pane.statusLabel.isHiddenOrHasHiddenAncestor)
+            XCTAssertTrue(pane.statusLabel.visibleRect.contains(pane.statusLabel.bounds))
             XCTAssertEqual(pane.textView.string, "Mine.\n", "typed text stays")
             XCTAssertFalse(pane.save(), "Keep Editing")
             XCTAssertEqual(try String(contentsOf: brief, encoding: .utf8), "Agent again.\n")

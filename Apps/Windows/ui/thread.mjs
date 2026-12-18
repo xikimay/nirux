@@ -38,17 +38,26 @@ export class Thread {
   clear() {
     this.selected = null
     this.destination = null
+    $('#remoteHead').replaceChildren()
     $('article').replaceChildren()
     $('#answer').replaceChildren()
   }
 
   select(connection, row) {
     this.clear()
-    this.selected = { connection, id: row.id, title: row.title, readOnly: row.readOnly }
+    this.selected = { connection, id: row.id, title: row.title, binding: row.binding, readOnly: row.readOnly }
     heading('#remoteHead', row.profile?.character || row.role?.character, row.title,
       [machine(row), row.space?.name, row.agent].filter(Boolean).join('   /   '))
     if (row.readOnly) $('article').append(node('p', 'Read-only profile · No verified thread'))
     else this.refresh()
+  }
+
+  reconcile(rows, reply) {
+    const bindings = new Set(rows.map(row => row.binding))
+    if (this.selected && !bindings.has(this.selected.binding)) this.clear()
+    for (const [key, draft] of this.drafts) {
+      if (!reply || !bindings.has(draft.binding)) this.drafts.delete(key)
+    }
   }
 
   async refresh() {
@@ -58,6 +67,11 @@ export class Thread {
     try {
       const result = await call('read', selection.connection, selection.id)
       if (selection !== this.selected) return
+      if (selection.binding !== result.task.binding) {
+        this.drafts.delete(this.destination)
+        this.clear()
+        return
+      }
       const { entries, destination } = result
       const article = $('article')
       if (selection.seq !== entries.length) {
@@ -88,7 +102,7 @@ export class Thread {
     }
     const { permission, wait } = JSON.parse(destination)
     const request = permission && entries.find(e => e.type === 'permission.requested' && e.data.requestId === wait)?.data
-    const draft = this.drafts.get(destination) || { text: '' }
+    const draft = this.drafts.get(destination) || { text: '', binding: selection.binding }
     this.drafts.set(destination, draft)
     const send = async allow => {
       if (draft.busy || selection !== this.selected || this.destination !== destination) return

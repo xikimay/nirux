@@ -9,7 +9,10 @@ Nirux shows what each agent is doing, tells you when one needs you, and brings a
 | Claude Code | yes (`Cmd+N`, `Open Claude Code`) | exact, from hooks |
 | Codex | yes (`Cmd+N`, `Open Codex`) | the end of a turn is exact; "working" is estimated from terminal output |
 | Antigravity (`agy`) | yes (`Cmd+N`, `Open Antigravity`) | exact, from what it reports (OSC 7501): working, waiting for you and why, done |
+| Grok Build (`grok`) | yes (`Cmd+N`, `Open Grok Build`) | estimated from terminal activity and the folder trust prompt |
 | Gemini CLI, OpenCode | no, start them in a terminal | estimated from terminal output |
+
+For [Grok Build](https://docs.x.ai/build/overview), sign in on first launch and use `/usage` to check your quota. After a restart, Nirux resumes a session it can identify uniquely. Otherwise it starts a new one. Choose Claude Code, Codex or Antigravity for the Lead or to receive automated Mission messages.
 
 Settings › Agents sets the permission and sandbox mode Claude Code, Codex and Antigravity start with. For Claude Code, **Claude Code default** passes no flag, so a session follows `permissions.defaultMode` in your Claude Code settings, else starts in Auto where auto mode is available; **Manual** asks before edits and commands. Antigravity starts in **Auto** (`--mode auto`). Pick **Antigravity default** to use your `settings.json`, or override the global choice in Space Settings › Defaults. Antigravity starts without the space’s brief. Nirux terminals set `AGY_CLI_OSC7501=on`, so that agy reports its state; an agy that doesn't is followed from its output.
 

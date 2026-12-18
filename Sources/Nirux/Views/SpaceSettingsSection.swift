@@ -152,6 +152,10 @@ final class SpaceSettingsSection: NSObject {
         self.brief = brief
         self.templates = templates
         super.init()
+        defaults.onResize = { [weak self] in
+            guard let self, selectedTab == .defaults else { return }
+            fitToContent()
+        }
         for pane in [brief, templates] {
             pane.askInSheet = { [weak self] alert, window, answer in self?.ask(alert, on: window, answer: answer) }
         }

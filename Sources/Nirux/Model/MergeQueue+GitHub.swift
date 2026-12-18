@@ -350,25 +350,19 @@ struct GitHubCLIQueueClient: MergeQueueGitHub {
         case .pullRequest(let number):
             return parse(call(Self.pullRequestArguments(repository: repository, number: number)),
                          MergeQueue.parsePullRequest).map { .pullRequest($0) }
-        case .pullRequestDetails(let number):
+        case .pullRequestDetails(let number, let cadence):
             return parse(call(Self.pullRequestDetailsArguments(repository: repository, number: number)),
-                         MergeQueue.parsePullRequestDetails).map { details in
-                // GraphQL names a renamed file's new path only: REST has both. A list that can't be read changes nothing.
-                guard !details.allPathsKnown, !details.hasMoreFiles, details.head != nil,
-                      let files = try? call(Self.pullRequestFilesArguments(repository: repository, number: number)).get(),
-                      let after = try? call(Self.pullRequestHeadArguments(repository: repository, number: number)).get()
-                else { return .pullRequestDetails(details) }
-                let head = String(data: after, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                return .pullRequestDetails(MergeQueue.completing(details, files: files, headAfter: GitHub.objectID(head)))
+                         MergeQueue.parsePullRequestDetails).map { first in
+                .pullRequestDetails(fileDetails(first, number: number, settings: settings, cadence: cadence))
             }
         case .checks(let sha):
             return call(Self.checksArguments(repository: repository, sha: sha)).flatMap { output in
                 MergeQueue.parseChecks(output, sha: sha).map { .checks($0) }
             }
-        case .compare(let base, let head):
-            switch call(Self.compareArguments(repository: repository, base: base, head: head)) {
+        case .compare(let base, let head, let includeFiles):
+            switch call(Self.compareArguments(repository: repository, base: base, head: head, includeFiles: includeFiles)) {
             case .success(let output):
-                return MergeQueue.parseComparison(output).map { .success(.comparison($0)) }
+                return MergeQueue.parseComparison(output, includeFiles: includeFiles).map { .success(.comparison($0)) }
                     ?? .failure(.unreadable("compare"))
             case .failure(.refused(404?, _)):
                 return .success(.comparison(nil))
@@ -416,6 +410,65 @@ struct GitHubCLIQueueClient: MergeQueueGitHub {
             return parse(call(Self.pullRequestsArguments(repository: repository, head: head)), MergeQueue.parsePullRequests)
                 .map { .pullRequests($0) }
         }
+    }
+
+    private func fileDetails(
+        _ first: MergeQueue.FilePage, number: Int, settings: BoardConfig.QueueSettings, cadence: MergeQueue.Cadence
+    ) -> MergeQueue.PullRequestDetails {
+        let revision = first.revision
+        let count = revision.changedFiles
+        let size = MergeQueue.PullRequestDetails.maxFiles
+        let limit = cadence == .train ? MergeQueue.PullRequestDetails.trainLimit : size
+        let incomplete = first.details(nodes: first.files.nodes, allPathsKnown: false)
+        guard revision.number == number, revision.baseRefName == settings.baseBranch,
+              incomplete.head != nil, incomplete.diffBase != nil, (1...limit).contains(count),
+              cadence != .train || first.baseTip != nil else { return incomplete }
+
+        let repository = settings.repository
+        var nodes: [MergeQueue.FilePage.Node] = []
+        var paths = Set<String>()
+        var cursors = Set<String>()
+        var page = first
+        for offset in stride(from: 0, to: count, by: size) {
+            guard page.revision == revision, page.baseTip == first.baseTip,
+                  page.files.nodes.count == min(size, count - offset) else { return incomplete }
+            for node in page.files.nodes {
+                guard node.restStatus != nil, MergeQueue.validFilePath(node.path), paths.insert(node.path).inserted else { return incomplete }
+                nodes.append(node)
+            }
+            let info = page.files.pageInfo
+            guard info.hasNextPage == (nodes.count < count) else { return incomplete }
+            if count <= size { break }
+            guard let cursor = info.endCursor, !cursor.isEmpty, cursors.insert(cursor).inserted else { return incomplete }
+            if !info.hasNextPage { break }
+            let arguments = Self.pullRequestDetailsArguments(repository: repository, number: number, after: cursor)
+            guard let data = try? call(arguments).get(),
+                  let next = MergeQueue.parsePullRequestDetails(data) else { return incomplete }
+            page = next
+        }
+
+        let renamed = nodes.contains { $0.changeType == "RENAMED" }
+        if !renamed && count <= size { return first.details(nodes: nodes, allPathsKnown: true) }
+        let sources = renamed ? renameSources(nodes, repository: repository, number: number) : []
+        guard let sources else { return incomplete }
+        guard let after = try? call(Self.fileRevisionArguments(repository: repository, number: number)).get(),
+              (try? JSONDecoder().decode(MergeQueue.FileRevision.self, from: after)) == revision else { return incomplete }
+        return first.details(nodes: nodes, allPathsKnown: true, movedFrom: sources)
+    }
+
+    private func renameSources(_ nodes: [MergeQueue.FilePage.Node], repository: String, number: Int) -> [String]? {
+        let size = MergeQueue.PullRequestDetails.maxFiles
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        var files: [MergeQueue.RESTFile] = []
+        for offset in stride(from: 0, to: nodes.count, by: size) {
+            let arguments = Self.pullRequestFilesArguments(repository: repository, number: number, page: offset / size + 1)
+            guard let data = try? call(arguments).get(),
+                  let list = try? decoder.decode([MergeQueue.RESTFile].self, from: data),
+                  list.count == min(size, nodes.count - offset) else { return nil }
+            files += list
+        }
+        return MergeQueue.renameSources(files, matching: nodes)
     }
 
     // MARK: Mutations
@@ -514,29 +567,34 @@ struct GitHubCLIQueueClient: MergeQueueGitHub {
         GitHub.CLI.graphQL(pullRequestQuery, strings: GitHub.CLI.repositoryVariables(repository), integers: [("number", number)])
     }
 
-    static func pullRequestDetailsArguments(repository: String, number: Int) -> [String] {
-        GitHub.CLI.graphQL(pullRequestDetailsQuery, strings: GitHub.CLI.repositoryVariables(repository), integers: [("number", number)])
+    static func pullRequestDetailsArguments(repository: String, number: Int, after: String? = nil) -> [String] {
+        var strings = GitHub.CLI.repositoryVariables(repository)
+        if let after { strings.append(("after", after)) }
+        return GitHub.CLI.graphQL(pullRequestDetailsQuery, strings: strings, integers: [("number", number)])
     }
 
     /// REST's list of its files, a page: it holds a renamed file's old path, which GraphQL doesn't.
-    static func pullRequestFilesArguments(repository: String, number: Int) -> [String] {
-        ["api", "--hostname", GitHub.host, "repos/\(repository)/pulls/\(number)/files?per_page=\(MergeQueue.PullRequestDetails.maxFiles)",
+    static func pullRequestFilesArguments(repository: String, number: Int, page: Int) -> [String] {
+        let query = "per_page=\(MergeQueue.PullRequestDetails.maxFiles)&page=\(page)"
+        return ["api", "--hostname", GitHub.host, "repos/\(repository)/pulls/\(number)/files?\(query)",
          "--jq", "[.[] | {filename, previous_filename, status}]"]
     }
 
-    static func pullRequestHeadArguments(repository: String, number: Int) -> [String] {
-        ["api", "--hostname", GitHub.host, "repos/\(repository)/pulls/\(number)", "--jq", ".head.sha"]
+    static func fileRevisionArguments(repository: String, number: Int) -> [String] {
+        ["api", "--hostname", GitHub.host, "repos/\(repository)/pulls/\(number)", "--jq",
+         "{number, headRefOid: .head.sha, baseRefName: .base.ref, baseRefOid: .base.sha, changedFiles: .changed_files}"]
     }
 
     static func checksArguments(repository: String, sha: String) -> [String] {
         GitHub.CLI.graphQL(checksQuery, strings: GitHub.CLI.repositoryVariables(repository) + [("oid", sha)])
     }
 
-    /// Only the counts and the base commit: a compare lists up to 300
-    /// files and 250 commits.
-    static func compareArguments(repository: String, base: String, head: String) -> [String] {
-        ["api", "--hostname", GitHub.host, "repos/\(repository)/compare/\(pathComponent(base))...\(pathComponent(head))",
-         "--jq", "{status, ahead_by, behind_by, base_commit: .base_commit.sha}"]
+    static func compareArguments(repository: String, base: String, head: String, includeFiles: Bool = false) -> [String] {
+        let diff = includeFiles
+            ? ", head: .commits[-1].sha, merge_base: .merge_base_commit.sha, files: (.files | map({filename, previous_filename, status}))"
+            : ""
+        return ["api", "--hostname", GitHub.host, "repos/\(repository)/compare/\(pathComponent(base))...\(pathComponent(head))",
+                "--jq", "{status, ahead_by, behind_by, base_commit: .base_commit.sha\(diff)}"]
     }
 
     /// REST, not GraphQL: only REST names `web-flow` as the committer of a
@@ -635,7 +693,7 @@ struct GitHubCLIQueueClient: MergeQueueGitHub {
     """
 
     static let pullRequestFields = """
-    number state isDraft url headRefName headRefOid baseRefName \
+    number state isDraft url headRefName headRefOid baseRefName baseRefOid baseRef { target { oid } } \
     headRepository { name owner { login } } \
     mergeable isInMergeQueue \
     autoMergeRequest { enabledAt } \
@@ -653,11 +711,13 @@ struct GitHubCLIQueueClient: MergeQueueGitHub {
     /// A rename out of `.github/workflows/` shows under its new path only:
     /// GraphQL gives no previous path.
     static let pullRequestDetailsQuery = """
-    query($owner: String!, $name: String!, $number: Int!) {
+    query($owner: String!, $name: String!, $number: Int!, $after: String) {
       repository(owner: $owner, name: $name) {
         pullRequest(number: $number) {
-          title headRefOid baseRefName changedFiles
-          files(first: \(MergeQueue.PullRequestDetails.maxFiles)) { pageInfo { hasNextPage } nodes { path changeType } }
+          number title headRefOid baseRefName baseRefOid baseRef { target { oid } } changedFiles
+          files(first: \(MergeQueue.PullRequestDetails.maxFiles), after: $after) {
+            pageInfo { hasNextPage endCursor } nodes { path changeType }
+          }
         }
       }
     }

@@ -24,8 +24,8 @@
         <img src="icon.png" alt="">
         <h1>Your workspaces</h1>
         <p>Open a trusted Git repository. Each task gets its own worktree on this PC.</p>
-        <button class="primary" id="first">Open repository</button>
-        <button id="firstCloud">Connect to Cloud</button>
+        <button class="primary" id="firstCloud">Connect by QR code</button>
+        <button id="first">Open repository</button>
       </section>
       <section id="work" hidden>
         <div class="heading" id="localHead"></div>
@@ -53,17 +53,46 @@
       <div class="actions"><button type="button" class="cancel">Cancel</button><button class="primary">Create and start</button></div>
     </form>
   </dialog>
-  <dialog id="settings">
-    <h2>Nirux Cloud</h2>
-    <form autocomplete="off" id="login">
-      <label>Server<input name="address" placeholder="https://cloud.example.com" required></label>
-      <label>Client ID<input name="id" type="password" required></label>
-      <label>Client secret<input name="secret" type="password" required></label>
-      <p>Windows encrypts both fields of your Cloudflare Access token for your account.</p>
-      <button class="primary">Connect</button>
-    </form>
+  <dialog id="settings" aria-labelledby="cloudTitle">
+    <h2 id="cloudTitle">Nirux Cloud</h2>
+    <p id="connectionError" role="alert" hidden></p>
+    <section id="signIn">
+      <form autocomplete="off" id="pcLogin">
+        <label>Server<input name="address" placeholder="https://cloud.example.com" required autofocus spellcheck="false"></label>
+        <label>PC name<input name="pcName" value="Windows PC" maxlength="100" required></label>
+        <button class="primary">Connect by QR code</button>
+        <p>Sign in with a Cloudflare email PIN. The owner chooses which spaces you can read and whether you can answer questions. Local work stays private.</p>
+      </form>
+      <details id="login">
+        <summary>Advanced · Service token</summary>
+        <form autocomplete="off">
+          <label>Server<input name="address" placeholder="https://cloud.example.com" required></label>
+          <label>Client ID<input name="id" type="password" required></label>
+          <label>Client secret<input name="secret" type="password" required></label>
+          <p>Windows encrypts both fields of your Cloudflare Access token for your account.</p>
+          <button class="primary">Connect</button>
+        </form>
+      </details>
+    </section>
+    <section id="pcPairing" hidden>
+      <p id="pcStatus" role="status"></p>
+      <p id="pcIdentity"></p>
+      <div id="pcOffer" hidden>
+        <img alt="Scan to open the approval page on your phone" width="216" height="216">
+        <div>
+          <strong id="pcName"></strong>
+          <div id="pcCode"></div>
+          <p>Scan with your phone. Match this PC name and six digits before approving spaces and reply access.</p>
+          <small id="pcTime" role="timer"></small>
+        </div>
+        <p>No camera? Open PCs on the server above and enter <b id="pcPage"></b>.</p>
+      </div>
+      <div class="actions"><button id="cancelPC">Cancel pairing</button></div>
+    </section>
     <section id="connected" hidden>
       <p id="account"></p>
+      <div id="pcAccess" hidden></div>
+      <button id="reconnect" class="primary" hidden>Reconnect</button>
       <button id="refresh">Test connection</button>
       <button id="disconnect">Disconnect</button>
       <div id="phones" hidden>
@@ -79,7 +108,7 @@
         <div id="offer"></div>
       </div>
     </section>
-    <div class="actions"><button class="cancel">Done</button></div>
+    <div id="finish" class="actions"><button class="cancel">Done</button></div>
   </dialog>
   <dialog id="space">
     <form>
