@@ -88,14 +88,59 @@ public struct PhoneNotes: Codable, Equatable, Sendable {
         drafts[task] != nil || attachments?[task] != nil || recoveredDrafts.contains { $0.task == task }
     }
 
-    public func draftReplies(_ task: String) -> [String] {
-        let keys = (drafts[task]?.keys.map { $0 } ?? []) + (attachments?[task]?.keys.map { $0 } ?? [])
-        return Set(keys).filter { !$0.isEmpty }.sorted()
+    public func draftReplies(_ task: String) -> [String] { draftKeys(task).filter { !$0.isEmpty } }
+
+    private func draftKeys(_ task: String) -> [String] {
+        Set(drafts[task, default: [:]].keys).union(attachments?[task]?.keys.map { $0 } ?? []).sorted()
     }
 
     public mutating func edit(_ text: String, in task: String, wait: String? = nil) {
         drafts[task, default: [:]][wait ?? ""] = text.isEmpty ? nil : text
         if drafts[task]?.isEmpty == true { drafts[task] = nil }
+    }
+
+    /// What was written to a Lead this iPhone can't open again. It can only be copied or deleted.
+    public struct Leftover: Equatable, Identifiable, Sendable {
+        public enum ID: Hashable, Sendable {
+            case draft(task: String, wait: String)
+            case message(UUID)
+        }
+
+        public let id: ID
+        public let space: String
+        public let text: String
+        public let images: [UUID]
+        /// The computer may have received it.
+        public let unconfirmed: Bool
+    }
+
+    public var leftovers: [Leftover] {
+        (retiredLeads ?? []).sorted().flatMap { task -> [Leftover] in
+            guard let space = leadScopes?[task]?.space else { return [] }
+            return draftKeys(task).map {
+                Leftover(id: .draft(task: task, wait: $0), space: space, text: text(task, wait: $0),
+                         images: pictures(task, wait: $0), unconfirmed: false)
+            } + recoveredDrafts.filter { $0.task == task }.map {
+                Leftover(id: .message($0.id), space: space, text: $0.text, images: $0.images, unconfirmed: false)
+            } + letters.filter { $0.task == task }.compactMap { letter in
+                letter.message.map {
+                    Leftover(id: .message(letter.id), space: space, text: $0.text, images: $0.images, unconfirmed: true)
+                }
+            }
+        }
+    }
+
+    public mutating func discard(_ leftover: Leftover) -> Bool {
+        guard leftovers.contains(leftover) else { return false }
+        switch leftover.id {
+        case .draft(let task, let wait):
+            edit("", in: task, wait: wait)
+            attach([], in: task, wait: wait)
+        case .message(let id):
+            recovered?.removeAll { $0.id == id }
+            pending?.removeAll { $0.id == id }
+        }
+        return true
     }
 
     public mutating func keep(_ tasks: Set<String>) {

@@ -20,7 +20,8 @@ struct TasksView: View {
     @State private var filter = TaskList.Filter.all
     @State private var query = ""
     @State private var searching = false
-    @State private var collapsedSpaces: Set<String?> = []
+    /// Whether the user folded the agents of a space or opened them.
+    @State private var foldedAgents: [String?: Bool] = [:]
     @FocusState private var searchFocused: Bool
     @AppStorage("animatesInterface") private var animates = true
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -88,7 +89,7 @@ struct TasksView: View {
 
     private var drafts: some View {
         let groups = list.drafts
-        return library("Drafts", empty: groups.isEmpty ? "No Drafts" : nil, systemImage: "square.and.pencil") {
+        return library("Drafts", empty: list.draftCount == 0 ? "No Drafts" : nil, systemImage: "square.and.pencil") {
             ForEach(groups) { group in
                 Section(group.space?.name ?? String(localized: "No Space")) {
                     ForEach(group.tasks, id: \.id) { task in
@@ -101,6 +102,7 @@ struct TasksView: View {
                 }
                 .listRowBackground(RowPane())
             }
+            LeftoverDrafts(leftovers: list.notes.value.leftovers, list: list)
         }
     }
 
@@ -225,62 +227,108 @@ struct TasksView: View {
     }
 
     private func sessions(_ home: TaskList.Home) -> some View {
-        List {
-            if let failure = list.failure {
-                // Why: only a list that didn't read leaves all of it old; a journal that didn't says so itself.
-                let old = list.listed < list.landed ? list.readAt : nil
-                Label(failure + (old.map { " " + String(localized: "Last read \($0.formatted(.relative(presentation: .named))).") } ?? ""),
-                      systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.orange)
+        GeometryReader { screen in
+            List {
+                noticeRows
+                let detailed = hasQuery || filter != .all
+                if !detailed && !home.agents.isEmpty {
+                    Section {
+                        shelf(home, above: screen.size.height)
+                            .listRowInsets(EdgeInsets())
+                            .listRowBackground(AgentPane(character: nil))
+                    }
+                }
+                filters(home)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+                if detailed && !home.agents.isEmpty { agents(home) }
+                taskSections(home.groups, history: false)
+                if !foldsHistory { taskSections(home.history, history: true) }
+                LeftoverDrafts(leftovers: home.leftovers, list: list)
             }
-            if let failure = list.notes.failure {
-                Label(failure, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
-            }
-            if let silence {
-                Label(silence, systemImage: "bell.slash").foregroundStyle(.secondary)
-            }
-            let detailed = hasQuery || filter != .all
-            if !detailed && !home.agents.isEmpty { agents(home, detailed: false) }
-            filters(home)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
-            if detailed && !home.agents.isEmpty { agents(home, detailed: true) }
-            taskSections(home.groups, history: false)
-            if !foldsHistory { taskSections(home.history, history: true) }
+            .transformEnvironment(\.defaultMinListRowHeight) { if typeSize.isAccessibilitySize { $0 = 44 } }
+            .listSectionSpacing(Self.sectionSpacing)
+            .contentMargins(.top, Self.topMargin, for: .scrollContent)
+            .scrollContentBackground(.hidden)
+            .scrollDismissesKeyboard(.immediately)
         }
+        // Why: the keyboard of a search would leave no room for the agents.
+        .ignoresSafeArea(.keyboard)
         .safeAreaInset(edge: .bottom, spacing: 0) { incomplete }
-        .listSectionSpacing(6)
-        .contentMargins(.top, 4, for: .scrollContent)
-        .scrollContentBackground(.hidden)
-        .scrollDismissesKeyboard(.immediately)
         .background(HomeBackground())
     }
 
-    private func agents(_ home: TaskList.Home, detailed: Bool) -> some View {
-        Section {
-            if !detailed {
-                AgentShelf(agents: home.portraits, list: list, showsSpace: list.shownSpace == nil, moves: moves,
-                           collapsed: agentsCollapsed, open: open)
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(AgentPane(character: nil))
-            } else {
-                ForEach(home.agents, id: \.displayID) { agent in
-                    agentRow(agent)
-                        .listRowInsets(EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14))
-                        .listRowBackground(AgentPane(character: agent.character))
-                        .listRowSeparatorTint(.white.opacity(0.14))
-                        .environment(\.colorScheme, .dark)
-                }
-            }
+    private static let sectionSpacing: CGFloat = 6
+    private static let topMargin: CGFloat = 4
+
+    /// What went wrong, or keeps this iPhone silent, above everything else.
+    private var notices: [(text: String, symbol: String, warns: Bool)] {
+        let warning = "exclamationmark.triangle"
+        // Why: only a list that didn't read leaves all of it old; a journal that didn't says so itself.
+        let old = list.listed < list.landed ? list.readAt : nil
+        let read = old.map { " " + String(localized: "Last read \($0.formatted(.relative(presentation: .named))).") } ?? ""
+        return [
+            list.failure.map { ($0 + read, warning, true) },
+            list.notes.failure.map { ($0, warning, true) },
+            silence.map { ($0, "bell.slash", false) }
+        ].compactMap(\.self)
+    }
+
+    private var noticeRows: some View {
+        ForEach(notices, id: \.text) { notice in
+            Label(notice.text, systemImage: notice.symbol)
+                .foregroundStyle(notice.warns ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                .padding(.horizontal, 20).padding(.vertical, 15)
+                .modifier(ListRowHeight())
+                .listRowInsets(EdgeInsets())
         }
     }
 
-    private var agentsCollapsed: Binding<Bool> {
+    /// The agents, folded when the first request would end below the screen under them. A tap decides for the space.
+    @ViewBuilder private func shelf(_ home: TaskList.Home, above height: CGFloat) -> some View {
         let space = list.shownSpace?.id
-        return Binding(
-            get: { collapsedSpaces.contains(space) },
-            set: { if $0 { collapsedSpaces.insert(space) } else { collapsedSpaces.remove(space) } }
-        )
+        let shelf = { folded in
+            AgentShelf(agents: home.portraits, list: list, showsSpace: space == nil, moves: moves,
+                       collapsed: Binding(get: { folded }, set: { foldedAgents[space] = $0 }), open: open)
+        }
+        // Why: no row is under 44 points, so more of them can't fit.
+        if foldedAgents[space] == nil, let opening = list.opening(of: home, limit: Int(height / 44)) {
+            FirstScreen(height: height - Self.topMargin - Self.sectionSpacing) {
+                ViewThatFits(in: .vertical) {
+                    shelf(false)
+                    shelf(true)
+                }
+                VStack(alignment: .leading, spacing: Self.sectionSpacing) {
+                    if !notices.isEmpty { VStack(alignment: .leading, spacing: 0) { noticeRows } }
+                    filters(home)
+                    let named = space == nil && home.groups.count > 1
+                    ForEach(opening) { group in
+                        VStack(alignment: .leading, spacing: 0) {
+                            if named { spaceHeader(group) }
+                            // Why: the gestures of a whole row would land on the agents.
+                            ForEach(group.tasks, id: \.id) { task in
+                                card(task, history: false, showsSpace: space == nil && !named).padding(SessionCard.margins)
+                            }
+                        }
+                    }
+                }
+                .hidden()
+            }
+        } else {
+            shelf(foldedAgents[space] ?? false)
+        }
+    }
+
+    private func agents(_ home: TaskList.Home) -> some View {
+        Section {
+            ForEach(home.agents, id: \.displayID) { agent in
+                agentRow(agent)
+                    .listRowInsets(EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14))
+                    .listRowBackground(AgentPane(character: agent.character))
+                    .listRowSeparatorTint(.white.opacity(0.14))
+                    .environment(\.colorScheme, .dark)
+            }
+        }
     }
 
     private var hasQuery: Bool { query.contains { !$0.isWhitespace } }
@@ -291,15 +339,15 @@ struct TasksView: View {
         return ForEach(groups) { group in
             Section {
                 ForEach(group.tasks, id: \.id) { task in
-                    SessionRow(task: task, list: list, history: history, showsSpace: showsSpace,
-                               open: { open(SessionRoute(id: task.id, in: list)) }, review: review, reply: reply, read: read)
-                        .listRowInsets(EdgeInsets(top: 5, leading: 3, bottom: 5, trailing: 3))
+                    SessionRow(card: card(task, history: history, showsSpace: showsSpace))
+                        .padding(SessionCard.margins)
+                        .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
                         .listRowSeparatorTint(.secondary.opacity(0.2))
                 }
             } header: {
                 if named || ((hasQuery || list.shownSpace == nil) && groups.count > 1) {
-                    Text(group.space?.name ?? String(localized: "No Space")).font(.headline).foregroundStyle(.primary)
+                    spaceHeader(group).listRowInsets(EdgeInsets())
                 }
                 if history && !foldsHistory && group.id == groups.first?.id {
                     Text("History").font(.title2.bold()).foregroundStyle(Color.primary)
@@ -308,13 +356,31 @@ struct TasksView: View {
         }
     }
 
+    private func spaceHeader(_ group: TaskList.Group) -> some View {
+        Text(group.space?.name ?? String(localized: "No Space")).font(.headline).foregroundStyle(.primary)
+            .padding(.horizontal, 20).padding(.vertical, 10)
+    }
+
+    private func card(_ task: NiruxCloud.TaskSummary, history: Bool, showsSpace: Bool) -> SessionCard {
+        SessionCard(task: task, list: list, history: history, showsSpace: showsSpace,
+                    open: { open(SessionRoute(id: task.id, in: list)) }, review: review, reply: reply, read: read)
+    }
+
     private var moves: Bool {
         animates && !reduceMotion && phase == .active && path.isEmpty && panel == nil && reviewing == nil
     }
 
     private func filters(_ home: TaskList.Home) -> some View {
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
-        return layout {
+        ViewThatFits(in: .horizontal) {
+            filters(home, named: true)
+            filters(home, named: false)
+        }
+        .padding(.horizontal, 4)
+        .modifier(ListRowHeight())
+    }
+
+    private func filters(_ home: TaskList.Home, named: Bool) -> some View {
+        HStack {
             Menu {
                 Picker("Show", selection: $filter) {
                     Text("All sessions").tag(TaskList.Filter.all)
@@ -333,14 +399,24 @@ struct TasksView: View {
             }
             .buttonStyle(.plain)
             .accessibilityHint("Filter sessions and agents")
+            Spacer()
             if foldsHistory && home.historyCount > 0 {
-                if !typeSize.isAccessibilitySize { Spacer() }
                 Button { panel = .history(everywhere: false) } label: {
-                    Label("History", systemImage: "clock.arrow.circlepath").frame(minHeight: 44).contentShape(.rect)
+                    Group {
+                        if named {
+                            // Why: in a List, a label with room to spare still offers to break its title.
+                            Label { Text("History").fixedSize() } icon: { Image(systemName: "clock.arrow.circlepath") }
+                        } else {
+                            Label("History", systemImage: "clock.arrow.circlepath").labelStyle(.iconOnly)
+                        }
+                    }
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(.rect)
                 }
                 .buttonStyle(.borderless)
                 .font(.subheadline.weight(.medium))
                 .accessibilityValue("\(home.historyCount)")
+                .accessibilityShowsLargeContentViewer()
             }
         }
     }
@@ -486,7 +562,7 @@ struct TasksView: View {
         NavigationStack {
             List {
                 Section("Library") {
-                    libraryRow("Drafts", systemImage: "square.and.pencil", count: list.drafts.reduce(0) { $0 + $1.tasks.count }, opens: .drafts)
+                    libraryRow("Drafts", systemImage: "square.and.pencil", count: list.draftCount, opens: .drafts)
                     libraryRow("History", systemImage: "clock.arrow.circlepath",
                                count: list.home(.all, matching: "", everywhere: true).historyCount, opens: .history(everywhere: true))
                     Button("Refresh", systemImage: "arrow.clockwise") {
@@ -555,6 +631,13 @@ private extension TaskList.Filter {
         case .drafts: "Drafts"
         }
     }
+}
+
+/// The least height of a List row, for a copy of one measured outside its own.
+private struct ListRowHeight: ViewModifier {
+    @Environment(\.defaultMinListRowHeight) private var height
+
+    func body(content: Content) -> some View { content.frame(minHeight: height) }
 }
 
 private struct AgentUnavailable: View {

@@ -45,7 +45,7 @@ For each task, the server gets its title, its repository's origin address (a Git
 
 ### Follow and answer sessions on iPhone
 
-The current space opens with its **Agents**: the Lead first, then each promoted agent under its own name. A lock marks a profile without a conversation. Tap **Agents** to fold the panel. An orange bubble stays visible when one of them needs you.
+The current space opens with its **Agents**: the Lead first, then each promoted agent under its own name. A lock marks a profile without a conversation. Tap **Agents** to fold or open the panel. While a session needs you and its card doesn’t fit on the screen below the open panel, the panel folds by itself, until you tap it. An orange bubble stays visible when one of them needs you.
 
 **Sessions** lists the other tasks. Tap the title to show those that need you, the ones you follow or your drafts. Stopped sessions are under **History**. Search covers every space and the history. So do **Drafts** and **History** in the **…** menu, for the selected Nirux.
 
@@ -117,7 +117,7 @@ If the Mac hasn’t offered delivery for two minutes, the thread stays readable 
 
 Turn sharing off to block new delivery on the Mac immediately. The phone loses server access when the server receives the withdrawal. Offline withdrawals retry when the Mac can contact that server again. A paste already underway can leave text at the prompt, and a message already handed to the CLI cannot be recalled. Check the original session if delivery is uncertain.
 
-A temporary switch away from the Lead can resume on the same process. Stopping or replacing the Lead, changing servers or relaunching Nirux requires a fresh approval. Reopening starts a new thread under the same star. Unsent drafts and their photos remain isolated on this iPhone under the original pairing and journal. The new thread cannot read or send them.
+A temporary switch away from the Lead can resume on the same process. Stopping or replacing the Lead, changing servers or relaunching Nirux requires a fresh approval. Reopening starts a new thread under the same star. Unsent drafts and their photos remain isolated on this iPhone under the original pairing and journal. The new thread cannot read or send them. Find them under **… › Drafts › Closed threads**, where you can copy the text or delete the draft, but not send it. A message sent without a receipt shows there too, marked **Delivery unconfirmed**: check the Mac before writing it again.
 
 ### Messages from a paired iPhone
 

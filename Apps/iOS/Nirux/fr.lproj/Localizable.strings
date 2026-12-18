@@ -49,6 +49,10 @@
 "Delete this draft from this iPhone?" = "Supprimer ce brouillon de l’iPhone ?";
 "Recovered draft" = "Brouillon récupéré";
 "Recovered messages" = "Messages récupérés";
+"Closed threads" = "Fils fermés";
+"These Lead threads no longer open on this iPhone. Copy your text or delete it." = "Ces fils du Lead ne s’ouvrent plus sur cet iPhone. Copie ton texte ou supprime-le.";
+"Copy text" = "Copier le texte";
+"Text copied" = "Texte copié";
 "Follow" = "Suivre";
 "Unfollow" = "Ne plus suivre";
 "Last known activity" = "Dernière activité connue";

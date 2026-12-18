@@ -187,6 +187,18 @@ struct ReplyPhotoProblems: View {
     }
 }
 
+struct PhotoThumbnail: View {
+    let photo: NiruxCloud.Picture
+
+    var body: some View {
+        if let image = UIImage(data: photo.bytes) {
+            Image(uiImage: image).resizable().scaledToFill()
+                .frame(width: 60, height: 60)
+                .clipShape(.rect(cornerRadius: 12))
+        }
+    }
+}
+
 struct ReplyPhotoThumbnails: View {
     @Binding var photos: ReplyPhotos
 
@@ -194,22 +206,18 @@ struct ReplyPhotoThumbnails: View {
         if !photos.pictures.isEmpty {
             HStack(spacing: 10) {
                 ForEach(photos.pictures) { photo in
-                    if let image = UIImage(data: photo.bytes) {
-                        Button {
-                            photos.pictures.removeAll { $0.id == photo.id }
-                        } label: {
-                            Image(uiImage: image).resizable().scaledToFill()
-                                .frame(width: 60, height: 60)
-                                .clipShape(.rect(cornerRadius: 12))
-                                .overlay(alignment: .topTrailing) {
-                                    Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette)
-                                        .foregroundStyle(.white, .black.opacity(0.65)).padding(3)
-                                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                                }
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Remove photo")
+                    Button {
+                        photos.pictures.removeAll { $0.id == photo.id }
+                    } label: {
+                        PhotoThumbnail(photo: photo)
+                            .overlay(alignment: .topTrailing) {
+                                Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette)
+                                    .foregroundStyle(.white, .black.opacity(0.65)).padding(3)
+                                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                            }
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Remove photo")
                 }
             }
         }
