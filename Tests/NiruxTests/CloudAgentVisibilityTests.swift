@@ -114,8 +114,10 @@ final class CloudAgentVisibilityTests: XCTestCase {
             defer { AgentHookCenter.shared.journalsFinalMessages = false }
             for index in 1...4 { shell.addWorkspace(title: "Agent \(index)", cwd: harness.repo, activate: false) }
             let tasks = shell.workspaces
-            XCTAssertEqual(tasks.count, 5)
-            harness.waitForShells(of: tasks)
+            guard tasks.count == 5 else { return XCTFail("Expected five workspaces") }
+            let workers = tasks.map { _ in AgentStandIn() }
+            defer { workers.forEach { $0.remove() } }
+            try startWorkers(workers, in: harness)
             let space = try XCTUnwrap(shell.cloudSpace(of: tasks[0]))
             try share(space.id, profiles: false)
             let role = NiruxCloud.Role(.agent, character: .init(shape: .shield, light: .coral))
@@ -173,9 +175,38 @@ final class CloudAgentVisibilityTests: XCTestCase {
             XCTAssertEqual(phone.digests, original)
             XCTAssertEqual(phone.notes.value.text("task_0", wait: "turn-10000"), "reply")
             XCTAssertNil(tasks.last?.cloudJournal)
+            XCTAssertTrue(workers.allSatisfy { $0.input.isEmpty })
             XCTAssertEqual(cloud.writes["task_0"], [.role(role), .space(space)])
             XCTAssertEqual(cloud.writes["task_1"], [.role(role)])
             for id in ["task_2", "task_3"] { XCTAssertEqual(cloud.writes[id], [.speaks(.mac, version: 7)]) }
+        }
+    }
+
+    // A pending sidebar refresh can read the system process table during migration.
+    // The suspended owners must survive that reading too.
+    private func startWorkers(_ workers: [AgentStandIn], in harness: UIFlowHarness) throws {
+        let columns = try harness.shell.workspaces.map { try XCTUnwrap($0.columns.first) }
+        let agents: [CodingAgent] = [.claude, .claude, .claude, .claude, .agy]
+        for (index, column) in columns.enumerated() {
+            // Keep the same interactive shell and job table through Ctrl-Z.
+            let script = "(\(workers[index].command(named: agents[index].rawValue))); source /dev/stdin"
+            column.launch("exec /bin/zsh -fic " + NiruxShellView.shellQuotedArgument(script), agent: agents[index])
+        }
+        guard harness.waitUntil("all five workers in front", {
+            let snapshot = harness.shownReading()
+            let running = columns.compactMap { $0.pty?.foregroundProcess(snapshot: snapshot)?.interactiveAgent }
+            guard running == agents else { return false }
+            harness.shell.updateSidebar(snapshot: snapshot)
+            return true
+        }) else { return }
+        for column in columns.prefix(2) { column.pty?.sendRaw(Data([26])) }
+        harness.waitUntil("both shells in front with their original workers alive") {
+            let snapshot = harness.shownReading()
+            return columns.prefix(2).allSatisfy { column in
+                guard let pty = column.pty, let pid = pty.shellPID else { return false }
+                return pty.foregroundInstance(snapshot: snapshot)?.pid == pid
+                    && column.survivingForegroundAgent(in: snapshot) == .claude
+            }
         }
     }
 
@@ -183,22 +214,9 @@ final class CloudAgentVisibilityTests: XCTestCase {
         in shell: NiruxShellView, cloud: VisibilityCloud, role: NiruxCloud.Role, space: NiruxCloud.Space
     ) throws -> PersistedState {
         let tasks = shell.workspaces
-        var processes: [ProcessSnapshot.Entry] = []
         for (index, task) in tasks.enumerated() {
-            let column = try XCTUnwrap(task.columns.first)
-            let pid = try XCTUnwrap(column.pty?.shellPID)
             task.isResident = true
             task.character = role.character
-            let cli = index == 4 ? "agy" : "claude"
-            let worker = ProcessInstance(pid: 990_000 + pid_t(index), startedAt: 2)
-            let front = index < 2 ? pid : worker.pid
-            processes += [
-                .init(pid: pid, parentPID: 1, processGroupID: pid, terminalForegroundProcessGroupID: front,
-                      name: "zsh", startedAt: 1, arguments: ["zsh"]),
-                .init(pid: worker.pid, parentPID: pid, processGroupID: worker.pid, terminalForegroundProcessGroupID: front,
-                      name: cli, startedAt: worker.startedAt, arguments: [cli])
-            ]
-            column.lastForegroundAgent = ForegroundProcess(instance: worker, name: cli, arguments: [cli])
             guard index < 4 else { continue }
             let id = "task_\(index)"
             var entries: [NiruxCloud.EntryData] = [.status("idle"), .message(from: .agent, text: id, answers: nil)]
@@ -210,9 +228,13 @@ final class CloudAgentVisibilityTests: XCTestCase {
                 entries += [.role(role), .speaks(.mac, version: 7)]
             }
             task.cloudJournal = cloud.journal(id, title: task.title, entries: entries)
-            if index < 2 { task.cloudJournal?.questionOwner = .init(shellPID: pid, process: worker, turnEndedAt: 10) }
+            if index < 2 {
+                let column = try XCTUnwrap(task.columns.first)
+                let pid = try XCTUnwrap(column.pty?.shellPID)
+                let worker = try XCTUnwrap(column.lastForegroundAgent)
+                task.cloudJournal?.questionOwner = .init(shellPID: pid, process: worker.instance, turnEndedAt: 10)
+            }
         }
-        shell.readsProcesses = { [processes] in ProcessSnapshot(entries: processes) }
         XCTAssertTrue(shell.saveState(snapshot: shell.readsProcesses()))
         let saved = try XCTUnwrap(Persistence.load())
         shell.restoreCloudJournals(from: saved)
