@@ -65,6 +65,7 @@ export async function cloudCheck(state) {
     close: () => server.close(),
     async connect(page) {
       await page.locator('#cloud').click()
+      await page.locator('#login summary').click()
       await page.locator('#login [name=address]').fill('http://127.0.0.1:' + server.address().port)
       await page.locator('#login [name=id]').fill('fixture-owner')
       await page.locator('#login [name=secret]').fill('fixture-secret')

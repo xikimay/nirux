@@ -144,8 +144,9 @@ function sidebar() {
     const section = node('div', undefined, 'section')
     const name = node('span', space.name)
     name.title = space.repo
-    section.append(name, button(state.cloud.sharing?.[space.id] ? 'Shared' : 'Share', () => panels.share(space)),
-      button('＋', () => compose(space.id)))
+    section.append(name)
+    if (!state.cloud.pc) section.append(button(state.cloud.sharing?.[space.id] ? 'Shared' : 'Share', () => panels.share(space)))
+    section.append(button('＋', () => compose(space.id)))
     nav.append(section)
     rows(state.tasks.filter(t => t.spaceId === space.id), false)
   }
@@ -232,6 +233,7 @@ function update(next) {
     thread.clear()
     thread.drafts.clear()
   }
+  if (next.cloud.pc) thread.reconcile(next.cloud.rows, next.cloud.pc.scope?.reply)
   if (!state) local = next.selected
   state = next
   if (thread.selected && !state.cloud.rows.some(row => row.id === thread.selected.id)) thread.clear()

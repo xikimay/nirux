@@ -1,7 +1,9 @@
 import { $, node, button, call, form, notice } from './components.mjs'
+import { pcSettings } from './pc-settings.mjs'
 
 export function settings(state) {
   const panel = $('#settings')
+  const pc = pcSettings(panel, state)
   let pending
   let timer
   function reset() {
@@ -35,9 +37,10 @@ export function settings(state) {
     const { cloud } = state()
     $('#cloud').className = cloud.error ? 'offline' : cloud.id ? 'online' : ''
     $('#cloud').textContent = cloud.error ? 'Cloud · Offline' : cloud.id ? 'Cloud · ' + cloud.rows.length : 'Nirux Cloud'
-    $('#login').hidden = !!cloud.id
-    $('#connected').hidden = !cloud.id
-    $('#account').textContent = [cloud.alias, cloud.server, cloud.error || (cloud.rows?.length + ' sessions')].join(' · ')
+    pc.update(cloud)
+    const count = cloud.rows?.length
+    const sessions = count === 1 ? '1 session' : count + ' sessions'
+    $('#account').textContent = [cloud.alias, cloud.server, cloud.id ? sessions : 'Offline'].join(' · ')
     $('#phones').hidden = !cloud.caps?.phones
     $('#phoneTip').textContent = cloud.phonesSaved ? 'Leave blank to reuse the saved phone token.' :
       'Use a separate service token for phones.'
@@ -47,13 +50,14 @@ export function settings(state) {
     update()
     devices()
   }
-  form('#login', async ({ address, id, secret }) => {
-    $('#login').reset()
+  form('#login form', async ({ address, id, secret }) => {
+    $('#login form').reset()
     await call('connect', address, id, secret)
     await devices()
   })
   $('#refresh').onclick = async () => { await call('refresh'); await devices() }
   $('#disconnect').onclick = async () => {
+    if (state().cloud.pc) return pc.disconnect()
     if (!confirm(`Disconnect from ${state().cloud.server}? Deletes both tokens on this PC and stops sharing. Paired phones keep access until revoked.`)) return
     const id = state().cloud.id
     await cancel()
@@ -65,7 +69,8 @@ export function settings(state) {
     if (offer) await call('device', offer.connection, offer.id, 'remove')
   }
   panel.onclose = () => {
-    $('#login').reset()
+    pc.close()
+    $('#login form').reset()
     $('#pair').reset()
     cancel()
   }
