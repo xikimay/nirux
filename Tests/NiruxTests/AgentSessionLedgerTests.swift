@@ -492,16 +492,16 @@ final class AgentSessionLedgerTests: XCTestCase {
         ledger.closeSessions(notRunningIn: ["column-2": process, "column-3": process], at: 30)
 
         let pullRequest = AgentSessionRecord.PullRequest(number: 7, url: "https://github.com/o/r/pull/7", state: "OPEN")
-        ledger.notePullRequest(pullRequest, branch: "feat/x", worktreeRoot: "/wt")
+        ledger.notePullRequest(pullRequest, branch: "feat/x", worktreeRoot: "/wt", spaceID: "space-1", workspaceID: "ws-1")
         XCTAssertEqual(ledger.session(agent: .claude, sessionID: "ended")?.pullRequest, pullRequest)
         XCTAssertEqual(ledger.session(agent: .claude, sessionID: "open")?.pullRequest, pullRequest)
         XCTAssertNil(ledger.session(agent: .claude, sessionID: "other-branch")?.pullRequest)
 
         var merged = pullRequest
         merged.state = "MERGED"
-        ledger.notePullRequest(merged, branch: "feat/x", worktreeRoot: "/wt")
+        ledger.notePullRequest(merged, branch: "feat/x", worktreeRoot: "/wt", spaceID: "space-1", workspaceID: "ws-1")
         // A branch reused for another pull request doesn't rewrite the old one.
-        ledger.notePullRequest(AgentSessionRecord.PullRequest(number: 9, url: "u", state: "OPEN"), branch: "feat/x", worktreeRoot: "/wt")
+        ledger.notePullRequest(AgentSessionRecord.PullRequest(number: 9, url: "u", state: "OPEN"), branch: "feat/x", worktreeRoot: "/wt", spaceID: "space-1", workspaceID: "ws-1")
         XCTAssertEqual(makeLedger().session(agent: .claude, sessionID: "ended")?.pullRequest, merged)
 
         var query = AgentSessionLedger.Query()
@@ -510,12 +510,28 @@ final class AgentSessionLedgerTests: XCTestCase {
     }
 
     @MainActor
+    func testTheSameCheckoutInAnotherSpaceAndANamesakePullAreIndependent() {
+        let ledger = makeLedger()
+        let checkout = AgentSessionRecord.Checkout(branch: "feature", worktreeRoot: "/wt", mainCheckout: "/repo")
+        startSession("one", in: ledger, at: 1, checkout: checkout)
+        startSession("two", in: ledger, space: "space-2", at: 3, column: "second", checkout: checkout)
+        let first = AgentSessionRecord.PullRequest(number: 7, url: "https://github.com/o/r/pull/7", state: "OPEN")
+        let other = AgentSessionRecord.PullRequest(number: 7, url: "https://github.com/b/r/pull/7", state: "CLOSED")
+        XCTAssertTrue(ledger.pullRequests(inSpace: "space-1").isEmpty)
+        for pull in [first, other] {
+            ledger.notePullRequest(pull, branch: "feature", worktreeRoot: "/wt", spaceID: "space-1", workspaceID: "ws-1")
+        }
+        XCTAssertEqual(ledger.pullRequests(inSpace: "space-1")["ws-1"], [first])
+        XCTAssertTrue(ledger.pullRequests(inSpace: "space-2").isEmpty)
+    }
+
+    @MainActor
     func testFreezeKeepsThePullRequestOfAnUnpromptedSessionOffline() {
         let ledger = makeLedger()
         let checkout = AgentSessionRecord.Checkout(branch: "feat/x", worktreeRoot: "/wt", mainCheckout: "/repo")
         ledger.record(observation(.sessionStart, at: 10, source: "startup", checkout: checkout), spaceID: "previous-space")
         let pr = AgentSessionRecord.PullRequest(number: 7, url: "https://github.com/o/r/pull/7", state: "OPEN")
-        ledger.notePullRequest(pr, branch: checkout.branch, worktreeRoot: checkout.worktreeRoot)
+        ledger.notePullRequest(pr, branch: checkout.branch, worktreeRoot: checkout.worktreeRoot, spaceID: "previous-space", workspaceID: "ws-1")
 
         let reloaded = makeLedger()
         XCTAssertTrue(reloaded.sessions(inSpace: "previous-space").isEmpty)

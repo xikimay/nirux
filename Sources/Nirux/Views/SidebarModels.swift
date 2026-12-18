@@ -417,6 +417,7 @@ struct WorkspaceInfo: Hashable {
     let isActive: Bool
     let columns: [ColumnInfo]
     let prInfo: PRInfo?
+    var pullSummary: SessionPullRequests.Summary?
     /// The open PR's feedback: the card shows the counts only.
     var prFeedback: PRFeedback.Counts?
     /// Why the pull request's red checks look flaky
@@ -714,6 +715,7 @@ enum WorktreeCleanupMenuOffer {
 
 enum WorkspaceSidebarAction {
     case startWaitingTask
+    case sessionPullRequests
     case moveUp, moveDown, markActive, markInactive
     /// Organize › Keep in Tasks: out of Finished until it moves again (`WorkspaceState.keptInTasksAt`).
     case keepInTasks

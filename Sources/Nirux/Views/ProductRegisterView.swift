@@ -30,7 +30,9 @@ final class ProductRegisterView: NSView, NSSearchFieldDelegate {
     let space: WorkspaceProfile
     let origin: String?
     let store: ProductRegister.Store
-    private(set) var register: ProductRegister
+    private(set) var register: ProductRegister {
+        didSet { shell?.indexPullRequests(register, in: space.id) }
+    }
     var selection: Selection
     var selected: Item? { selection.id.flatMap(register.item) }
     private(set) var visible: [Item] = []
@@ -132,7 +134,7 @@ final class ProductRegisterView: NSView, NSSearchFieldDelegate {
             let target = columns.first { $0 === focused } ?? columns.first
             current[task.id] = Session(
                 title: task.title, terminal: target.map { Terminal(workspace: task.id, column: $0.id) },
-                agentColumns: Set(agents.map(\.id)), question: question, blocker: task.blocker, pullRequest: task.isInactive ? nil : task.prInfo,
+                agentColumns: Set(agents.map(\.id)), question: question, blocker: task.blocker, pullRequest: task.isInactive ? nil : task.pullInSpace,
                 standing: standing(of: task, question: question, snapshot: snapshot)
             )
         }

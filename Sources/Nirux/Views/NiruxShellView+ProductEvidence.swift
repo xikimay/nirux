@@ -2,9 +2,7 @@ import Foundation
 
 extension NiruxShellView {
     func productHistory(in space: String) -> [String: [AgentSessionRecord.PullRequest]] {
-        let records = sessionLedger.sessions(inSpace: space, matching: .init(pullRequest: .with, includesUnprompted: true))
-        return Dictionary(grouping: records.filter { $0.workspaceID != nil }) { $0.workspaceID ?? "" }
-            .mapValues { $0.compactMap(\.pullRequest) }
+        sessionLedger.pullRequests(inSpace: space)
     }
 
     func readProductEvidence(
@@ -22,7 +20,7 @@ extension NiruxShellView {
     private func productLive(in space: String) -> [String: PRInfo] {
         var live: [String: PRInfo] = [:]
         for workspace in workspaces where workspace.profileID == space && !workspace.isClosing && !workspace.isInactive {
-            live[workspace.id] = workspace.prInfo
+            live[workspace.id] = workspace.pullInSpace
         }
         return live
     }
@@ -33,6 +31,7 @@ extension NiruxShellView {
         for profile in profiles where profile.id != productRegister?.space.id {
             let space = profile.id
             guard let store = ProductRegister.Store(spaceID: space), let saved = try? store.load() else { continue }
+            indexPullRequests(saved, in: space)
             let tasks = saved.items.filter { !$0.isClosed && !$0.sessions.isEmpty }
             guard !tasks.isEmpty, productReads.insert(space).inserted else { continue }
             let snapshot = ProductEvidence(live: productLive(in: space), past: productHistory(in: space))
@@ -42,12 +41,13 @@ extension NiruxShellView {
                 guard productRegister?.space.id != space, profiles.contains(where: { $0.id == space }) else { return }
                 let current = ProductEvidence(live: productLive(in: space), past: snapshot.past)
                 do {
-                    try store.update { register in
+                    let updated = try store.update { register in
                         for task in tasks where task == register.item(task.id) {
                             let reads = current.pulls(task, changelog: changelogStore, news: news)
                             try register.settle(task.id, reads, at: Date())
                         }
                     }
+                    indexPullRequests(updated, in: space)
                 } catch { NiruxDebugLog.log("Product: \(error.localizedDescription)") }
             }
         }

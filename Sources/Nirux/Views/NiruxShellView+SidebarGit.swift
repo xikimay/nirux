@@ -118,8 +118,10 @@ extension NiruxShellView {
         let reading = dayPlans.reading(ofSpace: activeProfileID, at: date)
         let plan = reading?.active
         let steps = plan.map(SidebarView.steps(in:)) ?? [:]
+        let pulls = sessionPullRequests(in: activeProfileID)
         let infos = built.map { info in
             var info = info
+            info.pullSummary = pulls[info.id]?.summary(at: date)
             info.boardProgress = taskStations[info.id]
             info.planSteps = steps[info.id] ?? []
             return info

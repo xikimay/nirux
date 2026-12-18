@@ -44,6 +44,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             "testNewCommand": ["New…"],
             "testProductCommand": ["Open Product"],
             "testCheckpointCommands": ["Save Checkpoint…", "Checkpoints…"],
+            "testSessionPullRequestsCommand": ["Session Pull Requests…"],
             "testReviewBranchCommand": ["Review Branch"],
             "testSetupCommands": [
                 "Show Getting Started", "Install Skills", NiruxShellView.installNiruxCommandTitle, "Open Settings"
@@ -1267,6 +1268,23 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             }
             XCTAssertTrue(try store.list().isEmpty)
             try XCTUnwrap(UIFlowHarness.button(titled: "Done", in: panel)).performClick(nil)
+        }
+    }
+
+    func testSessionPullRequestsCommand() throws {
+        try UIFlowHarness.run { harness in
+            let workspace = try XCTUnwrap(harness.shell.activeWorkspace)
+            harness.waitForShells(of: [workspace])
+            let focus = workspace.focusedIndex
+            harness.runPaletteCommand("Session Pull Requests…")
+            let panel = try XCTUnwrap(harness.window.childWindows?.compactMap { $0 as? SessionPullRequestsPanel }.first)
+            XCTAssertIdentical(panel.initialFirstResponder, panel.address)
+            let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                                       timestamp: 0, windowNumber: panel.windowNumber, context: nil,
+                                                       characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+            XCTAssertTrue(panel.performKeyEquivalent(with: escape))
+            XCTAssertNil(panel.parent)
+            XCTAssertEqual(workspace.focusedIndex, focus)
         }
     }
 
