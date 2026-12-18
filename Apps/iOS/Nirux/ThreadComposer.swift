@@ -8,6 +8,7 @@ enum ThreadComposerAction {
 
 struct ThreadComposer<Picker: View>: View {
     let state: ThreadState
+    var destination: String?
     var leadReadOnly = false
     var navigation: ThreadNavigation?
     var notice: String?
@@ -39,6 +40,15 @@ struct ThreadComposer<Picker: View>: View {
             } else {
                 if state.available, state.activity == .received, !typing, state.free == nil { availability }
                 HStack(spacing: 4) {
+                    if let destination {
+                        Label(destination, systemImage: state.reply == nil ? "square.and.pencil" : "arrowshape.turn.up.left")
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                            .lineLimit(2)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityLabel(destination)
+                    }
                     if let choose {
                         if let question = state.question, state.reply != question {
                             shortcut("Reply to question", icon: "arrowshape.turn.up.left") { choose(.reply(question)) }
@@ -48,10 +58,10 @@ struct ThreadComposer<Picker: View>: View {
                                 .disabled(sending)
                         }
                     }
-                    if let viewQuestion, navigation?.fits != true {
+                    if let viewQuestion, navigation?.reading != .latest, navigation?.fits != true {
                         shortcut("View question", icon: "text.bubble", action: viewQuestion)
                     }
-                    if let navigation, navigation.reading != .latest { Spacer(minLength: 0) }
+                    if destination == nil, let navigation, navigation.reading != .latest { Spacer(minLength: 0) }
                     jumpToLatest
                 }
                 editor
@@ -59,20 +69,22 @@ struct ThreadComposer<Picker: View>: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .background(Color(uiColor: .secondarySystemGroupedBackground))
+        .background(scheme == .dark ? HomeBackground.night : Color(uiColor: .secondarySystemGroupedBackground))
         .overlay(alignment: .top) { Divider() }
+        .onChange(of: navigation?.focusComposer, initial: true) {
+            guard let navigation, navigation.focusComposer else { return }
+            navigation.focusComposer = false
+            if !sending && state.available { typing = true }
+        }
         .onChange(of: typing) { if typing && state.available { choose?(state.input) } }
     }
 
-    private func shortcut(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+    private func shortcut(_ title: LocalizedStringKey, icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            ViewThatFits(in: .horizontal) {
-                Label(title, systemImage: icon).fixedSize()
-                Image(systemName: icon).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            }
-            .font(.subheadline.weight(.medium))
-            .frame(minWidth: 44, minHeight: 44)
-            .contentShape(.rect)
+            Image(systemName: icon).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .font(.subheadline.weight(.medium))
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(.rect)
         }
         .accessibilityLabel(title)
     }
@@ -87,8 +99,8 @@ struct ThreadComposer<Picker: View>: View {
     }
 
     @ViewBuilder private var feedback: some View {
-        let photoProblem = photos.missing.isEmpty ? photos.preparation.failure : "This draft has missing photos."
-        let unavailable = state.available || state.input == .readOnly ? nil : "This destination is no longer available."
+        let photoProblem = photos.missing.isEmpty ? photos.preparation.failure : String(localized: "This draft has missing photos.")
+        let unavailable = state.available || state.input == .readOnly ? nil : String(localized: "This destination is no longer available.")
         let reason = notice ?? (leadReadOnly && state.input != .readOnly ? ReplyAvailability.readOnly.notice : unavailable)
         if let message = reason ?? photoProblem ?? note {
             Button { showingProblem = true } label: {
@@ -145,31 +157,47 @@ struct ThreadComposer<Picker: View>: View {
         .accessibilityElement(children: .combine)
     }
 
-    @ViewBuilder private func notice(_ title: String, detail: String, compact: String) -> some View {
+    @ViewBuilder private func notice(_ title: LocalizedStringKey, detail: LocalizedStringKey, compact: LocalizedStringKey) -> some View {
         if size.isAccessibilitySize {
             Text(compact).fontWeight(.semibold).fixedSize(horizontal: false, vertical: true)
-                .accessibilityLabel("\(title). \(detail)")
+                .accessibilityLabel(Text("\(Text(title)). \(Text(detail))"))
         } else {
             Text(title).fontWeight(.semibold)
             Text(detail).foregroundStyle(Color.primary.opacity(0.75))
         }
     }
 
+    private var message: Binding<String> {
+        Binding(get: { ThreadQuote.removing(from: draft) }, set: { draft = (ThreadQuote.prefix(in: draft) ?? "") + $0 })
+    }
+
     private var editor: some View {
         VStack(spacing: 6) {
+            if let quote = ThreadQuote.prefix(in: draft) {
+                HStack {
+                    Text(quote.dropFirst(2).trimmingCharacters(in: .newlines))
+                        .font(.subheadline)
+                        .lineLimit(2)
+                    Spacer()
+                    Button("Remove quote", systemImage: "xmark.circle.fill") { draft = ThreadQuote.removing(from: draft) }
+                        .labelStyle(.tapTarget)
+                        .disabled(sending)
+                }
+                .padding(.leading, 10)
+                .overlay(alignment: .leading) { Capsule().fill(.tint).frame(width: 3) }
+            }
             ReplyPhotoThumbnails(photos: $photos).disabled(sending)
             HStack(alignment: .bottom, spacing: 8) {
                 picker().id(state.reply?.id).disabled(sending)
                 if typing {
                     Button("Hide keyboard", systemImage: "keyboard.chevron.compact.down") { typing = false }
-                        .labelStyle(.iconOnly)
+                        .labelStyle(.tapTarget)
                         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                        .frame(minWidth: 44, minHeight: 44)
                 }
-                let label = state.reply == nil ? "New message" : "Reply"
+                let label: LocalizedStringKey = state.reply == nil ? "New message" : "Reply"
                 let prompt = size.isAccessibilitySize ? Text(label).font(.caption) : nil
                 let lines = size.isAccessibilitySize || !photos.pictures.isEmpty ? 2 : 4
-                TextField(label, text: $draft, prompt: prompt, axis: .vertical)
+                TextField(label, text: message, prompt: prompt, axis: .vertical)
                     .focused($typing)
                     .disabled(sending)
                     .lineLimit(1...(typing && size.isAccessibilitySize ? 1 : lines))

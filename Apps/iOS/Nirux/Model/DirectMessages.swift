@@ -15,10 +15,10 @@ extension TaskList {
     }
 
     private func enqueue(_ message: NiruxCloud.DirectMessage, in task: String, from draft: PhoneNotes.RecoveredDraft?) -> String? {
-        guard notes.activation != nil, message.matches(destination(task)) else { return "The conversation changed. Check the Mac before sending." }
-        guard !NiruxCloud.DirectMessage.readsAsCommand(message.text) else { return "Run commands on your Mac. Send only messages here." }
-        guard message.valid else { return "Shorten the message or remove an attachment. Draft kept." }
-        guard notes.value.stage(message, in: task, from: draft) else { return "The draft changed. Check it before sending." }
+        guard notes.activation != nil, message.matches(destination(task)) else { return String(localized: "The conversation changed. Check the Mac before sending.") }
+        guard !NiruxCloud.DirectMessage.readsAsCommand(message.text) else { return String(localized: "Run commands on your Mac. Send only messages here.") }
+        guard message.valid else { return String(localized: "Shorten the message or remove an attachment. Draft kept.") }
+        guard notes.value.stage(message, in: task, from: draft) else { return String(localized: "The draft changed. Check it before sending.") }
         flushOutbox()
         return nil
     }
@@ -68,7 +68,7 @@ extension TaskList {
 
     func sendDraft(_ message: LocalMessage, draft: PhoneNotes.RecoveredDraft) -> String? {
         guard recovered(message) == draft, let address = recoveredTarget(message),
-              notes.missing(draft.images).isEmpty else { return "Check the conversation and photos before sending." }
+              notes.missing(draft.images).isEmpty else { return String(localized: "Check the conversation and photos before sending.") }
         let submission = NiruxCloud.DirectMessage(
             id: UUID(), to: address, text: draft.text.trimmingCharacters(in: .whitespacesAndNewlines), images: draft.images
         )
@@ -82,10 +82,10 @@ extension TaskList {
 
     private func hold(_ letter: PhoneNotes.Letter) -> String? {
         guard let message = letter.message, message.valid, message.matches(destination(letter.task)) else {
-            return "Waiting for the original thread and send mode. Nothing new will be sent."
+            return String(localized: "Waiting for the original thread and send mode. Nothing new will be sent.")
         }
         guard notes.missing(message.images).isEmpty else {
-            return "Missing attachment. Copy your text, cancel this message and reattach the photo."
+            return String(localized: "Missing attachment. Copy your text, cancel this message and reattach the photo.")
         }
         return nil
     }
@@ -172,7 +172,7 @@ extension TaskList {
             guard nextDirect(task) == letter else { continue }
             guard saved else {
                 if visit != nil { notes.value.holdLeadDrafts(in: task) }
-                localFailures[letter.id] = "Couldn’t save on this iPhone. Retry before closing."
+                localFailures[letter.id] = String(localized: "Couldn’t save on this iPhone. Retry before closing.")
                 return
             }
             do {
@@ -187,7 +187,7 @@ extension TaskList {
                     if let visit {
                         guard canTransfer(letter, activation: activation), visits[task] == visit else { return }
                         guard notes.commit({ $0.beginLeadSend(letter) }) else {
-                            notes.value.failed(letter, reason: "Couldn’t save the message before sending.")
+                            notes.value.failed(letter, reason: String(localized: "Couldn’t save the message before sending."))
                             return
                         }
                         receipt = try await withJournal(task, activation: activation, visit: visit, checking: {
@@ -225,7 +225,7 @@ extension TaskList {
                     continue
                 }
                 localFailures[letter.id] = letter.phase == .cancelling
-                    ? "Cancellation unconfirmed. The Mac may still receive this message. " + why
+                    ? String(localized: "Cancellation unconfirmed. The Mac may still receive this message. \(why)")
                     : why
                 return
             }

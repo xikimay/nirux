@@ -8,6 +8,7 @@ enum Theme {
         static let working = UIColor(rgb: 0x4CC38A)
         static let waiting = UIColor(rgb: 0xF5A623)
         static let error = UIColor(rgb: 0xF0656B)
+        static let permission = UIColor { $0.userInterfaceStyle == .dark ? .systemOrange : UIColor(rgb: 0x9E4708) }
         static let characterGlass = UIColor.white.withAlphaComponent(0.14)
         static let characterRim = ([0.85, 0.18, 0.32] as [CGFloat]).map { UIColor.white.withAlphaComponent($0) }
         static let characterShine = UIColor.white.withAlphaComponent(0.42)

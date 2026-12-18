@@ -99,6 +99,21 @@ final class TaskList {
 
     @ObservationIgnored private var lastThreads: [String: SessionRoute] = [:]
 
+    func shortcuts(in space: String) -> [NiruxCloud.TaskSummary] {
+        guard loaded, listed == landed, !incomplete, notes.activation != nil else { return [] }
+        let candidates = tasks.filter {
+            $0.space?.id == space && $0.role == nil && !$0.requiresLeadAccess &&
+                $0.owner == $0.wanted && !unread.contains($0.id) && Self.status($0) != .stopped
+        }
+        let saved = lastThreads[space]
+        func rank(_ task: NiruxCloud.TaskSummary) -> Int {
+            if task.id == saved?.id { return 0 }
+            if notes.value.hasDraft(task.id) { return 1 }
+            return 2 + activity(task).priority
+        }
+        return Array(candidates.sorted { rank($0) < rank($1) }.prefix(2))
+    }
+
     func didOpen(_ route: SessionRoute) {
         if let source = space(of: route)?.id { lastThreads[source] = nil }
     }
@@ -116,7 +131,15 @@ final class TaskList {
         return saved
     }
 
-    enum Filter: Hashable { case all, followed, needsYou }
+    /// Opens a shortcut over `path`, on the thread already there unless its visit has ended.
+    func openShortcut(_ route: SessionRoute, over path: [SessionRoute]) -> [SessionRoute] {
+        guard let target = restorableSpace(route), shortcuts(in: target).contains(where: { $0.id == route.id }) else { return path }
+        if let left = path.last, let source = restorableSpace(left), source != target { lastThreads[source] = left }
+        guard let previous = path.firstIndex(where: { $0.id == route.id && $0.cardSpace == nil }) else { return path + [route] }
+        return path[..<previous] + [path[previous].visit == route.visit ? path[previous] : route]
+    }
+
+    enum Filter: Hashable { case all, followed, needsYou, drafts }
 
     func toggleFollow(_ task: NiruxCloud.TaskSummary) {
         let position = unread.contains(task.id) ? nil : journals[task.id].map { $0.last?.seq ?? 0 }
@@ -179,6 +202,7 @@ final class TaskList {
             switch filter {
             case .all: true
             case .followed: notes.value.follows(task.id)
+            case .drafts: notes.value.hasDraft(task.id)
             case .needsYou: needsYou(task)
             }
         }
@@ -186,7 +210,7 @@ final class TaskList {
         let visible = profiles.filter { card in
             switch filter {
             case .all: true
-            case .followed: false
+            case .followed, .drafts: false
             case .needsYou: activity(.card(card)) == .asking
             }
         }
@@ -553,7 +577,7 @@ final class TaskList {
         }
     }
 
-    private static let interrupted = "The session changed. Check the original task before trying again."
+    private static let interrupted = String(localized: "The session changed. Check the original task before trying again.")
 
     enum ReplyTarget: Sendable {
         case wait(NiruxCloud.Wait)
@@ -563,23 +587,23 @@ final class TaskList {
     func reply(
         _ text: String, pictures: [NiruxCloud.Picture], to task: NiruxCloud.TaskSummary, target: ReplyTarget, waits: () -> [NiruxCloud.Wait]
     ) async -> String? {
-        guard !unpaired else { return "This iPhone is no longer paired." }
+        guard !unpaired else { return String(localized: "This iPhone is no longer paired.") }
         guard let activation = notes.activation, isCurrent(activation) else { return Self.interrupted }
         let visit = visits[task.id]
         let origin = notes.readings.visit(task.id)
         if task.requiresLeadAccess || notes.value.leadScopes?[task.id] != nil {
             guard case .wait(let wait) = target,
                   canAnswer(task, wait: wait, command: .message(text, answers: wait.id, images: pictures.map(\.id))) else {
-                return "Lead question unavailable."
+                return String(localized: "Lead question unavailable.")
             }
         }
         if case .wait(let wait) = target, !asks(wait, in: task, among: waits()) || isAnswering(wait, in: task) {
-            return "Question answered or closed."
+            return String(localized: "Question answered or closed.")
         }
         if !pictures.isEmpty, !NiruxCloud.Picture.captionFits(text) {
-            return "Shorten the reply or remove images. Draft kept."
+            return String(localized: "Shorten the reply or remove images. Draft kept.")
         }
-        if case .message = target, !sendingMessages.insert(task.id).inserted { return "A message is already on its way." }
+        if case .message = target, !sendingMessages.insert(task.id).inserted { return String(localized: "A message is already on its way.") }
         defer { if case .message = target { sendingMessages.remove(task.id) } }
         do {
             for picture in pictures {
@@ -590,7 +614,7 @@ final class TaskList {
             }
         } catch {
             let why = reading(error)
-            return isCurrent(activation) ? "Photo upload failed. " + why : Self.interrupted
+            return isCurrent(activation) ? String(localized: "Photo upload failed. \(why)") : Self.interrupted
         }
         guard isCurrent(activation), visits[task.id] == visit else { return Self.interrupted }
         let ids = pictures.map(\.id)
@@ -609,7 +633,7 @@ final class TaskList {
             let accepted = await answer(request, message, among: waits(), activation: activation)
             if accepted { return nil }
             guard isCurrent(activation) else { return Self.interrupted }
-            return refusal(wait, in: task) ?? "An answer is already on its way."
+            return refusal(wait, in: task) ?? String(localized: "An answer is already on its way.")
         }
     }
 
@@ -630,13 +654,13 @@ final class TaskList {
         guard isCurrent(activation), canAnswer(task, wait: wait, command: command), !answering.contains(pending) else { return false }
         // Why: a sheet holds the wait it opened with; one answered or closed since takes no answer the agent won't read.
         guard asks(wait, in: task, among: waits) else {
-            refusals[asked] = "Request answered or closed."
+            refusals[asked] = String(localized: "Request answered or closed.")
             return false
         }
         answering.insert(pending)
         defer { answering.remove(pending) }
         if command.needsOwner(of: wait) {
-            let decision = await checkOwner("Let the agent of “\(task.title)” on \(NiruxCloud.name(link.phone.server)) push or merge.")
+            let decision = await checkOwner(String(localized: "Let the agent of “\(task.title)” on \(NiruxCloud.name(link.phone.server)) push or merge."))
             guard isCurrent(activation), request.permissionOpen(in: self) else { return false }
             switch decision {
             case .confirmed: break
@@ -661,8 +685,8 @@ final class TaskList {
                 written = .permissionAnswered(wait: id, allow: decision)
             } else {
                 refusals[asked] = visit != nil && Self.deliveryUnconfirmed(error)
-                    ? "Delivery unconfirmed. Check the original conversation before replying again."
-                    : "Answer failed. " + why
+                    ? String(localized: "Delivery unconfirmed. Check the original conversation before replying again.")
+                    : String(localized: "Answer failed. \(why)")
                 return false
             }
         }
@@ -671,7 +695,7 @@ final class TaskList {
             switch (command, written) {
             case (.message, .message(.user, _, wait.id?, _)), (.permission, .permissionAnswered(wait.id, _)): break
             default:
-                refusals[asked] = "The server didn’t confirm this answer."
+                refusals[asked] = String(localized: "The server didn’t confirm this answer.")
                 return false
             }
         }
@@ -685,7 +709,7 @@ final class TaskList {
                 id: asked, title: task.title, tool: tool, summary: summary, chosen: chosen, recorded: recorded
             ))
         }
-        refusals[asked] = earlier.map { "Previous answer was \($0)." }
+        refusals[asked] = earlier.map { String(localized: "Previous answer was \($0).") }
         refresh(after: activation)
         return refusals[asked] == nil
     }
@@ -710,8 +734,8 @@ final class TaskList {
         } catch {
             let why = reading(error)
             guard isCurrent(activation) else { return unpaired ? why : Self.interrupted }
-            if case .message(_, nil, _) = command, Self.deliveryUnconfirmed(error) { return "Delivery unconfirmed. " + why }
-            return "It didn’t go. " + why
+            if case .message(_, nil, _) = command, Self.deliveryUnconfirmed(error) { return String(localized: "Delivery unconfirmed. \(why)") }
+            return String(localized: "It didn’t go. \(why)")
         }
         if isCurrent(activation) { refresh(after: activation) }
         return nil
@@ -719,11 +743,11 @@ final class TaskList {
 
     /// What `error` means; one saying the Mac removed this iPhone unpairs it.
     func reading(_ error: Error) -> String {
-        guard !unpaired else { return "This iPhone is no longer paired." }
+        guard !unpaired else { return String(localized: "This iPhone is no longer paired.") }
         if let refusal = error as? NiruxCloudClient.Failure, refusal.saysThePhoneIsGone {
             forget()
-            gone("Your Mac removed this iPhone. Pair it again from Settings › Nirux Cloud › Devices.")
-            return "Your Mac removed this iPhone."
+            gone(String(localized: "Your Mac removed this iPhone. Pair it again from Settings › Nirux Cloud › Devices."))
+            return String(localized: "Your Mac removed this iPhone.")
         }
         return NiruxCloud.phoneDiagnosis(of: error, server: link.phone.server)
     }

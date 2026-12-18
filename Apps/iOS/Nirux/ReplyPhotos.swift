@@ -114,7 +114,7 @@ struct ReplyPhotoPicker: View {
             do {
                 pending = try result.get().map(ReplyPhotos.Source.file)
             } catch {
-                photos.preparation.failure = "Couldn’t open the selected images."
+                photos.preparation.failure = String(localized: "Couldn’t open the selected images.")
             }
         }
         .task {
@@ -138,7 +138,7 @@ struct ReplyPhotoPicker: View {
                 }
             }
             guard photos.pictures.count + pending.count <= NiruxCloud.Picture.perMessage else {
-                photos.preparation.failure = "Up to four images per reply."
+                photos.preparation.failure = String(localized: "Up to four images per reply.")
                 return
             }
             for item in pending {
@@ -148,7 +148,7 @@ struct ReplyPhotoPicker: View {
                     } attach: { photos.pictures.append($0) }
                 } catch {
                     guard !Task.isCancelled, notes.isActive(token) else { return }
-                    photos.preparation.failure = "Couldn’t prepare an image. Pick it again or choose another."
+                    photos.preparation.failure = String(localized: "Couldn’t prepare an image. Pick it again or choose another.")
                 }
             }
         }
@@ -204,6 +204,7 @@ struct ReplyPhotoThumbnails: View {
                                 .overlay(alignment: .topTrailing) {
                                     Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette)
                                         .foregroundStyle(.white, .black.opacity(0.65)).padding(3)
+                                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                                 }
                         }
                         .buttonStyle(.plain)

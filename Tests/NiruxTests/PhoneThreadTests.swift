@@ -12,6 +12,21 @@ final class PhoneThreadTests: XCTestCase {
         ThreadState(owner: owner, status: status, waits: waits) { $0.answered || sent.contains($0.id) }
     }
 
+    func testQuoteUsesOneLineAndPreservesTheExistingDraft() throws {
+        let first = try XCTUnwrap(ThreadQuote(" \nOn avait des jours bleus,\nLa mer au bord des yeux."))
+        let second = try XCTUnwrap(ThreadQuote("Le soir a pris la mer"))
+        let original = "Oui, les deux.\n\nGarde la ponctuation."
+        let draft = first.adding(to: original)
+        XCTAssertEqual(draft, "> «On avait des jours bleus,»\n\n" + original)
+        XCTAssertEqual(ThreadQuote.removing(from: draft), original)
+        XCTAssertFalse(ReplyPhotos().canSend(first.adding(to: " ")))
+        XCTAssertTrue(ReplyPhotos().canSend(draft))
+        XCTAssertEqual(second.adding(to: draft), second.adding(to: original))
+        XCTAssertEqual(ThreadQuote.removing(from: "> A Markdown quote\n\nBody"), "> A Markdown quote\n\nBody")
+        XCTAssertNil(ThreadQuote("\t \n"))
+        XCTAssertEqual(ThreadQuote(String(repeating: "é", count: 300))?.line.count, 160)
+    }
+
     func testQuietOrHiddenTurnKeepsLegacyDeliveryAndDirectInputWithoutARequestOrReceipt() {
         let target = NiruxCloud.DirectTarget(target: UUID(), mode: .send)
         for owner: NiruxCloud.Side in [.mac, .cloud] {

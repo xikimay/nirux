@@ -64,8 +64,8 @@ struct RootView: View {
 }
 
 private enum Pairing {
-    static let scan = "Scan QR Code"
-    static let instructions = "Choose Pair iPhone\nMac · Settings › Nirux Cloud › Devices\nWindows · Nirux Cloud"
+    static var scan: LocalizedStringKey { "Scan QR Code" }
+    static var instructions: LocalizedStringKey { "Choose Pair iPhone\nMac · Settings › Nirux Cloud › Devices\nWindows · Nirux Cloud" }
 }
 
 private struct UnpairedView: View {
@@ -73,6 +73,7 @@ private struct UnpairedView: View {
 
     var body: some View {
         PairingPage {
+            Image(systemName: "laptopcomputer.and.iphone").font(.system(size: 60)).foregroundStyle(.tint).accessibilityHidden(true)
             Text("Nirux").font(.largeTitle.bold())
             Text("View and answer shared tasks.")
             Text(Pairing.instructions).foregroundStyle(.secondary)
@@ -103,6 +104,7 @@ private struct PairingPage<Content: View, Action: View>: View {
             }
             .scrollBounceBehavior(.basedOnSize)
         }
+        .background(HomeBackground())
     }
 }
 
@@ -119,10 +121,10 @@ private struct ScanView: View {
                 if camera == nil {
                     ProgressView()
                 } else if camera == true, QRScanner.works {
-                    QRScanner(read: read) { note = "The camera didn’t start: \($0.localizedDescription)" }
+                    QRScanner(read: read) { note = String(localized: "The camera didn’t start: \($0.localizedDescription)") }
                         .ignoresSafeArea()
                         .overlay(alignment: .bottom) {
-                            Text(note ?? "Scan the code shown in Nirux on your computer.")
+                            Text(note ?? String(localized: "Scan the code shown in Nirux on your computer."))
                                 .multilineTextAlignment(.center)
                                 .padding().glassEffect(in: .rect(cornerRadius: 22)).padding()
                         }
@@ -156,24 +158,29 @@ extension ScanView {
     private func read(_ text: String) -> Bool {
         if phone.scanned(text) { return true }
         if text.lowercased().hasPrefix("nirux:") {
-            note = "Unrecognized pairing code. Update Nirux on both devices."
+            note = String(localized: "Unrecognized pairing code. Update Nirux on both devices.")
         }
         return false
     }
 }
 
 private struct WaitView: View {
-    let title: String
+    let title: LocalizedStringKey
     let code: String?
     let cancel: (() -> Void)?
 
     var body: some View {
         PairingPage {
-            Text(title).font(.title2.bold())
+            Image(systemName: "laptopcomputer").font(.system(size: 60)).foregroundStyle(.tint).accessibilityHidden(true)
+            Text(title).font(.title.bold())
             if let code {
                 Text(code)
-                    .font(.system(size: 48, weight: .semibold, design: .monospaced)).kerning(6)
-                    .lineLimit(1).minimumScaleFactor(0.6)
+                    .font(.system(size: 44, weight: .semibold, design: .monospaced)).kerning(5)
+                    .lineLimit(1).minimumScaleFactor(0.5)
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 20)
+                    .background { AgentPane(character: nil).clipShape(.rect(cornerRadius: 22)) }
                     .accessibilityLabel(code.map(String.init).joined(separator: " "))
                 Text("On your computer, choose Allow only if both codes match.")
                     .foregroundStyle(.secondary)
@@ -182,7 +189,7 @@ private struct WaitView: View {
             }
         } action: {
             if let cancel {
-                Button("Cancel", role: .cancel, action: cancel).buttonStyle(.glass)
+                Button("Cancel", role: .cancel, action: cancel).buttonStyle(.glass).controlSize(.large)
             }
         }
     }

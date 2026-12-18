@@ -4,10 +4,11 @@ import SwiftUI
 struct SessionMarks: View {
     let list: TaskList
     let task: NiruxCloud.TaskSummary
+    var showsDraft = true
 
     var body: some View {
         HStack(spacing: 5) {
-            if list.notes.value.hasDraft(task.id) {
+            if showsDraft && list.notes.value.hasDraft(task.id) {
                 Image(systemName: "pencil").accessibilityLabel("Draft")
             }
             if list.hasNews(task) {
@@ -26,7 +27,6 @@ struct SessionRow: View {
     let task: NiruxCloud.TaskSummary
     let list: TaskList
     let history: Bool
-    let expanded: Bool
     let showsSpace: Bool
     let open: () -> Void
     let review: (TaskRequest) -> Void
@@ -36,31 +36,117 @@ struct SessionRow: View {
 
     var body: some View {
         let requests = list.requests(task)
-        let detailed = expanded || requests.count > 1
-        let preview = SessionPreview(journal: list.journal(of: task), question: list.digests[task.id]?.question)
-        let layout = size > .xxLarge ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 6))
+        let untouched = requests.allSatisfy { !list.isAnswering($0.wait, in: task) && list.refusal($0.wait, in: task) == nil }
+        let permission = requests.count == 1 && untouched ? requests.first?.permission : nil
         VStack(alignment: .leading, spacing: 8) {
-            layout {
+            if requests.isEmpty {
                 Button(action: open) {
-                    TaskTitle(task: task, list: list, history: history, showsSpace: showsSpace,
-                              preview: preview, request: detailed ? nil : requests.first)
+                    TaskTitle(task: task, list: list, history: history, showsSpace: showsSpace)
                 }
                 .buttonStyle(.plain)
-                if !detailed, let request = requests.first { shortcut(request) }
-            }
-            if detailed {
+            } else if let permission, let request = requests.first {
+                permissionButton(request, tool: permission.tool, summary: permission.summary)
+            } else {
+                sessionButton(singleQuestion: requests.count == 1 && requests.first?.permission == nil)
                 ForEach(requests) { request in
-                    RequestBody(request: request, list: list, review: review, reply: reply)
+                    RequestBody(request: request, list: list, review: review, reply: reply, read: open)
                 }
             }
         }
-        .padding(.vertical, 3)
+        .padding(.horizontal, requests.isEmpty ? 3 : 16)
+        .padding(.vertical, requests.isEmpty ? 7 : 12)
+        .background {
+            if !requests.isEmpty {
+                if scheme == .dark {
+                    if permission != nil {
+                        Color.orange.opacity(0.09).clipShape(.rect(cornerRadius: 21))
+                    } else {
+                        AgentPane(character: nil).clipShape(.rect(cornerRadius: 23))
+                    }
+                } else {
+                    Color(uiColor: .secondarySystemGroupedBackground).clipShape(.rect(cornerRadius: 23))
+                }
+            }
+        }
         .swipeActions(edge: .leading) { FollowButton(list: list, task: task) }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) { visibility }
+        .listRowSeparator(requests.isEmpty ? .automatic : .hidden)
         .contextMenu {
+            if permission != nil { Button("Read thread", systemImage: "text.bubble", action: open) }
             FollowButton(list: list, task: task)
             visibility
         }
+    }
+
+    private func permissionButton(_ permission: TaskRequest, tool: String, summary: String) -> some View {
+        let tint = Color(uiColor: Theme.Color.permission)
+        return Button { review(permission) } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "hand.raised").foregroundStyle(tint)
+                    .frame(width: 35, height: 35)
+                    .background(tint.opacity(0.12), in: .rect(cornerRadius: 12))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(task.title).font(.headline)
+                    if showsSpace { Text(task.space?.name ?? String(localized: "No Space")).font(.caption.weight(.medium)) }
+                    caveats
+                    Text(summary).font(.subheadline).foregroundStyle(.secondary).lineLimit(size.isAccessibilitySize ? nil : 2)
+                }
+                Spacer(minLength: 0)
+                if size <= .xLarge {
+                    Text("Permission").font(.caption.weight(.semibold)).foregroundStyle(tint)
+                }
+            }
+            .frame(minHeight: 44)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Review permission for \(tool)")
+        .disabled(!permission.canDecide(in: list))
+    }
+
+    private func sessionButton(singleQuestion: Bool) -> some View {
+        Button(action: open) {
+            HStack(spacing: 10) {
+                if !size.isAccessibilitySize {
+                    Image(systemName: "doc.text")
+                        .foregroundStyle(.tint)
+                        .frame(width: 35, height: 35)
+                        .background(.tint.opacity(0.13), in: .rect(cornerRadius: 12))
+                        .accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(task.title).font(.headline)
+                    if showsSpace {
+                        Text(task.space?.name ?? String(localized: "No Space")).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                    }
+                    caveats
+                }
+                SessionMarks(list: list, task: task)
+                Spacer(minLength: 0)
+                if singleQuestion {
+                    HStack(spacing: 4) {
+                        Image(systemName: "bubble.left")
+                        if size <= .xxLarge { Text("Question") }
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tint)
+                    .accessibilityLabel("Question")
+                }
+            }
+            .frame(minHeight: 44)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var caveats: some View {
+        Group {
+            if list.unread.contains(task.id) { Label("Last known activity", systemImage: "wifi.slash") }
+            if task.owner != task.wanted { Text("Transfer pending") }
+        }
+        .font(.subheadline)
+        .foregroundStyle(.secondary)
     }
 
     @ViewBuilder private var visibility: some View {
@@ -70,31 +156,9 @@ struct SessionRow: View {
             Button(hidden ? "Show request again" : "Hide on this iPhone", systemImage: hidden ? "eye" : "eye.slash") {
                 list.setHidden(!hidden, for: wait, in: task)
             }
+            .accessibilityHint(hidden ? Text(verbatim: "") : Text("Keeps your draft. Restore from the thread."))
             .disabled(list.isAnswering(wait, in: task))
         }
-    }
-
-    private func shortcut(_ request: TaskRequest) -> some View {
-        let permission = if case .permission = request.wait.ask { true } else { false }
-        let tint = permission ? (scheme == .dark ? Color.orange : Color(red: 0.62, green: 0.28, blue: 0.03)) : Color.accentColor
-        return Button {
-            if permission { review(request) } else { reply(request) }
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: permission ? "hand.raised" : "bubble.left").accessibilityHidden(true)
-                Text(permission ? "Permission" : "Question")
-            }
-            .font(.caption.weight(.semibold))
-            .fixedSize(horizontal: !size.isAccessibilitySize, vertical: true)
-            .padding(.horizontal, 8).padding(.vertical, 6)
-            .foregroundStyle(tint)
-            .background(tint.opacity(0.11), in: .capsule)
-            .frame(minHeight: 44)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .disabled(list.isAnswering(request.wait, in: task))
-        .accessibilityHint(permission ? "Review the full request" : "Reply to the agent")
     }
 }
 
@@ -103,16 +167,15 @@ struct TaskTitle: View {
     let list: TaskList
     let history: Bool
     let showsSpace: Bool
-    let preview: SessionPreview
-    let request: TaskRequest?
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
+        let preview = SessionPreview(journal: list.journal(of: task), question: list.digests[task.id]?.question)
         let activity = list.activity(task)
         let stale = list.unread.contains(task.id)
         let tint = activity == .working ? Color.green : activity == .asking ? Color.accentColor : .secondary
         HStack(spacing: 10) {
-            if !size.isAccessibilitySize && request == nil {
+            if !size.isAccessibilitySize {
                 Image(systemName: activity == .idle ? "doc.text" : activity.symbol)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(tint)
@@ -126,63 +189,41 @@ struct TaskTitle: View {
                     SessionMarks(list: list, task: task)
                 }
                 if showsSpace {
-                    Text(task.space?.name ?? "No Space").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    Text(task.space?.name ?? String(localized: "No Space")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 }
                 Group {
-                    if stale && (list.landed == list.listed || request != nil) {
+                    if stale && list.landed == list.listed {
                         Label("Last known activity", systemImage: "wifi.slash")
                     }
                     if task.owner != task.wanted {
                         Text(activity == .stopped ? "Stopped · Transfer pending" : "Transfer pending")
                     } else if activity == .stopped && !history {
                         Text("Stopped · Check delivery")
-                    } else if activity == .stopped || activity == .received || activity == .unknown || (activity == .asking && request == nil) {
-                        Text(Self.line(task, status: nil) + " · " + activity.title)
+                    } else if activity == .stopped || activity == .received || activity == .unknown || activity == .asking {
+                        Text(source + " · " + activity.title)
                     }
                     if let change = preview.change {
                         switch change {
                         case .message(let text): Text(text)
                         case .step(let step): Label(step.shown, systemImage: step.symbol)
                         }
-                    } else if request == nil && (activity == .working || activity == .idle) {
-                        Text(Self.line(task, status: nil) + " · " + activity.title)
+                    } else if activity == .working || activity == .idle {
+                        Text(source + " · " + activity.title)
                     }
                 }
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .lineLimit(size.isAccessibilitySize ? nil : size > .large ? 2 : 1)
-                if let request {
-                    Group {
-                        switch request.wait.ask {
-                        case .permission(let tool, let summary):
-                            Text(AgentText.clean(summary, maxLength: 180) ?? tool)
-                                .foregroundStyle(.secondary)
-                        case .reply:
-                            Text(preview.question ?? "Waiting for a reply")
-                                .foregroundStyle(.tint).fontWeight(.medium)
-                        }
-                    }
-                    .font(.subheadline)
-                    .lineLimit(size.isAccessibilitySize ? nil : 2)
-                }
             }
         }
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
-        .accessibilityHint("\(Self.line(task, status: nil)), \(activity.title)")
+        .accessibilityHint("\(source), \(activity.title)")
     }
 
-    /// "Claude online · idle": the agent, where it runs, and its status.
-    static func line(_ task: NiruxCloud.TaskSummary, status: NiruxCloud.Status?) -> String {
-        let place = task.owner == .mac ? "on your Mac" : "online"
-        let said = switch status {
-        case .working?: " · working"
-        case .needsYou?: " · needs you"
-        case .idle?: " · idle"
-        case .stopped?: " · stopped"
-        case nil: ""
-        }
-        return "\(task.agentName) \(place)\(said)"
+    private var source: String {
+        let place = task.owner == .mac ? String(localized: "on your Mac") : String(localized: "online")
+        return "\(task.agentName) \(place)"
     }
 }

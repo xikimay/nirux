@@ -1,6 +1,17 @@
 import NiruxCore
 import SwiftUI
 
+/// The tap area is the label's: a frame around the button leaves it the size of the icon.
+struct TapTargetLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Label(configuration).labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44).contentShape(.rect)
+    }
+}
+
+extension LabelStyle where Self == TapTargetLabelStyle {
+    static var tapTarget: Self { .init() }
+}
+
 struct HomeBackground: View {
     @Environment(\.colorScheme) private var scheme
 
@@ -61,7 +72,7 @@ struct AgentTitle: View {
                     .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 HStack(spacing: 5) {
                     Image(systemName: "square.stack.3d.up").accessibilityHidden(true)
-                    let space = agent.space?.name ?? "No Space"
+                    let space = agent.space?.name ?? String(localized: "No Space")
                     Text(agent.isLead ? space : "\(space) · \(agent.agentName)")
                         .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                     Image(systemName: agent.task?.owner != .cloud ? "laptopcomputer" : "cloud")
@@ -73,7 +84,7 @@ struct AgentTitle: View {
                 details {
                     HStack(spacing: 5) {
                         Image(systemName: readOnly ? "lock" : activity.symbol).accessibilityHidden(true)
-                        Text(readOnly ? "Read-only" : activity.title)
+                        Text(readOnly ? String(localized: "Read-only") : activity.title)
                     }
                     .foregroundStyle(activity.tint)
                     .layoutPriority(1)
@@ -122,12 +133,12 @@ extension TaskList.Activity {
 
     var title: String {
         switch self {
-        case .asking: "Needs you"
-        case .received: "Answer received"
-        case .working: "Working"
-        case .idle: "Idle"
-        case .stopped: "Stopped"
-        case .unknown: "Status unknown"
+        case .asking: String(localized: "Needs you")
+        case .received: String(localized: "Answer received")
+        case .working: String(localized: "Working")
+        case .idle: String(localized: "Idle")
+        case .stopped: String(localized: "Stopped")
+        case .unknown: String(localized: "Status unknown")
         }
     }
 }

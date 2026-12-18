@@ -30,11 +30,11 @@ enum ThreadDelivery: View {
         switch self {
         case .reply: EmptyView()
         case .pending(let cancel):
-            status("On iPhone · waiting for Cloud", symbol: "iphone", button: "Cancel", action: cancel)
+            status(String(localized: "On iPhone · waiting for Cloud"), symbol: "iphone", button: "Cancel", action: cancel)
         case .queued(let cancel):
-            status("Queued in Cloud", symbol: "clock", button: "Cancel", action: cancel)
+            status(String(localized: "Queued in Cloud"), symbol: "clock", button: "Cancel", action: cancel)
         case .deferred(let cancel):
-            status("In Cloud · awaiting Mac connection", symbol: "wifi.slash", button: "Cancel", action: cancel)
+            status(String(localized: "In Cloud · awaiting Mac connection"), symbol: "wifi.slash", button: "Cancel", action: cancel)
         case .cancelling: Label("Cancelling", systemImage: "clock")
         case .cancelled: Label("Cancelled", systemImage: "xmark.circle")
         case .claimed: Label("Received by Mac", systemImage: "laptopcomputer")
@@ -47,7 +47,7 @@ enum ThreadDelivery: View {
         }
     }
 
-    @ViewBuilder private func status(_ text: String, symbol: String, button: String, action: (() -> Void)?) -> some View {
+    @ViewBuilder private func status(_ text: String, symbol: String, button: LocalizedStringKey, action: (() -> Void)?) -> some View {
         if let action {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) {
@@ -64,7 +64,7 @@ enum ThreadDelivery: View {
         }
     }
 
-    private func control(_ title: String, action: @escaping () -> Void) -> some View {
+    private func control(_ title: LocalizedStringKey, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title).fontWeight(.semibold).fixedSize()
                 .foregroundStyle(.tint)

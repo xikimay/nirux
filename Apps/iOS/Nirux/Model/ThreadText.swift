@@ -98,3 +98,29 @@ struct ThreadBlock: Equatable {
         return result
     }
 }
+
+/// Keep the citation with the draft so it survives a change of space.
+struct ThreadQuote {
+    let line: String
+
+    init?(_ passage: String) {
+        guard let first = passage.split(whereSeparator: \.isNewline).first(where: { !$0.allSatisfy(\.isWhitespace) }) else { return nil }
+        let text = first.trimmingCharacters(in: .whitespaces)
+        line = text.count > 160 ? String(text.prefix(159)) + "…" : text
+    }
+
+    func adding(to draft: String) -> String {
+        "> «\(line)»\n\n" + Self.removing(from: draft)
+    }
+
+    static func prefix(in draft: String) -> String? {
+        guard draft.hasPrefix("> «"), let end = draft.firstIndex(of: "\n"), draft[..<end].hasSuffix("»"),
+              draft[end...].hasPrefix("\n\n") else { return nil }
+        return String(draft[...end]) + "\n"
+    }
+
+    static func removing(from draft: String) -> String {
+        guard let prefix = prefix(in: draft) else { return draft }
+        return String(draft.dropFirst(prefix.count))
+    }
+}

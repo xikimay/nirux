@@ -4,102 +4,124 @@ import SwiftUI
 struct SpaceSwitcher: View {
     let spaces: [NiruxCloud.Space]
     let selected: String?
-    @Binding var browsing: Bool
-    let choose: (String?) -> Void
-    @Environment(\.dynamicTypeSize) private var size
-
-    private var current: String { spaces.first { $0.id == selected }?.name ?? "All Spaces" }
+    let browse: () -> Void
 
     var body: some View {
-        HStack(spacing: 4) {
-            Button { browsing = true } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "square.stack.3d.up")
-                    if size.isAccessibilitySize || spaces.isEmpty {
-                        Text(current).lineLimit(1).truncationMode(.middle)
-                        Image(systemName: "chevron.down").font(.caption)
-                    }
-                }
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(.rect)
+        let current = spaces.first { $0.id == selected }?.name ?? String(localized: "All Spaces")
+        Button(action: browse) {
+            HStack(spacing: 8) {
+                Image(systemName: "square.stack.3d.up").foregroundStyle(.tint)
+                Text(current).lineLimit(1).truncationMode(.middle)
+                if !spaces.isEmpty { Image(systemName: "chevron.down").font(.caption).foregroundStyle(.secondary) }
             }
-            .accessibilityLabel("Space").accessibilityValue(current)
-            .disabled(spaces.isEmpty)
-            if !size.isAccessibilitySize && !spaces.isEmpty {
-                ScrollViewReader { reader in
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 2) {
-                            if selected == nil { tab(nil, title: "All Spaces") }
-                            ForEach(spaces, id: \.id) { space in
-                                tab(space.id, title: space.name).id(space.id)
-                            }
-                        }
-                    }
-                    .scrollIndicators(.hidden)
-                    .scrollBounceBehavior(.basedOnSize)
-                    .onChange(of: selected, initial: true) {
-                        if let selected { reader.scrollTo(selected, anchor: .center) }
-                    }
-                }
-            }
+            .font(.body.weight(.semibold))
+            .padding(.horizontal, 15)
+            .frame(minHeight: 44)
+            .contentShape(.capsule)
         }
-        .font(.subheadline.weight(.semibold))
+        .buttonStyle(.plain)
+        .glassEffect(in: .capsule)
+        .accessibilityLabel("Space").accessibilityValue(current)
+        .disabled(spaces.isEmpty)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.trailing, 3)
-        .background(.quaternary.opacity(0.65), in: .rect(cornerRadius: 16))
-    }
-
-    private func tab(_ id: String?, title: String) -> some View {
-        Button { choose(id) } label: {
-            Text(title)
-                .lineLimit(1).truncationMode(.middle)
-                .padding(.horizontal, 12)
-                .frame(minWidth: 76, maxWidth: 175, minHeight: 38)
-                .foregroundStyle(id == selected ? Color.accentColor : .secondary)
-                .background {
-                    if id == selected {
-                        RoundedRectangle(cornerRadius: 13)
-                            .fill(Color(uiColor: .secondarySystemGroupedBackground))
-                            .shadow(color: .black.opacity(0.09), radius: 2, y: 1)
-                    }
-                }
-                .frame(minHeight: 44)
-                .contentShape(.rect)
-        }
-        .accessibilityAddTraits(id == selected ? .isSelected : [])
     }
 }
 
 struct SpacePicker: View {
-    let spaces: [NiruxCloud.Space]
+    let list: TaskList
     let selected: String?
     let choose: (String?) -> Void
+    let open: (SessionRoute) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
 
     var body: some View {
         NavigationStack {
             List {
-                if query.isEmpty { item(nil, title: "All Spaces") }
-                ForEach(spaces.filter { query.isEmpty || $0.name.localizedStandardContains(query) }, id: \.id) { space in
-                    item(space.id, title: space.name)
+                if query.isEmpty { item(nil, title: String(localized: "All Spaces")) }
+                ForEach(list.spaces, id: \.id) { space in
+                    let matches = query.isEmpty || space.name.localizedStandardContains(query)
+                    let rows = list.shortcuts(in: space.id).filter { matches || $0.title.localizedStandardContains(query) }
+                    if matches || !rows.isEmpty {
+                        Section {
+                            item(space.id, title: space.name)
+                            ForEach(rows, id: \.id) { task in
+                                Button {
+                                    let route = SessionRoute(id: task.id, in: list)
+                                    guard list.restorableSpace(route) == space.id else { return }
+                                    open(route)
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        Image(systemName: "doc.text").foregroundStyle(.tint)
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text(task.title).font(.headline)
+                                            detail(task).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                                        }
+                                        Spacer()
+                                        SessionMarks(list: list, task: task, showsDraft: false)
+                                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    .frame(minHeight: 44)
+                                    .contentShape(.rect)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityValue(space.name)
+                                .accessibilityHint("Open session")
+                            }
+                        }
+                    }
                 }
             }
-            .searchable(text: $query, prompt: "Find a space")
+            .listSectionSpacing(12)
+            .contentMargins(.top, 6, for: .scrollContent)
+            .scrollContentBackground(.hidden)
+            .background(HomeBackground())
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Find a space or shortcut")
             .navigationTitle("Spaces")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
+        }
+        .presentationDragIndicator(.visible)
+    }
+
+    @ViewBuilder private func detail(_ task: NiruxCloud.TaskSummary) -> some View {
+        let saved = list.notes.value
+        if saved.hasDraft(task.id) {
+            let count = ([nil] + saved.draftReplies(task.id).map(Optional.some))
+                .reduce(0) { $0 + saved.pictures(task.id, wait: $1).count }
+            HStack(spacing: 5) {
+                Text("Draft")
+                if count > 0 {
+                    Image(systemName: "photo")
+                    Text(count, format: .number)
+                }
+            }
+        } else if list.requests(task).contains(where: { $0.permission != nil }) {
+            Text("Permission")
+        } else if list.activity(task) == .asking {
+            Text("Question")
+        } else {
+            let preview = SessionPreview(journal: list.journal(of: task), question: nil)
+            switch preview.change {
+            case .message(let text): Text(text)
+            case .step(let step): Text(step.shown)
+            case nil: Text(task.agentName)
+            }
         }
     }
 
     private func item(_ id: String?, title: String) -> some View {
         Button { choose(id) } label: {
-            HStack {
-                Text(title).foregroundStyle(.primary)
+            HStack(spacing: 12) {
+                Image(systemName: "square.stack.3d.up").foregroundStyle(.tint)
+                Text(title).font(.headline)
                 Spacer()
-                if selected == id { Image(systemName: "checkmark") }
+                if id == selected { Image(systemName: "checkmark").foregroundStyle(.tint) }
             }
+            .frame(minHeight: 44)
+            .contentShape(.rect)
         }
-        .accessibilityAddTraits(selected == id ? .isSelected : [])
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(id == selected ? .isSelected : [])
     }
 }
