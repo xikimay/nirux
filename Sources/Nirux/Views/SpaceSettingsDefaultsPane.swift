@@ -538,7 +538,7 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         let planLimit = switchRow(
             planLimitSwitch, action: #selector(planLimitChanged(_:)), title: "Continue with the other agent at a plan limit",
             hint: "When a full Claude or Codex limit cuts a task short, the other one gets its request, progress and next step "
-                + "and continues in a new conversation. New tasks use it until the reset. The Lead doesn’t switch. "
+                + "and continues in a new conversation. New tasks use it while recent readings show the limit full. The Lead doesn’t switch. "
                 + "Requires plan usage limits in the title bar."
         )
         let manageSpaces = switchRow(

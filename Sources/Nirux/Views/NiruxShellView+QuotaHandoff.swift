@@ -255,7 +255,6 @@ extension NiruxShellView {
                 }
             } else if !failed {
                 quotaHandoffs[task.id] = nil
-                if byUser { handoffChoices[source.space] = handoff }
             }
             let back = handoff.resetsAt.map { " \(from) is back " + ClaudeUsageLimits.atClockText($0, now: Date().timeIntervalSince1970, calendar: .current) + "." }
             showToast(failed ? message : "“\(task.title)” continues with \(to) in a new conversation.\(back ?? "")", tone: failed ? .error : .info)
@@ -263,12 +262,12 @@ extension NiruxShellView {
         }
     }
 
-    /// What `agent`, the space's default, gives way to for a new task: the
-    /// other one while its limit is full, where the space continues by itself
-    /// or the user just did there. Never written to the space's defaults.
-    func taskAgent(standingInFor agent: CodingAgent, inSpace spaceID: String, defaults: SpaceDefaults) -> CodingAgent {
-        guard let handoff = QuotaHandoff(from: agent, standings: planStandings), handoff.isCertain,
-              defaults.continuesAtPlanLimit || handoffChoices[spaceID]?.isSameWindow(as: handoff) == true else { return agent }
+    /// What `defaults`' agent gives way to for a new task: the other one while
+    /// its limit is full, where the space continues by itself. A switch the
+    /// user made is its task's alone.
+    func agentForNewTasks(_ defaults: SpaceDefaults) -> CodingAgent {
+        guard defaults.continuesAtPlanLimit, let handoff = QuotaHandoff(from: defaults.taskAgent, standings: planStandings), handoff.isCertain
+        else { return defaults.taskAgent }
         return handoff.to
     }
 }

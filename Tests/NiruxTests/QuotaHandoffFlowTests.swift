@@ -86,6 +86,17 @@ final class QuotaHandoffFlowTests: XCTestCase {
         worker.harness.shell.refreshTaskBudgets()
     }
 
+    /// What the Lead's `start_task` launches.
+    private func newTaskCommand(_ arguments: [String: Any] = [:], lead: UIFlowHarness.Lead, in harness: UIFlowHarness) throws -> String {
+        let before = harness.agentLaunches.count
+        let started = try harness.callLeadTool(
+            LeadTools.startTask, ["description": "Task \(before)", "repo": LeadTools.noRepository].merging(arguments) { $1 }, lead: lead
+        )
+        XCTAssertFalse(started.isError, started.text)
+        harness.waitUntil("its launch") { harness.agentLaunches.count > before }
+        return try XCTUnwrap(harness.agentLaunches.last)
+    }
+
     private func withWorker(_ agent: CodingAgent, _ body: @MainActor (Worker) throws -> Void) throws {
         try UIFlowHarness.run { harness in
             let lead = try harness.makeLead()
@@ -100,8 +111,8 @@ final class QuotaHandoffFlowTests: XCTestCase {
     }
 
     /// At rest, the press switches at once: same task, Mission, folder and
-    /// files; the space's next tasks follow while the limit is full.
-    func testClaudeAtRestContinuesWithCodexAndSoDoTheNextTasks() throws {
+    /// files. Once Claude is back, the task stays with Codex.
+    func testClaudeAtRestContinuesWithCodex() throws {
         try withWorker(.claude) { worker in
             let (harness, shell, task) = (worker.harness, worker.harness.shell, worker.task)
             let mission = try XCTUnwrap(MissionStore.shared.missions.first { $0.id == task.missionID })
@@ -117,7 +128,6 @@ final class QuotaHandoffFlowTests: XCTestCase {
 
             plans(.init(.claude, used: 100), .init(.codex, used: 10), in: harness)
             XCTAssertEqual(worker.step, .now)
-            XCTAssertEqual(shell.defaultTaskAgent(forSpace: worker.lead.space), .claude, "the user chose nothing yet")
             try worker.press()
             worker.waitForAgent("codex")
 
@@ -132,11 +142,9 @@ final class QuotaHandoffFlowTests: XCTestCase {
             XCTAssertEqual(moved?.childAgentKind, "codex")
             XCTAssertEqual(try Data(contentsOf: file), Data("unfinished".utf8))
 
-            XCTAssertEqual(shell.defaultTaskAgent(forSpace: worker.lead.space), .codex)
             XCTAssertNil(SpaceDefaultsStore.defaults(forSpace: worker.lead.space).agent, "the space's default is untouched")
             plans(.init(.claude, used: 2), .init(.codex, used: 20), in: harness)
             shell.updateSidebar()
-            XCTAssertEqual(shell.defaultTaskAgent(forSpace: worker.lead.space), .claude, "Claude is back")
             XCTAssertEqual(harness.terminalRestarts.count, 1, "the open task stays with Codex")
         }
     }
@@ -377,23 +385,39 @@ final class QuotaHandoffFlowTests: XCTestCase {
             set(.on)
             XCTAssertEqual(SpaceDefaultsStore.defaults(forSpace: lead.space).continueAtPlanLimit, true)
             XCTAssertEqual(shell.handoffSpaces, [lead.space])
-            @MainActor func launch(_ arguments: [String: Any]) throws -> String {
-                let title = "Task \(harness.agentLaunches.count)"
-                let before = harness.agentLaunches.count
-                let started = try harness.callLeadTool(
-                    LeadTools.startTask, ["description": title, "repo": LeadTools.noRepository].merging(arguments) { $1 }, lead: lead
-                )
-                XCTAssertFalse(started.isError, started.text)
-                harness.waitUntil("its launch") { harness.agentLaunches.count > before }
-                return try XCTUnwrap(harness.agentLaunches.last)
-            }
-            XCTAssertTrue(try launch([:]).hasPrefix("command codex"))
-            XCTAssertTrue(try launch(["agent": "claude"]).hasPrefix("command claude"))
-            XCTAssertTrue(try launch(["model": "opus"]).hasPrefix("command claude"))
+            XCTAssertTrue(try newTaskCommand(lead: lead, in: harness).hasPrefix("command codex"))
+            XCTAssertTrue(try newTaskCommand(["agent": "claude"], lead: lead, in: harness).hasPrefix("command claude"))
+            XCTAssertTrue(try newTaskCommand(["model": "opus"], lead: lead, in: harness).hasPrefix("command claude"))
             set(.off)
             XCTAssertNil(SpaceDefaultsStore.defaults(forSpace: lead.space).continueAtPlanLimit, "its default writes nothing")
             XCTAssertTrue(shell.handoffSpaces.isEmpty)
-            XCTAssertTrue(try launch([:]).hasPrefix("command claude"))
+            XCTAssertTrue(try newTaskCommand(lead: lead, in: harness).hasPrefix("command claude"))
+        }
+    }
+
+    /// The user's switch is its task's alone: before the reset, only the
+    /// space's option sends the Lead's new tasks to Codex, and turning it
+    /// off ends that. The task already switched stays with Codex.
+    func testAManualSwitchMovesNoNewTask() throws {
+        try withWorker(.claude) { worker in
+            let (harness, shell) = (worker.harness, worker.harness.shell)
+            shell.sideEffects.validateTaskAgent = { selection, _ in selection }
+            plans(.init(.claude, used: 100), .init(.codex, used: 10), in: harness)
+            worker.hook(.userPromptSubmit)
+            worker.hook(.stop)
+            try worker.press()
+            worker.waitForAgent("codex")
+            let codex = try XCTUnwrap(worker.pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
+
+            XCTAssertTrue(try newTaskCommand(lead: worker.lead, in: harness).hasPrefix("command claude"), "off")
+            continueByItself(in: worker)
+            XCTAssertTrue(try newTaskCommand(lead: worker.lead, in: harness).hasPrefix("command codex"), "on")
+            continueByItself(false, in: worker)
+            XCTAssertTrue(try newTaskCommand(lead: worker.lead, in: harness).hasPrefix("command claude"), "off again")
+
+            shell.updateSidebar()
+            XCTAssertEqual(worker.pty.foregroundProcess(snapshot: ProcessSnapshot())?.instance, codex)
+            XCTAssertEqual(harness.terminalRestarts.count, 1)
         }
     }
 
