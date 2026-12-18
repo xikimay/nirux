@@ -1,0 +1,284 @@
+import AppKit
+
+// MARK: - Going on with the other agent at a plan limit
+
+extension NiruxShellView {
+    private var planStandings: [PlanStanding] { usageWindowQuota?()?.standings ?? [] }
+
+    /// The terminal a handoff restarts: the Lead's, or a task's worker's on
+    /// this Mac.
+    private func handoffColumn(of workspace: WorkspaceState, snapshot: ProcessSnapshot) -> ColumnState? {
+        guard !snapshot.isEmpty, !workspace.isResident, !workspace.isClosing, !workspace.isInactive, !workspace.isStarting,
+              !resumingTasks.contains(workspace.id), !cloudHolds(workspace), workspace.isLead || Self.isTask(workspace) else { return nil }
+        return workspace.isLead ? workspace.leadTerminal : taskWorker(workspace, snapshot: snapshot)
+    }
+
+    /// What a handoff would do there, and whether it may now.
+    private func quotaHandoff(
+        of workspace: WorkspaceState, snapshot: ProcessSnapshot
+    ) -> (handoff: QuotaHandoff, column: ColumnState, moment: QuotaHandoffMoment)? {
+        guard let column = handoffColumn(of: workspace, snapshot: snapshot) else { return nil }
+        let moment = Self.handoffMoment(of: column, snapshot: snapshot)
+        let handoff: QuotaHandoff?
+        switch (moment, quotaHandoffs[workspace.id]) {
+        // Nothing runs there any more: the way on stays, whatever the limits say now.
+        case (.gone, .failed(let failed, _)?): handoff = QuotaHandoff(from: failed.from, standings: planStandings) ?? failed
+        case (.gone, _): handoff = nil
+        default: handoff = column.pty?.runningAgent(snapshot: snapshot).flatMap { QuotaHandoff(from: $0, standings: planStandings) }
+        }
+        return handoff.map { ($0, column, moment) }
+    }
+
+    /// Whether `column`'s agent can be replaced now, as its hooks (Claude)
+    /// or its own status (Codex) say. One that says nothing is busy.
+    static func handoffMoment(of column: ColumnState, snapshot: ProcessSnapshot) -> QuotaHandoffMoment {
+        guard !column.isRestartingShell, let pty = column.pty else { return .busy }
+        guard !pty.hasExited else { return .gone }
+        guard !snapshot.isEmpty else { return .busy }
+        guard let agent = pty.runningAgent(snapshot: snapshot) else { return .gone }
+        guard let foreground = pty.foregroundProcess(snapshot: snapshot), foreground.interactiveAgent == agent else { return .busy }
+        let interrupted: Bool
+        switch agent {
+        case .claude:
+            guard pty.agentReportsHooks(since: foreground.instance.startedAt) else { return .busy }
+            interrupted = pty.agentTurnFailure != nil
+            switch pty.agentHold {
+            case .waitsOnUser(.askedInReply?)?: return pty.hasPromptDraft ? .draft : .asked
+            case .waitsOnUser(.apiError?)? where interrupted: break
+            case .draft?: return .draft
+            case .working?, .waitsOnUser?, .verdict?: return .busy
+            case nil: break
+            }
+            if !pty.hasPromptDraft, pty.agentHasBackgroundWork(of: foreground.instance) { return .background(interrupted: interrupted) }
+        case .codex:
+            switch pty.programStatus(of: foreground)?.state {
+            case .working?, .blocked?, nil: return .busy
+            case .error?: interrupted = true
+            case .idle?, .done?: interrupted = false
+            }
+        default:
+            return .busy
+        }
+        return pty.hasPromptDraft ? .draft : .atRest(interrupted: interrupted)
+    }
+
+    func handoffOffer(of workspace: WorkspaceState, snapshot: ProcessSnapshot) -> SidebarHandoffOffer? {
+        if case .queued(let handoff, let source)? = quotaHandoffs[workspace.id] {
+            let column = workspace.columns.first { $0.id == source.column }
+            let hasDraft = column.map { Self.handoffMoment(of: $0, snapshot: snapshot) } == .draft
+            return SidebarHandoffOffer(workspaceID: workspace.id, handoff: handoff, step: hasDraft ? .queuedOnDraft : .queued)
+        }
+        guard quotaHandoffs[workspace.id] != nil || planStandings.contains(where: \.isInTrouble),
+              let (handoff, _, moment) = quotaHandoff(of: workspace, snapshot: snapshot)
+        else { return nil }
+        let step: SidebarHandoffOffer.Step
+        switch moment {
+        case .busy where workspace.isLead: return nil
+        case _ where workspace.isLead: step = .lead
+        case .busy: step = .atTurnEnd
+        case .gone: step = .retry
+        case .background: step = .background
+        case .draft: step = .afterDraft
+        case .atRest, .asked: step = .now
+        }
+        return SidebarHandoffOffer(workspaceID: workspace.id, handoff: handoff, step: step)
+    }
+
+    /// The row's: on the task on screen, one the limit cut short, or one
+    /// whose handoff is on its way.
+    func rowHandoffOffer(of workspace: WorkspaceState, isActive: Bool, snapshot: ProcessSnapshot) -> SidebarHandoffOffer? {
+        guard isActive || quotaHandoffs[workspace.id] != nil || workspace.columns.contains(where: { $0.pty?.agentTurnFailure?.isRateLimit == true })
+        else { return nil }
+        return handoffOffer(of: workspace, snapshot: snapshot)
+    }
+
+    /// Does what the button showed: goes on with the other agent now, at the
+    /// turn's end while it works, once its draft is sent, or no longer.
+    /// Nothing once the task moved on.
+    func takeQuotaHandoff(_ pressed: SidebarHandoffOffer, of workspace: WorkspaceState) {
+        defer { updateSidebar() }
+        if pressed.step.isQueued {
+            if case .queued? = quotaHandoffs[workspace.id] { quotaHandoffs[workspace.id] = nil }
+            return
+        }
+        guard AgentHookCenter.shared.drain() else { return showToast(Self.hooksStillComing) }
+        let snapshot = ProcessSnapshot()
+        guard let offer = handoffOffer(of: workspace, snapshot: snapshot), offer.step == pressed.step, offer.handoff.to == pressed.handoff.to,
+              let (handoff, column, moment) = quotaHandoff(of: workspace, snapshot: snapshot) else {
+            return showToast("“\(workspace.title)” just changed. Check it, then try again.")
+        }
+        let name = QuotaHandoff.name(handoff.to)
+        let source = QuotaHandoffSource(
+            column: column.id, process: column.pty?.foregroundProcess(snapshot: snapshot).flatMap { $0.interactiveAgent == nil ? nil : $0.instance },
+            space: workspace.profileID, since: Date().timeIntervalSince1970
+        )
+        guard moment == .gone || source.process != nil else {
+            return showToast("“\(workspace.title)” runs another program in front. Try again once it closes.")
+        }
+        switch moment {
+        case .draft where workspace.isLead:
+            showToast("The Lead has an unsent draft. Send it, then continue with \(name).", tone: .error)
+        case .busy where workspace.isLead:
+            showToast("The Lead is working. Continue with \(name) once its turn ends.")
+        case .busy, .draft:
+            compactsAtTurnEnd[column.id] = nil
+            quotaHandoffs[workspace.id] = .queued(handoff, source)
+        case _ where workspace.isLead:
+            leadHandover(workspace) { [weak self, weak column] handover in
+                self?.requestRestartLead(spaceID: workspace.profileID, agent: handoff.to, handover: handover) {
+                    column.map { Self.handoffMoment(of: $0, snapshot: ProcessSnapshot()).allowsUser } ?? false
+                }
+            }
+        case .gone where !QuotaHandoff.isOpen(handoff.to, standings: planStandings):
+            showToast("\(name) is at its limit too. Resume with… in the task’s menu can start another agent.", tone: .error)
+        case .atRest, .background, .asked, .gone:
+            startHandoff(handoff, of: workspace, column: column, moment: moment, source: source, byUser: true)
+        }
+    }
+
+    /// Each queued handoff whose agent rests starts once; then the tasks a
+    /// full limit cut short go on by themselves where their space says so.
+    /// A pass without the process table decides nothing.
+    func runQuotaHandoffs(snapshot: ProcessSnapshot, now: TimeInterval) {
+        guard !snapshot.isEmpty else { return }
+        // Starting one may run a pass that settles the next ones.
+        for (taskID, progress) in quotaHandoffs where quotaHandoffs[taskID] == progress && !resumingTasks.contains(taskID) {
+            guard let task = workspaces.first(where: { $0.id == taskID }) else {
+                quotaHandoffs[taskID] = nil
+                continue
+            }
+            switch progress {
+            case .failed:
+                // An agent runs there again.
+                if quotaHandoff(of: task, snapshot: snapshot)?.moment != .gone { quotaHandoffs[taskID] = nil }
+            case .queued(let handoff, let source):
+                runQueued(handoff, of: task, source: source, snapshot: snapshot, now: now)
+            }
+        }
+        guard !handoffSpaces.isEmpty, planStandings.contains(where: { $0.outlook == .out }) else { return }
+        for task in workspaces where handoffSpaces.contains(task.profileID) && !task.isLead && !task.usesChrome && quotaHandoffs[task.id] == nil {
+            guard let (handoff, column, moment) = quotaHandoff(of: task, snapshot: snapshot), handoff.isCertain, moment == .atRest(interrupted: true),
+                  !quotaHandoffLog.hasMade(handoff, taskID: task.id),
+                  let process = column.pty?.foregroundProcess(snapshot: snapshot)?.instance,
+                  let hadRoomAt = planStandings.first(where: { $0.agent == handoff.from })?.hadRoomAt,
+                  column.pty?.wasCutByPlanLimit(hadRoomAt: hadRoomAt, snapshot: snapshot) == true,
+                  hooksReadBeforeTyping(), MissionEventCenter.shared.drain() else { continue }
+            let source = QuotaHandoffSource(column: column.id, process: process, space: task.profileID, since: now)
+            guard stillStands(handoff, of: task, in: column, source: source, byUser: false),
+                  quotaHandoffLog.take(handoff, taskID: task.id, now: now) else { continue }
+            startHandoff(handoff, of: task, column: column, moment: moment, source: source, byUser: false)
+        }
+    }
+
+    /// Why `task` is no longer what `source` was chosen for, if anything.
+    private func change(since source: QuotaHandoffSource, of task: WorkspaceState, in column: ColumnState?, snapshot: ProcessSnapshot) -> String? {
+        guard task.profileID == source.space else { return "it moved to another space" }
+        let changed = column?.pty?.agentChangedConversation(of: source.process, since: source.since, snapshot: snapshot) == true
+        return changed ? "its conversation changed" : nil
+    }
+
+    /// Checked again before anything stops, then before the other agent
+    /// starts. One no one pressed needs its space's consent and fresh proof.
+    private func stillStands(
+        _ handoff: QuotaHandoff, of task: WorkspaceState, in column: ColumnState, source: QuotaHandoffSource, byUser: Bool
+    ) -> Bool {
+        let (snapshot, now) = (ProcessSnapshot(), Date().timeIntervalSince1970)
+        let isAllowed = if !byUser {
+            SpaceDefaultsStore.defaults(forSpace: source.space).continuesAtPlanLimit && handoff.isStillCertain(standings: planStandings, now: now)
+        } else if source.process == nil {
+            QuotaHandoff.isOpen(handoff.to, standings: planStandings)
+        } else {
+            handoff.refusal(standings: planStandings, now: now) == nil
+        }
+        guard isAllowed, change(since: source, of: task, in: column, snapshot: snapshot) == nil else { return false }
+        let moment = Self.handoffMoment(of: column, snapshot: snapshot)
+        // Stopped for this switch, words typed as it ended stay on screen.
+        if moment == .gone { return source.process == nil || column.pty?.leftDraft == false }
+        return byUser ? moment.allowsUser : moment == .atRest(interrupted: true)
+    }
+
+    private func runQueued(
+        _ handoff: QuotaHandoff, of task: WorkspaceState, source: QuotaHandoffSource, snapshot: ProcessSnapshot, now: TimeInterval
+    ) {
+        let column = handoffColumn(of: task, snapshot: snapshot).flatMap { $0.id == source.column ? $0 : nil }
+        // Another switch may have put another agent there meanwhile.
+        let runsIt = column?.pty?.runningAgent(snapshot: snapshot) == handoff.from
+        let moment = runsIt ? column.map { Self.handoffMoment(of: $0, snapshot: snapshot) } ?? .gone : .gone
+        let yield = { [self] (reason: String) in
+            quotaHandoffs[task.id] = nil
+            showToast("“\(task.title)” didn’t switch to \(QuotaHandoff.name(handoff.to)): \(reason).")
+        }
+        if let change = change(since: source, of: task, in: runsIt ? column : nil, snapshot: snapshot) { return yield(change) }
+        switch QueuedHandoff.of(moment, handoff, standings: planStandings, now: now) {
+        case .wait:
+            return
+        case .drop:
+            quotaHandoffs[task.id] = nil
+        case .yield(let reason):
+            yield(reason)
+        case .start:
+            // Out of the queue first: a hook read now may pass here again.
+            quotaHandoffs[task.id] = nil
+            guard hooksReadBeforeTyping(), MissionEventCenter.shared.drain() else {
+                quotaHandoffs[task.id] = .queued(handoff, source)
+                return
+            }
+            if let column { startHandoff(handoff, of: task, column: column, moment: moment, source: source, byUser: true) }
+        }
+    }
+
+    private func startHandoff(
+        _ handoff: QuotaHandoff, of task: WorkspaceState, column: ColumnState, moment: QuotaHandoffMoment, source: QuotaHandoffSource, byUser: Bool
+    ) {
+        compactsAtTurnEnd[column.id] = nil
+        let (from, to) = (QuotaHandoff.name(handoff.from), QuotaHandoff.name(handoff.to))
+        let cut = [.atRest(interrupted: true), .background(interrupted: true), .gone].contains(moment)
+        let notes = cut ? ["\(from) stopped mid-turn: its last command may have run or not. Check its effects before you run anything again."] : []
+        resumeTask(task, with: TaskAgentChoice(agent: handoff.to, model: nil), notes: notes, stillAllowed: { [weak self, weak task, weak column] in
+            guard let self, let task, let column else { return false }
+            return stillStands(handoff, of: task, in: column, source: source, byUser: byUser)
+        }) { [weak self, weak task, weak column] message, failed in
+            guard let self, let task else { return }
+            if failed, let column {
+                let snapshot = ProcessSnapshot()
+                let moment = Self.handoffMoment(of: column, snapshot: snapshot)
+                if moment == .gone {
+                    quotaHandoffs[task.id] = .failed(handoff, column: column.id)
+                } else if !byUser, !stillStands(handoff, of: task, in: column, source: source, byUser: false) {
+                    // Called off before anything stopped, it may come back.
+                    quotaHandoffLog.giveBack(handoff, taskID: task.id)
+                    return updateSidebar()
+                } else if byUser, [.draft, .busy].contains(moment), change(since: source, of: task, in: column, snapshot: snapshot) == nil {
+                    // Typed or sent meanwhile: the switch waits for it.
+                    quotaHandoffs[task.id] = .queued(handoff, source)
+                    return updateSidebar()
+                }
+            } else if !failed {
+                quotaHandoffs[task.id] = nil
+            }
+            let back = handoff.resetsAt.map { " \(from) is back " + ClaudeUsageLimits.atClockText($0, now: Date().timeIntervalSince1970, calendar: .current) + "." }
+            showToast(failed ? message : "“\(task.title)” continues with \(to) in a new conversation.\(back ?? "")", tone: failed ? .error : .info)
+            updateSidebar()
+        }
+    }
+
+    /// What `defaults`' agent gives way to for a new task: the other one while
+    /// its limit is full, where the space continues by itself. A switch the
+    /// user made is its task's alone.
+    func agentForNewTasks(_ defaults: SpaceDefaults) -> CodingAgent {
+        guard defaults.continuesAtPlanLimit, let handoff = QuotaHandoff(from: defaults.taskAgent, standings: planStandings), handoff.isCertain
+        else { return defaults.taskAgent }
+        return handoff.to
+    }
+}
+
+private extension QuotaHandoffMoment {
+    /// A question its turn ended on is in the handover: the user, who sees
+    /// it, may still move on.
+    var allowsUser: Bool {
+        switch self {
+        case .atRest, .background, .asked: true
+        case .busy, .draft, .gone: false
+        }
+    }
+}

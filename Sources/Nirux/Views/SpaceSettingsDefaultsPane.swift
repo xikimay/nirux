@@ -46,6 +46,7 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
     let agyPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     let followUpSwitch = NSSwitch()
     let relaunchSwitch = NSSwitch()
+    let planLimitSwitch = NSSwitch()
     let manageSpacesSwitch = NSSwitch()
     let modelsSwitch = NSSwitch()
     let knowledgeSwitch = NSSwitch()
@@ -91,12 +92,13 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         fillPopups()
         reloadVariables()
         let writable = loaded.isWritable
-        for control in [agentPopup, claudePopup, codexPopup, agyPopup, budgetPopup, followUpSwitch, relaunchSwitch, manageSpacesSwitch, modelsSwitch, knowledgeSwitch, cloudSwitch, addButton, tableView]
+        for control in [agentPopup, claudePopup, codexPopup, agyPopup, budgetPopup, followUpSwitch, relaunchSwitch, planLimitSwitch, manageSpacesSwitch, modelsSwitch, knowledgeSwitch, cloudSwitch, addButton, tableView]
             as [NSControl] {
             control.isEnabled = writable
         }
         followUpSwitch.state = loaded.defaults.followsUpPullRequests ? .on : .off
         relaunchSwitch.state = loaded.defaults.resumesWorkOnRelaunch ? .on : .off
+        planLimitSwitch.state = loaded.defaults.continuesAtPlanLimit ? .on : .off
         manageSpacesSwitch.state = loaded.defaults.tasksCanManageSpaces(inSpace: spaceID) ? .on : .off
         modelsSwitch.state = loaded.defaults.splitsClaudeModels ? .on : .off
         knowledgeSwitch.state = loaded.defaults.servesKnowledge ? .on : .off
@@ -278,6 +280,14 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         var defaults = loaded.defaults
         // On is the default: nothing is written for it.
         defaults.resumeWorkOnRelaunch = sender.state == .on ? nil : false
+        guard defaults != loaded.defaults else { return }
+        write(defaults)
+    }
+
+    @objc func planLimitChanged(_ sender: NSSwitch) {
+        var defaults = loaded.defaults
+        // Off is the default: nothing is written for it.
+        defaults.continueAtPlanLimit = sender.state == .on ? true : nil
         guard defaults != loaded.defaults else { return }
         write(defaults)
     }
@@ -525,6 +535,12 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
             relaunchSwitch, action: #selector(relaunchChanged(_:)), title: "Resume work on relaunch",
             hint: "Restarts the Lead, active tasks and tasks with pending Mission messages."
         )
+        let planLimit = switchRow(
+            planLimitSwitch, action: #selector(planLimitChanged(_:)), title: "Continue with the other agent at a plan limit",
+            hint: "When a full Claude or Codex limit cuts a task short, the other one gets its request, progress and next step "
+                + "and continues in a new conversation. New tasks use it while recent readings show the limit full. The Lead doesn’t switch. "
+                + "Requires plan usage limits in the title bar."
+        )
         let manageSpaces = switchRow(
             manageSpacesSwitch, action: #selector(manageSpacesChanged(_:)), title: "Tasks can manage spaces",
             hint: "Agents can list, create and edit spaces and move tasks. Deleting a space needs your approval. "
@@ -618,7 +634,7 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         environment.alignment = .leading
         environment.spacing = 8
 
-        let stack = NSStackView(views: [bannerLabel, taskHeader, form, formHint, followUp, relaunch, manageSpaces, models, knowledge,
+        let stack = NSStackView(views: [bannerLabel, taskHeader, form, formHint, followUp, relaunch, planLimit, manageSpaces, models, knowledge,
                                           SettingsForm.header("Nirux Cloud"), cloud, profiles, lead, conversation, environment])
         stack.orientation = .vertical
         stack.alignment = .leading

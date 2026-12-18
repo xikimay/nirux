@@ -516,6 +516,8 @@ struct WorkspaceInfo: Hashable {
     /// Where it stands while Nirux Cloud holds it, or it moves: said before
     /// anything else.
     var cloud: SidebarCloudLine?
+    /// Going on with the other agent at its plan limit.
+    var handoff: SidebarHandoffOffer?
     /// Its line sits in a feature of the day plan (SidebarView+Plan).
     var inFeature = false
     /// Its work is over (`NiruxShellView.finish(of:missions:leadIDs:now:)`): listed under Finished, at the end of Tasks.
@@ -668,6 +670,8 @@ enum SidebarHitRegion {
     case cloudAction(workspaceIndex: Int, offer: SidebarCloudOffer)
     /// Continue or Wake Now under a kept agent whose due wake waits for the user (`SidebarWakeOffer`).
     case wakeOffer(workspaceIndex: Int, workspaceID: String)
+    /// Continue with the other agent, or Cancel, at a plan limit (`SidebarHandoffOffer`).
+    case handoffOffer(workspaceIndex: Int, offer: SidebarHandoffOffer)
     /// Not Now or Allow on a kept agent's first question to another (`SidebarTalkConsent`).
     case talkChoice(workspaceIndex: Int, questionID: String, allows: Bool)
     /// Type it now on the row of Mission messages waiting for a `claude`
@@ -723,6 +727,8 @@ enum WorkspaceSidebarAction {
     case promoteToResident, demoteResident, whatItKnows
     /// A kept agent's wake (NiruxShellView+Wakes).
     case wakeNow, cancelWake
+    /// Its handoff at a plan limit (NiruxShellView+QuotaHandoff).
+    case continueWithOtherAgent(SidebarHandoffOffer)
     /// What it keeps an eye on (NiruxShellView+KeepAnEye).
     case keepAnEye, stopKeepingAnEye
     /// Its question to another agent, by its id; the agents it asks
@@ -812,6 +818,12 @@ enum SidebarHoverTarget: Hashable {
     /// Key of a due wake's button (`SidebarWakeOffer`): its task, wherever its row moves.
     static func wakeOfferButtonKey(workspaceID: String) -> String {
         "wake-offer|\(workspaceID)"
+    }
+
+    /// Key of a handoff's button: its task and what it does, whatever the
+    /// estimate beside it becomes.
+    static func handoffButtonKey(offer: SidebarHandoffOffer) -> String {
+        "handoff|\(offer.workspaceID)|\(offer.handoff.to.rawValue)|\(offer.step)"
     }
 
     /// Key of a budget choice's button: its task and budget, wherever its

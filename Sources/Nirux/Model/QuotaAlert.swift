@@ -51,12 +51,21 @@ struct QuotaAlert: Equatable {
 struct QuotaAlertStore {
     var url = Persistence.stateDirectory.appendingPathComponent("quota-alerts.json")
 
-    func load() -> [String: TimeInterval] {
-        (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode([String: TimeInterval].self, from: $0) } ?? [:]
+    func load() -> [String: TimeInterval] { (try? read()) ?? [:] }
+
+    func save(_ sent: [String: TimeInterval]) { try? write(sent) }
+
+    /// Empty before the first write; throws on a file it can't read.
+    func read() throws -> [String: TimeInterval] {
+        do {
+            return try JSONDecoder().decode([String: TimeInterval].self, from: Data(contentsOf: url))
+        } catch CocoaError.fileReadNoSuchFile {
+            return [:]
+        }
     }
 
-    func save(_ sent: [String: TimeInterval]) {
-        try? JSONEncoder().encode(sent).write(to: url, options: .atomic)
+    func write(_ sent: [String: TimeInterval]) throws {
+        try JSONEncoder().encode(sent).write(to: url, options: .atomic)
     }
 }
 

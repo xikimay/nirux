@@ -97,6 +97,10 @@ struct AgentStatusMachine {
     /// it reports threads the user doesn't see too (a title's, a /side fork's).
     private(set) var codexTurnEnds: [String: TimeInterval] = [:]
     private(set) var turnEmitter: ProcessInstance?
+    /// The last Stop of `turnEmitter` listed work Claude still runs in the
+    /// background: its end starts a turn, whose Stop lists what is left. A
+    /// turn that fails lists nothing, so after one it may be over.
+    private(set) var hasBackgroundWork = false
     /// Claude's last main-thread turn end (Stop, StopFailure).
     private var mainTurnEndedAt: TimeInterval = 0
     /// A Stop hook kept a turn of this conversation going after its Stop
@@ -120,7 +124,7 @@ struct AgentStatusMachine {
     private var turnEndQuestionIsBehind = false
     /// The last new conversation in this process, or its end: a quick
     /// answer never crosses one (`acceptsQuickAnswer`).
-    private var conversationChangedAt: TimeInterval = 0
+    private(set) var conversationChangedAt: TimeInterval = 0
     /// Start of the current turn (epoch seconds): UserPromptSubmit, else
     /// the first turn event seen (a turn already running at launch). Nil
     /// between turns. Drives the "working · 12m" display.
@@ -546,6 +550,7 @@ struct AgentStatusMachine {
             closeDialogs { event.sessionID == nil || $0.sessionID == event.sessionID }
             lastAttentionReason = nil
             hookAgent = nil
+            hasBackgroundWork = false
             turnFailure = nil
             // The exit was a clean one after all.
             midTurnExit = nil
@@ -753,14 +758,17 @@ struct AgentStatusMachine {
             settleQuietTurnEnd(isUserFocused: isUserFocused, outcome: &outcome)
         }
         askedQuestion = nil
+        if event.emitterProcess != turnEmitter { hasBackgroundWork = false }
         turnEmitter = event.emitterProcess
+        if event.agentID == nil, let listed = event.hasBackgroundWork { hasBackgroundWork = listed }
         mainTurnEndedAt = now
         turnEndQuestionIsBehind = false
         mainTurnEndIsLast = event.stopHookActive == true || !stopHooksKeepGoing
         mainTurnEndAsks = false
         turnFailure = event.name == .stopFailure
             ? AgentTurnFailure(
-                kind: event.errorKind, detail: event.detail, failedAt: now, emitter: event.emitterProcess
+                kind: event.errorKind, detail: event.detail, failedAt: now, emitter: event.emitterProcess,
+                reachedUsageLimit: event.reachedUsageLimit == true
             )
             : nil
         let reason = turnFailure?.reason ?? .turnFinished
@@ -1949,6 +1957,7 @@ struct AgentStatusMachine {
         turnEndedAt = 0
         codexTurnEnds = [:]
         turnEmitter = nil
+        hasBackgroundWork = false
         mainTurnEndedAt = 0
         stopHooksKeepGoing = false
         mainTurnEndIsLast = true

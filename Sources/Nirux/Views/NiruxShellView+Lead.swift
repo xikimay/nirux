@@ -112,7 +112,7 @@ extension NiruxShellView {
     /// conversation starts in its column as a new Lead's does, with the
     /// space's launch options now. The same agent UUID keeps it its tasks'
     /// Mission parent.
-    func requestRestartLead(spaceID: String, handover: [String] = [], stillApplies: () -> Bool = { true }) {
+    func requestRestartLead(spaceID: String, agent: CodingAgent? = nil, handover: [String] = [], stillApplies: () -> Bool = { true }) {
         guard let lead = leadWorkspace(inSpace: spaceID) else { return }
         guard lead.leadTerminal?.isRestartingShell != true else { return showToast("The Lead is restarting.") }
         let space = profiles.first { $0.id == spaceID }?.name ?? spaceID
@@ -122,7 +122,7 @@ extension NiruxShellView {
         let live = lead.leadTerminal?.liveAgent(snapshot: snapshot)
         let defaults = SpaceDefaultsStore.defaults(forSpace: spaceID)
         let running = pty?.runningAgent(snapshot: snapshot)
-        let initial = running.flatMap { CodingAgent.leadAgents.contains($0) ? $0 : nil } ?? defaults.preferredLeadAgent
+        let initial = agent ?? running.flatMap { CodingAgent.leadAgents.contains($0) ? $0 : nil } ?? defaults.preferredLeadAgent
         let agents = CodingAgent.leadAgents
         let picker = NSPopUpButton(frame: .zero, pullsDown: false)
         for agent in agents {

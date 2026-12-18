@@ -86,6 +86,9 @@ public struct QuotaLimit: Equatable, Sendable {
     public var length: TimeInterval
     public var latest: QuotaReading
     public var forecast: QuotaForecast
+    /// The last time its window is known to have had room, else its first
+    /// reading: an earlier failure owes nothing to a limit full since.
+    public var hadRoomAt: TimeInterval
 
     /// Stable across readings: what `previous` forecasts are found by.
     public var id: String { "\(agent.rawValue).\(Int(length))" }
@@ -96,6 +99,8 @@ public struct QuotaLimit: Equatable, Sendable {
         self.agent = agent
         self.length = length
         self.latest = latest
+        let window = readings.filter { abs($0.resetsAt - latest.resetsAt) <= QuotaPace.sameWindow && $0.time <= latest.time }
+        hadRoomAt = window.filter { $0.usedPercent < 100 }.map(\.time).max() ?? window.map(\.time).min() ?? latest.time
         forecast = QuotaPace.forecast(readings, span: QuotaPace.span(forWindowOf: length), now: now, previous: previous)
     }
 

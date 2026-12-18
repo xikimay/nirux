@@ -125,6 +125,11 @@ final class NiruxShellView: NSView {
     var turnOnTurnReading: (() -> Bool)?
     /// "Compact at turn end" waiting for its claude to rest: column ID → task ID.
     var compactsAtTurnEnd: [UUID: String] = [:]
+    /// Tasks on their way to the other agent at a plan limit, by task ID.
+    var quotaHandoffs: [String: QuotaHandoffProgress] = [:]
+    /// The spaces that continue at a plan limit by themselves (`refreshTaskBudgets`).
+    var handoffSpaces: Set<String> = []
+    var quotaHandoffLog = QuotaHandoffLog()
     /// The title bar's limits, held forecasts included, and the folder of
     /// their readings log, while the option is on: the Usage window's.
     var usageWindowQuota: (() -> (standings: [PlanStanding], readings: String)?)?

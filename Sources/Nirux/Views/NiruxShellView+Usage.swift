@@ -20,12 +20,13 @@ extension NiruxShellView {
         monitor.start()
     }
 
-    /// Each space's task budget, read as each usage report lands: the
-    /// sidebar asks several times a second, and the setting is on disk.
+    /// Each space's task budget, and whether it continues at a plan limit,
+    /// read as each usage report lands: the sidebar asks several times a
+    /// second, and the settings are on disk.
     func refreshTaskBudgets() {
-        taskBudgets = Dictionary(workspaceStore.profiles.compactMap { profile in
-            SpaceDefaultsStore.defaults(forSpace: profile.id).weeklyTaskBudget.map { (profile.id, $0) }
-        }) { first, _ in first }
+        let defaults = workspaceStore.profiles.map { ($0.id, SpaceDefaultsStore.defaults(forSpace: $0.id)) }
+        taskBudgets = Dictionary(defaults.compactMap { id, defaults in defaults.weeklyTaskBudget.map { (id, $0) } }) { first, _ in first }
+        handoffSpaces = Set(defaults.filter(\.1.continuesAtPlanLimit).map(\.0))
         updateSidebar()
     }
 
@@ -118,7 +119,7 @@ extension NiruxShellView {
     /// "Compact at turn end" for a claude at work with a heavy context.
     private func burnActions(of workspace: WorkspaceState, usage: SidebarTaskUsage?, queued: Bool, snapshot: ProcessSnapshot) -> [QuotaBurnRow.Action] {
         let info = sidebar.lastInfos.first { $0.id == workspace.id }
-        var actions: [QuotaBurnRow.Action] = []
+        var actions: [QuotaBurnRow.Action] = handoffOffer(of: workspace, snapshot: snapshot).map { [.handoff($0)] } ?? []
         for (index, column) in workspace.columns.enumerated() {
             if let offer = info?.columns.first(where: { $0.index == index })?.contextOffer {
                 actions += offer.choices.map { .contextOffer($0, column: column.id) }
@@ -157,6 +158,8 @@ extension NiruxShellView {
             takeContextOffer(choice, workspaceIndex: index, columnIndex: column)
         case .budget(let choice):
             takeBudgetChoice(choice, workspaceID: workspaceID)
+        case .handoff(let offer):
+            takeQuotaHandoff(offer, of: workspace)
         case .compactAtTurnEnd(let columnID):
             guard workspace.columns.contains(where: { $0.id == columnID }) else { return }
             compactsAtTurnEnd[columnID] = workspaceID
