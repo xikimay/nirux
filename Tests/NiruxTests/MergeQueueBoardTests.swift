@@ -369,14 +369,219 @@ final class MergeQueueBoardTests: XCTestCase {
 
     // MARK: - The details read
 
+    private static let base = "f7c2ef20ef5be796a5bd101820cf87a92b01eb7e"
+
+    private func page(_ number: Int, head: String, count: Int, offset: Int, added: Int = 0) -> String {
+        let end = min(offset + 100, count)
+        let nodes = (offset..<end).map { index in
+            let type = index < added ? "ADDED" : "MODIFIED"
+            return #"{"path":"Sources/\#(number)/\#(index).swift","changeType":"\#(type)"}"#
+        }
+        return """
+        {"data":{"repository":{"pullRequest":{"number":\(number),"title":"Change","headRefOid":"\(head)",
+        "baseRefName":"main","baseRefOid":"\(Self.base)","changedFiles":\(count),"files":{
+        "pageInfo":{"hasNextPage":\(end < count),"endCursor":"cursor-\(end)"},"nodes":[\(nodes.joined(separator: ","))]}}}}}
+        """
+    }
+
+    private func revision(_ number: Int, head: String, count: Int) -> String {
+        """
+        {"number":\(number),"headRefOid":"\(head)","baseRefName":"main","baseRefOid":"\(Self.base)","changedFiles":\(count)}
+        """
+    }
+
+    private func readFiles(_ number: Int, gh: ScriptedGH, cadence: MergeQueue.Cadence = .train) throws -> MergeQueue.PullRequestDetails {
+        let client = GitHubCLIQueueClient(gh: gh.run)
+        let result = try client.read(.pullRequestDetails(number, cadence: cadence), settings: MQ.settings()).get()
+        guard case .pullRequestDetails(let details) = result else { throw GitHub.CLI.Failure.unreadable("details") }
+        return details
+    }
+
+    @MainActor
+    func testLeadStartsAndAddsTheLargePullRequestsOnTheSameBase() throws {
+        var world = MQ.World()
+        world.mainTip = Self.base
+        world.unscriptedComposition = .notFetched("offline")
+        for (number, head, count, added) in [
+            (1225, "9590346f21b89ab1ddc34936fb961b8b24fed6bc", 116, 15),
+            (1227, "7ce1b17cb2627cf8b5b5dcb0ed8e25de5931a856", 129, 23),
+            (1226, "282a8699aa81c25e14453800281399233936e67c", 136, 26)
+        ] {
+            let gh = ScriptedGH()
+            for offset in [0, 100] {
+                gh.answer(prefix: ["api", "graphql"], containing: offset == 0 ? "changedFiles" : "after=cursor-100",
+                          stdout: page(number, head: head, count: count, offset: offset, added: added))
+            }
+            gh.answer(prefix: ["api", "--hostname", "github.com", "repos/acme/widgets/pulls/\(number)"],
+                      stdout: revision(number, head: head, count: count))
+            world.pullRequests[number] = MQ.pullRequest(number, head: head, baseOid: Self.base)
+            world.details[number] = try readFiles(number, gh: gh)
+            XCTAssertEqual(world.details[number]?.files.count, count)
+            world.checks[head] = MQ.checks(MQ.checkRun(id: number))
+        }
+        let client = FakeQueueClient(world: world)
+        let queue = controller(client)
+        defer { queue.stop() }
+        func reading(_ numbers: [Int]) -> MergeQueue.ConfirmationReading {
+            var reading = MergeQueueController.fetchConfirmation(
+                settings: MQ.settings(postMergeWorkflow: nil), numbers: numbers, cadence: .train, isDryRun: false, client: client, folders: [],
+                inspect: { _, _, _, _, _ in .success(MergeQueue.LocalInspection()) }
+            ).reading
+            for index in reading.candidates.indices { reading.candidates[index].local = MergeQueue.LocalState() }
+            return reading
+        }
+        let group = reading([1225, 1227, 1226])
+        for cadence in [MergeQueue.Cadence.standard, .expressDisjoint, .batchPostMerge] {
+            XCTAssertNotNil(group.leadStartRefusal(confirmation: MergeQueue.confirmation(group), numbers: [1225, 1227, 1226], cadence: cadence))
+        }
+        let blockers: [(inout MergeQueue.ConfirmationReading.Candidate) -> Void] = [
+            { $0.details?.number = 1227 }, { $0.details?.head = MQ.sha("f") }, { $0.details?.baseCommit = nil },
+            { $0.details?.baseCommit = MQ.sha("b") }, { $0.details?.changedFiles = 115 }, { $0.details?.allPathsKnown = false },
+            { $0.pullRequest?.baseOid = nil },
+            { $0.comparison = .some(.init(status: "ahead", aheadBy: 1, behindBy: 0, baseCommit: MQ.sha("b"))) },
+            { $0.details?.movedFrom = [".github/workflows/old.yml"] }
+        ]
+        for block in blockers {
+            var blocked = group
+            block(&blocked.candidates[0])
+            let sheet = MergeQueue.confirmation(blocked)
+            XCTAssertTrue(sheet.canStart)
+            XCTAssertNotNil(blocked.leadStartRefusal(confirmation: sheet, numbers: [1225, 1227, 1226], cadence: .train,
+                                                     allowWithoutLocalReview: true))
+        }
+        XCTAssertNil(group.leadStartRefusal(confirmation: MergeQueue.confirmation(group), numbers: [1225, 1227, 1226], cadence: .train))
+        XCTAssertNil(queue.startFromLead(reading([1225, 1227]), numbers: [1225, 1227], cadence: .train))
+        var uncertain = reading([1226])
+        uncertain.candidates[0].details?.allPathsKnown = false
+        XCTAssertNotNil(queue.addFromLead(uncertain, numbers: [1226]))
+        XCTAssertEqual(queue.engine?.entries.map(\.number), [1225, 1227])
+        XCTAssertNil(queue.addFromLead(reading([1226]), numbers: [1226]))
+        XCTAssertEqual(queue.engine?.entries.map(\.number), [1225, 1227, 1226])
+    }
+
+    private func scriptedFiles(_ count: Int) -> ScriptedGH {
+        let gh = ScriptedGH()
+        let head = MQ.sha("a")
+        for offset in stride(from: 0, to: count, by: 100) {
+            gh.answer(prefix: ["api", "graphql"], containing: offset == 0 ? "changedFiles" : "after=cursor-\(offset)",
+                      stdout: page(12, head: head, count: count, offset: offset))
+        }
+        gh.answer(prefix: ["api", "--hostname", "github.com", "repos/acme/widgets/pulls/12"],
+                  stdout: revision(12, head: head, count: count))
+        return gh
+    }
+
+    func testOnlyTrainReadsBeyondOnePageAndStopsAtTheLimit() throws {
+        for (count, calls) in [(1, 1), (100, 1), (101, 3), (200, 3), (241, 4), (3000, 31), (3001, 1)] {
+            let gh = scriptedFiles(count)
+            let details = try readFiles(12, gh: gh)
+            XCTAssertEqual(details.allPathsKnown, count <= 3000)
+            XCTAssertEqual(details.hasMoreFiles, count > 3000)
+            XCTAssertEqual(details.files.count, count > 3000 ? 100 : count)
+            XCTAssertEqual(gh.calls.count, calls)
+        }
+        for cadence in [MergeQueue.Cadence.standard, .expressDisjoint, .batchPostMerge] {
+            let gh = scriptedFiles(101)
+            XCTAssertFalse(try readFiles(12, gh: gh, cadence: cadence).allPathsKnown)
+            XCTAssertEqual(gh.calls.count, 1)
+        }
+    }
+
+    func testTrainRequiresConsistentCompletePagesAndAStableRevision() throws {
+        let head = MQ.sha("a")
+        let first = page(12, head: head, count: 201, offset: 0)
+        let second = page(12, head: head, count: 201, offset: 100)
+        let last = page(12, head: head, count: 201, offset: 200)
+        let after = revision(12, head: head, count: 201)
+        let changes = [(head, MQ.sha("b")), (Self.base, MQ.sha("c")), ("main", "other"),
+                       (#""number":12"#, #""number":13"#), (#""changedFiles":201"#, #""changedFiles":202"#)]
+        for (from, to) in changes {
+            let changed = scriptedFiles(201)
+            changed.answer(prefix: ["api", "graphql"], containing: "after=cursor-100",
+                           stdout: second.replacingOccurrences(of: from, with: to))
+            XCTAssertFalse(try readFiles(12, gh: changed).allPathsKnown, from)
+            let moved = scriptedFiles(201)
+            moved.answer(prefix: ["api", "--hostname", "github.com", "repos/acme/widgets/pulls/12"],
+                         stdout: after.replacingOccurrences(of: from, with: to))
+            XCTAssertFalse(try readFiles(12, gh: moved).allPathsKnown, from)
+        }
+        for (offset, bad) in [
+            (0, first.replacingOccurrences(of: "cursor-100", with: "")),
+            (100, second.replacingOccurrences(of: "cursor-200", with: "cursor-100")),
+            (100, second.replacingOccurrences(of: "true", with: "false")),
+            (100, first), (100, last), (100, ""), (100, "{}"),
+            (200, last.replacingOccurrences(of: "cursor-201", with: "cursor-200")),
+            (200, last.replacingOccurrences(of: "false", with: "true")),
+            (200, last.replacingOccurrences(of: "Sources/12/200.swift", with: "")),
+            (200, last.replacingOccurrences(of: "200.swift", with: "0.swift")),
+            (200, last.replacingOccurrences(of: "MODIFIED", with: "UNKNOWN")),
+            (200, last.replacingOccurrences(of: #""data":"#, with: #""errors":[{}],"data":"#))
+        ] {
+            let gh = scriptedFiles(201)
+            gh.answer(prefix: ["api", "graphql"], containing: offset == 0 ? "changedFiles" : "after=cursor-\(offset)", stdout: bad)
+            let details = try readFiles(12, gh: gh)
+            XCTAssertFalse(details.allPathsKnown)
+            XCTAssertTrue(details.hasMoreFiles)
+            XCTAssertLessThanOrEqual(gh.calls.count, 3)
+        }
+        let failed = scriptedFiles(201)
+        failed.answer(prefix: ["api", "graphql"], containing: "after=cursor-100", status: 1, stderr: "gh: Server Error (HTTP 502)")
+        XCTAssertFalse(try readFiles(12, gh: failed).allPathsKnown)
+        XCTAssertEqual(failed.calls.count, 2)
+    }
+
+    func testWorkflowsOnPageTwoIncludeBothSidesOfARename() throws {
+        let head = MQ.sha("a")
+        let workflow = ".github/workflows/test.yml"
+        let second = page(12, head: head, count: 101, offset: 100)
+        let modified = scriptedFiles(101)
+        modified.answer(prefix: ["api", "graphql"], containing: "after=cursor-100",
+                        stdout: second.replacingOccurrences(of: "Sources/12/100.swift", with: workflow))
+        let changed = try readFiles(12, gh: modified)
+        XCTAssertTrue(changed.changesWorkflows)
+
+        let first = (0..<100).map { #"{"filename":"Sources/12/\#($0).swift","status":"modified"}"# }
+        let renamed = #"{"filename":"Sources/12/100.swift","status":"renamed","previous_filename":".github/workflows/test.yml"}"#
+        func readRename(_ file: String) throws -> MergeQueue.PullRequestDetails {
+            let gh = scriptedFiles(101)
+            gh.answer(prefix: ["api", "graphql"], containing: "after=cursor-100",
+                      stdout: second.replacingOccurrences(of: "MODIFIED", with: "RENAMED"))
+            gh.answer(prefix: ["api"], containing: "/files?per_page=100&page=1", stdout: "[\(first.joined(separator: ","))]")
+            gh.answer(prefix: ["api"], containing: "/files?per_page=100&page=2", stdout: "[\(file)]")
+            return try readFiles(12, gh: gh)
+        }
+        let moved = try readRename(renamed)
+        XCTAssertEqual(moved.movedFrom, [workflow])
+        for details in [changed, moved] {
+            XCTAssertTrue(details.allPathsKnown)
+            var candidate = MergeQueue.ConfirmationReading.Candidate(number: 12)
+            candidate.pullRequest = MQ.pullRequest(12, head: head, baseOid: Self.base)
+            candidate.comparison = .some(.init(status: "ahead", aheadBy: 1, behindBy: 0, baseCommit: Self.base))
+            candidate.checks = MQ.checks()
+            candidate.details = details
+            XCTAssertEqual(MergeQueue.strictCandidateRefusal(for: [candidate], settings: MQ.settings(), cadence: .train),
+                           "#12 changes \(workflow).")
+        }
+        for file in ["", first[0], renamed + "," + renamed,
+                     renamed.replacingOccurrences(of: workflow, with: ""),
+                     renamed.replacingOccurrences(of: workflow, with: "Sources/12/0.swift"),
+                     renamed.replacingOccurrences(of: "100.swift", with: "101.swift"),
+                     #"{"filename":"Sources/12/100.swift","status":"modified"}"#] {
+            XCTAssertFalse(try readRename(file).allPathsKnown, file)
+        }
+    }
+
     func testFileEvidenceIncludesTheHeadAndRejectsRenamesMissingPathsAndShortPages() throws {
         let head = MQ.sha("a")
         for (type, count, known) in [("ADDED", 1, true), ("RENAMED", 1, false), ("", 1, false), ("MODIFIED", 2, false)] {
             let json = """
-            {"data":{"repository":{"pullRequest":{"title":"Change","headRefOid":"\(head)","baseRefName":"main","changedFiles":\(count),
+            {"data":{"repository":{"pullRequest":{"number":12,"baseRefOid":"\(Self.base)","title":"Change",
+            "headRefOid":"\(head)","baseRefName":"main","changedFiles":\(count),
             "files":{"pageInfo":{"hasNextPage":false},"nodes":[{"path":"new.swift","changeType":"\(type)"}]}}}}}
             """
-            let details = try XCTUnwrap(MergeQueue.parsePullRequestDetails(Data(json.utf8)))
+            let gh = ScriptedGH()
+            gh.answer(prefix: ["api", "graphql"], stdout: json)
+            let details = try readFiles(12, gh: gh)
             XCTAssertEqual(details.head, head)
             XCTAssertEqual(details.baseBranch, "main")
             XCTAssertEqual(details.allPathsKnown, known)
@@ -387,49 +592,61 @@ final class MergeQueueBoardTests: XCTestCase {
     func testARenamedFilesOldPathComesFromRESTsListWhenThatListIsWholeAndOfTheSameHead() throws {
         let head = MQ.sha("a")
         let json = """
-        {"data":{"repository":{"pullRequest":{"title":"Follow","headRefOid":"\(head)","baseRefName":"main","changedFiles":3,
+        {"data":{"repository":{"pullRequest":{"number":12,"baseRefOid":"\(Self.base)","title":"Follow",
+        "headRefOid":"\(head)","baseRefName":"main","changedFiles":3,
         "files":{"pageInfo":{"hasNextPage":false},"nodes":[{"path":"Apps/iOS/Nirux/Model/OwnerCheck.swift","changeType":"RENAMED"},
         {"path":"Apps/iOS/Nirux/Model/TaskList.swift","changeType":"RENAMED"},{"path":"README.md","changeType":"MODIFIED"}]}}}}}
         """
-        let details = try XCTUnwrap(MergeQueue.parsePullRequestDetails(Data(json.utf8)))
+        func completing(_ files: String, headAfter: String?) throws -> MergeQueue.PullRequestDetails {
+            let gh = ScriptedGH()
+            gh.answer(prefix: ["api", "graphql"], stdout: json)
+            gh.answer(prefix: ["api"], containing: "/files?", stdout: files)
+            if let headAfter {
+                gh.answer(prefix: ["api", "--hostname", "github.com", "repos/acme/widgets/pulls/12"],
+                          stdout: revision(12, head: headAfter, count: 3))
+            }
+            return try readFiles(12, gh: gh)
+        }
+        let details = try completing("", headAfter: nil)
         XCTAssertFalse(details.allPathsKnown)
-        func files(_ entries: [String]) -> Data { Data("[\(entries.joined(separator: ","))]".utf8) }
+        func files(_ entries: [String]) -> String { "[\(entries.joined(separator: ","))]" }
         let owner = #"{"filename":"Apps/iOS/Nirux/Model/OwnerCheck.swift","previous_filename":"Apps/iOS/Nirux/OwnerCheck.swift","status":"renamed"}"#
         let list = #"{"filename":"Apps/iOS/Nirux/Model/TaskList.swift","previous_filename":"Apps/iOS/Nirux/TaskList.swift","status":"renamed"}"#
         let readme = #"{"filename":"README.md","previous_filename":null,"status":"modified"}"#
-        let whole = MergeQueue.completing(details, files: files([owner, list, readme]), headAfter: head)
+        let whole = try completing(files([owner, list, readme]), headAfter: head)
         XCTAssertTrue(whole.allPathsKnown)
         XCTAssertEqual(whole.movedFrom, ["Apps/iOS/Nirux/OwnerCheck.swift", "Apps/iOS/Nirux/TaskList.swift"])
         XCTAssertEqual(whole.paths.count, 5)
         XCTAssertFalse(whole.changesWorkflows)
-        let fromWorkflows = #"{"filename":"README.md","previous_filename":".github/workflows/old.yml","status":"renamed"}"#
-        XCTAssertTrue(MergeQueue.completing(details, files: files([owner, list, fromWorkflows]), headAfter: head).changesWorkflows)
+        let fromWorkflows = owner.replacingOccurrences(of: "Apps/iOS/Nirux/OwnerCheck.swift", with: ".github/workflows/old.yml")
+        XCTAssertTrue(try completing(files([fromWorkflows, list, readme]), headAfter: head).changesWorkflows)
 
-        let unchanged: [(String, Data, String?)] = [
+        let unchanged: [(String, String, String?)] = [
             ("a head that moved meanwhile", files([owner, list, readme]), MQ.sha("b")),
             ("no head read after", files([owner, list, readme]), nil),
             ("a file missing", files([owner, list]), head),
             ("another file", files([owner, list, #"{"filename":"LICENSE","status":"modified"}"#]), head),
             ("a file twice", files([owner, owner, readme]), head),
+            ("a source twice", files([owner, list.replacingOccurrences(of: "Nirux/TaskList", with: "Nirux/OwnerCheck"), readme]), head),
             ("a rename without its old path",
              files([owner, #"{"filename":"Apps/iOS/Nirux/Model/TaskList.swift","status":"renamed"}"#, readme]), head),
             ("a status Nirux doesn’t know", files([owner, list, #"{"filename":"README.md","status":"unmerged"}"#]), head),
-            ("not a list", Data(#"{"message":"Server Error"}"#.utf8), head),
+            ("not a list", #"{"message":"Server Error"}"#, head),
         ]
         for (name, data, after) in unchanged {
-            XCTAssertEqual(MergeQueue.completing(details, files: data, headAfter: after), details, name)
+            XCTAssertEqual(try completing(data, headAfter: after), details, name)
         }
-        let long = MergeQueue.PullRequestDetails(title: "Follow", files: details.files, hasMoreFiles: true, head: head, baseBranch: "main",
-                                                 changedFiles: 3)
-        XCTAssertEqual(MergeQueue.completing(long, files: files([owner, list, readme]), headAfter: head), long, "more than a page of files")
     }
 
     func testTheDetailsQueryReadsTheTitleAndFilesAndFailsClosed() throws {
         let json = """
-        {"data":{"repository":{"pullRequest":{"title":"Fix the nightly","files":{"pageInfo":{"hasNextPage":true},
-        "nodes":[{"path":".github/workflows/nightly.yml"},{"path":"README.md"}]}}}}}
+        {"data":{"repository":{"pullRequest":{"number":12,"headRefOid":"\(MQ.sha("a"))","baseRefName":"main",
+        "baseRefOid":"\(Self.base)","changedFiles":101,"title":"Fix the nightly","files":{"pageInfo":{"hasNextPage":true},
+        "nodes":[{"path":".github/workflows/nightly.yml","changeType":"MODIFIED"},{"path":"README.md","changeType":"ADDED"}]}}}}}
         """
-        let details = try XCTUnwrap(MergeQueue.parsePullRequestDetails(Data(json.utf8)))
+        let gh = ScriptedGH()
+        gh.answer(prefix: ["api", "graphql"], stdout: json)
+        let details = try readFiles(12, gh: gh)
         XCTAssertEqual(details.title, "Fix the nightly")
         XCTAssertEqual(details.files, [".github/workflows/nightly.yml", "README.md"])
         XCTAssertTrue(details.hasMoreFiles)

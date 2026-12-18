@@ -46,8 +46,16 @@ extension MergeQueue {
             guard let details = candidate.details, details.head == pr.headOid, details.baseBranch == settings.baseBranch else {
                 return "The changed files for the confirmed head of #\(number) are unknown."
             }
-            guard !details.hasMoreFiles, details.files.count <= PullRequestDetails.maxFiles else {
+            guard !details.hasMoreFiles, cadence == .train || details.files.count <= PullRequestDetails.maxFiles else {
                 return "#\(number) changes more than \(PullRequestDetails.maxFiles) files."
+            }
+            if cadence == .train {
+                guard (1...PullRequestDetails.trainLimit).contains(details.files.count), details.changedFiles == details.files.count,
+                      details.number == number, pr.number == number, let base = details.baseCommit, base == pr.baseOid,
+                      base == candidates.first?.pullRequest?.baseOid,
+                      case .some(.some(let comparison)) = candidate.comparison, comparison.baseCommit == base else {
+                    return "The changed files for the confirmed base of #\(number) are unknown."
+                }
             }
             guard details.allPathsKnown else { return "GitHub didn’t identify every changed path for #\(number)." }
             for path in details.paths {

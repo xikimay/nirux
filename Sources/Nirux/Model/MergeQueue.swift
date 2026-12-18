@@ -218,7 +218,7 @@ extension MergeQueue {
         case pullRequest(Int)
         /// Its title and the files it changes: the confirmation sheet's
         /// only; the engine never asks.
-        case pullRequestDetails(Int)
+        case pullRequestDetails(Int, cadence: Cadence = .standard)
         /// The check runs and commit statuses of a commit.
         case checks(String)
         /// REST `compare/{base}...{head}`: each a branch or a commit.
@@ -395,6 +395,7 @@ extension MergeQueue {
         let headRefName: String
         let headOid: String
         let baseRefName: String
+        var baseOid: String?
         /// Nil when GitHub no longer knows it (a deleted fork).
         let headRepository: GitHubRepository?
         /// MERGEABLE, CONFLICTING or UNKNOWN (GitHub is computing it).
@@ -412,7 +413,7 @@ extension MergeQueue {
     /// snapshot (section 4).
     struct PullRequestDetails: Equatable, Sendable {
         let title: String
-        /// The paths it changes, at most `maxFiles`.
+        /// Destinations, one per changed file.
         let files: [String]
         /// It changes more files than `files` holds.
         let hasMoreFiles: Bool
@@ -421,10 +422,13 @@ extension MergeQueue {
         var allPathsKnown = false
         /// How many files GitHub counts as changed.
         var changedFiles: Int?
+        var number: Int?
+        var baseCommit: String?
         /// The paths its renames took files from: changed as much as `files`.
         var movedFrom: [String] = []
 
         static let maxFiles = 100
+        static let trainLimit = 3_000
 
         /// Every path it changes, a renamed file's old one included.
         var paths: [String] { files + movedFrom }

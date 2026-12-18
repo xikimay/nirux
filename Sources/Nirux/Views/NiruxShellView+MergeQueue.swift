@@ -377,7 +377,9 @@ extension NiruxShellView {
         mergeQueueConfirmation = panel
         panel.show(attachedTo: window, repository: settings.repository, baseBranch: settings.baseBranch)
         renderMergeQueueBoards()
-        let reading = controller.readConfirmation(settings: settings, numbers: numbers) { [weak panel, weak controller] reading in
+        let reading = controller.readConfirmation(
+            settings: settings, numbers: numbers, cadence: joins ? .train : cadence
+        ) { [weak panel, weak controller] reading in
             guard let panel, panel.isShown else { return }
             // Merged or closed: they can never join, and may have no row
             // left to remove them from.

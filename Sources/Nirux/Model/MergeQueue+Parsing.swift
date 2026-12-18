@@ -81,6 +81,7 @@ extension MergeQueue {
             headRefName: headRefName,
             headOid: headOid,
             baseRefName: baseRefName,
+            baseOid: GitHub.objectID(json["baseRefOid"]),
             headRepository: headRepository,
             mergeable: (json["mergeable"] as? String)?.uppercased() ?? "UNKNOWN",
             hasAutoMerge: !(autoMerge is NSNull),
@@ -91,54 +92,105 @@ extension MergeQueue {
         )
     }
 
-    /// The details query: a missing field is unreadable, not "no file".
-    static func parsePullRequestDetails(_ data: Data) -> PullRequestDetails? {
-        guard let json = GitHub.dig(object(data), "data", "repository", "pullRequest") as? [String: Any],
-              let title = json["title"] as? String,
-              let nodes = GitHub.dig(json, "files", "nodes") as? [[String: Any]],
-              let hasMore = GitHub.dig(json, "files", "pageInfo", "hasNextPage") as? Bool
-        else { return nil }
-        let files = nodes.compactMap { $0["path"] as? String }
-        guard files.count == nodes.count else { return nil }
-        let count = json["changedFiles"] as? Int
-        let allPathsKnown = count == files.count && nodes.allSatisfy { node in
-            guard let path = node["path"] as? String, !path.isEmpty, let type = node["changeType"] as? String else { return false }
-            // A rename includes its destination only.
-            return ["ADDED", "MODIFIED", "DELETED"].contains(type)
-        }
-        return PullRequestDetails(title: title, files: files, hasMoreFiles: hasMore || (count ?? 0) > PullRequestDetails.maxFiles,
-                                  head: GitHub.objectID(json["headRefOid"]), baseBranch: json["baseRefName"] as? String,
-                                  allPathsKnown: allPathsKnown, changedFiles: count)
+    struct FileRevision: Decodable, Equatable {
+        let number: Int
+        let headRefOid: String
+        let baseRefName: String
+        let baseRefOid: String
+        let changedFiles: Int
     }
 
-    /// `details` with the old path of each renamed file, every path then
-    /// known: from REST's list of the pull request's files (the files
-    /// filter's `{filename, previous_filename, status}`), when that list is
-    /// whole, names the same files and the head was the same after it as
-    /// before. Anything else leaves `details` as GraphQL gave it.
-    static func completing(_ details: PullRequestDetails, files data: Data, headAfter: String?) -> PullRequestDetails {
-        guard !details.allPathsKnown, !details.hasMoreFiles, let head = details.head, head == headAfter,
-              let list = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]],
-              list.count == details.files.count, details.changedFiles == list.count
-        else { return details }
-        var names: [String] = []
-        var movedFrom: [String] = []
-        for file in list {
-            guard let name = file["filename"] as? String, !name.isEmpty, let status = file["status"] as? String else { return details }
-            names.append(name)
-            switch status {
-            case "added", "modified", "removed", "changed", "copied": continue
-            case "renamed":
-                guard let old = file["previous_filename"] as? String, !old.isEmpty else { return details }
-                movedFrom.append(old)
-            default: return details
+    struct FilePage: Decodable {
+        struct Node: Decodable {
+            let path: String
+            let changeType: String
+
+            var restStatus: String? {
+                switch changeType {
+                case "ADDED": "added"
+                case "MODIFIED": "modified"
+                case "DELETED": "removed"
+                case "RENAMED": "renamed"
+                default: nil
+                }
             }
         }
-        guard Set(names) == Set(details.files), Set(names).count == names.count else { return details }
-        var completed = details
-        completed.movedFrom = movedFrom
-        completed.allPathsKnown = true
-        return completed
+
+        struct PageInfo: Decodable {
+            let hasNextPage: Bool
+            let endCursor: String?
+        }
+
+        struct Files: Decodable {
+            let nodes: [Node]
+            let pageInfo: PageInfo
+        }
+
+        let revision: FileRevision
+        let title: String
+        let files: Files
+
+        private enum CodingKeys: CodingKey { case title, files }
+
+        init(from decoder: Decoder) throws {
+            revision = try FileRevision(from: decoder)
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            title = try fields.decode(String.self, forKey: .title)
+            files = try fields.decode(Files.self, forKey: .files)
+        }
+
+        func details(nodes: [Node], allPathsKnown: Bool, movedFrom: [String] = []) -> PullRequestDetails {
+            let more = files.pageInfo.hasNextPage || revision.changedFiles > PullRequestDetails.maxFiles
+            return PullRequestDetails(
+                title: title, files: nodes.map(\.path), hasMoreFiles: !allPathsKnown && more,
+                head: GitHub.objectID(revision.headRefOid), baseBranch: revision.baseRefName,
+                allPathsKnown: allPathsKnown, changedFiles: revision.changedFiles, number: revision.number,
+                baseCommit: GitHub.objectID(revision.baseRefOid), movedFrom: movedFrom
+            )
+        }
+    }
+
+    static func parsePullRequestDetails(_ data: Data) -> FilePage? {
+        struct Response: Decodable {
+            struct Payload: Decodable {
+                struct Repository: Decodable { let pullRequest: FilePage }
+                let repository: Repository
+            }
+            let data: Payload
+            struct GraphQLError: Decodable { let message: String }
+            let errors: [GraphQLError]?
+        }
+        guard let response = try? JSONDecoder().decode(Response.self, from: data), response.errors == nil else { return nil }
+        return response.data.repository.pullRequest
+    }
+
+    struct RESTFile: Decodable {
+        let filename: String
+        let previousFilename: String?
+        let status: String
+    }
+
+    static func validFilePath(_ path: String) -> Bool {
+        !path.isEmpty && !path.utf8.contains(0) && path.split(separator: "/", omittingEmptySubsequences: false)
+            .allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
+    }
+
+    /// REST alone names the source of a rename. Match by path, since the two APIs can order files differently.
+    static func renameSources(_ files: [RESTFile], matching nodes: [FilePage.Node]) -> [String]? {
+        var expected: [String: String] = [:]
+        for node in nodes {
+            guard let status = node.restStatus, expected.updateValue(status, forKey: node.path) == nil else { return nil }
+        }
+        var sources: [String] = []
+        var paths = Set(expected.keys)
+        for file in files {
+            guard expected.removeValue(forKey: file.filename) == file.status else { return nil }
+            if file.status == "renamed" {
+                guard let old = file.previousFilename, validFilePath(old), paths.insert(old).inserted else { return nil }
+                sources.append(old)
+            } else if file.previousFilename != nil { return nil }
+        }
+        return expected.isEmpty ? sources : nil
     }
 
     /// The checks query: every suite's latest check runs, and the commit
