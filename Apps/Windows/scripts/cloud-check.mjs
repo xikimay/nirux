@@ -3,8 +3,10 @@ import { once } from 'node:events'
 import { readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
+import { cloudTrace } from './cloud-trace.mjs'
 
 export async function cloudCheck(state) {
+  const trace = cloudTrace(state)
   const commands = []
   const devices = ['dev_9000000001', 'dev_0000000001'].map(id => ({
     id, name: 'Test iPhone', state: 'approved', approvedAt: '2026-12-10T10:00:00.000Z'
@@ -20,6 +22,7 @@ export async function cloudCheck(state) {
     { type: 'wait.opened', data: { wait: 'route-' + index } }
   ].map((event, i) => ({ ...event, taskId: task.id, seq: i + 1 })))
   const server = createServer(async (req, res) => {
+    trace.request(req.url, res)
     res.setHeader('content-type', 'application/json')
     const send = body => res.end(JSON.stringify(body))
     if (req.headers['cf-access-client-id'] !== 'fixture-owner' || req.headers['cf-access-client-secret'] !== 'fixture-secret')
@@ -62,6 +65,7 @@ export async function cloudCheck(state) {
     return message
   }
   return {
+    trace,
     close: () => server.close(),
     async connect(page) {
       await page.locator('#cloud').click()
