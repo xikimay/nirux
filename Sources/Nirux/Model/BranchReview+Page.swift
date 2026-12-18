@@ -78,6 +78,7 @@ extension BranchReview {
                     artifactLabel = nil
                     switch receipt.provenance {
                     case .ci(let link): (provenance, url) = ("CI", link)
+                    case .junit: (provenance, url) = ("JUnit import", nil)
                     case .local: (provenance, url) = ("Local", nil)
                     case .agent: (provenance, url) = ("Agent", nil)
                     }
