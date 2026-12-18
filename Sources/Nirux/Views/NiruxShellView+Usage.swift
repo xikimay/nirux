@@ -158,8 +158,8 @@ extension NiruxShellView {
             takeContextOffer(choice, workspaceIndex: index, columnIndex: column)
         case .budget(let choice):
             takeBudgetChoice(choice, workspaceID: workspaceID)
-        case .handoff:
-            takeQuotaHandoff(of: workspace)
+        case .handoff(let offer):
+            takeQuotaHandoff(offer, of: workspace)
         case .compactAtTurnEnd(let columnID):
             guard workspace.columns.contains(where: { $0.id == columnID }) else { return }
             compactsAtTurnEnd[columnID] = workspaceID

@@ -257,11 +257,11 @@ extension SidebarView {
     /// same rules, for the same task and button.
     static func handoffClick(
         pressed: SidebarHitRegion, released: SidebarHitRegion?, clickCount: Int, armedAtPress: Bool, armedAtRelease: Bool
-    ) -> Int? {
+    ) -> (workspaceIndex: Int, offer: SidebarHandoffOffer)? {
         guard clickCount == 1, armedAtPress, armedAtRelease, let released,
-              case .handoffOffer = pressed, case let .handoffOffer(workspaceIndex, _) = released,
+              case .handoffOffer = pressed, case let .handoffOffer(workspaceIndex, offer) = released,
               armedButtonKey(for: pressed) == armedButtonKey(for: released) else { return nil }
-        return workspaceIndex
+        return (workspaceIndex, offer)
     }
 
     /// The row and question whose Not Now or Allow a click presses, if
@@ -459,12 +459,12 @@ extension SidebarView {
         ) {
             lastButtonActionAt = time
             onWorkspaceAction?(.wakeNow, workspaceIndex)
-        } else if let workspaceIndex = Self.handoffClick(
+        } else if let handoff = Self.handoffClick(
             pressed: pressed, released: released, clickCount: clickCount,
             armedAtPress: armedAtPress, armedAtRelease: armedAtRelease
         ) {
             lastButtonActionAt = time
-            onWorkspaceAction?(.continueWithOtherAgent, workspaceIndex)
+            onWorkspaceAction?(.continueWithOtherAgent(handoff.offer), handoff.workspaceIndex)
         } else if let talk = Self.talkChoiceClick(
             pressed: pressed, released: released, clickCount: clickCount,
             armedAtPress: armedAtPress, armedAtRelease: armedAtRelease

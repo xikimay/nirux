@@ -28,11 +28,12 @@ final class QuotaHandoffFlowTests: XCTestCase {
             pty.onProgramStatus?(AgentProgramStatus(state: state, kind: nil, message: nil, agent: .codex))
         }
 
-        @MainActor var step: SidebarHandoffOffer.Step? {
-            harness.shell.handoffOffer(of: task, snapshot: ProcessSnapshot())?.step
-        }
+        @MainActor var offer: SidebarHandoffOffer? { harness.shell.handoffOffer(of: task, snapshot: ProcessSnapshot()) }
+        @MainActor var step: SidebarHandoffOffer.Step? { offer?.step }
 
-        @MainActor func press() { harness.shell.takeQuotaHandoff(of: task) }
+        @MainActor func press(file: StaticString = #filePath, line: UInt = #line) throws {
+            harness.shell.takeQuotaHandoff(try XCTUnwrap(offer, file: file, line: line), of: task)
+        }
 
         @MainActor func waitForAgent(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
             harness.waitUntil("\(name) in the task's terminal", file: file, line: line) {
@@ -46,6 +47,18 @@ final class QuotaHandoffFlowTests: XCTestCase {
         harness.shell.usageWindowQuota = { (standings, "") }
     }
 
+    private func worker(_ title: String, _ agent: CodingAgent, _ standIn: AgentStandIn, lead: UIFlowHarness.Lead, in harness: UIFlowHarness) throws -> Worker {
+        let started = try harness.callLeadTool(LeadTools.startTask, ["description": title, "repo": LeadTools.noRepository], lead: lead)
+        XCTAssertFalse(started.isError, started.text)
+        let task = try XCTUnwrap(harness.shell.workspaces.first { $0.title == title })
+        let column = try XCTUnwrap(task.columns.first)
+        let pty = try XCTUnwrap(column.pty)
+        standIn.launch(in: column, as: agent)
+        harness.waitUntil("the original worker") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == agent.rawValue }
+        let process = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
+        return Worker(harness: harness, lead: lead, task: task, column: column, pty: pty, process: process)
+    }
+
     private func withWorker(_ agent: CodingAgent, _ body: @MainActor (Worker) throws -> Void) throws {
         try UIFlowHarness.run { harness in
             let lead = try harness.makeLead()
@@ -54,17 +67,8 @@ final class QuotaHandoffFlowTests: XCTestCase {
                 old.remove()
                 replacement.remove()
             }
-            let title = "Review invoices"
-            let started = try harness.callLeadTool(LeadTools.startTask, ["description": title, "repo": LeadTools.noRepository], lead: lead)
-            XCTAssertFalse(started.isError, started.text)
-            let task = try XCTUnwrap(harness.shell.workspaces.first { $0.title == title })
-            let column = try XCTUnwrap(task.columns.first)
-            let pty = try XCTUnwrap(column.pty)
-            old.launch(in: column, as: agent)
-            harness.waitUntil("the original worker") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == agent.rawValue }
-            let process = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
             harness.restartedAgent = replacement.command(named: agent == .claude ? "codex" : "claude")
-            try body(Worker(harness: harness, lead: lead, task: task, column: column, pty: pty, process: process))
+            try body(try worker("Review invoices", agent, old, lead: lead, in: harness))
         }
     }
 
@@ -86,7 +90,7 @@ final class QuotaHandoffFlowTests: XCTestCase {
             plans(.init(.claude, used: 100), .init(.codex, used: 10), in: harness)
             XCTAssertEqual(worker.step, .now)
             XCTAssertEqual(shell.defaultTaskAgent(forSpace: worker.lead.space), .claude, "the user chose nothing yet")
-            worker.press()
+            try worker.press()
             worker.waitForAgent("codex")
 
             XCTAssertEqual(harness.terminalRestarts.count, 1)
@@ -118,16 +122,16 @@ final class QuotaHandoffFlowTests: XCTestCase {
             plans(.init(.claude, used: 80, step: 5), .init(.codex, used: 10), in: harness)
             worker.hook(.userPromptSubmit)
             XCTAssertEqual(worker.step, .atTurnEnd)
-            worker.press()
+            try worker.press()
             XCTAssertEqual(worker.step, .queued)
-            worker.press()
+            try worker.press()
             XCTAssertEqual(worker.step, .atTurnEnd, "cancelled")
             worker.hook(.stop)
             shell.updateSidebar()
             XCTAssertTrue(harness.terminalRestarts.isEmpty)
 
             worker.hook(.userPromptSubmit)
-            worker.press()
+            try worker.press()
             worker.hook(.stop, inBackground: true)
             shell.updateSidebar()
             XCTAssertEqual(worker.step, .queued, "a command still runs in the background")
@@ -149,13 +153,13 @@ final class QuotaHandoffFlowTests: XCTestCase {
             let (harness, shell) = (worker.harness, worker.harness.shell)
             plans(.init(.claude, used: 100), .init(.codex, used: 10), in: harness)
             worker.hook(.userPromptSubmit)
-            worker.press()
+            try worker.press()
             worker.pty.sendRaw("Keep this")
             worker.hook(.stop)
             shell.updateSidebar()
             XCTAssertTrue(shell.quotaHandoffs.isEmpty)
             XCTAssertEqual(shell.toast?.message, "“Review invoices” didn’t switch to Codex: its prompt holds a draft.")
-            worker.press()
+            try worker.press()
             XCTAssertEqual(shell.toast?.message, "“Review invoices” has an unsent draft. Send or clear it, then continue with Codex.")
             XCTAssertTrue(harness.terminalRestarts.isEmpty)
             XCTAssertTrue(harness.alerts.isEmpty, "no offer to discard it")
@@ -194,7 +198,7 @@ final class QuotaHandoffFlowTests: XCTestCase {
             XCTAssertEqual(worker.step, .retry)
 
             harness.restartedAgent = claude
-            worker.press()
+            try worker.press()
             worker.waitForAgent("claude")
             XCTAssertEqual(harness.terminalRestarts.count, 2)
             XCTAssertNil(worker.step)
@@ -237,6 +241,121 @@ final class QuotaHandoffFlowTests: XCTestCase {
             XCTAssertNil(SpaceDefaultsStore.defaults(forSpace: lead.space).continueAtPlanLimit, "its default writes nothing")
             XCTAssertTrue(shell.handoffSpaces.isEmpty)
             XCTAssertTrue(try launch([:]).hasPrefix("command claude"))
+        }
+    }
+
+    /// A queued switch gives way when its limit resets first or the task
+    /// becomes a kept agent, and a button shown before that does nothing.
+    func testAQueuedSwitchGivesWayOnceItsReasonIsGone() throws {
+        try withWorker(.claude) { worker in
+            let (harness, shell) = (worker.harness, worker.harness.shell)
+            plans(.init(.claude, used: 100), .init(.codex, used: 10), in: harness)
+            worker.hook(.userPromptSubmit)
+            try worker.press()
+            let cancel = try XCTUnwrap(worker.offer)
+            shell.runQuotaHandoffs(snapshot: ProcessSnapshot(), now: Date().timeIntervalSince1970 + 7200)
+            XCTAssertTrue(shell.quotaHandoffs.isEmpty)
+            XCTAssertEqual(shell.toast?.message, "“Review invoices” didn’t switch to Codex: Claude’s limit has reset.")
+
+            let atTurnEnd = try XCTUnwrap(worker.offer)
+            worker.hook(.stop)
+            shell.takeQuotaHandoff(cancel, of: worker.task)
+            shell.takeQuotaHandoff(atTurnEnd, of: worker.task)
+            XCTAssertTrue(harness.terminalRestarts.isEmpty, "neither button offered to switch now")
+            XCTAssertTrue(shell.quotaHandoffs.isEmpty)
+
+            worker.hook(.userPromptSubmit)
+            try worker.press()
+            worker.task.isResident = true
+            worker.hook(.stop)
+            shell.updateSidebar()
+            XCTAssertTrue(shell.quotaHandoffs.isEmpty)
+            XCTAssertTrue(harness.terminalRestarts.isEmpty)
+        }
+    }
+
+    /// A failed turn lists no background work: what an earlier one left may
+    /// still run, so only the user switches, told what it stops.
+    func testAFailedTurnAfterBackgroundWorkLeavesTheChoiceToTheUser() throws {
+        try withWorker(.claude) { worker in
+            let (harness, shell) = (worker.harness, worker.harness.shell)
+            shell.changeSpaceDefaults(spaceID: worker.lead.space) { $0.continueAtPlanLimit = true }
+            shell.refreshTaskBudgets()
+            worker.hook(.stop, inBackground: true)
+            worker.hook(.stopFailure, errorKind: "rate_limit")
+            plans(.init(.claude, used: 100), .init(.codex, used: 10), in: harness)
+            shell.updateSidebar()
+            XCTAssertTrue(harness.terminalRestarts.isEmpty)
+            XCTAssertEqual(worker.step, .unsure)
+            XCTAssertTrue(worker.offer?.toolTip.contains("background commands stop") == true)
+            try worker.press()
+            worker.waitForAgent("codex")
+            XCTAssertEqual(harness.terminalRestarts.count, 1)
+        }
+    }
+
+    /// An error from before the limit filled has another cause.
+    func testAnErrorOlderThanTheFullLimitMovesNothing() throws {
+        try withWorker(.codex) { worker in
+            let (harness, shell) = (worker.harness, worker.harness.shell)
+            shell.changeSpaceDefaults(spaceID: worker.lead.space) { $0.continueAtPlanLimit = true }
+            shell.refreshTaskBudgets()
+            worker.codex(.working)
+            worker.pty.clock = { Date().addingTimeInterval(-600) }
+            worker.codex(.error)
+            worker.pty.clock = { Date() }
+            plans(.init(.codex, used: 100, step: 10), .init(.claude, used: 10), in: harness)
+            shell.updateSidebar()
+            XCTAssertTrue(harness.terminalRestarts.isEmpty)
+            XCTAssertEqual(worker.step, .now, "the user may")
+        }
+    }
+
+    /// Beside another terminal and with no Mission to tell them apart, a
+    /// failed switch still finds its own.
+    func testAFailedSwitchFindsItsTerminalAgain() throws {
+        try withWorker(.claude) { worker in
+            let (harness, shell) = (worker.harness, worker.harness.shell)
+            worker.task.beginTask(at: worker.task.cwd, mission: nil)
+            worker.task.addColumn()
+            let codex = harness.restartedAgent
+            harness.restartedAgent = "exit 19"
+            worker.hook(.userPromptSubmit)
+            worker.hook(.stop)
+            plans(.init(.claude, used: 100), .init(.codex, used: 10), in: harness)
+            try worker.press()
+            harness.waitUntil("the failed launch") { !shell.resumingTasks.contains(worker.task.id) && shell.quotaHandoffs[worker.task.id] != nil }
+            shell.updateSidebar()
+            XCTAssertEqual(worker.step, .retry)
+            harness.restartedAgent = codex
+            try worker.press()
+            worker.waitForAgent("codex")
+            XCTAssertEqual(harness.terminalRestarts.count, 2)
+        }
+    }
+
+    /// One that fails at once runs a pass of its own: the next one still
+    /// starts once.
+    func testTwoQueuedSwitchesEachStartOnce() throws {
+        try withWorker(.claude) { first in
+            let (harness, shell) = (first.harness, first.harness.shell)
+            let standIn = AgentStandIn()
+            defer { standIn.remove() }
+            let second = try worker("Check receipts", .claude, standIn, lead: first.lead, in: harness)
+            plans(.init(.claude, used: 100), .init(.codex, used: 10), in: harness)
+            for worker in [first, second] {
+                worker.hook(.userPromptSubmit)
+                try worker.press()
+            }
+            for worker in [first, second] { worker.hook(.stop) }
+            var tries = 0
+            shell.sideEffects.taskExecutable = { _, _ in
+                tries += 1
+                return nil
+            }
+            shell.updateSidebar()
+            XCTAssertEqual(tries, 2)
+            XCTAssertTrue(shell.quotaHandoffs.isEmpty)
         }
     }
 
@@ -291,7 +410,7 @@ final class QuotaHandoffFlowTests: XCTestCase {
             var chosen: String?
             harness.whileAlertIsUp = { chosen = ($0.accessoryView as? NSPopUpButton)?.titleOfSelectedItem }
             harness.alertResponses = [.alertFirstButtonReturn]
-            worker.press()
+            try worker.press()
             harness.waitUntil("the question") { !harness.alerts.isEmpty }
             XCTAssertTrue(harness.alerts.last?.hasPrefix("Restart the Lead of") == true, harness.alerts.last ?? "")
             XCTAssertTrue(chosen?.hasPrefix("Codex") == true, chosen ?? "")

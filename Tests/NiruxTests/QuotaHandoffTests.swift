@@ -74,7 +74,7 @@ final class QuotaHandoffTests: XCTestCase {
     /// click counts only for that.
     func testTheRowDrawsItsButtonAndTakesItsClick() throws {
         let full = try XCTUnwrap(handoff(.claude, .init(.claude, used: 100), .init(.codex, used: 10)))
-        for step in [SidebarHandoffOffer.Step.now, .atTurnEnd, .queued, .retry, .lead] {
+        for step in [SidebarHandoffOffer.Step.now, .unsure, .atTurnEnd, .queued, .retry, .lead] {
             let offer = SidebarHandoffOffer(workspaceID: "ws", handoff: full, step: step)
             let result = SidebarHandoffBlockRenderer(
                 offer: offer, title: "Fix the parser", workspaceIndex: 0, x: 30, width: 200, top: 100, now: Date(timeIntervalSince1970: now)
@@ -89,18 +89,23 @@ final class QuotaHandoffTests: XCTestCase {
             .handoffOffer(workspaceIndex: index, offer: SidebarHandoffOffer(workspaceID: "ws", handoff: full, step: step))
         }
         func click(_ released: SidebarHitRegion) -> Int? {
-            SidebarView.handoffClick(pressed: region(.now), released: released, clickCount: 1, armedAtPress: true, armedAtRelease: true)
+            SidebarView.handoffClick(pressed: region(.now), released: released, clickCount: 1, armedAtPress: true, armedAtRelease: true)?.workspaceIndex
         }
         XCTAssertEqual(click(region(.now, index: 2)), 2, "wherever its row moved")
         XCTAssertNil(click(region(.queued)), "its button became Cancel meanwhile")
     }
 
     func testAQueuedHandoffWaitsStartsOrGivesWay() {
-        func of(_ moment: QuotaHandoffMoment, isOpen: Bool = true) -> QueuedHandoff { .of(moment, to: .codex, isOpen: isOpen) }
+        guard let handoff = handoff(.claude, .init(.claude, used: 100), .init(.codex, used: 10)) else { return XCTFail("no handoff") }
+        func of(_ moment: QuotaHandoffMoment, isOpen: Bool = true, isPast: Bool = false) -> QueuedHandoff {
+            .of(moment, handoff, isOpen: isOpen, isPast: isPast)
+        }
         XCTAssertEqual(of(.busy), .wait)
         XCTAssertEqual(of(.busy, isOpen: false), .wait)
         XCTAssertEqual(of(.atRest(interrupted: true)), .start)
         XCTAssertEqual(of(.gone), .drop)
+        XCTAssertEqual(of(.busy, isPast: true), .yield("Claude’s limit has reset"))
+        XCTAssertEqual(of(.unsure), .yield("a background command may still run"))
         XCTAssertEqual(of(.draft), .yield("its prompt holds a draft"))
         XCTAssertEqual(of(.asked), .yield("it asks you something first"))
         XCTAssertEqual(of(.atRest(interrupted: false), isOpen: false), .yield("Codex is at its limit too"))
@@ -122,6 +127,13 @@ final class QuotaHandoffTests: XCTestCase {
         XCTAssertFalse(relaunched.take(drifted, taskID: "a", now: now + 60))
         XCTAssertTrue(relaunched.take(next, taskID: "a", now: now + 60), "another window")
         XCTAssertFalse(relaunched.take(first, taskID: "c", now: now + 2 * 3600), "already reset")
+    }
+
+    func testASecretTakesOnlyItsSentenceFromTheHandover() {
+        let token = "ghp_" + String(repeating: "a1B2", count: 9)
+        let kept = TaskResumeHandover.withholdingSecrets("Fix the invoice dates. Use \(token) to push. Keep the format.")
+        XCTAssertEqual(kept, "Fix the invoice dates.\n[withheld: it looks like a secret]\nKeep the format.")
+        XCTAssertEqual(TaskResumeHandover.withholdingSecrets("Fix it. Then push."), "Fix it. Then push.")
     }
 
     func testAStopWithBackgroundWorkHoldsUntilAStopWithoutAny() {

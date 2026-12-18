@@ -64,6 +64,9 @@ enum QuotaHandoffMoment: Equatable {
     case asked
     /// A turn, a tool, a dialog or background work goes on, or Nirux can't tell.
     case busy
+    /// Its last turn failed, and a command an earlier one left in the
+    /// background may still run.
+    case unsure
     case draft
     /// No agent runs there.
     case gone
@@ -73,8 +76,8 @@ enum QuotaHandoffMoment: Equatable {
 enum QuotaHandoffProgress: Equatable {
     /// Starts once the turn in `column` ends.
     case queued(QuotaHandoff, column: UUID)
-    /// The replacement didn't start: offered again from the same agent.
-    case failed(QuotaHandoff)
+    /// The replacement didn't start in `column`: offered again from the same agent.
+    case failed(QuotaHandoff, column: UUID)
 }
 
 /// What a queued handoff does at a sidebar pass. The user chose it: a pace
@@ -83,13 +86,16 @@ enum QueuedHandoff: Equatable {
     /// `yield`: it doesn't happen, and the user hears why.
     case wait, start, drop, yield(String)
 
-    static func of(_ moment: QuotaHandoffMoment, to agent: CodingAgent, isOpen: Bool) -> QueuedHandoff {
-        switch moment {
+    /// `isPast`: the limit it answers has reset.
+    static func of(_ moment: QuotaHandoffMoment, _ handoff: QuotaHandoff, isOpen: Bool, isPast: Bool) -> QueuedHandoff {
+        if isPast, moment != .gone { return .yield("\(QuotaHandoff.name(handoff.from))’s limit has reset") }
+        return switch moment {
         case .busy: .wait
         case .gone: .drop
+        case .unsure: .yield("a background command may still run")
         case .draft: .yield("its prompt holds a draft")
         case .asked: .yield("it asks you something first")
-        case .atRest: isOpen ? .start : .yield("\(QuotaHandoff.name(agent)) is at its limit too")
+        case .atRest: isOpen ? .start : .yield("\(QuotaHandoff.name(handoff.to)) is at its limit too")
         }
     }
 }
@@ -119,7 +125,7 @@ struct QuotaHandoffLog {
 
 /// A row's words for a handoff, and its button.
 struct SidebarHandoffOffer: Hashable {
-    enum Step: Hashable { case now, atTurnEnd, queued, retry, lead }
+    enum Step: Hashable { case now, unsure, atTurnEnd, queued, retry, lead }
 
     let workspaceID: String
     let handoff: QuotaHandoff
@@ -128,7 +134,7 @@ struct SidebarHandoffOffer: Hashable {
     var button: String {
         let name = QuotaHandoff.name(handoff.to)
         return switch step {
-        case .now, .retry: "Continue with \(name)"
+        case .now, .unsure, .retry: "Continue with \(name)"
         case .atTurnEnd: "Continue with \(name) at turn end"
         case .queued: "Cancel"
         case .lead: "Continue with \(name)…"
@@ -141,6 +147,7 @@ struct SidebarHandoffOffer: Hashable {
         switch step {
         case .queued: return "Switches to \(to) when this turn ends"
         case .retry: return "\(to) didn’t start"
+        case .unsure: return "A background command may still run"
         case .now, .atTurnEnd, .lead: break
         }
         if let stopsAt = handoff.stopsAt { return "\(from) stops ≈ \(clock(stopsAt))" }
@@ -154,8 +161,9 @@ struct SidebarHandoffOffer: Hashable {
         if step == .lead {
             return "Restart Lead with \(to): a new conversation that keeps the tasks, their questions, the rules and the brief." + unread
         }
+        let stops = step == .unsure ? " \(from)’s background commands stop, if any still run." : ""
         return "\(to) starts a new conversation in this terminal, with the request, progress and next step. Same branch, changes and "
-            + "pull request; \(to)’s default model and this space’s \(to) permissions. \(from)’s conversation stays in Session History." + unread
+            + "pull request; \(to)’s default model and this space’s \(to) permissions. \(from)’s conversation stays in Session History." + stops + unread
     }
 
     func accessibilityLabel(of title: String) -> String {

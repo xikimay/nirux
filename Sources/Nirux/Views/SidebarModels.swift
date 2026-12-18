@@ -726,7 +726,7 @@ enum WorkspaceSidebarAction {
     /// A kept agent's wake (NiruxShellView+Wakes).
     case wakeNow, cancelWake
     /// Its handoff at a plan limit (NiruxShellView+QuotaHandoff).
-    case continueWithOtherAgent
+    case continueWithOtherAgent(SidebarHandoffOffer)
     /// What it keeps an eye on (NiruxShellView+KeepAnEye).
     case keepAnEye, stopKeepingAnEye
     /// Its question to another agent, by its id; the agents it asks

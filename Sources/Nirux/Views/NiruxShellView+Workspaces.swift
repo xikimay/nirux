@@ -532,8 +532,8 @@ extension NiruxShellView {
         case .whatItKnows:
             showWhatItKnows(workspaces[workspaceIndex])
             return
-        case .continueWithOtherAgent:
-            takeQuotaHandoff(of: workspaces[workspaceIndex])
+        case .continueWithOtherAgent(let offer):
+            takeQuotaHandoff(offer, of: workspaces[workspaceIndex])
             return
         case .wakeNow:
             wakeNow(workspaces[workspaceIndex])

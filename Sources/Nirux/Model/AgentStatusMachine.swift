@@ -97,8 +97,9 @@ struct AgentStatusMachine {
     /// it reports threads the user doesn't see too (a title's, a /side fork's).
     private(set) var codexTurnEnds: [String: TimeInterval] = [:]
     private(set) var turnEmitter: ProcessInstance?
-    /// The last Stop listed work Claude still runs in the background: its
-    /// end starts a turn, whose Stop lists what is left.
+    /// The last Stop of `turnEmitter` listed work Claude still runs in the
+    /// background: its end starts a turn, whose Stop lists what is left. A
+    /// turn that fails lists nothing, so after one it may be over.
     private(set) var hasBackgroundWork = false
     /// Claude's last main-thread turn end (Stop, StopFailure).
     private var mainTurnEndedAt: TimeInterval = 0
@@ -757,6 +758,7 @@ struct AgentStatusMachine {
             settleQuietTurnEnd(isUserFocused: isUserFocused, outcome: &outcome)
         }
         askedQuestion = nil
+        if event.emitterProcess != turnEmitter { hasBackgroundWork = false }
         turnEmitter = event.emitterProcess
         if event.agentID == nil, let listed = event.hasBackgroundWork { hasBackgroundWork = listed }
         mainTurnEndedAt = now

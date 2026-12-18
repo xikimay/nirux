@@ -10,6 +10,7 @@ extension NiruxShellView {
         }
         let agents = terminals.filter { $0.runningOrDeferredAgent(snapshot: snapshot)?.isLaunchable == true }
         if agents.count == 1 { return agents.first }
+        if agents.isEmpty, case .failed(_, let columnID)? = quotaHandoffs[task.id] { return terminals.first { $0.id == columnID } }
         return terminals.count == 1 ? terminals.first : nil
     }
 
@@ -221,7 +222,8 @@ extension TaskResumeHandover {
     @MainActor static func prompt(
         task: WorkspaceState, previous: AgentSessionRecord?, agent: CodingAgent, missions: [Mission], thread: [String], opening: String? = nil
     ) -> String {
-        var lines = [opening ?? "Continue the existing Nirux task “\(MissionAnswerContext.clipped(task.title, 160))” in this checkout. Preserve work in progress."]
+        var lines = opening == nil
+            ? ["Continue the existing Nirux task “\(MissionAnswerContext.clipped(task.title, 160))” in this checkout. Preserve work in progress."] : []
         lines += thread
         for (label, value) in [("Goal", task.purpose), ("Last update", task.lastSummary), ("Next step", task.nextStep), ("Blocker", task.blocker)] {
             if let value, let text = AgentText.clean(value, maxLength: 600) { lines.append("\(label): \(text)") }
@@ -238,6 +240,7 @@ extension TaskResumeHandover {
         if task.nextStep == nil, opening == nil {
             lines.append("Check the current changes and the latest instructions before continuing. Ask about any missing decision.")
         }
-        return TranscriptLastMessage.withholdingSecrets(lines.joined(separator: "\n")).text
+        // The wake's own words go back to the agent they were left for.
+        return ((opening.map { [$0] } ?? []) + lines.map(withholdingSecrets)).joined(separator: "\n")
     }
 }
