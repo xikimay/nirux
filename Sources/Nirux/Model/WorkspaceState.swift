@@ -1969,9 +1969,13 @@ extension WorkspaceState {
     func remember(_ reading: SessionPullRequests.Observation) {
         guard reading.space == profileID else { return }
         if let index = sessionPulls.firstIndex(where: { $0.space == profileID && $0.url == reading.url }) {
-            guard sessionPulls[index].date <= reading.date else { return }
+            let previous = sessionPulls[index]
+            guard previous.date <= reading.date else { return }
             var updated = reading
-            if !sessionPulls[index].linked { updated.linked = false }
+            if reading.status == .open, previous.status == .failed, reading.head != nil, reading.head == previous.head {
+                updated = previous
+            }
+            updated.linked = previous.linked && reading.linked
             sessionPulls[index] = updated
         } else {
             sessionPulls.append(reading)

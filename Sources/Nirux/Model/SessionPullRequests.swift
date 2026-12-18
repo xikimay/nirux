@@ -25,11 +25,12 @@ struct SessionPullRequests {
     }
 
     enum Status: String, Codable, Sendable, CaseIterable {
-        case conflict, failed, changes, blocked, stale, review, pending, open, draft, passed, merged, closed
+        case conflict, failed, changes, blocked, cancelled, stale, review, pending, open, draft, passed, merged, closed
 
         var label: String {
             switch self {
             case .failed: "CI failed"
+            case .cancelled: "CI cancelled"
             case .changes: "Changes requested"
             case .stale: "CI stale"
             case .pending: "CI running"
@@ -40,20 +41,23 @@ struct SessionPullRequests {
 
         var priority: Int { Self.allCases.firstIndex(of: self) ?? Self.allCases.count }
         var needsAttention: Bool { [.conflict, .failed, .changes, .blocked].contains(self) }
-        var isCI: Bool { [.passed, .failed, .pending].contains(self) }
+        var isCI: Bool { [.passed, .failed, .cancelled, .pending].contains(self) }
         var isFinal: Bool { self == .merged || self == .closed }
 
         static func status(_ info: PRInfo) -> Self {
             if info.state == .merged { return .merged }
             if info.state == .closed { return .closed }
             if info.mergeable == "CONFLICTING" { return .conflict }
+            let checks = info.checks.map(CIStatusTool.standing)
+            if checks.contains(.failed) { return .failed }
+            if checks.contains(.cancelled) { return .cancelled }
             if info.ciStatus == "FAILURE" { return .failed }
             if info.reviewDecision == "CHANGES_REQUESTED" { return .changes }
             if info.ciStatus == "PENDING" { return .pending }
             if info.isDraft { return .draft }
             if info.reviewDecision == "REVIEW_REQUIRED" { return .review }
             if ["BLOCKED", "DIRTY"].contains(info.mergeStateStatus) { return .blocked }
-            return info.ciStatus == "SUCCESS" ? .passed : .open
+            return checks.contains(.passed) ? .passed : .open
         }
 
         static func status(_ pull: ProductTask.PullRequest) -> Self {
@@ -61,7 +65,8 @@ struct SessionPullRequests {
             if pull.standing == .closed { return .closed }
             guard GitHub.objectID(pull.head) != nil else { return .open }
             let results = pull.tests.map(\.result)
-            if results.contains(.failed) || results.contains(.cancelled) { return .failed }
+            if results.contains(.failed) { return .failed }
+            if results.contains(.cancelled) { return .cancelled }
             if results.contains(.pending) { return .pending }
             return results.contains(.passed) ? .passed : .open
         }
@@ -118,20 +123,28 @@ struct SessionPullRequests {
             title = "\(task.reference) · \(task.brief.title)"
             sessions = task.sessions.map(\.id)
             var dates: [String: Date] = [:]
-            var revisions: [String: Date] = [:]
+            var revisions: [String: (head: String, failed: Bool, date: Date)] = [:]
             for event in task.events {
                 switch event.change {
                 case .pullRequest(_, let url, _, _, _): dates[url] = event.date
-                case .revision(let url, _, _): revisions[url] = event.date
+                case .revision(let url, let head, let tests):
+                    // An all-skipped run cannot clear or redate a failure on this commit.
+                    if let last = revisions[url], last.failed, last.head == head,
+                       tests.allSatisfy({ $0.result == .skipped || $0.result == .neutral }) { continue }
+                    revisions[url] = (head, tests.contains { $0.result == .failed }, event.date)
                 default: break
                 }
             }
             pulls = task.pullRequests.compactMap { pull in
                 guard let key = Key(pull.url, number: pull.number) else { return nil }
-                let status = Status.status(pull)
-                let date = status.isCI ? revisions[pull.url] : dates[pull.url] ?? pull.firstSeen
-                return Reading(key: key, status: status, date: date,
-                               head: GitHub.objectID(pull.head), source: "Product")
+                let head = GitHub.objectID(pull.head)
+                var status = Status.status(pull)
+                var date = dates[pull.url] ?? pull.firstSeen
+                if pull.standing == .open, head != nil, let revision = revisions[pull.url], revision.head == pull.head {
+                    date = revision.date
+                    if revision.failed { status = .failed }
+                }
+                return Reading(key: key, status: status, date: date, head: head, source: "Product")
             }
         }
     }

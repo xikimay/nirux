@@ -14,14 +14,13 @@ final class SessionPullRequestsTests: XCTestCase {
                changedFiles: nil, headRefOid: sha)
     }
 
-    private func task(_ id: String, with pull: PRInfo) throws -> Pulls.Task {
+    private func task(_ id: String, with pull: PRInfo, tests: ProductEvidence.Tests = [.init("Tests", .failed)]) throws -> Pulls.Task {
         var register = ProductRegister()
         let task = UUID()
         try register.add(.init(title: "Offline search"), id: task, at: date)
         try register.record(.session(id: id, title: "Search"), on: task, at: date)
         try register.record(.session(id: "other", title: "Sync"), on: task, at: date)
-        try register.settle(task, [.init(number: pull.number, url: pull.url, state: .open, head: sha,
-                                         tests: [.init("Tests", .failed)])], at: date)
+        try register.settle(task, [.init(number: pull.number, url: pull.url, state: .open, head: pull.headRefOid, tests: tests)], at: date)
         return Pulls.Task(try XCTUnwrap(register.item(task)))
     }
 
@@ -70,6 +69,89 @@ final class SessionPullRequestsTests: XCTestCase {
         XCTAssertEqual(refreshed.count, 2)
         XCTAssertEqual(refreshed.summary(at: date)?.status, .pending)
         XCTAssertFalse(refreshed.observed.contains(key))
+    }
+
+    private func rollup(_ conclusions: [String], number: Int = 7, head: String? = nil) throws -> PRInfo {
+        let jobs = conclusions.enumerated().map { index, conclusion in
+            ["__typename": "CheckRun", "workflowName": "Tests", "name": index == 0 ? "test (selected)" : "riders",
+             "status": "COMPLETED", "conclusion": conclusion]
+        }
+        return try XCTUnwrap(PRDetect.pullRequestInfo(from: [
+            "number": number, "url": info(number).url, "state": "OPEN", "headRefOid": head ?? sha, "statusCheckRollup": jobs
+        ]))
+    }
+
+    func testGitHubAndProductDistinguishCancelledAndUninformativeChecks() throws {
+        for (conclusions, aggregate, label) in [
+            (["SKIPPED"], "SUCCESS", "Open"),
+            (["NEUTRAL"], "SUCCESS", "Open"),
+            (["SKIPPED", "NEUTRAL"], "SUCCESS", "Open"),
+            (["CANCELLED"], "FAILURE", "CI cancelled"),
+            (["CANCELLED", "SKIPPED"], "FAILURE", "CI cancelled"),
+            (["CANCELLED", "FAILURE"], "FAILURE", "CI failed"),
+            (["SUCCESS", "SKIPPED"], "SUCCESS", "CI passed")
+        ] {
+            let pull = try rollup(conclusions)
+            XCTAssertEqual(pull.ciStatus, aggregate)
+            XCTAssertEqual(Pulls.Status.status(pull).label, label, conclusions.description)
+            let runs = conclusions.enumerated().map { index, conclusion in
+                MergeQueue.CommitChecks.CheckRun(id: index + 1, name: index == 0 ? "test (selected)" : "riders", workflow: "Tests",
+                                                 workflowID: 1, app: "github-actions", workflowRunID: 101, status: "COMPLETED",
+                                                 conclusion: conclusion)
+            }
+            let product = try task("here", with: pull, tests: ProductEvidence.tests(.init(runs: runs)))
+            XCTAssertEqual(product.pulls.first?.status.label, label, conclusions.description)
+        }
+    }
+
+    func testFailureOutranksCancellationAfterRestore() throws {
+        let saved = try [rollup(["CANCELLED"], number: 1), rollup(["FAILURE"], number: 2)].compactMap {
+            Pulls.Observation($0, space: "one", branch: "feat/search", date: date, linked: false)
+        }
+        let restored = try JSONDecoder().decode([Pulls.Observation].self, from: JSONEncoder().encode(saved))
+        let list = Pulls(session: "here", tasks: [], history: [:], saved: restored, live: [:])
+        XCTAssertEqual(list.groups.first?.pulls.map(\.status), [.failed, .cancelled])
+        XCTAssertEqual(list.summary(at: date)?.number, 2)
+    }
+
+    func testSkippedAndNeutralChecksCannotReplaceAFailureOrCarryItToANewHead() throws {
+        let failed = try rollup(["FAILURE"])
+        let product = try task("here", with: failed)
+        for head in [sha, String(repeating: "b", count: 40)] {
+            let workspace = WorkspaceState(cwd: "/tmp/fake", createDefaultColumn: false)
+            let context = GitContext(branch: "feat/search", identity: .init(repositoryRoot: workspace.cwd, head: head))
+            workspace.updateGitContext(context)
+            workspace.applyPullRequestInfo(failed, for: context, readStartedAt: date.timeIntervalSince1970)
+            let later = date.addingTimeInterval(600)
+            workspace.applyPullRequestInfo(try rollup(["SKIPPED", "NEUTRAL"], head: head), for: context, readStartedAt: later.timeIntervalSince1970)
+            let live = try XCTUnwrap(workspace.currentPull)
+            let expected: Pulls.Status = head == sha ? .failed : .open
+            let combined = Pulls(session: "here", tasks: [product], history: [:], saved: [], live: ["here": live])
+            XCTAssertEqual(combined.groups.first?.pulls.first?.status, expected)
+            let restored = Pulls(session: "here", tasks: [], history: [:], saved: workspace.sessionPulls, live: [:])
+            XCTAssertEqual(restored.summary(at: later)?.status, expected)
+            XCTAssertEqual(restored.summary(at: later)?.cached, head == sha)
+        }
+    }
+
+    func testProductKeepsTheFailedRevisionDateUntilAnotherVerdictOrHead() throws {
+        let id = UUID()
+        var register = ProductRegister()
+        try register.add(.init(title: "Search"), id: id, at: date)
+        try register.record(.session(id: "here", title: "Search"), on: id, at: date)
+        let next = String(repeating: "b", count: 40)
+        let readings: [(String, ProductTask.TestRun.Result, Pulls.Status, Int)] = [
+            (sha, .failed, .failed, 0), (sha, .neutral, .failed, 0), (sha, .skipped, .failed, 0),
+            (sha, .passed, .passed, 3), (sha, .failed, .failed, 4), (next, .skipped, .open, 5)
+        ]
+        for (index, reading) in readings.enumerated() {
+            let (head, result, status, at) = reading
+            try register.settle(id, [.init(number: 7, url: info(7).url, state: .open, head: head, tests: [.init("Tests", result)])],
+                                at: date.addingTimeInterval(Double(index)))
+            let pull = try XCTUnwrap(Pulls.Task(try XCTUnwrap(register.item(id))).pulls.first)
+            XCTAssertEqual(pull.status, status)
+            XCTAssertEqual(pull.date, date.addingTimeInterval(Double(at)))
+        }
     }
 
     func testOnlyChecksOfTheSameRevisionFillInAMissingRollup() throws {
@@ -147,7 +229,7 @@ final class SessionPullRequestsTests: XCTestCase {
         XCTAssertNil(pulls.current)
         let context = GitContext(branch: "feat/2", identity: .init(repositoryRoot: workspace.cwd, head: String(repeating: "b", count: 40)))
         workspace.updateGitContext(context)
-        workspace.applyPullRequestInfo(info(2), for: context)
+        workspace.applyPullRequestInfo(try rollup(["SUCCESS"], number: 2), for: context)
         XCTAssertEqual(workspace.currentPull?.status, .stale)
     }
 
