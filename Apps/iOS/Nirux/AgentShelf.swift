@@ -61,12 +61,12 @@ struct AgentShelf: View {
                 if !people.isEmpty { grid(people, columns: columns(for: people), horizontal: size.isAccessibilitySize).padding(.vertical, 12) }
             case .compact:
                 portraits.padding(.bottom, 10)
-                    // Why: still too tall for the screen, the portraits would overlap.
-                    .fixedSize(horizontal: false, vertical: true)
             case .folded:
                 EmptyView()
             }
         }
+        // Why: given less than its height, the portraits would overlap.
+        .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, 9)
         .padding(.vertical, 4)
         .buttonStyle(.plain)
