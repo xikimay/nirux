@@ -98,26 +98,38 @@ struct AgentShelf: View {
     }
 
     @ViewBuilder private var portraits: some View {
-        let names = agents.map { $0.title.split(whereSeparator: \.isWhitespace).map { CGFloat($0.count) } }
-        let first = names.compactMap(\.first).max() ?? 0, rest = names.flatMap { $0.dropFirst() }.max() ?? 0
-        let width = max(44, letter * max(first, rest * 0.7))
         if size.isAccessibilitySize {
-            grid(agents, columns: width > 100 ? 2 : 3, horizontal: false)
+            let widest = agents.map(nameWidth).max() ?? 0
+            let columns = widest > 150 ? 1 : widest > 100 ? 2 : 3
+            grid(agents, columns: columns, horizontal: columns == 1)
         } else {
+            let asking = agents.first { list.activity($0) == .asking }?.displayID
             ViewThatFits(in: .horizontal) {
-                portraitRow(from: width, to: .infinity)
-                ScrollView(.horizontal) { portraitRow(from: max(60, width), to: max(60, width)) }
-                    .scrollIndicators(.hidden)
+                portraitRow(least: 44, grows: true)
+                ScrollViewReader { row in
+                    ScrollView(.horizontal) { portraitRow(least: 60, grows: false) }
+                        .scrollIndicators(.hidden)
+                        .onChange(of: asking, initial: true) {
+                            if let asking { row.scrollTo(asking) }
+                        }
+                }
             }
         }
     }
 
-    private func portraitRow(from least: CGFloat, to most: CGFloat) -> some View {
+    private func portraitRow(least: CGFloat, grows: Bool) -> some View {
         HStack(alignment: .top, spacing: 2) {
             ForEach(agents, id: \.displayID) { agent in
-                member(agent, horizontal: false, side: 44).frame(minWidth: least, idealWidth: least, maxWidth: most)
+                let width = min(96, max(least, nameWidth(agent)))
+                member(agent, horizontal: false, side: 44).frame(minWidth: width, idealWidth: width, maxWidth: grows ? .infinity : width)
             }
         }
+    }
+
+    /// What the longest word of a name takes, once shrunk.
+    private func nameWidth(_ agent: AgentRow) -> CGFloat {
+        let words = agent.title.split(whereSeparator: \.isWhitespace).map { CGFloat($0.count) }
+        return letter * max(words.first ?? 0, (words.dropFirst().max() ?? 0) * 0.7)
     }
 
     // Why: in a List row, a lazy grid drops agents once the text size changes.

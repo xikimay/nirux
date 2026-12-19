@@ -482,7 +482,9 @@ struct TasksView: View {
     private func open(_ agent: AgentRow) {
         for request in agent.task.map(list.requests) ?? [] {
             if request.canDecide(in: list) { return reviewing = request }
-            if let question = SessionRoute(request, writes: false, in: list) { return open(question) }
+            // Why: the reply's field would hide a message already started.
+            let notes = list.notes.value, started = !notes.text(request.task.id).isEmpty || !notes.pictures(request.task.id).isEmpty
+            if !started, let question = SessionRoute(request, writes: false, in: list) { return open(question) }
         }
         open(SessionRoute(agent, in: list))
     }
