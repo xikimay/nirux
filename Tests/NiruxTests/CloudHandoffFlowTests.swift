@@ -17,7 +17,7 @@ final class CloudHandoffFlowTests: XCTestCase {
             harness.waitUntil("the task online") { task.cloudTask?.id != nil && harness.shell.cloudMoves[task.id] == nil }
             XCTAssertEqual(harness.alerts.last, "Send “\(task.title)” online?")
             let details = try XCTUnwrap(harness.alertDetails.last)
-            let folder = NiruxShellView.homeAbbreviated(task.cwd, home: harness.shell.sideEffects.homeDirectory())
+            let folder = task.cwd.tildePath(home: harness.shell.sideEffects.homeDirectory())
             XCTAssertTrue(details.contains("Its folder, \(folder): every file but those a .gitignore leaves out, as an archive ("), details)
             XCTAssertTrue(details.contains("), to nirux.example.com."), details)
             XCTAssertTrue(details.contains("Its Claude conversation ("), details)

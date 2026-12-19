@@ -1,13 +1,15 @@
 import Foundation
 
 public extension String {
+    /// The path with the home folder as "~".
+    func tildePath(home: String = NSHomeDirectory()) -> String {
+        let home = home.hasSuffix("/") ? String(home.dropLast()) : home
+        return isInside(home) ? "~" + dropFirst(home.count) : self
+    }
+
     /// Abbreviate a file path: replace $HOME with ~, keep last N components.
     func abbreviatedPath(maxComponents: Int = 3) -> String {
-        var path = self
-        let home = NSHomeDirectory()
-        if path.hasPrefix(home) {
-            path = "~" + path.dropFirst(home.count)
-        }
+        let path = tildePath()
         let components = path.split(separator: "/", omittingEmptySubsequences: true)
         if components.count > maxComponents {
             let kept = components.suffix(maxComponents)

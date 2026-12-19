@@ -179,9 +179,7 @@ extension MergeQueue {
             guard var data = try? SavedQueue.encoder.encode(self) else { return }
             data.append(0x0A)
             do {
-                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try data.write(to: url, options: .atomic)
-                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+                try PrivateFileWrite.write(data, to: url)
             } catch {
                 NiruxDebugLog.log("MergeQueue: could not save \(url.path): \(error)")
             }

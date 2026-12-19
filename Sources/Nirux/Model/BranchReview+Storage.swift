@@ -673,7 +673,7 @@ extension BranchReview {
             }
         }
 
-        /// Atomically, 0600. Under the lock.
+        /// Under the lock.
         private func write(_ record: Record) -> Result<Void, WriteError> {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
@@ -683,8 +683,7 @@ extension BranchReview {
             data.append(0x0A)
             guard data.count <= Self.maxFileBytes else { return .failure(.tooLarge) }
             do {
-                try data.write(to: fileURL, options: .atomic)
-                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+                try PrivateFileWrite.write(data, to: fileURL)
                 return .success(())
             } catch {
                 NiruxDebugLog.log("BranchReview.Store: could not write \(fileURL.path): \(error)")
