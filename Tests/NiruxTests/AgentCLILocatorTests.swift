@@ -4,16 +4,9 @@ import XCTest
 final class AgentCLILocatorTests: XCTestCase {
     private var root: URL!
 
-    override func setUp() {
-        super.setUp()
-        root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nirux-cli-locator-\(UUID().uuidString)")
-        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    }
-
-    override func tearDown() {
-        try? FileManager.default.removeItem(at: root)
-        super.tearDown()
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        root = try temporaryFolder("nirux-cli-locator")
     }
 
     @discardableResult

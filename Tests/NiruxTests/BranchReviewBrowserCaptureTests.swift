@@ -7,9 +7,7 @@ final class BranchReviewBrowserCaptureTests: XCTestCase {
     private typealias BrowserReceipt = BranchReview.BrowserReceipt
 
     private func makeTempStateDirectory() throws -> URL {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-browser-receipt-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let root = try temporaryFolder("nirux-browser-receipt")
         return root
     }
 

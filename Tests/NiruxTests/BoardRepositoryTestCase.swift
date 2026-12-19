@@ -24,14 +24,7 @@ class BoardRepositoryTestCase: XCTestCase {
     }
 
     override func setUpWithError() throws {
-        let base = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-board-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        root = try XCTUnwrap(base.path.realPath)
-    }
-
-    override func tearDown() {
-        if let root { try? FileManager.default.removeItem(atPath: root) }
-        super.tearDown()
+        root = try XCTUnwrap(temporaryFolder("nirux-board").path.realPath)
     }
 
     func makeRepository(at path: String, remote: String?) throws {

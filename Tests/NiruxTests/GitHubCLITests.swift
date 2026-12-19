@@ -6,12 +6,7 @@ final class GitHubCLITests: XCTestCase {
     private var folder: URL!
 
     override func setUpWithError() throws {
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-gh-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    }
-
-    override func tearDown() {
-        if let folder { try? FileManager.default.removeItem(at: folder) }
+        folder = try temporaryFolder("nirux-gh")
     }
 
     private func script(_ name: String, _ body: String, executable: Bool = true) throws -> String {

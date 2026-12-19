@@ -7,10 +7,7 @@ final class GitWorktreeValidationTests: XCTestCase {
     private var repo: String!
 
     override func setUpWithError() throws {
-        let base = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nirux-worktree-tests-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        root = try XCTUnwrap(base.path.realPath)
+        root = try XCTUnwrap(temporaryFolder("nirux-worktree-tests").path.realPath)
         repo = root + "/repo"
         try FileManager.default.createDirectory(atPath: repo, withIntermediateDirectories: true)
         try git(["init", "-q"], at: repo)
@@ -18,10 +15,6 @@ final class GitWorktreeValidationTests: XCTestCase {
         try git(["add", "tracked.txt"], at: repo)
         try git(["-c", "user.name=Nirux Tests", "-c", "user.email=nirux@example.test",
                  "-c", "commit.gpgsign=false", "commit", "-qm", "initial"], at: repo)
-    }
-
-    override func tearDown() {
-        if let root { try? FileManager.default.removeItem(atPath: root) }
     }
 
     private func git(_ arguments: [String], at directory: String) throws {

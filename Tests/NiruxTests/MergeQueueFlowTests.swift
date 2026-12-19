@@ -466,15 +466,7 @@ final class MergeQueueFlowTests: XCTestCase {
 
     @MainActor
     func testTheShellOwnsOneQueuePerProjectAndOnePerRepository() throws {
-        let previousStateDirectory = ProcessInfo.processInfo.environment["NIRUX_STATE_DIR"]
-        setenv("NIRUX_STATE_DIR", stateDirectory.path, 1)
-        defer {
-            if let previousStateDirectory {
-                setenv("NIRUX_STATE_DIR", previousStateDirectory, 1)
-            } else {
-                unsetenv("NIRUX_STATE_DIR")
-            }
-        }
+        useStateFolder(stateDirectory.path)
         _ = NSApplication.shared
         let shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
         shell.stopHeartbeat()

@@ -102,11 +102,7 @@ final class LazyRestoreTests: XCTestCase {
     private func withLaunchedShell(
         writing: () throws -> Void, _ body: @MainActor (NiruxShellView, Recorder) throws -> Void
     ) throws {
-        let previous = ProcessInfo.processInfo.environment["NIRUX_STATE_DIR"]
-        setenv("NIRUX_STATE_DIR", root + "/state", 1)
-        defer {
-            if let previous { setenv("NIRUX_STATE_DIR", previous, 1) } else { unsetenv("NIRUX_STATE_DIR") }
-        }
+        useStateFolder(root + "/state")
         _ = NSApplication.shared
         let recorder = Recorder()
         let shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 1400, height: 900), willRestoreState: true)

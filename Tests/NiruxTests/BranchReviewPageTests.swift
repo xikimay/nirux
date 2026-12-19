@@ -151,9 +151,7 @@ final class BranchReviewPageTests: XCTestCase {
     }
 
     func testHandoverIsTheClaudeOneFirstAndCutPastItsLimit() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-handover-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
+        let root = try temporaryFolder("nirux-handover")
         XCTAssertNil(BranchReview.Handover.read(in: root.path))
         try "codex".write(to: root.appendingPathComponent(".codex-handover.md"), atomically: true, encoding: .utf8)
         XCTAssertEqual(BranchReview.Handover.read(in: root.path), .init(name: ".codex-handover.md", text: "codex", isCut: false))
@@ -168,9 +166,7 @@ final class BranchReviewPageTests: XCTestCase {
     /// A branch can commit a link in the handover's place, to a key or any
     /// file on the Mac, or a FIFO that would block the read forever.
     func testHandoverIsReadOnlyFromARegularFile() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-handover-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
+        let root = try temporaryFolder("nirux-handover")
         let secret = root.appendingPathComponent("secret")
         try "key".write(to: secret, atomically: true, encoding: .utf8)
         try FileManager.default.createSymbolicLink(

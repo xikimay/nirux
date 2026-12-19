@@ -62,9 +62,7 @@ final class TerminalEngineBehaviorTests: XCTestCase {
 
     /// libghostty-spm sets GHOSTTY_RESOURCES_DIR in Nirux's own process.
     func testShellsDontInheritGhosttysResourcesFolder() throws {
-        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-ghostty-env-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: scratch) }
+        let scratch = try temporaryFolder("nirux-ghostty-env")
         // A real shell runs on scratch state, like in every test that starts one.
         var previous: [String: String?] = [:]
         for (name, value) in ["GHOSTTY_RESOURCES_DIR": "/nowhere/Ghostty", "NIRUX_STATE_DIR": scratch.path] {

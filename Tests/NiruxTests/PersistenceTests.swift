@@ -30,14 +30,8 @@ final class PersistedStateCodingTests: XCTestCase {
         let invalidDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("nirux-persistence-\(UUID().uuidString)")
         try Data("not a directory".utf8).write(to: invalidDirectory)
-        let previousDirectory = ProcessInfo.processInfo.environment["NIRUX_STATE_DIR"]
-        setenv("NIRUX_STATE_DIR", invalidDirectory.path, 1)
+        useStateFolder(invalidDirectory.path)
         defer {
-            if let previousDirectory {
-                setenv("NIRUX_STATE_DIR", previousDirectory, 1)
-            } else {
-                unsetenv("NIRUX_STATE_DIR")
-            }
             try? FileManager.default.removeItem(at: invalidDirectory)
         }
 
@@ -47,19 +41,8 @@ final class PersistedStateCodingTests: XCTestCase {
     }
 
     func testStoredStateDetectionIgnoresNonStateFiles() throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nirux-stored-state-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let previousDirectory = ProcessInfo.processInfo.environment["NIRUX_STATE_DIR"]
-        setenv("NIRUX_STATE_DIR", directory.path, 1)
-        defer {
-            if let previousDirectory {
-                setenv("NIRUX_STATE_DIR", previousDirectory, 1)
-            } else {
-                unsetenv("NIRUX_STATE_DIR")
-            }
-            try? FileManager.default.removeItem(at: directory)
-        }
+        let directory = try temporaryFolder("nirux-stored-state")
+        useStateFolder(directory.path)
 
         XCTAssertFalse(Persistence.hasStoredState, "empty directory: fresh install")
         for name in ["hook-events.jsonl", "state.tmp-1234.json", "activity.json"] {

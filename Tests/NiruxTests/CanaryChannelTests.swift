@@ -14,13 +14,7 @@ final class CanaryChannelTests: XCTestCase {
         try super.setUpWithError()
         // NSApp, which the menu and window code reads, exists once this runs.
         _ = NSApplication.shared
-        stateDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-canary-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true)
-    }
-
-    override func tearDown() {
-        try? FileManager.default.removeItem(at: stateDirectory)
-        super.tearDown()
+        stateDirectory = try temporaryFolder("nirux-canary")
     }
 
     private var canaryEnvironment: [String: String] {

@@ -5,7 +5,6 @@ import XCTest
 /// unreadable files set aside), exercised through a throwaway NIRUX_STATE_DIR.
 final class PersistenceBackupTests: XCTestCase {
     private var directory: URL!
-    private var previousStateDirectory: String?
     private let unreadable = Data(#"{"workspaces": "written by a newer build"}"#.utf8)
 
     override func setUpWithError() throws {
@@ -17,16 +16,10 @@ final class PersistenceBackupTests: XCTestCase {
             .url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
             .appendingPathComponent("nirux-backups-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        previousStateDirectory = ProcessInfo.processInfo.environment["NIRUX_STATE_DIR"]
-        setenv("NIRUX_STATE_DIR", directory.path, 1)
+        useStateFolder(directory.path)
     }
 
     override func tearDownWithError() throws {
-        if let previousStateDirectory {
-            setenv("NIRUX_STATE_DIR", previousStateDirectory, 1)
-        } else {
-            unsetenv("NIRUX_STATE_DIR")
-        }
         try? FileManager.default.removeItem(at: directory)
         try super.tearDownWithError()
     }
@@ -266,7 +259,7 @@ final class PersistenceBackupTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: other) }
         try unreadable.write(to: other.appendingPathComponent("state.json"))
         try encoded("second").write(to: other.appendingPathComponent("state.backup.1.json"))
-        setenv("NIRUX_STATE_DIR", other.path, 1)
+        useStateFolder(other.path)
 
         XCTAssertEqual(Persistence.load()?.workspaces.first?.title, "second")
     }

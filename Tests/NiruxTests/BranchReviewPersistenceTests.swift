@@ -8,13 +8,7 @@ final class BranchReviewPersistenceTests: XCTestCase {
     private var root: String!
 
     override func setUpWithError() throws {
-        let base = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-review-state-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        root = try XCTUnwrap(base.path.realPath)
-    }
-
-    override func tearDown() {
-        if let root { try? FileManager.default.removeItem(atPath: root) }
+        root = try XCTUnwrap(temporaryFolder("nirux-review-state").path.realPath)
     }
 
     func testOlderBuildsReadTheColumnAsATerminalInTheWorktree() throws {
@@ -88,11 +82,7 @@ final class BranchReviewPersistenceTests: XCTestCase {
     private func withShell(restoring state: PersistedState? = nil, _ body: (NiruxShellView) throws -> Void) throws {
         let stateDirectory = root + "/state"
         try FileManager.default.createDirectory(atPath: stateDirectory, withIntermediateDirectories: true)
-        let previous = ProcessInfo.processInfo.environment["NIRUX_STATE_DIR"]
-        setenv("NIRUX_STATE_DIR", stateDirectory, 1)
-        defer {
-            if let previous { setenv("NIRUX_STATE_DIR", previous, 1) } else { unsetenv("NIRUX_STATE_DIR") }
-        }
+        useStateFolder(stateDirectory)
         _ = NSApplication.shared
         let shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 1400, height: 900))
         shell.stopHeartbeat()

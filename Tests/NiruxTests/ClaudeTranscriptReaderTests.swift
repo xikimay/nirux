@@ -6,14 +6,8 @@ final class ClaudeTranscriptReaderTests: XCTestCase {
     private var file: URL!
 
     override func setUpWithError() throws {
-        directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nirux-transcript-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        directory = try temporaryFolder("nirux-transcript")
         file = directory.appendingPathComponent("session.jsonl")
-    }
-
-    override func tearDownWithError() throws {
-        try? FileManager.default.removeItem(at: directory)
     }
 
     private func write(_ text: String) throws {

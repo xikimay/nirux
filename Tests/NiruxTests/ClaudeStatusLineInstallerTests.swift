@@ -8,16 +8,9 @@ final class ClaudeStatusLineInstallerTests: XCTestCase {
     private let appBundle = URL(fileURLWithPath: "/Applications/Nirux.app")
     private let devBuild = URL(fileURLWithPath: "/src/nirux/.build/debug")
 
-    override func setUp() {
-        super.setUp()
-        home = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nirux-statusline-\(UUID().uuidString)")
-        try? FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-    }
-
-    override func tearDown() {
-        try? FileManager.default.removeItem(at: home)
-        super.tearDown()
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        home = try temporaryFolder("nirux-statusline")
     }
 
     private var settingsURL: URL { home.appendingPathComponent(".claude/settings.json") }

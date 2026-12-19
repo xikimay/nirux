@@ -11,19 +11,8 @@ final class LocalServerDetectionGateTests: XCTestCase {
 
     @MainActor
     func testDetectionWaitsForTypedInputAndIgnoresTheRedrawNudge() async throws {
-        let stateDirectory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nirux-localhost-gate-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true)
-        let previousStateDirectory = ProcessInfo.processInfo.environment["NIRUX_STATE_DIR"]
-        setenv("NIRUX_STATE_DIR", stateDirectory.path, 1)
-        defer {
-            if let previousStateDirectory {
-                setenv("NIRUX_STATE_DIR", previousStateDirectory, 1)
-            } else {
-                unsetenv("NIRUX_STATE_DIR")
-            }
-            try? FileManager.default.removeItem(at: stateDirectory)
-        }
+        let stateDirectory = try temporaryFolder("nirux-localhost-gate")
+        useStateFolder(stateDirectory.path)
 
         let detections = Detections()
         let session = PtySession()
