@@ -864,6 +864,13 @@ final class PtySession: @unchecked Sendable {
         return worked.process.map { $0 == process } ?? (process.startedAt <= worked.at)
     }
 
+    /// The last turn this terminal's `agy` ran (`AgentStatusMachine.agyTurn`).
+    var agyTurn: AgentStatusMachine.AgyTurn? { state.machine.agyTurn }
+
+    /// Whether a dialog of `agy` waits for a key that answers it: an arrow
+    /// moves in it and leaves it open.
+    func agyDialogWaits(of agy: ProcessInstance) -> Bool { state.machine.agyAnswering && state.machine.agyReporter == agy }
+
     /// See `AgentStatusMachine.agyFacts`.
     func agyFacts(_ agy: ForegroundProcess?, now: TimeInterval) -> String {
         state.machine.agyFacts(agy, now: now)

@@ -17,7 +17,30 @@ enum CodexRollout {
     static func ran(_ script: String) -> [String: Any] { ["type": "CommandExecution", "command": ["/bin/zsh", "-lc", script]] }
 }
 
-/// What a Codex rollout's completed items become in Nirux Cloud.
+/// Steps of an Antigravity transcript, shaped as agy 1.6.0 writes them.
+enum AgyTranscript {
+    static func file(_ steps: [[String: Any]]) throws -> Data {
+        try steps.reduce(Data()) { try $0 + JSONSerialization.data(withJSONObject: $1) + Data("\n".utf8) }
+    }
+
+    static func typed(_ text: String, at date: Date = Date()) -> [String: Any] {
+        ["source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": date.formatted(.iso8601), "content": text]
+    }
+
+    static func said(_ text: String) -> [String: Any] {
+        ["source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "content": text, "thinking": "THOUGHT"]
+    }
+
+    static func called(_ name: String, _ args: [String: Any]) -> [String: Any] {
+        ["source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "thinking": "THOUGHT", "tool_calls": [["name": name, "args": args]]]
+    }
+
+    static func said(_ text: String, calling name: String, _ args: [String: Any]) -> [String: Any] {
+        called(name, args).merging(["content": text]) { $1 }
+    }
+}
+
+/// What an agent's transcript becomes in Nirux Cloud.
 final class CloudStepParserTests: XCTestCase {
     func testCodexsCompletedItemsTakeClaudesToolNames() throws {
         var parser = CloudStepParser(agent: .codex, cwd: "/work", home: "/Users/me")
@@ -64,5 +87,56 @@ final class CloudStepParserTests: XCTestCase {
         XCTAssertEqual(try read([CodexRollout.ran("pwd"), CodexRollout.user("Again"), CodexRollout.ran("git status")], through: true), [
             .tool("Bash", target: "pwd"), .tool("Bash", target: "git status"),
         ], "read through, each turn counts")
+    }
+
+    func testAntigravitysTranscriptGivesItsCallsAndWordsNeverWhatTheUserTyped() throws {
+        var parser = CloudStepParser(agent: .agy, cwd: "/work", home: "/Users/me")
+        func read(_ lines: [[String: Any]]) throws {
+            for line in lines { parser.consume(line: try JSONSerialization.data(withJSONObject: line)) }
+        }
+        try read([
+            AgyTranscript.typed("PROMPT one"), AgyTranscript.said("Earlier answer."), AgyTranscript.typed("PROMPT two"),
+            AgyTranscript.said("Reading the note.", calling: "read_file", ["Path": "/work/note.txt"]),
+            ["type": "GENERIC", "content": "TOOL OUTPUT"],
+            AgyTranscript.called("run_command", ["CommandLine": "curl -H 'Authorization: Bearer abc123def' https://api.example.com"]),
+            AgyTranscript.called("ask_question", ["questions": [["question": "Red or blue?", "options": ["Red", "Blue"]]]]),
+            AgyTranscript.called("invoke_subagent", ["Role": "Reviewer", "Prompt": "PROMPT of the subagent"]),
+            AgyTranscript.called("write_file", ["Path": "/work/a.swift", "Content": "CONTENT"]),
+            AgyTranscript.called("search_web", ["query": "swift 7"]),
+            AgyTranscript.called("call_mcp_tool", ["ServerName": "nirux", "ToolName": "tell", "Arguments": ["message": "ARGUMENT"]]),
+            AgyTranscript.called("new_tool", ["Text": "ARGUMENT"]),
+            AgyTranscript.said("I'm waiting for its reply."), ["type": "SYSTEM_MESSAGE", "content": "SYSTEM"],
+            AgyTranscript.said("All done."),
+        ])
+        XCTAssertEqual(parser.endTurn(answered: true), "All done.")
+        XCTAssertNil(parser.endTurn(answered: true))
+        XCTAssertEqual(parser.takeSteps(readThrough: true), [
+            .text("Reading the note."), .tool("Read", target: "note.txt"), .tool("Bash", target: "curl"),
+            .tool("AskUserQuestion", target: "Red or blue?"), .tool("Agent", target: "Reviewer"),
+            .tool("Write", target: "a.swift"), .tool("WebSearch", target: "swift 7"), .tool("mcp__nirux__tell", target: ""), .tool("new_tool", target: ""),
+            .text("I'm waiting for its reply."),
+        ], "the latest turn: no prompt, thought, tool output, system message or unknown argument")
+
+        try read([AgyTranscript.said("Stopped here."), AgyTranscript.typed("PROMPT three"), AgyTranscript.said("Next answer.")])
+        XCTAssertEqual(parser.endTurn(answered: true), "Next answer.")
+        XCTAssertEqual(parser.takeSteps(readThrough: true), [.text("Stopped here.")], "a message whose turn ended unread is kept")
+
+        try read([AgyTranscript.typed("PROMPT four"), AgyTranscript.said("Half an answer")])
+        XCTAssertNil(parser.endTurn(answered: false))
+        XCTAssertEqual(parser.takeSteps(readThrough: true), [.text("Half an answer")], "Esc or an error ended it")
+    }
+
+    func testAConversationAntigravityTookUpGivesOnlyTheTurnsOfItsProcess() throws {
+        let began = Date(timeIntervalSince1970: 1_797_700_000.7)
+        var parser = CloudStepParser(agent: .agy, cwd: "/work", home: nil, turnsSince: began.timeIntervalSince1970)
+        let old = [AgyTranscript.typed("PROMPT", at: began.addingTimeInterval(-60)), AgyTranscript.called("run_command", ["CommandLine": "ls"]),
+                   AgyTranscript.said("Old answer.")]
+        for line in old { parser.consume(line: try JSONSerialization.data(withJSONObject: line)) }
+        XCTAssertNil(parser.endTurn(answered: true))
+        XCTAssertEqual(parser.takeSteps(readThrough: true), [])
+        for line in [AgyTranscript.typed("PROMPT", at: began), AgyTranscript.said("New answer.")] {
+            parser.consume(line: try JSONSerialization.data(withJSONObject: line))
+        }
+        XCTAssertEqual(parser.endTurn(answered: true), "New answer.", "typed in the second its process began")
     }
 }

@@ -130,7 +130,7 @@ extension NiruxShellView {
             center.server = (server, Date())
             shares.active[space] = share
             shares.supported.insert(server)
-            if capabilities.directMessagesV1 == true { center.directServers.insert(server) }
+            center.noteThreads(capabilities, of: server)
             center.protocols[server] = capabilities.version
             presence.supported = capabilities.agentPresence == 1
             let binding = CloudJournal.Conversation(worker: intended.worker, session: intended.session, target: target, process: intended.process)
