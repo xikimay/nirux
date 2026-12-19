@@ -99,6 +99,7 @@ final class LocalNotes {
         var updated = value
         updated.edit("", in: task, wait: wait)
         updated.attach([], in: task, wait: wait)
+        if let wait { updated.setSentReply(nil, to: wait, in: task) }
         value = updated
     }
 
