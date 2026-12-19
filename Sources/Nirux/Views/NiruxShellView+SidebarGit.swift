@@ -597,6 +597,8 @@ extension NiruxShellView {
             if event.kind == .agy {
                 if appliedEvent.resolution.column.captureAgySession(
                     sessionID: event.sessionID,
+                    rootSessionID: event.rootSessionID,
+                    at: event.timestamp,
                     eventName: event.name,
                     emitterProcess: event.emitterProcess,
                     snapshot: snapshot

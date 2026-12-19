@@ -39,11 +39,14 @@ final class CrashReportScannerTests: XCTestCase {
         timestamp: String? = Fixtures.timestamp,
         bundleID: String? = Fixtures.bundleID,
         bugType: String? = "309",
+        platform: Int? = 1,
         body: String = Fixtures.body,
         modified: Date? = nil
     ) throws -> URL {
         let url = reports.appendingPathComponent(name)
-        let header = Fixtures.header(incidentID: incidentID, timestamp: timestamp, bundleID: bundleID, bugType: bugType)
+        let header = Fixtures.header(
+            incidentID: incidentID, timestamp: timestamp, bundleID: bundleID, bugType: bugType, platform: platform
+        )
         try Fixtures.report(header: header, body: body).write(to: url)
         if let modified {
             try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: url.path)
@@ -183,6 +186,20 @@ final class CrashReportScannerTests: XCTestCase {
         XCTAssertEqual(notice.report.header.incidentID, "app")
         XCTAssertEqual(notice.reportCount, 1)
         XCTAssertNil(scanner.check())
+    }
+
+    /// The iPhone app's crashes in a simulator: same name, same bundle ID.
+    func testSimulatorCrashesAreNotAppCrashes() throws {
+        XCTAssertNil(scanner.check())
+        let simulatorBody = Fixtures.body(parentProc: "launchd_sim")
+        try writeReport("Nirux-2026-09-27-120500.ips", platform: 7, body: simulatorBody)
+        XCTAssertNil(scanner.check())
+
+        try writeReport("Nirux-2026-09-27-111448.ips", incidentID: "mac")
+        try writeReport("Nirux-2026-09-27-111500.ips", incidentID: "no-platform", platform: nil)
+        try writeReport("Nirux-2026-09-27-111600.ips", incidentID: "unknown-platform", platform: 0)
+        XCTAssertEqual(try XCTUnwrap(scanner.check()).reportCount, 3)
+        XCTAssertEqual(seenIncidents(), ["mac", "no-platform", "unknown-platform"])
     }
 
     func testReportStillBeingWrittenIsLookedAtAgain() throws {

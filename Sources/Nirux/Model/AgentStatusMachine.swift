@@ -332,6 +332,8 @@ struct AgentStatusMachine {
         /// How it ended, nil while it runs: `done`, or `idle` when stopped
         /// with Esc, or `error`. A later state (`idle` at a key) keeps it.
         var ended: AgentProgramStatus.State?
+
+        var span: ClosedRange<TimeInterval> { startedAt...(ended == nil ? .infinity : max(startedAt, saidAt)) }
     }
 
     /// What Antigravity reported, when, from which process, and whether its

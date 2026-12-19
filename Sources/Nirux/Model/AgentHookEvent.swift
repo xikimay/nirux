@@ -34,6 +34,9 @@ struct AgentHookEvent: Codable, Equatable {
     let workspaceID: String?
     /// Claude session_id / Codex thread-id.
     let sessionID: String?
+    /// Antigravity: `sessionID` for the conversation in its terminal, its
+    /// parent's for a subagent. Nil before agy 1.6.0.
+    var rootSessionID: String?
     /// Agent process that fired the hook (`ProcessInstance.hookEmitter`).
     /// Its identity proves the event comes from the column's foreground
     /// agent rather than a nested one sharing its NIRUX_AGENT_UUID. Legacy
@@ -112,6 +115,15 @@ struct AgentHookEvent: Codable, Equatable {
     /// for a headless `claude -p` (`TurnEndText.isHeadless`), and when the
     /// receiver or the app drops it (see `TurnEndMarker`).
     var finalMessage: String?
+    /// `TurnEndText.withheldExcerpt` of the message `finalMessage` bounds.
+    /// Nil from older receivers too.
+    var withheldMessage: String?
+    var finalWords: TurnEndText.FinalWords? {
+        finalMessage.map { message in
+            let withheld = withheldMessage ?? TurnEndText.withheldExcerpt(message)
+            return TurnEndText.FinalWords(text: withheld ?? message, heldSecret: withheld != nil)
+        }
+    }
     /// On a main-thread SessionStart or Stop: whether
     /// this `claude` runs on the login Nirux's own `claude -p` uses
     /// (`TurnEndText.agentOnNiruxAccount`), which only the receiver can
@@ -241,9 +253,11 @@ struct AgentHookEvent: Codable, Equatable {
             reviewHeader = name == .userPromptSubmit
                 ? (payload["prompt"] as? String).flatMap(BranchReview.agentMessageHeader(in:))
                 : nil
-            finalMessage = name == .stop && agentID == nil && !TurnEndText.usesOtherAccount(env) && !TurnEndText.isHeadless(env)
-                ? (payload["last_assistant_message"] as? String).flatMap { TurnEndText.excerpt($0) }
+            let message = name == .stop && agentID == nil && !TurnEndText.usesOtherAccount(env) && !TurnEndText.isHeadless(env)
+                ? payload["last_assistant_message"] as? String
                 : nil
+            finalMessage = message.flatMap { TurnEndText.excerpt($0) }
+            withheldMessage = message.flatMap(TurnEndText.withheldExcerpt)
             stopHookActive = name == .stop ? payload["stop_hook_active"] as? Bool : nil
             backgroundAgents = name == .stop ? (payload["background_tasks"] as? [[String: Any]])?.compactMap { task in
                 task["type"] as? String == "subagent" ? task["id"] as? String : nil
@@ -286,6 +300,7 @@ struct AgentHookEvent: Codable, Equatable {
             let message = payload["last-assistant-message"] as? String
             detail = message.map { String($0.prefix(500)) }
             finalMessage = message.flatMap { TurnEndText.excerpt($0) }
+            withheldMessage = message.flatMap(TurnEndText.withheldExcerpt)
             toolName = nil
             toolSummary = nil
             toolKey = nil
@@ -303,9 +318,9 @@ struct AgentHookEvent: Codable, Equatable {
             stopHookActive = nil
         case .agy:
             // Which conversation, and where: never its prompt (lastUserInput).
-            // A subagent's SessionStart/Stop look the same (probed on agy 1.5.12):
-            // ForegroundSessionTracker filters subagents while Stop captures
-            // --continue and /resume conversations.
+            // Stop captures --continue and /resume conversations. Before agy
+            // 1.6.0 a subagent's events look the same:
+            // ForegroundSessionTracker filters them.
             guard let hookName = payload["hookEventName"] as? String,
                   let name: Name = switch hookName {
                   case "SessionStart": .sessionStart
@@ -315,6 +330,7 @@ struct AgentHookEvent: Codable, Equatable {
             else { return nil }
             self.name = name
             sessionID = payload["conversationId"] as? String
+            rootSessionID = payload["rootConversationId"] as? String
             cwd = payload["cwd"] as? String
             source = nil
             detail = nil
@@ -370,7 +386,7 @@ struct AgentHookEvent: Codable, Equatable {
         case .codex: TurnEndMarker.readsMessages(in: directory, running: running)
         case .agy, .grok, .gemini, .opencode: false
         }
-        if !kept { finalMessage = nil }
+        if !kept { (finalMessage, withheldMessage) = (nil, nil) }
     }
 
     /// What a permission prompt is about: the program a shell command runs
