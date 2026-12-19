@@ -20,7 +20,7 @@ struct CloudStepParser: TranscriptLineParser {
     private var catchesUp = false
     /// Antigravity: when its process began, to the second as its transcript
     /// dates a step. A conversation it took up holds turns from before.
-    private var turnsSince = Date.distantPast
+    private(set) var turnsSince = Date.distantPast
     private var isInEarlierTurn = true
     private var cwd: String?
     private var home: String?

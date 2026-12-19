@@ -19,6 +19,10 @@ enum CodexRollout {
 
 /// Steps of an Antigravity transcript, shaped as agy 1.6.0 writes them.
 enum AgyTranscript {
+    static func file(_ steps: [[String: Any]]) throws -> Data {
+        try steps.reduce(Data()) { try $0 + JSONSerialization.data(withJSONObject: $1) + Data("\n".utf8) }
+    }
+
     static func typed(_ text: String, at date: Date = Date()) -> [String: Any] {
         ["source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": date.formatted(.iso8601), "content": text]
     }

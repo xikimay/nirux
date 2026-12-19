@@ -178,8 +178,9 @@ extension NiruxShellView {
             return (nil, stopped ? .stopped : nil, false)
         }
         let activity = pty.taskActivity(foreground: front, status: pty.cachedAgentState)
-        let isGuess = activity.status == .needsAttention && cli.statusSource == .output && pty.agentAttentionReason == nil && !pty.agyDialogWaits
-        let status = isGuess ? nil : Self.cloudStatus(activity.status, of: cli, in: pty)
+        let isGuess = activity.status == .needsAttention && cli.statusSource == .output && pty.agentAttentionReason == nil
+            && !pty.agyDialogWaits(of: front.instance)
+        let status = isGuess ? nil : Self.cloudStatus(activity.status, of: front, in: pty)
         let thread = task.cloudJournal.map { journal in
             guard !journal.line.isLost, journal.agent.rawValue == cli.rawValue else { return false }
             if let known = cloudJournalCenter.workers[journal.line.key] {

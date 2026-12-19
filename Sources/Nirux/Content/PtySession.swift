@@ -869,7 +869,7 @@ final class PtySession: @unchecked Sendable {
 
     /// Whether a dialog of `agy` waits for a key that answers it: an arrow
     /// moves in it and leaves it open.
-    var agyDialogWaits: Bool { state.machine.agyAnswering }
+    func agyDialogWaits(of agy: ProcessInstance) -> Bool { state.machine.agyAnswering && state.machine.agyReporter == agy }
 
     /// See `AgentStatusMachine.agyFacts`.
     func agyFacts(_ agy: ForegroundProcess?, now: TimeInterval) -> String {

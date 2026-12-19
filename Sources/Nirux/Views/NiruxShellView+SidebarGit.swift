@@ -716,8 +716,9 @@ extension NiruxShellView {
         workspace.onMetadataChanged = { [weak self] in self?.scheduleMetadataRefresh() }
         wireThread(workspace)
         workspace.onProgramTurnOver = { [weak self, weak workspace] in
+            // At once: the next turn can come in the same read of the terminal.
+            if let workspace { self?.journalAgyTurnEnd(in: workspace) }
             DispatchQueue.main.async { [weak self, weak workspace] in
-                if let workspace { self?.journalAgyTurnEnd(in: workspace) }
                 self?.typeMissionMessages()
                 if workspace?.isResident == true { self?.checkAgentWakes() }
             }

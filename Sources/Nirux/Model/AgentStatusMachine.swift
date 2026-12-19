@@ -317,6 +317,8 @@ struct AgentStatusMachine {
     /// (Enter, a number, Esc, Ctrl-C), the heartbeat dropping a `blocked`
     /// status at the first.
     private(set) var agyAnswering = false
+    /// The `agy` that last reported a state.
+    private(set) var agyReporter: ProcessInstance?
 
     /// A turn of the `agy` `process`, from its first `working` (another
     /// after a dialog, or redrawn, is the same turn's) to `done`, `idle` or
@@ -1726,6 +1728,7 @@ struct AgentStatusMachine {
         }
         // Before its first turn too: its folder trust screen.
         agyAnswering = status.state == .blocked && status.kind != "auth" && turn?.ended == nil
+        agyReporter = process
         _ = reportedState(isUserFocused: isUserFocused, now: now.timeIntervalSince1970)
         guard !isUserFocused, state == .needsAttention, status.state != .working, status.state != .idle,
               status.kind != "auth" else { return nil }
@@ -1943,6 +1946,7 @@ struct AgentStatusMachine {
         agyTurn = nil
         frontProcess = nil
         agyAnswering = false
+        agyReporter = nil
         quietTurnEnd = nil
         askedQuestion = nil
         hookWorking = false
