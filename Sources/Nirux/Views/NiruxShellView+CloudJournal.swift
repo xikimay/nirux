@@ -1024,7 +1024,9 @@ extension NiruxShellView {
                     }
                 }
             } else if mayBeTaken || result.written == 0 { journal.pendingPaste = held.pendingPaste }
-            if mayBeTaken, clicked != nil { showToast("Claude’s offer may have taken the answer: answer the offer, then paste it again if the prompt is empty") }
+            if mayBeTaken {
+                showToast("Claude’s offer in “\(workspace.title)” may have taken the answer from Nirux Cloud: answer the offer, then paste it again if the prompt is empty")
+            }
             updateCloudJournal(journal)
             saveState()
             followCloudJournalsAway(soon: true)

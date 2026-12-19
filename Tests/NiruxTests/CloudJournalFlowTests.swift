@@ -2179,6 +2179,36 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
         }
     }
 
+    /// The offer can draw while Nirux pastes an answer by itself: the same.
+    func testAnAnswerClaudesOfferMayHaveTakenMeanwhileIsKept() throws {
+        try withClaudeTask { harness, task, cloud, worker in
+            let shell = harness.shell
+            let pty = try XCTUnwrap(task.columns.first?.pty)
+            let offer = try RecordedClaudeScreen.named("offer narrow 28")
+            shell.switchToWorkspace(try XCTUnwrap(shell.workspaces.firstIndex { $0 === task }))
+            harness.waitUntil("its terminal") { TerminalScreenText.activeScreen(pty.terminalSession) != nil }
+            let wait = try question(in: task, harness, cloud)
+            let writer = shell.sideEffects.pasteCloudAnswer
+            shell.sideEffects.pasteCloudAnswer = { pty, bytes, owner, done in
+                writer(pty, bytes, owner) { result, typedAt in
+                    offer.draw(on: pty.terminalSession)
+                    let deadline = Date().addingTimeInterval(10)
+                    while !pty.showsClaudeOffer, Date() < deadline { usleep(1_000) }
+                    done(result, typedAt)
+                }
+            }
+            let answer = cloud.answer("Renew it", to: wait)
+            sync(harness, until: "pasted by itself, the offer drawn") {
+                worker.input.contains("Renew it") && pty.showsClaudeOffer && shell.cloudJournalCenter.pasting.isEmpty
+            }
+            XCTAssertFalse(worker.input.contains("\r"), "no Enter")
+            XCTAssertEqual(task.cloudJournal?.line.runner?.toGive.first?.seq, answer)
+            XCTAssertTrue(shell.toast?.message.contains("may have taken the answer") == true, shell.toast?.message ?? "no toast")
+            let row = try XCTUnwrap(shell.cloudAnswerWait(task, snapshot: harness.shownReading()))
+            XCTAssertEqual(row.text, "Claude’s offer holds an answer from Nirux Cloud · Paste it")
+        }
+    }
+
     private func showClaudesOffer(in task: WorkspaceState, _ harness: UIFlowHarness) throws -> PtySession {
         let pty = try XCTUnwrap(task.columns.first?.pty)
         harness.shell.switchToWorkspace(try XCTUnwrap(harness.shell.workspaces.firstIndex { $0 === task }))

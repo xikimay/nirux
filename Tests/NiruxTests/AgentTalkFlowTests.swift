@@ -331,6 +331,35 @@ final class AgentTalkFlowTests: XCTestCase {
         }
     }
 
+    /// Claude Code's offer may have taken a long question, sent without its
+    /// Enter: it goes again.
+    func testALongQuestionAnOfferMayHaveTakenStays() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let sender = try kept("Atlas", harness)
+            let receiver = try kept("Finch", harness)
+            let offer = try RecordedClaudeScreen.named("offer narrow 28")
+            shell.switchToWorkspace(try XCTUnwrap(shell.workspaces.firstIndex { $0 === receiver.task }))
+            harness.waitUntil("its terminal") { (receiver.column?.pty?.terminalSession).flatMap(TerminalScreenText.activeScreen) != nil }
+            sender.task.mayAsk = [receiver.task.id]
+            let fields = (1...6).map { ["name": "Field \($0)", "value": String(repeating: "界", count: 100)] }
+            XCTAssertFalse(try ask("Finch", "Map legend", fields: fields, from: sender, harness).isError)
+            let message = try XCTUnwrap(receiver.task.message)
+            shell.sideEffects.willPressEnter = { pty in
+                offer.draw(on: pty.terminalSession)
+                let deadline = Date().addingTimeInterval(10)
+                while !pty.showsClaudeOffer, Date() < deadline { usleep(1_000) }
+            }
+            defer { shell.sideEffects.willPressEnter = { _ in } }
+            shell.checkAgentWakes(now: message.at)
+            XCTAssertTrue(receiver.task.isTypingMessage)
+            harness.waitUntil("its typing over") { !receiver.task.isTypingMessage }
+            XCTAssertEqual(receiver.task.message, message)
+            XCTAssertTrue(shell.toast?.message.hasPrefix("Claude Code’s offer in “Finch” may have taken the question of “Atlas”") == true,
+                          shell.toast?.message ?? "no toast")
+        }
+    }
+
     func testAQuestionLeavesTheMergeNoticeForTheAgentsOwnWake() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
