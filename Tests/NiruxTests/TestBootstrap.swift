@@ -41,6 +41,11 @@ func testBundleDidLoad() {
     let ghConfig = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-tests-gh-\(getpid())")
     try? FileManager.default.createDirectory(at: ghConfig, withIntermediateDirectories: true)
     setenv("GH_CONFIG_DIR", ghConfig.path, 1)
+    // A test that sets no state folder of its own never gets the Mac's.
+    if Persistence.stateDirectoryOverride() == nil {
+        let state = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-tests-state-\(getpid())")
+        setenv("NIRUX_STATE_DIR", state.path, 1)
+    }
     let room = (0..<64).map { "NIRUX_TESTS_ENVIRONMENT_ROOM_\($0)" }
     room.forEach { setenv($0, "", 1) }
     room.reversed().forEach { unsetenv($0) }
@@ -79,6 +84,7 @@ final class TestBootstrapTests: XCTestCase {
     /// Without the bootstrap (its constructor left out of the link, say), a
     /// run on a locked Mac hangs again.
     func testTheBootstrapRan() {
+        XCTAssertNotNil(Persistence.stateDirectoryOverride(), "the Mac's own state")
         let arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
         XCTAssertEqual(arguments[windowAnimationsKey] as? Bool, false)
         XCTAssertEqual(UserDefaults.standard.object(forKey: windowAnimationsKey) as? Bool, false, "a lookup misses it")

@@ -229,7 +229,6 @@ final class AgentTalkFlowTests: XCTestCase {
             shell.fetchPullRequest = { _, _, _, _, done in done(.failure) }
             receiver.task.updateGitContext(context)
             receiver.task.applyPullRequestInfo(pullRequest(.open), for: context)
-            shell.mergeQueueLockFolder = URL(fileURLWithPath: harness.root).appendingPathComponent("locks")
             let due: TimeInterval
             do {
                 let lock = try XCTUnwrap(MergeQueueLock.acquire(repository: MQ.widgets, folder: shell.mergeQueueLockFolder))
@@ -260,7 +259,6 @@ final class AgentTalkFlowTests: XCTestCase {
             let shell = harness.shell
             let receiver = try kept("Finch", harness)
             let task = receiver.task
-            shell.mergeQueueLockFolder = URL(fileURLWithPath: harness.root).appendingPathComponent("locks")
             let lock = try XCTUnwrap(MergeQueueLock.acquire(repository: MQ.widgets, folder: shell.mergeQueueLockFolder))
             defer { lock.release() }
 
@@ -294,7 +292,6 @@ final class AgentTalkFlowTests: XCTestCase {
             world.pullRequests[4] = MQ.pullRequest(4, head: head)
             world.checks[head] = MQ.checks(MQ.checkRun(id: 1, status: "IN_PROGRESS", conclusion: nil))
             shell.mergeQueueClient = FakeQueueClient(world: world, isDryRun: true)
-            shell.mergeQueueLockFolder = URL(fileURLWithPath: harness.root).appendingPathComponent("locks")
             let queue = shell.mergeQueue(projectID: receiver.task.profileID, repository: MQ.widgets)
             XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(4, head: head)]))
             defer { queue.stop() }
