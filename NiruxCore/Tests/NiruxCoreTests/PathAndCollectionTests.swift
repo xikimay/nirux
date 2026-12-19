@@ -15,6 +15,16 @@ struct PathAndCollectionTests {
         let home = NSHomeDirectory()
         #expect("\(home)/docs".abbreviatedPath() == "~/docs")
         #expect("\(home)/a/b/c/d/e".abbreviatedPath(maxComponents: 3) == "~/.../c/d/e")
+        #expect("\(home)2".abbreviatedPath(maxComponents: .max) == "\(home)2")
+    }
+
+    @Test(arguments: ["/Users/me", "/Users/me/"])
+    func onlyTheHomeFolderAndWhatIsInItTakeATilde(home: String) {
+        #expect("/Users/me".tildePath(home: home) == "~")
+        #expect("/Users/me/docs".tildePath(home: home) == "~/docs")
+        #expect("/Users/me2".tildePath(home: home) == "/Users/me2")
+        #expect("/Users/me2/docs".tildePath(home: home) == "/Users/me2/docs")
+        #expect("/opt".tildePath(home: home) == "/opt")
     }
 
     @Test func aPathIsInsideItsFolderByWholeComponents() {

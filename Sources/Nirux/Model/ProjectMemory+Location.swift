@@ -85,7 +85,7 @@ extension ProjectMemory {
             SettingsSource(label: ".claude/settings.local.json", files: local[0] == local[1] ? [local[0]] : local),
             SettingsSource(label: ".claude/settings.json", files: [launch.appendingPathComponent(".claude/settings.json")]),
             SettingsSource(
-                label: user.hasPrefix(home + "/") ? "~" + user.dropFirst(home.count) : user,
+                label: user.tildePath(home: home),
                 files: [URL(fileURLWithPath: user)]
             )
         ]
