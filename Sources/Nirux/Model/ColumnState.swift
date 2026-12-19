@@ -333,12 +333,11 @@ final class ColumnState {
 
     var isBranchReview: Bool { branchReview != nil }
 
-    /// Escape a file path for safe pasting into a shell.
-    private static func shellEscape(_ path: String) -> String {
-        if path.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "/" || $0 == "." || $0 == "-" || $0 == "_" }) {
-            return path
-        }
-        return path.shellQuoted
+    /// Escape a file path for safe pasting into a shell. Read by scalar: one
+    /// `Character` can hold a letter and a `;`.
+    static func shellEscape(_ path: String) -> String {
+        let plain = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "/.-_"))
+        return path.unicodeScalars.allSatisfy(plain.contains) ? path : path.shellQuoted
     }
 
     convenience init(cwd: String, environment: [String: String] = [:]) {

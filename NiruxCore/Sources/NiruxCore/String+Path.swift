@@ -45,8 +45,10 @@ public extension String {
         self == folder || hasPrefix(folder.hasSuffix("/") ? folder : folder + "/")
     }
 
-    /// One word for a POSIX shell, in single quotes.
+    /// One word for a POSIX shell, in single quotes. `.literal`: a quote
+    /// followed by a combining mark is one `Character`, but still a quote
+    /// to the shell.
     var shellQuoted: String {
-        "'" + replacingOccurrences(of: "'", with: #"'\''"#) + "'"
+        "'" + replacingOccurrences(of: "'", with: #"'\''"#, options: .literal) + "'"
     }
 }

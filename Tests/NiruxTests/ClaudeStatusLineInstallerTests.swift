@@ -97,7 +97,7 @@ final class ClaudeStatusLineInstallerTests: XCTestCase {
 
     /// The old path holds a space and quotes, as an app moved anywhere may.
     func testRefreshesAMovedAppOnceAndLeavesItBe() throws {
-        let old = AgentHookInstaller.claudeStatusLineCommand(executablePath: "/Users/me/My 'Apps'/Nirux.app/Contents/MacOS/Nirux")
+        let old = AgentHookInstaller.claudeStatusLineCommand(executablePath: "/Users/me/My 'Apps'\u{301}/Nirux.app/Contents/MacOS/Nirux")
         let text = String(decoding: try JSONSerialization.data(
             withJSONObject: ["statusLine": ["type": "command", "command": old]]
         ), as: UTF8.self)
