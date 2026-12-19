@@ -1270,14 +1270,8 @@ final class SettingsWindowTests: XCTestCase {
         } else {
             try Data("not a directory".utf8).write(to: stateDirectory)
         }
-        let previousStateDirectory = ProcessInfo.processInfo.environment["NIRUX_STATE_DIR"]
-        setenv("NIRUX_STATE_DIR", stateDirectory.path, 1)
+        useStateFolder(stateDirectory.path)
         defer {
-            if let previousStateDirectory {
-                setenv("NIRUX_STATE_DIR", previousStateDirectory, 1)
-            } else {
-                unsetenv("NIRUX_STATE_DIR")
-            }
             try? FileManager.default.removeItem(at: stateDirectory)
         }
         try body()

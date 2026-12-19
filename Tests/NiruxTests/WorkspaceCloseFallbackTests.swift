@@ -173,14 +173,8 @@ final class WorkspaceCloseFallbackTests: XCTestCase {
         for path in [stateDirectory, folder] {
             try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
         }
-        let previousStateDirectory = ProcessInfo.processInfo.environment["NIRUX_STATE_DIR"]
-        setenv("NIRUX_STATE_DIR", stateDirectory, 1)
+        useStateFolder(stateDirectory)
         defer {
-            if let previousStateDirectory {
-                setenv("NIRUX_STATE_DIR", previousStateDirectory, 1)
-            } else {
-                unsetenv("NIRUX_STATE_DIR")
-            }
             try? FileManager.default.removeItem(atPath: root)
         }
 

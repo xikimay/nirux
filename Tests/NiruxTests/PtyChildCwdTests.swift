@@ -58,14 +58,8 @@ final class PtyChildCwdTests: XCTestCase {
     /// A scratch folder for a real shell, which NIRUX_STATE_DIR points at,
     /// like every test that starts one; both go back after the test.
     private func scratchStateFolder() throws -> String {
-        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-pty-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
-        let previous = ProcessInfo.processInfo.environment["NIRUX_STATE_DIR"]
-        setenv("NIRUX_STATE_DIR", scratch.path, 1)
-        addTeardownBlock {
-            if let previous { setenv("NIRUX_STATE_DIR", previous, 1) } else { unsetenv("NIRUX_STATE_DIR") }
-            try? FileManager.default.removeItem(at: scratch)
-        }
+        let scratch = try temporaryFolder("nirux-pty")
+        useStateFolder(scratch.path)
         return try XCTUnwrap(scratch.path.realPath)
     }
 }

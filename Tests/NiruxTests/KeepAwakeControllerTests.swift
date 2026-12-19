@@ -860,19 +860,8 @@ final class KeepAwakeShellTests: XCTestCase {
     }
 
     private func withShell(_ body: (NiruxShellView) throws -> Void) throws {
-        let stateDirectory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nirux-keep-awake-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true)
-        let previousStateDirectory = ProcessInfo.processInfo.environment["NIRUX_STATE_DIR"]
-        setenv("NIRUX_STATE_DIR", stateDirectory.path, 1)
-        defer {
-            if let previousStateDirectory {
-                setenv("NIRUX_STATE_DIR", previousStateDirectory, 1)
-            } else {
-                unsetenv("NIRUX_STATE_DIR")
-            }
-            try? FileManager.default.removeItem(at: stateDirectory)
-        }
+        let stateDirectory = try temporaryFolder("nirux-keep-awake")
+        useStateFolder(stateDirectory.path)
 
         _ = NSApplication.shared
         let shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 1200, height: 800))

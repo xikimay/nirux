@@ -517,15 +517,7 @@ final class BoardSettingsPanelTests: XCTestCase {
     private func withShell(height: CGFloat = 800, _ body: (NiruxShellView, WorkspaceProfile) throws -> Void) throws {
         let stateDirectory = root + "/state"
         try FileManager.default.createDirectory(atPath: stateDirectory, withIntermediateDirectories: true)
-        let previousStateDirectory = ProcessInfo.processInfo.environment["NIRUX_STATE_DIR"]
-        setenv("NIRUX_STATE_DIR", stateDirectory, 1)
-        defer {
-            if let previousStateDirectory {
-                setenv("NIRUX_STATE_DIR", previousStateDirectory, 1)
-            } else {
-                unsetenv("NIRUX_STATE_DIR")
-            }
-        }
+        useStateFolder(stateDirectory)
 
         _ = NSApplication.shared
         let shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 1200, height: height))

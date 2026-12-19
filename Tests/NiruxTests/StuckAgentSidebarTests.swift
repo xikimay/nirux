@@ -322,14 +322,8 @@ final class StuckAgentSidebarTests: XCTestCase {
     /// hook: the slow watch still alerts, once — also for a dialog that
     /// crossed the threshold on screen, with Nirux in front.
     func testStuckWatchAlertsWhileNiruxIsInTheBackground() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-stuck-watch-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let previousStateDirectory = ProcessInfo.processInfo.environment["NIRUX_STATE_DIR"]
-        setenv("NIRUX_STATE_DIR", root.path, 1)
-        defer {
-            if let previousStateDirectory { setenv("NIRUX_STATE_DIR", previousStateDirectory, 1) } else { unsetenv("NIRUX_STATE_DIR") }
-            try? FileManager.default.removeItem(at: root)
-        }
+        let root = try temporaryFolder("nirux-stuck-watch")
+        useStateFolder(root.path)
         _ = NSApplication.shared
         let shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 1200, height: 800))
         shell.stopHeartbeat()
@@ -392,14 +386,8 @@ final class StuckAgentSidebarTests: XCTestCase {
     /// The stuck pass, as the heartbeat and the background watch run it,
     /// hears the transcript grow and sends the silence's one alert.
     func testTheStuckPassHearsTheTranscriptAndAlertsOnce() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-silent-pass-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let previousStateDirectory = ProcessInfo.processInfo.environment["NIRUX_STATE_DIR"]
-        setenv("NIRUX_STATE_DIR", root.path, 1)
-        defer {
-            if let previousStateDirectory { setenv("NIRUX_STATE_DIR", previousStateDirectory, 1) } else { unsetenv("NIRUX_STATE_DIR") }
-            try? FileManager.default.removeItem(at: root)
-        }
+        let root = try temporaryFolder("nirux-silent-pass")
+        useStateFolder(root.path)
         let transcript = root.appendingPathComponent("lead.jsonl")
         try Data((#"{"type":"user","origin":{"kind":"human"},"message":{"role":"user","content":"go"}}"# + "\n").utf8).write(to: transcript)
         _ = NSApplication.shared
@@ -464,14 +452,8 @@ final class StuckAgentSidebarTests: XCTestCase {
     /// Interrupt, past a tool result: Esc alone, and the turn ends only
     /// once Claude's transcript shows the interrupt.
     func testInterruptEndsTheTurnOnceClaudeShowsIt() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-interrupt-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let previousStateDirectory = ProcessInfo.processInfo.environment["NIRUX_STATE_DIR"]
-        setenv("NIRUX_STATE_DIR", root.path, 1)
-        defer {
-            if let previousStateDirectory { setenv("NIRUX_STATE_DIR", previousStateDirectory, 1) } else { unsetenv("NIRUX_STATE_DIR") }
-            try? FileManager.default.removeItem(at: root)
-        }
+        let root = try temporaryFolder("nirux-interrupt")
+        useStateFolder(root.path)
         let transcript = root.appendingPathComponent("task.jsonl")
         try Data((#"{"type":"user","origin":{"kind":"human"},"message":{"role":"user","content":"go"}}"# + "\n"
             + #"{"type":"user","message":{"role":"user","content":[{"tool_use_id":"t1","type":"tool_result","content":"ok"}]}}"#
@@ -554,14 +536,8 @@ final class StuckAgentSidebarTests: XCTestCase {
     /// shows on its row and goes to the log, once per reason; nothing while
     /// the agent works.
     func testAMessageWaitingTooLongForAPromptShowsAndIsLogged() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-mission-wait-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let previousStateDirectory = ProcessInfo.processInfo.environment["NIRUX_STATE_DIR"]
-        setenv("NIRUX_STATE_DIR", root.path, 1)
-        defer {
-            if let previousStateDirectory { setenv("NIRUX_STATE_DIR", previousStateDirectory, 1) } else { unsetenv("NIRUX_STATE_DIR") }
-            try? FileManager.default.removeItem(at: root)
-        }
+        let root = try temporaryFolder("nirux-mission-wait")
+        useStateFolder(root.path)
         _ = NSApplication.shared
         let shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 1200, height: 800))
         shell.stopHeartbeat()
@@ -713,14 +689,8 @@ final class StuckAgentSidebarTests: XCTestCase {
     /// commands keep hanging says so (`AgentCirclingHint`), and not with
     /// the option off.
     func testAHungTurnShowsOnItsRowWhileTheAgentWorks() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-circling-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let previousStateDirectory = ProcessInfo.processInfo.environment["NIRUX_STATE_DIR"]
-        setenv("NIRUX_STATE_DIR", root.path, 1)
-        defer {
-            if let previousStateDirectory { setenv("NIRUX_STATE_DIR", previousStateDirectory, 1) } else { unsetenv("NIRUX_STATE_DIR") }
-            try? FileManager.default.removeItem(at: root)
-        }
+        let root = try temporaryFolder("nirux-circling")
+        useStateFolder(root.path)
         _ = NSApplication.shared
         let shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 1200, height: 800))
         shell.stopHeartbeat()

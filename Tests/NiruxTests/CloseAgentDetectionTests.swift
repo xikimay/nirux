@@ -79,19 +79,8 @@ final class CloseAgentDetectionTests: XCTestCase {
     /// like every test that starts a real shell.
     @MainActor
     private func withScratchStateDirectory(_ body: (String) async throws -> Void) async throws {
-        let stateDirectory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nirux-close-agent-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true)
-        let previousStateDirectory = ProcessInfo.processInfo.environment["NIRUX_STATE_DIR"]
-        setenv("NIRUX_STATE_DIR", stateDirectory.path, 1)
-        defer {
-            if let previousStateDirectory {
-                setenv("NIRUX_STATE_DIR", previousStateDirectory, 1)
-            } else {
-                unsetenv("NIRUX_STATE_DIR")
-            }
-            try? FileManager.default.removeItem(at: stateDirectory)
-        }
+        let stateDirectory = try temporaryFolder("nirux-close-agent")
+        useStateFolder(stateDirectory.path)
         try await body(stateDirectory.path)
     }
 
