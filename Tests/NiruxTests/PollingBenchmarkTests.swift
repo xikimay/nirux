@@ -5,8 +5,8 @@ import XCTest
 /// Opt-in measurement of the background refresh cost: git and gh launches
 /// and process-table scans per minute for a realistic workspace layout.
 /// Skipped unless NIRUX_POLLING_BENCH=1, so the regular suite never shells
-/// out to GitHub. The shell view's heartbeat saves state, so the benchmark
-/// refuses to run without an explicit NIRUX_STATE_DIR.
+/// out to GitHub. The shell view's heartbeat saves state, and the report
+/// goes beside it: name a throwaway NIRUX_STATE_DIR to find it.
 ///
 ///     NIRUX_POLLING_BENCH=1 NIRUX_STATE_DIR=/tmp/nirux-bench \
 ///     NIRUX_POLLING_BENCH_ACTIVE=/repo/a:/repo/b \

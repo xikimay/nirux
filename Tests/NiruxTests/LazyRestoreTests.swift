@@ -111,6 +111,7 @@ final class LazyRestoreTests: XCTestCase {
         let recorder = Recorder()
         let shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 1400, height: 900), willRestoreState: true)
         shell.stopHeartbeat()
+        shell.mergeQueueLockFolder = URL(fileURLWithPath: root).appendingPathComponent("locks")
         shell.sideEffects.startRestoredAgent = { column, command, _ in
             recorder.launches.append(Launch(column: ObjectIdentifier(column), command: command))
         }
