@@ -619,9 +619,15 @@ final class PhoneLeadTests: XCTestCase {
         XCTAssertEqual(list.notes.value.text(task, wait: "question-1"), "Only this question")
         XCTAssertEqual(list.notes.value.pictures(task, wait: "question-1"), [image.id])
         XCTAssertTrue(list.notes.missing([image.id]).isEmpty)
+        XCTAssertEqual(list.notes.value.leftovers.map(\.text), ["Only this question", "First only"])
+        XCTAssertEqual(list.draftCount, 2)
+        XCTAssertEqual(list.home(.drafts, matching: "").count, 2)
+        XCTAssertEqual(list.home(.drafts, matching: "lead first").leftovers.map(\.text), ["First only"])
+        XCTAssertTrue(list.home(.all, matching: "").leftovers.isEmpty)
         cloud.leads = [first]
         await list.load()
         XCTAssertNil(list.destination(task))
+        XCTAssertEqual(list.draftCount, 2)
         var changed = first
         var access = try XCTUnwrap(first["leadConversationV1"] as? [String: String])
         access["generation"] = UUID().uuidString

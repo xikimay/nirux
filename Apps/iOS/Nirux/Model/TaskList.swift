@@ -168,12 +168,13 @@ final class TaskList {
         let groups: [Group]
         let history: [Group]
         var portraits: [AgentRow] = []
+        var leftovers: [PhoneNotes.Leftover] = []
         var newsCount = 0
         var requestCount = 0
         var taskCount: Int { groups.reduce(0) { $0 + $1.tasks.count } }
         var historyCount: Int { history.reduce(0) { $0 + $1.tasks.count } }
-        var count: Int { agents.count + taskCount + historyCount }
-        var isEmpty: Bool { agents.isEmpty && groups.isEmpty && history.isEmpty }
+        var count: Int { agents.count + taskCount + historyCount + leftovers.count }
+        var isEmpty: Bool { agents.isEmpty && groups.isEmpty && history.isEmpty && leftovers.isEmpty }
         var ordered: [NiruxCloud.TaskSummary] { agents.compactMap(\.task) + groups.flatMap(\.tasks) }
     }
 
@@ -196,6 +197,19 @@ final class TaskList {
         return cards.filter { $0.space.id == shownSpace.id }
     }
 
+    private func foundLeftovers(_ query: String, everywhere: Bool) -> [PhoneNotes.Leftover] {
+        let leftovers = notes.value.leftovers
+        if query.contains(where: { !$0.isWhitespace }) {
+            let names = Dictionary(uniqueKeysWithValues: spaces.map { ($0.id, $0.name) })
+            return leftovers.filter { leftover in
+                let said = ["Lead", names[leftover.space] ?? "", leftover.text]
+                return query.split(whereSeparator: \.isWhitespace).allSatisfy { word in said.contains { $0.localizedStandardContains(word) } }
+            }
+        }
+        guard !everywhere, let shownSpace else { return leftovers }
+        return leftovers.filter { $0.space == shownSpace.id }
+    }
+
     /// A resume can still be queued while the listing says "stopped".
     private var pendingSends: Set<String> {
         var pending = sendingDirect.union(sendingMessages).union(messageAttempts.keys)
@@ -208,6 +222,8 @@ final class TaskList {
         }
         return pending
     }
+
+    var draftCount: Int { drafts.reduce(notes.value.leftovers.count) { $0 + $1.tasks.count } }
 
     /// The sessions with something unsent, whatever the space on screen.
     var drafts: [Group] {
@@ -281,6 +297,7 @@ final class TaskList {
         return Home(
             agents: agents.sorted { activity($0).priority < activity($1).priority }, groups: groups, history: history,
             portraits: agents.filter(\.isLead) + agents.filter { !$0.isLead },
+            leftovers: filter == .drafts ? foundLeftovers(query, everywhere: everywhere) : [],
             newsCount: matches.count(where: hasNews),
             requestCount: matches.count(where: needsYou) + profiles.count { activity(.card($0)) == .asking }
         )

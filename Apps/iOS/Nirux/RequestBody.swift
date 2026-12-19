@@ -46,32 +46,17 @@ struct RequestBody: View {
                             .font(.body.weight(.medium))
                             .lineSpacing(3)
                             .fixedSize(horizontal: false, vertical: true)
-                        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
-                        layout {
-                            if let read {
-                                Button { read(request) } label: {
-                                    HStack(spacing: 5) {
-                                        Text("Read thread")
-                                        Image(systemName: "chevron.right").font(.caption)
-                                    }
-                                    .frame(minHeight: 44)
-                                }
-                                .buttonStyle(.borderless)
-                                .font(.subheadline.weight(.medium))
+                        if size.isAccessibilitySize {
+                            VStack(alignment: .leading) {
+                                replyButton(drafted: drafted)
+                                readButton
                             }
-                            if !size.isAccessibilitySize { Spacer(minLength: 0) }
-                            Button { reply(request) } label: {
-                                HStack(spacing: 7) {
-                                    Image(systemName: "arrowshape.turn.up.left")
-                                    Text(drafted ? "Resume Draft" : "Reply")
-                                }
-                                .font(.body.weight(.semibold))
-                                .foregroundStyle(scheme == .dark ? Color.black : Color.white)
+                        } else {
+                            HStack {
+                                readButton
+                                Spacer(minLength: 0)
+                                replyButton(drafted: drafted)
                             }
-                            .buttonStyle(.glassProminent)
-                            .controlSize(.large)
-                            .buttonBorderShape(.capsule)
-                            .disabled(request.availability(in: list) != .open)
                         }
                         if let notice = request.availability(in: list).notice {
                             Text(notice).font(.footnote).foregroundStyle(.secondary)
@@ -83,6 +68,35 @@ struct RequestBody: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder private var readButton: some View {
+        if let read {
+            Button { read(request) } label: {
+                HStack(spacing: 5) {
+                    Text("Read thread")
+                    Image(systemName: "chevron.right").font(.caption)
+                }
+                .frame(minHeight: 44)
+            }
+            .buttonStyle(.borderless)
+            .font(.subheadline.weight(.medium))
+        }
+    }
+
+    private func replyButton(drafted: Bool) -> some View {
+        Button { reply(request) } label: {
+            HStack(spacing: 7) {
+                Image(systemName: "arrowshape.turn.up.left")
+                Text(drafted ? "Resume Draft" : "Reply")
+            }
+            .font(.body.weight(.semibold))
+            .foregroundStyle(scheme == .dark ? Color.black : Color.white)
+        }
+        .buttonStyle(.glassProminent)
+        .controlSize(.large)
+        .buttonBorderShape(.capsule)
+        .disabled(request.availability(in: list) != .open)
     }
 }
 

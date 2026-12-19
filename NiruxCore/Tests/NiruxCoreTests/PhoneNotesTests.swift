@@ -42,4 +42,45 @@ struct PhoneNotesTests {
         #expect(!again.hasDraft("a") && !again.follows("a"))
         #expect(again.hasDraft("b"))
     }
+
+    @Test func textWrittenToALeadThatClosedCanOnlyBeDeleted() throws {
+        func scope(_ task: String, space: String) throws -> NiruxCloud.LeadScope {
+            let access = #"{"source":"mac","id":"lead","deviceId":"dev","generation":"\#(UUID())","target":"\#(UUID())"}"#
+            return try JSONDecoder().decode(NiruxCloud.LeadScope.self, from: Data(
+                #"{"task":"\#(task)","space":"\#(space)","agent":"codex","access":\#(access)}"#.utf8
+            ))
+        }
+        var notes = PhoneNotes()
+        notes.rememberLeads(["old": try scope("old", space: "studio"), "open": try scope("open", space: "home")], listed: nil)
+        let photo = UUID()
+        func send(_ text: String) throws -> PhoneNotes.Letter {
+            notes.edit(text, in: "old")
+            notes.stage(.init(id: UUID(), to: .init(target: UUID(), mode: .send), text: text, images: []), in: "old")
+            return try #require(notes.letters.last)
+        }
+        let started = try send("Maybe received")
+        let left = notes.beginLeadSend(started)
+        #expect(left)
+        let waiting = try send("Never left")
+        notes.edit("Message", in: "old")
+        notes.attach([photo], in: "old", wait: "question")
+        notes.edit("Still open", in: "open")
+        notes.edit("Ordinary", in: "task")
+        #expect(notes.leftovers.isEmpty)
+
+        notes.rememberLeads([:], listed: ["open"])
+        var again = try JSONDecoder().decode(PhoneNotes.self, from: JSONEncoder().encode(notes))
+        #expect(again.leftovers.map(\.text) == ["Message", "", "Never left", "Maybe received"])
+        #expect(again.leftovers.map(\.images) == [[], [photo], [], []])
+        #expect(again.leftovers.map(\.unconfirmed) == [false, false, false, true])
+        #expect(again.leftovers[2...].map(\.id) == [.message(waiting.id), .message(started.id)])
+        #expect(Set(again.leftovers.map(\.space)) == ["studio"])
+
+        let stale = again.leftovers[0]
+        again.edit("Message, edited", in: "old")
+        let deleted = ([stale] + again.leftovers).map { again.discard($0) }
+        #expect(deleted == [false, true, true, true, true])
+        #expect(again.leftovers.isEmpty && again.imageIDs.isEmpty && again.letters.isEmpty && !again.hasDraft("old"))
+        #expect(again.text("open") == "Still open" && again.text("task") == "Ordinary")
+    }
 }
