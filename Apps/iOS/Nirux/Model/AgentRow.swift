@@ -92,7 +92,7 @@ struct PhoneSessions {
             guard !privateIDs.contains(id) else { continue }
             guard rows.count == 1, links[id]?.count == 1, let task = rows.first,
                   task.space?.id == agent.space.id, task.owner == task.wanted,
-                  let cli = agent.cli, task.agent == cli else {
+                  let cli = agent.cli, task.agent == cli, NiruxCloud.Agent(rawValue: cli) != nil else {
                 cards.append(agent)
                 continue
             }

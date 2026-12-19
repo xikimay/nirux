@@ -58,7 +58,7 @@ struct AgentCard: View {
         case "claude", "codex":
             return "Thread unconfirmed. Check the agent’s terminal on your Mac."
         case "agy":
-            return "No thread yet. With Nirux up to date on your Mac, it opens after the agent’s first prompt. Until then, use its terminal."
+            return "No thread on this iPhone yet. Use the agent’s terminal on your Mac."
         case "grok", "gemini", "opencode":
             return "\(card.agentName) threads aren’t available on iPhone. Use the terminal on your Mac."
         default:

@@ -17,7 +17,7 @@
 "Stopped. Resume on your Mac." = "Arrêté. Relance-le sur le Mac.";
 "Thread unconfirmed. Check the agent’s terminal on your Mac." = "Fil non confirmé. Vérifie le terminal de l’agent sur le Mac.";
 "%@ threads aren’t available on iPhone. Use the terminal on your Mac." = "Les fils %@ ne sont pas disponibles sur iPhone. Utilise le terminal du Mac.";
-"No thread yet. With Nirux up to date on your Mac, it opens after the agent’s first prompt. Until then, use its terminal." = "Pas encore de fil. Si Nirux est à jour sur le Mac, il s’ouvre après le premier message à l’agent. D’ici là, utilise son terminal.";
+"No thread on this iPhone yet. Use the agent’s terminal on your Mac." = "Pas encore de fil sur cet iPhone. Utilise le terminal de l’agent sur le Mac.";
 "No compatible terminal found. Check the agent on your Mac." = "Aucun terminal compatible. Vérifie l’agent sur le Mac.";
 "Collapsed" = "Replié";
 "Expanded" = "Déplié";

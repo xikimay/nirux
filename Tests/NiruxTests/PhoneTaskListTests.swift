@@ -289,6 +289,21 @@ final class PhoneTaskListTests: XCTestCase {
         XCTAssertEqual(list.home(.all, matching: "").groups.first?.tasks.first?.id, "one")
     }
 
+    func testAnAntigravityAgentOpensItsThreadAndShowsItsTerminalDialog() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let list = try list()
+        let agents = [("nova", "agy"), ("other", "grok")]
+        let rows = agents.map { row($0.0, space: "s", order: 0, status: "needs-you").replacingOccurrences(of: "codex", with: $0.1) }
+        await server.serve(["nova": #"""
+        [{"seq":1,"type":"task.status","data":{"status":"needs-you"}},{"seq":2,"type":"message","data":{"from":"agent","text":"Done."}}]
+        """#])
+        await server.list(.presence(rows, agents.map { card("w-\($0.0)", cli: $0.1, task: $0.0) }))
+        await list.load()
+        XCTAssertEqual(list.tasks.map(\.id), ["nova"])
+        XCTAssertEqual(list.cards.map(\.cli), ["grok"])
+        XCTAssertEqual(list.home(.needsYou, matching: "").agents.compactMap(\.task).map(\.id), ["nova"])
+    }
+
     func testAListCutAndEitherUnpairCannotLeaveOrRestoreCachedAgents() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         for remote in [false, true] {
@@ -345,7 +360,8 @@ final class PhoneTaskListTests: XCTestCase {
         await server.list(.presence(rows, []))
         await phone.load()
         func state(_ task: NiruxCloud.TaskSummary) -> ThreadState {
-            ThreadState(owner: task.owner, status: TaskList.status(task), waits: phone.waits(task), target: phone.destination(task.id)) {
+            ThreadState(owner: task.owner, status: TaskList.status(task), waits: phone.waits(task), target: phone.destination(task.id),
+                        dialogOnMac: false) {
                 phone.isAnswered($0, in: task)
             }
         }
@@ -769,7 +785,7 @@ final class PhoneTaskListTests: XCTestCase {
         let question = try XCTUnwrap(list.waits(task).first)
         func state(_ selection: ThreadState.Input?) -> ThreadState {
             ThreadState(owner: task.owner, status: .working, waits: list.waits(task),
-                        target: list.destination(task.id), selection: selection) { list.isAnswered($0, in: task) }
+                        target: list.destination(task.id), selection: selection, dialogOnMac: false) { list.isAnswered($0, in: task) }
         }
         let direct = state(nil).input
         XCTAssertEqual(direct, .direct(.init(target: target, mode: .send)))
