@@ -112,6 +112,16 @@ final class ClaudeStatusLineInstallerTests: XCTestCase {
         XCTAssertEqual(written, again, "an up-to-date status line isn't rewritten")
     }
 
+    /// Builds before 2026-12-19 left the path's `\` inside the quotes.
+    func testRecognizesABackslashLeftInsideTheQuotes() throws {
+        let old = AgentHookInstaller.claudeStatusLineCommand(executablePath: "/Users/me/a-b/Nirux")
+            .replacingOccurrences(of: "a-b", with: #"a\b"#)
+        try writeSettings(String(decoding: try JSONSerialization.data(
+            withJSONObject: ["statusLine": ["type": "command", "command": old]]
+        ), as: UTF8.self))
+        XCTAssertEqual(AgentHookInstaller.claudeStatusLineState(home: home), .nirux)
+    }
+
     func testLeavesAFileItCannotReadAlone() throws {
         try writeSettings("{ // JSON5 comment\n}")
         XCTAssertEqual(AgentHookInstaller.installClaudeStatusLine(enabled: true, home: home), .unreadable)
