@@ -3,6 +3,254 @@ import XCTest
 @testable import NiruxPhoneModel
 
 extension PhoneTaskListTests {
+    func testReplyRouteAndPhotoStayWithTheOriginalQuestionAcrossSpaces() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let phone = try list()
+        defer { phone.notes.finishSaving() }
+        let creation = row("paper", space: "s", order: 0, name: "Création")
+        let studio = row("other", space: "g", order: 1, name: "Studio")
+            .replacingOccurrences(of: #""title":"other""#, with: #""title":"paper""#)
+        let question = #"""
+        [{"seq":1,"type":"message","data":{"from":"agent","text":"Quel papier préfères-tu ?"}},
+         {"seq":2,"type":"wait.opened","data":{"wait":"turn-1234567890123"}}]
+        """#
+        let permission = #"[{"seq":1,"type":"permission.requested","data":{"requestId":"export","tool":"Bash","summary":"git push"}}]"#
+        await server.serve(["paper": question, "other": question, "export": permission])
+        await server.list(.rows([creation, studio, row("export", space: "s", order: 0)]))
+        await phone.load()
+        phone.space = "s"
+        let task = try XCTUnwrap(phone.tasks.first { $0.id == "paper" })
+        let export = try XCTUnwrap(phone.tasks.first { $0.id == "export" })
+        let approval = try XCTUnwrap(phone.requests(export).first)
+        XCTAssertNil(SessionRoute(approval, writes: true, in: phone))
+        XCTAssertNil(SessionRoute(approval, writes: false, in: phone))
+        let request = try XCTUnwrap(phone.requests(task).first)
+        let route = try XCTUnwrap(SessionRoute(request, writes: true, in: phone))
+        let reading = try XCTUnwrap(SessionRoute(request, writes: false, in: phone))
+        XCTAssertEqual(route.question(in: phone), request.wait)
+        XCTAssertEqual(reading.question(in: phone), request.wait)
+        XCTAssertFalse(reading.writes)
+        let photo = try XCTUnwrap(NiruxCloud.Picture(id: UUID(), format: .jpeg, bytes: Data([1])))
+        phone.notes.attach([photo], in: route.id, wait: request.wait.id)
+        XCTAssertEqual(phone.home(.drafts, matching: "").ordered.map(\.id), ["paper"])
+        phone.notes.value.edit("Mat, 170 g", in: route.id, wait: request.wait.id)
+        phone.remember(.reply(request.wait), in: route.id)
+        XCTAssertNil(phone.switchSpace(to: "g", leaving: route))
+        let shortcut = try XCTUnwrap(phone.shortcuts(in: "g").first)
+        XCTAssertEqual(shortcut.id, "other")
+        XCTAssertTrue(phone.home(.drafts, matching: "").isEmpty)
+        XCTAssertFalse(phone.notes.value.hasDraft(shortcut.id))
+        let restored = try XCTUnwrap(phone.switchSpace(to: "s", leaving: SessionRoute(id: shortcut.id)))
+        let wait = try XCTUnwrap(restored.question(in: phone))
+        XCTAssertEqual(restored, reading, "The way back raised the keyboard")
+        XCTAssertEqual(phone.notes.value.text(restored.id, wait: wait.id), "Mat, 170 g")
+        XCTAssertEqual(phone.notes.draftPhotos(restored.id, wait: wait.id).pictures, [photo])
+        XCTAssertTrue(approval.canDecide(in: phone))
+        let commands = await server.commands
+        XCTAssertEqual(commands, 0)
+        phone.setHidden(true, for: wait, in: task)
+        XCTAssertNil(route.question(in: phone))
+        XCTAssertNil(SessionRoute(request, writes: true, in: phone))
+        phone.setHidden(false, for: wait, in: task)
+        let reopened: [NiruxCloud.Entry] = [
+            .init(seq: 3, data: .waitClosed(wait.id, by: nil)),
+            .init(seq: 4, data: .message(from: .agent, text: "Et le carnet ?", answers: nil)),
+            .init(seq: 5, data: .waitOpened(wait.id))
+        ]
+        phone.takeJournal(phone.journal(of: task) + reopened, for: task.id)
+        XCTAssertEqual(route.question(in: phone), wait, "A closed question moves its reply nowhere")
+        XCTAssertEqual(request.availability(in: phone), .closed)
+        XCTAssertNil(SessionRoute(request, writes: true, in: phone))
+        XCTAssertEqual(SessionRoute(request, writes: false, in: phone)?.question(in: phone), wait)
+
+        let moved = row("paper", space: "g", order: 1, name: "Studio")
+        await server.list(.rows([moved, studio]))
+        await phone.load()
+        XCTAssertFalse(route.isCurrent(in: phone))
+        XCTAssertNil(phone.restorableSpace(route))
+    }
+
+    func testASavedReplyReopensOnItsQuestionOnlyWhileNothingElseIsWritten() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let phone = try list()
+        defer { phone.notes.finishSaving() }
+        let question = #"""
+        [{"seq":1,"type":"message","data":{"from":"agent","text":"Quel papier préfères-tu ?"}},
+         {"seq":2,"type":"wait.opened","data":{"wait":"q"}}]
+        """#
+        await server.serve(["paper": question, "other": question])
+        await server.list(.rows([row("paper", space: "s", order: 0), row("other", space: "g", order: 1)]))
+        await phone.load()
+        let task = try XCTUnwrap(phone.tasks.first { $0.id == "paper" })
+        let wait = try XCTUnwrap(phone.digests["paper"]?.question)
+        XCTAssertNil(phone.draftedQuestion(in: "paper"))
+        let photo = try XCTUnwrap(NiruxCloud.Picture(id: UUID(), format: .jpeg, bytes: Data([1])))
+        phone.notes.attach([photo], in: "paper", wait: "q")
+        XCTAssertEqual(phone.draftedQuestion(in: "paper"), wait)
+        XCTAssertNil(phone.draftedQuestion(in: "other"))
+        phone.notes.value.edit("Free message", in: "paper")
+        XCTAssertNil(phone.draftedQuestion(in: "paper"))
+        phone.notes.value.edit("", in: "paper")
+        phone.setHidden(true, for: wait, in: task)
+        XCTAssertNil(phone.draftedQuestion(in: "paper"))
+        phone.setHidden(false, for: wait, in: task)
+        XCTAssertEqual(phone.draftedQuestion(in: "paper"), wait)
+        phone.takeJournal(phone.journal(of: task) + [
+            .init(seq: 3, data: .waitClosed("q", by: nil)), .init(seq: 4, data: .waitOpened("next"))
+        ], for: "paper")
+        XCTAssertNil(phone.draftedQuestion(in: "paper"))
+    }
+
+    func testAShortcutKeepsTheThreadLeftBehindAndReplacesOneWhoseVisitEnded() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let phone = try list()
+        defer { phone.notes.finishSaving() }
+        let studio = row("other", space: "g", order: 1)
+        await server.list(.rows([row("paper", space: "s", order: 0), studio]))
+        await phone.load()
+        let paper = SessionRoute(id: "paper", in: phone)
+        let other = SessionRoute(id: "other", in: phone)
+        let both = phone.openShortcut(other, over: [paper])
+        XCTAssertEqual(both, [paper, other])
+        XCTAssertEqual(phone.openShortcut(paper, over: both), [paper])
+        XCTAssertEqual(phone.openShortcut(other, over: [paper]), both)
+        XCTAssertEqual(phone.switchSpace(to: "s", leaving: other), paper)
+
+        let replaced = row("paper", space: "s", order: 0).replacingOccurrences(of: #""agent":"codex""#, with: #""agent":"claude""#)
+        await server.list(.rows([replaced, studio]))
+        await phone.load()
+        let renewed = SessionRoute(id: "paper", in: phone)
+        XCTAssertNotEqual(renewed, paper)
+        XCTAssertEqual(phone.openShortcut(renewed, over: both), [renewed])
+        await server.list(.rows([replaced, studio] + ["a", "b"].map { row($0, space: "s", order: 0) }))
+        await phone.load()
+        for id in ["a", "b"] { phone.notes.value.edit("Draft", in: id) }
+        XCTAssertEqual(phone.openShortcut(renewed, over: [paper]), [renewed])
+        await server.list(.partial)
+        await phone.load()
+        XCTAssertEqual(phone.openShortcut(renewed, over: [other]), [other])
+    }
+
+    func testAnAnsweredQuestionOpensItsThreadAsUsualUnlessSomethingIsUnsent() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let phone = try list()
+        defer { phone.notes.finishSaving() }
+        await server.serve(["paper": #"""
+        [{"seq":1,"type":"message","data":{"from":"agent","text":"Quel papier ?"}}, {"seq":2,"type":"wait.opened","data":{"wait":"q"}}]
+        """#])
+        await server.list(.rows([row("paper", space: "s", order: 0)]))
+        await phone.load()
+        let task = try XCTUnwrap(phone.tasks.first)
+        let request = try XCTUnwrap(phone.requests(task).first)
+        let route = try XCTUnwrap(SessionRoute(request, writes: false, in: phone))
+        phone.takeJournal(phone.journal(of: task) + [
+            .init(seq: 3, data: .message(from: .user, text: "Mat", answers: "q")), .init(seq: 4, data: .waitClosed("q", by: 3))
+        ], for: "paper")
+        XCTAssertNil(route.question(in: phone))
+        phone.notes.value.edit("170 g", in: "paper", wait: "q")
+        XCTAssertEqual(route.question(in: phone), request.wait)
+    }
+
+    func testTheWayBackAimsWhereTheThreadWasLeft() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let phone = try list()
+        defer { phone.notes.finishSaving() }
+        await server.serve(["paper": #"""
+        [{"seq":1,"type":"message","data":{"from":"agent","text":"Quel papier ?"}}, {"seq":2,"type":"wait.opened","data":{"wait":"q"}}]
+        """#])
+        await server.list(.rows([row("paper", space: "s", order: 0), row("other", space: "g", order: 1)]))
+        await phone.load()
+        let task = try XCTUnwrap(phone.tasks.first { $0.id == "paper" })
+        let request = try XCTUnwrap(phone.requests(task).first)
+        let route = try XCTUnwrap(SessionRoute(request, writes: true, in: phone))
+        func back(from input: ThreadState.Input?, meanwhile: () -> Void = {}) throws -> NiruxCloud.Wait? {
+            phone.remember(input, in: "paper")
+            XCTAssertNil(phone.switchSpace(to: "g", leaving: route))
+            meanwhile()
+            let restored = try XCTUnwrap(phone.switchSpace(to: "s", leaving: nil))
+            XCTAssertFalse(restored.writes)
+            return restored.question(in: phone)
+        }
+        XCTAssertEqual(try back(from: .reply(request.wait)), request.wait)
+        XCTAssertNil(try back(from: .message))
+        XCTAssertNil(try back(from: nil))
+        let journal = phone.journal(of: task)
+        XCTAssertNil(try back(from: .reply(request.wait)) {
+            phone.takeJournal(journal + [.init(seq: 3, data: .waitClosed("q", by: nil))], for: "paper")
+        }, "A question closed on the Mac leaves nothing to answer")
+        phone.notes.value.edit("Mat", in: "paper", wait: "q")
+        XCTAssertEqual(try back(from: .reply(request.wait)), request.wait)
+    }
+
+    func testDraftsAndHistoryCoverEverySpaceOfThisPairingOnly() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let phone = try list()
+        let other = try list(device: "second")
+        defer {
+            phone.notes.finishSaving()
+            other.notes.finishSaving()
+        }
+        let home = [row("song", space: "s", order: 0), row("sleeve", space: "s", order: 0, status: "stopped")]
+        let design = [row("paper", space: "g", order: 1), row("places", space: "g", order: 1, status: "stopped")]
+        await server.list(.rows(home + design))
+        await phone.load()
+        await other.load()
+        phone.space = "s"
+        let quote = try XCTUnwrap(ThreadQuote("Mat ou brillant ?"))
+        phone.notes.value.edit(quote.adding(to: "Mat"), in: "paper", wait: "q")
+        other.notes.value.edit("Elsewhere", in: "song")
+        XCTAssertEqual(phone.drafts.map(\.id), ["g"])
+        XCTAssertEqual(phone.drafts.flatMap(\.tasks).map(\.id), ["paper"])
+        XCTAssertEqual(phone.draft(of: "paper").text, "Mat")
+        XCTAssertTrue(phone.home(.drafts, matching: "").isEmpty)
+        phone.notes.value.edit("Later", in: "sleeve")
+        XCTAssertEqual(phone.home(.drafts, matching: "").count, 1)
+        XCTAssertEqual(phone.home(.drafts, matching: "").taskCount, 0)
+        phone.notes.value.edit("", in: "sleeve")
+        XCTAssertEqual(phone.home(.all, matching: "", everywhere: true).history.map(\.id), ["s", "g"])
+        XCTAssertEqual(phone.home(.all, matching: "").history.map(\.id), ["s"])
+        XCTAssertEqual(phone.sessionCounts, ["s": 1, "g": 1])
+        XCTAssertEqual(phone.shownSpace?.id, "s")
+
+        let paper = SessionRoute(id: "paper", in: phone)
+        let song = SessionRoute(id: "song", in: phone)
+        XCTAssertEqual(phone.origin(of: paper, in: [paper])?.id, "s")
+        XCTAssertEqual(phone.origin(of: song, in: [paper, song])?.id, "g")
+        XCTAssertNil(phone.origin(of: song, in: [song]))
+
+        await server.list(.partial)
+        await phone.load()
+        XCTAssertTrue(phone.sessionCounts.isEmpty)
+        XCTAssertEqual(phone.space, "s")
+        await server.list(.rows(home))
+        await phone.load()
+        XCTAssertTrue(phone.drafts.isEmpty)
+        XCTAssertEqual(phone.shownSpace?.id, "s")
+        await server.list(.revoked)
+        await phone.load()
+        XCTAssertTrue(phone.drafts.isEmpty)
+        XCTAssertTrue(phone.home(.all, matching: "", everywhere: true).isEmpty)
+    }
+
+    func testSpaceShortcutsExcludeProfilesHistoryTransfersAndPartialLists() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let phone = try list()
+        defer { phone.notes.finishSaving() }
+        let rows = ["a", "b", "c"].map { row($0, space: "s", order: 0) }
+        let stopped = row("archive", space: "s", order: 0, status: "stopped")
+        let transfer = row("moving", space: "s", order: 0).replacingOccurrences(of: #""wanted":"mac""#, with: #""wanted":"cloud""#)
+        let cards = [card("lead-1", cli: "codex"), card("author", cli: "codex", task: "a")]
+        await server.list(.presence([stopped, transfer] + rows, cards))
+        await phone.load()
+        phone.notes.value.edit("Draft", in: "c")
+        XCTAssertEqual(phone.shortcuts(in: "s").map(\.id), ["c", "b"])
+        XCTAssertEqual(phone.shortcuts(in: "s", here: "b").map(\.id), ["b", "c"])
+        XCTAssertTrue(phone.shortcuts(in: "other").isEmpty)
+        await server.list(.partial)
+        await phone.load()
+        XCTAssertTrue(phone.shortcuts(in: "s").isEmpty)
+    }
+
     func testSwitchResumesOnlyTheThreadLeftInThatSpaceOnThisPairing() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let first = try list()

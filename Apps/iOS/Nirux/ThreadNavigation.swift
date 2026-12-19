@@ -8,6 +8,8 @@ final class ThreadNavigation {
     var position: ScrollPosition
     var reading: ThreadReading
     var searching = false
+    var focusComposer = false
+    var citedPassage: String?
     var fits = false
     private(set) var target: ThreadPassage.ID?
     private var offset: CGFloat = 0
@@ -70,7 +72,7 @@ struct ThreadSearch: View {
                     select(match.id)
                 } label: {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(match.mine ? "You" : author).font(.subheadline.bold())
+                        Text(match.mine ? String(localized: "You") : author).font(.subheadline.bold())
                         Text(match.excerpt).foregroundStyle(.primary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)

@@ -13,7 +13,8 @@ struct ReplyPhotos {
     var preparation = Preparation()
 
     func canSend(_ text: String) -> Bool {
-        !preparation.loading && missing.isEmpty && (!pictures.isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        guard !preparation.loading, missing.isEmpty else { return false }
+        return !pictures.isEmpty || !ThreadQuote.removing(from: text).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 }
 
@@ -144,7 +145,7 @@ final class LocalNotes {
             failure = nil
             return true
         } catch {
-            failure = "Couldn’t save changes. The original is still on this iPhone."
+            failure = String(localized: "Couldn’t save changes. The original is still on this iPhone.")
             return false
         }
     }
@@ -162,7 +163,7 @@ final class LocalNotes {
                     done?(false)
                     return
                 }
-                if request == latestSave { failure = saved ? nil : "Couldn’t save messages and drafts on this iPhone." }
+                if request == latestSave { failure = saved ? nil : String(localized: "Couldn’t save messages and drafts on this iPhone.") }
                 done?(saved)
             }
         }
@@ -198,7 +199,7 @@ final class LocalNotes {
             for task in Set(value.letters.map(\.task)) { value.holdLeadDrafts(in: task) }
             if value.letters.contains(where: { $0.message == nil }) { save() }
         } catch {
-            failure = "Couldn’t open follows and drafts on this iPhone."
+            failure = String(localized: "Couldn’t open follows and drafts on this iPhone.")
         }
     }
 

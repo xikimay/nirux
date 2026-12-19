@@ -6,71 +6,83 @@ struct RequestBody: View {
     let list: TaskList
     let review: (TaskRequest) -> Void
     let reply: (TaskRequest) -> Void
-    @Environment(\.verticalSizeClass) private var vertical
-    @Environment(\.dynamicTypeSize) private var typeSize
+    var read: ((TaskRequest) -> Void)?
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
-        if let task = request.current(in: list) { content(in: task) }
-    }
-
-    @ViewBuilder private func content(in task: NiruxCloud.TaskSummary) -> some View {
-        let wait = request.wait
-        let lines: Int? = typeSize.isAccessibilitySize ? nil : vertical == .compact ? 1 : 3
-        VStack(alignment: .leading, spacing: 10) {
-            if list.isAnswered(wait, in: task) {
-                Label("Answer received. Waiting for the agent to read it.", systemImage: "checkmark.circle")
-                    .font(.subheadline).foregroundStyle(.secondary)
-            } else if list.isAnswering(wait, in: task) {
-                ProgressView("Sending answer…")
-            } else {
-                switch wait.ask {
-                case .permission(let tool, let summary):
-                    Button { review(request) } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Label("Allow \(tool)?", systemImage: "hand.raised").font(.subheadline.weight(.semibold))
-                            Text(summary).font(.caption.monospaced()).lineLimit(lines).foregroundStyle(.secondary)
+        if let task = request.current(in: list) {
+            let wait = request.wait
+            VStack(alignment: .leading, spacing: 12) {
+                if list.isAnswered(wait, in: task) {
+                    Label("Answer received. Waiting for the agent to read it.", systemImage: "checkmark.circle")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                } else if list.isAnswering(wait, in: task) {
+                    ProgressView("Sending answer…")
+                } else {
+                    switch wait.ask {
+                    case .permission(let tool, let summary):
+                        Button { review(request) } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Label("Allow \(tool)?", systemImage: "hand.raised")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(Color(uiColor: Theme.Color.permission))
+                                    Text(summary).font(.footnote.monospaced()).lineLimit(size.isAccessibilitySize ? nil : 2)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                            }
+                            .frame(minHeight: 44)
+                            .contentShape(.rect)
                         }
-                        .multilineTextAlignment(.leading)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityHint("Review the full request")
-                    let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(spacing: 12))
-                    layout {
-                        Button(role: .destructive) { request.decide(false, in: list) } label: { Text("Deny").frame(maxWidth: .infinity) }
-                            .buttonStyle(.glass)
-                        Button {
-                            if wait.pushesOrMerges { review(request) } else { request.decide(true, in: list) }
-                        } label: {
-                            Label(wait.pushesOrMerges ? "Review…" : "Allow", systemImage: wait.pushesOrMerges ? "lock.shield" : "checkmark")
-                                .frame(maxWidth: .infinity)
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Review the full request")
+                        .disabled(!request.canDecide(in: list))
+                    case .reply(let said):
+                        let drafted = list.notes.value.draftReplies(task.id).contains(wait.id)
+                        let prompt = said.flatMap { $0.count > 360 ? SessionPreview(journal: list.journal(of: task), question: wait).question : $0 }
+                        Text(prompt ?? said ?? String(localized: "Waiting for your reply."))
+                            .font(.body.weight(.medium))
+                            .lineSpacing(3)
+                            .fixedSize(horizontal: false, vertical: true)
+                        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+                        layout {
+                            if let read {
+                                Button { read(request) } label: {
+                                    HStack(spacing: 5) {
+                                        Text("Read thread")
+                                        Image(systemName: "chevron.right").font(.caption)
+                                    }
+                                    .frame(minHeight: 44)
+                                }
+                                .buttonStyle(.borderless)
+                                .font(.subheadline.weight(.medium))
+                            }
+                            if !size.isAccessibilitySize { Spacer(minLength: 0) }
+                            Button { reply(request) } label: {
+                                HStack(spacing: 7) {
+                                    Image(systemName: "arrowshape.turn.up.left")
+                                    Text(drafted ? "Resume Draft" : "Reply")
+                                }
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(scheme == .dark ? Color.black : Color.white)
+                            }
+                            .buttonStyle(.glassProminent)
+                            .controlSize(.large)
+                            .buttonBorderShape(.capsule)
+                            .disabled(request.availability(in: list) != .open)
                         }
-                        .buttonStyle(.glassProminent)
-                    }
-                    .disabled(!request.canDecide(in: list))
-                case .reply(let said):
-                    Text(said ?? "Waiting for your reply.").font(.headline).lineLimit(lines)
-                    let drafted = list.notes.value.draftReplies(task.id).contains(wait.id)
-                    let layout = typeSize.isAccessibilitySize || drafted ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(spacing: 8))
-                    layout {
-                        Button("Hide on this iPhone") {
-                            if request.current(in: list) != nil { list.setHidden(true, for: wait, in: task) }
+                        if let notice = request.availability(in: list).notice {
+                            Text(notice).font(.footnote).foregroundStyle(.secondary)
                         }
-                            .font(.subheadline.weight(.medium))
-                            .buttonStyle(.glass)
-                            .accessibilityHint("Keeps your draft. Restore from the thread.")
-                        Button { reply(request) } label: {
-                            Text(drafted ? "Resume Draft" : "Reply")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.glassProminent)
                     }
                 }
-            }
-            if let refusal = list.refusal(wait, in: task) {
-                Text(refusal).font(.footnote).foregroundStyle(.orange)
+                if let refusal = list.refusal(wait, in: task) {
+                    Text(refusal).font(.footnote).foregroundStyle(.orange)
+                }
             }
         }
-        .controlSize(.large)
     }
 }
 
@@ -84,7 +96,7 @@ struct PermissionNotice: View {
                 Label(conflict.recorded ? "Allow was already recorded" : "Deny was already recorded", systemImage: "exclamationmark.triangle.fill")
                     .font(.subheadline.weight(.semibold))
                     .symbolRenderingMode(.multicolor)
-                let chosen = conflict.chosen ? "Allow" : "Deny"
+                let chosen = conflict.chosen ? String(localized: "Allow") : String(localized: "Deny")
                 Text("You chose \(chosen) for \(conflict.tool) in “\(conflict.title)”.").font(.footnote)
                 Text(conflict.summary).font(.caption.monospaced()).lineLimit(2).foregroundStyle(.secondary)
                 Text("Request \(conflict.id.wait)").font(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)

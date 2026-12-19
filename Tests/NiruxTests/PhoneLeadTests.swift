@@ -670,6 +670,81 @@ final class PhoneLeadTests: XCTestCase {
         XCTAssertFalse(list.notes.value.owns(image.id, in: "other"))
     }
 
+    func testAQuestionReplacedDuringUploadCannotTakeTheOldReply() async throws {
+        let cloud = try LeadFixture()
+        let list = try phone(cloud)
+        await list.load()
+        let row = try XCTUnwrap(list.tasks.first)
+        let request = try XCTUnwrap(list.requests(row).first)
+        let route = try XCTUnwrap(SessionRoute(request, writes: true, in: list))
+        let image = try XCTUnwrap(NiruxCloud.Picture(id: UUID(), format: .png, bytes: Data([1])))
+        list.notes.value.edit("Use it", in: task, wait: request.wait.id)
+        list.notes.attach([image], in: task, wait: request.wait.id)
+        cloud.holdImage = true
+        let sent = Task { await list.reply("Use it", pictures: [image], to: row, target: .wait(request.wait)) { list.waits(row) } }
+        try await waitUntil("image upload held") { cloud.held != nil }
+        list.remember(.reply(request.wait), in: task)
+        XCTAssertNil(list.switchSpace(to: nil, leaving: route))
+        let journal = list.journal(of: row)
+        let last = try XCTUnwrap(journal.last).seq
+        list.takeJournal(journal + [
+            .init(seq: last + 1, data: .waitClosed(request.wait.id, by: nil)), .init(seq: last + 2, data: .waitOpened("question-2"))
+        ], for: task, visit: list.visits[task])
+        XCTAssertEqual(list.switchSpace(to: "studio", leaving: nil)?.question(in: list), request.wait)
+        XCTAssertNotEqual(request.availability(in: list), .open)
+        cloud.held?.resume()
+        let failure = await sent.value
+        XCTAssertNotNil(failure)
+        XCTAssertEqual(cloud.writes, ["images"])
+        XCTAssertEqual(list.notes.value.text(task, wait: request.wait.id), "Use it")
+        XCTAssertEqual(list.notes.value.pictures(task, wait: request.wait.id), [image.id])
+        XCTAssertFalse(list.notes.value.draftReplies(task).contains("question-2"))
+    }
+
+    func testAReplyRouteFollowsTheOfferAndEndsWithItsVisit() async throws {
+        let cloud = try LeadFixture()
+        let list = try phone(cloud)
+        await list.load()
+        let row = try XCTUnwrap(list.tasks.first)
+        let request = try XCTUnwrap(list.requests(row).first)
+        let route = try XCTUnwrap(SessionRoute(request, writes: true, in: list))
+        XCTAssertEqual(route.question(in: list), request.wait)
+        list.notes.value.edit("Oui", in: task, wait: request.wait.id)
+        XCTAssertEqual(list.draftedQuestion(in: task), request.wait)
+
+        cloud.clock.withLock { $0.addTimeInterval(121) }
+        await list.load()
+        XCTAssertTrue(route.isCurrent(in: list))
+        XCTAssertEqual(route.question(in: list), request.wait)
+        XCTAssertEqual(request.availability(in: list), .readOnly)
+        XCTAssertNil(SessionRoute(request, writes: true, in: list))
+        XCTAssertNil(list.draftedQuestion(in: task))
+        let offered = cloud.leads
+        var offer = try XCTUnwrap(offered[0]["directMessagesV1"] as? [String: Any])
+        offer["seenAt"] = cloud.clock.withLock { $0 }.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        cloud.leads[0]["directMessagesV1"] = offer
+        await list.load()
+        XCTAssertEqual(route.question(in: list), request.wait)
+
+        list.withdrawLead(task)
+        await list.load()
+        XCTAssertNotNil(list.readableTask(row, visit: list.notes.readings.visit(task)))
+        XCTAssertFalse(route.isCurrent(in: list))
+        XCTAssertNil(route.question(in: list))
+        XCTAssertNil(list.restorableSpace(route))
+
+        cloud.leads = []
+        await list.load()
+        let profile = try XCTUnwrap(list.home(.all, matching: "").portraits.first)
+        XCTAssertTrue(profile.isLead)
+        XCTAssertNil(profile.task)
+        let card = SessionRoute(profile, in: list)
+        XCTAssertNotNil(list.card(for: card))
+        XCTAssertNil(card.question(in: list))
+        XCTAssertNil(list.space(of: route))
+        XCTAssertTrue(cloud.writes.isEmpty)
+    }
+
     func testTheOpeningMustMatchBeforeTheOutboxCanSend() async throws {
         let cloud = try LeadFixture()
         let list = try phone(cloud)

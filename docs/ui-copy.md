@@ -53,6 +53,6 @@ No sample label was cut off. Opening secondary help now takes one click. Scrolli
 
 ## Small screens and sensitive actions
 
-On an iPhone SE (3rd generation) simulator at Accessibility 3, the [permission sheet before and after a swipe](images/concise-permission.png) shows the same request. The command wraps. One upward swipe brings both buttons fully into view. The scanner can also require scrolling at this size. The simulator UI test located the controls and read the comparison code as separate digits. It granted no permission.
+On an iPhone SE (3rd generation) simulator at Accessibility 3, the [permission sheet before and after a swipe](images/concise-permission.png) shows the same request. The command wraps. **Deny**, **Allow** and **Leave pending** are in full view as soon as the sheet opens, and the request scrolls above them. The scanner can also require scrolling at this size. The simulator UI test located the controls and read the comparison code as separate digits. It granted no permission.
 
 On Mac and Windows, pairings with the same name show their public device IDs. The row, accessible action and confirmation repeat the same identifier. Tests remove the second of two identically named phones paired on the same day and verify that the first keeps access.

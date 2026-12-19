@@ -62,7 +62,7 @@ final class Phone {
             apply(loaded, lists: restored)
             stage = .ready
         } catch {
-            stage = .unread("Nirux couldn’t read this iPhone’s pairings. \(error.localizedDescription)")
+            stage = .unread(String(localized: "Nirux couldn’t read this iPhone’s pairings. \(error.localizedDescription)"))
         }
     }
 
@@ -99,7 +99,7 @@ final class Phone {
             retryRemoval = false
             return true
         } catch {
-            notice = "Couldn’t save this change. \(error.localizedDescription)"
+            notice = String(localized: "Couldn’t save this change. \(error.localizedDescription)")
             return false
         }
     }
@@ -121,10 +121,11 @@ final class Phone {
         list(for: ring) != nil && select(ring.pairing)
     }
 
-    func rename(_ id: String, to name: String) {
+    @discardableResult
+    func rename(_ id: String, to name: String) -> Bool {
         var updated = pairings
         updated.rename(id, to: name)
-        _ = commit(updated)
+        return commit(updated)
     }
 
     func scan() {
@@ -137,7 +138,7 @@ final class Phone {
         guard stage == .scanning, let url = URL(string: text), let code = NiruxCloud.PairingCode(url: url) else { return false }
         if let existing = pairings.existing(code.server) {
             stage = .ready
-            notice = "\(existing.address) is already paired. Computers on this server share one list."
+            notice = String(localized: "\(existing.address) is already paired. Computers on this server share one list.")
             return true
         }
         pair(code)
@@ -147,14 +148,14 @@ final class Phone {
     func cancel() {
         switch stage {
         case .scanning: break
-        case .claiming, .waiting: notice = "Stopped here. \(Self.deny)"
+        case .claiming, .waiting: notice = String(localized: "Stopped here. \(Self.deny)")
         case .ready, .unread: return
         }
         pairing?.cancel()
         stage = .ready
     }
 
-    private static let deny = "If approval is pending, choose Deny on your computer. If Nirux Cloud lists the new pairing, remove it."
+    private static let deny = String(localized: "If approval is pending, choose Deny on your computer. If Nirux Cloud lists the new pairing, remove it.")
 
     func unpair(_ item: PhonePairings.Saved) async {
         guard let list = lists[item.id] else { return }
@@ -167,8 +168,10 @@ final class Phone {
             _ = try await list.link.call { try await $0.removeDevice(item.phone.device) }
         } catch let failure as NiruxCloudClient.Failure where failure.saysThePhoneIsGone {
         } catch {
-            notice = "Unpaired here. \(item.address) didn’t confirm removal. In Nirux Cloud, remove this iPhone "
-                + "under Devices on Mac or revoke it under Paired iPhones on Windows."
+            notice = String(localized: """
+                Unpaired here. \(item.address) didn’t confirm removal. In Nirux Cloud, remove this iPhone \
+                under Devices on Mac or revoke it under Paired iPhones on Windows.
+                """)
         }
     }
 
@@ -222,8 +225,8 @@ final class Phone {
                         notice = [notice, Self.deny].compactMap { $0 }.joined(separator: " ")
                         return
                     }
-                case .denied: notice = "Pairing denied on your computer."
-                case .expired: notice = "Code expired or cancelled. Scan a new code."
+                case .denied: notice = String(localized: "Pairing denied on your computer.")
+                case .expired: notice = String(localized: "Code expired or cancelled. Scan a new code.")
                 }
             } catch {
                 abandon()

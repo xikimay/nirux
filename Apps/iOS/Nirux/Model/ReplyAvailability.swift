@@ -1,3 +1,4 @@
+import Foundation
 import NiruxCore
 
 enum ReplyAvailability {
@@ -6,11 +7,11 @@ enum ReplyAvailability {
     var notice: String? {
         switch self {
         case .open: nil
-        case .checking: "Can’t verify this question yet."
-        case .readOnly: "Read-only for now. Check the Lead on your Mac."
-        case .answering: "Sending reply…"
-        case .answered: "Question already answered."
-        case .closed: "Question closed."
+        case .checking: String(localized: "Can’t verify this question yet.")
+        case .readOnly: String(localized: "Read-only for now. Check the Lead on your Mac.")
+        case .answering: String(localized: "Sending reply…")
+        case .answered: String(localized: "Question already answered.")
+        case .closed: String(localized: "Question closed.")
         }
     }
 

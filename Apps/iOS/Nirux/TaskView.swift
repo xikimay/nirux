@@ -6,6 +6,9 @@ import SwiftUI
 struct TaskView: View {
     let task: NiruxCloud.TaskSummary
     let list: TaskList
+    /// The space Back returns to, when it isn't this thread's.
+    let origin: String?
+    let browse: () -> Void
     @State private var live: LiveTask
     @State private var navigation: ThreadNavigation
     @State private var visit: UUID?
@@ -15,6 +18,7 @@ struct TaskView: View {
     @State private var refusal: String?
     @State private var failed: ThreadSubmission?
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dismiss) private var dismiss
     @State private var confirmingStop = false
     @State private var showingDrafts = false
     @State private var editing: TaskList.LocalMessage?
@@ -25,13 +29,24 @@ struct TaskView: View {
     @State private var visible = false
     @Environment(\.scenePhase) private var phase
 
-    init(task: NiruxCloud.TaskSummary, list: TaskList, opening: Binding<Ringer.Opened?> = .constant(nil)) {
+    init(task: NiruxCloud.TaskSummary, list: TaskList, opening: Binding<Ringer.Opened?>,
+         question: NiruxCloud.Wait?, writes: Bool, origin: String?, browse: @escaping () -> Void) {
+        self.origin = origin
+        self.browse = browse
         self.task = task
         self.list = list
-        let journal = list.journal(of: task)
-        _live = State(initialValue: LiveTask(id: task.id, journal: journal))
+        let live = LiveTask(id: task.id, journal: list.journal(of: task))
+        _live = State(initialValue: live)
         _visit = State(initialValue: list.notes.readings.visit(task.id))
-        _navigation = State(initialValue: ThreadNavigation(restoring: list.notes.readings.mark(task.id) != nil))
+        let navigation = ThreadNavigation(restoring: list.notes.readings.mark(task.id) != nil)
+        if let question {
+            _selection = State(initialValue: .reply(question))
+            navigation.focusComposer = writes
+            if let sequence = live.history.sequence(for: question) { navigation.go(to: sequence) }
+        } else if let drafted = list.draftedQuestion(in: task.id) {
+            _selection = State(initialValue: .reply(drafted))
+        }
+        _navigation = State(initialValue: navigation)
         _opening = opening
     }
 
@@ -61,6 +76,13 @@ struct TaskView: View {
             Divider()
             ThreadView(task: task, list: list, live: live, state: state, navigation: navigation, visit: visit,
                        recovered: openRecovered, review: reviewPermission)
+                .environment(\.allowsQuotes, state.available && !sending && editing == nil)
+                .onChange(of: navigation.citedPassage) {
+                    if let passage = navigation.citedPassage {
+                        navigation.citedPassage = nil
+                        quote(passage)
+                    }
+                }
             if let editing, editing.task == task.id, list.recovered(editing) != nil {
                 RecoveredEditor(message: editing, list: list, live: live) { self.editing = nil }
                     .id(editing.id)
@@ -69,13 +91,29 @@ struct TaskView: View {
                 composer.layoutPriority(1)
             }
         }
-        .tint(scheme == .dark ? Color(uiColor: Theme.Color.accent) : Color(red: 0.06, green: 0.31, blue: 0.66))
-        .navigationTitle(task.title)
+        .onChange(of: selection, initial: true) { list.remember(selection, in: task.id) }
+        .navigationTitle(task.space?.name ?? task.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbarBackground(HomeBackground.top(scheme), for: .navigationBar)
         .toolbar {
-            ToolbarItem(placement: .principal) { ThreadTitle(task: task, activity: state.activity, readOnly: leadReadOnly) }
+            if let origin {
+                // Why: iOS hides the title of its Back button, which keeps the swipe and what VoiceOver reads.
+                ToolbarItem(placement: .topBarLeading) {
+                    WidthLimit(width: 110) { Text(origin).lineLimit(1).accessibilityHidden(true) }
+                        .foregroundStyle(.tint)
+                        .contentShape(.rect)
+                        .onTapGesture { dismiss() }
+                }
+                .sharedBackgroundVisibility(.hidden)
+            }
+            ToolbarItem(placement: .principal) {
+                Button(action: browse) {
+                    ThreadTitle(task: task, activity: state.activity, readOnly: leadReadOnly)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Show spaces and recent sessions")
+            }
             ToolbarItem(placement: .topBarTrailing) { actions }
         }
         .toolbarVisibility(.hidden, for: .tabBar)
@@ -85,6 +123,7 @@ struct TaskView: View {
         let canStop = task.owner == .cloud && (live.status ?? TaskList.status(task)) == .working
         Menu("Session options", systemImage: "ellipsis") {
             ThreadActions(navigation: navigation, latestReply: live.history.latestReply)
+            Button("Spaces", systemImage: "square.stack.3d.up", action: browse)
             Section {
                 if let question = live.digest.question, !list.isAnswered(question, in: task), state.activity != .stopped, !leadReadOnly {
                     let hidden = list.isHidden(question, in: task)
@@ -196,7 +235,7 @@ struct TaskView: View {
                             } label: {
                                 HStack {
                                     VStack(alignment: .leading) {
-                                        Text(draft.text.isEmpty ? "Message" : draft.text).foregroundStyle(.primary).lineLimit(3)
+                                        Text(draft.text.isEmpty ? String(localized: "Message") : draft.text).foregroundStyle(.primary).lineLimit(3)
                                         if !draft.images.isEmpty {
                                             Label("\(draft.images.count)", systemImage: "photo").font(.subheadline)
                                         }
@@ -212,7 +251,9 @@ struct TaskView: View {
                 ForEach(drafts, id: \.self) { wait in
                     VStack(alignment: .leading) {
                         Text(wait == nil ? "Message" : "Reply").font(.headline)
-                        Text(list.notes.value.text(task.id, wait: wait)).textSelection(.enabled)
+                        let (quote, text) = ThreadQuote.split(list.notes.value.text(task.id, wait: wait))
+                        if let quote { Text(quote).font(.subheadline).foregroundStyle(.secondary) }
+                        Text(text).textSelection(.enabled)
                         ReplyPhotoPreviews(photos: attachments(wait))
                     }
                     .swipeActions {
@@ -261,6 +302,16 @@ struct TaskView: View {
         TaskRequest(task: task, wait: wait, visit: visit).availability(in: list)
     }
 
+    private func quote(_ passage: String) {
+        let state = state
+        guard current, visible, state.available, !sending, editing == nil,
+              let citation = ThreadQuote(passage) else { return }
+        let text = list.notes.draftText(task.id, visit: visit, wait: state.reply?.id)
+        selection = state.input
+        text.wrappedValue = citation.adding(to: text.wrappedValue)
+        navigation.focusComposer = true
+    }
+
     private var composer: some View {
         let state = state
         let wait = state.reply?.id
@@ -275,8 +326,9 @@ struct TaskView: View {
         else if case .direct(let address) = state.input, address.mode == .resume { action = .resumeAndSend(submit) }
         else { action = .send(submit) }
         return ThreadComposer(
-            state: state, leadReadOnly: leadReadOnly, navigation: navigation, notice: sending ? nil : notice,
-            note: refusal ?? list.notes.failure ?? live.trouble.map { "Not live: \($0)" },
+            state: state, destination: [task.space?.name, task.title, task.role == nil ? task.agentName : nil].compactMap { $0 }.joined(separator: " · "),
+            leadReadOnly: leadReadOnly, navigation: navigation, notice: sending ? nil : notice,
+            note: refusal ?? list.notes.failure ?? live.trouble.map { String(localized: "Not live: \($0)") },
             draft: draft, photos: pictures,
             choose: {
                 selection = $0
@@ -372,14 +424,9 @@ struct PermissionCard: View {
             case (nil, _?) where review == nil:
                 Label("Review in the session", systemImage: "hand.raised").font(.footnote)
             case (nil, let request?):
-                HStack {
-                    Button("Deny", role: .destructive) { request.decide(false, in: list) }.buttonStyle(.glass)
-                    Button(request.wait.pushesOrMerges ? "Review…" : "Allow") {
-                        if request.wait.pushesOrMerges { review?(request) } else { request.decide(true, in: list) }
-                    }
-                    .buttonStyle(.glassProminent)
-                }
-                .disabled(!request.canDecide(in: list))
+                Button("Review permission", systemImage: "hand.raised") { review?(request) }
+                    .buttonStyle(.glass)
+                    .disabled(!request.canDecide(in: list))
                 if let refusal = list.refusal(request.wait, in: request.task) {
                     Text(refusal).font(.footnote).foregroundStyle(.orange)
                 }
@@ -389,5 +436,19 @@ struct PermissionCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .background(.fill.quaternary, in: .rect(cornerRadius: 16))
+    }
+}
+
+/// Why: a toolbar squeezes a flexible frame to its smallest size, so this asks for its content's width up to a limit.
+private struct WidthLimit: Layout {
+    let width: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let ideal = subviews.first?.sizeThatFits(.unspecified) ?? .zero
+        return CGSize(width: min(ideal.width, width), height: ideal.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: .init(bounds.size))
     }
 }

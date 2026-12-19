@@ -65,6 +65,8 @@ struct ThreadHistory {
     private(set) var deliveries: [UUID: NiruxCloud.DirectReceipt.State] = [:]
     private(set) var latestReply: Int?
     private(set) var questions: [String: Int] = [:]
+    /// The questions whose wait a reply closed, by their message.
+    private(set) var answered: Set<Int> = []
 
     private var openings: [Int: (id: String, sequence: Int)] = [:]
 
@@ -99,6 +101,7 @@ struct ThreadHistory {
             case .waitClosed(let wait, let by):
                 for seq in replies.removeValue(forKey: wait) ?? [] {
                     receipts[seq] = by == seq ? .delivered : .missed
+                    if by == seq, let question = questions[wait] { answered.insert(question) }
                 }
                 questions[wait] = nil
             default: break

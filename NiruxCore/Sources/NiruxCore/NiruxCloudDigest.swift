@@ -125,8 +125,8 @@ extension NiruxCloud {
 
     /// A wait a task leaves open: what it asks the user, and whether the
     /// answer is in, the agent not having read it yet.
-    public struct Wait: Equatable, Sendable, Identifiable {
-        public enum Ask: Equatable, Sendable {
+    public struct Wait: Hashable, Sendable, Identifiable {
+        public enum Ask: Hashable, Sendable {
             /// The agent asks to use `tool`: Allow or Deny.
             case permission(tool: String, summary: String)
             /// The agent ended its turn on `said`, and waits for a reply.
@@ -195,9 +195,11 @@ extension NiruxCloud.EntryData {
     /// wait's earlier one, which the server keeps under the same key.
     public func answer(otherThan command: NiruxCloud.Command) -> String? {
         switch self {
-        case .permissionAnswered(let wait, let allow) where command != .permission(wait: wait, allow: allow): allow ? "Allow" : "Deny"
+        case .permissionAnswered(let wait, let allow) where command != .permission(wait: wait, allow: allow):
+            allow ? String(localized: "Allow") : String(localized: "Deny")
         case .message(_, let text, let answers, let images) where command != .message(text, answers: answers, images: images):
-            images.isEmpty ? "“\(text)”" : text.isEmpty ? "a reply with images" : "“\(text)” with images"
+            images.isEmpty ? String(localized: "“\(text)”")
+                : text.isEmpty ? String(localized: "a reply with images") : String(localized: "“\(text)” with images")
         default: nil
         }
     }

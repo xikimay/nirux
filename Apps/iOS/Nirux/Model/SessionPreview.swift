@@ -40,9 +40,9 @@ struct SessionPreview: Equatable {
                     }
                 } else {
                     if let content = Self.clean(lines.first?.trimmed ?? excerpt) {
-                        change = .message(author == .user ? "You · \(content)" : content)
+                        change = .message(author == .user ? String(localized: "You · \(content)") : content)
                     } else if !images.isEmpty {
-                        change = .message("Photo")
+                        change = .message(String(localized: "Photo"))
                     }
                     return
                 }

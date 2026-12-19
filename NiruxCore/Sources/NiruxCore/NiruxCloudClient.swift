@@ -284,13 +284,14 @@ public struct NiruxCloudClient: Sendable {
             case .refused:
                 "Cloudflare Access refused the service token."
             case .answered(let status, let reason):
-                "The server answered \(status)" + (reason.map { ": \($0)." } ?? ".")
+                reason.map { String(localized: "The server answered \(String(status)): \($0).") }
+                    ?? String(localized: "The server answered \(String(status)).")
             case .unreadable(let reason):
-                "The answer isn’t one of a nirux-cloud server (\(reason))."
+                String(localized: "The answer isn’t one of a nirux-cloud server (\(reason)).")
             case .notHTTP:
-                "Nirux got no HTTP answer from the server."
+                String(localized: "Nirux got no HTTP answer from the server.")
             case .keyTaken:
-                "The server holds another entry under this key."
+                String(localized: "The server holds another entry under this key.")
             }
         }
     }
@@ -367,13 +368,17 @@ extension NiruxCloud {
                     + "NIRUX_MAC_CLIENT_ID and NIRUX_PHONES_CLIENT_ID name: after making a new token, set its Client ID there too "
                     + "(nirux-cloud’s deploy/README.md, Phones)."
             case .answered(let status, nil) where status == 404:
-                return "\(name) has no nirux-cloud API at this address (it answered 404): use the hostname your Cloudflare Tunnel "
-                    + "sends to the server’s api service."
+                return String(localized: """
+                    \(name) has no nirux-cloud API at this address (it answered 404): use the hostname your Cloudflare Tunnel \
+                    sends to the server’s api service.
+                    """)
             case .answered(let status, _) where [502, 503, 504].contains(status) || (520...530).contains(status):
-                return "Cloudflare reached no server behind \(name) (HTTP \(status)): the tunnel or the server is down. On the "
-                    + "server, check that its containers run (docker compose ps)."
+                return String(localized: """
+                    Cloudflare reached no server behind \(name) (HTTP \(String(status))): the tunnel or the server is down. On the \
+                    server, check that its containers run (docker compose ps).
+                    """)
             case .unreadable, .notHTTP:
-                return "\(name) answered, but not as a nirux-cloud server: check the address. " + (failure.errorDescription ?? "")
+                return String(localized: "\(name) answered, but not as a nirux-cloud server: check the address. \(failure.errorDescription ?? "")")
             case .answered, .keyTaken:
                 return failure.errorDescription ?? ""
             }
@@ -381,14 +386,14 @@ extension NiruxCloud {
         guard let url = error as? URLError else { return error.localizedDescription }
         switch url.code {
         case .cannotFindHost, .dnsLookupFailed:
-            return "No server answers to \(server.host ?? name): check the address."
+            return String(localized: "No server answers to \(server.host ?? name): check the address.")
         case .notConnectedToInternet:
             return "This Mac is offline."
         case .cannotConnectToHost, .timedOut, .networkConnectionLost:
-            return "\(name) didn’t answer: check the address and the network, and that the server runs."
+            return String(localized: "\(name) didn’t answer: check the address and the network, and that the server runs.")
         case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateNotYetValid,
              .serverCertificateHasUnknownRoot, .clientCertificateRejected:
-            return "The secure connection to \(name) failed: \(url.localizedDescription)"
+            return String(localized: "The secure connection to \(name) failed: \(url.localizedDescription)")
         default:
             return url.localizedDescription
         }
