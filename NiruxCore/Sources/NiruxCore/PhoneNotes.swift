@@ -41,7 +41,7 @@ public struct PhoneNotes: Codable, Equatable, Sendable {
         guard !removed.isEmpty else { return }
         retiredLeads = (retiredLeads ?? []).union(removed)
         for task in removed { holdLeadDrafts(in: task) }
-        pending?.removeAll { removed.contains($0.task) && $0.phase != .unconfirmed }
+        closeLetters(of: removed)
     }
 
     var pending: [Letter]?
@@ -106,12 +106,18 @@ public struct PhoneNotes: Codable, Equatable, Sendable {
             case message(UUID)
         }
 
+        public enum Delivery: Sendable {
+            case unsent
+            /// Waiting on the server when this iPhone last read the thread. The computer may have taken it since.
+            case queued
+            case unconfirmed
+        }
+
         public let id: ID
         public let space: String
         public let text: String
         public let images: [UUID]
-        /// The computer may have received it.
-        public let unconfirmed: Bool
+        public let delivery: Delivery
     }
 
     public var leftovers: [Leftover] {
@@ -119,12 +125,13 @@ public struct PhoneNotes: Codable, Equatable, Sendable {
             guard let space = leadScopes?[task]?.space else { return [] }
             return draftKeys(task).map {
                 Leftover(id: .draft(task: task, wait: $0), space: space, text: text(task, wait: $0),
-                         images: pictures(task, wait: $0), unconfirmed: false)
+                         images: pictures(task, wait: $0), delivery: .unsent)
             } + recoveredDrafts.filter { $0.task == task }.map {
-                Leftover(id: .message($0.id), space: space, text: $0.text, images: $0.images, unconfirmed: false)
+                Leftover(id: .message($0.id), space: space, text: $0.text, images: $0.images, delivery: .unsent)
             } + letters.filter { $0.task == task }.compactMap { letter in
                 letter.message.map {
-                    Leftover(id: .message(letter.id), space: space, text: $0.text, images: $0.images, unconfirmed: true)
+                    Leftover(id: .message(letter.id), space: space, text: $0.text, images: $0.images,
+                             delivery: letter.phase == .recorded(.queued) ? .queued : .unconfirmed)
                 }
             }
         }

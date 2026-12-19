@@ -597,6 +597,39 @@ final class PhoneLeadTests: XCTestCase {
         XCTAssertEqual(cloud.writes, ["direct"])
     }
 
+    func testAMessageStillQueuedWhenItsThreadClosesStaysInDraftsAndIsNeverSentAgain() async throws {
+        let cloud = try LeadFixture()
+        let list = try phone(cloud)
+        await list.load()
+        let target = try XCTUnwrap(list.destination(task))
+        let image = try XCTUnwrap(NiruxCloud.Picture(id: UUID(), format: .png, bytes: Data([1])))
+        let message = NiruxCloud.DirectMessage(id: UUID(), to: target, text: "Book Friday", images: [image.id])
+        list.notes.value.edit(message.text, in: task)
+        list.notes.attach([image], in: task, wait: nil)
+        XCTAssertNil(list.enqueue(message, in: task))
+        try await waitUntil("queued on the server") { list.sendingDirect.isEmpty }
+        XCTAssertEqual(list.notes.value.letters.first?.phase, .recorded(.queued))
+        XCTAssertEqual(list.draftCount, 0)
+
+        let sent = cloud.writes
+        cloud.leads = []
+        await list.load()
+        list.setSelected(false)
+        let restored = TaskList(link: list.link) { _ in }
+        restored.notes.restore(list.link.phone, in: NoteFiles(root: root, defaults: UserDefaults(suiteName: root.lastPathComponent)!, protection: []))
+        await restored.load()
+        restored.flushOutbox()
+        let left = try XCTUnwrap(restored.home(.drafts, matching: "").leftovers.first)
+        XCTAssertEqual(left.text, message.text)
+        XCTAssertEqual(left.delivery, .queued)
+        XCTAssertEqual(restored.notes.pictures(left.images), [image])
+        XCTAssertEqual(restored.draftCount, 1)
+        XCTAssertTrue(restored.sendingDirect.isEmpty)
+        XCTAssertEqual(cloud.writes, sent)
+        XCTAssertTrue(restored.notes.commit { $0.discard(left) })
+        XCTAssertEqual(restored.draftCount, 0)
+    }
+
     func testRevocationAndReassociationKeepDraftsIsolatedFromTheNextGeneration() async throws {
         let cloud = try LeadFixture()
         cloud.showCard = false

@@ -89,6 +89,20 @@ extension PhoneNotes {
         self.pending = keep
     }
 
+    /// Keeps what may not have arrived, unless the user withdrew it. A closed thread can't be read again, so what this iPhone last knew is final.
+    mutating func closeLetters(of tasks: Set<String>) {
+        pending = pending?.compactMap { letter in
+            guard tasks.contains(letter.task) else { return letter }
+            var closed = letter
+            switch letter.phase {
+            case .unconfirmed, .recorded(.queued): break
+            case .recorded(.claimed), .recorded(.uncertain): closed.phase = .unconfirmed
+            case .local, .failed, .cancelling, .recorded: return nil
+            }
+            return closed
+        }
+    }
+
     private mutating func recover(_ message: NiruxCloud.DirectMessage, in task: String) {
         let address = NiruxCloud.DirectTarget(target: message.target, mode: message.mode)
         let draft = RecoveredDraft(id: message.id, task: task, address: address, text: message.text, images: message.images)

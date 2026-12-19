@@ -43,13 +43,46 @@ struct PhoneNotesTests {
         #expect(again.hasDraft("b"))
     }
 
-    @Test func textWrittenToALeadThatClosedCanOnlyBeDeleted() throws {
-        func scope(_ task: String, space: String) throws -> NiruxCloud.LeadScope {
-            let access = #"{"source":"mac","id":"lead","deviceId":"dev","generation":"\#(UUID())","target":"\#(UUID())"}"#
-            return try JSONDecoder().decode(NiruxCloud.LeadScope.self, from: Data(
-                #"{"task":"\#(task)","space":"\#(space)","agent":"codex","access":\#(access)}"#.utf8
-            ))
+    private func scope(_ task: String, space: String) throws -> NiruxCloud.LeadScope {
+        let access = #"{"source":"mac","id":"lead","deviceId":"dev","generation":"\#(UUID())","target":"\#(UUID())"}"#
+        return try JSONDecoder().decode(NiruxCloud.LeadScope.self, from: Data(
+            #"{"task":"\#(task)","space":"\#(space)","agent":"codex","access":\#(access)}"#.utf8
+        ))
+    }
+
+    @Test func aClosedThreadKeepsTheMessagesThatMayNotHaveArrived() throws {
+        var notes = PhoneNotes()
+        notes.rememberLeads(["lead": try scope("lead", space: "studio"), "open": try scope("open", space: "home")], listed: nil)
+        func send(_ text: String, in task: String = "lead", _ states: NiruxCloud.DirectReceipt.State...) throws -> UUID {
+            let id = UUID()
+            notes.edit(text, in: task)
+            notes.stage(.init(id: id, to: .init(target: UUID(), mode: .send), text: text, images: []), in: task)
+            _ = notes.beginLeadSend(try #require(notes.letters.last))
+            for state in states { notes.received(.init(id, state), in: task) }
+            return id
         }
+        let queued = try send("Queued", .queued)
+        _ = try send("Taken", .queued, .claimed)
+        _ = try send("Uncertain", .uncertain)
+        notes.cancel(try send("Withdrawn", .queued))
+        _ = try send("Arrived", .queued, .claimed, .delivered)
+        _ = try send("Read", .active)
+        _ = try send("Elsewhere", in: "open", .queued, .claimed)
+        #expect(notes.leftovers.isEmpty)
+
+        notes.rememberLeads([:], listed: ["open"])
+        var again = try JSONDecoder().decode(PhoneNotes.self, from: JSONEncoder().encode(notes))
+        again.holdLeadDrafts(in: "lead")
+        #expect(again.leftovers.map(\.text) == ["Queued", "Taken", "Uncertain"])
+        #expect(again.leftovers.map(\.delivery) == [.queued, .unconfirmed, .unconfirmed])
+        #expect(again.nextLetter("lead") == nil, "A closed thread has nothing left to send or cancel")
+        let left = try #require(again.leftovers.first { $0.id == .message(queued) })
+        let discarded = again.discard(left)
+        #expect(discarded && !again.leftovers.contains(left))
+        #expect(again.letters.last?.phase == .recorded(.claimed) && again.letters.last?.task == "open")
+    }
+
+    @Test func textWrittenToALeadThatClosedCanOnlyBeDeleted() throws {
         var notes = PhoneNotes()
         notes.rememberLeads(["old": try scope("old", space: "studio"), "open": try scope("open", space: "home")], listed: nil)
         let photo = UUID()
@@ -72,7 +105,7 @@ struct PhoneNotesTests {
         var again = try JSONDecoder().decode(PhoneNotes.self, from: JSONEncoder().encode(notes))
         #expect(again.leftovers.map(\.text) == ["Message", "", "Never left", "Maybe received"])
         #expect(again.leftovers.map(\.images) == [[], [photo], [], []])
-        #expect(again.leftovers.map(\.unconfirmed) == [false, false, false, true])
+        #expect(again.leftovers.map(\.delivery) == [.unsent, .unsent, .unsent, .unconfirmed])
         #expect(again.leftovers[2...].map(\.id) == [.message(waiting.id), .message(started.id)])
         #expect(Set(again.leftovers.map(\.space)) == ["studio"])
 
