@@ -30,7 +30,7 @@ struct TasksView: View {
     @Environment(\.scenePhase) private var phase
 
     private enum Panel: Hashable, Identifiable {
-        case spaces, history(everywhere: Bool), drafts, device, pairings, profile(SessionRoute)
+        case spaces, history(everywhere: Bool), drafts, device, pairings, profile(SessionRoute), start
         var id: Self { self }
     }
 
@@ -61,6 +61,7 @@ struct TasksView: View {
                 case .device: deviceMenu
                 case .history(let everywhere): history(everywhere: everywhere)
                 case .drafts: drafts
+                case .start: NewSession(list: list)
                 case .profile(let route):
                     NavigationStack {
                         Group {
@@ -203,6 +204,11 @@ struct TasksView: View {
             .onChange(of: path) {
                 if let route = path.last { list.didOpen(route) }
                 if let task = opening?.task, !path.contains(where: { $0.id == task }) { opening = nil }
+            }
+            .onChange(of: list.startedTask, initial: true) { _, task in
+                guard let task else { return }
+                list.closeStart()
+                if panel == .start { open(SessionRoute(id: task, in: list)) }
             }
             .onChange(of: list.tasks.map(\.id)) { _, ids in
                 if let reviewing, !ids.contains(reviewing.task.id) { self.reviewing = nil }
@@ -550,6 +556,7 @@ struct TasksView: View {
                         searching = true
                     }
                     .glassEffect(in: .circle)
+                    if let start = list.start { NewSessionButton(start: start) { panel = .start } }
                     Button("More", systemImage: "ellipsis") { panel = .device }
                         .glassEffect(in: .circle)
                 }
