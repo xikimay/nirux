@@ -253,6 +253,32 @@ final class AgyResumeTests: XCTestCase {
         XCTAssertEqual(resumedTracker.sessionID(for: resumed), Self.uuidB)
     }
 
+    /// What agy 1.6.1 sends (probed 2026-12-19): `/new` fires SessionStart and
+    /// Stop as a subagent does, but names itself as its root.
+    func testAgyTrackerFollowsANewConversationAndNoSubagent() {
+        for arguments in [["agy"], ["agy", "--continue"], ["agy", "--conversation", Self.uuidA]] {
+            var tracker = ForegroundSessionTracker.agy
+            let agy = agyProcess(arguments, pid: 204)
+            @discardableResult
+            func hears(_ name: AgentHookEvent.Name, _ id: String, root: String) -> Bool {
+                tracker.capture(
+                    sessionID: id, rootSessionID: root, eventName: name, emitterBelongsToForegroundJob: true, foregroundProcess: agy
+                )
+            }
+            XCTAssertFalse(hears(.sessionStart, Self.uuidSub, root: Self.uuidA), "a subagent proves nothing")
+            hears(.stop, Self.uuidA, root: Self.uuidA)
+            XCTAssertEqual(tracker.sessionID(for: agy), Self.uuidA)
+            XCTAssertTrue(hears(.sessionStart, Self.uuidB, root: Self.uuidB), "/new")
+            XCTAssertEqual(tracker.sessionID(for: agy), Self.uuidB)
+            for name in [AgentHookEvent.Name.sessionStart, .stop] {
+                XCTAssertFalse(hears(name, Self.uuidSub, root: Self.uuidB))
+            }
+            XCTAssertEqual(tracker.sessionID(for: agy), Self.uuidB)
+            XCTAssertTrue(hears(.stop, Self.uuidA, root: Self.uuidA), "/resume")
+            XCTAssertEqual(tracker.sessionID(for: agy), Self.uuidA)
+        }
+    }
+
     // MARK: - End-to-end restore & fresh launch flow
 
     private static func persistedAgyColumn(

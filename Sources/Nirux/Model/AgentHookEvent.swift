@@ -34,6 +34,9 @@ struct AgentHookEvent: Codable, Equatable {
     let workspaceID: String?
     /// Claude session_id / Codex thread-id.
     let sessionID: String?
+    /// Antigravity: `sessionID` for the conversation in its terminal, its
+    /// parent's for a subagent. Nil before agy 1.6.0.
+    var rootSessionID: String?
     /// Agent process that fired the hook (`ProcessInstance.hookEmitter`).
     /// Its identity proves the event comes from the column's foreground
     /// agent rather than a nested one sharing its NIRUX_AGENT_UUID. Legacy
@@ -303,9 +306,9 @@ struct AgentHookEvent: Codable, Equatable {
             stopHookActive = nil
         case .agy:
             // Which conversation, and where: never its prompt (lastUserInput).
-            // A subagent's SessionStart/Stop look the same (probed on agy 1.5.12):
-            // ForegroundSessionTracker filters subagents while Stop captures
-            // --continue and /resume conversations.
+            // Stop captures --continue and /resume conversations. Before agy
+            // 1.6.0 a subagent's events look the same:
+            // ForegroundSessionTracker filters them.
             guard let hookName = payload["hookEventName"] as? String,
                   let name: Name = switch hookName {
                   case "SessionStart": .sessionStart
@@ -315,6 +318,7 @@ struct AgentHookEvent: Codable, Equatable {
             else { return nil }
             self.name = name
             sessionID = payload["conversationId"] as? String
+            rootSessionID = payload["rootConversationId"] as? String
             cwd = payload["cwd"] as? String
             source = nil
             detail = nil
