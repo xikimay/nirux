@@ -115,6 +115,15 @@ struct AgentHookEvent: Codable, Equatable {
     /// for a headless `claude -p` (`TurnEndText.isHeadless`), and when the
     /// receiver or the app drops it (see `TurnEndMarker`).
     var finalMessage: String?
+    /// `TurnEndText.withheldExcerpt` of the message `finalMessage` bounds.
+    /// Nil from older receivers too.
+    var withheldMessage: String?
+    var finalWords: TurnEndText.FinalWords? {
+        finalMessage.map { message in
+            let withheld = withheldMessage ?? TurnEndText.withheldExcerpt(message)
+            return TurnEndText.FinalWords(text: withheld ?? message, heldSecret: withheld != nil)
+        }
+    }
     /// On a main-thread SessionStart or Stop: whether
     /// this `claude` runs on the login Nirux's own `claude -p` uses
     /// (`TurnEndText.agentOnNiruxAccount`), which only the receiver can
@@ -244,9 +253,11 @@ struct AgentHookEvent: Codable, Equatable {
             reviewHeader = name == .userPromptSubmit
                 ? (payload["prompt"] as? String).flatMap(BranchReview.agentMessageHeader(in:))
                 : nil
-            finalMessage = name == .stop && agentID == nil && !TurnEndText.usesOtherAccount(env) && !TurnEndText.isHeadless(env)
-                ? (payload["last_assistant_message"] as? String).flatMap { TurnEndText.excerpt($0) }
+            let message = name == .stop && agentID == nil && !TurnEndText.usesOtherAccount(env) && !TurnEndText.isHeadless(env)
+                ? payload["last_assistant_message"] as? String
                 : nil
+            finalMessage = message.flatMap { TurnEndText.excerpt($0) }
+            withheldMessage = message.flatMap(TurnEndText.withheldExcerpt)
             stopHookActive = name == .stop ? payload["stop_hook_active"] as? Bool : nil
             backgroundAgents = name == .stop ? (payload["background_tasks"] as? [[String: Any]])?.compactMap { task in
                 task["type"] as? String == "subagent" ? task["id"] as? String : nil
@@ -289,6 +300,7 @@ struct AgentHookEvent: Codable, Equatable {
             let message = payload["last-assistant-message"] as? String
             detail = message.map { String($0.prefix(500)) }
             finalMessage = message.flatMap { TurnEndText.excerpt($0) }
+            withheldMessage = message.flatMap(TurnEndText.withheldExcerpt)
             toolName = nil
             toolSummary = nil
             toolKey = nil
@@ -374,7 +386,7 @@ struct AgentHookEvent: Codable, Equatable {
         case .codex: TurnEndMarker.readsMessages(in: directory, running: running)
         case .agy, .grok, .gemini, .opencode: false
         }
-        if !kept { finalMessage = nil }
+        if !kept { (finalMessage, withheldMessage) = (nil, nil) }
     }
 
     /// What a permission prompt is about: the program a shell command runs
