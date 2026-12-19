@@ -7,15 +7,13 @@ import Foundation
 /// total, and its largest request's context as `contextTokens`.
 public enum NiruxOneShotLog {
     public static let filePrefix = "one-shots-"
-    /// Day files untouched for longer go when a new day's file starts.
-    public static let keptDays = 31
+    private static let days = DailyLog(filePrefix: filePrefix, keptDays: 31)
 
     public static func fileName(at time: TimeInterval) -> String {
-        filePrefix + Date(timeIntervalSince1970: time).formatted(.iso8601.year().month().day()) + ".jsonl"
+        days.fileName(at: time)
     }
 
-    /// One write of a line under PIPE_BUF with O_APPEND: concurrent runs
-    /// never interleave.
+    /// A line under PIPE_BUF: concurrent runs never interleave.
     public static func append(
         client: String, model: String?, counts: TokenCounts, contextTokens: Int? = nil, at time: TimeInterval, in folder: String
     ) {
@@ -31,27 +29,7 @@ public enum NiruxOneShotLog {
         if let contextTokens { object["context_tokens"] = contextTokens }
         guard var line = try? JSONSerialization.data(withJSONObject: object, options: .sortedKeys) else { return }
         line.append(0x0A)
-        try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        let path = folder + "/" + fileName(at: time)
-        var fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        if fd >= 0 {
-            prune(folder, before: time - Double(keptDays) * 86_400)
-        } else {
-            fd = open(path, O_WRONLY | O_APPEND | O_NOFOLLOW | O_CLOEXEC)
-        }
-        guard fd >= 0 else { return }
-        defer { close(fd) }
-        _ = line.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
-    }
-
-    private static func prune(_ folder: String, before cutoff: TimeInterval) {
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
-        where name.hasPrefix(filePrefix) && name.hasSuffix(".jsonl") {
-            let path = folder + "/" + name
-            if let status = FileStatus(path), status.isFile, status.modifiedAt < cutoff {
-                try? FileManager.default.removeItem(atPath: path)
-            }
-        }
+        days.append(line, at: time, in: folder)
     }
 }
 

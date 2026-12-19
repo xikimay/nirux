@@ -28,18 +28,12 @@ public struct KnowledgeUse: Codable, Equatable, Sendable {
     public static let keptDays = 90
     static let maxFileBytes = 2_000_000
 
-    /// Appends `uses`, unless the file is full, under the lock a trim
-    /// takes: a line appended while the file is rewritten would be lost.
+    /// Appends `uses`, unless the file is full.
     public static func append(_ uses: [KnowledgeUse], in store: KnowledgeStore) {
         let url = store.folder.appendingPathComponent(fileName)
         let lines = Data.encodeJSONLines(uses, capacityHint: uses.count * 128)
         store.locked("uses.lock", attempts: 100) {
-            var info = stat()
-            if stat(url.path, &info) == 0, info.st_size >= maxFileBytes { return }
-            let descriptor = open(url.path, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0o600)
-            guard descriptor >= 0 else { return }
-            defer { close(descriptor) }
-            _ = lines.withUnsafeBytes { write(descriptor, $0.baseAddress, $0.count) }
+            try? KnowledgeLog.append(lines, to: url, maxFileBytes: maxFileBytes)
         }
     }
 

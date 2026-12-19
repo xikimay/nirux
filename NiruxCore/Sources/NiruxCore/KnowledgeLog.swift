@@ -15,6 +15,19 @@ enum KnowledgeLog {
 
     private enum Kept<Entry> { case line(Data), entry(Entry) }
 
+    /// Adds `lines` in one write, unless the file is full. Under the lock a
+    /// trim takes: a line added while the file is rewritten would be lost.
+    static func append(_ lines: Data, to url: URL, maxFileBytes: Int) throws {
+        var info = stat()
+        if stat(url.path, &info) == 0, info.st_size >= maxFileBytes { throw CocoaError(.fileWriteOutOfSpace) }
+        let descriptor = open(url.path, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(descriptor) }
+        guard lines.withUnsafeBytes({ write(descriptor, $0.baseAddress, $0.count) }) == lines.count else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+    }
+
     /// The log without the entries `keptFor` seconds old or older, and
     /// without the oldest past `maxKept`; nil when nothing goes.
     static func trimmed<Entry: Codable>(

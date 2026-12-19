@@ -6,16 +6,15 @@ import os
 /// `limits-<yyyy-MM-dd>.jsonl`, with the window's name, its percentage, its
 /// reset and the time. Numbers only.
 public enum QuotaReadingLog {
-    public static let filePrefix = "limits-"
-    /// Day files untouched for longer go when a new day's file starts.
     public static let keptDays = 8
+    private static let days = DailyLog(filePrefix: "limits-", keptDays: keptDays)
 
     public static func fileName(at time: TimeInterval) -> String {
-        filePrefix + Date(timeIntervalSince1970: time).formatted(.iso8601.year().month().day()) + ".jsonl"
+        days.fileName(at: time)
     }
 
-    /// One O_APPEND write per call; the caller's lock
-    /// (`ClaudeUsageLimitsFile.record`) keeps concurrent writers apart.
+    /// The caller's lock (`ClaudeUsageLimitsFile.record`) keeps concurrent
+    /// writers apart.
     public static func append(_ readings: [String: QuotaReading], in folder: String) {
         guard let time = readings.values.map(\.time).max() else { return }
         var data = Data()
@@ -25,17 +24,7 @@ public enum QuotaReadingLog {
             data.append(line)
             data.append(0x0A)
         }
-        try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        let path = folder + "/" + fileName(at: time)
-        var fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        if fd >= 0 {
-            prune(folder, before: time - Double(keptDays) * 86_400)
-        } else {
-            fd = open(path, O_WRONLY | O_APPEND | O_NOFOLLOW | O_CLOEXEC)
-        }
-        guard fd >= 0 else { return }
-        defer { close(fd) }
-        _ = data.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+        days.append(data, at: time, in: folder)
     }
 
     private struct FileKey: Equatable, Sendable {
@@ -56,7 +45,7 @@ public enum QuotaReadingLog {
     /// The readings since `since`, by window, oldest first.
     public static func read(in folder: String, since: TimeInterval) -> [String: [QuotaReading]] {
         var readings: [String: [QuotaReading]] = [:]
-        for path in files(in: folder) {
+        for path in days.files(in: folder) {
             guard let st = FileStatus(path), st.isFile, st.modifiedAt >= since else { continue }
             let key = FileKey(device: st.device, inode: st.inode, size: st.size, mtimeSec: st.mtimeSec, mtimeNsec: st.mtimeNsec)
             let entries: [(window: String, reading: QuotaReading)]
@@ -93,22 +82,9 @@ public enum QuotaReadingLog {
     }
 
     public static func removeAll(in folder: String) {
-        for path in files(in: folder) {
+        for path in days.files(in: folder) {
             try? FileManager.default.removeItem(atPath: path)
             _ = fileCache.withLock { $0.removeValue(forKey: path) }
-        }
-    }
-
-    private static func files(in folder: String) -> [String] {
-        PosixDirectory.list(folder)
-            .compactMap { $0.name.hasPrefix(filePrefix) && $0.name.hasSuffix(".jsonl") ? folder + "/" + $0.name : nil }
-    }
-
-    private static func prune(_ folder: String, before cutoff: TimeInterval) {
-        for path in files(in: folder) {
-            if let status = FileStatus(path), status.isFile, status.modifiedAt < cutoff {
-                try? FileManager.default.removeItem(atPath: path)
-            }
         }
     }
 }
