@@ -2083,6 +2083,8 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             defer { task.agent.remove() }
             let pty = try XCTUnwrap(task.column.pty)
             let (prompt, offer) = try (RecordedClaudeScreen.named("narrow 28"), RecordedClaudeScreen.named("offer narrow 28"))
+            let settleTime: TimeInterval = 0.2
+            pty.offerSettleTime = settleTime
             shell.switchToWorkspace(try XCTUnwrap(shell.workspaces.firstIndex { $0 === task.workspace }))
             harness.waitUntil("its terminal") { TerminalScreenText.activeScreen(pty.terminalSession) != nil }
             @MainActor func tell(_ message: String) throws {
@@ -2098,18 +2100,26 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             task.hook(.userPromptSubmit)
             try tell("Read this.")
             task.hook(.stop)
-            XCTAssertEqual(refusal(afterTurnEnd: 0.1), .verdict, "an offer may still draw")
-            XCTAssertNil(refusal(afterTurnEnd: ClaudePromptScreen.settleTime))
+            XCTAssertEqual(refusal(afterTurnEnd: settleTime / 2), .verdict, "an offer may still draw")
+            XCTAssertNil(refusal(afterTurnEnd: settleTime))
             XCTAssertTrue(pty.mayPressEnter(after: pty.lastInputAt, for: task.claude, snapshot: ProcessSnapshot()))
-            shell.turnEndSettled()
+            shell.turnEndSettled(typingAgainAfter: settleTime)
             harness.waitUntil("typed once nothing more draws") { task.agent.input.contains("Read this.") }
+
+            task.hook(.userPromptSubmit)
+            task.hook(.stop)
+            harness.waitUntil("Claude at rest") { pty.acceptsMissionMessage(runningSince: Date().timeIntervalSince1970, snapshot: ProcessSnapshot()) }
+            let lastInputAt = pty.lastInputAt
+            try tell("At rest.")
+            XCTAssertGreaterThan(pty.lastInputAt, lastInputAt, "typed as it comes: only the turn's end is waited out")
+            harness.waitUntil("typed at rest") { task.agent.input.contains("At rest.") }
 
             task.hook(.userPromptSubmit)
             try tell("Then this.")
             offer.draw(on: pty.terminalSession)
             harness.waitUntil("the offer drawn") { pty.showsClaudeOffer }
             task.hook(.stop)
-            XCTAssertEqual(refusal(afterTurnEnd: ClaudePromptScreen.settleTime), .offer)
+            XCTAssertEqual(refusal(afterTurnEnd: settleTime), .offer)
             XCTAssertFalse(pty.mayPressEnter(after: pty.lastInputAt, for: task.claude, snapshot: ProcessSnapshot()))
             XCTAssertTrue(pty.acceptsMissionMessage(runningSince: Date().timeIntervalSince1970, snapshot: ProcessSnapshot(), seenByUser: true),
                           "the user who looked may type it")

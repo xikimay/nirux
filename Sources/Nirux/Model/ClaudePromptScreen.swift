@@ -10,7 +10,9 @@ struct ClaudePromptScreen: Equatable {
     let showsOffer: Bool
 
     /// The offer draws after the hook that ends the turn: until this long
-    /// after it, a screen without one says nothing.
+    /// after it, a screen without one says nothing. With other Stop hooks
+    /// still running it draws later, but text typed until then is read as a
+    /// prompt first.
     static let settleTime: TimeInterval = 1
 
     /// Nil when `screen`, the rows on screen one per line, shows no prompt

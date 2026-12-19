@@ -2114,19 +2114,18 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             cloud.version = 7
             cloud.direct = true
             let shell = harness.shell
-            let pty = try XCTUnwrap(task.columns.first?.pty)
-            let index = try XCTUnwrap(shell.workspaces.firstIndex { $0 === task })
-            shell.switchToWorkspace(index)
-            harness.waitUntil("its terminal") { TerminalScreenText.activeScreen(pty.terminalSession) != nil }
-            try RecordedClaudeScreen.named("offer narrow 28").draw(on: pty.terminalSession)
-            harness.waitUntil("the offer drawn") { pty.showsClaudeOffer }
+            let pty = try showClaudesOffer(in: task, harness)
             let wait = try question(in: task, harness, cloud)
             cloud.directText = "Check my notebook"
             let polls = cloud.polls
             harness.waitUntil("its terminal quiet, its turn still the last") {
                 pty.acceptsQuickAnswer(to: pty.agentLastTurnEndedAt, foreground: pty.foregroundProcess(snapshot: harness.shownReading()))
             }
-            sync(harness, until: "the inbox read") { cloud.polls > polls + 1 }
+            let box = try XCTUnwrap(shell.cloudJournalCenter.mail[try XCTUnwrap(task.cloudJournal).line.key])
+            sync(harness, until: "the inbox read") {
+                box.next = .distantPast
+                return cloud.polls > polls + 1
+            }
             XCTAssertEqual(cloud.takes, 0, "the message stays on the server")
 
             cloud.directText = nil
@@ -2145,6 +2144,40 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             try RecordedClaudeScreen.named("narrow 28").draw(on: pty.terminalSession)
             sync(harness, until: "the offer gone, the answer goes in") { worker.input.contains("Renew it") }
         }
+    }
+
+    /// Pasted on the offer, or on a screen Nirux takes for it, an answer
+    /// stays until it can be pasted again.
+    func testAnAnswerPastedOnClaudesOfferIsKept() throws {
+        try withClaudeTask { harness, task, cloud, worker in
+            let shell = harness.shell
+            let pty = try showClaudesOffer(in: task, harness)
+            let wait = try question(in: task, harness, cloud)
+            let answer = cloud.answer("Renew it", to: wait)
+            waitForAnswer(answer, in: task, harness)
+            @MainActor func row() throws -> SidebarCloudLine { try XCTUnwrap(shell.cloudAnswerWait(task, snapshot: harness.shownReading())) }
+            shell.pasteCloudAnswer(try XCTUnwrap(row().answer))
+            harness.waitUntil("the paste over") { worker.input.contains("Renew it") && shell.cloudJournalCenter.pasting.isEmpty }
+            XCTAssertEqual(try row().text, "Claude’s offer may have taken the answer from Nirux Cloud · Paste again")
+            XCTAssertEqual(task.cloudJournal?.line.runner?.toGive.first?.seq, answer)
+
+            try RecordedClaudeScreen.named("narrow 28").draw(on: pty.terminalSession)
+            harness.waitUntil("the offer gone") { !pty.showsClaudeOffer }
+            shell.pasteCloudAnswer(try XCTUnwrap(row().answer))
+            sync(harness, until: "the answer given") {
+                cloud.entries.contains { $0.type == "wait.closed" && $0.fields["by"] as? Int == answer }
+            }
+            harness.waitUntil("pasted again") { worker.input.components(separatedBy: "Renew it").count == 3 }
+        }
+    }
+
+    private func showClaudesOffer(in task: WorkspaceState, _ harness: UIFlowHarness) throws -> PtySession {
+        let pty = try XCTUnwrap(task.columns.first?.pty)
+        harness.shell.switchToWorkspace(try XCTUnwrap(harness.shell.workspaces.firstIndex { $0 === task }))
+        harness.waitUntil("its terminal") { TerminalScreenText.activeScreen(pty.terminalSession) != nil }
+        try RecordedClaudeScreen.named("offer narrow 28").draw(on: pty.terminalSession)
+        harness.waitUntil("the offer drawn") { pty.showsClaudeOffer }
+        return pty
     }
 
     func testAPasteItLinkOnlyGivesTheAnswerShownOnThatTurn() throws {

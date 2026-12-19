@@ -44,6 +44,9 @@ final class PtySession: @unchecked Sendable {
         set { state.clock = newValue }
     }
 
+    /// A test shortens it.
+    var offerSettleTime = ClaudePromptScreen.settleTime
+
     /// Takes in Antigravity's status: the reason to alert with, if any (see
     /// `AgentStatusMachine.noteProgramStatus`).
     func applyProgramStatus(
@@ -829,7 +832,7 @@ final class PtySession: @unchecked Sendable {
         }
         guard refusal == nil, agent == .claude, !seenByUser, let screen = claudePromptScreen else { return refusal }
         if screen.showsOffer { return .offer }
-        return (0..<ClaudePromptScreen.settleTime).contains(now - state.machine.lastTurnEndedAt) ? .verdict : nil
+        return (0..<offerSettleTime).contains(now - state.machine.lastTurnEndedAt) ? .verdict : nil
     }
 
     /// Whether `foreground`, the column's `claude`, that took no prompt since

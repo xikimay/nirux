@@ -136,11 +136,11 @@ extension NiruxShellView {
     /// rather than at the next heartbeat, which doesn't beat while Nirux
     /// is in the background: the sweep of a turn that is done, the amber
     /// of one that asks.
-    func turnEndSettled() {
+    func turnEndSettled(typingAgainAfter offerSettleTime: TimeInterval = ClaudePromptScreen.settleTime) {
         typeAtTurnEnd()
         scheduleMetadataRefresh()
         // What waited for the offer Claude Code may make then.
-        DispatchQueue.main.asyncAfter(deadline: .now() + ClaudePromptScreen.settleTime) { [weak self] in self?.typeAtTurnEnd() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + offerSettleTime) { [weak self] in self?.typeAtTurnEnd() }
     }
 
     private func typeAtTurnEnd() {
