@@ -2156,13 +2156,26 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
                 let wait = try question(in: task, harness, cloud)
                 let answer = cloud.answer("Renew it", to: wait)
                 waitForAnswer(answer, in: task, harness)
+                // The offer may be gone by the end of the paste it took.
+                let writer = shell.sideEffects.pasteCloudAnswer
+                let box = try RecordedClaudeScreen.named("narrow 28")
+                shell.sideEffects.pasteCloudAnswer = { pty, bytes, owner, done in
+                    writer(pty, bytes, owner) { result, typedAt in
+                        if !goesOn {
+                            box.draw(on: pty.terminalSession)
+                            let deadline = Date().addingTimeInterval(10)
+                            while pty.showsClaudeOffer, Date() < deadline { usleep(1_000) }
+                        }
+                        done(result, typedAt)
+                    }
+                }
                 @MainActor func row() throws -> SidebarCloudLine { try XCTUnwrap(shell.cloudAnswerWait(task, snapshot: harness.shownReading())) }
                 shell.pasteCloudAnswer(try XCTUnwrap(row().answer))
                 harness.waitUntil("the paste over") { worker.input.contains("Renew it") && shell.cloudJournalCenter.pasting.isEmpty }
-                XCTAssertEqual(try row().text, "Claude’s offer holds an answer from Nirux Cloud · Paste it")
+                XCTAssertEqual(try row().text, goesOn ? "Claude’s offer holds an answer from Nirux Cloud · Paste it" : "Answer from Nirux Cloud waits · Paste it")
                 XCTAssertEqual(task.cloudJournal?.line.runner?.toGive.first?.seq, answer)
 
-                try RecordedClaudeScreen.named("narrow 28").draw(on: pty.terminalSession)
+                box.draw(on: pty.terminalSession)
                 harness.waitUntil("the offer gone") { !pty.showsClaudeOffer }
                 if goesOn {
                     let next = try question(in: task, harness, cloud, saying: "And the other one?")

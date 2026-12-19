@@ -364,7 +364,7 @@ extension NiruxShellView {
         typeMissionPrompt(paste, into: pty, keepingInFront: process) { [weak self, weak task, weak column] typed in
             guard let self, let task else { return }
             // Another agent's message its agent can't have read whole goes again.
-            let again = typed == .left || (wake.talk != nil && [.cut, .beforeOffer, .endedBeforeEnter].contains(typed))
+            let again = typed == .left || (wake.talk != nil && [.cut, .endedBeforeEnter].contains(typed))
             if wake.talk != nil {
                 task.isTypingMessage = false
                 if !again, task.message?.talk == wake.talk { task.message = nil }
@@ -392,7 +392,6 @@ extension NiruxShellView {
             let what = if case .question = talk { "The question of “\(self.otherAgent(of: talk))”" } else { "What came of its question" }
             switch typed {
             case .cut: self.showToast("\(what) was cut off in the prompt of “\(task.title)”: clear it there, and Nirux types it again.")
-            case .beforeOffer: self.showToast("Claude Code’s offer in “\(task.title)” may have taken \(what.prefix(1).lowercased() + what.dropFirst()): answer the offer there and leave the prompt empty, and Nirux types it again.")
             case .endedBeforeEnter: self.showToast("\(what) went into the prompt of “\(task.title)”, but its Claude ended before Enter: it goes again once Claude runs there, or on Wake Now.")
             default: self.reportUnsent(typed, what: what.prefix(1).lowercased() + what.dropFirst(), for: task.title, telling: nil)
             }

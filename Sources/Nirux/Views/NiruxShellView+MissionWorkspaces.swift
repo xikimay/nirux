@@ -617,9 +617,9 @@ extension NiruxShellView {
             writer = "Your message to “\(recipient)” is in its prompt but wasn't sent: \(why). "
                 + "It waits there for someone to press Enter or clear it."
         case .beforeOffer:
-            user = "Claude Code makes an offer in “\(recipient)”, which may have taken \(what). Answer it there, then look at the prompt: Enter now accepts the offer."
-            writer = "Your message to “\(recipient)” wasn't sent: Claude Code makes an offer beside its prompt, which may have taken it, "
-                + "and Nirux won't type it again. Look at “\(recipient)” once that offer is answered before sending it again."
+            user = "All of \(what) for “\(recipient)” is in its prompt, unsent: Claude Code makes an offer there. Answer the offer, then press Enter to send it."
+            writer = "Your message to “\(recipient)” is in its prompt but wasn't sent: Claude Code makes an offer there, which Enter would accept. "
+                + "It waits there for someone to answer the offer, then press Enter or clear it."
         case .cut:
             user = "Only the start of \(what) for “\(recipient)” went into its prompt: it stopped taking it. Clear it there."
             writer = "Your message to “\(recipient)” was cut off: only its start reached its prompt, and Nirux won't type it again. "
@@ -641,8 +641,8 @@ extension NiruxShellView {
         case left
         /// All of it is in the prompt: Nirux didn't press Enter, for `why`.
         case inPrompt(why: String)
-        /// All of it went in, and Claude Code's offer, which may have taken it,
-        /// would take the Enter (`ClaudePromptScreen`).
+        /// All of it is in the prompt, beside an offer of Claude Code's that
+        /// came up since and would take the Enter (`ClaudePromptScreen`).
         case beforeOffer
         /// Only its start reached the prompt.
         case cut

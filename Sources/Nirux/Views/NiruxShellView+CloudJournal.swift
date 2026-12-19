@@ -1007,12 +1007,13 @@ extension NiruxShellView {
         }
         let key = held.line.key
         cloudJournalCenter.pasting.insert(key)
+        let pastedOnOffer = pty.showsClaudeOffer
         sideEffects.pasteCloudAnswer(pty, paste, owner.process) { [self] result, typedAt in
             let hooksReady = clicked == nil && AgentHookCenter.shared.drain()
             cloudJournalCenter.pasting.remove(key)
             guard var journal = cloudJournal(key), journal.pendingPaste == answer.seq else { return }
             let isWhole = result.outcome == .pasted && result.written == paste.utf8.count
-            let mayBeTaken = isWhole && pty.showsClaudeOffer
+            let mayBeTaken = isWhole && (pastedOnOffer || pty.showsClaudeOffer)
             if isWhole && !mayBeTaken {
                 journal.pendingPaste = nil
                 journal.line = journal.line.after(.agent(.gives(seq: answer.seq)))

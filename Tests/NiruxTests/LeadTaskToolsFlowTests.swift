@@ -1484,8 +1484,8 @@ final class LeadTaskToolsFlowTests: XCTestCase {
 
     /// An offer Claude Code draws once a long tell is in its box, before its
     /// Enter: Enter would accept the offer, so there is none, and the sender
-    /// hears the tell may be lost.
-    func testALongTellAnOfferMayHaveTakenGetsNoEnter() throws {
+    /// hears what its tell waits for.
+    func testALongTellBesideAnOfferGetsNoEnter() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             let lead = try harness.makeLead()
@@ -1507,7 +1507,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             harness.waitUntil("its typing over", timeout: 60) { shell.missionWaits.typing.isEmpty }
             XCTAssertTrue(task.agent.input.contains("Line 70:"), "all of it went in")
             XCTAssertFalse(task.agent.input.contains("\r"), "no Enter")
-            XCTAssertTrue(shell.pendingLeadNotices.contains { $0.text.contains("makes an offer beside its prompt, which may have taken it") },
+            XCTAssertTrue(shell.pendingLeadNotices.contains { $0.text.contains("“Reader” is in its prompt but wasn't sent: Claude Code makes an offer there") },
                           shell.pendingLeadNotices.map(\.text).joined())
         }
     }
