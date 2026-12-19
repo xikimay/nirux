@@ -119,4 +119,5 @@ final class KeepAnEyeSheet: NSObject, NSTextFieldDelegate {
         cancel.nextKeyView = whatField
 
         return .sheet(content)
-    }}
+    }
+}

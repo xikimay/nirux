@@ -161,4 +161,5 @@ final class PromoteCard: NSObject {
         let size = NSSize(width: width, height: height)
         content.frame = NSRect(origin: .zero, size: size)
         return .sheet(content)
-    }}
+    }
+}

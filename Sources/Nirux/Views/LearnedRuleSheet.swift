@@ -291,4 +291,5 @@ final class LearnedRuleSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate 
         label.textColor = Theme.Color.textSecondary
         label.frame = NSRect(x: x, y: y, width: 200, height: 15)
         return label
-    }}
+    }
+}
