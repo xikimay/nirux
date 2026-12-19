@@ -29,6 +29,23 @@ final class MergeQueueStoreTests: XCTestCase {
         XCTAssertEqual(MergeQueue.SavedQueue.load(from: url)?.effectiveCadence, .standard)
     }
 
+    /// Over a file others could read, in a folder left as it is.
+    func testTheSavedQueueIsPrivate() throws {
+        func permissions(_ url: URL) throws -> Int? {
+            try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
+        }
+        let url = root.appendingPathComponent("queue-state.json")
+        try Data("{}".utf8).write(to: url)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
+        let folder = try permissions(root)
+        MergeQueue.SavedQueue(
+            engine: MergeQueue.Engine(settings: MQ.settings(), entries: [], cadence: .standard), dryRun: true, savedAt: Date()
+        ).save(to: url)
+        XCTAssertNotNil(MergeQueue.SavedQueue.load(from: url))
+        XCTAssertEqual(try permissions(url), 0o600)
+        XCTAssertEqual(try permissions(root), folder)
+    }
+
     // MARK: Lock
 
     func testTheLockExcludesASecondHolderUntilReleased() throws {

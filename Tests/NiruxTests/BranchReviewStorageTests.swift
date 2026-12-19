@@ -166,6 +166,13 @@ final class BranchReviewStorageTests: XCTestCase {
         _ = try store.update(try access(store)) { _ in }.get()
         XCTAssertEqual(try permissions(store.fileURL), 0o600)
         XCTAssertEqual(try permissions(store.folder), 0o700)
+
+        // One others could read is closed to them by the next write.
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: store.fileURL.path)
+        _ = try store.update(try access(store, head: "a2")) { _ in }.get()
+        XCTAssertEqual(try stored(store)["lastHead"] as? String, "a2")
+        XCTAssertEqual(try permissions(store.fileURL), 0o600)
+        XCTAssertEqual(try permissions(store.folder), 0o700)
     }
 
     func testFileFromANewerVersionIsShownButNeverWritten() throws {

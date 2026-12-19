@@ -46,8 +46,33 @@ final class ProjectStoreTests: XCTestCase {
         // No anchors: the file version 1 wrote, which older builds still write.
         XCTAssertEqual(file.schemaVersion, 1)
         XCTAssertEqual(file.projects, [main, work])
-        let permissions = try FileManager.default.attributesOfItem(atPath: fileURL.path)[.posixPermissions] as? Int
-        XCTAssertEqual(permissions, 0o600)
+        XCTAssertEqual(try permissions(fileURL), 0o600)
+    }
+
+    private func permissions(_ url: URL) throws -> Int? {
+        try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
+    }
+
+    /// The file, its backup and an unreadable one set aside, over files
+    /// others could read, in a folder left as it is.
+    @MainActor
+    func testEveryFileIsPrivate() throws {
+        let store = savedStore([main], [main, work])
+        for url in [fileURL, store.backupURL] {
+            try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
+        }
+        let folder = try permissions(directory)
+        XCTAssertTrue(store.save([main, work, home]))
+        XCTAssertEqual(try permissions(fileURL), 0o600)
+        XCTAssertEqual(try permissions(store.backupURL), 0o600)
+
+        try FileManager.default.removeItem(at: fileURL)
+        try writeFile("{ not json")
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: fileURL.path)
+        _ = ProjectStore(fileURL: fileURL).load(mirror: [main], markerPresent: true)
+        let aside = try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { $0.hasPrefix("projects.corrupt.") }
+        XCTAssertEqual(try aside.map { try permissions(directory.appendingPathComponent($0)) }, [0o600])
+        XCTAssertEqual(try permissions(directory), folder)
     }
 
     /// Another Nirux rewrote the file since this one's last save: the next

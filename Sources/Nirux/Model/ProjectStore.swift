@@ -187,15 +187,10 @@ final class ProjectStore {
         }
         if let current, case .ok = Self.decode(current) {
             // Best effort: a failed backup must not block the save itself.
-            try? current.write(to: backupURL, options: .atomic)
-            Self.restrictPermissions(backupURL)
+            try? PrivateFileWrite.write(current, to: backupURL)
         }
         do {
-            try FileManager.default.createDirectory(
-                at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true
-            )
-            try data.write(to: fileURL, options: .atomic)
-            Self.restrictPermissions(fileURL)
+            try PrivateFileWrite.write(data, to: fileURL)
             // Read back: another process may have replaced it already.
             if let written = FileStamp.read(fileURL.path), written.contents == data {
                 lastSynced = (written.stamp, profiles, deletedIDs)
@@ -398,18 +393,14 @@ final class ProjectStore {
         do {
             if data.isEmpty {
                 try FileManager.default.copyItem(at: fileURL, to: copy)
+                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: copy.path)
             } else {
-                try data.write(to: copy, options: .atomic)
+                try PrivateFileWrite.write(data, to: copy)
             }
-            Self.restrictPermissions(copy)
             return true
         } catch {
             NiruxDebugLog.log("ProjectStore: could not set aside unreadable projects.json: \(error)")
             return false
         }
-    }
-
-    private static func restrictPermissions(_ url: URL) {
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 }
