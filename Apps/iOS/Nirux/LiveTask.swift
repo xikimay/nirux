@@ -28,6 +28,12 @@ final class LiveTask {
         }.first
     }
 
+    func hasTerminalDialog(in list: TaskList) -> Bool {
+        // Why: a journal the phone can't read may still show a dialog answered since.
+        guard trouble == nil, let task = list.tasks.first(where: { $0.id == id }) else { return false }
+        return digest.hasTerminalDialog(agent: task.agent, owner: task.owner, status: status ?? TaskList.status(task))
+    }
+
     /// Follows the journal until cancelled: reads what it missed in one go,
     /// then the stream. A stream that falls silent opens again at once, one
     /// that ends after a second (a hop may end idle streams before the

@@ -69,6 +69,15 @@ final class PhoneDirectTests: XCTestCase {
         XCTAssertNil(list.directProblem(message.id))
     }
 
+    func testAMessageLeavesForAnAntigravityThread() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let list = try list()
+        defer { list.notes.finishSaving() }
+        let message = try stage(list)
+        try await load(list, rows: [row(agent: "agy")])
+        XCTAssertEqual(server.requests, [.send(message.id)])
+    }
+
     func testRemovalOrCancellationDuringFirstUploadStopsTheSecondAndThePost() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         for cancel in [false, true] {

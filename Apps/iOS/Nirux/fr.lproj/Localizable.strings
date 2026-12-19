@@ -17,6 +17,7 @@
 "Stopped. Resume on your Mac." = "Arrêté. Relance-le sur le Mac.";
 "Thread unconfirmed. Check the agent’s terminal on your Mac." = "Fil non confirmé. Vérifie le terminal de l’agent sur le Mac.";
 "%@ threads aren’t available on iPhone. Use the terminal on your Mac." = "Les fils %@ ne sont pas disponibles sur iPhone. Utilise le terminal du Mac.";
+"No thread on this iPhone yet. Use the agent’s terminal on your Mac." = "Pas encore de fil sur cet iPhone. Utilise le terminal de l’agent sur le Mac.";
 "No compatible terminal found. Check the agent on your Mac." = "Aucun terminal compatible. Vérifie l’agent sur le Mac.";
 "Collapsed" = "Replié";
 "Expanded" = "Déplié";
@@ -144,6 +145,9 @@
 "Read-only for now" = "Lecture seule pour le moment";
 "Read-only for now. Check the Lead on your Mac." = "Lecture seule pour le moment. Vérifie le Lead sur le Mac.";
 "Check the Lead on your Mac." = "Vérifie le Lead sur le Mac.";
+"Waiting for you on your Mac" = "T’attend sur le Mac";
+"Answer in the agent’s terminal." = "Réponds dans le terminal de l’agent.";
+"Answer on your Mac" = "Réponds sur le Mac";
 "Session stopped" = "Session arrêtée";
 "Resume on your Mac." = "Relance-la sur le Mac.";
 "Stopped on Mac" = "Arrêtée sur le Mac";

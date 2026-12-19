@@ -34,6 +34,21 @@ struct NiruxCloudDigestTests {
         #expect(digest.steps.isEmpty, "a reply starts a turn without steps")
     }
 
+    @Test func onlyAntigravitysNeedWithoutAWaitIsATerminalDialog() throws {
+        let asks = #"{"seq":1,"type":"task.status","data":{"status":"needs-you"}}"#
+        let dialog = NiruxCloud.Digest(try Self.entries(#"[\#(asks),{"seq":2,"type":"message","data":{"from":"agent","text":"Done."}}]"#))
+        let nextDialog = NiruxCloud.Digest(try Self.entries(#"""
+        [\#(asks),{"seq":2,"type":"wait.opened","data":{"wait":"w1"}},{"seq":3,"type":"wait.closed","data":{"wait":"w1"}}]
+        """#))
+        let turnEnd = NiruxCloud.Digest(try Self.entries(#"[\#(asks),{"seq":2,"type":"wait.opened","data":{"wait":"w1"}}]"#))
+        #expect(dialog.hasTerminalDialog(agent: "agy", owner: .mac, status: .needsYou))
+        #expect(nextDialog.hasTerminalDialog(agent: "agy", owner: .mac, status: .needsYou))
+        #expect(!dialog.hasTerminalDialog(agent: "agy", owner: .mac, status: .idle))
+        #expect(!dialog.hasTerminalDialog(agent: "agy", owner: .cloud, status: .needsYou))
+        #expect(!dialog.hasTerminalDialog(agent: "claude", owner: .mac, status: .needsYou))
+        #expect(!turnEnd.hasTerminalDialog(agent: "agy", owner: .mac, status: .needsYou))
+    }
+
     /// The working row shows the turn so far, whatever entries its steps
     /// came in; the timeline shows them as runs between messages and asks.
     @Test func stepsGoInRunsBetweenMessagesAndAsks() throws {

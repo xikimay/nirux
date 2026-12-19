@@ -74,6 +74,7 @@ struct ReplyPhotoPicker: View {
     let support: Support
     let notes: LocalNotes
     let activation: UUID?
+    let shown: Bool
     var started: () -> Void = {}
     @State private var choosing: UUID?
     @State private var showingPhotos = false
@@ -84,7 +85,9 @@ struct ReplyPhotoPicker: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            if photos.preparation.loading {
+            if !shown {
+                EmptyView()
+            } else if photos.preparation.loading {
                 ProgressView().accessibilityLabel("Preparing photos")
             } else if supported != false, photos.pictures.count < NiruxCloud.Picture.perMessage {
                 Menu {

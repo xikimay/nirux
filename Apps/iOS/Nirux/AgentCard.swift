@@ -57,7 +57,9 @@ struct AgentCard: View {
         switch card.cli {
         case "claude", "codex":
             return "Thread unconfirmed. Check the agent’s terminal on your Mac."
-        case "agy", "grok", "gemini", "opencode":
+        case "agy":
+            return "No thread on this iPhone yet. Use the agent’s terminal on your Mac."
+        case "grok", "gemini", "opencode":
             return "\(card.agentName) threads aren’t available on iPhone. Use the terminal on your Mac."
         default:
             return "No compatible terminal found. Check the agent on your Mac."
