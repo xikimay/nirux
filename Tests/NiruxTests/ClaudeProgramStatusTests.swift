@@ -11,8 +11,10 @@ final class ClaudeProgramStatusTests: XCTestCase {
         let folder: URL
         var received: String { (try? String(contentsOf: folder.appending(path: "received"), encoding: .utf8)) ?? "" }
 
-        func command(named name: String, printing first: String = "") throws -> String {
-            try Data(first.utf8).write(to: folder.appending(path: "0"))
+        /// Its `first` text printed by `/bin/cat`, before it starts, if `afterCat`.
+        func command(named name: String, arguments: String = "", printing first: String = "", afterCat: Bool = false) throws -> String {
+            let text = folder.appending(path: afterCat ? "shown" : "0")
+            try Data(first.utf8).write(to: text)
             let program = folder.appending(path: "printer.pl")
             try Data(#"""
                 STDOUT->autoflush(1);
@@ -25,7 +27,9 @@ final class ClaudeProgramStatusTests: XCTestCase {
                     if (select(my $ready = $input, undef, undef, 0.01) > 0) { sysread(STDIN, my $keys, 256) or last; print $log $keys; }
                 }
                 """#.utf8).write(to: program)
-            return "set +m; stty -icanon -echo min 1 time 0; exec -a \(name) /usr/bin/perl \(program.path.shellQuoted) \(folder.path.shellQuoted)"
+            let cat = afterCat ? "/bin/cat \(text.path.shellQuoted); " : ""
+            return "set +m; stty -icanon -echo min 1 time 0; \(cat)"
+                + "exec -a \(name) /usr/bin/perl \(program.path.shellQuoted) \(folder.path.shellQuoted) \(arguments)"
         }
 
         func say(_ text: String, step: Int) throws {
@@ -36,11 +40,11 @@ final class ClaudeProgramStatusTests: XCTestCase {
     private static func said(_ payload: String) -> String { AgentProgramStatus.prefix + payload + "\u{07}" }
 
     private func start(
-        _ name: String, printing text: String = "", in harness: UIFlowHarness
+        _ name: String, arguments: String = "", printing text: String = "", afterCat: Bool = false, in harness: UIFlowHarness
     ) throws -> (printer: Printer, column: ColumnState, pty: PtySession, front: ForegroundProcess) {
         let printer = Printer(folder: try temporaryFolder("nirux-program-status"))
         let workspace = try XCTUnwrap(harness.shell.activeWorkspace)
-        workspace.addColumn(command: try printer.command(named: name, printing: text), agentUUID: UUID().uuidString, cwd: harness.repo)
+        workspace.addColumn(command: try printer.command(named: name, arguments: arguments, printing: text, afterCat: afterCat), agentUUID: UUID().uuidString, cwd: harness.repo)
         let column = try XCTUnwrap(workspace.columns.last)
         harness.shell.relayout(animated: false)
         let pty = try XCTUnwrap(column.pty)
@@ -49,19 +53,25 @@ final class ClaudeProgramStatusTests: XCTestCase {
     }
 
     /// Claude Code takes an answer only before the one to the query it sends
-    /// with it, `ESC [ c`, which Ghostty gives. Antigravity asks too, and
-    /// would speak against the user's `AGY_CLI_OSC7501=off`.
+    /// with it, `ESC [ c`, which Ghostty gives. It is written as if typed, so
+    /// nothing of the question is in it and no other program hears it: not
+    /// one that shows those bytes, nor Antigravity, which asks too but may
+    /// have been told not to say (`AGY_CLI_OSC7501=off`).
     func testOnlyClaudeHearsThatNiruxReadsItsStatus() throws {
+        let cases: [(name: String, arguments: String, asks: String, afterCat: Bool, hears: String)] = [
+            ("claude", "", "?", false, "\u{1b}]7501;?1\u{1b}\\"), ("claude", "", "?touch made", false, ""), ("claude", "-p", "?", false, ""),
+            ("agy", "", "?", false, ""), ("ssh", "", "?", false, ""), ("reader", "", "?", true, "")
+        ]
         try UIFlowHarness.run { harness in
-            for name in ["claude", "agy"] {
-                let agent = try start(name, printing: "\u{1b}[>0q\u{1b}[?u" + Self.said("?") + "\u{1b}[c", in: harness)
-                var attributes: Range<String.Index>?
-                harness.waitUntil("Ghostty's answer to \(name)") {
-                    attributes = agent.printer.received.range(of: #"\x1b\[\?[0-9;]+c"#, options: .regularExpression)
-                    return attributes != nil
+            for program in cases {
+                let query = "\u{1b}[>0q" + Self.said(program.asks) + "\u{1b}[c"
+                let agent = try start(program.name, arguments: program.arguments, printing: query, afterCat: program.afterCat, in: harness)
+                harness.waitUntil("Ghostty's answer to \(program)") {
+                    agent.printer.received.contains(#/\x1b\[\?[0-9;]+c/#)
                 }
-                let before = agent.printer.received[..<(try XCTUnwrap(attributes)).lowerBound]
-                XCTAssertEqual(before.contains("\u{1b}]7501;?1\u{1b}\\"), name == "claude", "\(name): \(agent.printer.received.debugDescription)")
+                let heard = agent.printer.received
+                XCTAssertEqual(String(heard.prefix { $0 != "P" }.dropLast()), program.hears, "\(program): \(heard.debugDescription)")
+                XCTAssertEqual(heard.components(separatedBy: "7501").count, program.hears.isEmpty ? 1 : 2, "\(program): \(heard.debugDescription)")
             }
         }
     }

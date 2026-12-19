@@ -1731,7 +1731,7 @@ private final class PtyState: @unchecked Sendable {
     /// answer that comes before that one: hence before `receive`.
     private func noteProgramStatuses(_ payloads: [String]) {
         var statuses: [AgentProgramStatus] = []
-        lazy var claudeIsInFront = foregroundProcess(snapshot: ProcessSnapshot())?.agent == .claude
+        lazy var claudeIsInFront = foregroundProcess(snapshot: ProcessSnapshot())?.interactiveAgent == .claude
         for payload in payloads {
             if payload == AgentProgramStatus.query {
                 guard claudeIsInFront else { continue }
