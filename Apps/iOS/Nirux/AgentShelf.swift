@@ -31,6 +31,8 @@ struct AgentShelf: View {
     let fold: (Bool) -> Void
     let open: (AgentRow) -> Void
     @Environment(\.dynamicTypeSize) private var size
+    /// The width of a letter of a name, once shrunk.
+    @ScaledMetric(relativeTo: .subheadline) private var letter: CGFloat = 5.6
 
     var body: some View {
         let people = agents.filter { !$0.isLead }
@@ -96,22 +98,24 @@ struct AgentShelf: View {
     }
 
     @ViewBuilder private var portraits: some View {
+        let names = agents.map { $0.title.split(whereSeparator: \.isWhitespace).map { CGFloat($0.count) } }
+        let first = names.compactMap(\.first).max() ?? 0, rest = names.flatMap { $0.dropFirst() }.max() ?? 0
+        let width = max(44, letter * max(first, rest * 0.7))
         if size.isAccessibilitySize {
-            grid(agents, columns: 3, horizontal: false)
+            grid(agents, columns: width > 100 ? 2 : 3, horizontal: false)
         } else {
             ViewThatFits(in: .horizontal) {
-                portraitRow(width: nil)
-                ScrollView(.horizontal) { portraitRow(width: 60) }
+                portraitRow(from: width, to: .infinity)
+                ScrollView(.horizontal) { portraitRow(from: max(60, width), to: max(60, width)) }
                     .scrollIndicators(.hidden)
             }
         }
     }
 
-    /// Portraits of one width, or sharing the row's.
-    private func portraitRow(width: CGFloat?) -> some View {
+    private func portraitRow(from least: CGFloat, to most: CGFloat) -> some View {
         HStack(alignment: .top, spacing: 2) {
             ForEach(agents, id: \.displayID) { agent in
-                member(agent, horizontal: false, side: 44).frame(minWidth: 44, idealWidth: width ?? 44, maxWidth: width ?? .infinity)
+                member(agent, horizontal: false, side: 44).frame(minWidth: least, idealWidth: least, maxWidth: most)
             }
         }
     }
@@ -178,8 +182,7 @@ struct AgentShelf: View {
                     title(agent, horizontal: horizontal)
                         .multilineTextAlignment(horizontal ? .leading : .center)
                         .fixedSize(horizontal: false, vertical: true)
-                    // Compact, only the Leads need it: they share one name.
-                    if showsSpace && (form != .compact || agent.isLead) {
+                    if showsSpace && (form != .compact || agents.count { $0.title == agent.title } > 1) {
                         Text(agent.space?.name ?? String(localized: "No Space")).font(.caption).opacity(0.8)
                             .lineLimit(form == .compact ? 1 : nil).minimumScaleFactor(form == .compact ? 0.6 : 1)
                     }

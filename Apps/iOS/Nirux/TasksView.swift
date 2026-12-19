@@ -302,7 +302,7 @@ struct TasksView: View {
             FirstScreen(height: height - Self.topMargin - Self.sectionSpacing) {
                 ViewThatFits(in: .vertical) {
                     shelf(.full)
-                    if home.portraits.contains(where: { !$0.isLead }) { shelf(.compact) }
+                    if home.portraits.count > 1 { shelf(.compact) }
                 }
                 VStack(alignment: .leading, spacing: Self.sectionSpacing) {
                     if !notices.isEmpty { VStack(alignment: .leading, spacing: 0) { noticeRows } }
