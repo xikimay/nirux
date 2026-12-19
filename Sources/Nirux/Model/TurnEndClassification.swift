@@ -163,6 +163,20 @@ enum TurnEndText {
         return nil
     }
 
+    /// A turn's final message as Nirux Cloud may get it.
+    struct FinalWords: Equatable {
+        var text: String
+        /// The whole message held one (`HistorySearch.holdsSecretInAnyCase`).
+        var heldSecret = false
+    }
+
+    /// `excerpt` of a message that holds a secret, its lines withheld before
+    /// the cut: half a key no longer looks like one. Nil when it holds none.
+    static func withheldExcerpt(_ message: String) -> String? {
+        guard HistorySearch.holdsSecretInAnyCase(message) else { return nil }
+        return excerpt(TranscriptLastMessage.withholdingSecrets(message).text)
+    }
+
     /// The start and the end of `message`, the part a classifier reads:
     /// the whole message up to `limit` Unicode scalars (at most 4 bytes
     /// each: the hook's event line stays a few kilobytes), else its first

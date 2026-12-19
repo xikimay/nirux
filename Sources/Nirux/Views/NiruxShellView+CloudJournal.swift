@@ -333,7 +333,7 @@ extension NiruxShellView {
     }
 
     /// What a task's agent said at the end of a turn of `conversation`.
-    func cloudJournalSaid(_ words: String, of conversation: String?, by column: ColumnState, in workspace: WorkspaceState) {
+    func cloudJournalSaid(_ words: TurnEndText.FinalWords, of conversation: String?, by column: ColumnState, in workspace: WorkspaceState) {
         if workspace.isLead || workspace.cloudJournal?.leadGeneration != nil { return leadSaid(words, session: conversation, column: column, lead: workspace) }
         guard let journal = workspace.cloudJournal, showsInCloud(workspace) == true else { return }
         let snapshot = readsProcesses()
@@ -346,7 +346,7 @@ extension NiruxShellView {
         guard ownsTurn else { return }
         let line = journal.line
         let done = takesCloudSteps(journal.server) ? cloudSteps(after: line, of: worker, pty: pty, foreground: front, snapshot: snapshot, in: workspace) : line
-        workspace.cloudJournal?.line = done.after(.agent(.said(CloudReplyPictures.shared(words))))
+        workspace.cloudJournal?.line = done.after(.agent(.said(CloudReplyPictures.shared(words.text))))
     }
 
     private func takesCloudSteps(_ server: URL) -> Bool {
