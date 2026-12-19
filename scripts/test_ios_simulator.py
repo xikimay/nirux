@@ -19,13 +19,13 @@ import json, signal, sys
 from pathlib import Path
 root = Path(__file__).resolve().parent.parent
 call = sys.argv[2:]
+if signal.alarm(0) == 0:
+    sys.exit("no time limit")
 with (root / "log").open("a") as log:
     log.write(" ".join(call) + "\\n")
 devices = json.loads((root / "devices.json").read_text())
 if call[0] == "list":
     print(json.dumps({"devices": {"iOS": devices}}))
-elif call[0] == "bootstatus":
-    sys.exit("no time limit" if signal.alarm(0) == 0 else 0)
 elif call[0] == "create":
     devices.append({"name": call[1], "deviceTypeIdentifier": call[2], "udid": "CREATED"})
     (root / "devices.json").write_text(json.dumps(devices))
@@ -115,7 +115,7 @@ class IOSSimulatorTests(unittest.TestCase):
     def test_lends_the_kept_device_without_its_last_apps(self):
         self.assertEqual(self.lend("air", 'echo "command $NIRUX_SIMULATOR" >> log; exit 7').returncode, 7)
         self.assertEqual(self.log(), [
-            "list -j devices available",
+            "list -j devices",
             "bootstatus KEPT -b",
             "spawn KEPT launchctl disable user/foreground/com.apple.intelligencetasksd",
             "spawn KEPT launchctl bootout user/foreground/com.apple.intelligencetasksd",
@@ -136,7 +136,7 @@ class IOSSimulatorTests(unittest.TestCase):
         loan = self.start("air", "echo command >> log")
         self.assertIn('simctl rename MINE "P11 Lead Air"', loan.communicate(timeout=60)[1])
         self.assertEqual(loan.returncode, 1)
-        self.assertEqual(self.log(), ["list -j devices available"])
+        self.assertEqual(self.log(), ["list -j devices"])
 
     def test_a_second_command_waits_for_the_first_even_if_its_script_is_killed(self):
         first = self.start("air", "trap '' TERM; /bin/sleep 60 >/dev/null 2>&1 & echo first >> log; "
@@ -162,7 +162,7 @@ class IOSSimulatorTests(unittest.TestCase):
         self.end_watchers()
         self.assertEqual(self.log()[-1], "shutdown KEPT")
 
-    def test_stays_on_when_a_loan_ended_since(self):
+    def test_stays_on_when_lent_since(self):
         self.lend("air")
         self.sleeping_watcher()
         (self.root / "locks/air").touch()
@@ -172,14 +172,14 @@ class IOSSimulatorTests(unittest.TestCase):
     def test_stays_on_during_a_loan(self):
         self.lend("air")
         watcher = self.sleeping_watcher()
-        loan = self.start("air", "echo lent >> log; until [[ -e go ]]; do /bin/sleep 0.02; done")
+        loan = self.start("air", "echo lent >> log; /bin/sleep 60")
         self.wait_until(lambda: "lent" in self.log())
         (self.root / f"wake{watcher}").touch()
         self.wait_until(lambda: not self.sleeps(watcher))
         self.assertTrue(self.runs(watcher), "it waits for the end of the loan")
-        (self.root / "go").touch()
+        self.signal_group(loan, signal.SIGKILL)
         self.wait_until(lambda: not self.runs(watcher))
-        self.assertNotIn("shutdown KEPT", self.log())
+        self.assertNotIn("shutdown KEPT", self.log(), "the loan's own watcher has its fifteen minutes")
 
     def test_refuses_an_unknown_model_or_no_command(self):
         for arguments in (["pro", "true"], ["air"], []):
