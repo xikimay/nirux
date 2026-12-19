@@ -132,7 +132,7 @@ final class GlobalTerminalSearchTests: XCTestCase {
         }
         XCTAssertEqual(panel.rows.filter { $0.session == nil }.count, GlobalSearchPanel.maxRows)
         XCTAssertEqual(panel.rows.filter { $0.session != nil }.map(\.excerpt), ["a needle"])
-        XCTAssertEqual(panel.statusLabel?.stringValue, "720 matches in 12 of 12 terminals · 500 shown · 1 match in 1 of 1 session")
+        XCTAssertEqual(panel.statusLabel.stringValue, "720 matches in 12 of 12 terminals · 500 shown · 1 match in 1 of 1 session")
     }
 
     func testTheStatusLineCountsTranscriptsApart() {

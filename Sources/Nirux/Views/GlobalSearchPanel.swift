@@ -70,13 +70,15 @@ final class GlobalSearchPanel: NSObject {
     nonisolated static let maxRows = 500
     nonisolated static let maxSessionRows = 200
     nonisolated static let typingDelay: TimeInterval = 0.15
-    static let panelSize = NSSize(width: 720, height: 480)
     static let placeholder = "Search terminals and Claude sessions…"
 
-    private var panel: NSPanel?
-    private(set) var searchField: NSTextField?
-    private(set) var tableView: NSTableView?
-    private(set) var statusLabel: NSTextField?
+    private let searchWindow = SearchPanelWindow(
+        size: NSSize(width: 720, height: 480), icon: "magnifyingglass", placeholder: placeholder,
+        tableInsets: (top: 46, bottom: 26)
+    )
+    let statusLabel = NSTextField(labelWithString: "")
+    var searchField: NSTextField { searchWindow.field }
+    var tableView: NSTableView { searchWindow.table }
 
     private(set) var rows: [Row] = []
     private var targets: [Target] = []
@@ -88,11 +90,9 @@ final class GlobalSearchPanel: NSObject {
     private var onPick: (Pick) -> Void = { _ in }
     private var onPickSession: (Session) -> Void = { _ in }
 
-    private var keyMonitor: Any?
-    private var clickMonitor: Any?
     private var pendingSearch: DispatchWorkItem?
 
-    var isVisible: Bool { panel?.isVisible == true }
+    var isVisible: Bool { searchWindow.isVisible }
     var isSearching: Bool { search.isRunning }
 
     /// What the status line counts.
@@ -110,6 +110,23 @@ final class GlobalSearchPanel: NSObject {
         var transcripts: GlobalTerminalSearch.TranscriptSummary?
     }
 
+    override init() {
+        super.init()
+        let size = searchWindow.content.bounds.size
+        searchWindow.addLine(at: size.height - 45)
+        statusLabel.font = Theme.Font.caption
+        statusLabel.textColor = NSColor.white.withAlphaComponent(0.45)
+        statusLabel.lineBreakMode = .byTruncatingTail
+        statusLabel.frame = NSRect(x: 16, y: 6, width: size.width - 32, height: 14)
+        searchWindow.content.addSubview(statusLabel)
+        searchField.delegate = self
+        tableView.rowHeight = 40
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.target = self
+        tableView.action = #selector(tableClicked)
+    }
+
     /// Shows the panel over `window`. `targets` and `sessions` are asked
     /// again on every search, so terminals opened meanwhile are searched
     /// too. Reopening keeps the last needle, selected, and searches it
@@ -125,22 +142,14 @@ final class GlobalSearchPanel: NSObject {
         sessionsProvider = sessions
         self.onPick = onPick
         self.onPickSession = onPickSession
-        if panel == nil { createPanel() }
-        guard let panel, let searchField else { return }
-
-        let frame = window.frame
-        panel.setFrame(
-            NSRect(
-                x: frame.origin.x + (frame.width - Self.panelSize.width) / 2,
-                y: frame.origin.y + frame.height * 0.55,
-                width: Self.panelSize.width,
-                height: Self.panelSize.height
-            ),
-            display: true
+        searchWindow.show(
+            over: window,
+            onKey: { [weak self] event in
+                guard let self else { return event }
+                return handleKey(event)
+            },
+            onClickOutside: { [weak self] in self?.dismiss() }
         )
-        installMonitors()
-        panel.makeKeyAndOrderFront(nil)
-        panel.makeFirstResponder(searchField)
         searchField.currentEditor()?.selectAll(nil)
         runSearch()
     }
@@ -153,9 +162,8 @@ final class GlobalSearchPanel: NSObject {
         sessions = []
         // Transcript excerpts are the user's prompts: not kept once closed.
         rows = []
-        tableView?.reloadData()
-        removeMonitors()
-        panel?.orderOut(nil)
+        tableView.reloadData()
+        searchWindow.close()
     }
 
     // MARK: - Search
@@ -173,13 +181,13 @@ final class GlobalSearchPanel: NSObject {
         search.cancel()
         rows = []
         progress = Progress()
-        tableView?.reloadData()
+        tableView.reloadData()
 
-        let needle = TerminalSearchSession.sanitized(searchField?.stringValue ?? "")
+        let needle = TerminalSearchSession.sanitized(searchField.stringValue)
         guard needle.count >= Self.minNeedleLength else {
             targets = []
             sessions = []
-            statusLabel?.stringValue = needle.isEmpty ? "" : "Type at least \(Self.minNeedleLength) characters"
+            statusLabel.stringValue = needle.isEmpty ? "" : "Type at least \(Self.minNeedleLength) characters"
             return
         }
         targets = targetsProvider()
@@ -256,9 +264,9 @@ final class GlobalSearchPanel: NSObject {
         if !added.isEmpty {
             let wasEmpty = rows.isEmpty
             rows += added
-            tableView?.reloadData()
+            tableView.reloadData()
             if wasEmpty {
-                tableView?.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+                tableView.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
             }
         }
         updateStatus()
@@ -281,9 +289,9 @@ final class GlobalSearchPanel: NSObject {
                 shown: progress.sessionRows, summary: progress.transcripts
             ))
         }
-        statusLabel?.stringValue = parts.joined(separator: " · ")
+        statusLabel.stringValue = parts.joined(separator: " · ")
         // The line may be cut: all of it on hover.
-        statusLabel?.toolTip = statusLabel?.stringValue
+        statusLabel.toolTip = statusLabel.stringValue
     }
 
     /// The transcripts' part of the status line; `summary` is nil while
@@ -339,144 +347,23 @@ final class GlobalSearchPanel: NSObject {
     }
 
     @objc private func tableClicked() {
-        guard let table = tableView, table.clickedRow >= 0 else { return }
-        commit(row: table.clickedRow)
+        commit(row: tableView.clickedRow)
     }
 
     // MARK: - Keys and clicks
 
-    private func installMonitors() {
-        removeMonitors()
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self else { return event }
-            return self.handleKey(event)
-        }
-        clickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
-            guard let self, let panel = self.panel else { return event }
-            if event.window !== panel { self.dismiss() }
-            return event
-        }
-    }
-
-    private func removeMonitors() {
-        if let monitor = keyMonitor { NSEvent.removeMonitor(monitor); keyMonitor = nil }
-        if let monitor = clickMonitor { NSEvent.removeMonitor(monitor); clickMonitor = nil }
-    }
-
     private func handleKey(_ event: NSEvent) -> NSEvent? {
-        guard let table = tableView, event.window === panel else { return event }
-        // An input method composing in the field keeps its keys.
-        if (searchField?.currentEditor() as? NSTextView)?.hasMarkedText() == true { return event }
-        switch event.keyCode {
-        case 0x35: // Escape
-            dismiss()
-            return nil
-        case 0x24, 0x4C: // Return / Enter
-            // The rows still answer the text before the last keystroke:
-            // search the new text instead of picking among them.
-            if pendingSearch != nil {
-                runSearch()
-            } else {
-                commit(row: table.selectedRow)
-            }
-            return nil
-        case 0x7E, 0x7D: // Up / Down
-            guard !rows.isEmpty else { return nil }
-            let step = event.keyCode == 0x7E ? -1 : 1
-            let row = min(max(table.selectedRow + step, 0), rows.count - 1)
-            table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-            table.scrollRowToVisible(row)
-            return nil
-        default:
-            return event
+        guard event.window === searchWindow.panel, !searchWindow.isComposing else { return event }
+        switch SearchPanelWindow.Key(event) {
+        case .cancel: dismiss()
+        // The rows still answer the text before the last keystroke: search
+        // the new text instead of picking among them.
+        case .commit where pendingSearch != nil: runSearch()
+        case .commit: commit(row: tableView.selectedRow)
+        case .move(let step): searchWindow.moveSelection(by: step)
+        case nil: return event
         }
-    }
-
-    // MARK: - Panel construction
-
-    private func createPanel() {
-        let size = Self.panelSize
-        let panel = NSPanel(
-            contentRect: NSRect(origin: .zero, size: size),
-            styleMask: [.titled, .fullSizeContentView],
-            backing: .buffered, defer: false
-        )
-        panel.titlebarAppearsTransparent = true
-        panel.titleVisibility = .hidden
-        panel.isMovable = false
-        panel.level = .floating
-        panel.backgroundColor = .clear
-        panel.isOpaque = false
-        panel.hasShadow = true
-        panel.appearance = Theme.appearance
-        panel.becomesKeyOnlyIfNeeded = false
-
-        let background = NSView(frame: NSRect(origin: .zero, size: size))
-        background.wantsLayer = true
-        background.layer?.cornerRadius = Theme.Radius.panel
-        background.layer?.backgroundColor = Theme.Color.base.withAlphaComponent(0.98).cgColor
-        background.layer?.borderWidth = 1
-        background.layer?.borderColor = NSColor.white.withAlphaComponent(0.08).cgColor
-        background.layer?.masksToBounds = true
-
-        let fieldRow = NSView(frame: NSRect(x: 0, y: size.height - 44, width: size.width, height: 44))
-        fieldRow.wantsLayer = true
-        fieldRow.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.03).cgColor
-        fieldRow.addSubview(PaletteIconView(.symbol("magnifyingglass"), frame: NSRect(x: 14, y: 10, width: 24, height: 24)))
-        let field = NSTextField()
-        field.font = Theme.Font.input
-        field.textColor = .white
-        field.backgroundColor = .clear
-        field.isBezeled = false
-        field.focusRingType = .none
-        field.drawsBackground = false
-        field.placeholderString = Self.placeholder
-        field.frame = NSRect(x: 42, y: 10, width: size.width - 56, height: 24)
-        field.delegate = self
-        fieldRow.addSubview(field)
-        background.addSubview(fieldRow)
-
-        let separator = NSView(frame: NSRect(x: 0, y: size.height - 45, width: size.width, height: 1))
-        separator.wantsLayer = true
-        separator.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.06).cgColor
-        background.addSubview(separator)
-
-        let status = NSTextField(labelWithString: "")
-        status.font = Theme.Font.caption
-        status.textColor = NSColor.white.withAlphaComponent(0.45)
-        status.lineBreakMode = .byTruncatingTail
-        status.frame = NSRect(x: 16, y: 6, width: size.width - 32, height: 14)
-        background.addSubview(status)
-
-        let scroll = NSScrollView(frame: NSRect(x: 0, y: 26, width: size.width, height: size.height - 46 - 26))
-        scroll.hasVerticalScroller = true
-        scroll.drawsBackground = false
-        let table = NSTableView()
-        table.headerView = nil
-        table.backgroundColor = .clear
-        table.gridStyleMask = []
-        table.intercellSpacing = NSSize(width: 0, height: 0)
-        table.rowHeight = 40
-        table.rowSizeStyle = .custom
-        table.selectionHighlightStyle = .regular
-        table.allowsMultipleSelection = false
-        table.style = .plain
-        table.dataSource = self
-        table.delegate = self
-        table.target = self
-        table.action = #selector(tableClicked)
-        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("match"))
-        column.resizingMask = .autoresizingMask
-        column.width = size.width
-        table.addTableColumn(column)
-        scroll.documentView = table
-        background.addSubview(scroll)
-
-        panel.contentView = background
-        self.panel = panel
-        searchField = field
-        tableView = table
-        statusLabel = status
+        return nil
     }
 }
 
