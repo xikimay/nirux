@@ -334,10 +334,13 @@ final class ColumnState {
     var isBranchReview: Bool { branchReview != nil }
 
     /// Escape a file path for safe pasting into a shell. Read by scalar: one
-    /// `Character` can hold a letter and a `;`.
+    /// `Character` can hold a letter and a `;`. Control characters go, at
+    /// the cost of the path: the terminal acts on them (⌃C, Return) before
+    /// the shell reads a quote.
     static func shellEscape(_ path: String) -> String {
         let plain = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "/.-_"))
-        return path.unicodeScalars.allSatisfy(plain.contains) ? path : path.shellQuoted
+        let typed = path.unicodeScalars.filter { $0.properties.generalCategory != .control }
+        return typed.allSatisfy(plain.contains) ? String(typed) : String(typed).shellQuoted
     }
 
     convenience init(cwd: String, environment: [String: String] = [:]) {

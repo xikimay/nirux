@@ -65,6 +65,13 @@ final class ProjectMemoryWritingTests: XCTestCase {
         XCTAssertEqual(added.body, "Each merge ships.")
         XCTAssertEqual(added.modified, now)
 
+        // A quote and a `\` that aren't `Character`s of their own.
+        let accented = "a\"\u{301} b\\\u{301}"
+        let file = try ProjectMemory.addMemory(title: "Accented", description: accented, text: "t", type: .user, in: memory.appendingPathComponent("accented"))
+        let written = memory.appendingPathComponent("accented").appendingPathComponent(file)
+        XCTAssertTrue(try text(written).unicodeScalars.contains("description: \"a\\\"\u{301} b\\\\\u{301}\"".unicodeScalars))
+        XCTAssertEqual(ProjectMemory.read(directory: written.deletingLastPathComponent())?.memories.first?.description, accented)
+
         try write("x", to: memory.appendingPathComponent("Ship-Fast.md"))
         try write("# Index\r\n- [Old](old.md) — kept", to: index)
         XCTAssertEqual(try ProjectMemory.addMemory(title: "ship fast", description: "", text: "t", type: .user, in: memory), "ship-fast-2.md")

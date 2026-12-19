@@ -153,9 +153,10 @@ extension AgentHookInstaller {
                 path.append(scalar)
                 continue
             }
-            // `'\''` stands for a quote inside the path; any other quote ends it.
-            guard rest.starts(with: #"\''"#.unicodeScalars) else { return String(path) }
-            path.append("'")
+            // `'\''` stands for a quote inside the path and `'\\'` for a
+            // `\`; any other quote ends it.
+            guard let escaped = ["'", "\\"].first(where: { rest.starts(with: "\\\($0)'".unicodeScalars) }) else { return String(path) }
+            path.append(contentsOf: escaped.unicodeScalars)
             rest = rest.dropFirst(3)
         }
         return nil

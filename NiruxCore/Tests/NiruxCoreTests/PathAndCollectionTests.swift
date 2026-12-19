@@ -26,11 +26,13 @@ struct PathAndCollectionTests {
         #expect(!"/Users".isInside("/Users/me"))
     }
 
-    @Test(arguments: [
-        "", "'", "it's 'here'", "two words", "line\nbreak", "-rf", "$HOME `id` \\ \"quoted\"",
+    private static let words = [
+        "", "'", "it's 'here'", "two words", "line\nbreak", "-rf", "$HOME `id` \\ \"quoted\"", "ends with \\", "\\'; b '", "\\\\'",
         // A quote that isn't a `Character` of its own.
-        "a'\u{301} b", "a'\u{300} b", "a'\u{20DD} b", "a'\u{FE0F} b", "a'\u{200D} b", "a'\u{200C} b", "\u{D4E}' b"
-    ])
+        "a'\u{301} b", "a'\u{300} b", "a'\u{20DD} b", "a'\u{FE0F} b", "a'\u{200D} b", "a'\u{200C} b", "\u{D4E}' b", "\\\u{301}'"
+    ]
+
+    @Test(arguments: words)
     func aQuotedWordReachesTheShellAsItIs(word: String) throws {
         let shell = Process()
         let output = Pipe()
@@ -39,6 +41,30 @@ struct PathAndCollectionTests {
         shell.standardOutput = output
         try shell.run()
         #expect(output.fileHandleForReading.readDataToEndOfFile() == Data((word + "|").utf8))
+    }
+
+    @Test(arguments: words)
+    func aQuotedWordIsOneWordByFishsRules(word: String) {
+        #expect(fishWord(word.shellQuoted).map { Array($0.utf8) } == Array(word.utf8))
+    }
+
+    /// The word fish's manual (Quotes, Escaping Characters) reads in
+    /// `text`: between single quotes only `\'` and `\\` are escapes,
+    /// outside a `\` takes the punctuation after it as it is. Nil when a
+    /// quote stays open, or something outside the quotes isn't escaped.
+    private func fishWord(_ text: String) -> String? {
+        var word = String.UnicodeScalarView()
+        var rest = Substring(text).unicodeScalars
+        var isQuoted = false
+        while let scalar = rest.popFirst() {
+            switch scalar {
+            case "'": isQuoted.toggle()
+            case "\\" where rest.first == "'" || rest.first == "\\": word.append(rest.removeFirst())
+            case _ where isQuoted: word.append(scalar)
+            default: return nil
+            }
+        }
+        return isQuoted ? nil : String(word)
     }
 
     @Test func safeSubscriptRequiresAnExistingIndex() {

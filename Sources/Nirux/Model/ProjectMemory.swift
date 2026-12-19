@@ -411,7 +411,8 @@ enum ProjectMemory {
         let inner = String(value.dropFirst().dropLast())
         return first == "'"
             ? inner.replacingOccurrences(of: "''", with: "'")
-            : inner.replacingOccurrences(of: "\\\"", with: "\"").replacingOccurrences(of: "\\\\", with: "\\")
+            : inner.replacingOccurrences(of: "\\\"", with: "\"", options: .literal)
+                .replacingOccurrences(of: "\\\\", with: "\\", options: .literal)
     }
 
     /// `modified` as Claude Code writes it (`2026-10-03T15:57:12.123Z`), or
