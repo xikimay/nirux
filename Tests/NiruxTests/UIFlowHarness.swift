@@ -13,6 +13,8 @@ import XCTest
 ///   deferred are gone;
 /// - HOME points at a fake home folder, so the terminals' shells and git
 ///   read no startup or config file of the user's;
+/// - merge queues lock their repository in a temporary folder, never the
+///   Mac's, which ignores both;
 /// - agent launches, the home folder, browser cookies and app-modal alerts
 ///   go through `ShellSideEffects` doubles that record what they got;
 /// - the workspace sits in a temporary git repository with no remote, so
@@ -158,6 +160,7 @@ final class UIFlowHarness {
         windowsBefore = Set(NSApplication.shared.windows.map(ObjectIdentifier.init))
         shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 1200, height: 800))
         shell.stopHeartbeat()
+        shell.mergeQueueLockFolder = URL(fileURLWithPath: root).appendingPathComponent("locks")
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800),
             styleMask: [.titled, .closable, .resizable],
