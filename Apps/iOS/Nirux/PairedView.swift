@@ -14,18 +14,22 @@ struct PairedView: View {
             .task(id: phase == .active) {
                 guard phase == .active else { return }
                 list.notes.restore(list.link.phone, in: phone.noteFiles)
-                while !Task.isCancelled {
-                    async let starts: Void = list.loadStarts()
-                    await list.load()
-                    await starts
-                    try? await Task.sleep(for: .seconds(10))
-                }
+                async let starts: Void = keep { await list.loadStarts() }
+                await keep { await list.load() }
+                await starts
             }
             .onChange(of: ringer.tapped, initial: true) { _, tap in
                 guard let tap, phone.active === list, phone.pairings.destination(for: tap.ring)?.id == pairing.id else { return }
                 opened = Ringer.Opened(task: tap.ring.task, review: tap.review ? tap.ring.wait : nil, opened: tap.ring.opened)
                 ringer.tapped = nil
             }
+    }
+
+    private func keep(_ reading: @MainActor @Sendable () async -> Void) async {
+        while !Task.isCancelled {
+            await reading()
+            try? await Task.sleep(for: .seconds(10))
+        }
     }
 }
 

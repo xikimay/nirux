@@ -70,14 +70,17 @@ struct NewSession: View {
     // MARK: - Writing
 
     @ViewBuilder private func notices(_ start: PhoneStart) -> some View {
-        let options = list.starts.listing?.options ?? []
-        let ended = list.starts.problem.map { Text($0) } ?? start.receipt.flatMap { ended($0, on: mac(start.request?.source)) }
+        let outcome = list.starts.problem.map { Text($0) } ?? start.receipt.flatMap { ended($0, on: macName(start.request?.source)) }
         Section {
-            if let ended { notice(ended, "exclamationmark.triangle", warns: true) }
+            if let outcome { notice(outcome, "exclamationmark.triangle", warns: true) }
             if let failure = list.starts.failure {
                 notice(Text(failure), "wifi.exclamationmark", warns: true)
             } else if let listing = list.starts.listing {
-                if options.isEmpty { ForEach(listing.obstacles, id: \.self, content: obstacle) }
+                let obstacles = listing.obstacles(to: start.destination)
+                ForEach(obstacles, id: \.self, content: obstacle)
+                if obstacles.isEmpty, start.destination != nil, list.startOption() == nil {
+                    notice(Text("What you picked is no longer offered. Choose again."), "arrow.triangle.branch", warns: true)
+                }
             } else {
                 ProgressView().frame(maxWidth: .infinity)
             }
@@ -104,7 +107,7 @@ struct NewSession: View {
         case .away(let mac):
             notice(Text("\(mac) can’t be reached. Wake it and open Nirux, then press Start. Your request stays on this iPhone."), "laptopcomputer.slash")
         case .nothingShared(let mac):
-            notice(Text("\(mac) shares no space where a session can start. On that Mac, turn on “Show tasks in Nirux Cloud” in Space Settings › Defaults."),
+            notice(Text("\(mac) has no space where a session can start. On that Mac, turn on “Show tasks in Nirux Cloud” in Space Settings › Defaults, and check that Claude or Codex is installed."),
                    "square.stack.3d.up.slash")
         }
     }
@@ -160,7 +163,7 @@ struct NewSession: View {
     private func words(_ start: PhoneStart) -> some View {
         Section {
             TextField("What should the agent do?", text: Binding(
-                get: { list.start?.text ?? "" }, set: { list.notes.value.start?.text = $0 }
+                get: { list.start?.text ?? "" }, set: { list.writeStart($0) }
             ), axis: .vertical)
             .lineLimit(size.isAccessibilitySize ? 3... : 6...)
             .focused($writes)
@@ -172,12 +175,12 @@ struct NewSession: View {
 
     // MARK: - On its way
 
-    private func mac(_ source: String?) -> String {
+    private func macName(_ source: String?) -> String {
         source.flatMap { list.starts.listing?.name(of: $0) } ?? String(localized: "The Mac")
     }
 
     @ViewBuilder private func sent(_ request: NiruxCloud.StartRequest, receipt: NiruxCloud.StartReceipt?) -> some View {
-        let mac = mac(request.source)
+        let mac = macName(request.source)
         Section {
             progress(receipt, on: mac)
             if let problem = list.starts.problem ?? list.starts.failure { notice(Text(problem), "wifi.exclamationmark", warns: true) }
@@ -222,17 +225,22 @@ struct NewSession: View {
                 cancel
             case .queued: cancel
             case .uncertain:
-                Button(copied ? "Text copied" : "Copy text", systemImage: "doc.on.doc") {
-                    UIPasteboard.general.string = request.text
-                    copied = true
-                }
+                copy(request.text)
                 close
+            case .claimed: copy(request.text)
             case .started: close
-            case .claimed, .refused, .cancelled, .expired: EmptyView()
+            case .refused, .cancelled, .expired: EmptyView()
             }
         }
         .labelStyle(.row)
         .disabled(list.starts.isSending)
+    }
+
+    private func copy(_ text: String) -> some View {
+        Button(copied ? "Text copied" : "Copy text", systemImage: "doc.on.doc") {
+            UIPasteboard.general.string = text
+            copied = true
+        }
     }
 
     private var cancel: some View {

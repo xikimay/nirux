@@ -312,7 +312,9 @@
 "No Mac has said it can start sessions. Update and open Nirux on your Mac, then turn on “Let paired iPhones start sessions” in Settings › Nirux Cloud." = "Aucun Mac n’a dit pouvoir lancer des sessions. Mets à jour et ouvre Nirux sur ton Mac, puis active « Let paired iPhones start sessions » dans Settings › Nirux Cloud.";
 "Starting sessions is off on %@. On that Mac, turn on “Let paired iPhones start sessions” in Settings › Nirux Cloud." = "Le lancement de sessions est coupé sur %@. Sur ce Mac, active « Let paired iPhones start sessions » dans Settings › Nirux Cloud.";
 "%@ can’t be reached. Wake it and open Nirux, then press Start. Your request stays on this iPhone." = "%@ est injoignable. Réveille-le et ouvre Nirux, puis appuie sur Lancer. Ta demande reste sur cet iPhone.";
-"%@ shares no space where a session can start. On that Mac, turn on “Show tasks in Nirux Cloud” in Space Settings › Defaults." = "%@ ne partage aucun espace où lancer une session. Sur ce Mac, active « Show tasks in Nirux Cloud » dans Space Settings › Defaults.";
+"%@ has no space where a session can start. On that Mac, turn on “Show tasks in Nirux Cloud” in Space Settings › Defaults, and check that Claude or Codex is installed." = "%@ n’a aucun espace où lancer une session. Sur ce Mac, active « Show tasks in Nirux Cloud » dans Space Settings › Defaults, et vérifie que Claude ou Codex est installé.";
+"What you picked is no longer offered. Choose again." = "Ton choix n’est plus proposé. Choisis à nouveau.";
+"This server doesn’t start sessions. Your request stays on this iPhone." = "Ce serveur ne lance pas de sessions. Ta demande reste sur cet iPhone.";
 "%@ refused: %@" = "%1$@ a refusé : %2$@";
 "%@ refused the request. Nothing started." = "%@ a refusé la demande. Rien n’a démarré.";
 "Request cancelled. Nothing started." = "Demande annulée. Rien n’a démarré.";

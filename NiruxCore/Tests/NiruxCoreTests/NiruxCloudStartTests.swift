@@ -118,8 +118,15 @@ struct NiruxCloudStartTests {
             mac("c", false, #"{"on":true,"name":"Air","spaces":[\#(space)]}"#), mac("d", true, #"{"on":true,"name":"Pro","spaces":[]}"#)
         )
         #expect(found.options.map(\.source) == ["a"] && found.options.map(\.space.id) == ["s1"])
-        #expect(found.obstacles == [.off(mac: "Mini"), .away(mac: "Air"), .nothingShared(mac: "Pro")])
-        #expect(try await listing().obstacles == [.noMac])
+        #expect(found.obstacles(to: nil) == [])
+        #expect(found.options[0].destination().map(found.obstacles(to:)) == [])
+        #expect(found.obstacles(to: .init(source: "c", space: "s1", place: "p1", agent: .claude)) == [.away(mac: "Air")], "another Mac is ready")
+        let none = try await listing(
+            mac("b", false, #"{"on":false,"name":"Mini"}"#),
+            mac("c", false, #"{"on":true,"name":"Air","spaces":[\#(space)]}"#), mac("d", true, #"{"on":true,"name":"Pro","spaces":[]}"#)
+        )
+        #expect(none.obstacles(to: nil) == [.off(mac: "Mini"), .away(mac: "Air"), .nothingShared(mac: "Pro")])
+        #expect(try await listing().obstacles(to: nil) == [.noMac])
 
         let option = try #require(found.options.first)
         let first = PhoneStart.Destination(source: "a", space: "s1", place: "p1", agent: .claude)
@@ -127,8 +134,11 @@ struct NiruxCloudStartTests {
         var picked = first
         (picked.place, picked.agent) = ("p2", .codex)
         #expect(option.destination(keeping: picked) == picked)
+        #expect(option.takes(picked))
+        picked.place = nil
+        #expect(!option.takes(picked))
         picked.place = "gone"
-        #expect(option.destination(keeping: picked)?.place == "p1")
+        #expect(!option.takes(picked) && option.destination(keeping: picked)?.place == "p1")
     }
 
     private static func asking(_ text: String = "Go") -> PhoneStart {

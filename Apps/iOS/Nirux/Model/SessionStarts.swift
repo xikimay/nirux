@@ -33,15 +33,21 @@ extension TaskList {
             if starts.listing == nil {
                 guard try await callStarts(activation, { try await $0.capabilities() }).macStartsV1 == true else {
                     if start?.isOut != true, start?.text.isEmpty != false { notes.value.start = nil }
+                    starts.failure = String(localized: "This server doesn’t start sessions. Your request stays on this iPhone.")
                     return
                 }
                 if start == nil { notes.value.start = PhoneStart() }
             }
+            let answered = start?.receipt?.id
             let listing = try await callStarts(activation) { try await $0.starts() }
             (starts.listing, starts.failure) = (listing, nil)
-            if let receipt = listing.starts.first(where: { $0.id == start?.request?.id }) { hear(receipt) }
+            if let receipt = listing.starts.first(where: { $0.id == start?.request?.id }) {
+                hear(receipt)
+            } else if let answered, answered == start?.request?.id {
+                notes.value.start?.lose()
+            }
         } catch {
-            guard notes.isActive(activation), !(error is CancellationError) else { return }
+            guard notes.isActive(activation), !Task.isCancelled, !(error is CancellationError) else { return }
             starts.failure = reading(error)
         }
     }
@@ -52,19 +58,28 @@ extension TaskList {
         if start?.receipt != before { starts.problem = nil }
     }
 
-    /// Where the request goes: what was picked while a Mac still offers it, else the space on screen or the only one.
+    /// Where the request goes: what was picked while a Mac still offers all of it, else the space on screen or the only one.
     func startOption() -> NiruxCloud.StartListing.Option? {
         let options = starts.listing?.options ?? []
-        if let picked = start?.destination { return options.first { $0.source == picked.source && $0.space.id == picked.space } }
-        return options.first { $0.space.id == shownSpace?.id } ?? (options.count == 1 ? options.first : nil)
+        if let picked = start?.destination { return options.first { $0.takes(picked) } }
+        // Why: two Macs' General spaces share an id.
+        return [options.filter { $0.space.id == shownSpace?.id }, options].first { $0.count == 1 }?.first
+    }
+
+    /// The first words settle where they go: a later offer never moves them.
+    func writeStart(_ text: String) {
+        if start?.destination == nil { notes.value.start?.destination = startOption()?.destination() }
+        notes.value.start?.text = text
     }
 
     /// On disk before it goes: a relaunch sends the same one again.
     func startSession() async {
-        let destination = startOption()?.destination(keeping: start?.destination)
+        guard !starts.isSending, var asked = start, let option = startOption() else { return }
+        asked.destination = option.destination(keeping: asked.destination)
+        guard asked.ask(id: UUID()) else { return }
         let saved = notes.commit {
-            $0.start?.destination = destination
-            return $0.start?.ask(id: UUID()) == true
+            $0.start = asked
+            return true
         }
         guard saved else { return starts.problem = String(localized: "Couldn’t save the request on this iPhone. Nothing was sent.") }
         await sendStart()

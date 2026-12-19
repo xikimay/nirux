@@ -74,7 +74,7 @@ final class PhoneStartTests: XCTestCase {
         XCTAssertEqual(list.start?.receipt?.state, .cancelled, "its id can start nothing later")
         XCTAssertNotNil(list.starts.problem)
         XCTAssertEqual(list.start?.text, "Renew the invoices")
-        XCTAssertEqual(list.starts.listing?.obstacles, [.away(mac: "Studio Mac")])
+        XCTAssertEqual(list.starts.listing?.obstacles(to: nil), [.away(mac: "Studio Mac")])
         await server.set { $0.active = true }
         await list.loadStarts()
         await list.startSession()
@@ -118,6 +118,75 @@ final class PhoneStartTests: XCTestCase {
         XCTAssertNil(list.startOption(), "the one picked is gone: another is never picked for it")
     }
 
+    func testARepositoryNoLongerOfferedIsNotReplaced() async throws {
+        await server.set { $0.places = ["site", "nirux"] }
+        let list = try await ready("")
+        list.writeStart("Renew the invoices")
+        XCTAssertEqual(list.start?.destination?.place, "site")
+        await server.set { $0.places = ["nirux"] }
+        await list.loadStarts()
+        XCTAssertNil(list.startOption())
+        await list.startSession()
+        XCTAssertNil(list.start?.request)
+        XCTAssertNil(list.starts.problem)
+    }
+
+    func testTwoMacsWithTheSameSpaceNeedAChoice() async throws {
+        await server.set { $0.macs = ["mac", "other"] }
+        let list = try await ready()
+        XCTAssertNil(list.startOption())
+        await server.set { $0.macs = ["mac"] }
+        await list.loadStarts()
+        list.writeStart("Renew the invoices")
+        await server.set { $0.macs = ["other", "mac"] }
+        await list.loadStarts()
+        XCTAssertEqual(list.startOption()?.source, "mac", "written for that one")
+    }
+
+    func testARequestTheServerForgotCanBeCleared() async throws {
+        let list = try await ready()
+        await list.startSession()
+        await server.settle("claimed")
+        await list.loadStarts()
+        XCTAssertFalse(list.start?.canClose == true)
+        await server.set { $0.hidesReceipts = true }
+        await list.loadStarts()
+        XCTAssertEqual(list.start?.receipt?.state, .uncertain)
+        XCTAssertTrue(list.start?.canClose == true)
+    }
+
+    func testStartPressedTwiceSendsOnceAndBlamesNothing() async throws {
+        let list = try await ready()
+        async let first: Void = list.startSession()
+        async let second: Void = list.startSession()
+        _ = await (first, second)
+        await list.startSession()
+        let sent = await server.sent
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertNil(list.starts.problem)
+    }
+
+    func testAReadingCutShortIsNoFailure() async throws {
+        let list = try await ready()
+        await server.set { $0.drops = true }
+        let reading = Task { await list.loadStarts() }
+        reading.cancel()
+        await reading.value
+        XCTAssertNil(list.starts.failure)
+        await list.loadStarts()
+        XCTAssertNotNil(list.starts.failure)
+    }
+
+    func testAServerThatStoppedTakingStartsSaysSo() async throws {
+        let first = try await ready()
+        first.notes.finishSaving()
+        await server.set { $0.supports = false }
+        let second = try launch()
+        await second.loadStarts()
+        XCTAssertEqual(second.start?.text, "Renew the invoices")
+        XCTAssertNotNil(second.starts.failure)
+    }
+
     func testNothingGoesWithoutItsCopyOnDisk() async throws {
         let list = try await ready()
         list.notes.finishSaving()
@@ -135,8 +204,11 @@ private actor StartServer {
     struct Setup {
         var supports = true
         var active = true
+        var macs = ["mac"]
+        var places: [String] = []
         var losesAnswers = false
         var hidesReceipts = false
+        var drops = false
         var spaces = ["studio"]
     }
 
@@ -163,12 +235,14 @@ private actor StartServer {
         }
         guard url.path == "/starts" else { return try reply(["version": 7, "macStartsV1": setup.supports] as [String: Any]) }
         guard request.httpMethod == "POST" else {
-            let spaces = setup.spaces.map { ["id": $0, "name": $0, "order": 0, "places": [], "agents": ["claude"]] as [String: Any] }
-            let mac: [String: Any] = [
-                "source": "mac", "active": setup.active, "seenAt": "2026-12-19T13:00:00.000Z",
+            if setup.drops { throw URLError(.cancelled) }
+            let places = setup.places.map { ["id": $0, "name": $0] }
+            let spaces = setup.spaces.map { ["id": $0, "name": $0, "order": 0, "places": places, "agents": ["claude"]] as [String: Any] }
+            let macs = setup.macs.map { source -> [String: Any] in [
+                "source": source, "active": setup.active, "seenAt": "2026-12-19T13:00:00.000Z",
                 "offer": ["on": true, "name": "Studio Mac", "spaces": spaces] as [String: Any]
-            ]
-            return try reply(["macs": [mac], "starts": setup.hidesReceipts ? [] : receipts.keys.map(receipt)])
+            ] }
+            return try reply(["macs": macs, "starts": setup.hidesReceipts ? [] : receipts.keys.map(receipt)])
         }
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any])
         if body["type"] as? String == "cancel" {

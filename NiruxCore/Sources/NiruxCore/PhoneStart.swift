@@ -61,6 +61,12 @@ public struct PhoneStart: Codable, Equatable, Sendable {
         receipt = heard
     }
 
+    /// The server no longer lists a request it had answered about: no one can say what came of it.
+    public mutating func lose() {
+        guard let receipt else { return }
+        hear(.init(id: receipt.id, state: .uncertain))
+    }
+
     private static func rank(_ receipt: NiruxCloud.StartReceipt) -> Int {
         switch receipt.state {
         case .queued: 0
@@ -84,13 +90,18 @@ extension NiruxCloud.StartListing {
         public let space: NiruxCloud.StartOffer.Space
         public var id: ID { ID(source: source, space: space.id) }
 
-        /// What `previous` chose, where this space still has it.
+        /// Whether all of `destination` is still offered here.
+        public func takes(_ destination: PhoneStart.Destination) -> Bool {
+            destination.source == source && destination.space == space.id && space.agents.contains(destination.agent)
+                && (space.places.isEmpty ? destination.place == nil : space.places.contains { $0.id == destination.place })
+        }
+
+        /// `previous` where this space takes it, else its first repository, with the same agent if it can.
         public func destination(keeping previous: PhoneStart.Destination? = nil) -> PhoneStart.Destination? {
+            if let previous, takes(previous) { return previous }
             guard let first = space.agents.first else { return nil }
-            let kept = previous.flatMap { $0.source == source && $0.space == space.id ? $0 : nil }
             return .init(
-                source: source, space: space.id,
-                place: (space.places.first { $0.id == kept?.place } ?? space.places.first)?.id,
+                source: source, space: space.id, place: space.places.first?.id,
                 agent: previous.flatMap { space.agents.contains($0.agent) ? $0.agent : nil } ?? first
             )
         }
@@ -112,9 +123,10 @@ extension NiruxCloud.StartListing {
         case nothingShared(mac: String)
     }
 
-    public var obstacles: [Obstacle] {
+    /// What stands in the way of every Mac, or of the one picked while another is ready.
+    public func obstacles(to picked: PhoneStart.Destination?) -> [Obstacle] {
         guard !macs.isEmpty else { return [.noMac] }
-        return macs.compactMap { mac in
+        return (options.isEmpty ? macs : macs.filter { $0.source == picked?.source }).compactMap { mac in
             // Why: a Mac whose switch is off is heard from once an hour, so it reads as away too.
             if !mac.offer.on { return .off(mac: mac.offer.name) }
             if !mac.active { return .away(mac: mac.offer.name) }
