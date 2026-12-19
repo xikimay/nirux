@@ -362,9 +362,9 @@ final class TurnQuestionSidebarTests: XCTestCase {
         func answers(
             _ released: SidebarHitRegion?, clicks: Int = 1, armedAtPress: Bool = true, armedAtRelease: Bool = true
         ) -> SidebarTurnAnswerClick? {
-            SidebarView.turnAnswerClick(
+            SidebarView.turnAnswerClick(SidebarButtonClick(
                 pressed: yes, released: released, clickCount: clicks, armedAtPress: armedAtPress, armedAtRelease: armedAtRelease
-            )
+            ))
         }
         XCTAssertEqual(answers(yes), SidebarTurnAnswerClick(question: yesNo, answer: .yes))
         XCTAssertEqual(answers(moved), SidebarTurnAnswerClick(question: yesNo, answer: .yes), "its card moved meanwhile")
