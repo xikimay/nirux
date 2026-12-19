@@ -57,6 +57,9 @@ public struct PhoneNotes: Codable, Equatable, Sendable {
     /// By task and question, the reply whose send nothing has settled yet.
     var sentReplies: [String: [String: String]]?
 
+    /// Nil until the server takes starts.
+    public var start: PhoneStart?
+
     public init() {}
 
     public func follows(_ task: String) -> Bool { positions[task] != nil }

@@ -59,6 +59,7 @@ final class TaskList {
     }
 
     let notes = LocalNotes()
+    var starts = SessionStarts()
     var sendingDirect: Set<String> = []
     var localFailures: [UUID: String] = [:]
     let link: PhoneLink

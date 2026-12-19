@@ -77,6 +77,38 @@ extension NiruxCloud {
         case uncertain
     }
 
+    /// The server's last word on a request.
+    public struct StartReceipt: Codable, Equatable, Sendable {
+        public enum State: String, Codable, Sendable { case queued, claimed, started, refused, uncertain, cancelled, expired }
+
+        public let id: UUID
+        public let state: State
+        /// The session's, once the Mac shares it.
+        public let taskId: String?
+        public let detail: String?
+
+        public init(id: UUID, state: State, taskId: String? = nil, detail: String? = nil) {
+            self.id = id
+            self.state = state
+            self.taskId = taskId
+            self.detail = detail
+        }
+    }
+
+    public struct StartListing: Decodable, Equatable, Sendable {
+        public struct Mac: Decodable, Equatable, Sendable {
+            public let source: String
+            /// Whether it can take a request now.
+            public let active: Bool
+            public let offer: StartOffer
+        }
+
+        /// The last heard first.
+        public let macs: [Mac]
+        /// This phone's.
+        public let starts: [StartReceipt]
+    }
+
     /// `fitted`, without the control characters a server turns down.
     public static func plain(_ text: String, to limit: Int = 200) -> String {
         fitted(String(String.UnicodeScalarView(text.unicodeScalars.map { $0.properties.generalCategory == .control ? " " : $0 })), to: limit)
@@ -135,5 +167,24 @@ extension NiruxCloudClient {
         } catch {
             throw Failure.unreadable(Failure.reason(error))
         }
+    }
+}
+
+/// A paired phone's side.
+extension NiruxCloudClient {
+    public func starts() async throws -> NiruxCloud.StartListing { try await send("GET", "starts", timeout: 15) }
+
+    /// The same `request` sent again starts nothing more.
+    public func start(_ request: NiruxCloud.StartRequest) async throws -> NiruxCloud.StartReceipt {
+        struct Send: Encodable {
+            let type = "send"
+            let start: NiruxCloud.StartRequest
+        }
+        return try await send("POST", "starts", body: Send(start: request), timeout: 15)
+    }
+
+    /// Reserves `id` too when the server never had it: a late copy starts nothing.
+    public func cancelStart(_ id: UUID) async throws -> NiruxCloud.StartReceipt {
+        try await send("POST", "starts", body: ["type": "cancel", "id": id.uuidString], timeout: 15)
     }
 }
