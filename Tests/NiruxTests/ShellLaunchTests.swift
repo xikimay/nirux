@@ -53,9 +53,10 @@ final class ShellLaunchTests: XCTestCase {
     /// deadline the launch says it waits on them, then gets the user's
     /// answer, not the launch; the agent starts after it.
     func testAStartupQuestionWaitsOnTheUserAndSaysSo() throws {
-        let column = try column(startup: "read -r answer; printf %s \"$answer\" > \"$HOME/answered\"")
+        let column = try column(startup: "echo asked > \"$HOME/asked\"; read -r answer; printf %s \"$answer\" > \"$HOME/answered\"")
         column.launch(agent, agent: .claude, startupDeadline: 0.5)
         waitUntil("the launch says it waits on the startup") { column.shellLaunch?.waitsOnStartup(at: ProcessInfo.processInfo.systemUptime) == true }
+        waitUntil("the startup asks") { self.file("asked") == "asked\n" }
         XCTAssertEqual(column.shellLaunch?.stuckState, .waitsOnStartup(agent: .claude))
         column.pty?.sendRaw("yes\n")
         waitUntil("the agent runs") { self.file("ran") == "ran\n" && column.shellLaunch == nil }
