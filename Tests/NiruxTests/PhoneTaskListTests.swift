@@ -1085,6 +1085,74 @@ final class PhoneTaskListTests: XCTestCase {
         XCTAssertFalse(list.notes.value.hasDraft(task.id))
     }
 
+    func testAFailedSendKeepsItsWarningUntilItsDraftChangesOrGoes() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let list = try list()
+        defer { list.notes.finishSaving() }
+        let opened = #"{"seq":1,"type":"wait.opened","data":{"wait":"q"}}"#
+        await server.record(#"{"error":"down"}"#, status: 500, then: "[\(opened)]")
+        await list.load()
+        let task = try XCTUnwrap(list.tasks.first { $0.id == "a" })
+        let wait = try XCTUnwrap(list.waits(task).first)
+        let photos = try (1...2).map { try XCTUnwrap(NiruxCloud.Picture(id: UUID(), format: .jpeg, bytes: Data([$0]))) }
+        var warning: String? { list.notes.sendFailure(in: task.id, to: wait) }
+        func send(_ text: String, _ pictures: [NiruxCloud.Picture] = [], meanwhile: String? = nil) async throws -> String {
+            list.notes.value.edit(text, in: task.id, wait: wait.id)
+            list.notes.attach(pictures, in: task.id, wait: wait.id)
+            let failure = await list.reply(text.trimmingCharacters(in: .whitespaces), pictures: pictures, to: task, target: .wait(wait)) {
+                if let meanwhile { list.notes.value.edit(meanwhile, in: task.id, wait: wait.id) }
+                return list.waits(task)
+            }
+            return try XCTUnwrap(failure)
+        }
+
+        let failure = try await send(" Friday ")
+        XCTAssertEqual(warning, failure)
+        await list.load()
+        list.notes.value.edit("Friday", in: task.id)
+        XCTAssertEqual(warning, failure, "another draft and a new reading of the list")
+        XCTAssertNil(list.notes.sendFailure(in: task.id, to: nil), "another draft")
+        let reopened = NiruxCloud.Wait(id: wait.id, ask: wait.ask, answered: false, opened: wait.opened + 3)
+        XCTAssertNil(list.notes.sendFailure(in: task.id, to: reopened), "the same question, asked again")
+
+        list.notes.value.edit(" Friday", in: task.id, wait: wait.id)
+        XCTAssertNil(warning, "edited")
+        list.notes.value.edit(" Friday ", in: task.id, wait: wait.id)
+        XCTAssertNil(warning, "edited back")
+
+        let photoFailure = try await send("", [photos[0]])
+        XCTAssertEqual(warning, photoFailure)
+        list.notes.attach([photos[1]], in: task.id, wait: wait.id)
+        XCTAssertNil(warning, "another photo")
+
+        _ = try await send("Friday", meanwhile: "Monday")
+        XCTAssertNil(warning, "edited while it was sent")
+
+        let again = try await send("Friday")
+        XCTAssertEqual(warning, again)
+        let receipt = #"{"seq":2,"type":"message","data":{"from":"user","text":"Friday","answers":"q"}}"#
+        await server.record(receipt, status: 200, then: "[\(opened),\(receipt)]")
+        let sent = await list.reply("Friday", pictures: [], to: task, target: .wait(wait)) { list.waits(task) }
+        XCTAssertNil(sent)
+        XCTAssertNil(warning, "sent")
+    }
+
+    func testARefusedDirectMessageKeepsItsWarningUntilItsTextChanges() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        await listDirectTask(UUID())
+        let list = try list()
+        defer { list.notes.finishSaving() }
+        await list.load()
+        let task = try XCTUnwrap(list.tasks.first)
+        let address = try XCTUnwrap(list.destination(task.id))
+        list.notes.value.edit("/clear", in: task.id)
+        let refusal = list.enqueue(.init(id: UUID(), to: address, text: "/clear", images: []), in: task.id)
+        XCTAssertNotNil(refusal)
+        XCTAssertEqual(list.notes.sendFailure(in: task.id, to: nil), refusal)
+        list.notes.value.edit("clear", in: task.id)
+        XCTAssertNil(list.notes.sendFailure(in: task.id, to: nil))
+    }
+
     func testCloudEditsAndCompleteRemovalChangeTheRetryKey() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let list = try list()

@@ -202,6 +202,15 @@ final class ShellLaunchTests: XCTestCase {
         XCTAssertEqual(ColumnState.shellEscape("/tmp/été-1"), "/tmp/été-1")
     }
 
+    /// The terminal acts on a control character before the shell reads the
+    /// quotes around it: none is typed, even at the cost of the path.
+    func testADroppedFilesControlCharactersAreNotTyped() {
+        for scalar in (0...0x9F).compactMap(Unicode.Scalar.init) where !(0x20..<0x7F).contains(scalar.value) {
+            XCTAssertEqual(ColumnState.shellEscape("/tmp/a\(scalar)b"), "/tmp/ab")
+            XCTAssertEqual(ColumnState.shellEscape("/tmp/a\(scalar) b"), "'/tmp/a b'")
+        }
+    }
+
     /// direnv's hook, which runs before a prompt, runs before the agent.
     func testDirenvsHookRunsBeforeTheAgent() throws {
         let column = try column(startup: "_direnv_hook() { echo hooked > \"$HOME/hooked\"; }")

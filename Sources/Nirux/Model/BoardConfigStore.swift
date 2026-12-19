@@ -380,11 +380,7 @@ struct BoardConfigStore: Sendable {
         do {
             var data = try Self.encode(entries)
             data.append(0x0A)
-            try FileManager.default.createDirectory(
-                at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true
-            )
-            try data.write(to: fileURL, options: .atomic)
-            Self.restrictPermissions(fileURL)
+            try PrivateFileWrite.write(data, to: fileURL)
             NotificationCenter.default.post(name: Self.didSaveNotification, object: nil, userInfo: ["spaceID": spaceID])
             return .success(copy)
         } catch {
@@ -438,20 +434,16 @@ struct BoardConfigStore: Sendable {
             .appendingPathComponent("board.corrupt.\(stamp)-\(UUID().uuidString.prefix(8)).json")
         do {
             if let data {
-                try data.write(to: copy, options: .atomic)
+                try PrivateFileWrite.write(data, to: copy)
             } else {
                 try FileManager.default.copyItem(at: fileURL, to: copy)
+                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: copy.path)
             }
-            Self.restrictPermissions(copy)
             return .success(copy)
         } catch {
             NiruxDebugLog.log("BoardConfigStore: could not set aside \(fileURL.path): \(error)")
             return .failure(.couldNotSetAside(error.localizedDescription))
         }
-    }
-
-    private static func restrictPermissions(_ url: URL) {
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 }
 

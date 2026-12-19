@@ -79,14 +79,7 @@ public struct KnowledgeFlag: Codable, Equatable, Sendable {
         var refused: String?
         let ran = store.locked(lockName, attempts: 100) {
             if let reason = refusal(load(in: store)) { return refused = reason }
-            var info = stat()
-            if stat(url.path, &info) == 0, info.st_size >= maxFileBytes { return failure = CocoaError(.fileWriteOutOfSpace) }
-            let descriptor = open(url.path, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0o600)
-            guard descriptor >= 0 else { return failure = POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-            defer { close(descriptor) }
-            if line.withUnsafeBytes({ write(descriptor, $0.baseAddress, $0.count) }) != line.count {
-                failure = POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-            }
+            do { try KnowledgeLog.append(line, to: url, maxFileBytes: maxFileBytes) } catch { failure = error }
         }
         if !ran { throw POSIXError(.EBUSY) }
         if let failure { throw failure }

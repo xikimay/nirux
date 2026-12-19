@@ -285,8 +285,8 @@ enum AgentHookInstaller {
 
     static func codexNotifyLine(executablePath: String) -> String {
         let escapedPath = executablePath
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "\\", with: "\\\\", options: .literal)
+            .replacingOccurrences(of: "\"", with: "\\\"", options: .literal)
         // The script goes in a TOML literal string: it holds no `'`, and
         // its double quotes then need no escaping.
         return #"notify = ["/bin/sh", "-c", '\#(codexNotifyScript)', "\#(escapedPath)"]"#

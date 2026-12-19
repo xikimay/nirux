@@ -332,6 +332,11 @@ final class AgentHookInstallerTests: XCTestCase {
             AgentHookInstaller.codexNotifyLine(executablePath: #"/A "q"\b/Nirux"#)
                 .hasSuffix(#", "/A \"q\"\\b/Nirux"]"#)
         )
+        // A quote and a `\` that aren't `Character`s of their own.
+        XCTAssertTrue(
+            AgentHookInstaller.codexNotifyLine(executablePath: "/A\"\u{301}\\\u{301}/Nirux")
+                .hasSuffix(", \"/A\\\"\u{301}\\\\\u{301}/Nirux\"]")
+        )
     }
 
     func testCodexNotifyRunsReceiverOnlyInNiruxTerminals() throws {
