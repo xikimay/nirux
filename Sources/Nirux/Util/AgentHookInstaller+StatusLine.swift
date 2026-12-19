@@ -134,15 +134,21 @@ extension AgentHookInstaller {
         guard let value, !(value is NSNull) else { return .none }
         guard let entry = value as? [String: Any], Set(entry.keys) == ["type", "command"],
               entry["type"] as? String == "command",
-              let command = entry["command"] as? String,
+              let command = (entry["command"] as? String).map(withBareBackslashes),
               let path = quotedPath(after: statusLineCommandPrefix, in: command),
               path.hasSuffix("/Nirux"),
-              command == claudeStatusLineCommand(executablePath: path) else { return .foreign }
+              command == withBareBackslashes(claudeStatusLineCommand(executablePath: path)) else { return .foreign }
         return .nirux
     }
 
-    /// The path `shellQuoted` wrote right after `prefix` (whose last
-    /// character is the opening quote), unquoted.
+    /// `command` as builds before 2026-12-19 wrote it: a `\` of the path
+    /// inside its quotes.
+    private static func withBareBackslashes(_ command: String) -> String {
+        command.replacingOccurrences(of: #"'\\'"#, with: #"\"#, options: .literal)
+    }
+
+    /// The path quoted right after `prefix` (whose last character is the
+    /// opening quote), its backslashes bare, unquoted.
     private static func quotedPath(after prefix: String, in command: String) -> String? {
         guard command.hasPrefix(prefix) else { return nil }
         var rest = command.unicodeScalars.dropFirst(prefix.unicodeScalars.count)

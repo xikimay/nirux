@@ -95,9 +95,9 @@ final class ClaudeStatusLineInstallerTests: XCTestCase {
         }
     }
 
-    /// The old path holds a space and quotes, as an app moved anywhere may.
+    /// The old path holds a space, quotes and a `\`, as an app moved anywhere may.
     func testRefreshesAMovedAppOnceAndLeavesItBe() throws {
-        let old = AgentHookInstaller.claudeStatusLineCommand(executablePath: "/Users/me/My 'Apps'\u{301}/Nirux.app/Contents/MacOS/Nirux")
+        let old = AgentHookInstaller.claudeStatusLineCommand(executablePath: "/Users/me/My 'Apps'\u{301} \\'/Nirux.app/Contents/MacOS/Nirux")
         let text = String(decoding: try JSONSerialization.data(
             withJSONObject: ["statusLine": ["type": "command", "command": old]]
         ), as: UTF8.self)
@@ -110,6 +110,16 @@ final class ClaudeStatusLineInstallerTests: XCTestCase {
         AgentHookInstaller.installClaudeStatusLine(enabled: true, executablePath: "/Apps/Nirux", home: home)
         let again = try FileManager.default.attributesOfItem(atPath: settingsURL.path)[.systemFileNumber] as? Int
         XCTAssertEqual(written, again, "an up-to-date status line isn't rewritten")
+    }
+
+    /// Builds before 2026-12-19 left the path's `\` inside the quotes.
+    func testRecognizesABackslashLeftInsideTheQuotes() throws {
+        let old = AgentHookInstaller.claudeStatusLineCommand(executablePath: "/Users/me/a-b/Nirux")
+            .replacingOccurrences(of: "a-b", with: #"a\b"#)
+        try writeSettings(String(decoding: try JSONSerialization.data(
+            withJSONObject: ["statusLine": ["type": "command", "command": old]]
+        ), as: UTF8.self))
+        XCTAssertEqual(AgentHookInstaller.claudeStatusLineState(home: home), .nirux)
     }
 
     func testLeavesAFileItCannotReadAlone() throws {

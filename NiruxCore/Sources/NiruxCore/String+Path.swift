@@ -45,10 +45,13 @@ public extension String {
         self == folder || hasPrefix(folder.hasSuffix("/") ? folder : folder + "/")
     }
 
-    /// One word for a POSIX shell, in single quotes. `.literal`: a quote
-    /// followed by a combining mark is one `Character`, but still a quote
-    /// to the shell.
+    /// One word for a POSIX shell or fish, in single quotes. A `\` goes
+    /// outside them, as a quote does: fish reads it inside. By scalar: a
+    /// quote followed by a combining mark is one `Character`, but still a
+    /// quote to the shell.
     var shellQuoted: String {
-        "'" + replacingOccurrences(of: "'", with: #"'\''"#, options: .literal) + "'"
+        unicodeScalars.reduce(into: "'") { quoted, scalar in
+            quoted += scalar == "'" || scalar == "\\" ? "'\\\(scalar)'" : String(scalar)
+        } + "'"
     }
 }
