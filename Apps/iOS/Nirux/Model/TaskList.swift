@@ -640,9 +640,21 @@ final class TaskList {
     enum ReplyTarget: Sendable {
         case wait(NiruxCloud.Wait)
         case message
+
+        var question: NiruxCloud.Wait? { if case .wait(let wait) = self { wait } else { nil } }
     }
 
     func reply(
+        _ text: String, pictures: [NiruxCloud.Picture], to task: NiruxCloud.TaskSummary, target: ReplyTarget, waits: () -> [NiruxCloud.Wait]
+    ) async -> String? {
+        let images = pictures.map(\.id)
+        notes.recordSend(of: text, images: images, in: task.id, to: target.question, failure: nil)
+        let failure = await deliver(text, pictures: pictures, to: task, target: target, waits: waits)
+        notes.recordSend(of: text, images: images, in: task.id, to: target.question, failure: failure)
+        return failure
+    }
+
+    private func deliver(
         _ text: String, pictures: [NiruxCloud.Picture], to task: NiruxCloud.TaskSummary, target: ReplyTarget, waits: () -> [NiruxCloud.Wait]
     ) async -> String? {
         guard !unpaired else { return String(localized: "This iPhone is no longer paired.") }
