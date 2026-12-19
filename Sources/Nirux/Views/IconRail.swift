@@ -580,17 +580,9 @@ final class RailItemView: NSView {
 
 /// A round glass button under the rail: the archived tasks, a new task, the
 /// Board.
-final class RailRoundButton: NSView {
+final class RailRoundButton: NSView, GlassBacked {
     var onPress: (() -> Void)?
-    var level: InterfaceTransparency {
-        get { glass.level }
-        set { glass.level = newValue }
-    }
-    var resolveLevel: @MainActor (InterfaceTransparency) -> InterfaceTransparency {
-        get { glass.resolveLevel }
-        set { glass.resolveLevel = newValue }
-    }
-    private let glass: GlassView
+    let glass: GlassView
     private let button: NiruxButton
     private var baseLabel: String
 

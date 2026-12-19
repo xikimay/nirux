@@ -67,16 +67,9 @@ struct BoardConfigStore: Sendable {
     // MARK: - Loading
 
     struct Loaded: Equatable, Sendable {
-        enum Status: Equatable, Sendable {
-            /// No file yet: the board isn't configured.
-            case missing
-            case loaded
-            /// Not a config this build can read (bad JSON, a value of the
-            /// wrong type). Save copies it aside first.
-            case unreadable
-            /// This build never writes it.
-            case readOnly(ReadOnlyReason)
-        }
+        /// Missing: the board isn't configured yet. Unreadable: bad JSON, or
+        /// a value of the wrong type.
+        typealias Status = SpaceFileStatus<ReadOnlyReason>
 
         /// The config this is about: a schema 1 file's one config, or one
         /// repository's (`view(for:)`). Nil when there is none, or the file
@@ -149,7 +142,7 @@ struct BoardConfigStore: Sendable {
         }
     }
 
-    enum ReadOnlyReason: Equatable, Sendable {
+    enum ReadOnlyReason: SpaceFileReadOnlyReason {
         case newerSchema(Int)
         case unknownKeys([String])
         case unsupportedMergeMethod(String)
@@ -178,7 +171,7 @@ struct BoardConfigStore: Sendable {
     }
 
     func load() -> Loaded {
-        switch read() {
+        switch RegularFileRead.read(fileURL, maxBytes: Self.maxFileBytes) {
         case .missing: return Loaded(config: nil, status: .missing)
         case .notARegularFile: return Loaded(config: nil, status: .readOnly(.notARegularFile))
         case .tooLarge: return Loaded(config: nil, status: .readOnly(.tooLarge))
@@ -302,7 +295,7 @@ struct BoardConfigStore: Sendable {
 
     // MARK: - Saving
 
-    enum SaveError: Error, Equatable {
+    enum SaveError: SpaceFileSaveError, Equatable {
         /// Values `BoardConfig.problems` refuses.
         case invalid([String])
         /// The file isn't what `replacing` read: another Nirux saved it since.
@@ -347,48 +340,15 @@ struct BoardConfigStore: Sendable {
         let kept = expected?.entries.map(\.config) ?? []
         let problems = entries.filter { !kept.contains($0.config) }.flatMap(\.config.problems)
         guard problems.isEmpty else { return .failure(.invalid(problems)) }
-        let current = read()
-        if let expected, current.contents != expected.contents {
-            return .failure(.changedSinceLoaded)
-        }
-        var copy: URL?
-        switch current {
-        case .missing:
-            break
-        case .notARegularFile:
-            return .failure(.readOnly(.notARegularFile))
-        case .tooLarge:
-            return .failure(.readOnly(.tooLarge))
-        case .unreadableBytes:
-            switch setAside(nil) {
-            case .success(let url): copy = url
-            case .failure(let error): return .failure(error)
-            }
-        case .data(let data):
-            switch Self.decode(data).status {
-            case .readOnly(let reason):
-                return .failure(.readOnly(reason))
-            case .unreadable:
-                switch setAside(data) {
-                case .success(let url): copy = url
-                case .failure(let error): return .failure(error)
-                }
-            case .missing, .loaded:
-                break
-            }
-        }
-        do {
-            var data = try Self.encode(entries)
-            data.append(0x0A)
-            try PrivateFileWrite.write(data, to: fileURL)
+        let result: Result<(data: Data, copy: URL?), SaveError> = SpaceFile(url: fileURL, maxBytes: Self.maxFileBytes).replace(
+            when: { expected == nil || $0 == expected?.contents },
+            status: { Self.decode($0).status },
+            encode: { try Self.encode(entries) }
+        )
+        if case .success = result {
             NotificationCenter.default.post(name: Self.didSaveNotification, object: nil, userInfo: ["spaceID": spaceID])
-            return .success(copy)
-        } catch {
-            // The file is as it was: a retry mustn't leave another copy.
-            if let copy { try? FileManager.default.removeItem(at: copy) }
-            NiruxDebugLog.log("BoardConfigStore: could not save \(fileURL.path): \(error)")
-            return .failure(.couldNotWrite(error.localizedDescription))
         }
+        return result.map(\.copy)
     }
 
     /// Schema 1 for a lone `.legacy` config, so an older Nirux keeps
@@ -419,31 +379,6 @@ struct BoardConfigStore: Sendable {
         init(_ string: String) { stringValue = string }
         init(stringValue: String) { self.stringValue = stringValue }
         init?(intValue: Int) { nil }
-    }
-
-    // MARK: - Files
-
-    private func read() -> RegularFileRead {
-        RegularFileRead.read(fileURL, maxBytes: Self.maxFileBytes)
-    }
-
-    /// Keeps an unreadable file's bytes next to it before Save replaces it.
-    private func setAside(_ data: Data?) -> Result<URL, SaveError> {
-        let stamp = Int(Date().timeIntervalSince1970)
-        let copy = fileURL.deletingLastPathComponent()
-            .appendingPathComponent("board.corrupt.\(stamp)-\(UUID().uuidString.prefix(8)).json")
-        do {
-            if let data {
-                try PrivateFileWrite.write(data, to: copy)
-            } else {
-                try FileManager.default.copyItem(at: fileURL, to: copy)
-                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: copy.path)
-            }
-            return .success(copy)
-        } catch {
-            NiruxDebugLog.log("BoardConfigStore: could not set aside \(fileURL.path): \(error)")
-            return .failure(.couldNotSetAside(error.localizedDescription))
-        }
     }
 }
 

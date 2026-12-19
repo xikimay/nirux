@@ -45,6 +45,8 @@ struct AgentBadge: View {
             if let figure = isLead ? .lead : character.map(GlassFigure.agent) {
                 Portrait(figure: figure, state: state, side: side, moves: moves && !reduceMotion && phase == .active)
                     .id(figure)
+                    // Why: the view draws its character for one side.
+                    .id(side)
             } else {
                 Image(systemName: "person.crop.circle")
                     .resizable().scaledToFit().padding(side * 0.12)

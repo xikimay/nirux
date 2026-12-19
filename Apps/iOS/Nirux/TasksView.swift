@@ -20,8 +20,8 @@ struct TasksView: View {
     @State private var filter = TaskList.Filter.all
     @State private var query = ""
     @State private var searching = false
-    /// Whether the user folded the agents of a space or opened them.
-    @State private var foldedAgents: [String?: Bool] = [:]
+    /// The spaces whose agents the user folded.
+    @State private var foldedAgents: Set<String?> = []
     @FocusState private var searchFocused: Bool
     @AppStorage("animatesInterface") private var animates = true
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -208,7 +208,10 @@ struct TasksView: View {
                 if let reviewing, !ids.contains(reviewing.task.id) { self.reviewing = nil }
             }
             .sheet(item: $reviewing) { reviewing in
-                PermissionSheet(request: reviewing, list: list)
+                PermissionSheet(request: reviewing, list: list) {
+                    self.reviewing = nil
+                    open(SessionRoute(.journal(reviewing.task.id, reviewing.task), in: list))
+                }
             }
     }
 
@@ -284,19 +287,22 @@ struct TasksView: View {
         }
     }
 
-    /// The agents, folded when the first request would end below the screen under them. A tap decides for the space.
+    /// The agents, compact when the first request would end below the screen under them. Only a tap folds them, for the space.
     @ViewBuilder private func shelf(_ home: TaskList.Home, above height: CGFloat) -> some View {
         let space = list.shownSpace?.id
-        let shelf = { folded in
-            AgentShelf(agents: home.portraits, list: list, showsSpace: space == nil, moves: moves,
-                       collapsed: Binding(get: { folded }, set: { foldedAgents[space] = $0 }), open: open)
+        let shelf = { form in
+            AgentShelf(agents: home.portraits, list: list, showsSpace: space == nil, moves: moves, form: form, fold: { folds in
+                if folds { foldedAgents.insert(space) } else { foldedAgents.remove(space) }
+            }, open: open)
         }
         // Why: no row is under 44 points, so more of them can't fit.
-        if foldedAgents[space] == nil, let opening = list.opening(of: home, limit: Int(height / 44)) {
+        if foldedAgents.contains(space) {
+            shelf(.folded)
+        } else if let opening = list.opening(of: home, limit: Int(height / 44)) {
             FirstScreen(height: height - Self.topMargin - Self.sectionSpacing) {
                 ViewThatFits(in: .vertical) {
-                    shelf(false)
-                    shelf(true)
+                    shelf(.full)
+                    if home.portraits.count > 1 { shelf(.compact) }
                 }
                 VStack(alignment: .leading, spacing: Self.sectionSpacing) {
                     if !notices.isEmpty { VStack(alignment: .leading, spacing: 0) { noticeRows } }
@@ -315,7 +321,7 @@ struct TasksView: View {
                 .hidden()
             }
         } else {
-            shelf(foldedAgents[space] ?? false)
+            shelf(.full)
         }
     }
 
@@ -470,6 +476,17 @@ struct TasksView: View {
         }
         .accessibilityLabel("Choose a Nirux")
         .accessibilityValue(pairing.address)
+    }
+
+    /// An agent opens on what it asks, else on its thread or profile.
+    private func open(_ agent: AgentRow) {
+        for request in agent.task.map(list.requests) ?? [] {
+            if request.canDecide(in: list) { return reviewing = request }
+            // Why: the reply's field would hide a message already started.
+            let notes = list.notes.value, started = !notes.text(request.task.id).isEmpty || !notes.pictures(request.task.id).isEmpty
+            if !started, let question = SessionRoute(request, writes: false, in: list) { return open(question) }
+        }
+        open(SessionRoute(agent, in: list))
     }
 
     private func open(_ route: SessionRoute) {

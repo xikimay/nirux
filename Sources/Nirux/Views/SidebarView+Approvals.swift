@@ -95,6 +95,22 @@ struct SidebarDeferredResumeClick: Equatable {
     let columnID: UUID
 }
 
+/// A press on one of the sidebar's buttons and its release.
+struct SidebarButtonClick {
+    let pressed: SidebarHitRegion
+    let released: SidebarHitRegion?
+    let clickCount: Int
+    let armedAtPress: Bool
+    let armedAtRelease: Bool
+
+    /// Where it was pressed and released, if it may act at all: a single
+    /// click, armed at both ends.
+    var regions: (pressed: SidebarHitRegion, released: SidebarHitRegion)? {
+        guard clickCount == 1, armedAtPress, armedAtRelease, let released else { return nil }
+        return (pressed, released)
+    }
+}
+
 extension SidebarView {
     /// A block appears, moves or changes to the next request on its own
     /// (the agent asks, a decision lands, a card above grows): a button
@@ -166,16 +182,9 @@ extension SidebarView {
     /// The decision a click makes, if any: a single click, released on the
     /// button it pressed (the same request and decision, wherever a rebuild
     /// meanwhile put it), armed at both ends.
-    static func approvalClickDecision(
-        pressed: SidebarHitRegion,
-        released: SidebarHitRegion?,
-        clickCount: Int,
-        armedAtPress: Bool,
-        armedAtRelease: Bool
-    ) -> SidebarApprovalClick? {
-        guard clickCount == 1, armedAtPress, armedAtRelease,
-              case let .permissionDecision(_, _, pressedID, pressedBehavior) = pressed,
-              case let .permissionDecision(workspaceIndex, columnIndex, releasedID, releasedBehavior)? = released,
+    static func approvalClickDecision(_ click: SidebarButtonClick) -> SidebarApprovalClick? {
+        guard case let (.permissionDecision(_, _, pressedID, pressedBehavior),
+                        .permissionDecision(workspaceIndex, columnIndex, releasedID, releasedBehavior))? = click.regions,
               releasedID == pressedID, releasedBehavior == pressedBehavior else { return nil }
         return SidebarApprovalClick(
             workspaceIndex: workspaceIndex, columnIndex: columnIndex, requestID: releasedID, behavior: releasedBehavior
@@ -184,81 +193,53 @@ extension SidebarView {
 
     /// The Resume a click makes, if any: the same rules as a decision, for
     /// the same failure.
-    static func resumeClick(
-        pressed: SidebarHitRegion,
-        released: SidebarHitRegion?,
-        clickCount: Int,
-        armedAtPress: Bool,
-        armedAtRelease: Bool
-    ) -> SidebarResumeClick? {
-        guard clickCount == 1, armedAtPress, armedAtRelease,
-              case let .agentResume(_, _, pressedFailure) = pressed,
-              case let .agentResume(workspaceIndex, columnIndex, releasedFailure)? = released,
+    static func resumeClick(_ click: SidebarButtonClick) -> SidebarResumeClick? {
+        guard case let (.agentResume(_, _, pressedFailure),
+                        .agentResume(workspaceIndex, columnIndex, releasedFailure))? = click.regions,
               releasedFailure == pressedFailure else { return nil }
         return SidebarResumeClick(workspaceIndex: workspaceIndex, columnIndex: columnIndex, failedAt: releasedFailure)
     }
 
     /// The Interrupt a click makes, if any: the same rules, for the same
     /// silence.
-    static func interruptClick(
-        pressed: SidebarHitRegion,
-        released: SidebarHitRegion?,
-        clickCount: Int,
-        armedAtPress: Bool,
-        armedAtRelease: Bool
-    ) -> SidebarInterruptClick? {
-        guard clickCount == 1, armedAtPress, armedAtRelease,
-              case let .agentInterrupt(_, _, pressedSilence) = pressed,
-              case let .agentInterrupt(workspaceIndex, columnIndex, releasedSilence)? = released,
+    static func interruptClick(_ click: SidebarButtonClick) -> SidebarInterruptClick? {
+        guard case let (.agentInterrupt(_, _, pressedSilence),
+                        .agentInterrupt(workspaceIndex, columnIndex, releasedSilence))? = click.regions,
               releasedSilence == pressedSilence else { return nil }
         return SidebarInterruptClick(workspaceIndex: workspaceIndex, columnIndex: columnIndex, since: releasedSilence)
     }
 
     /// The Compact or Fresh start a click makes, if any: the same rules, for
     /// the same offer and choice.
-    static func contextOfferClick(
-        pressed: SidebarHitRegion,
-        released: SidebarHitRegion?,
-        clickCount: Int,
-        armedAtPress: Bool,
-        armedAtRelease: Bool
-    ) -> SidebarContextOfferClick? {
-        guard clickCount == 1, armedAtPress, armedAtRelease,
-              case let .contextOffer(_, _, pressedOffer, pressedChoice) = pressed,
-              case let .contextOffer(workspaceIndex, columnIndex, releasedOffer, releasedChoice)? = released,
+    static func contextOfferClick(_ click: SidebarButtonClick) -> SidebarContextOfferClick? {
+        guard case let (.contextOffer(_, _, pressedOffer, pressedChoice),
+                        .contextOffer(workspaceIndex, columnIndex, releasedOffer, releasedChoice))? = click.regions,
               releasedOffer == pressedOffer, releasedChoice == pressedChoice else { return nil }
         return SidebarContextOfferClick(workspaceIndex: workspaceIndex, columnIndex: columnIndex, choice: releasedChoice)
     }
 
     /// The budget choice a click makes, if any: the same rules, for the same
     /// task, budget and choice.
-    static func budgetChoiceClick(
-        pressed: SidebarHitRegion, released: SidebarHitRegion?, clickCount: Int, armedAtPress: Bool, armedAtRelease: Bool
-    ) -> SidebarBudgetClick? {
-        guard clickCount == 1, armedAtPress, armedAtRelease,
-              case let .budgetChoice(_, pressedOffer, pressedChoice) = pressed,
-              case let .budgetChoice(_, releasedOffer, releasedChoice)? = released,
+    static func budgetChoiceClick(_ click: SidebarButtonClick) -> SidebarBudgetClick? {
+        guard case let (.budgetChoice(_, pressedOffer, pressedChoice),
+                        .budgetChoice(_, releasedOffer, releasedChoice))? = click.regions,
               releasedOffer == pressedOffer, releasedChoice == pressedChoice else { return nil }
         return SidebarBudgetClick(workspaceID: releasedOffer.workspaceID, choice: releasedChoice)
     }
 
     /// The row whose held wake a click on Continue lets go, if any: the
     /// same rules, for the same task, where the row is now.
-    static func wakeOfferClick(
-        pressed: SidebarHitRegion, released: SidebarHitRegion?, clickCount: Int, armedAtPress: Bool, armedAtRelease: Bool
-    ) -> Int? {
-        guard clickCount == 1, armedAtPress, armedAtRelease,
-              case let .wakeOffer(_, pressedTask) = pressed,
-              case let .wakeOffer(workspaceIndex, releasedTask)? = released, releasedTask == pressedTask else { return nil }
+    static func wakeOfferClick(_ click: SidebarButtonClick) -> Int? {
+        guard case let (.wakeOffer(_, pressedTask),
+                        .wakeOffer(workspaceIndex, releasedTask))? = click.regions,
+              releasedTask == pressedTask else { return nil }
         return workspaceIndex
     }
 
     /// The row whose handoff a click starts, queues or cancels, if any: the
     /// same rules, for the same task and button.
-    static func handoffClick(
-        pressed: SidebarHitRegion, released: SidebarHitRegion?, clickCount: Int, armedAtPress: Bool, armedAtRelease: Bool
-    ) -> (workspaceIndex: Int, offer: SidebarHandoffOffer)? {
-        guard clickCount == 1, armedAtPress, armedAtRelease, let released,
+    static func handoffClick(_ click: SidebarButtonClick) -> (workspaceIndex: Int, offer: SidebarHandoffOffer)? {
+        guard let (pressed, released) = click.regions,
               case .handoffOffer = pressed, case let .handoffOffer(workspaceIndex, offer) = released,
               armedButtonKey(for: pressed) == armedButtonKey(for: released) else { return nil }
         return (workspaceIndex, offer)
@@ -266,55 +247,36 @@ extension SidebarView {
 
     /// The row and question whose Not Now or Allow a click presses, if
     /// any: the same rules, for the same question and button.
-    static func talkChoiceClick(
-        pressed: SidebarHitRegion, released: SidebarHitRegion?, clickCount: Int, armedAtPress: Bool, armedAtRelease: Bool
-    ) -> (workspaceIndex: Int, questionID: String, allows: Bool)? {
-        guard clickCount == 1, armedAtPress, armedAtRelease,
-              case let .talkChoice(_, pressedQuestion, pressedAllows) = pressed,
-              case let .talkChoice(workspaceIndex, releasedQuestion, releasedAllows)? = released,
+    static func talkChoiceClick(_ click: SidebarButtonClick) -> (workspaceIndex: Int, questionID: String, allows: Bool)? {
+        guard case let (.talkChoice(_, pressedQuestion, pressedAllows),
+                        .talkChoice(workspaceIndex, releasedQuestion, releasedAllows))? = click.regions,
               releasedQuestion == pressedQuestion, releasedAllows == pressedAllows else { return nil }
         return (workspaceIndex, releasedQuestion, releasedAllows)
     }
 
     /// The row whose Nirux Cloud button a click presses, if any: the same
     /// rules, for the same task and action, where the row is now.
-    static func cloudActionClick(
-        pressed: SidebarHitRegion, released: SidebarHitRegion?, clickCount: Int, armedAtPress: Bool, armedAtRelease: Bool
-    ) -> Int? {
-        guard clickCount == 1, armedAtPress, armedAtRelease,
-              case let .cloudAction(_, pressedOffer) = pressed,
-              case let .cloudAction(workspaceIndex, releasedOffer)? = released, releasedOffer == pressedOffer else { return nil }
+    static func cloudActionClick(_ click: SidebarButtonClick) -> Int? {
+        guard case let (.cloudAction(_, pressedOffer),
+                        .cloudAction(workspaceIndex, releasedOffer))? = click.regions,
+              releasedOffer == pressedOffer else { return nil }
         return workspaceIndex
     }
 
     /// The Type it now a click makes, if any: the same rules, for the same
     /// waiting messages.
-    static func typeNowClick(
-        pressed: SidebarHitRegion,
-        released: SidebarHitRegion?,
-        clickCount: Int,
-        armedAtPress: Bool,
-        armedAtRelease: Bool
-    ) -> SidebarTypeNowClick? {
-        guard clickCount == 1, armedAtPress, armedAtRelease,
-              case let .missionTypeNow(_, _, pressedSince) = pressed,
-              case let .missionTypeNow(workspaceIndex, columnIndex, releasedSince)? = released,
+    static func typeNowClick(_ click: SidebarButtonClick) -> SidebarTypeNowClick? {
+        guard case let (.missionTypeNow(_, _, pressedSince),
+                        .missionTypeNow(workspaceIndex, columnIndex, releasedSince))? = click.regions,
               releasedSince == pressedSince else { return nil }
         return SidebarTypeNowClick(workspaceIndex: workspaceIndex, columnIndex: columnIndex, since: releasedSince)
     }
 
     /// The Resume of a not-resumed agent a click makes, if any: the same
     /// rules, for the same column.
-    static func deferredResumeClick(
-        pressed: SidebarHitRegion,
-        released: SidebarHitRegion?,
-        clickCount: Int,
-        armedAtPress: Bool,
-        armedAtRelease: Bool
-    ) -> SidebarDeferredResumeClick? {
-        guard clickCount == 1, armedAtPress, armedAtRelease,
-              case let .deferredAgentResume(_, _, pressedColumn) = pressed,
-              case let .deferredAgentResume(workspaceIndex, columnIndex, releasedColumn)? = released,
+    static func deferredResumeClick(_ click: SidebarButtonClick) -> SidebarDeferredResumeClick? {
+        guard case let (.deferredAgentResume(_, _, pressedColumn),
+                        .deferredAgentResume(workspaceIndex, columnIndex, releasedColumn))? = click.regions,
               releasedColumn == pressedColumn else { return nil }
         return SidebarDeferredResumeClick(workspaceIndex: workspaceIndex, columnIndex: columnIndex, columnID: releasedColumn)
     }
@@ -329,16 +291,9 @@ extension SidebarView {
 
     /// The quick answer a click makes, if any: the same rules, for the same
     /// question and answer ("yes" can start a merge or a push).
-    static func turnAnswerClick(
-        pressed: SidebarHitRegion,
-        released: SidebarHitRegion?,
-        clickCount: Int,
-        armedAtPress: Bool,
-        armedAtRelease: Bool
-    ) -> SidebarTurnAnswerClick? {
-        guard clickCount == 1, armedAtPress, armedAtRelease,
-              case let .turnAnswer(_, _, pressedQuestion, pressedAnswer) = pressed,
-              case let .turnAnswer(_, _, releasedQuestion, releasedAnswer)? = released,
+    static func turnAnswerClick(_ click: SidebarButtonClick) -> SidebarTurnAnswerClick? {
+        guard case let (.turnAnswer(_, _, pressedQuestion, pressedAnswer),
+                        .turnAnswer(_, _, releasedQuestion, releasedAnswer))? = click.regions,
               releasedQuestion.columnID == pressedQuestion.columnID, releasedQuestion.turnEndedAt == pressedQuestion.turnEndedAt,
               releasedAnswer == pressedAnswer else { return nil }
         return SidebarTurnAnswerClick(question: releasedQuestion, answer: releasedAnswer)
@@ -346,16 +301,9 @@ extension SidebarView {
 
     /// Reply… or Accept, if a click makes one: the same rules, for the same
     /// question and button (Accept answers for the user).
-    static func missionAnswerClick(
-        pressed: SidebarHitRegion,
-        released: SidebarHitRegion?,
-        clickCount: Int,
-        armedAtPress: Bool,
-        armedAtRelease: Bool
-    ) -> SidebarMissionAnswerClick? {
-        guard clickCount == 1, armedAtPress, armedAtRelease,
-              case let .missionAnswer(_, _, pressedQuestion, pressedAccepts) = pressed,
-              case let .missionAnswer(workspaceIndex, columnIndex, releasedQuestion, releasedAccepts)? = released,
+    static func missionAnswerClick(_ click: SidebarButtonClick) -> SidebarMissionAnswerClick? {
+        guard case let (.missionAnswer(_, _, pressedQuestion, pressedAccepts),
+                        .missionAnswer(workspaceIndex, columnIndex, releasedQuestion, releasedAccepts))? = click.regions,
               releasedQuestion == pressedQuestion, releasedAccepts == pressedAccepts else { return nil }
         return SidebarMissionAnswerClick(
             workspaceIndex: workspaceIndex, columnIndex: columnIndex, questionID: releasedQuestion, accepts: releasedAccepts
@@ -388,10 +336,10 @@ extension SidebarView {
             }
             guard next.type == .leftMouseUp else { continue }
             let point = contentDocumentView.convert(next.locationInWindow, from: nil)
-            act(
+            act(SidebarButtonClick(
                 pressed: region, released: hitArea(at: point)?.region, clickCount: event.clickCount,
-                armedAtPress: armedAtPress, armedAtRelease: isApprovalButtonArmed(key), at: next.timestamp
-            )
+                armedAtPress: armedAtPress, armedAtRelease: isApprovalButtonArmed(key)
+            ), at: next.timestamp)
             return
         }
     }
@@ -401,10 +349,10 @@ extension SidebarView {
     func pressApprovalButton(_ region: SidebarHitRegion) -> Bool {
         guard let key = Self.armedButtonKey(for: region) else { return false }
         let armed = isApprovalButtonArmed(key)
-        return act(
+        return act(SidebarButtonClick(
             pressed: region, released: hitAreas.first { Self.armedButtonKey(for: $0.region) == key }?.region, clickCount: 1,
-            armedAtPress: armed, armedAtRelease: armed, at: ProcessInfo.processInfo.systemUptime
-        )
+            armedAtPress: armed, armedAtRelease: armed
+        ), at: ProcessInfo.processInfo.systemUptime)
     }
 
     /// What a press on a button released on `released` does, by its rules
@@ -412,88 +360,46 @@ extension SidebarView {
     /// `typeNowClick`, `deferredResumeClick`, `turnAnswerClick`,
     /// `missionAnswerClick`). Whether it acted.
     @discardableResult
-    private func act(
-        pressed: SidebarHitRegion, released: SidebarHitRegion?, clickCount: Int,
-        armedAtPress: Bool, armedAtRelease: Bool, at time: TimeInterval
-    ) -> Bool {
-        let button = Self.armedButtonKey(for: pressed).flatMap { approvalButtonViews[$0] }
-        if let decision = Self.approvalClickDecision(
-            pressed: pressed, released: released, clickCount: clickCount,
-            armedAtPress: armedAtPress, armedAtRelease: armedAtRelease
-        ) {
+    private func act(_ click: SidebarButtonClick, at time: TimeInterval) -> Bool {
+        let button = Self.armedButtonKey(for: click.pressed).flatMap { approvalButtonViews[$0] }
+        if let decision = Self.approvalClickDecision(click) {
             lastButtonActionAt = time
             onPermissionDecision?(decision.workspaceIndex, decision.columnIndex, decision.requestID, decision.behavior)
-        } else if let resume = Self.resumeClick(
-            pressed: pressed, released: released, clickCount: clickCount,
-            armedAtPress: armedAtPress, armedAtRelease: armedAtRelease
-        ) {
+        } else if let resume = Self.resumeClick(click) {
             lastButtonActionAt = time
             onAgentResume?(resume.workspaceIndex, resume.columnIndex, resume.failedAt)
-        } else if let interrupt = Self.interruptClick(
-            pressed: pressed, released: released, clickCount: clickCount,
-            armedAtPress: armedAtPress, armedAtRelease: armedAtRelease
-        ) {
+        } else if let interrupt = Self.interruptClick(click) {
             lastButtonActionAt = time
             onAgentInterrupt?(interrupt.workspaceIndex, interrupt.columnIndex, interrupt.since)
-        } else if let offer = Self.contextOfferClick(
-            pressed: pressed, released: released, clickCount: clickCount,
-            armedAtPress: armedAtPress, armedAtRelease: armedAtRelease
-        ) {
+        } else if let offer = Self.contextOfferClick(click) {
             lastButtonActionAt = time
             onContextOffer?(offer.workspaceIndex, offer.columnIndex, offer.choice)
-        } else if let budget = Self.budgetChoiceClick(
-            pressed: pressed, released: released, clickCount: clickCount,
-            armedAtPress: armedAtPress, armedAtRelease: armedAtRelease
-        ) {
+        } else if let budget = Self.budgetChoiceClick(click) {
             lastButtonActionAt = time
             onBudgetChoice?(budget.workspaceID, budget.choice)
-        } else if let workspaceIndex = Self.cloudActionClick(
-            pressed: pressed, released: released, clickCount: clickCount,
-            armedAtPress: armedAtPress, armedAtRelease: armedAtRelease
-        ) {
+        } else if let workspaceIndex = Self.cloudActionClick(click) {
             lastButtonActionAt = time
             onWorkspaceAction?(.resumeHere, workspaceIndex)
-        } else if let workspaceIndex = Self.wakeOfferClick(
-            pressed: pressed, released: released, clickCount: clickCount,
-            armedAtPress: armedAtPress, armedAtRelease: armedAtRelease
-        ) {
+        } else if let workspaceIndex = Self.wakeOfferClick(click) {
             lastButtonActionAt = time
             onWorkspaceAction?(.wakeNow, workspaceIndex)
-        } else if let handoff = Self.handoffClick(
-            pressed: pressed, released: released, clickCount: clickCount,
-            armedAtPress: armedAtPress, armedAtRelease: armedAtRelease
-        ) {
+        } else if let handoff = Self.handoffClick(click) {
             lastButtonActionAt = time
             onWorkspaceAction?(.continueWithOtherAgent(handoff.offer), handoff.workspaceIndex)
-        } else if let talk = Self.talkChoiceClick(
-            pressed: pressed, released: released, clickCount: clickCount,
-            armedAtPress: armedAtPress, armedAtRelease: armedAtRelease
-        ) {
+        } else if let talk = Self.talkChoiceClick(click) {
             lastButtonActionAt = time
             onWorkspaceAction?(talk.allows ? .allowQuestion(talk.questionID) : .declineQuestion(talk.questionID), talk.workspaceIndex)
-        } else if let typeNow = Self.typeNowClick(
-            pressed: pressed, released: released, clickCount: clickCount,
-            armedAtPress: armedAtPress, armedAtRelease: armedAtRelease
-        ) {
+        } else if let typeNow = Self.typeNowClick(click) {
             lastButtonActionAt = time
             onMissionTypeNow?(typeNow.workspaceIndex, typeNow.columnIndex, typeNow.since)
-        } else if let resume = Self.deferredResumeClick(
-            pressed: pressed, released: released, clickCount: clickCount,
-            armedAtPress: armedAtPress, armedAtRelease: armedAtRelease
-        ) {
+        } else if let resume = Self.deferredResumeClick(click) {
             lastButtonActionAt = time
             onDeferredAgentResume?(resume.workspaceIndex, resume.columnIndex, resume.columnID)
-        } else if let answer = Self.turnAnswerClick(
-            pressed: pressed, released: released, clickCount: clickCount,
-            armedAtPress: armedAtPress, armedAtRelease: armedAtRelease
-        ) {
+        } else if let answer = Self.turnAnswerClick(click) {
             lastButtonActionAt = time
             if lastInfos.contains(where: { $0.isResident && $0.columns.contains { $0.id == answer.question.columnID } }) { pressDown(button) }
             onTurnAnswer?(answer.question, answer.answer, button)
-        } else if let answer = Self.missionAnswerClick(
-            pressed: pressed, released: released, clickCount: clickCount,
-            armedAtPress: armedAtPress, armedAtRelease: armedAtRelease
-        ) {
+        } else if let answer = Self.missionAnswerClick(click) {
             lastButtonActionAt = time
             onMissionAnswer?(answer, button)
         } else {

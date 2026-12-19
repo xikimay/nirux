@@ -230,16 +230,7 @@ final class WorktreeCleanupPanel: NSObject {
 
     private func buildPanel() -> NSPanel {
         let size = Self.size
-        let panel = NSPanel(
-            contentRect: NSRect(origin: .zero, size: size),
-            styleMask: [.titled, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
-        )
-        panel.titlebarAppearsTransparent = true
-        panel.titleVisibility = .hidden
-        panel.appearance = Theme.appearance
-        panel.backgroundColor = Theme.Color.base
+        let panel = NSPanel(fullHeightSheet: size)
 
         let container = NSView(frame: NSRect(origin: .zero, size: size))
 
