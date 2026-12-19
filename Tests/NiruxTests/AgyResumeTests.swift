@@ -260,9 +260,9 @@ final class AgyResumeTests: XCTestCase {
             var tracker = ForegroundSessionTracker.agy
             let agy = agyProcess(arguments, pid: 204)
             @discardableResult
-            func hears(_ name: AgentHookEvent.Name, _ id: String, root: String, isFullyIdle: Bool? = nil) -> Bool {
+            func hears(_ name: AgentHookEvent.Name, _ id: String, root: String, at time: TimeInterval = 0, turn: ClosedRange<TimeInterval>? = nil) -> Bool {
                 tracker.capture(
-                    sessionID: id, rootSessionID: root, isFullyIdle: isFullyIdle, eventName: name, emitterBelongsToForegroundJob: true, foregroundProcess: agy
+                    sessionID: id, rootSessionID: root, eventName: name, at: time, terminalTurn: turn, emitterBelongsToForegroundJob: true, foregroundProcess: agy
                 )
             }
             XCTAssertFalse(hears(.sessionStart, Self.uuidSub, root: Self.uuidA), "a subagent proves nothing")
@@ -274,14 +274,16 @@ final class AgyResumeTests: XCTestCase {
                 XCTAssertFalse(hears(name, Self.uuidSub, root: Self.uuidB))
             }
             XCTAssertEqual(tracker.sessionID(for: agy), Self.uuidB)
-            XCTAssertTrue(hears(.stop, Self.uuidA, root: Self.uuidA, isFullyIdle: true), "/resume")
+            XCTAssertTrue(hears(.stop, Self.uuidA, root: Self.uuidA), "/resume")
             XCTAssertEqual(tracker.sessionID(for: agy), Self.uuidA)
 
-            XCTAssertFalse(hears(.stop, Self.uuidA, root: Self.uuidA, isFullyIdle: false), "its background task runs")
-            XCTAssertTrue(hears(.sessionStart, Self.uuidB, root: Self.uuidB), "/new meanwhile")
-            XCTAssertFalse(hears(.stop, Self.uuidA, root: Self.uuidA, isFullyIdle: true), "the task ended out of sight")
+            // `/new` while A's background task runs: A ends it out of sight.
+            XCTAssertTrue(hears(.sessionStart, Self.uuidB, root: Self.uuidB, at: 101, turn: 100...(.infinity)))
+            XCTAssertFalse(hears(.stop, Self.uuidA, root: Self.uuidA, at: 103, turn: 100...(.infinity)), "in the new one's turn")
+            XCTAssertFalse(hears(.stop, Self.uuidA, root: Self.uuidA, at: 110, turn: 100...105), "after it")
             XCTAssertEqual(tracker.sessionID(for: agy), Self.uuidB)
-            XCTAssertTrue(hears(.stop, Self.uuidA, root: Self.uuidA, isFullyIdle: true), "then /resume")
+            XCTAssertTrue(hears(.stop, Self.uuidA, root: Self.uuidA, at: 125, turn: 120...126), "/resume, its turn in the terminal")
+            XCTAssertEqual(tracker.sessionID(for: agy), Self.uuidA)
         }
     }
 

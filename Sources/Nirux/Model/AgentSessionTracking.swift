@@ -109,9 +109,8 @@ struct ForegroundSessionTracker {
     /// process already owned a conversation (or was launched with `--continue`),
     /// so their later `Stop` hooks never hijack the main conversation.
     private var startedSubagents: (process: ProcessInstance, ids: Set<String>)?
-    /// agy: conversations whose last Stop left work running. Left with
-    /// `/new`, they still end it out of sight.
-    private var unfinished: (process: ProcessInstance, ids: Set<String>)?
+    /// agy: when the conversation in its terminal began there.
+    private var beganAt: TimeInterval?
 
     static var codex: Self { Self(agent: .codex, provesThread: true) }
     static var agy: Self { Self(agent: .agy, keepsProcessSession: true) }
@@ -134,13 +133,15 @@ struct ForegroundSessionTracker {
     }
 
     /// `soleInputDigest`: `CodexLaunch.promptDigest` of the thread's message,
-    /// when it holds one.
+    /// when it holds one. `terminalTurn`: agy's current or last turn, as it
+    /// reported it (`AgentStatusMachine.AgyTurn`).
     @discardableResult
     mutating func capture(
         sessionID: String?,
         rootSessionID: String? = nil,
-        isFullyIdle: Bool? = nil,
         eventName: AgentHookEvent.Name = .sessionStart,
+        at time: TimeInterval = 0,
+        terminalTurn: ClosedRange<TimeInterval>? = nil,
         soleInputDigest: String? = nil,
         emitterBelongsToForegroundJob: Bool,
         foregroundProcess: ForegroundProcess?
@@ -161,20 +162,17 @@ struct ForegroundSessionTracker {
         guard keepsProcessSession else { return session.bind(sessionID: sessionID, process: foregroundProcess.instance) }
         if let rootSessionID {
             let process = foregroundProcess.instance
-            guard rootSessionID == sessionID, !endsOutOfSight(sessionID, isFullyIdle: isFullyIdle, in: process) else { return false }
+            guard rootSessionID == sessionID else { return false }
+            if eventName == .sessionStart {
+                beganAt = time
+            } else if let bound = session.sessionID(boundTo: process), bound != sessionID, let terminalTurn {
+                // `/new` leaves a conversation's background work going: it may end
+                // out of sight, between two turns of the terminal or in the new one's.
+                guard terminalTurn.contains(time), beganAt.map(terminalTurn.contains) != true else { return false }
+            }
             return session.bind(sessionID: sessionID, process: process)
         }
         return captureAgy(sessionID: sessionID, eventName: eventName, foregroundProcess: foregroundProcess)
-    }
-
-    /// Whether this event of `sessionID` ends work it was left with, another
-    /// conversation being in the terminal since.
-    private mutating func endsOutOfSight(_ sessionID: String, isFullyIdle: Bool?, in process: ProcessInstance) -> Bool {
-        var ids = unfinished?.process == process ? unfinished?.ids ?? [] : []
-        let wasUnfinished = ids.contains(sessionID)
-        if isFullyIdle == false { ids.insert(sessionID) } else { ids.remove(sessionID) }
-        unfinished = (process, ids)
-        return wasUnfinished && session.sessionID(boundTo: process).map { $0 != sessionID } ?? false
     }
 
     private mutating func captureAgy(

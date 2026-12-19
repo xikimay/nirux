@@ -19,7 +19,7 @@ final class AgentHookEventTests: XCTestCase {
         let stop = try XCTUnwrap(AgentHookEvent(
             kind: .agy,
             payload: [
-                "hookEventName": "Stop", "conversationId": "c2", "rootConversationId": "c1", "fullyIdle": false, "cwd": "/w",
+                "hookEventName": "Stop", "conversationId": "c2", "rootConversationId": "c1", "cwd": "/w",
                 "lastUserInput": "secret"
             ],
             env: ["NIRUX_AGENT_UUID": "u"],
@@ -28,7 +28,6 @@ final class AgentHookEventTests: XCTestCase {
         XCTAssertEqual(stop.name, .stop)
         XCTAssertEqual(stop.sessionID, "c2")
         XCTAssertEqual(stop.rootSessionID, "c1")
-        XCTAssertEqual(stop.isFullyIdle, false)
         XCTAssertNil(event.rootSessionID, "before agy 1.6.0")
         XCTAssertEqual(stop.cwd, "/w")
         XCTAssertFalse(String(decoding: try JSONEncoder().encode(stop), as: UTF8.self).contains("secret"))

@@ -37,9 +37,6 @@ struct AgentHookEvent: Codable, Equatable {
     /// Antigravity: `sessionID` for the conversation in its terminal, its
     /// parent's for a subagent. Nil before agy 1.6.0.
     var rootSessionID: String?
-    /// Antigravity's Stop: false while a background task or a subagent still
-    /// runs, after which the conversation goes on by itself.
-    var isFullyIdle: Bool?
     /// Agent process that fired the hook (`ProcessInstance.hookEmitter`).
     /// Its identity proves the event comes from the column's foreground
     /// agent rather than a nested one sharing its NIRUX_AGENT_UUID. Legacy
@@ -322,7 +319,6 @@ struct AgentHookEvent: Codable, Equatable {
             self.name = name
             sessionID = payload["conversationId"] as? String
             rootSessionID = payload["rootConversationId"] as? String
-            isFullyIdle = payload["fullyIdle"] as? Bool
             cwd = payload["cwd"] as? String
             source = nil
             detail = nil

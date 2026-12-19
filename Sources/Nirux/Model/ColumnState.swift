@@ -769,7 +769,7 @@ final class ColumnState {
     func captureAgySession(
         sessionID: String?,
         rootSessionID: String? = nil,
-        isFullyIdle: Bool? = nil,
+        at time: TimeInterval = 0,
         eventName: AgentHookEvent.Name = .sessionStart,
         emitterProcess: ProcessInstance?,
         snapshot: ProcessSnapshot
@@ -779,8 +779,9 @@ final class ColumnState {
         return agySessionTracker.capture(
             sessionID: sessionID,
             rootSessionID: rootSessionID,
-            isFullyIdle: isFullyIdle,
             eventName: eventName,
+            at: time,
+            terminalTurn: pty?.agyTurn.flatMap { $0.process == place.foreground?.instance ? $0.span : nil },
             emitterBelongsToForegroundJob: emitterProcess == place.foreground?.instance,
             foregroundProcess: place.foreground
         )
