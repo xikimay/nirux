@@ -20,19 +20,29 @@ fi
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 
 # Every worktree of the account shares the devices, so the locks too.
-locks="${NIRUX_SIMULATOR_LOCKS:-/tmp/nirux-simulators-$UID}"
+locks="${NIRUX_SIMULATOR_LOCKS:-$(getconf DARWIN_USER_TEMP_DIR)nirux-simulators}"
 mkdir -p "$locks"
 lock="$locks/$1"
+take_lock_if_free() { lockf -s -t 0 9; }
+# Not lockf: it waits for a descriptor's lock with a whole core.
+wait_for_lock() { /usr/bin/python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'; }
+
 exec 9>>"$lock"
-if ! lockf -s -t 0 9; then
+if ! take_lock_if_free; then
   echo "Waiting for the $1 simulator: another command has it." >&2
-  lockf 9
+  wait_for_lock
 fi
 
-# The kept device, else the first of the model.
-id="$(xcrun simctl list -j devices available | jq -r --arg name "$name" --arg type "$type" \
-  '[.devices[][] | select(.deviceTypeIdentifier == $type)] | sort_by(.name != $name) | .[0].udid // empty')"
-if [[ -z $id ]]; then id="$(xcrun simctl create "$name" "$type")"; fi
+device="$(xcrun simctl list -j devices available | jq -r --arg name "$name" --arg type "$type" \
+  '[.devices[][] | select(.deviceTypeIdentifier == $type)] | sort_by(.name != $name) | .[0] // empty | "\(.udid) \(.name)"')"
+id="${device%% *}"
+if [[ -z $device ]]; then
+  id="$(xcrun simctl create "$name" "$type")"
+elif [[ ${device#* } != "$name" ]]; then
+  echo "No simulator is named \"$name\". A loan erases the device's apps and keychain: to lend \"${device#* }\", run" >&2
+  echo "  DEVELOPER_DIR=$DEVELOPER_DIR xcrun simctl rename $id \"$name\"" >&2
+  exit 1
+fi
 
 # A simulator shut down less than 8 minutes after its boot left 1 to 4 crash
 # reports of daemons killed at work, and almost none after 15 (measured on 161
@@ -41,18 +51,20 @@ idle=900
 shut_down_once_idle() {
   trap '' HUP
   cd /
+  exec 9>>"$lock"
+  wait_for_lock
+  touch "$lock"
+  exec 9>&-
   sleep "$idle"
   exec 9>>"$lock"
-  lockf 9
+  # A loan under way has its own watcher.
+  take_lock_if_free || exit 0
   if (($(date +%s) - $(stat -f %m "$lock") >= idle)); then xcrun simctl shutdown "$id"; fi
 }
-release() {
-  touch "$lock"
-  shut_down_once_idle 9>&- </dev/null >/dev/null 2>&1 &
-}
-trap release EXIT
-# Bash runs it once the command ends: until then, the device stays lent.
-trap 'exit 1' HUP INT TERM
+# In a process group of its own, which a signal to this one's doesn't reach.
+set -m
+shut_down_once_idle 9>&- </dev/null >/dev/null 2>&1 &
+set +m
 
 xcrun simctl bootstatus "$id" -b >/dev/null
 # It crashes at each launch in the iOS 27.2 simulator, and launchd launches it
@@ -69,4 +81,8 @@ apps="$(xcrun simctl listapps "$id" | plutil -convert json -o - - |
 for app in $apps; do xcrun simctl uninstall "$id" "$app"; done
 xcrun simctl keychain "$id" reset
 
-NIRUX_SIMULATOR="$id" "${@:2}" 9>&-
+# This subshell keeps the lock until the command ends, even if the script is killed.
+(
+  trap : HUP INT TERM
+  NIRUX_SIMULATOR="$id" "${@:2}" 9>&-
+)

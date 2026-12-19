@@ -36,10 +36,11 @@ elif call[0] == "listapps":
 class IOSSimulatorTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.root)
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
         self.tool("xcrun", XCRUN)
-        # The wait before a shutdown: it ends at once, without one.
-        self.tool("sleep", "#!/bin/bash\nexit 1\n")
+        # The watcher's fifteen minutes last until the test writes "wake".
+        self.tool("sleep", '#!/bin/bash\necho "watcher $PPID sleeps $1" >> ~/watchers\n'
+                           "while [[ -d ~/bin && ! -e ~/wake ]]; do /bin/sleep 0.02; done\n")
         self.devices(("Other Air", AIR, "OTHER"), ("P11 Lead Air", AIR, "KEPT"))
         self.environment = {**os.environ, "PATH": f"{self.root}/bin:{os.environ['PATH']}", "HOME": str(self.root),
                             "NIRUX_SIMULATOR_LOCKS": str(self.root / "locks")}
@@ -58,26 +59,44 @@ class IOSSimulatorTests(unittest.TestCase):
         loan = subprocess.Popen([str(SCRIPT), model, "/bin/bash", "-c", command], cwd=self.root, env=self.environment,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
         self.addCleanup(loan.communicate)
-        self.addCleanup(self.signal, loan, signal.SIGKILL)
+        self.addCleanup(self.signal_group, loan, signal.SIGKILL)
         return loan
 
-    def signal(self, loan, number):
-        """Whether a process of the loan, its wait for the shutdown included, got the signal."""
+    def signal_group(self, loan, number):
         try:
             os.killpg(loan.pid, number)
-            return True
         except (ProcessLookupError, PermissionError):
-            return False
+            pass
 
     def lend(self, model, command='echo "command $NIRUX_SIMULATOR" >> log'):
         loan = self.start(model, command)
         loan.communicate(timeout=60)
-        self.wait_until(lambda: not self.signal(loan, 0))
-        return loan.returncode
+        return loan
+
+    def lines(self, name):
+        file = self.root / name
+        return file.read_text().splitlines() if file.exists() else []
 
     def log(self):
-        log = self.root / "log"
-        return log.read_text().splitlines() if log.exists() else []
+        return self.lines("log")
+
+    def sleeping_watcher(self, count=1):
+        self.wait_until(lambda: len(self.lines("watchers")) == count)
+        _, pid, _, seconds = self.lines("watchers")[-1].split()
+        self.assertEqual(seconds, "900")
+        return int(pid)
+
+    def wake(self, watcher, last_loan_ended):
+        os.utime(self.root / "locks/air", (last_loan_ended, last_loan_ended))
+        (self.root / "wake").touch()
+        self.wait_until(lambda: not self.runs(watcher))
+
+    def runs(self, pid):
+        try:
+            os.kill(pid, 0)
+            return True
+        except ProcessLookupError:
+            return False
 
     def wait_until(self, condition):
         deadline = time.monotonic() + 60
@@ -86,7 +105,7 @@ class IOSSimulatorTests(unittest.TestCase):
             time.sleep(0.02)
 
     def test_lends_the_kept_device_without_its_last_apps(self):
-        self.assertEqual(self.lend("air"), 0)
+        self.assertEqual(self.lend("air", 'echo "command $NIRUX_SIMULATOR" >> log; exit 7').returncode, 7)
         self.assertEqual(self.log(), [
             "list -j devices available",
             "bootstatus KEPT -b",
@@ -99,40 +118,58 @@ class IOSSimulatorTests(unittest.TestCase):
         ])
 
     def test_creates_a_device_only_when_the_model_has_none(self):
-        self.assertEqual(self.lend("se"), 0)
-        self.assertEqual(self.lend("se"), 0)
+        self.assertEqual(self.lend("se").returncode, 0)
+        self.assertEqual(self.lend("se").returncode, 0)
         self.assertEqual([line for line in self.log() if line.startswith("create")], [f"create P11 Lead SE {SE}"])
         self.assertEqual(self.log().count("command CREATED"), 2)
 
-        self.devices(("Other Air", AIR, "OTHER"))
-        self.assertEqual(self.lend("air"), 0)
-        self.assertEqual(self.log()[-1], "command OTHER")
+    def test_leaves_a_device_of_the_user_alone(self):
+        self.devices(("My Air", AIR, "MINE"))
+        loan = self.start("air", "echo command >> log")
+        self.assertIn('simctl rename MINE "P11 Lead Air"', loan.communicate(timeout=60)[1])
+        self.assertEqual(loan.returncode, 1)
+        self.assertEqual(self.log(), ["list -j devices available"])
 
     def test_a_second_command_waits_for_the_first_even_if_its_script_is_killed(self):
-        first = self.start("air", "/bin/sleep 60 >/dev/null 2>&1 & kill -TERM $PPID; echo first >> log; "
+        first = self.start("air", "trap '' TERM; /bin/sleep 60 >/dev/null 2>&1 & echo first >> log; "
                                   "until [[ -e go ]]; do /bin/sleep 0.02; done; echo done >> log")
         self.wait_until(lambda: "first" in self.log())
         second = self.start("air", "echo second >> log")
         self.assertIn("Waiting for the air simulator", second.stderr.readline())
-        self.assertEqual(self.lend("se"), 0, "the other model is free")
+        self.signal_group(first, signal.SIGTERM)
+        first.kill()
+        first.wait(timeout=60)
+        self.assertEqual(self.lend("se").returncode, 0, "the other model is free")
         self.assertNotIn("second", self.log())
 
         (self.root / "go").touch()
-        self.assertEqual((first.wait(timeout=60), second.wait(timeout=30)), (1, 0), "whatever the first left running")
+        self.assertEqual(second.wait(timeout=30), 0, "whatever the first left running")
         self.assertLess(self.log().index("done"), self.log().index("second"))
 
-    def test_shuts_down_only_after_fifteen_idle_minutes(self):
-        self.tool("sleep", '#!/bin/bash\necho "slept $1" >> ~/log\n')
-        lock = self.root / "locks/air"
-        lock.parent.mkdir()
-        lock.touch()
-        os.utime(lock, (0, 0))
-        self.assertEqual(self.lend("air", "exit 7"), 7, "the command's own status")
-        self.assertEqual(self.log()[-1], "slept 900", "a loan ended since: the device stays on")
-
-        self.tool("sleep", '#!/bin/bash\ntouch -t 202601010000 ~/locks/air\n')
-        self.assertEqual(self.lend("air"), 0)
+    def test_shuts_down_after_fifteen_idle_minutes_whatever_stops_the_caller(self):
+        loan = self.lend("air")
+        watcher = self.sleeping_watcher()
+        self.signal_group(loan, signal.SIGTERM)
+        self.wake(watcher, last_loan_ended=time.time() - 900)
         self.assertEqual(self.log()[-1], "shutdown KEPT")
+
+    def test_stays_on_when_a_loan_ended_since(self):
+        self.lend("air")
+        self.wake(self.sleeping_watcher(), last_loan_ended=time.time())
+        self.assertNotIn("shutdown KEPT", self.log())
+
+    def test_stays_on_during_a_loan(self):
+        self.lend("air")
+        watcher = self.sleeping_watcher()
+        loan = self.start("air", "echo lent >> log; until [[ -e go ]]; do /bin/sleep 0.02; done")
+        self.wait_until(lambda: "lent" in self.log())
+        self.wake(watcher, last_loan_ended=0)
+        self.assertNotIn("shutdown KEPT", self.log())
+
+        (self.root / "go").touch()
+        loan.communicate(timeout=60)
+        self.sleeping_watcher(count=2)
+        self.assertGreater((self.root / "locks/air").stat().st_mtime, 0, "the end of the loan is dated")
 
     def test_refuses_an_unknown_model_or_no_command(self):
         for arguments in (["pro", "true"], ["air"], []):
