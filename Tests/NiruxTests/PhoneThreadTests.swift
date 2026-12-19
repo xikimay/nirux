@@ -12,6 +12,52 @@ final class PhoneThreadTests: XCTestCase {
         ThreadState(owner: owner, status: status, waits: waits) { $0.answered || sent.contains($0.id) }
     }
 
+    func testQuoteUsesOneLineAndPreservesTheExistingDraft() throws {
+        let first = try XCTUnwrap(ThreadQuote(" \nOn avait des jours bleus,\nLa mer au bord des yeux."))
+        let second = try XCTUnwrap(ThreadQuote("Le soir a pris la mer"))
+        let original = "Oui, les deux.\n\nGarde la ponctuation."
+        let draft = first.adding(to: original)
+        XCTAssertEqual(draft, "> «On avait des jours bleus,»\n\n" + original)
+        XCTAssertEqual(ThreadQuote.removing(from: draft), original)
+        XCTAssertFalse(ReplyPhotos().canSend(first.adding(to: " ")))
+        XCTAssertTrue(ReplyPhotos().canSend(draft))
+        XCTAssertEqual(second.adding(to: draft), second.adding(to: original))
+        XCTAssertEqual(ThreadQuote.removing(from: "> A Markdown quote\n\nBody"), "> A Markdown quote\n\nBody")
+        XCTAssertNil(ThreadQuote("\t \n"))
+        XCTAssertEqual(ThreadQuote(String(repeating: "é", count: 300))?.line.count, 160)
+    }
+
+    func testASentQuoteLeavesItsBodyAndOtherChevronsAlone() throws {
+        let quote = try XCTUnwrap(ThreadQuote("On avait des jours bleus,"))
+        let sent = ThreadQuote.split(quote.adding(to: "Oui.\n\nLes deux."))
+        XCTAssertEqual(sent.quote, "«On avait des jours bleus,»")
+        XCTAssertEqual(sent.body, "Oui.\n\nLes deux.")
+        let besidePhoto = ThreadQuote.split(quote.adding(to: "").trimmingCharacters(in: .whitespacesAndNewlines))
+        XCTAssertEqual(besidePhoto.quote, "«On avait des jours bleus,»")
+        XCTAssertEqual(besidePhoto.body, "")
+        for text in ["> A Markdown quote\n\nBody", "a > b", "> «one»\nnext line", "", "Oui"] {
+            XCTAssertNil(ThreadQuote.split(text).quote)
+            XCTAssertEqual(ThreadQuote.split(text).body, text)
+        }
+    }
+
+    func testOnlyADeliveredReplyMarksItsQuestionAnswered() {
+        func history(closedBy by: Int?) -> ThreadHistory {
+            ThreadHistory([
+                .init(seq: 1, data: .message(from: .agent, text: "Quel papier ?", answers: nil)), .init(seq: 2, data: .waitOpened("q")),
+                .init(seq: 3, data: .message(from: .user, text: "Mat", answers: "q")), .init(seq: 4, data: .waitClosed("q", by: by))
+            ])
+        }
+        XCTAssertEqual(history(closedBy: 3).answered, [1])
+        XCTAssertTrue(history(closedBy: nil).answered.isEmpty)
+        XCTAssertTrue(history(closedBy: 9).answered.isEmpty)
+    }
+
+    func testADiffMarksItsChangedLinesOnly() {
+        let lines = "--- a.swift\n+++ b.swift\n- sleep(1)\n+ wait()\n  done".split(separator: "\n")
+        XCTAssertEqual(lines.map(ThreadBlock.change), [nil, nil, .removed, .added, nil])
+    }
+
     func testQuietOrHiddenTurnKeepsLegacyDeliveryAndDirectInputWithoutARequestOrReceipt() {
         let target = NiruxCloud.DirectTarget(target: UUID(), mode: .send)
         for owner: NiruxCloud.Side in [.mac, .cloud] {

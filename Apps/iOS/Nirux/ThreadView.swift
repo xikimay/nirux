@@ -4,10 +4,8 @@ import SwiftUI
 struct ThreadTitle: View {
     let task: NiruxCloud.TaskSummary
     let activity: TaskList.Activity
-    var replying = false
     var readOnly = false
-    private var status: String { readOnly ? "Read-only" : activity.title }
-    @Environment(\.dynamicTypeSize) private var size
+    private var status: String { readOnly ? String(localized: "Read-only") : activity.title }
     @AppStorage("animatesInterface") private var animates = true
 
     var body: some View {
@@ -15,7 +13,7 @@ struct ThreadTitle: View {
             if task.role != nil {
                 AgentBadge(
                     character: task.role?.character, state: activity.pose, side: 36,
-                    moves: animates && !replying && !readOnly && (activity == .working || activity == .asking),
+                    moves: animates && !readOnly && (activity == .working || activity == .asking),
                     isLead: task.role?.kind == .lead
                 )
                 .padding(2)
@@ -24,34 +22,26 @@ struct ThreadTitle: View {
             }
             VStack(alignment: task.role != nil ? .leading : .center, spacing: 1) {
                 Text(task.title).font(.headline).truncationMode(.middle)
-                let space = task.space?.name ?? "No Space"
-                if size.isAccessibilitySize {
-                    Text(space).font(.caption.weight(.semibold))
-                } else {
-                    HStack(spacing: 4) {
-                        Image(systemName: task.owner == .mac ? "laptopcomputer" : "cloud")
-                        Text(space).fontWeight(.semibold).layoutPriority(1)
-                        Text("· \(task.agentName)")
-                        if !replying {
-                            Image(systemName: readOnly ? "lock" : activity.symbol)
-                            Text(status)
-                        }
-                    }
-                    .font(.caption)
+                HStack(spacing: 4) {
+                    if readOnly { Image(systemName: "lock") }
+                    Text(task.space?.name ?? String(localized: "No Space"))
+                    Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
                 }
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
             }
             .lineLimit(1)
-            .minimumScaleFactor(0.55)
-            .frame(maxHeight: replying ? 56 : 44)
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+            .frame(maxHeight: 44)
             .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(task.title), \(task.space?.name ?? "No Space"), \(task.agentName), \(task.owner == .mac ? "Mac" : "Cloud"), \(status)")
+        .accessibilityLabel("\(task.title), \(task.space?.name ?? String(localized: "No Space")), \(task.agentName), \(task.owner == .mac ? "Mac" : "Cloud"), \(status)")
         .accessibilityAddTraits(.isHeader)
         .accessibilityShowsLargeContentViewer {
             VStack {
                 Text(task.title)
-                Text(task.space?.name ?? "No Space")
+                Text(task.space?.name ?? String(localized: "No Space"))
                 Text(task.agentName)
             }
         }
@@ -65,19 +55,17 @@ struct ThreadView: View {
     let state: ThreadState
     @Bindable var navigation: ThreadNavigation
     let visit: UUID?
-    var remembersPosition = true
     var recovered: ((TaskList.LocalMessage) -> Void)?
     var review: ((TaskRequest) -> Void)?
     private enum Extent { case fits, end, earlier }
     @State private var tracking = false
     @State private var deleting: TaskList.LocalMessage?
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let letters = list.notes.value.letters.filter { $0.task == task.id }
         let lines = live.history.lines(live.moments, including: letters)
         let reading = navigation.reading
-        let readingVisit = remembersPosition ? visit : nil
+        let readingVisit = visit
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 18) {
                 ForEach(lines) { line in
@@ -108,7 +96,7 @@ struct ThreadView: View {
         .defaultScrollAnchor(reading == .latest ? .bottom : .top, for: .sizeChanges)
         .scrollPosition($navigation.position)
         .onAppear {
-            if let visit = readingVisit, visit == list.notes.readings.visit(task.id), let mark = list.notes.readings.mark(task.id),
+            if navigation.target == nil, let visit = readingVisit, visit == list.notes.readings.visit(task.id), let mark = list.notes.readings.mark(task.id),
                lines.contains(where: { $0.id == mark.line }) {
                 navigation.restore(mark, through: live.journal.last?.seq ?? 0)
             } else if let target = navigation.target {
@@ -158,7 +146,7 @@ struct ThreadView: View {
                 )
             }
         }
-        .background(scheme == .dark ? HomeBackground.night : Color(uiColor: .systemBackground))
+        .background { HomeBackground() }
         .confirmationDialog("Delete this declined message from this iPhone?", isPresented: Binding(
             get: { deleting != nil }, set: { if !$0 { deleting = nil } }
         ), titleVisibility: .visible, presenting: deleting) { message in
@@ -215,7 +203,7 @@ struct ThreadView: View {
                 ThreadDelivery.cancelled.frame(maxWidth: .infinity, alignment: .trailing)
             } else {
                 VStack(alignment: .trailing, spacing: 0) {
-                    ThreadReply(text: text, delivery: delivery(line)) {
+                    ThreadReply(text: text, hasPhotos: !images.isEmpty, delivery: delivery(line)) {
                         ForEach(images, id: \.self) { id in
                             if line.phase != .local && !declined || list.notes.missing([id]).isEmpty {
                                 ReplyPhoto(id: id, task: task.id, visit: visit, list: list)
@@ -233,8 +221,7 @@ struct ThreadView: View {
                                 if live.history.deliveries[id] == nil, list.resolve(message, action: .recover) { recovered(message) }
                             }
                             Button("Delete from This iPhone", systemImage: "trash", role: .destructive) { deleting = message }
-                                .labelStyle(.iconOnly)
-                                .frame(minWidth: 44, minHeight: 44)
+                                .labelStyle(.tapTarget)
                         }
                         .font(.footnote.weight(.semibold))
                     }
@@ -255,8 +242,9 @@ struct ThreadView: View {
         case .said(let seq, .agent, let text, let images):
             ThreadMessage(
                 author: task.role != nil ? task.title : task.agentName, text: text,
-                question: state.question.flatMap { live.history.questions[$0.id] } == seq,
-                latest: seq == live.history.latestReply, line: line.id
+                question: state.question.flatMap { live.history.sequence(for: $0) } == seq,
+                answered: live.history.answered.contains(seq),
+                line: line.id
             )
             .environment(navigation)
             ForEach(images, id: \.self) { id in

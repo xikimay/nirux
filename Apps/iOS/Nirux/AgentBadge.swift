@@ -8,12 +8,20 @@ enum Theme {
         static let working = UIColor(rgb: 0x4CC38A)
         static let waiting = UIColor(rgb: 0xF5A623)
         static let error = UIColor(rgb: 0xF0656B)
+        static let permission = UIColor { $0.userInterfaceStyle == .dark ? .systemOrange : UIColor(rgb: 0x9E4708) }
+        static let tint = adaptive(light: 0x0F4FA8, dark: 0x78A3F7)
+        static let success = adaptive(light: 0x1B7A4B, dark: 0x4CC38A)
+        static let removed = adaptive(light: 0xB3261E, dark: 0xF0656B)
         static let characterGlass = UIColor.white.withAlphaComponent(0.14)
         static let characterRim = ([0.85, 0.18, 0.32] as [CGFloat]).map { UIColor.white.withAlphaComponent($0) }
         static let characterShine = UIColor.white.withAlphaComponent(0.42)
         static let characterLids = UIColor.white.withAlphaComponent(0.5)
 
         static func characterLight(_ light: AgentCharacter.Light) -> UIColor { UIColor(rgb: light.rgb) }
+
+        private static func adaptive(light: UInt32, dark: UInt32) -> UIColor {
+            UIColor { UIColor(rgb: $0.userInterfaceStyle == .dark ? dark : light) }
+        }
     }
 }
 

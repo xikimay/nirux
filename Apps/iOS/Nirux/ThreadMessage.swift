@@ -1,33 +1,31 @@
 import NiruxCore
 import SwiftUI
 
+extension EnvironmentValues {
+    @Entry var allowsQuotes = false
+}
+
 struct ThreadMessage: View {
     let author: String
     let text: String
     let question: Bool
-    let latest: Bool
+    var answered = false
     var line: ThreadHistory.Line.ID?
     @Environment(ThreadNavigation.self) private var navigation: ThreadNavigation?
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
+        let mark = Color(uiColor: answered ? Theme.Color.success : Theme.Color.tint)
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 let compact = size.isAccessibilitySize && line == nil
                 let layout = size.isAccessibilitySize && !compact
                     ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 8))
                 layout {
-                    Text(author).font(.subheadline.bold())
-                    if question && compact {
-                        Image(systemName: "bubble.left.fill").foregroundStyle(.orange).accessibilityLabel("Needs your reply")
-                    } else if question {
-                        Label {
-                            Text("Needs your reply")
-                        } icon: {
-                            Image(systemName: "bubble.left.fill").foregroundStyle(.orange)
-                        }
-                    } else {
-                        Text(latest ? "Latest" : "Earlier").foregroundStyle(Color.primary.opacity(0.75))
+                    Text(author).font(.subheadline.bold()).foregroundStyle(.tint)
+                    if question || answered {
+                        Label(answered ? "Answered" : "Question", systemImage: answered ? "checkmark" : "bubble.left")
+                            .foregroundStyle(mark)
                     }
                 }
                 .accessibilityElement(children: .combine)
@@ -39,30 +37,48 @@ struct ThreadMessage: View {
             let target = navigation?.target
             Transcript(text: text, passage: target?.line == line ? target : nil).equatable()
         }
+        .padding(.leading, question || answered ? 13 : 0)
+        .overlay(alignment: .leading) {
+            if question || answered { Capsule().fill(mark).frame(width: 3) }
+        }
     }
 }
 
 struct ThreadReply<Photos: View>: View {
     let text: String
+    let hasPhotos: Bool
     let delivery: ThreadDelivery?
     @ViewBuilder let photos: () -> Photos
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
+        let (quote, message) = ThreadQuote.split(text)
         VStack(alignment: .trailing, spacing: 6) {
             HStack {
                 Text("You").font(.subheadline.bold())
                 if !text.isEmpty { MessageMenu(text: text) }
             }
-            VStack(alignment: .trailing, spacing: 8) {
-                photos()
-                if !text.isEmpty {
-                    Text(text).lineSpacing(3).textSelection(.enabled)
-                }
+            if let quote {
+                Text(quote)
+                    .font(.subheadline)
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.tint.opacity(0.12), in: .rect(cornerRadius: 16))
+                    .accessibilityLabel("Quote, \(quote)")
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .background(Color.accentColor.opacity(0.13), in: .rect(cornerRadius: 19))
+            if hasPhotos || !message.isEmpty {
+                VStack(alignment: .trailing, spacing: 8) {
+                    photos()
+                    if !message.isEmpty {
+                        Text(message).lineSpacing(3).textSelection(.enabled)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(.tint.opacity(0.22), in: .rect(topLeadingRadius: 20, bottomLeadingRadius: 20,
+                                                                 bottomTrailingRadius: 5, topTrailingRadius: 20))
+            }
             delivery
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -104,6 +120,8 @@ private struct Transcript: View, Equatable {
 
 private struct BlockView: View {
     let block: ThreadBlock
+    @Environment(\.allowsQuotes) private var allowsQuotes
+    @Environment(ThreadNavigation.self) private var navigation: ThreadNavigation?
     @Environment(\.dynamicTypeSize) private var size
     @ScaledMetric(relativeTo: .body) private var indent = 19
 
@@ -134,7 +152,27 @@ private struct BlockView: View {
 
     @ViewBuilder private var bodyText: some View {
         switch block.style {
-        case .paragraph: Text(block.content)
+        case .paragraph:
+            let text = String(block.content.characters)
+            if allowsQuotes, let navigation, block.depth == 0, !block.quoted, text.contains("\n") {
+                HStack(alignment: .top) {
+                    Text(block.content).frame(maxWidth: .infinity, alignment: .leading)
+                    Button("Quote passage", systemImage: "arrowshape.turn.up.left") { navigation.citedPassage = text }
+                        .labelStyle(.tapTarget)
+                }
+                .padding(.leading, 14)
+                .padding(.vertical, 10)
+                .background(.tint.opacity(0.09), in: .rect(cornerRadius: 17))
+            } else {
+                Text(block.content)
+                    .contextMenu {
+                        if allowsQuotes, let navigation {
+                            Button("Quote passage", systemImage: "arrowshape.turn.up.left") { navigation.citedPassage = text }
+                            // Why: this menu takes the long press that selects text.
+                            Button("Copy passage", systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
+                        }
+                    }
+            }
         case .heading(let level):
             Text(block.content)
                 .font(level == 1 ? .title2.bold() : level == 2 ? .title3.bold() : .headline)
@@ -163,16 +201,29 @@ private struct BlockView: View {
                     Text(language ?? "Code").font(.footnote.weight(.semibold))
                     Spacer()
                     CopyCode(code: code)
-                        .labelStyle(.iconOnly)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(.rect)
+                        .labelStyle(.tapTarget)
                 }
                 .foregroundStyle(Color.primary.opacity(0.75))
-                Text(code).font(.callout.monospaced()).padding(.bottom, 14)
+                Text(language == "diff" ? Self.diff(code) : AttributedString(code)).font(.callout.monospaced()).padding(.bottom, 14)
             }
             .padding(.horizontal, 14)
             .background(.fill.quaternary, in: .rect(cornerRadius: 14))
         }
+    }
+}
+
+private extension BlockView {
+    static func diff(_ code: String) -> AttributedString {
+        let lines = code.split(separator: "\n", omittingEmptySubsequences: false).map { line in
+            var text = AttributedString(line)
+            switch ThreadBlock.change(line) {
+            case .added: text.foregroundColor = Color(uiColor: Theme.Color.success)
+            case .removed: text.foregroundColor = Color(uiColor: Theme.Color.removed)
+            case nil: break
+            }
+            return text
+        }
+        return lines.dropFirst().reduce(into: lines.first ?? AttributedString()) { $0 += AttributedString("\n") + $1 }
     }
 }
 
@@ -184,7 +235,7 @@ private struct CopyCode: View {
         Button(copied ? "Code copied" : "Copy code", systemImage: copied ? "checkmark" : "doc.on.doc") {
             UIPasteboard.general.string = code
             copied = true
-            AccessibilityNotification.Announcement("Code copied").post()
+            AccessibilityNotification.Announcement(String(localized: "Code copied")).post()
         }
         .onChange(of: code) { copied = false }
     }
@@ -198,7 +249,7 @@ private struct MessageMenu: View {
         Menu {
             Button("Copy message", systemImage: "doc.on.doc") {
                 UIPasteboard.general.string = text
-                AccessibilityNotification.Announcement("Message copied").post()
+                AccessibilityNotification.Announcement(String(localized: "Message copied")).post()
             }
             Button("Select text", systemImage: "selection.pin.in.out") { selecting = true }
         } label: {

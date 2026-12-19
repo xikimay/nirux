@@ -7,12 +7,17 @@ struct TaskRequest: Identifiable {
     let visit: UUID?
     var id: Asked { Asked(task, wait) }
 
+    var permission: (tool: String, summary: String)? {
+        guard case .permission(let tool, let summary) = wait.ask else { return nil }
+        return (tool, summary)
+    }
+
     @MainActor func current(in list: TaskList) -> NiruxCloud.TaskSummary? {
         list.readableTask(task, visit: visit)
     }
 
     @MainActor func permissionOpen(in list: TaskList) -> Bool {
-        guard case .permission = wait.ask, let row = current(in: list) else { return false }
+        guard permission != nil, let row = current(in: list) else { return false }
         return list.asks(wait, in: row, among: list.waits(row))
     }
 

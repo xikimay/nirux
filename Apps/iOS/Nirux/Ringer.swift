@@ -29,7 +29,7 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
     private var alertsOff = false
 
     func silence(for id: String) -> String? {
-        unregistered ?? serverSilent[id] ?? (alertsOff ? "Enable alerts in Settings › Notifications › Nirux." : nil)
+        unregistered ?? serverSilent[id] ?? (alertsOff ? String(localized: "Enable alerts in Settings › Notifications › Nirux.") : nil)
     }
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
@@ -45,7 +45,7 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
     }
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) {
-        unregistered = "Couldn’t register for notifications. \(error.localizedDescription)"
+        unregistered = String(localized: "Couldn’t register for notifications. \(error.localizedDescription)")
     }
 
     func register(_ list: TaskList) async {
@@ -70,11 +70,11 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
         do {
             try await link.call { try await $0.ringHere(device, token: token, sandbox: Self.sandbox) }
         } catch NiruxCloudClient.Failure.answered(409, "this server does not ring phones") {
-            serverSilent[id] = "\(NiruxCloud.name(link.phone.server)) doesn’t ring phones: its APNs key isn’t set (nirux-cloud’s deploy/README.md)."
+            serverSilent[id] = String(localized: "\(NiruxCloud.name(link.phone.server)) doesn’t ring phones: its APNs key isn’t set (nirux-cloud’s deploy/README.md).")
             return true
         } catch NiruxCloudClient.Failure.answered(403, "a phone may not do this") {
             // Why: a server older than ringing (nirux-cloud #30) keeps this route to its owner.
-            serverSilent[id] = "\(NiruxCloud.name(link.phone.server)) doesn’t ring phones yet: update its nirux-cloud."
+            serverSilent[id] = String(localized: "\(NiruxCloud.name(link.phone.server)) doesn’t ring phones yet: update its nirux-cloud.")
             return true
         } catch let refusal as NiruxCloudClient.Failure where refusal.saysThePhoneIsGone {
             _ = list.reading(refusal)
@@ -82,7 +82,7 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
         } catch {
             // Why: offered again either way; a failure that won't pass on its own is said meanwhile.
             if !Task.isCancelled, !((error as? NiruxCloudClient.Failure)?.isPassing ?? (error is URLError)) {
-                serverSilent[id] = "This iPhone may not ring: \(NiruxCloud.phoneDiagnosis(of: error, server: link.phone.server))"
+                serverSilent[id] = String(localized: "This iPhone may not ring: \(NiruxCloud.phoneDiagnosis(of: error, server: link.phone.server))")
             }
             return false
         }
@@ -133,7 +133,7 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
     }
 
     private func answer(_ command: NiruxCloud.Command, ring: PhoneRing) async {
-        let awake = Awake { Self.note("Answer unconfirmed. Check the task.", for: command, ring: ring) }
+        let awake = Awake { Self.note(String(localized: "Answer unconfirmed. Check the task."), for: command, ring: ring) }
         defer { awake.end() }
         let store = PhoneStore()
         guard let list = phone.list(for: ring) else { return }
@@ -144,12 +144,12 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
             )
             switch result {
             case .sent: return
-            case .answeredBefore(let earlier): said = "Previous answer was \(earlier)."
-            case .closed: said = "Request unavailable. Check the thread."
-            case .needsOwner: said = "Open the task and verify your identity to approve a push or merge."
+            case .answeredBefore(let earlier): said = String(localized: "Previous answer was \(earlier).")
+            case .closed: said = String(localized: "Request unavailable. Check the thread.")
+            case .needsOwner: said = String(localized: "Open the task and verify your identity to approve a push or merge.")
             }
         } catch {
-            said = "Nirux couldn’t answer: \(list.reading(error))"
+            said = String(localized: "Nirux couldn’t answer: \(list.reading(error))")
         }
         guard phone.list(for: ring) === list else { return }
         if let note = Self.note(said, for: command, ring: ring) {
@@ -162,7 +162,7 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
         let note = UNMutableNotificationContent()
         if pairs.saved.count > 1 { note.title = pairs.label(for: item) }
         // A reply typed in a notification is kept nowhere else.
-        note.body = if case .message(let text, _, _) = command { "\(said)\nYour reply: “\(text)”" } else { said }
+        note.body = if case .message(let text, _, _) = command { String(localized: "\(said)\nYour reply: “\(text)”") } else { said }
         note.userInfo = ring.payload
         note.threadIdentifier = ring.thread
         return UNNotificationRequest(identifier: "answer \(ring.thread) \(ring.wait ?? "")", content: note, trigger: nil)
@@ -177,11 +177,11 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
 
     /// A ring's buttons, by the answers its wait takes.
     private static let categories: Set<UNNotificationCategory> = {
-        let allow = UNNotificationAction(identifier: Action.allow, title: "Allow", options: [.authenticationRequired])
-        let deny = UNNotificationAction(identifier: Action.deny, title: "Deny", options: [.authenticationRequired, .destructive])
-        let review = UNNotificationAction(identifier: Action.review, title: "Review…", options: [.foreground])
+        let allow = UNNotificationAction(identifier: Action.allow, title: String(localized: "Allow"), options: [.authenticationRequired])
+        let deny = UNNotificationAction(identifier: Action.deny, title: String(localized: "Deny"), options: [.authenticationRequired, .destructive])
+        let review = UNNotificationAction(identifier: Action.review, title: String(localized: "Review…"), options: [.foreground])
         let reply = UNTextInputNotificationAction(
-            identifier: Action.reply, title: "Reply", options: [.authenticationRequired], textInputButtonTitle: "Send", textInputPlaceholder: "Your answer"
+            identifier: Action.reply, title: String(localized: "Reply"), options: [.authenticationRequired], textInputButtonTitle: String(localized: "Send"), textInputPlaceholder: String(localized: "Your answer")
         )
         return Set(NiruxCloud.Ringing.Answers.allCases.map { answers in
             let actions = switch answers {
@@ -191,7 +191,7 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
             }
             // Why: a locked phone that hides previews says only what APNs carried, not the agent's command.
             return UNNotificationCategory(
-                identifier: answers.rawValue, actions: actions, intentIdentifiers: [], hiddenPreviewsBodyPlaceholder: "A task needs you"
+                identifier: answers.rawValue, actions: actions, intentIdentifiers: [], hiddenPreviewsBodyPlaceholder: String(localized: "A task needs you")
             )
         })
     }()

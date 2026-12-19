@@ -80,6 +80,14 @@ struct ThreadBlock: Equatable {
         return row
     }
 
+    enum Change { case added, removed }
+
+    /// A changed line of a diff. Its file names aren't changes.
+    static func change(_ line: Substring) -> Change? {
+        if line.hasPrefix("+++ ") || line.hasPrefix("--- ") { return nil }
+        return line.hasPrefix("+") ? .added : line.hasPrefix("-") ? .removed : nil
+    }
+
     private static func inline(_ text: AttributedString) -> AttributedString {
         var result = AttributedString()
         for run in text.runs {
@@ -96,5 +104,37 @@ struct ThreadBlock: Equatable {
             result.append(part)
         }
         return result
+    }
+}
+
+/// Keep the citation with the draft so it survives a change of space.
+struct ThreadQuote {
+    let line: String
+
+    init?(_ passage: String) {
+        guard let first = passage.split(whereSeparator: \.isNewline).first(where: { !$0.allSatisfy(\.isWhitespace) }) else { return nil }
+        let text = first.trimmingCharacters(in: .whitespaces)
+        line = text.count > 160 ? String(text.prefix(159)) + "…" : text
+    }
+
+    func adding(to draft: String) -> String {
+        "> «\(line)»\n\n" + Self.removing(from: draft)
+    }
+
+    static func prefix(in draft: String) -> String? {
+        guard draft.hasPrefix("> «"), let end = draft.firstIndex(of: "\n"), draft[..<end].hasSuffix("»"),
+              draft[end...].hasPrefix("\n\n") else { return nil }
+        return String(draft[...end]) + "\n"
+    }
+
+    static func removing(from draft: String) -> String {
+        guard let prefix = prefix(in: draft) else { return draft }
+        return String(draft.dropFirst(prefix.count))
+    }
+
+    /// Sent beside a photo, a quote can end the message: its empty lines are trimmed.
+    static func split(_ message: String) -> (quote: String?, body: String) {
+        guard let prefix = prefix(in: message + "\n\n") else { return (nil, message) }
+        return (prefix.dropFirst(2).trimmingCharacters(in: .newlines), String(message.dropFirst(prefix.count)))
     }
 }

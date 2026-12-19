@@ -5,115 +5,139 @@ struct AgentShelf: View {
     let agents: [AgentRow]
     let list: TaskList
     let showsSpace: Bool
-    @Binding var expanded: Bool
+    let moves: Bool
+    @Binding var collapsed: Bool
     let open: (SessionRoute) -> Void
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
+        let people = agents.filter { !$0.isLead }
         VStack(spacing: 0) {
-            Button { expanded.toggle() } label: {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 6) {
-                        heading.fixedSize(horizontal: true, vertical: false)
-                        Spacer(minLength: 0)
-                        legend.fixedSize(horizontal: true, vertical: false)
+            Button { collapsed.toggle() } label: {
+                HStack(spacing: 7) {
+                    Text("Agents").font(.headline)
+                    Text(agents.count, format: .number).font(.subheadline.weight(.medium)).opacity(0.75)
+                    Spacer(minLength: 0)
+                    if collapsed && !size.isAccessibilitySize {
+                        HStack(spacing: 2) {
+                            ForEach(agents.prefix(6), id: \.displayID) { agent in
+                                AgentBadge(character: agent.character, state: .idle, side: 24, isLead: agent.isLead)
+                            }
+                        }
+                        .accessibilityHidden(true)
                     }
-                    VStack(alignment: .leading, spacing: 4) {
-                        heading
-                        legend
+                    if collapsed && agents.contains(where: { list.activity($0) == .asking }) {
+                        Image(systemName: "bubble.left.fill").font(.caption).foregroundStyle(.orange).accessibilityLabel("Needs you")
                     }
-                    .padding(.vertical, 6)
+                    Image(systemName: collapsed ? "chevron.down" : "chevron.up").font(.caption).opacity(0.76)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .font(.caption.weight(.medium))
                 .frame(minHeight: 44)
                 .contentShape(.rect)
-                .padding(.horizontal, 14)
             }
-            .accessibilityValue(expanded ? "Expanded" : "Collapsed")
-            if !expanded {
-                ScrollView(.horizontal) {
-                    LazyHStack(alignment: .top, spacing: 0) {
-                        ForEach(agents, id: \.displayID) { agent in
-                            portrait(agent)
-                                .containerRelativeFrame(.horizontal, count: columns, span: 1, spacing: 0)
-                                .contextMenu {
-                                    if let task = agent.task { FollowButton(list: list, task: task) }
-                                }
+            .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
+            .padding(.horizontal, 8)
+            if !collapsed {
+                ForEach(agents.filter(\.isLead), id: \.displayID) { lead in
+                    member(lead)
+                        .padding(.horizontal, 6)
+                        .padding(.bottom, 10)
+                    if !people.isEmpty { Divider().overlay(.white.opacity(0.12)) }
+                }
+                if !people.isEmpty {
+                    let count = min(columns(for: people), people.count)
+                    // Why: in a List row, a lazy grid drops agents once the text size changes.
+                    VStack(spacing: 14) {
+                        ForEach(Array(stride(from: 0, to: people.count, by: count)), id: \.self) { start in
+                            let row = people[start..<min(start + count, people.count)]
+                            HStack(alignment: .top, spacing: 6) {
+                                ForEach(row, id: \.displayID) { agent in member(agent) }
+                                ForEach(row.count..<count, id: \.self) { _ in Color.clear.frame(height: 0) }
+                            }
                         }
                     }
-                    .padding(.bottom, 12)
+                    .padding(.vertical, 12)
                 }
-                .scrollBounceBehavior(.basedOnSize)
-                .scrollIndicators(.hidden)
-                .contentMargins(.horizontal, 7, for: .scrollContent)
             }
         }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
         .buttonStyle(.plain)
         .foregroundStyle(.white)
+        .environment(\.colorScheme, .dark)
     }
 
-    private var heading: some View {
-        HStack(spacing: 6) {
-            Text("Agents").font(.headline)
-            Text(agents.count, format: .number).monospacedDigit()
-            Image(systemName: expanded ? "chevron.up" : "chevron.down")
-            if !expanded && agents.count > columns {
-                Image(systemName: "arrow.left.and.right").accessibilityLabel("Scroll for more agents")
-            }
+    private func columns(for people: [AgentRow]) -> Int {
+        if size.isAccessibilitySize { return 1 }
+        let names = people.map { $0.title.split(whereSeparator: \.isWhitespace) }
+        let longest = names.joined().map(\.count).max() ?? 0
+        if longest > 14 { return 2 }
+        if showsSpace || longest > 8 || (size > .xxLarge && names.contains { $0.first?.count ?? 0 > 5 }) { return 3 }
+        return 5
+    }
+
+    @ViewBuilder private func title(_ agent: AgentRow, horizontal: Bool) -> some View {
+        let parts = agent.title.split(maxSplits: 1, whereSeparator: \.isWhitespace)
+        if !horizontal, let name = parts.first {
+            words(name).font(.subheadline.weight(.semibold))
+            if parts.count == 2 { words(parts[1]).font(.caption).opacity(0.82) }
+        } else {
+            Text(agent.title).font(agent.isLead ? .title2.bold() : .subheadline.weight(.semibold))
         }
     }
 
-    @ViewBuilder private var legend: some View {
-        if agents.contains(where: { $0.task == nil }) {
-            HStack(spacing: 6) {
-                Image(systemName: "lock").accessibilityHidden(true)
-                Text("Profile only")
-            }
-        }
+    /// Why: at large text sizes, a word wider than its column shrinks instead of breaking in two.
+    private func words(_ text: Substring) -> some View {
+        Text(text)
+            .lineLimit(text.split(whereSeparator: \.isWhitespace).count)
+            .minimumScaleFactor(0.6)
     }
 
-    private var columns: Int {
-        if size.isAccessibilitySize { return 2 }
-        if showsSpace || agents.count <= 3 { return 3 }
-        return size > .xLarge ? 4 : 6
-    }
-
-    private func portrait(_ agent: AgentRow) -> some View {
+    private func member(_ agent: AgentRow) -> some View {
         let activity = list.activity(agent)
+        let readOnly = agent.isLead && agent.task.flatMap { list.destination($0.id) } == nil
+        let horizontal = agent.isLead || size.isAccessibilitySize
+        let layout = horizontal ? AnyLayout(HStackLayout(spacing: 13)) : AnyLayout(VStackLayout(spacing: 6))
         return Button { open(SessionRoute(agent, in: list)) } label: {
-            VStack(spacing: 4) {
-                AgentBadge(character: agent.character, state: activity.pose, side: 38, isLead: agent.isLead)
+            layout {
+                AgentBadge(character: agent.character, state: activity.pose, side: agent.isLead ? 72 : 48,
+                           moves: moves && activity != .stopped, isLead: agent.isLead)
                     .accessibilityHidden(true)
                     .overlay(alignment: .bottomTrailing) {
-                        if agent.task == nil { mark("lock.fill", "Profile only", .white) }
-                        else if agent.isLead, let task = agent.task, list.destination(task.id) == nil { mark("book.closed.fill", "Read-only", .white) }
-                        else if activity == .asking { mark("bubble.left.fill", "Needs you", .orange) }
+                        if activity == .asking { mark("bubble.left.fill", "Needs you", .orange) }
+                        else if agent.task == nil { mark("lock.fill", "Profile only", .white) }
+                        else if readOnly { mark("book.closed.fill", "Read-only", .white) }
                         else if activity == .working { mark("waveform", "Working", .mint) }
                     }
                     .overlay(alignment: .topTrailing) {
-                        if let task = agent.task {
-                            SessionMarks(list: list, task: task).tint(.white).shadow(radius: 2)
-                        }
+                        if let task = agent.task { SessionMarks(list: list, task: task).tint(.white).shadow(radius: 2) }
                     }
-                Text(agent.title).font(.caption.weight(.semibold))
-                    .lineLimit(size.isAccessibilitySize ? 2 : 1)
-                    .truncationMode(.middle)
-                if showsSpace {
-                    Text(agent.space?.name ?? "No Space")
-                        .font(.caption2).foregroundStyle(.white.opacity(0.78))
-                        .lineLimit(1).truncationMode(.middle)
+                VStack(alignment: horizontal ? .leading : .center, spacing: 3) {
+                    title(agent, horizontal: horizontal)
+                        .multilineTextAlignment(horizontal ? .leading : .center)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if showsSpace { Text(agent.space?.name ?? String(localized: "No Space")).font(.caption).opacity(0.8) }
+                    if horizontal {
+                        Text(activity == .asking ? activity.title : agent.task == nil ? String(localized: "Profile only") : readOnly ? String(localized: "Read-only") : activity.title)
+                            .font(.subheadline).opacity(0.78)
+                    }
+                }
+                if horizontal {
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.caption.weight(.medium)).opacity(0.8)
                 }
             }
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, minHeight: 44)
             .contentShape(.rect)
         }
         .accessibilityHint(agent.task == nil ? "Open profile" : "Open session")
+        .contextMenu {
+            if let task = agent.task { FollowButton(list: list, task: task) }
+        }
     }
 
-    private func mark(_ symbol: String, _ label: String, _ color: Color) -> some View {
+    private func mark(_ symbol: String, _ label: LocalizedStringKey, _ color: Color) -> some View {
         Image(systemName: symbol).font(.system(size: 10, weight: .semibold)).foregroundStyle(color)
-            .frame(width: 17, height: 17).background(HomeBackground.night, in: .circle)
+            .frame(width: 18, height: 18).background(HomeBackground.night, in: .circle)
             .accessibilityLabel(label)
     }
 }
