@@ -536,6 +536,7 @@ final class CloudJournalFlowTests: XCTestCase {
             pty.onProgramStatus?(.init(state: .working, kind: nil, message: nil, agent: .agy))
             pty.onProgramStatus?(.init(state: .done, kind: nil, message: nil, agent: .agy))
             sync(harness, until: "a heartbeat after its turn") { statuses().last == "idle" }
+            XCTAssertFalse(String(describing: task.cloudJournal).contains("another app"))
             XCTAssertFalse(cloud.bodies.contains { $0.contains("another app") })
         }
     }
