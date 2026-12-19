@@ -3,9 +3,9 @@
 #
 #   scripts/ios-simulator.sh air|se command [arguments]
 #
-# The command reads the device's UDID in NIRUX_SIMULATOR. Create, erase and
-# delete no device of your own: each new one makes macOS write crash reports
-# for Apple's daemons.
+# The command reads the device's UDID in NIRUX_SIMULATOR. The loan ends with it,
+# whatever it leaves running. Create, erase and delete no device of your own:
+# each new one makes macOS write crash reports for Apple's daemons.
 set -euo pipefail
 
 case "${1:-}" in
@@ -17,21 +17,24 @@ if [[ -z $type || $# -lt 2 ]]; then
   echo "usage: scripts/ios-simulator.sh air|se command [arguments]" >&2
   exit 64
 fi
+if [[ -n ${NIRUX_SIMULATOR:-} ]]; then
+  echo "This command already has a simulator: $NIRUX_SIMULATOR. A second loan could wait for its own end." >&2
+  exit 64
+fi
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 
 # Every worktree of the account shares the devices, so the locks too.
 locks="${NIRUX_SIMULATOR_LOCKS:-$(getconf DARWIN_USER_TEMP_DIR)nirux-simulators}"
 mkdir -p "$locks"
 lock="$locks/$1"
-take_lock_if_free() { lockf -s -t 0 9; }
 # Not lockf: it waits for a descriptor's lock with a whole core.
-wait_for_lock() { /usr/bin/python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'; }
-
-exec 9>>"$lock"
-if ! take_lock_if_free; then
-  echo "Waiting for the $1 simulator: another command has it." >&2
-  wait_for_lock
-fi
+take_lock() {
+  exec 9>>"$lock"
+  /usr/bin/perl -MFcntl=:flock -e 'open L, ">&=9" or die $!; flock L, LOCK_EX | LOCK_NB or warn(shift) && flock L, LOCK_EX or die $!' \
+    "Waiting for \"$name\": another command has it.
+"
+}
+take_lock
 
 device="$(xcrun simctl list -j devices available | jq -r --arg name "$name" --arg type "$type" \
   '[.devices[][] | select(.deviceTypeIdentifier == $type)] | sort_by(.name != $name) | .[0] // empty | "\(.udid) \(.name)"')"
@@ -51,14 +54,11 @@ idle=900
 shut_down_once_idle() {
   trap '' HUP
   cd /
-  exec 9>>"$lock"
-  wait_for_lock
-  touch "$lock"
+  take_lock
   exec 9>&-
   sleep "$idle"
-  exec 9>>"$lock"
-  # A loan under way has its own watcher.
-  take_lock_if_free || exit 0
+  take_lock
+  # A loan that ended since has its own watcher.
   if (($(date +%s) - $(stat -f %m "$lock") >= idle)); then xcrun simctl shutdown "$id"; fi
 }
 # In a process group of its own, which a signal to this one's doesn't reach.
@@ -66,7 +66,7 @@ set -m
 shut_down_once_idle 9>&- </dev/null >/dev/null 2>&1 &
 set +m
 
-xcrun simctl bootstatus "$id" -b >/dev/null
+xcrun simctl bootstatus "$id" -b >/dev/null 9>&-
 # It crashes at each launch in the iOS 27.2 simulator, and launchd launches it
 # again: 16 times in 9 minutes. The setting may not survive a boot.
 daemon=user/foreground/com.apple.intelligencetasksd
@@ -81,8 +81,10 @@ apps="$(xcrun simctl listapps "$id" | plutil -convert json -o - - |
 for app in $apps; do xcrun simctl uninstall "$id" "$app"; done
 xcrun simctl keychain "$id" reset
 
-# This subshell keeps the lock until the command ends, even if the script is killed.
+# This subshell keeps the lock until the command ends, even if the script is
+# killed, then dates the loan's end.
 (
   trap : HUP INT TERM
+  trap 'touch "$lock"' EXIT
   NIRUX_SIMULATOR="$id" "${@:2}" 9>&-
 )

@@ -36,11 +36,12 @@ elif call[0] == "listapps":
 class IOSSimulatorTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.root)
+        self.addCleanup(self.end_watchers)
         self.tool("xcrun", XCRUN)
         # The watcher's fifteen minutes last until the test writes "wake".
         self.tool("sleep", '#!/bin/bash\necho "watcher $PPID sleeps $1" >> ~/watchers\n'
-                           "while [[ -d ~/bin && ! -e ~/wake ]]; do /bin/sleep 0.02; done\n")
+                           "until [[ -e ~/wake ]]; do /bin/sleep 0.02; done\n")
         self.devices(("Other Air", AIR, "OTHER"), ("P11 Lead Air", AIR, "KEPT"))
         self.environment = {**os.environ, "PATH": f"{self.root}/bin:{os.environ['PATH']}", "HOME": str(self.root),
                             "NIRUX_SIMULATOR_LOCKS": str(self.root / "locks")}
@@ -80,16 +81,25 @@ class IOSSimulatorTests(unittest.TestCase):
     def log(self):
         return self.lines("log")
 
-    def sleeping_watcher(self, count=1):
-        self.wait_until(lambda: len(self.lines("watchers")) == count)
-        _, pid, _, seconds = self.lines("watchers")[-1].split()
+    def sleeping_watcher(self):
+        self.wait_until(lambda: self.lines("watchers"))
+        _, pid, _, seconds = self.lines("watchers")[0].split()
         self.assertEqual(seconds, "900")
         return int(pid)
 
-    def wake(self, watcher, last_loan_ended):
+    def wake(self, last_loan_ended):
         os.utime(self.root / "locks/air", (last_loan_ended, last_loan_ended))
         (self.root / "wake").touch()
-        self.wait_until(lambda: not self.runs(watcher))
+
+    def end_watchers(self):
+        """One for each loan that got as far as the boot."""
+        (self.root / "wake").touch()
+        loans = sum(line.startswith("bootstatus") for line in self.log())
+        self.wait_until(lambda: len(self.lines("watchers")) == loans)
+        self.wait_until(lambda: not any(self.runs(int(line.split()[1])) for line in self.lines("watchers")))
+
+    def sleeps(self, watcher):
+        return subprocess.run(["pgrep", "-P", str(watcher), "-f", "bin/sleep"], stdout=subprocess.DEVNULL).returncode == 0
 
     def runs(self, pid):
         try:
@@ -135,7 +145,7 @@ class IOSSimulatorTests(unittest.TestCase):
                                   "until [[ -e go ]]; do /bin/sleep 0.02; done; echo done >> log")
         self.wait_until(lambda: "first" in self.log())
         second = self.start("air", "echo second >> log")
-        self.assertIn("Waiting for the air simulator", second.stderr.readline())
+        self.assertIn('Waiting for "P11 Lead Air"', second.stderr.readline())
         self.signal_group(first, signal.SIGTERM)
         first.kill()
         first.wait(timeout=60)
@@ -147,15 +157,19 @@ class IOSSimulatorTests(unittest.TestCase):
         self.assertLess(self.log().index("done"), self.log().index("second"))
 
     def test_shuts_down_after_fifteen_idle_minutes_whatever_stops_the_caller(self):
-        loan = self.lend("air")
-        watcher = self.sleeping_watcher()
+        loan = self.lend("air", "[[ ! -e watchers ]]")
+        self.assertEqual(loan.returncode, 0, "the fifteen minutes start at the end of the loan")
+        self.sleeping_watcher()
         self.signal_group(loan, signal.SIGTERM)
-        self.wake(watcher, last_loan_ended=time.time() - 900)
+        self.wake(last_loan_ended=time.time() - 900)
+        self.end_watchers()
         self.assertEqual(self.log()[-1], "shutdown KEPT")
 
     def test_stays_on_when_a_loan_ended_since(self):
         self.lend("air")
-        self.wake(self.sleeping_watcher(), last_loan_ended=time.time())
+        self.sleeping_watcher()
+        self.wake(last_loan_ended=time.time())
+        self.end_watchers()
         self.assertNotIn("shutdown KEPT", self.log())
 
     def test_stays_on_during_a_loan(self):
@@ -163,13 +177,13 @@ class IOSSimulatorTests(unittest.TestCase):
         watcher = self.sleeping_watcher()
         loan = self.start("air", "echo lent >> log; until [[ -e go ]]; do /bin/sleep 0.02; done")
         self.wait_until(lambda: "lent" in self.log())
-        self.wake(watcher, last_loan_ended=0)
-        self.assertNotIn("shutdown KEPT", self.log())
-
+        self.wake(last_loan_ended=0)
+        self.wait_until(lambda: not self.sleeps(watcher))
+        self.assertTrue(self.runs(watcher), "it waits for the end of the loan")
         (self.root / "go").touch()
         loan.communicate(timeout=60)
-        self.sleeping_watcher(count=2)
-        self.assertGreater((self.root / "locks/air").stat().st_mtime, 0, "the end of the loan is dated")
+        self.end_watchers()
+        self.assertNotIn("shutdown KEPT", self.log())
 
     def test_refuses_an_unknown_model_or_no_command(self):
         for arguments in (["pro", "true"], ["air"], []):
@@ -177,6 +191,9 @@ class IOSSimulatorTests(unittest.TestCase):
             self.assertEqual(result.returncode, 64)
             self.assertIn("usage:", result.stderr)
         self.assertEqual(self.log(), [])
+
+    def test_refuses_a_loan_inside_a_loan(self):
+        self.assertEqual(self.lend("air", f"{SCRIPT} air true").returncode, 64)
 
 
 if __name__ == "__main__":
