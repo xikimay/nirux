@@ -83,6 +83,128 @@ struct NiruxCloudStartTests {
         #expect(ends[2] == ["type": "finish", "id": Self.id.uuidString, "state": "refused"])
     }
 
+    // MARK: - A phone's side
+
+    private static func phone(_ server: Server, _ body: String) -> NiruxCloudClient {
+        NiruxCloudClient(server: URL(string: "https://nirux.example.com")!, token: .init(clientID: "id", clientSecret: "secret")) {
+            #expect($0.url?.path == "/starts")
+            return await server.answer($0, 200, body)
+        }
+    }
+
+    @Test func aPhoneSendsAndCancelsUnderItsID() async throws {
+        let server = Server()
+        let client = Self.phone(server, #"{"id":"\#(Self.id.uuidString.lowercased())","state":"started","at":"2026-12-19T13:00:00.000Z","taskId":"task_1"}"#)
+        let receipt = try await client.start(.init(id: Self.id, source: "mac", space: "s1", place: nil, agent: .claude, text: "Go"))
+        #expect(receipt == .init(id: Self.id, state: .started, taskId: "task_1"))
+        _ = try await client.cancelStart(Self.id)
+        #expect(try Self.objects(await server.bodies) == [
+            ["type": "send", "start": ["id": Self.id.uuidString, "source": "mac", "space": "s1", "agent": "claude", "text": "Go"]],
+            ["type": "cancel", "id": Self.id.uuidString]
+        ])
+    }
+
+    @Test func aListingSaysWhereAndWhyNot() async throws {
+        let space = #"{"id":"s1","name":"Studio","order":1,"places":[{"id":"p1","name":"nirux"},{"id":"p2","name":"site"}],"agents":["claude","codex"]}"#
+        func mac(_ source: String, _ active: Bool, _ offer: String) -> String {
+            #"{"source":"\#(source)","active":\#(active),"seenAt":"2026-12-19T13:00:00.000Z","offer":\#(offer)}"#
+        }
+        func listing(_ macs: String...) async throws -> NiruxCloud.StartListing {
+            try await Self.phone(Server(), #"{"macs":[\#(macs.joined(separator: ","))],"starts":[]}"#).starts()
+        }
+        let ready = mac("a", true, #"{"on":true,"name":"Studio Mac","spaces":[\#(space)]}"#)
+        let found = try await listing(
+            ready, mac("b", false, #"{"on":false,"name":"Mini"}"#),
+            mac("c", false, #"{"on":true,"name":"Air","spaces":[\#(space)]}"#), mac("d", true, #"{"on":true,"name":"Pro","spaces":[]}"#)
+        )
+        #expect(found.options.map(\.source) == ["a"] && found.options.map(\.space.id) == ["s1"])
+        #expect(found.obstacles(to: nil) == [])
+        #expect(found.options[0].destination().map(found.obstacles(to:)) == [])
+        #expect(found.obstacles(to: .init(source: "c", space: "s1", place: "p1", agent: .claude)) == [.away(mac: "Air")], "another Mac is ready")
+        let none = try await listing(
+            mac("b", false, #"{"on":false,"name":"Mini"}"#),
+            mac("c", false, #"{"on":true,"name":"Air","spaces":[\#(space)]}"#), mac("d", true, #"{"on":true,"name":"Pro","spaces":[]}"#)
+        )
+        #expect(none.obstacles(to: nil) == [.off(mac: "Mini"), .away(mac: "Air"), .nothingShared(mac: "Pro")])
+        #expect(try await listing().obstacles(to: nil) == [.noMac])
+
+        let option = try #require(found.options.first)
+        let first = PhoneStart.Destination(source: "a", space: "s1", place: "p1", agent: .claude)
+        #expect(option.destination() == first)
+        var picked = first
+        (picked.place, picked.agent) = ("p2", .codex)
+        #expect(option.destination(keeping: picked) == picked)
+        #expect(option.takes(picked))
+        picked.place = nil
+        #expect(!option.takes(picked))
+        picked.place = "gone"
+        #expect(!option.takes(picked) && option.destination(keeping: picked)?.place == "p1")
+    }
+
+    private static func asking(_ text: String = "Go") -> PhoneStart {
+        var start = PhoneStart()
+        start.destination = .init(source: "a", space: "s1", place: nil, agent: .claude)
+        start.text = text
+        return start
+    }
+
+    @Test(arguments: [
+        (nil, false), (.queued, false), (.claimed, false), (.started, false), (.uncertain, false),
+        (.refused, true), (.cancelled, true), (.expired, true)
+    ] as [(NiruxCloud.StartReceipt.State?, Bool)])
+    func anotherIDGoesOnlyOnceNothingCanComeOfTheFirst(state: NiruxCloud.StartReceipt.State?, again: Bool) {
+        var start = Self.asking()
+        let next = UUID()
+        let asked = start.ask(id: Self.id)
+        #expect(asked)
+        if let state { start.hear(.init(id: Self.id, state: state)) }
+        let askedAgain = start.ask(id: next)
+        #expect(askedAgain == again)
+        #expect(start.request?.id == (again ? next : Self.id))
+        #expect(start.text == "Go")
+    }
+
+    @Test(arguments: [(.queued, false), (.refused, true), (.expired, true), (.cancelled, false)] as [(NiruxCloud.StartReceipt.State, Bool)])
+    func aFailureStaysMarkedUntilItIsRead(state: NiruxCloud.StartReceipt.State, marked: Bool) {
+        var start = Self.asking()
+        _ = start.ask(id: Self.id)
+        start.see()
+        start.hear(.init(id: Self.id, state: state))
+        #expect(start.failedUnseen == marked)
+        start.see()
+        #expect(!start.failedUnseen)
+    }
+
+    @Test func anAnswerReadLateTakesNothingBack() {
+        var start = Self.asking()
+        _ = start.ask(id: Self.id)
+        start.hear(.init(id: UUID(), state: .refused))
+        #expect(start.receipt == nil)
+        for state in [NiruxCloud.StartReceipt.State.claimed, .queued] { start.hear(.init(id: Self.id, state: state)) }
+        #expect(start.receipt?.state == .claimed)
+        start.hear(.init(id: Self.id, state: .started, taskId: "task_1"))
+        start.hear(.init(id: Self.id, state: .started))
+        #expect(start.receipt?.taskId == "task_1")
+    }
+
+    @Test func wordsAreOnesTheServerKeeps() {
+        #expect(Self.asking(" \u{1B}One\n\ttwo\u{7} \n").words == "One\n\ttwo")
+        var start = Self.asking(String(repeating: "é", count: 8_001))
+        let long = start.ask(id: Self.id)
+        #expect(start.isTooLong && !long)
+        start.text = " \n"
+        let blank = start.ask(id: Self.id)
+        #expect(!blank)
+    }
+
+    @Test func notesFromBeforeStartsStillOpen() throws {
+        var saved = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(PhoneNotes())) as? [String: Any])
+        saved["start"] = nil
+        #expect(try JSONDecoder().decode(PhoneNotes.self, from: JSONSerialization.data(withJSONObject: saved)) == PhoneNotes())
+    }
+
+    // MARK: -
+
     @Test func aServerSaysWhetherItTakesStarts() async throws {
         func capabilities(_ body: String) async throws -> Bool? {
             try await NiruxCloudClient(server: URL(string: "https://nirux.example.com")!, token: .init(clientID: "id", clientSecret: "secret")) {
