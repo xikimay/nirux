@@ -1356,7 +1356,7 @@ final class AgentWakeFlowTests: XCTestCase {
             let kept = try keptAgent(harness)
             let now = Date().timeIntervalSince1970
             kept.task.prInfo = Self.pullRequest(.open)
-            shell.mergeQueueLockFolder = URL(fileURLWithPath: harness.root).appendingPathComponent("locks")
+            guard shell.mergeQueueLockFolder.path.hasPrefix(harness.root + "/") else { return XCTFail("the Mac's own locks") }
             let queue = shell.mergeQueue(projectID: kept.task.profileID, repository: MQ.widgets)
             var engine = MergeQueue.Engine(settings: MQ.settings(), entries: [MQ.entry(4, head: MQ.sha("a"))])
             _ = engine.handle(.start, now: 0)
@@ -1818,7 +1818,6 @@ final class AgentWakeFlowTests: XCTestCase {
             XCTAssertTrue(requests.isEmpty, "a Mission handoff owns the queue")
             shell.missionWaits.codexQueuing.remove(column.id)
             task.prInfo = Self.pullRequest(.open)
-            shell.mergeQueueLockFolder = URL(fileURLWithPath: harness.root).appendingPathComponent("locks")
             let lock = try XCTUnwrap(MergeQueueLock.acquire(repository: MQ.widgets, folder: shell.mergeQueueLockFolder))
             XCTAssertEqual(shell.wake(task, now: look.at, snapshot: ProcessSnapshot()), .hold)
             XCTAssertTrue(requests.isEmpty)
