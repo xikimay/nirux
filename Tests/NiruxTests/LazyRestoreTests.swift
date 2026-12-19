@@ -887,9 +887,9 @@ final class LazyRestoreTests: XCTestCase {
         let pressed = SidebarHitRegion.deferredAgentResume(workspaceIndex: 2, columnIndex: 1, columnID: agent.columnID)
         let other = SidebarHitRegion.deferredAgentResume(workspaceIndex: 2, columnIndex: 1, columnID: UUID())
         func click(_ released: SidebarHitRegion?) -> SidebarDeferredResumeClick? {
-            SidebarView.deferredResumeClick(
+            SidebarView.deferredResumeClick(SidebarButtonClick(
                 pressed: pressed, released: released, clickCount: 1, armedAtPress: true, armedAtRelease: true
-            )
+            ))
         }
         XCTAssertEqual(click(pressed), SidebarDeferredResumeClick(workspaceIndex: 2, columnIndex: 1, columnID: agent.columnID))
         XCTAssertNil(click(other), "released on another column's button")

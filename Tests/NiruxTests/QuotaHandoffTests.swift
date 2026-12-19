@@ -98,7 +98,9 @@ final class QuotaHandoffTests: XCTestCase {
             .handoffOffer(workspaceIndex: index, offer: SidebarHandoffOffer(workspaceID: "ws", handoff: full, step: step))
         }
         func click(_ released: SidebarHitRegion) -> Int? {
-            SidebarView.handoffClick(pressed: region(.now), released: released, clickCount: 1, armedAtPress: true, armedAtRelease: true)?.workspaceIndex
+            SidebarView.handoffClick(SidebarButtonClick(
+                pressed: region(.now), released: released, clickCount: 1, armedAtPress: true, armedAtRelease: true
+            ))?.workspaceIndex
         }
         XCTAssertEqual(click(region(.now, index: 2)), 2, "wherever its row moved")
         XCTAssertNil(click(region(.queued)), "its button became Cancel meanwhile")

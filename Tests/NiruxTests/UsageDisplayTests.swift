@@ -61,7 +61,9 @@ final class UsageDisplayTests: XCTestCase {
 
         let compact = SidebarHitRegion.contextOffer(workspaceIndex: 0, columnIndex: 0, offer: offer, choice: .compact)
         func click(_ released: SidebarHitRegion?, count: Int = 1) -> SidebarContextOfferClick? {
-            SidebarView.contextOfferClick(pressed: compact, released: released, clickCount: count, armedAtPress: true, armedAtRelease: true)
+            SidebarView.contextOfferClick(SidebarButtonClick(
+                pressed: compact, released: released, clickCount: count, armedAtPress: true, armedAtRelease: true
+            ))
         }
         XCTAssertEqual(click(compact), SidebarContextOfferClick(workspaceIndex: 0, columnIndex: 0, choice: .compact))
         XCTAssertNil(click(.contextOffer(workspaceIndex: 0, columnIndex: 0, offer: offer, choice: .freshStart)), "released on the other")
@@ -312,7 +314,9 @@ final class UsageDisplayTests: XCTestCase {
 
         let keepGoing = SidebarHitRegion.budgetChoice(workspaceIndex: 0, offer: offer, choice: .keepGoing)
         func click(_ released: SidebarHitRegion?) -> SidebarBudgetClick? {
-            SidebarView.budgetChoiceClick(pressed: keepGoing, released: released, clickCount: 1, armedAtPress: true, armedAtRelease: true)
+            SidebarView.budgetChoiceClick(SidebarButtonClick(
+                pressed: keepGoing, released: released, clickCount: 1, armedAtPress: true, armedAtRelease: true
+            ))
         }
         XCTAssertEqual(click(keepGoing), SidebarBudgetClick(workspaceID: "ws", choice: .keepGoing))
         XCTAssertNil(click(.budgetChoice(workspaceIndex: 0, offer: offer, choice: .close)), "released on another")

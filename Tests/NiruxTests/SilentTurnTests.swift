@@ -473,7 +473,9 @@ final class SilentTurnTests: XCTestCase {
         XCTAssertEqual(800 - result.bottomY, SidebarExpandedMetrics.workspaceHeight(for: info, sidebarWidth: 260, now: Date()), accuracy: 0.5)
 
         func click(released: SidebarHitRegion?, count: Int = 1) -> SidebarInterruptClick? {
-            SidebarView.interruptClick(pressed: region, released: released, clickCount: count, armedAtPress: true, armedAtRelease: true)
+            SidebarView.interruptClick(SidebarButtonClick(
+                pressed: region, released: released, clickCount: count, armedAtPress: true, armedAtRelease: true
+            ))
         }
         XCTAssertEqual(click(released: region), SidebarInterruptClick(workspaceIndex: 0, columnIndex: 0, since: 100))
         XCTAssertNil(click(released: .agentInterrupt(workspaceIndex: 0, columnIndex: 0, since: 900)), "another silence came there")

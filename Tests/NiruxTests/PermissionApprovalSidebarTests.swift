@@ -440,10 +440,10 @@ final class PermissionApprovalSidebarTests: XCTestCase {
         func decides(
             _ released: SidebarHitRegion?, clicks: Int = 1, armedAtPress: Bool = true, armedAtRelease: Bool = true
         ) -> Bool {
-            SidebarView.approvalClickDecision(
+            SidebarView.approvalClickDecision(SidebarButtonClick(
                 pressed: allow, released: released, clickCount: clicks,
                 armedAtPress: armedAtPress, armedAtRelease: armedAtRelease
-            ) != nil
+            )) != nil
         }
         XCTAssertTrue(decides(allow))
         XCTAssertFalse(decides(deny), "released on the other button")
@@ -453,9 +453,9 @@ final class PermissionApprovalSidebarTests: XCTestCase {
         XCTAssertFalse(decides(allow, clicks: 2), "second click of a double click")
         XCTAssertFalse(decides(allow, armedAtPress: false))
         XCTAssertFalse(decides(allow, armedAtRelease: false), "moved during the press")
-        let decision = SidebarView.approvalClickDecision(
+        let decision = SidebarView.approvalClickDecision(SidebarButtonClick(
             pressed: allow, released: moved, clickCount: 1, armedAtPress: true, armedAtRelease: true
-        )
+        ))
         XCTAssertEqual(decision?.workspaceIndex, 0, "the indices where it was released")
         XCTAssertEqual(decision?.columnIndex, 3)
     }

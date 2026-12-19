@@ -720,9 +720,9 @@ final class SidebarTaskRowTests: XCTestCase {
         func click(
             _ released: SidebarHitRegion?, clicks: Int = 1, armedAtPress: Bool = true, armedAtRelease: Bool = true
         ) -> SidebarMissionAnswerClick? {
-            SidebarView.missionAnswerClick(
+            SidebarView.missionAnswerClick(SidebarButtonClick(
                 pressed: accept, released: released, clickCount: clicks, armedAtPress: armedAtPress, armedAtRelease: armedAtRelease
-            )
+            ))
         }
         XCTAssertEqual(click(moved), SidebarMissionAnswerClick(workspaceIndex: 0, columnIndex: 3, questionID: "q", accepts: true))
         XCTAssertEqual(SidebarView.armedButtonKey(for: accept), SidebarView.armedButtonKey(for: moved), "the same button wherever it is")
