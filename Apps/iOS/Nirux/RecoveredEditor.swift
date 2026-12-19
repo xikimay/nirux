@@ -54,7 +54,7 @@ struct RecoveredEditor: View {
 
     private func composer(_ draft: PhoneNotes.RecoveredDraft) -> some View {
         let state = ThreadState(owner: .mac, status: live.status, waits: [], target: list.recoveredTarget(message),
-                                selection: .direct(draft.address)) { $0.answered }
+                                selection: .direct(draft.address), dialogOnMac: live.hasTerminalDialog(in: list)) { $0.answered }
         let submit = {
             guard state.available, photos.wrappedValue.canSend(draft.text),
                   live.status != .stopped || draft.address.mode == .resume else { return }
@@ -67,7 +67,8 @@ struct RecoveredEditor: View {
             choose: { _ in }, viewQuestion: nil,
             action: draft.address.mode == .resume ? .resumeAndSend(submit) : .send(submit)
         ) {
-            ReplyPhotoPicker(photos: photos, support: .localDraft, notes: list.notes, activation: message.activation)
+            ReplyPhotoPicker(photos: photos, support: .localDraft, notes: list.notes, activation: message.activation,
+                             shown: !state.dialogOnMac)
         }
     }
 }

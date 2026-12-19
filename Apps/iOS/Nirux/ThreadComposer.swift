@@ -31,7 +31,7 @@ struct ThreadComposer<Picker: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             feedback
-            if state.input == .readOnly {
+            if state.input == .readOnly || state.dialogOnMac {
                 HStack {
                     availability.frame(maxWidth: .infinity, alignment: .leading)
                     jumpToLatest
@@ -64,6 +64,8 @@ struct ThreadComposer<Picker: View>: View {
                     if destination == nil, let navigation, navigation.reading != .latest { Spacer(minLength: 0) }
                     jumpToLatest
                 }
+            }
+            if state.input != .readOnly {
                 editor
             }
         }
@@ -100,7 +102,7 @@ struct ThreadComposer<Picker: View>: View {
 
     @ViewBuilder private var feedback: some View {
         let photoProblem = photos.missing.isEmpty ? photos.preparation.failure : String(localized: "This draft has missing photos.")
-        let unavailable = state.available || state.input == .readOnly ? nil : String(localized: "This destination is no longer available.")
+        let unavailable = state.available || state.dialogOnMac || state.input == .readOnly ? nil : String(localized: "This destination is no longer available.")
         let reason = notice ?? (leadReadOnly && state.input != .readOnly ? ReplyAvailability.readOnly.notice : unavailable)
         if let message = reason ?? photoProblem ?? note {
             Button { showingProblem = true } label: {
@@ -139,6 +141,8 @@ struct ThreadComposer<Picker: View>: View {
                 switch state.activity {
                 case _ where leadReadOnly:
                     notice("Read-only for now", detail: "Check the Lead on your Mac.", compact: "Read-only")
+                case _ where state.dialogOnMac:
+                    notice("Waiting for you on your Mac", detail: "Answer in the agent’s terminal.", compact: "Answer on your Mac")
                 case .received:
                     notice("Answer received", detail: "Waiting for the agent to read it.", compact: "Answer received")
                 case .stopped:
@@ -173,7 +177,7 @@ struct ThreadComposer<Picker: View>: View {
 
     private var editor: some View {
         VStack(spacing: 6) {
-            if let quote = ThreadQuote.prefix(in: draft) {
+            if !state.dialogOnMac, let quote = ThreadQuote.prefix(in: draft) {
                 HStack {
                     Text(quote.dropFirst(2).trimmingCharacters(in: .newlines))
                         .font(.subheadline)
@@ -186,43 +190,13 @@ struct ThreadComposer<Picker: View>: View {
                 .padding(.leading, 10)
                 .overlay(alignment: .leading) { Capsule().fill(.tint).frame(width: 3) }
             }
-            ReplyPhotoThumbnails(photos: $photos).disabled(sending)
+            if !state.dialogOnMac { ReplyPhotoThumbnails(photos: $photos).disabled(sending) }
             HStack(alignment: .bottom, spacing: 8) {
+                // Why: it stays through a dialog on the Mac, which must not end the photos it loads.
                 picker().id(state.reply?.id).disabled(sending)
-                if typing {
-                    Button("Hide keyboard", systemImage: "keyboard.chevron.compact.down") { typing = false }
-                        .labelStyle(.tapTarget)
-                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                }
-                let label: LocalizedStringKey = state.reply == nil ? "New message" : "Reply"
-                let prompt = size.isAccessibilitySize ? Text(label).font(.caption) : nil
-                let lines = size.isAccessibilitySize || !photos.pictures.isEmpty ? 2 : 4
-                TextField(label, text: message, prompt: prompt, axis: .vertical)
-                    .focused($typing)
-                    .disabled(sending)
-                    .lineLimit(1...(typing && size.isAccessibilitySize ? 1 : lines))
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                    .glassEffect(in: .rect(cornerRadius: 22))
-                switch action {
-                case .resumeAndSend: EmptyView()
-                case .sending, .send:
-                    Button {
-                        if case .send(let send) = action { send() }
-                    } label: {
-                        if sending { ProgressView() } else { Image(systemName: "arrow.up") }
-                    }
-                    .accessibilityLabel(state.reply == nil ? "Send message" : "Send reply")
-                    .font(.body.weight(.semibold))
-                    .buttonStyle(.glassProminent)
-                    .foregroundStyle(scheme == .dark ? Color.black : Color.white)
-                    .buttonBorderShape(.circle)
-                    .controlSize(.large)
-                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                    .disabled(!state.available || notice != nil || sending || !photos.canSend(draft))
-                }
+                if !state.dialogOnMac { writing }
             }
-            if case .resumeAndSend(let resume) = action {
+            if !state.dialogOnMac, case .resumeAndSend(let resume) = action {
                 Button(action: resume) {
                     Label("Resume and send", systemImage: "play.fill")
                         .lineLimit(1)
@@ -233,6 +207,41 @@ struct ThreadComposer<Picker: View>: View {
                 .foregroundStyle(scheme == .dark ? Color.black : Color.white)
                 .disabled(!state.available || !photos.canSend(draft))
             }
+        }
+    }
+
+    @ViewBuilder private var writing: some View {
+        if typing {
+            Button("Hide keyboard", systemImage: "keyboard.chevron.compact.down") { typing = false }
+                .labelStyle(.tapTarget)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        }
+        let label: LocalizedStringKey = state.reply == nil ? "New message" : "Reply"
+        let prompt = size.isAccessibilitySize ? Text(label).font(.caption) : nil
+        let lines = size.isAccessibilitySize || !photos.pictures.isEmpty ? 2 : 4
+        TextField(label, text: message, prompt: prompt, axis: .vertical)
+            .focused($typing)
+            .disabled(sending)
+            .lineLimit(1...(typing && size.isAccessibilitySize ? 1 : lines))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .glassEffect(in: .rect(cornerRadius: 22))
+        switch action {
+        case .resumeAndSend: EmptyView()
+        case .sending, .send:
+            Button {
+                if case .send(let send) = action { send() }
+            } label: {
+                if sending { ProgressView() } else { Image(systemName: "arrow.up") }
+            }
+            .accessibilityLabel(state.reply == nil ? "Send message" : "Send reply")
+            .font(.body.weight(.semibold))
+            .buttonStyle(.glassProminent)
+            .foregroundStyle(scheme == .dark ? Color.black : Color.white)
+            .buttonBorderShape(.circle)
+            .controlSize(.large)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .disabled(!state.available || notice != nil || sending || !photos.canSend(draft))
         }
     }
 }

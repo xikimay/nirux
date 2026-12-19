@@ -9,7 +9,7 @@ final class PhoneThreadTests: XCTestCase {
     private func state(
         _ status: NiruxCloud.Status?, owner: NiruxCloud.Side = .mac, waits: [NiruxCloud.Wait] = [], sent: Set<String> = []
     ) -> ThreadState {
-        ThreadState(owner: owner, status: status, waits: waits) { $0.answered || sent.contains($0.id) }
+        ThreadState(owner: owner, status: status, waits: waits, dialogOnMac: false) { $0.answered || sent.contains($0.id) }
     }
 
     func testQuoteUsesOneLineAndPreservesTheExistingDraft() throws {
@@ -61,14 +61,14 @@ final class PhoneThreadTests: XCTestCase {
     func testQuietOrHiddenTurnKeepsLegacyDeliveryAndDirectInputWithoutARequestOrReceipt() {
         let target = NiruxCloud.DirectTarget(target: UUID(), mode: .send)
         for owner: NiruxCloud.Side in [.mac, .cloud] {
-            let state = ThreadState(owner: owner, status: .idle, waits: [question], suggests: { _ in false }) { $0.answered }
+            let state = ThreadState(owner: owner, status: .idle, waits: [question], dialogOnMac: false, suggests: { _ in false }) { $0.answered }
             XCTAssertEqual(state.activity, .idle)
             XCTAssertNil(state.question)
             XCTAssertEqual(state.input, owner == .mac ? .reply(question) : .message)
             XCTAssertTrue(state.available)
         }
         let direct = ThreadState(owner: .mac, status: .idle, waits: [question, permission], target: target,
-                                 suggests: { _ in false }) { $0.answered }
+                                 dialogOnMac: false, suggests: { _ in false }) { $0.answered }
         XCTAssertEqual(direct.activity, .asking)
         XCTAssertNil(direct.question)
         XCTAssertEqual(direct.input, .direct(target))
@@ -76,29 +76,37 @@ final class PhoneThreadTests: XCTestCase {
 
     func testPinnedMessageAndReplyNeverSwitchWhenQuestionsArriveOrClose() {
         let target = NiruxCloud.DirectTarget(target: UUID(), mode: .send)
-        let active = ThreadState(owner: .mac, status: .working, waits: [permission, question], target: target) { $0.answered }
+        let active = ThreadState(owner: .mac, status: .working, waits: [permission, question], target: target, dialogOnMac: false) { $0.answered }
         XCTAssertEqual(active.input, .direct(target))
         XCTAssertEqual(active.question, question)
         XCTAssertNil(active.reply)
-        let closed = ThreadState(owner: .mac, status: .idle, waits: [], target: target, selection: .reply(question)) { $0.answered }
+        let closed = ThreadState(owner: .mac, status: .idle, waits: [], target: target, selection: .reply(question), dialogOnMac: false) { $0.answered }
         XCTAssertEqual(closed.input, .reply(question))
         XCTAssertFalse(closed.available)
         XCTAssertEqual(closed.free, .direct(target))
-        let moved = ThreadState(owner: .cloud, status: .idle, waits: [question], selection: active.input) { $0.answered }
+        let moved = ThreadState(owner: .cloud, status: .idle, waits: [question], selection: active.input, dialogOnMac: false) { $0.answered }
         XCTAssertFalse(moved.available)
         XCTAssertEqual(moved.input, .direct(target))
         let changed = NiruxCloud.DirectTarget(target: UUID(), mode: .send)
-        let other = ThreadState(owner: .mac, status: .idle, waits: [], target: changed, selection: active.input) { $0.answered }
+        let other = ThreadState(owner: .mac, status: .idle, waits: [], target: changed, selection: active.input, dialogOnMac: false) { $0.answered }
         XCTAssertFalse(other.available)
         XCTAssertEqual(other.input, active.input)
     }
 
+    func testADialogInTheTerminalAsksButTakesNothingFromThePhone() {
+        let target = NiruxCloud.DirectTarget(target: UUID(), mode: .send)
+        let dialog = ThreadState(owner: .mac, status: .needsYou, waits: [], target: target, dialogOnMac: true) { $0.answered }
+        XCTAssertEqual(dialog.activity, .asking)
+        XCTAssertEqual(dialog.input, .direct(target), "the draft stays with its destination")
+        XCTAssertFalse(dialog.available)
+    }
+
     func testStoppedMacNeedsExplicitResumeOnTheProvenConversation() {
         let target = NiruxCloud.DirectTarget(target: UUID(), mode: .send)
-        let stale = ThreadState(owner: .mac, status: .stopped, waits: [question], target: target) { $0.answered }
+        let stale = ThreadState(owner: .mac, status: .stopped, waits: [question], target: target, dialogOnMac: false) { $0.answered }
         XCTAssertEqual(stale.input, .readOnly)
         let resume = NiruxCloud.DirectTarget(target: target.target, mode: .resume)
-        let ready = ThreadState(owner: .mac, status: .stopped, waits: [], target: resume, selection: .direct(target)) { $0.answered }
+        let ready = ThreadState(owner: .mac, status: .stopped, waits: [], target: resume, selection: .direct(target), dialogOnMac: false) { $0.answered }
         XCTAssertEqual(ready.input, .direct(resume))
         XCTAssertTrue(ready.available)
     }

@@ -14,6 +14,12 @@ extension NiruxCloud {
         public let question: Wait?
         public let mayHaveLocalDialog: Bool
 
+        /// Only the Mac can answer what the agent asks now. The Mac says `idle` when Antigravity's turn
+        /// ends, so its `needsYou` without a wait is a dialog; Claude's and Codex's can be a turn's end.
+        public func hasTerminalDialog(agent: String?, owner: Side, status: Status?) -> Bool {
+            agent == Agent.agy.rawValue && owner == .mac && status == .needsYou && waits.isEmpty
+        }
+
         public init(_ journal: [Entry]) {
             let open = Set(openWaits(journal))
             let answered = Set(journal.compactMap { entry -> String? in
