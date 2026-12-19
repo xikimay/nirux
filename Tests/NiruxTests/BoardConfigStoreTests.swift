@@ -336,6 +336,7 @@ final class BoardConfigStoreTests: XCTestCase {
 
         let copy = try XCTUnwrap(try store.save(config).get())
         XCTAssertEqual(try String(contentsOf: copy, encoding: .utf8), original)
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: copy.path)[.posixPermissions] as? Int, 0o600)
         XCTAssertTrue(copy.lastPathComponent.hasPrefix("board.corrupt."))
         XCTAssertEqual(copy.pathExtension, "json")
         XCTAssertEqual(copy.deletingLastPathComponent().standardizedFileURL, folder.standardizedFileURL)
