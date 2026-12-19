@@ -7,7 +7,7 @@ import AppKit
 /// (`chosenRequest`); Escape closes it. Answers are clicks only. The shell
 /// hosts it under the command bar (`openInbox`, a `RequestPanel`) and feeds
 /// it at each sidebar refresh.
-final class RequestInboxView: NSView {
+final class RequestInboxView: NSView, GlassBacked {
     static let width: CGFloat = 372
     static let headerHeight: CGFloat = 34
 
@@ -18,22 +18,11 @@ final class RequestInboxView: NSView {
     var onOpenTask: ((WaitingRequest) -> Void)?
     var onClose: (() -> Void)?
 
-    var level: InterfaceTransparency {
-        get { glass.level }
-        set { glass.level = newValue }
-    }
-    /// Turns the picked level into the one drawn (the shell's, so that the
-    /// window and its chrome agree).
-    var resolveLevel: @MainActor (InterfaceTransparency) -> InterfaceTransparency {
-        get { glass.resolveLevel }
-        set { glass.resolveLevel = newValue }
-    }
-
     private(set) var requests: [WaitingRequest] = []
     private(set) var chosenID: String?
     var chosenRequest: WaitingRequest? { requests.first { $0.id == chosenID } }
 
-    private let glass: GlassView
+    let glass: GlassView
     let titleLabel = NSTextField(labelWithString: "Waiting for you")
     let countLabel = NSTextField(labelWithString: "")
     let key = KeyCap("⌘J")

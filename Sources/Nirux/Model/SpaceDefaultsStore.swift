@@ -67,14 +67,7 @@ struct SpaceDefaultsStore: Sendable {
     // MARK: - Loading
 
     struct Loaded: Equatable, Sendable {
-        enum Status: Equatable, Sendable {
-            case missing
-            case loaded
-            /// Not JSON this build can read: a save copies it aside first.
-            case unreadable
-            /// This build never writes it.
-            case readOnly(ReadOnlyReason)
-        }
+        typealias Status = SpaceFileStatus<ReadOnlyReason>
 
         var defaults: SpaceDefaults
         var status: Status
@@ -105,7 +98,7 @@ struct SpaceDefaultsStore: Sendable {
         }
     }
 
-    enum ReadOnlyReason: Equatable, Sendable {
+    enum ReadOnlyReason: SpaceFileReadOnlyReason {
         case newerSchema(Int)
         /// Keys, or values of known keys, this build doesn't know.
         case unknownSettings([String])
@@ -167,13 +160,14 @@ struct SpaceDefaultsStore: Sendable {
         guard let top = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               var defaults = try? JSONDecoder().decode(SpaceDefaults.self, from: data)
         else { return Loaded(defaults: unreadDefaults, status: .unreadable, contents: data) }
-        let unknown = unknownSettings(in: top, decoded: defaults)
-        for item in SpaceDefaults.switches where defaults[keyPath: item.key] == nil
-            && top[item.name.rawValue].map({ !($0 is NSNull) }) == true {
+        // A null sets nothing, as a missing key.
+        let set = top.filter { !($0.value is NSNull) }
+        let unknown = unknownSettings(in: top, set: set, decoded: defaults)
+        for item in SpaceDefaults.switches where defaults[keyPath: item.key] == nil && set[item.name.rawValue] != nil {
             defaults[keyPath: item.key] = item.safe
         }
         // An hour it can't read: off, as a switch it can't read.
-        if top["leadDailyPassHour"].map({ !($0 is NSNull) }) == true, defaults.leadDailyPassHour == nil { defaults.leadDailyPass = false }
+        if set["leadDailyPassHour"] != nil, defaults.leadDailyPassHour == nil { defaults.leadDailyPass = false }
         let readOnly: ReadOnlyReason
         if let version = top["schemaVersion"] as? NSNumber, CFGetTypeID(version) != CFBooleanGetTypeID(),
            version.doubleValue > Double(schemaVersion) {
@@ -191,37 +185,26 @@ struct SpaceDefaultsStore: Sendable {
 
     /// What a rewrite would drop: unknown keys, a mode or agent this build
     /// doesn't have, variables it can't read back as name and value.
-    private static func unknownSettings(in top: [String: Any], decoded: SpaceDefaults) -> [String] {
+    private static func unknownSettings(in top: [String: Any], set: [String: Any], decoded: SpaceDefaults) -> [String] {
         let known = Set(SpaceDefaults.CodingKeys.allCases.map(\.rawValue))
         var unknown = Set(top.keys).subtracting(known)
-        if let value = top["schemaVersion"], !(value is NSNull) {
+        if let value = set["schemaVersion"] {
             let number = value as? NSNumber
             if number == nil || CFGetTypeID(value as CFTypeRef) == CFBooleanGetTypeID() || number?.doubleValue != Double(schemaVersion) {
                 unknown.insert("schemaVersion")
             }
         }
-        if top["agent"].map({ !($0 is NSNull) }) == true, decoded.agent == nil { unknown.insert("agent") }
-        if top["leadAgent"].map({ !($0 is NSNull) }) == true, decoded.leadAgent == nil { unknown.insert("leadAgent") }
-        if top["claudeLaunchMode"].map({ !($0 is NSNull) }) == true, decoded.claudeLaunchMode == nil {
-            unknown.insert("claudeLaunchMode")
-        }
-        if top["codexLaunchMode"].map({ !($0 is NSNull) }) == true, decoded.codexLaunchMode == nil {
-            unknown.insert("codexLaunchMode")
-        }
-        if top["agyLaunchMode"].map({ !($0 is NSNull) }) == true, decoded.agyLaunchMode == nil {
-            unknown.insert("agyLaunchMode")
-        }
-        for item in SpaceDefaults.switches where decoded[keyPath: item.key] == nil
-            && top[item.name.rawValue].map({ !($0 is NSNull) }) == true {
-            unknown.insert(item.name.rawValue)
-        }
-        if top["leadDailyPassHour"].map({ !($0 is NSNull) }) == true, decoded.leadDailyPassHour == nil { unknown.insert("leadDailyPassHour") }
-        if top["taskBudget"].map({ !($0 is NSNull) }) == true, decoded.taskBudget == nil { unknown.insert("taskBudget") }
-        if top["cloudLeadProfileID"].map({ !($0 is NSNull) }) == true, decoded.cloudLeadProfileID == nil { unknown.insert("cloudLeadProfileID") }
+        let unread: [(key: SpaceDefaults.CodingKeys, isUnread: Bool)] = [
+            (.agent, decoded.agent == nil), (.leadAgent, decoded.leadAgent == nil),
+            (.claudeLaunchMode, decoded.claudeLaunchMode == nil), (.codexLaunchMode, decoded.codexLaunchMode == nil),
+            (.agyLaunchMode, decoded.agyLaunchMode == nil), (.leadDailyPassHour, decoded.leadDailyPassHour == nil),
+            (.taskBudget, decoded.taskBudget == nil), (.cloudLeadProfileID, decoded.cloudLeadProfileID == nil)
+        ] + SpaceDefaults.switches.map { ($0.name, decoded[keyPath: $0.key] == nil) }
+        for (key, isUnread) in unread where isUnread && set[key.rawValue] != nil { unknown.insert(key.rawValue) }
         for key in [SpaceDefaults.CodingKeys.claudeAllow, .claudeEnvironment] {
-            if let value = top[key.rawValue], !(value is NSNull), !(value is [String]) { unknown.insert(key.rawValue) }
+            if let value = set[key.rawValue], !(value is [String]) { unknown.insert(key.rawValue) }
         }
-        if let variables = top["environment"], !(variables is NSNull) {
+        if let variables = set["environment"] {
             let entries = variables as? [Any] ?? []
             let readable = entries.allSatisfy { entry in
                 guard let object = entry as? [String: Any] else { return false }
@@ -236,7 +219,7 @@ struct SpaceDefaultsStore: Sendable {
 
     // MARK: - Saving
 
-    enum SaveError: Error, Equatable {
+    enum SaveError: SpaceFileSaveError, Equatable {
         /// The file isn't what was loaded: another Nirux saved it since.
         case changedSinceLoaded
         case readOnly(ReadOnlyReason)
@@ -262,64 +245,12 @@ struct SpaceDefaultsStore: Sendable {
     /// a file changed since is left alone; a read-only one always is; an
     /// unreadable one is copied aside first.
     func save(_ defaults: SpaceDefaults, replacing expected: Loaded? = nil) -> Result<Loaded, SaveError> {
-        let current = RegularFileRead.read(fileURL, maxBytes: Self.maxFileBytes)
-        if let expected, current.contents != expected.contents {
-            return .failure(.changedSinceLoaded)
-        }
-        var copy: URL?
-        switch current {
-        case .missing:
-            break
-        case .notARegularFile:
-            return .failure(.readOnly(.notARegularFile))
-        case .tooLarge:
-            return .failure(.readOnly(.tooLarge))
-        case .unreadableBytes:
-            switch setAside(nil) {
-            case .success(let url): copy = url
-            case .failure(let error): return .failure(error)
-            }
-        case .data(let data):
-            switch Self.decode(data).status {
-            case .readOnly(let reason):
-                return .failure(.readOnly(reason))
-            case .unreadable:
-                switch setAside(data) {
-                case .success(let url): copy = url
-                case .failure(let error): return .failure(error)
-                }
-            case .missing, .loaded:
-                break
-            }
-        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        do {
-            var data = try encoder.encode(defaults)
-            data.append(0x0A)
-            try PrivateFileWrite.write(data, to: fileURL)
-            return .success(Loaded(defaults: defaults, status: .loaded, contents: data))
-        } catch {
-            if let copy { try? FileManager.default.removeItem(at: copy) }
-            NiruxDebugLog.log("SpaceDefaultsStore: could not save \(fileURL.path): \(error)")
-            return .failure(.couldNotWrite(error.localizedDescription))
-        }
-    }
-
-    private func setAside(_ data: Data?) -> Result<URL, SaveError> {
-        let stamp = Int(Date().timeIntervalSince1970)
-        let copy = fileURL.deletingLastPathComponent()
-            .appendingPathComponent("defaults.corrupt.\(stamp)-\(UUID().uuidString.prefix(8)).json")
-        do {
-            if let data {
-                try PrivateFileWrite.write(data, to: copy)
-            } else {
-                try FileManager.default.copyItem(at: fileURL, to: copy)
-                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: copy.path)
-            }
-            return .success(copy)
-        } catch {
-            return .failure(.couldNotSetAside(error.localizedDescription))
-        }
+        return SpaceFile(url: fileURL, maxBytes: Self.maxFileBytes).replace(
+            when: { expected == nil || $0 == expected?.contents },
+            status: { Self.decode($0).status },
+            encode: { try encoder.encode(defaults) }
+        ).map { Loaded(defaults: defaults, status: .loaded, contents: $0.data) }
     }
 }

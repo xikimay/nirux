@@ -53,7 +53,7 @@ extension ReadoutContent {
 /// The readout's view: a glass capsule as tall as the command bar, one
 /// button from edge to edge, holding the cup and the rings. The cup alone
 /// stands bare, as it did before the rings.
-final class ReadoutCapsule: NSView {
+final class ReadoutCapsule: NSView, GlassBacked {
     static let unfoldKey = "nirux.readout.unfold"
     static let unfoldDuration: CFTimeInterval = 0.28
     static let bareCupWidth: CGFloat = 30
@@ -74,14 +74,6 @@ final class ReadoutCapsule: NSView {
         var views: [NSView] { [ring, name, phrase] }
     }
 
-    var level: InterfaceTransparency {
-        get { glass.level }
-        set { glass.level = newValue }
-    }
-    var resolveLevel: @MainActor (InterfaceTransparency) -> InterfaceTransparency {
-        get { glass.resolveLevel }
-        set { glass.resolveLevel = newValue }
-    }
     /// It went in or out of a window: the room it may take changed.
     var onWindowChange: (() -> Void)?
     /// Whether a ring may sweep and a phrase fade in now: the shell's
@@ -89,7 +81,7 @@ final class ReadoutCapsule: NSView {
     var animates: @MainActor () -> Bool = { false }
 
     private(set) var content = ReadoutContent()
-    private let glass: GlassView
+    let glass: GlassView
     let cup = ReadoutCapsule.makeCup()
     private let divider = NSView()
     let button = NiruxButton(title: "", kind: .quiet, focusable: true)

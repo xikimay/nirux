@@ -1,6 +1,16 @@
 import AppKit
 
 extension NSPanel {
+    /// A sheet of `size` whose content goes up to its top edge.
+    convenience init(fullHeightSheet size: NSSize) {
+        self.init(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+        isReleasedWhenClosed = false
+        titlebarAppearsTransparent = true
+        titleVisibility = .hidden
+        appearance = Theme.appearance
+        backgroundColor = Theme.Color.base
+    }
+
     /// A sheet around `content`. A panel: ⌘Z reaches its fields (see
     /// PanelTextUndo).
     static func sheet(_ content: NSView) -> NSPanel {

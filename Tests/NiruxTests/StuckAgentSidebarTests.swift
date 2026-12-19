@@ -146,10 +146,10 @@ final class StuckAgentSidebarTests: XCTestCase {
         func resumes(
             _ released: SidebarHitRegion?, clicks: Int = 1, armedAtPress: Bool = true, armedAtRelease: Bool = true
         ) -> Bool {
-            SidebarView.resumeClick(
+            SidebarView.resumeClick(SidebarButtonClick(
                 pressed: resume, released: released, clickCount: clicks,
                 armedAtPress: armedAtPress, armedAtRelease: armedAtRelease
-            ) != nil
+            )) != nil
         }
         XCTAssertTrue(resumes(resume))
         XCTAssertFalse(resumes(laterFailure), "a failure the button didn't show")
@@ -158,9 +158,9 @@ final class StuckAgentSidebarTests: XCTestCase {
         XCTAssertFalse(resumes(resume, clicks: 2))
         XCTAssertFalse(resumes(resume, armedAtPress: false))
         XCTAssertFalse(resumes(resume, armedAtRelease: false))
-        XCTAssertNil(SidebarView.approvalClickDecision(
+        XCTAssertNil(SidebarView.approvalClickDecision(SidebarButtonClick(
             pressed: resume, released: resume, clickCount: 1, armedAtPress: true, armedAtRelease: true
-        ), "Resume is no permission decision")
+        )), "Resume is no permission decision")
         XCTAssertEqual(
             SidebarView.armedButtonKey(for: resume),
             SidebarHoverTarget.resumeButtonKey(workspaceIndex: 2, columnIndex: 1, failedAt: 1_005)

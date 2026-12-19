@@ -359,6 +359,17 @@ final class BoardConfigStoreTests: XCTestCase {
         XCTAssertEqual(try folderEntries(), ["board.json"])
     }
 
+    /// The copy goes when the file it was made for stays.
+    func testAFailedSaveKeepsTheUnreadableFileAndNoCopy() throws {
+        try write("not json")
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: fileURL.path)
+        defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: fileURL.path) }
+
+        guard case .failure(.couldNotWrite) = store.save(config) else { return XCTFail("replaced a locked file") }
+        XCTAssertEqual(try contents(), "not json")
+        XCTAssertEqual(try folderEntries(), ["board.json"])
+    }
+
     func testAFileWhoseBytesCantBeReadIsNeverReplaced() throws {
         try write("{}")
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: fileURL.path)

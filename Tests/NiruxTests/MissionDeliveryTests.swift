@@ -1227,7 +1227,9 @@ final class MissionDeliveryTests: XCTestCase {
                        SidebarExpandedMetrics.actionLineHeight + SidebarExpandedMetrics.buttonHeight, "the line, then the button's row")
 
         func click(released: SidebarHitRegion?, count: Int = 1) -> SidebarTypeNowClick? {
-            SidebarView.typeNowClick(pressed: region, released: released, clickCount: count, armedAtPress: true, armedAtRelease: true)
+            SidebarView.typeNowClick(SidebarButtonClick(
+                pressed: region, released: released, clickCount: count, armedAtPress: true, armedAtRelease: true
+            ))
         }
         XCTAssertEqual(click(released: region), SidebarTypeNowClick(workspaceIndex: 2, columnIndex: 0, since: 500))
         XCTAssertNil(click(released: .missionTypeNow(workspaceIndex: 2, columnIndex: 0, since: 900)), "other messages came there")
