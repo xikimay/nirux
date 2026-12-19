@@ -2106,6 +2106,47 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
         }
     }
 
+    /// Claude Code's offer beside its prompt would take an answer or a
+    /// message from the phone: neither goes in while it is there, and the
+    /// answer's row keeps Paste it, which shows the terminal first.
+    func testClaudesOfferHoldsWhatThePhoneSends() throws {
+        try withClaudeTask { harness, task, cloud, worker in
+            cloud.version = 7
+            cloud.direct = true
+            let shell = harness.shell
+            let pty = try XCTUnwrap(task.columns.first?.pty)
+            let index = try XCTUnwrap(shell.workspaces.firstIndex { $0 === task })
+            shell.switchToWorkspace(index)
+            harness.waitUntil("its terminal") { TerminalScreenText.activeScreen(pty.terminalSession) != nil }
+            try RecordedClaudeScreen.named("offer narrow 28").draw(on: pty.terminalSession)
+            harness.waitUntil("the offer drawn") { pty.showsClaudeOffer }
+            let wait = try question(in: task, harness, cloud)
+            cloud.directText = "Check my notebook"
+            let polls = cloud.polls
+            harness.waitUntil("its terminal quiet, its turn still the last") {
+                pty.acceptsQuickAnswer(to: pty.agentLastTurnEndedAt, foreground: pty.foregroundProcess(snapshot: harness.shownReading()))
+            }
+            sync(harness, until: "the inbox read") { cloud.polls > polls + 1 }
+            XCTAssertEqual(cloud.takes, 0, "the message stays on the server")
+
+            cloud.directText = nil
+            let answer = cloud.answer("Renew it", to: wait)
+            waitForAnswer(answer, in: task, harness)
+            shell.syncCloudJournals(snapshot: harness.shownReading())
+            let row = try XCTUnwrap(shell.cloudAnswerWait(task, snapshot: harness.shownReading()))
+            XCTAssertEqual(row.text, "Claude’s offer holds an answer from Nirux Cloud · Paste it")
+            let link = try XCTUnwrap(row.answer)
+            shell.switchToWorkspace(try XCTUnwrap(shell.workspaces.firstIndex { $0 !== task }))
+            shell.pasteCloudAnswer(link)
+            XCTAssertTrue(shell.activeWorkspace === task, "the click shows the offer first")
+            XCTAssertEqual(task.cloudJournal?.line.runner?.toGive.first?.seq, answer)
+            XCTAssertEqual(worker.input, "")
+
+            try RecordedClaudeScreen.named("narrow 28").draw(on: pty.terminalSession)
+            sync(harness, until: "the offer gone, the answer goes in") { worker.input.contains("Renew it") }
+        }
+    }
+
     func testAPasteItLinkOnlyGivesTheAnswerShownOnThatTurn() throws {
         try withClaudeTask { harness, task, cloud, worker in
             let shell = harness.shell

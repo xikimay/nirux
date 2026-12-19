@@ -297,7 +297,16 @@ final class PtySession: @unchecked Sendable {
     }
 
     var cloudAnswerNeedsClick: Bool {
-        hasPromptDraft || state.machine.usedCloudShortcutThisTurn
+        hasPromptDraft || state.machine.usedCloudShortcutThisTurn || showsClaudeOffer
+    }
+
+    /// See `ClaudePromptScreen`.
+    var showsClaudeOffer: Bool { claudePromptScreen?.showsOffer == true }
+
+    /// Nil when its terminal has no surface yet, or shows no prompt box of
+    /// Claude Code's that Nirux knows.
+    private var claudePromptScreen: ClaudePromptScreen? {
+        TerminalScreenText.activeScreen(terminalSession).flatMap(ClaudePromptScreen.init)
     }
 
     func acceptsCloudAnswer(to turn: TimeInterval, foreground: ForegroundProcess, clicked: Bool) -> Bool {
@@ -307,7 +316,7 @@ final class PtySession: @unchecked Sendable {
         if clicked { return state.machine.canAnswerTurn(turn, foreground: foreground) }
         return !state.machine.usedCloudShortcutThisTurn && state.machine.acceptsQuickAnswer(
             to: turn, foreground: foreground, now: state.now.timeIntervalSince1970
-        )
+        ) && !showsClaudeOffer
     }
 
     /// Types a prompt the user's click sends into this agent (see
@@ -804,6 +813,8 @@ final class PtySession: @unchecked Sendable {
     /// its prompt (see `ClaudeSessionRecord.Reading.allowsTypingOnSight`).
     /// `record`: how to read the session record of a `claude` with no
     /// prompt yet (a check's own reading, between checks).
+    /// The prompt its hooks call free is then looked at on its screen
+    /// (`ClaudePromptScreen`), unless the user did (`seenByUser`).
     func missionPromptRefusal(
         runningSince: TimeInterval, snapshot: ProcessSnapshot, seenByUser: Bool = false,
         agent: CodingAgent = .claude, now: TimeInterval = Date().timeIntervalSince1970,
@@ -811,11 +822,14 @@ final class PtySession: @unchecked Sendable {
     ) -> AgentPromptRefusal? {
         guard !hasExited else { return .noClaude }
         readTranscriptPrompts()
-        return state.machine.promptRefusal(
+        let refusal = state.machine.promptRefusal(
             foreground: foregroundProcess(snapshot: snapshot), runningSince: runningSince, seenByUser: seenByUser, agent: agent
         ) {
             seenByUser ? record($0).allowsTypingOnSight(of: $0, now: now) : record($0).showsIdlePrompt(of: $0, now: now)
         }
+        guard refusal == nil, agent == .claude, !seenByUser, let screen = claudePromptScreen else { return refusal }
+        if screen.showsOffer { return .offer }
+        return (0..<ClaudePromptScreen.settleTime).contains(now - state.machine.lastTurnEndedAt) ? .verdict : nil
     }
 
     /// Whether `foreground`, the column's `claude`, that took no prompt since
@@ -831,9 +845,10 @@ final class PtySession: @unchecked Sendable {
 
     /// Whether Enter may follow a paste whose keys went in at `typedAt`, into
     /// the prompt of `process`: no key since, no dialog its hooks listed,
-    /// still in front. (Its session record is read apart: it may lag.)
+    /// no offer on its screen, still in front. (Its session record is read
+    /// apart: it may lag.)
     func mayPressEnter(after typedAt: TimeInterval, for process: ProcessInstance?, snapshot: ProcessSnapshot) -> Bool {
-        lastInputAt == typedAt && !dialogWaitsForKeys && foregroundProcess(snapshot: snapshot)?.instance == process
+        lastInputAt == typedAt && !dialogWaitsForKeys && foregroundProcess(snapshot: snapshot)?.instance == process && !showsClaudeOffer
     }
 
     /// The session record of `process`, a `claude`, in the config folder

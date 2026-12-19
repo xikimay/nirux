@@ -326,8 +326,9 @@ extension NiruxShellView {
         case .stopped: return nil
         }
         if case .foreground = agent, (!again && !pty.cloudAnswerNeedsClick) || !pty.isCurrentTurnEnd(endedAt) { return nil }
-        return SidebarCloudLine(mark: .needsYou, place: CloudSettingsPane.name(journal.server),
-                                headline: again ? "Answer from Nirux Cloud may be partly pasted" : "Answer from Nirux Cloud waits",
+        let headline = again ? "Answer from Nirux Cloud may be partly pasted"
+            : pty.showsClaudeOffer ? "Claude’s offer holds an answer from Nirux Cloud" : "Answer from Nirux Cloud waits"
+        return SidebarCloudLine(mark: .needsYou, place: CloudSettingsPane.name(journal.server), headline: headline,
                                 detail: again ? "Paste again" : "Paste it", tone: .needsYou,
                                 answer: CloudAnswerLink(journal: journal.line.key, sequence: answer.seq, again: again))
     }
@@ -937,7 +938,11 @@ extension NiruxShellView {
         guard let task = cloudTask(holding: link.journal), showsInCloud(task) == true,
               task.cloudJournal?.server == Self.currentCloudServer(), let agent = cloudAgent(in: task, snapshot: snapshot) else { return }
         switch agent {
-        case .foreground(_, let pty, let front), .returned(_, let pty, let front):
+        case .foreground(let column, let pty, let front), .returned(let column, let pty, let front):
+            if pty.showsClaudeOffer, let workspace = workspaces.firstIndex(where: { $0 === task }),
+               let index = task.columns.firstIndex(where: { $0 === column }), bringIntoView(workspaceIndex: workspace, columnIndex: index) {
+                return showToast("Claude’s offer there would take the paste: answer it first")
+            }
             giveCloudAnswer(in: task, pty: pty, foreground: front, heartbeat: snapshot, clicked: link)
         case .away, .stopped: break
         }

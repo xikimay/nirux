@@ -309,6 +309,9 @@ enum AgentPromptRefusal: String, Equatable, Sendable {
     case failedTurn
     /// Something was typed at its prompt since its last prompt went in.
     case draft
-    /// Its last turn end waits for its verdict.
+    /// Its `claude` makes an offer beside its prompt, which would take the
+    /// text (`ClaudePromptScreen`).
+    case offer
+    /// Its last turn end waits for its verdict, or for what it draws then.
     case verdict
 }

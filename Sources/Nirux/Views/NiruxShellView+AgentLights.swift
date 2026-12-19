@@ -137,9 +137,15 @@ extension NiruxShellView {
     /// is in the background: the sweep of a turn that is done, the amber
     /// of one that asks.
     func turnEndSettled() {
+        typeAtTurnEnd()
+        scheduleMetadataRefresh()
+        // What waited for the offer Claude Code may make then.
+        DispatchQueue.main.asyncAfter(deadline: .now() + ClaudePromptScreen.settleTime) { [weak self] in self?.typeAtTurnEnd() }
+    }
+
+    private func typeAtTurnEnd() {
         typeMissionMessages()
         followUpPullRequests()
-        scheduleMetadataRefresh()
     }
 
     /// The agent of `column` ended its turn at `endedAt`, and it is done as

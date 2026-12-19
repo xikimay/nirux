@@ -2072,6 +2072,67 @@ final class LeadTaskToolsFlowTests: XCTestCase {
         }
     }
 
+    /// The offer Claude Code may make once its turn is over takes what is
+    /// typed at its prompt: a tell waits for what it draws then, and as long
+    /// as the offer is there, its row and its sender told why.
+    func testATellWaitsOutClaudesOffer() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try harness.makeLead()
+            let task = try reportingTask("Reader", lead: lead, harness: harness)
+            defer { task.agent.remove() }
+            let pty = try XCTUnwrap(task.column.pty)
+            let (prompt, offer) = try (RecordedClaudeScreen.named("narrow 28"), RecordedClaudeScreen.named("offer narrow 28"))
+            shell.switchToWorkspace(try XCTUnwrap(shell.workspaces.firstIndex { $0 === task.workspace }))
+            harness.waitUntil("its terminal") { TerminalScreenText.activeScreen(pty.terminalSession) != nil }
+            @MainActor func tell(_ message: String) throws {
+                XCTAssertFalse(try harness.callLeadTool(LeadTools.tell, ["task": "Reader", "message": message], lead: lead).isError)
+            }
+            @MainActor func refusal(afterTurnEnd seconds: TimeInterval) -> AgentPromptRefusal? {
+                let now = pty.agentLastTurnEndedAt + seconds
+                return pty.missionPromptRefusal(runningSince: Date().timeIntervalSince1970, snapshot: ProcessSnapshot(), now: now)
+            }
+
+            prompt.draw(on: pty.terminalSession)
+            harness.waitUntil("its prompt drawn") { TerminalScreenText.activeScreen(pty.terminalSession)?.contains("manual mode") == true }
+            task.hook(.userPromptSubmit)
+            try tell("Read this.")
+            task.hook(.stop)
+            XCTAssertEqual(refusal(afterTurnEnd: 0.1), .verdict, "an offer may still draw")
+            XCTAssertNil(refusal(afterTurnEnd: ClaudePromptScreen.settleTime))
+            XCTAssertTrue(pty.mayPressEnter(after: pty.lastInputAt, for: task.claude, snapshot: ProcessSnapshot()))
+            shell.turnEndSettled()
+            harness.waitUntil("typed once nothing more draws") { task.agent.input.contains("Read this.") }
+
+            task.hook(.userPromptSubmit)
+            try tell("Then this.")
+            offer.draw(on: pty.terminalSession)
+            harness.waitUntil("the offer drawn") { pty.showsClaudeOffer }
+            task.hook(.stop)
+            XCTAssertEqual(refusal(afterTurnEnd: ClaudePromptScreen.settleTime), .offer)
+            XCTAssertFalse(pty.mayPressEnter(after: pty.lastInputAt, for: task.claude, snapshot: ProcessSnapshot()))
+            XCTAssertTrue(pty.acceptsMissionMessage(runningSince: Date().timeIntervalSince1970, snapshot: ProcessSnapshot(), seenByUser: true),
+                          "the user who looked may type it")
+            @MainActor func check(after seconds: TimeInterval) {
+                shell.missionWaits.checkedAt = nil
+                shell.checkMissionWaits(snapshot: ProcessSnapshot(), now: Date().timeIntervalSince1970 + seconds)
+            }
+            check(after: NiruxShellView.missionMessageStallAge + 1)
+            let row = try XCTUnwrap(shell.missionWaits.shown[task.column.id])
+            XCTAssertTrue(row.line.hasSuffix("· held by an offer of Claude Code's"), row.line)
+            shell.sweepWaitingInstructions(now: Date().timeIntervalSince1970 + MissionEventCLI.instructionHeldNotice + 1, snapshot: ProcessSnapshot())
+            XCTAssertTrue(shell.pendingLeadNotices.contains { $0.text.contains("isn't typed yet: held by an offer of Claude Code's") })
+
+            prompt.draw(on: pty.terminalSession)
+            harness.waitUntil("the offer gone, nothing more to draw") {
+                pty.acceptsMissionMessage(runningSince: Date().timeIntervalSince1970, snapshot: ProcessSnapshot())
+            }
+            XCTAssertFalse(task.agent.input.contains("Then this."), task.agent.input)
+            check(after: 2 * NiruxShellView.missionMessageStallAge)
+            harness.waitUntil("typed at the next check") { task.agent.input.contains("Then this.") }
+        }
+    }
+
     /// A tell to a Codex task goes into Codex's own queue, nothing typed:
     /// for the thread its `codex` started with its launch prompt (never one
     /// it runs out of sight), once it says its turn is over. A refusal leaves

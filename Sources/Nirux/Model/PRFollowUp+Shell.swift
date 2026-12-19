@@ -26,7 +26,7 @@ extension PRFollowUp {
     /// the user's, may still move the pull request; a turn that failed
     /// (a usage limit) too.
     static func gate(_ agent: AgentState, now: TimeInterval) -> (refusal: String?, isBusy: Bool) {
-        let busyRefusals: Set<AgentPromptRefusal> = [.dialog, .working, .draft, .verdict, .failedTurn]
+        let busyRefusals: Set<AgentPromptRefusal> = [.dialog, .working, .draft, .offer, .verdict, .failedTurn]
         let isBusy = agent.waitsOnUser || agent.missionWaits || agent.refusal.map(busyRefusals.contains) == true
         let refusal = agent.refusal.map(\.rawValue)
             ?? (agent.waitsOnUser ? "it waits on the user" : nil)
