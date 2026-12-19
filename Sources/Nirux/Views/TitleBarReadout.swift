@@ -6,7 +6,7 @@ import AppKit
 /// show it takes no room: the controller's `isHidden` only works for top
 /// and bottom accessories (a hidden trailing one keeps its frame and stays
 /// drawn), so the view hides and shrinks to nothing itself.
-final class TitleBarReadout: NSTitlebarAccessoryViewController, NSPopoverDelegate {
+final class TitleBarReadout: NSTitlebarAccessoryViewController, NSPopoverDelegate, GlassBacked {
     /// A transient popover closes on the mouse-down of the click that meant
     /// to close it; that click's toggle, right after, must not open it again.
     static let reopenDelay: TimeInterval = 0.3
@@ -38,14 +38,7 @@ final class TitleBarReadout: NSTitlebarAccessoryViewController, NSPopoverDelegat
     }
     /// Times read in the user's calendar; a test sets its own.
     var calendar = Calendar.current
-    var level: InterfaceTransparency {
-        get { capsule.level }
-        set { capsule.level = newValue }
-    }
-    var resolveLevel: @MainActor (InterfaceTransparency) -> InterfaceTransparency {
-        get { capsule.resolveLevel }
-        set { capsule.resolveLevel = newValue }
-    }
+    var glass: GlassView { capsule.glass }
 
     /// The limits read, each with its forecast: the next reading holds them.
     private(set) var limits: [QuotaLimit] = []

@@ -3,7 +3,7 @@ import AppKit
 /// The Lead island (docs/design/plan.md): a glass capsule beside the command bar with the Lead's line now, how many
 /// to-dos wait for the user and how many proposals the Lead made. A press opens its panel (`LeadIslandPanel`), a
 /// second one closes it.
-final class LeadIslandView: NSView {
+final class LeadIslandView: NSView, GlassBacked {
     struct Content: Equatable {
         /// The Lead's first open line; nil: nothing planned for it.
         var now: String?
@@ -24,17 +24,8 @@ final class LeadIslandView: NSView {
     /// or hid itself.
     var onPlacement: (() -> Void)?
 
-    var level: InterfaceTransparency {
-        get { glass.level }
-        set { glass.level = newValue }
-    }
-    var resolveLevel: @MainActor (InterfaceTransparency) -> InterfaceTransparency {
-        get { glass.resolveLevel }
-        set { glass.resolveLevel = newValue }
-    }
-
     private(set) var content: Content?
-    private let glass: GlassView
+    let glass: GlassView
     let star = NSTextField(labelWithString: "✦")
     let nowLabel = NSTextField(labelWithString: "")
     let countsLabel = NSTextField(labelWithString: "")

@@ -313,3 +313,20 @@ final class GlassView: NSView {
         applyShape()
     }
 }
+
+/// What shows the level of its one glass.
+@MainActor
+protocol GlassBacked: AnyObject {
+    var glass: GlassView { get }
+}
+
+extension GlassBacked {
+    var level: InterfaceTransparency {
+        get { glass.level }
+        set { glass.level = newValue }
+    }
+    var resolveLevel: @MainActor (InterfaceTransparency) -> InterfaceTransparency {
+        get { glass.resolveLevel }
+        set { glass.resolveLevel = newValue }
+    }
+}
