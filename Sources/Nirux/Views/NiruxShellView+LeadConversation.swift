@@ -130,7 +130,7 @@ extension NiruxShellView {
             center.server = (server, Date())
             shares.active[space] = share
             shares.supported.insert(server)
-            if capabilities.directMessagesV1 == true { center.directServers.insert(server) }
+            center.noteThreads(capabilities, of: server)
             center.protocols[server] = capabilities.version
             presence.supported = capabilities.agentPresence == 1
             let binding = CloudJournal.Conversation(worker: intended.worker, session: intended.session, target: target, process: intended.process)
@@ -210,7 +210,7 @@ extension NiruxShellView {
         performCloudStep(of: line.key, client: client, waitsSince: waits.isEmpty ? nil : turn?.at, now: now)
     }
 
-    func leadSaid(_ words: String, session: String?, column: ColumnState, lead: WorkspaceState) {
+    func leadSaid(_ words: TurnEndText.FinalWords, session: String?, column: ColumnState, lead: WorkspaceState) {
         let snapshot = readsProcesses()
         guard let journal = lead.cloudJournal, let share = leadShare(lead, journal: journal),
               session == share.destination.session, column === lead.leadTerminal,
@@ -237,14 +237,14 @@ extension NiruxShellView {
                 guard let submit = pty.lastUserSubmit, submit > since, submit <= ended else { return }
             }
         }
-        guard let text = Self.sharedLeadMessage(words) else { return }
+        guard !words.heldSecret, let text = Self.sharedLeadMessage(words.text) else { return }
         if TurnProse.asksForReply(text) { share.question = Self.cloudTurnStop(ended) }
         lead.cloudJournal?.line = journal.line.after(.agent(.said(text)))
     }
 
     static func sharedLeadMessage(_ words: String) -> String? {
         let text = CloudReplyPictures.shared(words).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !HistorySearch.holdsSecret(text), !HistorySearch.holdsSecret(text.uppercased()),
+        guard !text.isEmpty, !HistorySearch.holdsSecretInAnyCase(text),
               !["[Nirux]", "NIRUX_", "<system-reminder", "<INSTRUCTIONS>", "/Users/", ".codex-handover.md",
                 "-----BEGIN", "--mission ", "<developer", "<system>", "<environment_context>", "<permissions instructions>",
                 "AGENTS.md instructions", "Authorization: Bearer", "file://", "/private/var/", "/home/"].contains(where: text.localizedCaseInsensitiveContains) else { return nil }

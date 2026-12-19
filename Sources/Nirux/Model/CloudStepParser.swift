@@ -6,31 +6,41 @@ import NiruxCore
 /// (`target`), and what the agent wrote before it. What it writes after
 /// its last call is its final message, which the journal takes at the
 /// turn's end: it never becomes a step. Tool output isn't parsed; a line
-/// that looks like a secret is withheld. Claude's transcript, or the
-/// rollout of a Codex thread, whose completed items take the names of
-/// Claude's tools.
+/// that looks like a secret is withheld. Claude's transcript, the rollout
+/// of a Codex thread, or an Antigravity conversation's; the last two take
+/// the names of Claude's tools.
 struct CloudStepParser: TranscriptLineParser {
     private(set) var steps: [NiruxCloud.Step] = []
     /// What the agent wrote since its last call: steps once it calls a tool.
     private var unsent: [String] = []
     private var agent = CodingAgent.claude
-    /// Codex: until a read reaches the rollout's end, each user message drops
-    /// the steps before it, so one read from its start keeps its latest turn's.
+    /// Codex and Antigravity: until a read reaches the file's end, each user
+    /// message drops what came before it, so one read from its start keeps
+    /// its latest turn's.
     private var catchesUp = false
+    /// Antigravity: when its process began, to the second as its transcript
+    /// dates a step. A conversation it took up holds turns from before.
+    private(set) var turnsSince = Date.distantPast
+    private var isInEarlierTurn = true
     private var cwd: String?
     private var home: String?
 
     init() {}
 
-    init(agent: CodingAgent = .claude, cwd: String?, home: String?) {
+    init(agent: CodingAgent = .claude, cwd: String?, home: String?, turnsSince: TimeInterval = 0) {
         self.agent = agent
-        catchesUp = agent == .codex
+        catchesUp = agent != .claude
+        self.turnsSince = Date(timeIntervalSince1970: turnsSince.rounded(.down))
         self.cwd = cwd
         self.home = home
     }
 
     mutating func consume(line: Data) {
-        if agent == .codex { consumeCodex(line) } else { consumeClaude(line) }
+        switch agent {
+        case .codex: consumeCodex(line)
+        case .agy: consumeAgy(line)
+        default: consumeClaude(line)
+        }
     }
 
     private mutating func consumeClaude(_ line: Data) {
@@ -97,6 +107,50 @@ struct CloudStepParser: TranscriptLineParser {
         }
     }
 
+    /// A step of an Antigravity conversation (agy 1.6.0). A prompt only says
+    /// that a turn starts: what it holds is never read, nor what the model
+    /// thinks, what a tool returned, or what agy tells the model.
+    private mutating func consumeAgy(_ line: Data) {
+        guard let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else { return }
+        switch object["type"] as? String {
+        case "USER_INPUT":
+            if catchesUp { (steps, unsent) = ([], []) } else { sayUnsent() }
+            let typedAt = (object["created_at"] as? String).flatMap { try? Date($0, strategy: .iso8601) }
+            isInEarlierTurn = typedAt.map { $0 < turnsSince } ?? true
+        case "PLANNER_RESPONSE" where !isInEarlierTurn:
+            if let text = object["content"] as? String, !text.isEmpty { unsent.append(text) }
+            for call in object["tool_calls"] as? [[String: Any]] ?? [] {
+                guard let name = call["name"] as? String else { continue }
+                let (tool, input) = Self.agyCall(name, args: call["args"] as? [String: Any] ?? [:])
+                called(tool, input: input)
+            }
+        default:
+            return
+        }
+    }
+
+    private static func agyCall(_ name: String, args: [String: Any]) -> (tool: String, input: [String: Any]) {
+        switch name {
+        case "run_command": ("Bash", ["command": args["CommandLine"] as? String ?? ""])
+        case "read_file": ("Read", ["file_path": args["Path"] as? String ?? ""])
+        case "edit_file": ("Edit", ["file_path": args["Path"] as? String ?? ""])
+        case "write_file": ("Write", ["file_path": args["Path"] as? String ?? ""])
+        case "search_web": ("WebSearch", ["query": args["query"] as? String ?? ""])
+        case "call_mcp_tool": ("mcp__\(args["ServerName"] as? String ?? "")__\(args["ToolName"] as? String ?? "")", [:])
+        case "invoke_subagent": ("Agent", ["description": args["Role"] as? String ?? ""])
+        case "ask_question": ("AskUserQuestion", args)
+        default: (name, [:])
+        }
+    }
+
+    /// The turn is over. What the agent ended it on, once, when it answered;
+    /// the rest of what it wrote since its last call becomes steps.
+    mutating func endTurn(answered: Bool) -> String? {
+        let final = answered ? unsent.popLast() : nil
+        sayUnsent()
+        return final
+    }
+
     private static let itemCompleted = Data(#""item_completed""#.utf8)
 
     /// The script a Codex command runs: its shell's `-lc` one, or the
@@ -107,9 +161,13 @@ struct CloudStepParser: TranscriptLineParser {
 
     /// A tool called: what the agent wrote before it, then the call.
     private mutating func called(_ tool: String, input: [String: Any]) {
-        defer { unsent = [] }
-        steps += unsent.compactMap { NiruxCloud.Step(text: TranscriptLastMessage.withholdingSecrets(CloudReplyPictures.shared($0)).text) }
+        sayUnsent()
         steps += [NiruxCloud.Step(tool: tool, target: Self.target(of: tool, input: input, cwd: cwd, home: home))].compactMap { $0 }
+    }
+
+    private mutating func sayUnsent() {
+        steps += unsent.compactMap { NiruxCloud.Step(text: TranscriptLastMessage.withholdingSecrets(CloudReplyPictures.shared($0)).text) }
+        unsent = []
     }
 
     /// What a step says a call works on: a shell command's program alone,

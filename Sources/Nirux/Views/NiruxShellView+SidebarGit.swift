@@ -597,6 +597,8 @@ extension NiruxShellView {
             if event.kind == .agy {
                 if appliedEvent.resolution.column.captureAgySession(
                     sessionID: event.sessionID,
+                    rootSessionID: event.rootSessionID,
+                    at: event.timestamp,
                     eventName: event.name,
                     emitterProcess: event.emitterProcess,
                     snapshot: snapshot
@@ -716,6 +718,8 @@ extension NiruxShellView {
         workspace.onMetadataChanged = { [weak self] in self?.scheduleMetadataRefresh() }
         wireThread(workspace)
         workspace.onProgramTurnOver = { [weak self, weak workspace] in
+            // At once: the next turn can come in the same read of the terminal.
+            if let workspace { self?.journalAgyTurnEnd(in: workspace) }
             DispatchQueue.main.async { [weak self, weak workspace] in
                 self?.typeMissionMessages()
                 if workspace?.isResident == true { self?.checkAgentWakes() }

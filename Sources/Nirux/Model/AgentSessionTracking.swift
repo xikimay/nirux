@@ -90,10 +90,10 @@ struct AgentSessionBinding {
 /// Codex's thread, Antigravity's conversation.
 struct ForegroundSessionTracker {
     private var session: AgentSessionBinding
-    /// agy: a process's conversation is the one it was launched on, else the
-    /// first it reports (its subagents report theirs from the same process,
-    /// with nothing to tell them apart), and it stays while another process
-    /// holds the terminal (Ctrl-Z).
+    /// agy: a process's conversation is the last it reports as its own, and
+    /// it stays while another process holds the terminal (Ctrl-Z). Before
+    /// 1.6.0 nothing tells its subagents' apart: the one it was launched on,
+    /// else the first it reports, until a Stop names another.
     private let keepsProcessSession: Bool
     /// Codex: its notify also reports the threads it runs out of sight, such
     /// as the one that titles a new conversation (seen on codex 0.167). A
@@ -105,10 +105,12 @@ struct ForegroundSessionTracker {
     private let provesThread: Bool
     /// The thread its launch prompt started, and that `codex`.
     private var launched: (sessionID: String, process: ProcessInstance)?
-    /// agy: subagent conversations that emitted `SessionStart` after this
+    /// agy before 1.6.0: subagent conversations that emitted `SessionStart` after this
     /// process already owned a conversation (or was launched with `--continue`),
     /// so their later `Stop` hooks never hijack the main conversation.
     private var startedSubagents: (process: ProcessInstance, ids: Set<String>)?
+    /// agy: when the conversation in its terminal began there.
+    private var beganAt: TimeInterval?
 
     static var codex: Self { Self(agent: .codex, provesThread: true) }
     static var agy: Self { Self(agent: .agy, keepsProcessSession: true) }
@@ -131,11 +133,15 @@ struct ForegroundSessionTracker {
     }
 
     /// `soleInputDigest`: `CodexLaunch.promptDigest` of the thread's message,
-    /// when it holds one.
+    /// when it holds one. `terminalTurn`: agy's current or last turn, as it
+    /// reported it (`AgentStatusMachine.AgyTurn`).
     @discardableResult
     mutating func capture(
         sessionID: String?,
+        rootSessionID: String? = nil,
         eventName: AgentHookEvent.Name = .sessionStart,
+        at time: TimeInterval = 0,
+        terminalTurn: ClosedRange<TimeInterval>? = nil,
         soleInputDigest: String? = nil,
         emitterBelongsToForegroundJob: Bool,
         foregroundProcess: ForegroundProcess?
@@ -154,6 +160,18 @@ struct ForegroundSessionTracker {
             guard provenSessionID(for: foregroundProcess).map({ $0 == sessionID }) ?? (prompt == nil) else { return false }
         }
         guard keepsProcessSession else { return session.bind(sessionID: sessionID, process: foregroundProcess.instance) }
+        if let rootSessionID {
+            let process = foregroundProcess.instance
+            guard rootSessionID == sessionID else { return false }
+            if eventName == .sessionStart {
+                beganAt = time
+            } else if let bound = session.sessionID(boundTo: process), bound != sessionID, let terminalTurn {
+                // `/new` leaves a conversation's background work going: it may end
+                // out of sight, between two turns of the terminal or in the new one's.
+                guard terminalTurn.contains(time), beganAt.map(terminalTurn.contains) != true else { return false }
+            }
+            return session.bind(sessionID: sessionID, process: process)
+        }
         return captureAgy(sessionID: sessionID, eventName: eventName, foregroundProcess: foregroundProcess)
     }
 

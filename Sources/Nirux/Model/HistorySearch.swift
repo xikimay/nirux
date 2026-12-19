@@ -210,6 +210,10 @@ extension HistorySearch {
         #"\bhf_[A-Za-z0-9]{30}"#
     ].joined(separator: "|"))).map(Pattern.init)
 
+    static func holdsSecretInAnyCase(_ text: String) -> Bool {
+        holdsSecret(text) || holdsSecret(text.uppercased())
+    }
+
     /// A key Explain would withhold, or a secret pasted in chat. A text the
     /// patterns can't be run over (ICU stopped) counts as holding one.
     static func holdsSecret(_ text: String) -> Bool {
