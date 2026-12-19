@@ -169,7 +169,7 @@ final class LeadIslandPanel: NSViewController, NSPopoverDelegate {
         stack.spacing = Theme.Space.sm
         stack.edgeInsets = NSEdgeInsets(top: Theme.Space.md, left: Theme.Space.md, bottom: Theme.Space.md, right: Theme.Space.md)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        let document = Document()
+        let document = FlippedView()
         document.translatesAutoresizingMaskIntoConstraints = false
         document.addSubview(stack)
         scroll.documentView = document
@@ -354,9 +354,4 @@ final class LeadIslandPanel: NSViewController, NSPopoverDelegate {
     private func act(_ sender: NSButton, _ action: (String) -> Action) {
         guard let id = sender.identifier?.rawValue else { return }
         onAction?(action(id))
-    }
-
-    private final class Document: NSView {
-        override var isFlipped: Bool { true }
-    }
-}
+    }}

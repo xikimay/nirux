@@ -442,7 +442,7 @@ final class CloudJournalFlowTests: XCTestCase {
                 AgentHookCenter.shared.journalsFinalMessages = false
             }
             let command = worker.command(named: agent.rawValue, launchPrompt: agent == .codex ? "Review" : nil)
-            column.launch("exec /bin/zsh -fic " + NiruxShellView.shellQuotedArgument("(\(command)); source /dev/stdin"), agent: agent)
+            column.launch("exec /bin/zsh -fic " + "(\(command)); source /dev/stdin".shellQuoted, agent: agent)
             harness.waitUntil("Lead prompt") { column.pty?.foregroundProcess(snapshot: harness.shownReading())?.name == agent.rawValue }
             AgentHookCenter.shared.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
             AgentHookCenter.shared.onTurnSaid = { [weak shell] resolution, words, conversation in
@@ -1971,7 +1971,7 @@ final class CloudJournalFlowTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: program) }
         try withClaudeTask(workerCommand: { worker in
             "set +m; stty -icanon -echo -isig min 1 time 0; exec -a claude /usr/bin/perl "
-                + NiruxShellView.shellQuotedArgument(program.path) + " " + NiruxShellView.shellQuotedArgument(worker.received.path)
+                + program.path.shellQuoted + " " + worker.received.path.shellQuoted
         }) { harness, task, cloud, worker in
             let shell = harness.shell
             let index = try XCTUnwrap(shell.workspaces.firstIndex { $0 === task })
@@ -2260,7 +2260,7 @@ final class CloudJournalFlowTests: XCTestCase {
     func testTheClaudeUnderALauncherCanReceiveItsCloudAnswer() throws {
         try withClaudeTask(workerCommand: { worker in
             let child = "(" + worker.command() + "); exit $?"
-            return "exec -a claude /bin/zsh -fc " + NiruxShellView.shellQuotedArgument(child)
+            return "exec -a claude /bin/zsh -fc " + child.shellQuoted
         }) { harness, task, cloud, worker in
             let column = try XCTUnwrap(task.columns.first)
             let leader = try XCTUnwrap(column.pty?.foregroundProcess(snapshot: harness.shownReading()))
@@ -2304,7 +2304,7 @@ final class CloudJournalFlowTests: XCTestCase {
         let peer = """
         set +m
         /bin/sh -c 'echo ready > "$1"; read -r line; exec 3</dev/tty; echo editing > "$1"; read -r line; exec 3<&-; echo done > "$1"; read -r line' \
-            sh \(NiruxShellView.shellQuotedArgument(phase.path)) < \(NiruxShellView.shellQuotedArgument(pipe.path)) >/dev/null 2>&1 &
+            sh \(phase.path.shellQuoted) < \(pipe.path.shellQuoted) >/dev/null 2>&1 &
         """
         try withClaudeTask(beforeWorker: peer) { harness, task, cloud, worker in
             @MainActor func waitForPeer(_ expected: String) {
@@ -3110,7 +3110,7 @@ final class CloudJournalFlowTests: XCTestCase {
             let pty = try XCTUnwrap(column.pty)
             // Keep the worker's job table in the same interactive zsh through Ctrl-Z and fg.
             let script = "(\(beforeWorker)\n\(workerCommand(worker))); source /dev/stdin"
-            column.launch("exec /bin/zsh -fic " + NiruxShellView.shellQuotedArgument(script), agent: agent)
+            column.launch("exec /bin/zsh -fic " + script.shellQuoted, agent: agent)
             harness.waitUntil(agent.name) { pty.foregroundProcess(snapshot: harness.shownReading())?.name == agent.rawValue }
             try body(harness, task, cloud, worker)
         }
@@ -3128,7 +3128,7 @@ private struct RolloutFile {
     }
 
     /// The shell line that opens it on `descriptor`, made if need be, for the Codex launched next.
-    func held(on descriptor: Int = 3) -> String { "exec \(descriptor)>>" + NiruxShellView.shellQuotedArgument(url.path) }
+    func held(on descriptor: Int = 3) -> String { "exec \(descriptor)>>" + url.path.shellQuoted }
 
     func append(_ items: [[String: Any]]) throws {
         if !FileManager.default.fileExists(atPath: url.path) { FileManager.default.createFile(atPath: url.path, contents: nil) }

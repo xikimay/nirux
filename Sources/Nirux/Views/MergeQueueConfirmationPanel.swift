@@ -347,7 +347,3 @@ final class MergeQueueConfirmationPanel: NSObject {
         return panel
     }
 }
-
-private final class FlippedView: NSView {
-    override var isFlipped: Bool { true }
-}

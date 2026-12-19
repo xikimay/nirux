@@ -338,7 +338,7 @@ final class ColumnState {
         if path.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "/" || $0 == "." || $0 == "-" || $0 == "_" }) {
             return path
         }
-        return "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        return path.shellQuoted
     }
 
     convenience init(cwd: String, environment: [String: String] = [:]) {
@@ -504,10 +504,9 @@ final class ColumnState {
     static func commandShell(_ command: String, userShell: String = PtySession.defaultShell) -> ShellLine {
         let loginFlagOnly = Shell.loginFlagOnly.contains((userShell as NSString).lastPathComponent)
         let runner = loginFlagOnly ? "/bin/zsh" : userShell
-        let quotedShell = "'" + userShell.replacingOccurrences(of: "'", with: "'\\''") + "'"
         return ShellLine(
             program: runner,
-            arguments: ["-i", "-l", "-c", direnvHook(of: runner) + command + "; exec \(quotedShell)" + (loginFlagOnly ? " -l" : " -i -l")]
+            arguments: ["-i", "-l", "-c", direnvHook(of: runner) + command + "; exec \(userShell.shellQuoted)" + (loginFlagOnly ? " -l" : " -i -l")]
         )
     }
 
@@ -932,7 +931,7 @@ final class ColumnState {
         else { return nil }
         let root = (repositoryRoot as NSString).resolvingSymlinksInPath
         let folder = (cwd as NSString).resolvingSymlinksInPath
-        guard folder == root || folder.hasPrefix(root.hasSuffix("/") ? root : root + "/") else { return nil }
+        guard folder.isInside(root) else { return nil }
         return claudeAccount.onNiruxAccount
     }
 

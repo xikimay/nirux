@@ -267,10 +267,10 @@ struct LocalCheckpoints: Sendable {
             var bytes = json.count
             for hash in Set(manifest.files.compactMap(\.sha256)) {
                 guard let data = capture.payloads[hash] else { throw Problem("Missing captured file.") }
-                try SpaceDefaultsStore.writePrivately(data, to: pending.appendingPathComponent(hash))
+                try PrivateFileWrite.write(data, to: pending.appendingPathComponent(hash))
                 bytes += data.count
             }
-            try SpaceDefaultsStore.writePrivately(json, to: pending.appendingPathComponent("manifest.json"))
+            try PrivateFileWrite.write(json, to: pending.appendingPathComponent("manifest.json"))
             let destination = folder.appendingPathComponent(manifest.id.uuidString)
             var victims: [UUID] = []
             var count = existing.count + 1
@@ -282,7 +282,7 @@ struct LocalCheckpoints: Sendable {
                 count -= 1
             }
             let journal = try JSONEncoder().encode(Eviction(saved: manifest.id, victims: victims))
-            try SpaceDefaultsStore.writePrivately(journal, to: staging.appendingPathComponent("eviction.json"))
+            try PrivateFileWrite.write(journal, to: staging.appendingPathComponent("eviction.json"))
             try fm.moveItem(at: pending, to: destination)
             try finishSave()
             return manifest

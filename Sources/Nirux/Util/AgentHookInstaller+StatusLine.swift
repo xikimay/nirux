@@ -30,7 +30,7 @@ extension AgentHookInstaller {
     /// the binary gone, it drains the payload and prints nothing. The flags
     /// read as a hook to a build without the indicator (see `NiruxApp.main`).
     static func claudeStatusLineCommand(executablePath: String) -> String {
-        let path = shellQuoted(executablePath)
+        let path = executablePath.shellQuoted
         return statusLineCommandPrefix + path.dropFirst() + #" ]; then \#(path) --hook claude --statusline; "#
             + "else /bin/cat >/dev/null; fi"
     }

@@ -16,7 +16,7 @@ final class LeadRestartFlowTests: XCTestCase {
         let script = URL(fileURLWithPath: harness.root).appendingPathComponent("lead-worker-\(UUID().uuidString).sh")
         try command.write(to: script, atomically: true, encoding: .utf8)
         harness.waitUntil("its shell") { pty.shellPID != nil }
-        let line = "(. \(NiruxShellView.shellQuotedArgument(script.path)))"
+        let line = "(. \(script.path.shellQuoted))"
         pty.sendRaw(line + "\n")
         harness.waitUntil("its \(name)") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == name }
         return try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
@@ -128,7 +128,7 @@ final class LeadRestartFlowTests: XCTestCase {
                 let command = try XCTUnwrap(harness.terminalRestarts.last)
                 XCTAssertTrue(command.hasPrefix("command \(selected.rawValue) "), command)
                 if selected == .agy { XCTAssertTrue(command.contains("--mode plan"), command) }
-                XCTAssertTrue(command.contains(NiruxShellView.shellQuotedArgument(NiruxShellView.leadRestartPrompt(for: selected))))
+                XCTAssertTrue(command.contains(NiruxShellView.leadRestartPrompt(for: selected).shellQuoted))
                 XCTAssertEqual(SpaceDefaultsStore.defaults(forSpace: lead.space).preferredLeadAgent, .claude)
                 harness.waitUntil("the switch to finish") { !column.isRestartingShell }
                 XCTAssertEqual(column.agentUUID, lead.agentUUID)
@@ -337,7 +337,7 @@ final class LeadRestartFlowTests: XCTestCase {
             shell.sessionResume.inFlight.remove(key)
             shell.requestLeadRecovery(.launchIssue(.olderOptions), in: lead.workspace)
             let command = try XCTUnwrap(harness.terminalRestarts.last)
-            XCTAssertTrue(command.hasPrefix("command codex resume " + NiruxShellView.shellQuotedArgument(id)), command)
+            XCTAssertTrue(command.hasPrefix("command codex resume " + id.shellQuoted), command)
             XCTAssertTrue(command.contains("--sandbox read-only"), command)
             XCTAssertTrue(try XCTUnwrap(harness.alertDetails.last).contains("Codex will resume"))
             harness.waitUntil("the same Codex thread") {
@@ -377,8 +377,8 @@ final class LeadRestartFlowTests: XCTestCase {
             harness.perform([action], in: menu)
             XCTAssertTrue(try XCTUnwrap(harness.alertDetails.last).contains("Antigravity will resume"))
             let command = try XCTUnwrap(harness.terminalRestarts.last)
-            XCTAssertTrue(command.hasPrefix("command agy --conversation " + NiruxShellView.shellQuotedArgument(id)), command)
-            XCTAssertTrue(command.hasSuffix("-i " + NiruxShellView.shellQuotedArgument(prompt)), command)
+            XCTAssertTrue(command.hasPrefix("command agy --conversation " + id.shellQuoted), command)
+            XCTAssertTrue(command.hasSuffix("-i " + prompt.shellQuoted), command)
             harness.waitUntil("the resumed Antigravity conversation") {
                 guard let current = pty.foregroundProcess(snapshot: harness.shownReading()) else { return false }
                 return current.instance != original && lead.workspace.runsRestartedLead(current) && column.leadSessionID(for: current) == id
@@ -436,8 +436,8 @@ final class LeadRestartFlowTests: XCTestCase {
             harness.alertResponses = [.alertSecondButtonReturn]
             try clickLeadLine("Launched with older options · Relaunch", in: harness)
             let command = try XCTUnwrap(harness.terminalRestarts.last)
-            for part in ["--resume " + NiruxShellView.shellQuotedArgument(sessionID), "--permission-mode default",
-                         "--settings=", NiruxShellView.shellQuotedArgument(NiruxShellView.leadRelaunchPrompt)] {
+            for part in ["--resume " + sessionID.shellQuoted, "--permission-mode default",
+                         "--settings=", NiruxShellView.leadRelaunchPrompt.shellQuoted] {
                 XCTAssertTrue(command.contains(part), command)
             }
             harness.waitUntil("the resumed Lead") {
@@ -583,7 +583,7 @@ final class LeadRestartFlowTests: XCTestCase {
             XCTAssertEqual(harness.terminalRestarts.count, 2)
             for command in harness.terminalRestarts {
                 XCTAssertFalse(command.contains("--resume"))
-                XCTAssertTrue(command.contains(NiruxShellView.shellQuotedArgument(NiruxShellView.leadRestartPrompt)))
+                XCTAssertTrue(command.contains(NiruxShellView.leadRestartPrompt.shellQuoted))
             }
         }
     }
@@ -600,7 +600,7 @@ final class LeadRestartFlowTests: XCTestCase {
             defer { old.remove() }
             let variables = harness.root + "/launch-environment"
             let record = #"/bin/sh -c 'printf "%s\n" "$RESTART_FLOW_TARGET" "${RESTART_FLOW_OBSOLETE-unset}" "$NIRUX_LEAD" "$NIRUX_AGENT_UUID"'"#
-                + " > " + NiruxShellView.shellQuotedArgument(variables) + "; "
+                + " > " + variables.shellQuoted + "; "
             let oldClaude = try run(record + old.command(), in: column, harness: harness)
             XCTAssertEqual(try String(contentsOfFile: variables, encoding: .utf8), "old\nold\n1\n\(lead.agentUUID)\n")
             shell.changeSpaceDefaults(spaceID: lead.space) {
@@ -621,8 +621,8 @@ final class LeadRestartFlowTests: XCTestCase {
             harness.alertResponses = [.alertSecondButtonReturn]
             shell.requestRestartLead(spaceID: lead.space)
             let command = try XCTUnwrap(harness.terminalRestarts.last)
-            for part in ["--permission-mode default", NiruxShellView.shellQuotedArgument("--name=Lead · Tools"),
-                         NiruxShellView.shellQuotedArgument(NiruxShellView.leadRestartPrompt), "--settings="] {
+            for part in ["--permission-mode default", "--name=Lead · Tools".shellQuoted,
+                         NiruxShellView.leadRestartPrompt.shellQuoted, "--settings="] {
                 XCTAssertTrue(command.contains(part), "\(part) in \(command)")
             }
             XCTAssertFalse(command.contains("--resume"), "a fresh conversation")
@@ -783,7 +783,7 @@ final class LeadRestartFlowTests: XCTestCase {
             XCTAssertEqual(column.agentUUID, lead.agentUUID)
             XCTAssertEqual(lead.workspace.columns.count, 2)
             XCTAssertEqual(harness.agentLaunches.count, launches + 1)
-            XCTAssertTrue(harness.agentLaunches.last?.contains(NiruxShellView.shellQuotedArgument(NiruxShellView.leadRestartPrompt)) == true)
+            XCTAssertTrue(harness.agentLaunches.last?.contains(NiruxShellView.leadRestartPrompt.shellQuoted) == true)
             XCTAssertEqual(harness.terminalRestarts, [])
         }
     }
@@ -1049,7 +1049,7 @@ final class LeadRestartFlowTests: XCTestCase {
             XCTAssertEqual(harness.terminalRestarts.count, 2, "\(harness.terminalRestarts)")
             XCTAssertTrue(harness.terminalRestarts.first?.contains(NiruxShellView.promotionNoticeLine) == true)
             let command = try XCTUnwrap(harness.terminalRestarts.last)
-            for part in ["command claude --resume " + NiruxShellView.shellQuotedArgument(sessionID),
+            for part in ["command claude --resume " + sessionID.shellQuoted,
                          NiruxShellView.leadPromotionPrompt, lead.workspace.cwd, harness.worktree] {
                 XCTAssertTrue(command.contains(part), part)
             }
@@ -1267,7 +1267,7 @@ final class LeadRestartFlowTests: XCTestCase {
             let lead = try XCTUnwrap(shell.leadWorkspace(inSpace: space))
             let column = try XCTUnwrap(lead.leadTerminal)
             let command = try XCTUnwrap(harness.agentLaunches.last)
-            XCTAssertTrue(command.hasPrefix("command claude --resume " + NiruxShellView.shellQuotedArgument(sessionID)), command)
+            XCTAssertTrue(command.hasPrefix("command claude --resume " + sessionID.shellQuoted), command)
             XCTAssertTrue(command.contains(NiruxShellView.leadPromotionPrompt), command)
             XCTAssertEqual(harness.agentLaunches.filter { $0.hasPrefix("command ") }.count, 1, "no fresh Lead launched beside it")
             XCTAssertEqual(column.launchDirectory, harness.repo)

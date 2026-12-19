@@ -39,4 +39,14 @@ public extension String {
     var comparablePath: String {
         realPath ?? URL(fileURLWithPath: self).standardizedFileURL.path
     }
+
+    /// Whether the path is `folder` or inside it; both `comparablePath`s.
+    func isInside(_ folder: String) -> Bool {
+        self == folder || hasPrefix(folder.hasSuffix("/") ? folder : folder + "/")
+    }
+
+    /// One word for a POSIX shell, in single quotes.
+    var shellQuoted: String {
+        "'" + replacingOccurrences(of: "'", with: #"'\''"#) + "'"
+    }
 }

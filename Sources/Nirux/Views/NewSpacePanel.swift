@@ -43,7 +43,7 @@ final class NewSpacePanel: NSObject, NSTextFieldDelegate {
     private(set) var swatches: [ColorSwatchButton] = []
     private(set) var rowViews: [AnchorRowView] = []
 
-    private let content = NewSpaceFlippedView()
+    private let content = FlippedView()
     private let heading = NSTextField(labelWithString: "New Space")
     private let nameLabel = NSTextField(labelWithString: "Name")
     private let colorLabel = NSTextField(labelWithString: "Color")
@@ -531,8 +531,4 @@ final class ColorSwatchButton: NSButton {
         color.setFill()
         NSBezierPath(ovalIn: bounds.insetBy(dx: isChosen ? 5 : 2, dy: isChosen ? 5 : 2)).fill()
     }
-}
-
-private final class NewSpaceFlippedView: NSView {
-    override var isFlipped: Bool { true }
 }
