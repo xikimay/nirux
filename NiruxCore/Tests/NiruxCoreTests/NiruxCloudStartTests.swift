@@ -83,13 +83,15 @@ struct NiruxCloudStartTests {
         #expect(ends[2] == ["type": "finish", "id": Self.id.uuidString, "state": "refused"])
     }
 
-    @Test func aServerSaysWhetherItTakesStarts() async throws {
-        func capabilities(_ body: String) async throws -> Bool? {
+    @Test func aServerSaysWhetherItTakesStartsAndShowsAntigravitysThreads() async throws {
+        func capabilities(_ body: String) async throws -> NiruxCloudClient.Capabilities {
             try await NiruxCloudClient(server: URL(string: "https://nirux.example.com")!, token: .init(clientID: "id", clientSecret: "secret")) {
                 (Data(body.utf8), HTTPURLResponse(url: $0.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
-            }.capabilities().macStartsV1
+            }.capabilities()
         }
-        #expect(try await capabilities(#"{"version":7,"macStartsV1":true}"#) == true)
-        #expect(try await capabilities(#"{"version":7}"#) == nil)
+        let current = try await capabilities(#"{"version":7,"macStartsV1":true,"agyThreadsV1":true}"#)
+        #expect(current.macStartsV1 == true && current.agyThreadsV1 == true)
+        let older = try await capabilities(#"{"version":7}"#)
+        #expect(older.macStartsV1 == nil && older.agyThreadsV1 == nil)
     }
 }

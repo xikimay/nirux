@@ -43,6 +43,8 @@ final class CloudJournalCenter {
     var launchDelay: TimeInterval = 30
     var launchLimit: TimeInterval = 900
     var directServers: Set<URL> = []
+    /// Those that show Antigravity's threads (`agyThreadsV1`).
+    var agyServers: Set<URL> = []
     var mail: [UUID: DirectMailbox] = [:]
     var protocolRequests: [URL: UUID] = [:]
     var protocolRefresh: [URL: (next: Date, profileSpaces: Set<String>)] = [:]
@@ -82,17 +84,18 @@ final class CloudJournalCenter {
         protocols[server] = nil
         presence[server]?.supported = false
         directServers.remove(server)
+        agyServers.remove(server)
         leads.supported.remove(server)
         starts[server]?.supported = false
         retryAt[server.absoluteString] = nil
     }
 }
 
-/// Each Claude Code or Codex task of a space with "Show tasks in Nirux
-/// Cloud" on keeps a line to its journal on the server (`NiruxCloud.Line`):
+/// Each Claude Code, Codex or Antigravity task of a space with "Show tasks
+/// in Nirux Cloud" on keeps a line to its journal on the server (`NiruxCloud.Line`):
 /// where its agent stands, what it says at a turn's end, and the words any
 /// screen answers, once it can take them: typed at Claude's prompt, handed
-/// to Codex's own queue.
+/// to Codex's own queue. Antigravity's is read there only.
 extension NiruxShellView {
     static let cloudJournalLogger = Logger(subsystem: "com.xikimay.nirux", category: "cloudJournal")
 
@@ -156,7 +159,10 @@ extension NiruxShellView {
             if journal.pendingPaste != nil, journal.ownerExited(in: snapshot) {
                 workspace.cloudJournal?.pendingPaste = nil
             }
-            guard let isShown = showsInCloud(workspace), !isShown || journal.server != server else { continue }
+            guard let isShown = showsInCloud(workspace) else { continue }
+            let isLeftOut = journal.agent == .agy && cloudJournalCenter.protocols[journal.server] != nil
+                && !cloudJournalCenter.agyServers.contains(journal.server)
+            guard !isShown || journal.server != server || isLeftOut else { continue }
             retireCloudJournal(of: workspace)
         }
         settleRetiringCloudJournals(now: now)
@@ -187,7 +193,7 @@ extension NiruxShellView {
                 started = journal.agent
             } else {
                 guard case .foreground(_, _, let front) = agent, let named = front.interactiveAgent.flatMap({ NiruxCloud.Agent(rawValue: $0.rawValue) }),
-                      isCloudTask(workspace, now: now) else { continue }
+                      named != .agy || cloudJournalCenter.agyServers.contains(server), isCloudTask(workspace, now: now) else { continue }
                 started = named
             }
             var line = workspace.cloudJournal?.line ?? NiruxCloud.Line(key: UUID())
@@ -244,13 +250,13 @@ extension NiruxShellView {
                 conversation: workspace.cloudJournal?.conversation
             )
             if case .foreground(let column, let pty, let foreground) = agent {
-                if foreground.interactiveAgent == .codex {
-                    queueCloudAnswer(in: workspace, column: column, heartbeat: snapshot)
-                } else {
-                    giveCloudAnswer(in: workspace, pty: pty, foreground: foreground, heartbeat: snapshot)
+                switch foreground.interactiveAgent {
+                case .codex?: queueCloudAnswer(in: workspace, column: column, heartbeat: snapshot)
+                case .claude?: giveCloudAnswer(in: workspace, pty: pty, foreground: foreground, heartbeat: snapshot)
+                default: break
                 }
             }
-            if cloudJournalCenter.directServers.contains(server) {
+            if started != .agy, cloudJournalCenter.directServers.contains(server) {
                 syncDirect(in: workspace, agent: agent, snapshot: snapshot, client: client, now: now)
             }
             performCloudStep(of: line.key, client: client, waitsSince: waitsSince, now: now)
@@ -360,14 +366,35 @@ extension NiruxShellView {
             }
         case .codex?:
             found = codexStepReader(of: column, codex: foreground, held: held, snapshot: snapshot, in: workspace)
+        case .agy?:
+            found = agyStepReader(of: column, agy: foreground, held: held, in: workspace)
         default:
             found = nil
         }
         guard var reader = found else { return line }
         let readThrough = reader.readAppended(budget: Self.cloudStepBudget)
+        // Antigravity hands Nirux no final message: its transcript has it before `done` comes.
+        let said = foreground.interactiveAgent == .agy && readThrough && pty.agyAnswered(foreground.instance)
+            ? reader.parser.takeFinalMessage().flatMap { TurnEndText.excerpt($0) } : nil
         let steps = reader.parser.takeSteps(readThrough: readThrough)
         center.stepReaders[line.key] = reader
-        return line.after(.agent(.did(steps)))
+        let done = line.after(.agent(.did(steps)))
+        return said.map { done.after(.agent(.said(CloudReplyPictures.shared($0)))) } ?? done
+    }
+
+    /// The reader of the transcript of the conversation `agy` runs: from the
+    /// start of its latest turn when `agy` began it, from where it ended
+    /// when `agy` took it up.
+    private func agyStepReader(
+        of column: ColumnState, agy: ForegroundProcess, held: CloudStepReader?, in workspace: WorkspaceState
+    ) -> CloudStepReader? {
+        guard let id = conversation(of: column, foreground: agy), UUID(uuidString: id) != nil else { return nil }
+        let home = sideEffects.homeDirectory()
+        let path = home + "/.gemini/antigravity-cli/brain/\(id)/.system_generated/logs/transcript_full.jsonl"
+        if let held, held.path == path { return held }
+        let created = (try? FileManager.default.attributesOfItem(atPath: path))?[.creationDate] as? Date
+        let takenUp = created.map { $0.timeIntervalSince1970 < agy.instance.startedAt } ?? false
+        return CloudStepReader(path: path, parser: CloudStepParser(agent: .agy, cwd: workspace.cwd, home: home), tailBytes: takenUp ? 1 : nil)
     }
 
     /// The reader of the rollout of `codex`'s thread, a file it holds open
@@ -757,6 +784,7 @@ extension NiruxShellView {
                 if center.starts[server] == nil { loadCloudStarts(server) }
                 center.starts[server]?.supported = capabilities.macStartsV1 == true
                 if capabilities.directMessagesV1 == true { center.directServers.insert(server) } else { center.directServers.remove(server) }
+                if capabilities.agyThreadsV1 == true { center.agyServers.insert(server) } else { center.agyServers.remove(server) }
                 if capabilities.offersLeadConversations { center.leads.supported.insert(server) }
                 else if server == Self.currentCloudServer() { stopSharingLeads() }
                 center.protocols[server] = version
@@ -801,8 +829,8 @@ extension NiruxShellView {
             column = task.isLead ? task.leadTerminal : taskWorker(task, snapshot: snapshot)
         }
         // A task Nirux Cloud shows keeps the agent it started with.
-        let agents = task.cloudJournal.map { journal in [CodingAgent.claude, .codex].filter { $0.rawValue == journal.agent.rawValue } }
-            ?? [.claude, .codex]
+        let known: [CodingAgent] = task.isLead ? [.claude, .codex] : [.claude, .codex, .agy]
+        let agents = task.cloudJournal.map { journal in known.filter { $0.rawValue == journal.agent.rawValue } } ?? known
         if let column, let pty = column.pty, let foreground = pty.foregroundProcess(snapshot: snapshot),
            let agent = foreground.interactiveAgent, agents.contains(agent) {
             switch agent {
@@ -817,6 +845,8 @@ extension NiruxShellView {
             // Codex reports no process of its own: the one in front ends its turns.
             case .codex where owner.map { $0.process == foreground.instance } ?? true:
                 return .foreground(column, pty, foreground)
+            case .agy:
+                return .foreground(column, pty, foreground)
             default:
                 break
             }
@@ -825,14 +855,26 @@ extension NiruxShellView {
         return .stopped
     }
 
+    /// Where an agent stands. A phone reads Antigravity's `needs-you` as a
+    /// dialog in its terminal (`Digest.hasTerminalDialog`): its turn over,
+    /// on its answer or an error, is `idle`.
+    static func cloudStatus(_ state: AgentStatus, of agent: CodingAgent?, for reason: AgentAttentionReason?) -> NiruxCloud.Status {
+        switch state {
+        case .working: return .working
+        case .idle: return .idle
+        case .needsAttention:
+            guard agent == .agy else { return .needsYou }
+            switch reason {
+            case .permission, .question, .message: return .needsYou
+            default: return .idle
+            }
+        }
+    }
+
     private func cloudAgentEvents(
         of column: ColumnState?, pty: PtySession, foreground: ForegroundProcess, at stops: [NiruxCloud.Runner.Stop]
     ) -> [NiruxCloud.Runner.Event] {
-        let status: NiruxCloud.Status = switch pty.cachedAgentState {
-        case .working: .working
-        case .needsAttention: .needsYou
-        case .idle: .idle
-        }
+        let status = Self.cloudStatus(pty.cachedAgentState, of: foreground.interactiveAgent, for: pty.agentAttentionReason)
         let session = column?.confirmedClaudeSessionID(foregroundProcess: foreground).map { [NiruxCloud.Runner.Event.session($0)] } ?? []
         return [.waits(at: stops), .status(status)] + session
     }
