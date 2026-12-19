@@ -8,13 +8,7 @@ final class StateFolderLockTests: XCTestCase {
 
     override func setUpWithError() throws {
         try super.setUpWithError()
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-lock-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    }
-
-    override func tearDown() {
-        try? FileManager.default.removeItem(at: folder)
-        super.tearDown()
+        folder = try temporaryFolder("nirux-lock")
     }
 
     private func acquired(_ outcome: StateFolderLock.Outcome, file: StaticString = #filePath, line: UInt = #line) -> StateFolderLock? {

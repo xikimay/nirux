@@ -154,9 +154,7 @@ final class BoardSectionsTests: XCTestCase {
     /// here in its place); another host, named; no remote; a checkout
     /// gone or not a repository. An anchor with a config reads nothing.
     func testEachAnchorWithoutAConfigReadsWhereItsPullRequestsLive() throws {
-        let base = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-remotes-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: base) }
+        let base = try temporaryFolder("nirux-remotes")
         let root = try XCTUnwrap(base.path.realPath)
         let git = BoardConfigSuggestionsTests.git
         let make = { (name: String, remote: String?) in

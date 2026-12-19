@@ -10,10 +10,7 @@ final class MissionTests: XCTestCase {
     private let childAgentUUID = "55555555-5555-4555-8555-555555555555"
 
     private func makeDirectory() throws -> URL {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nirux-mission-tests-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let url = try temporaryFolder("nirux-mission-tests")
         return url
     }
 

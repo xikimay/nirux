@@ -13,15 +13,8 @@ final class BranchReviewStorageTests: XCTestCase {
     private let date = Date(timeIntervalSince1970: 1_790_000_000)
 
     override func setUpWithError() throws {
-        let base = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nirux-review-storage-tests-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        root = try XCTUnwrap(base.path.realPath)
+        root = try XCTUnwrap(temporaryFolder("nirux-review-storage-tests").path.realPath)
         state = URL(fileURLWithPath: root + "/state", isDirectory: true)
-    }
-
-    override func tearDown() {
-        if let root { try? FileManager.default.removeItem(atPath: root) }
     }
 
     // MARK: - Helpers
@@ -614,10 +607,7 @@ final class BranchReviewStorageGitTests: XCTestCase {
     private var environment: [String: String]!
 
     override func setUpWithError() throws {
-        let base = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nirux-review-storage-git-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        root = try XCTUnwrap(base.path.realPath)
+        root = try XCTUnwrap(temporaryFolder("nirux-review-storage-git").path.realPath)
         let home = root + "/home"
         try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
         environment = ["HOME": home, "XDG_CONFIG_HOME": home, "GIT_CONFIG_NOSYSTEM": "1"]
@@ -626,10 +616,6 @@ final class BranchReviewStorageGitTests: XCTestCase {
         try git(["init", "-q", "--template=", "-b", "main"])
         try commit("initial", file: "README.md")
         try git(["checkout", "-q", "-b", "feat/x"])
-    }
-
-    override func tearDown() {
-        if let root { try? FileManager.default.removeItem(atPath: root) }
     }
 
     @discardableResult

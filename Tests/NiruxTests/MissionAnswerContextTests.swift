@@ -167,9 +167,7 @@ final class MissionAnswerContextTests: XCTestCase {
     /// Only a new, cleared or compacted conversation, and only the Mission's
     /// own agent: another terminal of the task gets nothing.
     func testTheHookGivesThemOnlyToTheChildWhoseConversationLacksThem() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-answer-context-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let directory = try temporaryFolder("nirux-answer-context")
         let url = directory.appendingPathComponent("missions.json")
         let store = try makeStore(at: url)
         let environment = ["NIRUX_MISSION_ID": missionID, "NIRUX_WORKSPACE_ID": childWorkspaceID, "NIRUX_AGENT_UUID": childAgentUUID]

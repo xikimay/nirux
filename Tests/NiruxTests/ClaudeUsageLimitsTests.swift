@@ -8,16 +8,9 @@ final class ClaudeUsageLimitsTests: XCTestCase {
     private let hour: TimeInterval = 3600
     private var directory: URL!
 
-    override func setUp() {
-        super.setUp()
-        directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nirux-usage-limits-\(UUID().uuidString)")
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    }
-
-    override func tearDown() {
-        try? FileManager.default.removeItem(at: directory)
-        super.tearDown()
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        directory = try temporaryFolder("nirux-usage-limits")
     }
 
     private var fileURL: URL { directory.appendingPathComponent("claude-usage-limits.json") }

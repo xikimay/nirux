@@ -9,9 +9,7 @@ final class CloudSnapshotTests: XCTestCase {
     private var work: String { root + "/work" }
 
     override func setUpWithError() throws {
-        let base = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-cloud-snapshot-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        root = try XCTUnwrap(base.path.realPath)
+        root = try XCTUnwrap(temporaryFolder("nirux-cloud-snapshot").path.realPath)
         try git(["init", "--quiet", "--bare", "--initial-branch=main", root + "/origin.git"], at: root)
         try git(["clone", "--quiet", root + "/origin.git", work], at: root)
         try write(".env\nbuild/\n", to: ".gitignore")
@@ -19,11 +17,6 @@ final class CloudSnapshotTests: XCTestCase {
         try git(["add", "--all"], at: work)
         try git(["commit", "--quiet", "-m", "first"], at: work)
         try git(["push", "--quiet", "origin", "HEAD:main"], at: work)
-    }
-
-    override func tearDown() {
-        try? FileManager.default.removeItem(atPath: root)
-        super.tearDown()
     }
 
     func testTheSnapshotLeavesIgnoredFilesAndTheCheckoutAlone() throws {

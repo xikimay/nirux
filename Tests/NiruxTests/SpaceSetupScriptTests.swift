@@ -7,13 +7,7 @@ final class SpaceSetupScriptTests: XCTestCase {
     private var stateDirectory: URL!
 
     override func setUpWithError() throws {
-        stateDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-setup-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true)
-    }
-
-    override func tearDown() {
-        if let stateDirectory { try? FileManager.default.removeItem(at: stateDirectory) }
-        super.tearDown()
+        stateDirectory = try temporaryFolder("nirux-setup")
     }
 
     private let web = SpaceAnchor(kind: .gitRepository(commonDir: "/code/web/.git"), name: "web")

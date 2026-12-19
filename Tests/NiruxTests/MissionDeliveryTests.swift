@@ -936,9 +936,7 @@ final class MissionDeliveryTests: XCTestCase {
         shell.stopHeartbeat()
         let parent = try XCTUnwrap(shell.activeWorkspace)
         let parentAgentUUID = try XCTUnwrap(parent.columns.first?.agentUUID)
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-ask-parent-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = try temporaryFolder("nirux-ask-parent")
 
         /// A task, its ledger holding its Missions, oldest first: a Lead's
         /// tells (`oneWay`) or one it reports on.

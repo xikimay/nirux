@@ -9,15 +9,7 @@ final class BoardSettingsPanelTests: XCTestCase {
     private var root: String!
 
     override func setUpWithError() throws {
-        let base = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nirux-board-settings-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        root = try XCTUnwrap(base.path.realPath)
-    }
-
-    override func tearDown() {
-        if let root { try? FileManager.default.removeItem(atPath: root) }
-        super.tearDown()
+        root = try XCTUnwrap(temporaryFolder("nirux-board-settings").path.realPath)
     }
 
     // MARK: - Opening

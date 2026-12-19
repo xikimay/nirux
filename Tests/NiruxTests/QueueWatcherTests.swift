@@ -23,12 +23,7 @@ final class QueueWatcherTests: XCTestCase {
     private var url: URL { folder.appendingPathComponent("events.jsonl") }
 
     override func setUp() async throws {
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent("queue-watcher-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    }
-
-    override func tearDown() async throws {
-        try? FileManager.default.removeItem(at: folder)
+        folder = try temporaryFolder("queue-watcher")
     }
 
     private func append(_ line: String) {

@@ -273,9 +273,7 @@ final class StuckAgentSidebarTests: XCTestCase {
     /// `continue` reaches the `claude` whose turn failed only once it is
     /// back at its prompt, and once per click.
     func testResumeTypesContinueOnlyAtTheFailedClaudesPrompt() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-resume-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = try temporaryFolder("nirux-resume")
 
         let pty = PtySession()
         // Keeps what it is sent, under the name `claude`.

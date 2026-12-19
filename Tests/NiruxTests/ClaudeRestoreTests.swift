@@ -60,10 +60,7 @@ final class ClaudeRestoreTests: XCTestCase {
 
     @MainActor
     func testAgentColumnsResumeInTheirOwnDirectoryWhileItExists() throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nirux-restore-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = try temporaryFolder("nirux-restore")
         let file = directory.appendingPathComponent("file")
         try Data().write(to: file)
 

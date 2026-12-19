@@ -181,9 +181,7 @@ final class GhosttyConfigFileTests: XCTestCase {
     }
 
     func testReadRegularFile() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-ghostty-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
+        let dir = try temporaryFolder("nirux-ghostty")
 
         let file = dir.appendingPathComponent("config")
         // BOM, then a Latin-1 "é" in a comment: invalid UTF-8.

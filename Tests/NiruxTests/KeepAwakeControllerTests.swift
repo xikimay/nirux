@@ -679,9 +679,7 @@ final class KeepAwakeShellTests: XCTestCase {
                 isOnACPower: { true }
             )
             shell.keepAwake = controller
-            let repo = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-away-\(UUID().uuidString)").path
-            try FileManager.default.createDirectory(atPath: repo, withIntermediateDirectories: true)
-            defer { try? FileManager.default.removeItem(atPath: repo) }
+            let repo = try temporaryFolder("nirux-away").path
             try UIFlowHarness.git(["init", "-q", "-b", "feat/task"], at: repo)
             try UIFlowHarness.git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "init"], at: repo)
             guard case .observed(let context) = GitDetect.observe(at: repo) else { return XCTFail("no repository") }

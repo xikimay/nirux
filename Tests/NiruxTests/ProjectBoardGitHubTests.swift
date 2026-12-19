@@ -325,9 +325,7 @@ final class ProjectBoardGitHubTests: XCTestCase {
     /// and writes down which it was asked. The folder goes with the test.
     private func fakeGH(query: Answer = Answer(), openedLast: Answer = Answer(), others: Answer = Answer()) throws
         -> (client: GitHubCLIBoardClient, calls: () -> [String]) {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-fake-gh-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder("nirux-fake-gh")
         let path = folder.appendingPathComponent("gh").path
         for (kind, answer) in [("query", query), ("openedLast", openedLast), ("others", others)] {
             try Data(answer.output.utf8).write(to: URL(fileURLWithPath: "\(path).\(kind).out"))

@@ -9,15 +9,8 @@ final class HistorySearchTests: XCTestCase {
 
     override func setUpWithError() throws {
         try super.setUpWithError()
-        let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-history-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
         // Claude and git write real paths: /private/var, not /var.
-        folder = try XCTUnwrap(temporary.path.realPath)
-    }
-
-    override func tearDown() {
-        try? FileManager.default.removeItem(atPath: folder)
-        super.tearDown()
+        folder = try XCTUnwrap(temporaryFolder("nirux-history").path.realPath)
     }
 
     // MARK: - Helpers

@@ -8,13 +8,7 @@ final class BranchReviewPersistenceTests: XCTestCase {
     private var root: String!
 
     override func setUpWithError() throws {
-        let base = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-review-state-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        root = try XCTUnwrap(base.path.realPath)
-    }
-
-    override func tearDown() {
-        if let root { try? FileManager.default.removeItem(atPath: root) }
+        root = try XCTUnwrap(temporaryFolder("nirux-review-state").path.realPath)
     }
 
     func testOlderBuildsReadTheColumnAsATerminalInTheWorktree() throws {

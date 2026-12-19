@@ -119,9 +119,7 @@ final class EditorReadingModeFlowTests: XCTestCase {
     /// header has no room for it). A diff over it follows Toggle Word Wrap,
     /// as another tab does, which numbers its lines.
     func testDraftWrapsAndCopiesItsText() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-draft-\(UUID().uuidString)").path
-        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(atPath: folder) }
+        let folder = try temporaryFolder("nirux-draft").path
         try UIFlowHarness.run { harness in
             let draft = folder + "/reply.md"
             try "# Reply\n\nFirst.\n".write(toFile: draft, atomically: true, encoding: .utf8)

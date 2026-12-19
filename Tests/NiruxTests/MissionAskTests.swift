@@ -21,10 +21,7 @@ final class MissionAskTests: XCTestCase {
     }
 
     private func makeFixture(childAgentKind: String = "codex") throws -> Fixture {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nirux-mission-ask-tests-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let directory = try temporaryFolder("nirux-mission-ask-tests")
         let missionsURL = directory.appendingPathComponent("missions.json")
         let eventsURL = directory.appendingPathComponent("mission-events.jsonl")
         let store = MissionStore(fileURL: missionsURL)

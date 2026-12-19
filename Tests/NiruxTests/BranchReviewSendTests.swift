@@ -9,12 +9,7 @@ final class BranchReviewSendTests: XCTestCase {
     private var directory: URL!
 
     override func setUpWithError() throws {
-        directory = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-send-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    }
-
-    override func tearDown() {
-        if let directory { try? FileManager.default.removeItem(at: directory) }
+        directory = try temporaryFolder("nirux-send")
     }
 
     /// An agent not in front: a shell in front runs it stopped or in the

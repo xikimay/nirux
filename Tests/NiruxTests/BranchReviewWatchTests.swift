@@ -526,9 +526,7 @@ final class BranchReviewWatchTests: XCTestCase {
     /// leaves it (closed), and watches again once back.
     @MainActor
     func testTheWatcherStopsWhenTheColumnLeavesItsWindow() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-review-watch-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder("nirux-review-watch")
         let made = BranchReviewControllerTests.Recorder<String>()
         let page = try ReviewPage(reader: { _, _, _ in (.snapshot(BranchReviewPageTests.snapshot()), nil) }, makeWatcher: { layout, branch, change in
             _ = made.append(layout.worktreeRoot)
