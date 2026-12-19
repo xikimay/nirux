@@ -18,12 +18,18 @@ final class AgentHookEventTests: XCTestCase {
         XCTAssertFalse(String(decoding: try JSONEncoder().encode(event), as: UTF8.self).contains("the user's prompt"))
         let stop = try XCTUnwrap(AgentHookEvent(
             kind: .agy,
-            payload: ["hookEventName": "Stop", "conversationId": "c2", "cwd": "/w", "lastUserInput": "secret"],
+            payload: [
+                "hookEventName": "Stop", "conversationId": "c2", "rootConversationId": "c1", "fullyIdle": false, "cwd": "/w",
+                "lastUserInput": "secret"
+            ],
             env: ["NIRUX_AGENT_UUID": "u"],
             now: 2
         ))
         XCTAssertEqual(stop.name, .stop)
         XCTAssertEqual(stop.sessionID, "c2")
+        XCTAssertEqual(stop.rootSessionID, "c1")
+        XCTAssertEqual(stop.isFullyIdle, false)
+        XCTAssertNil(event.rootSessionID, "before agy 1.6.0")
         XCTAssertEqual(stop.cwd, "/w")
         XCTAssertFalse(String(decoding: try JSONEncoder().encode(stop), as: UTF8.self).contains("secret"))
         XCTAssertNil(AgentHookEvent(kind: .agy, payload: ["hookEventName": "PreToolUse", "conversationId": "c3"], env: [:], now: 3))

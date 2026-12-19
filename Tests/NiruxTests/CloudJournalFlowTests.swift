@@ -474,22 +474,30 @@ final class CloudJournalFlowTests: XCTestCase {
             let pty = try XCTUnwrap(column.pty)
             let agy = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot()))
             @MainActor func messages() -> [String] { cloud.entries.filter { $0.type == "message" }.compactMap { $0.fields["text"] as? String } }
+            @MainActor func hears(_ name: String, _ conversation: String, isFullyIdle: Bool? = nil) throws {
+                var payload: [String: Any] = [
+                    "hookEventName": name, "conversationId": conversation, "rootConversationId": conversation, "cwd": task.cwd
+                ]
+                payload["fullyIdle"] = isFullyIdle
+                let event = try XCTUnwrap(AgentHookEvent(
+                    kind: .agy, payload: payload, env: ["NIRUX_AGENT_UUID": try XCTUnwrap(column.agentUUID)],
+                    now: Date().timeIntervalSince1970, emitterProcess: agy.instance
+                ))
+                shell.applyAgentHookEvents([try XCTUnwrap(AgentHookCenter.shared.dispatch(event))])
+            }
             @MainActor func runs(_ conversation: String, answering text: String) throws {
                 let logs = home.appendingPathComponent(".gemini/antigravity-cli/brain/\(conversation)/.system_generated/logs")
                 try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
                 try AgyTranscript.file([AgyTranscript.typed("TYPED"), AgyTranscript.said(text)]).write(to: logs.appendingPathComponent("transcript_full.jsonl"))
-                let event = try XCTUnwrap(AgentHookEvent(
-                    kind: .agy,
-                    payload: ["hookEventName": "SessionStart", "conversationId": conversation, "rootConversationId": conversation, "cwd": task.cwd],
-                    env: ["NIRUX_AGENT_UUID": try XCTUnwrap(column.agentUUID)], now: Date().timeIntervalSince1970, emitterProcess: agy.instance
-                ))
-                shell.applyAgentHookEvents([try XCTUnwrap(AgentHookCenter.shared.dispatch(event))])
+                try hears("SessionStart", conversation)
                 for state in [AgentProgramStatus.State.working, .done] { pty.onProgramStatus?(.init(state: state, kind: nil, message: nil, agent: .agy)) }
             }
             try show(task, true)
             try runs(first, answering: "One.")
             sync(harness, until: "the first conversation's answer") { messages() == ["One."] }
+            try hears("Stop", first, isFullyIdle: false)
             try runs(second, answering: "Two.")
+            try hears("Stop", first, isFullyIdle: true)
             sync(harness, until: "the new conversation's answer") { messages() == ["One.", "Two."] }
             XCTAssertEqual(cloud.started.count, 1)
             let saved = try XCTUnwrap(shell.persistedState().workspaces.first { $0.id == task.id }?.columns.first)

@@ -109,6 +109,9 @@ struct ForegroundSessionTracker {
     /// process already owned a conversation (or was launched with `--continue`),
     /// so their later `Stop` hooks never hijack the main conversation.
     private var startedSubagents: (process: ProcessInstance, ids: Set<String>)?
+    /// agy: conversations whose last Stop left work running. Left with
+    /// `/new`, they still end it out of sight.
+    private var unfinished: (process: ProcessInstance, ids: Set<String>)?
 
     static var codex: Self { Self(agent: .codex, provesThread: true) }
     static var agy: Self { Self(agent: .agy, keepsProcessSession: true) }
@@ -136,6 +139,7 @@ struct ForegroundSessionTracker {
     mutating func capture(
         sessionID: String?,
         rootSessionID: String? = nil,
+        isFullyIdle: Bool? = nil,
         eventName: AgentHookEvent.Name = .sessionStart,
         soleInputDigest: String? = nil,
         emitterBelongsToForegroundJob: Bool,
@@ -156,9 +160,21 @@ struct ForegroundSessionTracker {
         }
         guard keepsProcessSession else { return session.bind(sessionID: sessionID, process: foregroundProcess.instance) }
         if let rootSessionID {
-            return rootSessionID == sessionID && session.bind(sessionID: sessionID, process: foregroundProcess.instance)
+            let process = foregroundProcess.instance
+            guard rootSessionID == sessionID, !endsOutOfSight(sessionID, isFullyIdle: isFullyIdle, in: process) else { return false }
+            return session.bind(sessionID: sessionID, process: process)
         }
         return captureAgy(sessionID: sessionID, eventName: eventName, foregroundProcess: foregroundProcess)
+    }
+
+    /// Whether this event of `sessionID` ends work it was left with, another
+    /// conversation being in the terminal since.
+    private mutating func endsOutOfSight(_ sessionID: String, isFullyIdle: Bool?, in process: ProcessInstance) -> Bool {
+        var ids = unfinished?.process == process ? unfinished?.ids ?? [] : []
+        let wasUnfinished = ids.contains(sessionID)
+        if isFullyIdle == false { ids.insert(sessionID) } else { ids.remove(sessionID) }
+        unfinished = (process, ids)
+        return wasUnfinished && session.sessionID(boundTo: process).map { $0 != sessionID } ?? false
     }
 
     private mutating func captureAgy(

@@ -260,9 +260,9 @@ final class AgyResumeTests: XCTestCase {
             var tracker = ForegroundSessionTracker.agy
             let agy = agyProcess(arguments, pid: 204)
             @discardableResult
-            func hears(_ name: AgentHookEvent.Name, _ id: String, root: String) -> Bool {
+            func hears(_ name: AgentHookEvent.Name, _ id: String, root: String, isFullyIdle: Bool? = nil) -> Bool {
                 tracker.capture(
-                    sessionID: id, rootSessionID: root, eventName: name, emitterBelongsToForegroundJob: true, foregroundProcess: agy
+                    sessionID: id, rootSessionID: root, isFullyIdle: isFullyIdle, eventName: name, emitterBelongsToForegroundJob: true, foregroundProcess: agy
                 )
             }
             XCTAssertFalse(hears(.sessionStart, Self.uuidSub, root: Self.uuidA), "a subagent proves nothing")
@@ -274,8 +274,14 @@ final class AgyResumeTests: XCTestCase {
                 XCTAssertFalse(hears(name, Self.uuidSub, root: Self.uuidB))
             }
             XCTAssertEqual(tracker.sessionID(for: agy), Self.uuidB)
-            XCTAssertTrue(hears(.stop, Self.uuidA, root: Self.uuidA), "/resume")
+            XCTAssertTrue(hears(.stop, Self.uuidA, root: Self.uuidA, isFullyIdle: true), "/resume")
             XCTAssertEqual(tracker.sessionID(for: agy), Self.uuidA)
+
+            XCTAssertFalse(hears(.stop, Self.uuidA, root: Self.uuidA, isFullyIdle: false), "its background task runs")
+            XCTAssertTrue(hears(.sessionStart, Self.uuidB, root: Self.uuidB), "/new meanwhile")
+            XCTAssertFalse(hears(.stop, Self.uuidA, root: Self.uuidA, isFullyIdle: true), "the task ended out of sight")
+            XCTAssertEqual(tracker.sessionID(for: agy), Self.uuidB)
+            XCTAssertTrue(hears(.stop, Self.uuidA, root: Self.uuidA, isFullyIdle: true), "then /resume")
         }
     }
 
