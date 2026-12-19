@@ -20,7 +20,7 @@ struct ThreadState: Equatable {
 
     init(
         owner: NiruxCloud.Side, status: NiruxCloud.Status?, waits: [NiruxCloud.Wait],
-        target: NiruxCloud.DirectTarget? = nil, selection: Input? = nil, dialogOnMac: Bool = false,
+        target: NiruxCloud.DirectTarget? = nil, selection: Input? = nil, dialogOnMac: Bool,
         suggests: (NiruxCloud.Wait) -> Bool = { _ in true }, answered: (NiruxCloud.Wait) -> Bool
     ) {
         self.dialogOnMac = dialogOnMac
@@ -41,9 +41,7 @@ struct ThreadState: Equatable {
             free = nil
         }
         let reply = continuation.map(Input.reply)
-        if dialogOnMac {
-            input = .readOnly
-        } else if let selection {
+        if let selection {
             if case .direct(let old) = selection, case .direct(let current) = free, old.target == current.target {
                 input = .direct(current)
             } else {
@@ -52,7 +50,7 @@ struct ThreadState: Equatable {
         } else {
             input = (owner == .mac ? free ?? reply : question.map(Input.reply) ?? free) ?? .readOnly
         }
-        available = input != .readOnly && (input == free || input == reply)
+        available = !dialogOnMac && input != .readOnly && (input == free || input == reply)
     }
 
     var reply: NiruxCloud.Wait? {

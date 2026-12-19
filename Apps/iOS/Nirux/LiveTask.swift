@@ -28,6 +28,11 @@ final class LiveTask {
         }.first
     }
 
+    func hasTerminalDialog(in list: TaskList) -> Bool {
+        let task = list.tasks.first { $0.id == id }
+        return digest.hasTerminalDialog(agent: task?.agent, status: status ?? task.flatMap(TaskList.status))
+    }
+
     /// Follows the journal until cancelled: reads what it missed in one go,
     /// then the stream. A stream that falls silent opens again at once, one
     /// that ends after a second (a hop may end idle streams before the

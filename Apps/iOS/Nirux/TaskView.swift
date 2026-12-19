@@ -53,12 +53,10 @@ struct TaskView: View {
     private var leadReadOnly: Bool { task.requiresLeadAccess && list.destination(task.id) == nil }
 
     private var state: ThreadState {
-        let status = live.status ?? TaskList.status(task)
-        return ThreadState(
-            owner: task.owner, status: status, waits: task.requiresLeadAccess
+        ThreadState(
+            owner: task.owner, status: live.status ?? TaskList.status(task), waits: task.requiresLeadAccess
                 ? live.digest.current.filter { ($0 == live.digest.question && list.destination(task.id) != nil) || $0.answered } : live.digest.current,
-            target: list.destination(task.id), selection: selection,
-            dialogOnMac: live.digest.hasTerminalDialog(agent: task.agent, status: status),
+            target: list.destination(task.id), selection: selection, dialogOnMac: live.hasTerminalDialog(in: list),
             suggests: { list.suggests($0, in: task) }
         ) {
             list.isAnswered($0, in: task)
@@ -69,7 +67,7 @@ struct TaskView: View {
         let saved = list.notes.value
         var waits = Set<String?>(saved.draftReplies(task.id))
         if !saved.text(task.id).isEmpty || !saved.pictures(task.id).isEmpty { waits.insert(nil) }
-        if state.input != .readOnly { waits.remove(state.reply?.id) }
+        if state.input != .readOnly, !state.dialogOnMac { waits.remove(state.reply?.id) }
         return waits.sorted { ($0 ?? "") < ($1 ?? "") }
     }
 
@@ -343,7 +341,7 @@ struct TaskView: View {
             viewQuestion: question.map { seq in { navigation.go(to: seq) } },
             action: action
         ) {
-            ReplyPhotoPicker(photos: pictures, support: .check(list.link), notes: list.notes, activation: activation) {
+            ReplyPhotoPicker(photos: pictures, support: .check(list.link), notes: list.notes, activation: activation, shown: !state.dialogOnMac) {
                 selection = state.input
             }
         }

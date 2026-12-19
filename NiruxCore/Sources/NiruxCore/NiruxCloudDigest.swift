@@ -17,7 +17,7 @@ extension NiruxCloud {
         /// Only the Mac can answer what the agent asks now. Antigravity's `needsYou` without a wait is
         /// always a dialog in its terminal; Claude's and Codex's can also be a turn's end.
         public func hasTerminalDialog(agent: String?, status: Status?) -> Bool {
-            agent == Agent.agy.rawValue && status == .needsYou && mayHaveLocalDialog
+            agent == Agent.agy.rawValue && status == .needsYou && waits.isEmpty
         }
 
         public init(_ journal: [Entry]) {
