@@ -768,6 +768,8 @@ final class ColumnState {
     /// own, not a nested agy's that its shell tool started in its job.
     func captureAgySession(
         sessionID: String?,
+        rootSessionID: String? = nil,
+        at time: TimeInterval = 0,
         eventName: AgentHookEvent.Name = .sessionStart,
         emitterProcess: ProcessInstance?,
         snapshot: ProcessSnapshot
@@ -776,7 +778,10 @@ final class ColumnState {
               place.foreground?.headlessAgent != .agy else { return false }
         return agySessionTracker.capture(
             sessionID: sessionID,
+            rootSessionID: rootSessionID,
             eventName: eventName,
+            at: time,
+            terminalTurn: pty?.agyTurn.flatMap { $0.process == place.foreground?.instance ? $0.span : nil },
             emitterBelongsToForegroundJob: emitterProcess == place.foreground?.instance,
             foregroundProcess: place.foreground
         )
