@@ -11,9 +11,7 @@ final class LocalMergeTests: XCTestCase {
     private var tools: WorktreeCleanup.Tools!
 
     override func setUpWithError() throws {
-        let base = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-local-merge-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        root = try XCTUnwrap(base.path.realPath)
+        root = try XCTUnwrap(temporaryFolder("nirux-local-merge").path.realPath)
         project = root + "/widgets"
         task = root + "/widgets.feat-x"
         tools = WorktreeCleanup.Tools(environment: [
@@ -27,10 +25,6 @@ final class LocalMergeTests: XCTestCase {
         try git(["add", "notes.txt"], at: project)
         try git(["commit", "-q", "-m", "initial"], at: project)
         try git(["worktree", "add", "-q", "-b", "feat/x", task], at: project)
-    }
-
-    override func tearDown() {
-        if let root { try? FileManager.default.removeItem(atPath: root) }
     }
 
     /// A tag named like the project's branch changes nothing.

@@ -9,14 +9,8 @@ final class PermissionApprovalReceiverTests: XCTestCase {
     private var channel: PermissionApprovalChannel!
 
     override func setUpWithError() throws {
-        stateDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nirux-receiver-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: stateDir, withIntermediateDirectories: true)
+        stateDir = try temporaryFolder("nirux-receiver")
         channel = PermissionApprovalChannel(directory: stateDir.appendingPathComponent("permission-approvals"))
-    }
-
-    override func tearDownWithError() throws {
-        try? FileManager.default.removeItem(at: stateDir)
     }
 
     private var eventsURL: URL { stateDir.appendingPathComponent("hook-events.jsonl") }

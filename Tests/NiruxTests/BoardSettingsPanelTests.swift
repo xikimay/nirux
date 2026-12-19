@@ -9,15 +9,7 @@ final class BoardSettingsPanelTests: XCTestCase {
     private var root: String!
 
     override func setUpWithError() throws {
-        let base = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nirux-board-settings-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        root = try XCTUnwrap(base.path.realPath)
-    }
-
-    override func tearDown() {
-        if let root { try? FileManager.default.removeItem(atPath: root) }
-        super.tearDown()
+        root = try XCTUnwrap(temporaryFolder("nirux-board-settings").path.realPath)
     }
 
     // MARK: - Opening
@@ -525,15 +517,7 @@ final class BoardSettingsPanelTests: XCTestCase {
     private func withShell(height: CGFloat = 800, _ body: (NiruxShellView, WorkspaceProfile) throws -> Void) throws {
         let stateDirectory = root + "/state"
         try FileManager.default.createDirectory(atPath: stateDirectory, withIntermediateDirectories: true)
-        let previousStateDirectory = ProcessInfo.processInfo.environment["NIRUX_STATE_DIR"]
-        setenv("NIRUX_STATE_DIR", stateDirectory, 1)
-        defer {
-            if let previousStateDirectory {
-                setenv("NIRUX_STATE_DIR", previousStateDirectory, 1)
-            } else {
-                unsetenv("NIRUX_STATE_DIR")
-            }
-        }
+        useStateFolder(stateDirectory)
 
         _ = NSApplication.shared
         let shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 1200, height: height))

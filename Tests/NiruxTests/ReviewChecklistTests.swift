@@ -11,15 +11,9 @@ final class ReviewChecklistTests: XCTestCase {
 
     override func setUpWithError() throws {
         try super.setUpWithError()
-        state = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-checklist-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+        state = try temporaryFolder("nirux-checklist")
         // Nirux saved workspace W1 in space S1.
         try Data(#"{"workspaces": [{"id": "W1", "profileID": "S1"}]}"#.utf8).write(to: state.appendingPathComponent("state.json"))
-    }
-
-    override func tearDown() {
-        try? FileManager.default.removeItem(at: state)
-        super.tearDown()
     }
 
     private let environment = ["NIRUX_WORKSPACE_ID": "W1", "NIRUX_PROFILE_ID": "S1"]

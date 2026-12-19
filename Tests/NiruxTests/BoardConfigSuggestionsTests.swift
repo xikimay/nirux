@@ -8,16 +8,8 @@ final class BoardConfigSuggestionsTests: XCTestCase {
     private var root: String!
 
     override func setUpWithError() throws {
-        let base = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nirux-board-suggestions-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         // As git reports it (/private/var, not /var).
-        root = try XCTUnwrap(base.path.realPath)
-    }
-
-    override func tearDown() {
-        if let root { try? FileManager.default.removeItem(atPath: root) }
-        super.tearDown()
+        root = try XCTUnwrap(temporaryFolder("nirux-board-suggestions").path.realPath)
     }
 
     @discardableResult

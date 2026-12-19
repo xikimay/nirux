@@ -1209,10 +1209,7 @@ final class WorktreeCleanupCandidateTests: XCTestCase {
 
     @MainActor
     func testCleanupPathFollowsLinkedWorktreesOnly() throws {
-        let base = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nirux-cleanup-path-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: base) }
+        let base = try temporaryFolder("nirux-cleanup-path")
         let main = base.appendingPathComponent("repo")
         let linked = base.appendingPathComponent("repo.feat-x")
         let submodule = main.appendingPathComponent("vendor/lib")

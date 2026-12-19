@@ -628,14 +628,8 @@ final class AgentHookEventTests: XCTestCase {
     /// fresh temporary folder.
     @MainActor
     private func inScratchStateDirectory(_ body: () throws -> Void) throws {
-        let state = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-hook-queue-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
-        let previous = ProcessInfo.processInfo.environment["NIRUX_STATE_DIR"]
-        setenv("NIRUX_STATE_DIR", state.path, 1)
-        defer {
-            if let previous { setenv("NIRUX_STATE_DIR", previous, 1) } else { unsetenv("NIRUX_STATE_DIR") }
-            try? FileManager.default.removeItem(at: state)
-        }
+        let state = try temporaryFolder("nirux-hook-queue")
+        useStateFolder(state.path)
         try body()
     }
 

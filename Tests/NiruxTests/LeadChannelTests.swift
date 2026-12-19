@@ -8,13 +8,7 @@ final class LeadChannelTests: XCTestCase {
 
     override func setUpWithError() throws {
         try super.setUpWithError()
-        stateDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-lead-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true)
-    }
-
-    override func tearDown() {
-        try? FileManager.default.removeItem(at: stateDirectory)
-        super.tearDown()
+        stateDirectory = try temporaryFolder("nirux-lead")
     }
 
     private func request(tool: String = LeadTools.listTasks, createdAt: TimeInterval = Date().timeIntervalSince1970) -> LeadChannel.Request {

@@ -5,9 +5,7 @@ final class PtyForegroundProcessTests: XCTestCase {
     /// A Codex holds its thread's rollout open as long as it runs, which the
     /// import list reads (a copy of `sleep` named codex stands in).
     func testFilesCodexHoldsNamesTheRolloutItHasOpen() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("codex-holds-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder("codex-holds")
         let codex = folder.appendingPathComponent("codex"), rollout = folder.appendingPathComponent("rollout.jsonl")
         try FileManager.default.copyItem(atPath: "/bin/sleep", toPath: codex.path)
         try Data("{}\n".utf8).write(to: rollout)
@@ -33,9 +31,7 @@ final class PtyForegroundProcessTests: XCTestCase {
     /// under an npm install its native `codex`'s, never one a command of
     /// it opened (`sleep`s holding them stand in, named by the snapshot).
     func testRolloutsHeldByACodexAreItsOwnAndItsNativeCodexsOnly() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("codex-rollouts-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder("codex-rollouts")
         let names = ["node", "codex", "zsh"]
         let rollouts = names.map { folder.appendingPathComponent("rollout-2026-12-11T09-30-00-\($0).jsonl") }
         let holders = try rollouts.map { rollout in

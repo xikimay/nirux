@@ -7,13 +7,7 @@ final class SpaceDefaultsTests: XCTestCase {
     private var stateDirectory: URL!
 
     override func setUpWithError() throws {
-        stateDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-defaults-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true)
-    }
-
-    override func tearDown() {
-        if let stateDirectory { try? FileManager.default.removeItem(at: stateDirectory) }
-        super.tearDown()
+        stateDirectory = try temporaryFolder("nirux-defaults")
     }
 
     private func store(_ spaceID: String = "space-1") throws -> SpaceDefaultsStore {

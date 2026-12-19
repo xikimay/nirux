@@ -208,14 +208,8 @@ final class FrozenViewTests: XCTestCase {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-frozen-\(UUID().uuidString)").path
         let stateDirectory = root + "/state"
         try FileManager.default.createDirectory(atPath: stateDirectory, withIntermediateDirectories: true)
-        let previousStateDirectory = ProcessInfo.processInfo.environment["NIRUX_STATE_DIR"]
-        setenv("NIRUX_STATE_DIR", stateDirectory, 1)
+        useStateFolder(stateDirectory)
         defer {
-            if let previousStateDirectory {
-                setenv("NIRUX_STATE_DIR", previousStateDirectory, 1)
-            } else {
-                unsetenv("NIRUX_STATE_DIR")
-            }
             try? FileManager.default.removeItem(atPath: root)
         }
 

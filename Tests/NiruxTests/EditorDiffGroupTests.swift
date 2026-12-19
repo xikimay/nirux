@@ -49,11 +49,7 @@ final class EditorDiffGroupTests: BranchReviewRepositoryTestCase {
     /// user may be reading another tab's diff by then.
     @MainActor
     func testAGroupTabThatCantReadItsFilesSaysWhich() throws {
-        let previousStateDirectory = ProcessInfo.processInfo.environment["NIRUX_STATE_DIR"]
-        setenv("NIRUX_STATE_DIR", root + "/state", 1)
-        defer {
-            if let previousStateDirectory { setenv("NIRUX_STATE_DIR", previousStateDirectory, 1) } else { unsetenv("NIRUX_STATE_DIR") }
-        }
+        useStateFolder(root + "/state")
         let shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 1200, height: 800))
         shell.stopHeartbeat()
         let window = NSWindow(contentRect: shell.frame, styleMask: [.titled], backing: .buffered, defer: true)

@@ -30,17 +30,11 @@ final class MergeQueueComposerTests: XCTestCase {
     """
 
     override func setUpWithError() throws {
-        let base = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-composer-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        root = try XCTUnwrap(base.path.realPath)
+        root = try XCTUnwrap(temporaryFolder("nirux-composer").path.realPath)
         forge = root + "/forge"
         try FileManager.default.createDirectory(atPath: forge, withIntermediateDirectories: true)
         try git(["init", "-q", "-b", "main"])
         try commit(["list.txt": list(), "TasksTab.swift": view])
-    }
-
-    override func tearDown() {
-        if let root { try? FileManager.default.removeItem(atPath: root) }
     }
 
     // MARK: Composition

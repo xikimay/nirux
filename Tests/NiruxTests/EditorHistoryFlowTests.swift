@@ -338,9 +338,7 @@ final class EditorHistoryFlowTests: XCTestCase {
     /// changes that couldn't be read; changes read, or a diff that failed
     /// over another file, which showed, drop them.
     func testADiffThatFailsLeavesNoItem() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("outside-\(UUID().uuidString)").path
-        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(atPath: folder) }
+        let folder = try temporaryFolder("outside").path
         let outside = folder + "/outside.txt"
         let other = folder + "/other.txt"
         try "outside\n".write(toFile: outside, atomically: true, encoding: .utf8)
@@ -564,9 +562,7 @@ final class EditorHistoryFlowTests: XCTestCase {
     /// back; one that then fails on a walk back to it leaves its item
     /// without it, so it isn't asked again.
     func testADiffLeftBeforeItLoadsSettlesItsItem() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("outside-\(UUID().uuidString)").path
-        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(atPath: folder) }
+        let folder = try temporaryFolder("outside").path
         let outside = folder + "/outside.txt"
         try "outside\n".write(toFile: outside, atomically: true, encoding: .utf8)
         try UIFlowHarness.run { harness in

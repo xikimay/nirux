@@ -348,9 +348,7 @@ final class SilentTurnTests: XCTestCase {
     /// The column measures silence on the awake clock from its hook events
     /// and its transcript's size, and reads it against the setting.
     func testTheColumnHearsHookEventsAndItsTranscript() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-silent-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = try temporaryFolder("nirux-silent")
         let transcript = directory.appendingPathComponent("conv.jsonl")
         try Data((#"{"type":"user","origin":{"kind":"human"},"message":{"role":"user","content":"go"}}"# + "\n").utf8).write(to: transcript)
         @MainActor func append(_ line: String) throws {
@@ -489,9 +487,7 @@ final class SilentTurnTests: XCTestCase {
     /// The turn ends with it; the prompt Claude gives back is a draft no
     /// Mission message joins.
     func testInterruptPressesEscOnceIntoTheSilenceItShows() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-interrupt-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = try temporaryFolder("nirux-interrupt")
         let pty = PtySession()
         let agent = AgentStandIn()
         defer { agent.remove() }
@@ -596,9 +592,7 @@ final class SilentTurnTests: XCTestCase {
     /// Keys typed before Claude answered: the Esc could close a screen they
     /// opened, and the turn hang on.
     func testKeysTypedBeforeAnyReplyLeaveTheEscToTheUser() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-interrupt-typed-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = try temporaryFolder("nirux-interrupt-typed")
         let pty = PtySession()
         let agent = AgentStandIn()
         defer { agent.remove() }

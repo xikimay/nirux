@@ -62,11 +62,7 @@ final class LazyRestoreBenchmarkTests: XCTestCase {
     private func measureRestore(
         mode: AgentResumeOnLaunch, workspaceCount: Int, seconds: TimeInterval, root: String, agent: String
     ) throws -> Measure {
-        let previous = ProcessInfo.processInfo.environment["NIRUX_STATE_DIR"]
-        setenv("NIRUX_STATE_DIR", root + "/state", 1)
-        defer {
-            if let previous { setenv("NIRUX_STATE_DIR", previous, 1) } else { unsetenv("NIRUX_STATE_DIR") }
-        }
+        useStateFolder(root + "/state")
         var state = PersistedState(
             workspaces: (0..<workspaceCount).map { index in
                 PersistedWorkspace(id: "ws\(index)", title: "ws\(index)", cwd: root, columns: (0..<2).map { _ in

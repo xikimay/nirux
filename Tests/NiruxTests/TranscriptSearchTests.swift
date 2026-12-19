@@ -8,13 +8,7 @@ final class TranscriptSearchTests: XCTestCase {
 
     override func setUpWithError() throws {
         try super.setUpWithError()
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-transcripts-\(UUID().uuidString)").path
-        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-    }
-
-    override func tearDown() {
-        try? FileManager.default.removeItem(atPath: folder)
-        super.tearDown()
+        folder = try temporaryFolder("nirux-transcripts").path
     }
 
     private func line(_ object: [String: Any]) throws -> String {

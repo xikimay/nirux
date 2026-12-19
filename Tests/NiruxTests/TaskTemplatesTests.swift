@@ -5,13 +5,7 @@ final class TaskTemplatesTests: XCTestCase {
     private var stateDirectory: URL!
 
     override func setUpWithError() throws {
-        stateDirectory = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true)
-    }
-
-    override func tearDownWithError() throws {
-        try? FileManager.default.removeItem(at: stateDirectory)
+        stateDirectory = try temporaryFolder()
     }
 
     private func writeFile(_ text: String, spaceID: String = "space-1") throws -> URL {

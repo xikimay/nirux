@@ -11,12 +11,7 @@ final class ProjectMemoryWritingTests: XCTestCase {
     private var index: URL { memory.appendingPathComponent(ProjectMemory.indexFileName) }
 
     override func setUpWithError() throws {
-        root = FileManager.default.temporaryDirectory.appendingPathComponent("project-memory-writing-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    }
-
-    override func tearDownWithError() throws {
-        try? FileManager.default.removeItem(at: root)
+        root = try temporaryFolder("project-memory-writing")
     }
 
     private func text(_ url: URL) throws -> String { try String(contentsOf: url, encoding: .utf8) }

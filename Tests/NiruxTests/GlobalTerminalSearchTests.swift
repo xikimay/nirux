@@ -17,9 +17,7 @@ final class GlobalTerminalSearchTests: XCTestCase {
     /// The transcripts come after every terminal; a file that is gone is
     /// skipped without counting.
     func testTranscriptsAreReadAfterTheTerminals() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-engine-\(UUID().uuidString)").path
-        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(atPath: folder) }
+        let folder = try temporaryFolder("nirux-engine").path
         let transcript = folder + "/s.jsonl"
         try #"{"type":"user","message":{"role":"user","content":"a needle"}}"#.write(toFile: transcript, atomically: true, encoding: .utf8)
 
@@ -103,9 +101,7 @@ final class GlobalTerminalSearchTests: XCTestCase {
 
     /// Terminals full of a common word fill their rows, not the sessions'.
     func testTerminalsLeaveTheSessionsTheirRows() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-rows-\(UUID().uuidString)").path
-        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(atPath: folder) }
+        let folder = try temporaryFolder("nirux-rows").path
         let transcript = folder + "/s.jsonl"
         try #"{"type":"user","message":{"role":"user","content":"a needle"}}"#.write(toFile: transcript, atomically: true, encoding: .utf8)
         let record = AgentSessionRecord(

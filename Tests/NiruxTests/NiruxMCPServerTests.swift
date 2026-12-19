@@ -10,14 +10,7 @@ final class NiruxMCPServerTests: XCTestCase {
 
     override func setUpWithError() throws {
         try super.setUpWithError()
-        let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-mcp-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
-        folder = try XCTUnwrap(temporary.path.realPath)
-    }
-
-    override func tearDown() {
-        try? FileManager.default.removeItem(atPath: folder)
-        super.tearDown()
+        folder = try XCTUnwrap(temporaryFolder("nirux-mcp").path.realPath)
     }
 
     private var context: NiruxMCPServer.Context {
@@ -227,9 +220,7 @@ final class NiruxMCPServerTests: XCTestCase {
     /// The state folder stirs with every save, backup and Mission file:
     /// the residence is read again only once state.json itself changed.
     func testTheResidenceIsReadAgainOnlyOnceStateJSONChanged() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-residence-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder("nirux-residence")
         let state = folder.appendingPathComponent("state.json")
         try Data(#"{"workspaces": []}"#.utf8).write(to: state, options: .atomic)
         var reading = ListingReading(files: [state], listing: false)

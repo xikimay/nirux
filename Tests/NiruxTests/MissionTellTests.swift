@@ -20,10 +20,7 @@ final class MissionTellTests: XCTestCase {
     }
 
     private func makeFixture(childAgentKind: String = "claude") throws -> Fixture {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nirux-mission-tell-tests-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let directory = try temporaryFolder("nirux-mission-tell-tests")
         let missionsURL = directory.appendingPathComponent("missions.json")
         let eventsURL = directory.appendingPathComponent("mission-events.jsonl")
         let store = MissionStore(fileURL: missionsURL)
@@ -800,9 +797,7 @@ final class MissionTellTests: XCTestCase {
     /// A column follows the transcript its own `claude` names in its hooks,
     /// and reads it before saying whether keys wait in the prompt.
     func testTheColumnReadsWhoSentEachPromptInItsTranscript() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-prompts-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = try temporaryFolder("nirux-prompts")
         let transcript = directory.appendingPathComponent("lead.jsonl")
         try Data().write(to: transcript)
         let pty = PtySession()
@@ -837,9 +832,7 @@ final class MissionTellTests: XCTestCase {
     /// `prompt_id`. The box emptied at its Enter: a Mission message may go
     /// in once the turn ends (the Lead's lost question of 2026-11-23).
     func testAPromptQueuedMidTurnLeavesNoDraft() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-queued-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = try temporaryFolder("nirux-queued")
         let transcript = directory.appendingPathComponent("lead.jsonl")
         try Data().write(to: transcript)
         let pty = PtySession()
@@ -881,9 +874,7 @@ final class MissionTellTests: XCTestCase {
     /// (Claude Code 2.1.331, probed). Its enqueue line says when it was
     /// submitted: the box emptied at its Enter.
     func testAPromptQueuedDuringTheLastAnswerLeavesNoDraft() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-last-answer-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = try temporaryFolder("nirux-last-answer")
         let transcript = directory.appendingPathComponent("lead.jsonl")
         try Data().write(to: transcript)
         let pty = PtySession()
@@ -924,9 +915,7 @@ final class MissionTellTests: XCTestCase {
     /// read with one. Never for one Nirux typed, nor one Claude took in by
     /// itself.
     func testTheColumnSaysWhenTheUserTypedAPrompt() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-typed-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = try temporaryFolder("nirux-typed")
         let transcript = directory.appendingPathComponent("task.jsonl")
         try Data().write(to: transcript)
         let pty = PtySession()
