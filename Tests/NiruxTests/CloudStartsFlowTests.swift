@@ -187,6 +187,55 @@ final class CloudStartsFlowTests: XCTestCase {
         }
     }
 
+    func testASetupScriptStillRunningIsALaunchUntilItsLimit() throws {
+        try withShell { harness, _ in
+            let shell = harness.shell
+            shell.addWorkspace(title: "Invoices", cwd: harness.repo)
+            let session = try XCTUnwrap(shell.workspaces.last)
+            session.cloudJournal = CloudJournal(server: server, title: "Invoices", agent: .claude, line: .init(key: UUID()), cwd: harness.repo)
+            let pty = try XCTUnwrap(session.columns.first?.pty)
+            harness.waitUntil("the shell prompt") { pty.foregroundProcessName(snapshot: harness.shownReading()).map(Shell.isShell) == true }
+            pty.sendRaw("sleep 600\r")
+            harness.waitUntil("the script") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "sleep" }
+            shell.cloudJournalCenter.launchDelay = 1
+            let later = Date().addingTimeInterval(600)
+            XCTAssertTrue(shell.awaitsLaunch(session, snapshot: harness.shownReading(), now: later))
+            XCTAssertFalse(shell.awaitsLaunch(session, snapshot: harness.shownReading(), now: later.addingTimeInterval(900)))
+        }
+    }
+
+    func testAServerThatTurnsTheTokenDownOnceStillHearsTheWithdrawal() throws {
+        try withShell { harness, cloud in
+            let center = harness.shell.cloudJournalCenter
+            try allow(harness.shell, try NewTaskFlowTests.anchoredSpace(harness).id)
+            sync(harness, until: "the offer") { cloud.offers.last?["on"] as? Bool == true }
+            let app = NiruxApp()
+            app.shell = harness.shell
+            defer { app.shell = nil }
+            cloud.refusesAccess = true
+            XCTAssertTrue(app.writeCloudServer(nil))
+            sync(harness, until: "the refusal") { center.turnedDown[self.server] != nil }
+            cloud.refusesAccess = false
+            center.turnedDown[server]?.until = .distantPast
+            center.starts[server]?.syncSoon()
+            sync(harness, until: "the withdrawal") { cloud.offers.last?["on"] as? Bool == false }
+        }
+    }
+
+    func testAServerLeftBeforeItsFirstExchangeHearsTheWithdrawal() throws {
+        try withShell { harness, cloud in
+            let center = harness.shell.cloudJournalCenter
+            try allow(harness.shell, try NewTaskFlowTests.anchoredSpace(harness).id)
+            sync(harness, until: "the offer") { cloud.offers.last?["on"] as? Bool == true && center.starts[self.server]?.pending == true }
+            center.starts[server] = try CloudStarts(server: server)
+            let app = NiruxApp()
+            app.shell = harness.shell
+            defer { app.shell = nil }
+            XCTAssertTrue(app.writeCloudServer(nil))
+            sync(harness, until: "the withdrawal") { cloud.offers.last?["on"] as? Bool == false }
+        }
+    }
+
     func testOnlyTheAgentsOnThisMacAreOffered() throws {
         try withShell { harness, _ in
             let shell = harness.shell
@@ -207,9 +256,50 @@ final class CloudStartsFlowTests: XCTestCase {
             let app = NiruxApp()
             app.shell = harness.shell
             defer { app.shell = nil }
+            app.noteCloudCheck(CloudCheck(server: server, outcome: "Connected"))
             XCTAssertTrue(app.writeCloudServer(nil))
-            harness.waitUntil("the withdrawal") { cloud.offers.last?["on"] as? Bool == false }
+            sync(harness, until: "the withdrawal, its token forgotten") { cloud.offers.last?["on"] as? Bool == false }
+            sync(harness, until: "nothing left to say there") { harness.shell.cloudJournalCenter.starts[self.server]?.pending == false }
             XCTAssertFalse(harness.shell.needsCloudStarts)
+        }
+    }
+
+    func testAServerLeftDuringAStartHearsHowItEnded() throws {
+        try withShell { harness, cloud in
+            let shell = harness.shell
+            let app = NiruxApp()
+            app.shell = shell
+            defer { app.shell = nil }
+            let leave = { @MainActor [weak app] in _ = app?.writeCloudServer(nil) }
+            shell.sideEffects.generateTaskNames = { _, _ in
+                await leave()
+                return nil
+            }
+            let asked = try self.start(in: try NewTaskFlowTests.anchoredSpace(harness).id, harness, cloud)
+            sync(harness, until: "the refusal") { cloud.ends[asked.id] == "refused" }
+            sync(harness, until: "the withdrawal") { cloud.offers.last?["on"] as? Bool == false }
+            XCTAssertFalse(shell.workspaces.contains { $0.id == asked.id.uuidString })
+        }
+    }
+
+    func testTurningTheSwitchOffDuringTheFetchMakesNoWorktree() throws {
+        try withShell { harness, cloud in
+            let shell = harness.shell
+            let gate = harness.root + "/fetching"
+            let helper = harness.root + "/wait.sh"
+            try "#!/bin/sh\ntouch \(gate)\nwhile [ -e \(gate) ]; do sleep 0.05; done\nexit 1\n".write(toFile: helper, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper)
+            try UIFlowHarness.git(["remote", "add", "origin", harness.repo + "/.git"], at: harness.repo)
+            try UIFlowHarness.git(["config", "remote.origin.uploadpack", helper], at: harness.repo)
+            try UIFlowHarness.git(["update-ref", "refs/remotes/origin/main", "HEAD"], at: harness.repo)
+            let asked = try self.start(in: try NewTaskFlowTests.anchoredSpace(harness).id, harness, cloud)
+            sync(harness, until: "the fetch") { FileManager.default.fileExists(atPath: gate) }
+            shell.cloudJournalCenter.startsServer = nil
+            try FileManager.default.removeItem(atPath: gate)
+            sync(harness, until: "the refusal") { cloud.ends[asked.id] == "refused" }
+            XCTAssertEqual(cloud.details[asked.id], "This Mac no longer starts sessions there.")
+            XCTAssertEqual(harness.phoneStartNotices, [])
+            XCTAssertFalse(try UIFlowHarness.git(["worktree", "list"], at: harness.repo).contains("invoices"))
         }
     }
 
@@ -346,7 +436,9 @@ final class CloudStartsFlowTests: XCTestCase {
         try FileManager.default.copyItem(at: backup, to: folder)
         let restored = try CloudStarts(server: server)
         restored.supported = true
+        let held = try XCTUnwrap(cloud.revisions.last)
         try await exchange(restored, cloud, on) { cloud.offers.last?["on"] as? Bool == true }
+        XCTAssertGreaterThan(try XCTUnwrap(cloud.revisions.last), held)
         XCTAssertGreaterThan(cloud.turnedDown, 0)
     }
 
@@ -457,6 +549,7 @@ final class CloudStartsFlowTests: XCTestCase {
 @MainActor
 private final class StartCloud {
     var supports = true
+    var refusesAccess = false
     var losesGrants = false
     var losesEnds = false
     private(set) var lostEnds = 0
@@ -483,6 +576,9 @@ private final class StartCloud {
         let body = try request.httpBody.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
         func reply(_ object: Any, _ status: Int = 200) throws -> (Data, URLResponse) {
             (try JSONSerialization.data(withJSONObject: object), HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
+        }
+        if refusesAccess {
+            return (Data("Forbidden".utf8), HTTPURLResponse(url: url, statusCode: 403, httpVersion: nil, headerFields: nil)!)
         }
         switch url.path {
         case "/protocol":

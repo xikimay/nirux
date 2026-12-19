@@ -18,18 +18,23 @@ extension NiruxShellView {
         }
     }
 
-    /// Another server is set, or none: `server` hears once that this Mac stops, while Nirux still holds its token.
-    func withdrawCloudStarts(from server: URL) {
+    /// The servers no longer set, until each heard how its starts ended and that this Mac stopped, or Nirux quits.
+    func syncCloudStartsLeft(now: Date) {
         let center = cloudJournalCenter
-        guard let starts = center.starts.removeValue(forKey: server), starts.pending, let secret = try? center.presence[server]?.leadSecret(),
-              let token = try? center.tokens[server]?.answer.get() else { return }
-        let client = NiruxCloudClient(server: server, token: token, transport: sideEffects.cloudTransport)
-        let off = cloudStartOffer(on: server)
-        Task {
-            do {
-                try await starts.publish(off, to: client, secret: secret, now: Date())
-            } catch {
-                Self.cloudJournalLogger.error("iPhone starts not withdrawn: \(error.localizedDescription, privacy: .private)")
+        for (server, starts) in center.starts where center.server != nil && server != center.server?.url && starts.pending {
+            if let down = center.turnedDown[server], down.until > now { continue }
+            if let client = starts.client { exchangeStarts(starts, with: server, client: client, now: now) }
+        }
+    }
+
+    /// Before the tokens are forgotten: what a server left behind still has to hear needs its own.
+    func keepCloudStartsClients() {
+        let center = cloudJournalCenter
+        for (server, starts) in center.starts where starts.pending {
+            if let token = try? center.tokens[server]?.answer.get() {
+                starts.client = NiruxCloudClient(server: server, token: token, transport: sideEffects.cloudTransport)
+            } else if starts.client == nil {
+                Self.cloudJournalLogger.error("iPhone starts not withdrawn: the server's token wasn't read yet")
             }
         }
     }
@@ -43,7 +48,13 @@ extension NiruxShellView {
 
     func syncCloudStarts(server: URL, client: NiruxCloudClient, now: Date) {
         let center = cloudJournalCenter
-        guard let starts = center.starts[server], starts.supported, let secret = try? center.presence[server]?.leadSecret() else { return }
+        guard let starts = center.starts[server], starts.supported else { return }
+        exchangeStarts(starts, with: server, client: client, now: now)
+    }
+
+    private func exchangeStarts(_ starts: CloudStarts, with server: URL, client: NiruxCloudClient, now: Date) {
+        let center = cloudJournalCenter
+        guard let secret = try? center.presence[server]?.leadSecret() else { return }
         starts.sync(client, secret: secret, now: now, retry: center.retryDelay, shell: CloudStarts.Shell(
             offer: { [weak self] in self?.cloudStartOffer(on: server) ?? .init(name: "Mac", spaces: nil) },
             opened: { [weak self] id in self?.workspaces.contains { $0.id == id.uuidString } == true },
@@ -51,6 +62,9 @@ extension NiruxShellView {
             synced: { [weak self] error in
                 if let error {
                     _ = self?.noteTurnedDown(error, sentWith: client.token, to: server)
+                    if case .answered(status: 409, _)? = error as? NiruxCloudClient.Failure {
+                        Self.cloudJournalLogger.error("iPhone starts: the server holds a later revision or request, offering again")
+                    }
                     Self.cloudJournalLogger.error("iPhone starts failed: \(error.localizedDescription, privacy: .private)")
                 }
                 self?.followCloudJournalsAway()
@@ -68,15 +82,16 @@ extension NiruxShellView {
 
     /// A session an iPhone started whose agent isn't up yet, its setup
     /// script still running maybe: it shows there once it is, or stopped
-    /// when the shell stays alone.
+    /// when the shell stays alone, or busy for too long.
     func awaitsLaunch(_ workspace: WorkspaceState, snapshot: ProcessSnapshot, now: Date) -> Bool {
         let center = cloudJournalCenter
         guard let line = workspace.cloudJournal?.line, line.taskID == nil, line.kept.isEmpty else { return false }
         let pty = workspace.columns.first?.pty
         let isBusy = pty?.hasExited == false && pty?.foregroundProcess(snapshot: snapshot).map { $0.instance.pid != pty?.shellPID } == true
-        let since = isBusy ? now : center.launching[line.key] ?? now
-        let waits = now.timeIntervalSince(since) < center.launchDelay
-        center.launching[line.key] = waits ? since : nil
+        var launch = center.launching[line.key] ?? (since: now, busyAt: now)
+        if isBusy { launch.busyAt = now }
+        let waits = now.timeIntervalSince(launch.busyAt) < center.launchDelay && now.timeIntervalSince(launch.since) < center.launchLimit
+        center.launching[line.key] = waits ? launch : nil
         return waits
     }
 
@@ -137,11 +152,12 @@ extension NiruxShellView {
             startAgentTask(
                 asked.text, options: .init(title: names?.title, branch: hasName ? nil : "feat/session", goal: names?.goal), templateName: nil,
                 info: info, selection: .init(agent: agent), spaceID: space.id, parent: leadMissionParent(inSpace: space.id),
-                folder: folder, repository: repository, configure: { $0.phoneStart = (asked.id, server) }
+                folder: folder, repository: repository, configure: { $0.phoneStart = (asked, server) }
             ) { message, failed in start.resume(returning: failed ? message : nil) }
         }
         guard let problem else { return .started }
         let opened = workspaces.first { $0.id == asked.id.uuidString }
+        if opened == nil, place() == nil { return withdrawn }
         tellOfPhoneStart(problem, workspaceID: opened?.id)
         return .refused(opened != nil
             ? "The session opened on the Mac without your request. Close it there before you start again."

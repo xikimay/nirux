@@ -41,6 +41,8 @@ final class CloudStarts {
     private var beginning: UUID?
     private var syncing = false
     private(set) var next = Date.distantPast
+    /// The last one used: a server no longer set hears the rest with it, its token gone from the Keychain.
+    var client: NiruxCloudClient?
     var supported = false
 
     /// The server may still offer sessions here, or wait for how one ended.
@@ -61,14 +63,15 @@ final class CloudStarts {
     func syncSoon() { next = .distantPast }
 
     func sync(_ client: NiruxCloudClient, secret: String, now: Date, retry: TimeInterval, shell: Shell) {
-        guard supported, !syncing, now >= next else { return }
+        guard !syncing, now >= next else { return }
         syncing = true
+        self.client = client
         next = now.addingTimeInterval(retry)
-        let offer = shell.offer()
         Task {
             defer { syncing = false }
             do {
                 try await report(to: client, secret: secret, opened: shell.opened)
+                let offer = shell.offer()
                 let head = try await publish(offer, to: client, secret: secret, now: now)
                 let changed = shell.offer() != offer || ledger.entries.contains { $0.id != beginning }
                 next = changed ? .distantPast : now.addingTimeInterval(offer.on ? Self.pollInterval : Self.offInterval)
@@ -80,9 +83,7 @@ final class CloudStarts {
         }
     }
 
-    /// Publishes `offer`, beside an exchange maybe: the server keeps the later one.
-    @discardableResult
-    func publish(
+    private func publish(
         _ offer: NiruxCloud.StartOffer, to client: NiruxCloudClient, secret: String, now: Date
     ) async throws -> NiruxCloud.StartRequest? {
         if offer != ledger.offer {

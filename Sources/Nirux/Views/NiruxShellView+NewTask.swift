@@ -479,7 +479,7 @@ extension NiruxShellView {
         if request.phoneStart != nil, decision.spaceID != request.projectID {
             decision = decideSpace(identity: nil, parentWorkspaceID: nil, startedFromSpaceID: request.projectID)
         }
-        let childWorkspaceID = request.productStart?.workspace ?? request.phoneStart?.id.uuidString ?? UUID().uuidString
+        let childWorkspaceID = request.productStart?.workspace ?? request.phoneStart?.asked.id.uuidString ?? UUID().uuidString
         let childAgentUUID = UUID().uuidString
         // The branch, or the folder's name as it was made.
         let label = created.checkedOutBranch ?? created.folderName ?? request.name
@@ -523,7 +523,7 @@ extension NiruxShellView {
         if let born = workspaces.first(where: { $0.id == childWorkspaceID }) {
             recordRequest(request, of: born, bornAt: bornAt)
             if let start = request.phoneStart, let agent = NiruxCloud.Agent(rawValue: request.agent.rawValue) {
-                born.cloudJournal = CloudJournal(server: start.server, title: title, agent: agent, line: .init(key: start.id), cwd: born.cwd)
+                born.cloudJournal = CloudJournal(server: start.server, title: title, agent: agent, line: .init(key: start.asked.id), cwd: born.cwd)
             }
             playTaskBirth(of: born)
         }
@@ -671,6 +671,9 @@ extension NiruxShellView {
                     Self.offMain({ GitWorktree.fetch(branch: remote, repoRoot: target.repository) }) {
                         continuation.resume(returning: $0)
                     }
+                }
+                if let start = request.phoneStart, !cloudStartOffer(on: start.server).takes(start.asked) {
+                    return completion(request, .failed("This Mac stopped taking sessions from iPhones there."))
                 }
                 if let error { return completion(request, .fetchFailed(error)) }
             }

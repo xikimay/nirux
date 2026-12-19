@@ -74,7 +74,7 @@ enum NewTask {
         /// A paired iPhone asked for it: it opens behind what the user is
         /// doing, and its journal on `server` takes the request's id, as
         /// its workspace does.
-        var phoneStart: (id: UUID, server: URL)?
+        var phoneStart: (asked: NiruxCloud.StartRequest, server: URL)?
         /// The task's agent that proposed it in the sheet: it hears what the
         /// user started, a sub-task reporting to it or not.
         var proposedByTaskAgent: MissionParent?

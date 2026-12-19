@@ -35,11 +35,13 @@ final class CloudJournalCenter {
     /// server it was turned on for.
     var startsServer: URL?
     var starts: [URL: CloudStarts] = [:]
-    /// Since when each session an iPhone started has only its shell in
-    /// front, its agent not seen yet.
-    var launching: [UUID: Date] = [:]
-    /// How long that stays a launch; tests make it short.
+    /// Since when each session an iPhone started waits for its agent, and
+    /// when its terminal last ran something else.
+    var launching: [UUID: (since: Date, busyAt: Date)] = [:]
+    /// How long its shell may stay alone, and the whole wait last; tests
+    /// make them short.
     var launchDelay: TimeInterval = 30
+    var launchLimit: TimeInterval = 900
     var directServers: Set<URL> = []
     var mail: [UUID: DirectMailbox] = [:]
     var protocolRequests: [URL: UUID] = [:]
@@ -129,6 +131,7 @@ extension NiruxShellView {
         let now = Date()
         let shares = cloudJournalCenter.leads
         settleLeadWithdrawals(now: now)
+        syncCloudStartsLeft(now: now)
         let shown = workspaces.filter { showsInCloud($0) == true }
         // Unknown while the state can't be read: nothing moves.
         guard let server = shown.isEmpty && shares.active.isEmpty && !needsCloudPresence && !needsCloudStarts ? .some(nil) : cloudJournalServer(now: now) else { return }
