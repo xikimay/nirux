@@ -354,4 +354,5 @@ final class LeadIslandPanel: NSViewController, NSPopoverDelegate {
     private func act(_ sender: NSButton, _ action: (String) -> Action) {
         guard let id = sender.identifier?.rawValue else { return }
         onAction?(action(id))
-    }}
+    }
+}
