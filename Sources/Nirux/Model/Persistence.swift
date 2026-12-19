@@ -472,6 +472,9 @@ struct PersistedSettings: Codable {
     /// Settings › Nirux Cloud, "Show all my spaces": every space's tasks
     /// show there, whatever its own switch says.
     var showsAllSpacesInCloud = false
+    /// Settings › Nirux Cloud, "Let paired iPhones start sessions": the
+    /// `cloudServer` it was turned on for, another one needs its own yes.
+    var phonesStartOn: String?
     /// A fresh install's permissions that wait until they serve; nil for an
     /// install from before, which asks at launch.
     var permissionsOnDemand: PermissionsOnDemand?
@@ -539,6 +542,7 @@ struct PersistedSettings: Codable {
         case boardOrder
         case cloudServer
         case cloudAllSpaces
+        case phonesStartOn
         case permissionsOnDemand
         case teamOfferAfter
         case claudeManualMode
@@ -611,6 +615,7 @@ struct PersistedSettings: Codable {
             .flatMap(BoardStages.Order.init(rawValue:)) ?? .sidebar
         cloudServer = (try? container.decodeIfPresent(String.self, forKey: .cloudServer)).flatMap { $0 }
         showsAllSpacesInCloud = (try? container.decodeIfPresent(Bool.self, forKey: .cloudAllSpaces)) ?? false
+        phonesStartOn = try? container.decodeIfPresent(String.self, forKey: .phonesStartOn)
         permissionsOnDemand = (try? container.decodeIfPresent(PermissionsOnDemand.self, forKey: .permissionsOnDemand)).flatMap { $0 }
         teamOfferAfter = (try? container.decodeIfPresent([String: Double].self, forKey: .teamOfferAfter)).flatMap { $0 } ?? [:]
     }
@@ -670,6 +675,7 @@ struct PersistedSettings: Codable {
         if boardOrder != .sidebar { try container.encode(boardOrder.rawValue, forKey: .boardOrder) }
         try container.encodeIfPresent(cloudServer, forKey: .cloudServer)
         if showsAllSpacesInCloud { try container.encode(true, forKey: .cloudAllSpaces) }
+        try container.encodeIfPresent(phonesStartOn, forKey: .phonesStartOn)
         try container.encodeIfPresent(permissionsOnDemand, forKey: .permissionsOnDemand)
         if !teamOfferAfter.isEmpty { try container.encode(teamOfferAfter, forKey: .teamOfferAfter) }
     }

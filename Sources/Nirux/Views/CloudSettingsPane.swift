@@ -18,6 +18,7 @@ final class CloudSettingsPane: NSObject {
     let openButton = NSButton(title: "Open Nirux Cloud", target: nil, action: nil)
     let disconnectButton = NSButton(title: "Disconnect…", target: nil, action: nil)
     private(set) lazy var allSpacesBox = SettingsForm.checkbox("Show all my spaces", target: self, action: #selector(allSpacesAction(_:)))
+    private(set) lazy var startsBox = SettingsForm.checkbox("Let paired iPhones start sessions", target: self, action: #selector(startsAction(_:)))
     private(set) lazy var view = build()
     /// The status changed height: the window fits the pane again.
     var onResize: (() -> Void)? {
@@ -44,6 +45,9 @@ final class CloudSettingsPane: NSObject {
     /// it took.
     private let readAllSpaces: () -> Bool
     private let writeAllSpaces: (Bool) -> Bool
+    /// "Let paired iPhones start sessions", for the server in use.
+    private let readStarts: () -> Bool
+    private let writeStarts: (Bool) -> Bool
     /// The check the last Connect started.
     private var check: Task<Void, Never>?
 
@@ -55,6 +59,7 @@ final class CloudSettingsPane: NSObject {
         listTasks: @escaping ListTasks, openPage: @escaping (URL) -> Void, tasksOnline: @escaping (URL) -> Int = { _ in 0 },
         lastCheck: @escaping () -> CloudCheck? = { nil }, noteCheck: @escaping (CloudCheck) -> Void = { _ in },
         readAllSpaces: @escaping () -> Bool = { false }, writeAllSpaces: @escaping (Bool) -> Bool = { _ in true },
+        readStarts: @escaping () -> Bool = { false }, writeStarts: @escaping (Bool) -> Bool = { _ in true },
         devices: CloudDevicesSection? = nil
     ) {
         self.devices = devices
@@ -68,6 +73,8 @@ final class CloudSettingsPane: NSObject {
         self.noteCheck = noteCheck
         self.readAllSpaces = readAllSpaces
         self.writeAllSpaces = writeAllSpaces
+        self.readStarts = readStarts
+        self.writeStarts = writeStarts
         super.init()
     }
 
@@ -186,6 +193,13 @@ final class CloudSettingsPane: NSObject {
         }
     }
 
+    @objc func startsAction(_ sender: NSButton) {
+        guard writeStarts(sender.state == .on) else {
+            sender.state = readStarts() ? .on : .off
+            return show(Self.settingsFailure)
+        }
+    }
+
     /// `note` comes first in what the check says; `failure` begins a failed one.
     private func startCheck(_ server: URL, _ token: NiruxCloud.ServiceToken, note: String, failure: String) {
         check?.cancel()
@@ -257,6 +271,8 @@ final class CloudSettingsPane: NSObject {
         openButton.isEnabled = server != nil
         testButton.isEnabled = saved
         disconnectButton.isEnabled = server != nil
+        startsBox.isEnabled = server != nil
+        startsBox.state = readStarts() ? .on : .off
     }
 
     private func build() -> NSView {
@@ -319,6 +335,12 @@ final class CloudSettingsPane: NSObject {
                     "Share Claude and Codex tasks in every space. Turn off to choose per space. Agent profiles, Lead cards and "
                         + "Lead threads each need separate approval in Space Settings › Defaults.",
                     under: allSpacesBox
+                ),
+                startsBox,
+                SettingsForm.hint(
+                    "In the spaces shared here, with Claude or Codex and this Mac’s usual permissions. Nirux must be open and the Mac awake. "
+                        + "Another server needs its own approval.",
+                    under: startsBox
                 )
             ],
             [

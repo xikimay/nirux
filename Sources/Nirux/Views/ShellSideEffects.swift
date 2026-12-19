@@ -21,6 +21,7 @@ struct ShellSideEffects {
         try AgentModels.validate($0, environment: $1)
     }
     var taskExecutable: @MainActor (CodingAgent, [String: String]) -> String? = { AgentCLILocator.executable(for: $0, environment: $1) }
+    var computerName: @MainActor () -> String = { Host.current().localizedName ?? "Mac" }
     var generateTaskNames: TaskNameSuggestion.Generator = TaskNameSuggestion.generate
     /// A repository's open issues assigned to the user (a stranger's issue
     /// is no task to offer), as `gh issue list --json number,title` writes

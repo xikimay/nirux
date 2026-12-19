@@ -557,6 +557,10 @@ extension NiruxApp {
             noteCheck: { [weak self] in self?.noteCloudCheck($0) },
             readAllSpaces: { [weak self] in self?.shell?.cloudJournalCenter.showsAllSpaces ?? false },
             writeAllSpaces: { [weak self] in self?.writeCloudAllSpaces($0) ?? false },
+            readStarts: { [weak self] in
+                NiruxShellView.currentCloudServer().map { $0 == self?.shell?.cloudJournalCenter.startsServer } ?? false
+            },
+            writeStarts: { [weak self] in self?.writeCloudStarts($0) ?? false },
             devices: CloudDevicesSection(
                 phones: phoneTokens, macs: cloudTokens, readServer: NiruxShellView.currentCloudServer, connect: connectCloud
             )
@@ -587,6 +591,14 @@ extension NiruxApp {
         guard Persistence.updateSettings(liveLayout: shell?.persistedState(), { $0.showsAllSpacesInCloud = on }) else { return false }
         shell?.cloudJournalCenter.showsAllSpaces = on
         shell?.spaceSettings?.defaults.refreshCloudSwitch()
+        return true
+    }
+
+    func writeCloudStarts(_ on: Bool) -> Bool {
+        let server = on ? NiruxShellView.currentCloudServer() : nil
+        guard Persistence.updateSettings(liveLayout: shell?.persistedState(), { $0.phonesStartOn = server?.absoluteString }) else { return false }
+        shell?.cloudJournalCenter.startsServer = server
+        shell?.cloudJournalCenter.starts.values.forEach { $0.syncSoon() }
         return true
     }
 
