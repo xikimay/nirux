@@ -361,14 +361,16 @@ final class CloudJournalFlowTests: XCTestCase {
 
             cloud.keepsAgyThreads = true
             shell.cloudJournalCenter.recheck(Self.server)
-            sync(harness, until: "the updated server links its thread") { cloud.snapshots.last?.first?["thread"] as? Bool == true }
-            XCTAssertEqual(cloud.started.map(\.agent), ["agy"])
+            sync(harness, until: "the updated server links its thread") {
+                cloud.snapshots.last?.first?["thread"] as? Bool == true && cloud.started.map(\.agent) == ["agy"]
+            }
             sync(harness, until: "its turn so far") { cloud.steps.count == 2 && statuses() == ["working"] }
             XCTAssertEqual(cloud.steps, [["kind": "text", "text": "Reading."], ["kind": "tool", "tool": "Read", "target": "note.txt"]])
 
             says(.blocked, "permission")
-            sync(harness, until: "a dialog in its terminal") { statuses() == ["working", "needs-you"] }
-            XCTAssertEqual(cloud.snapshots.last?.first?["status"] as? String, "needs-you")
+            sync(harness, until: "a dialog in its terminal") {
+                statuses() == ["working", "needs-you"] && cloud.snapshots.last?.first?["status"] as? String == "needs-you"
+            }
             pty.sendRaw("\u{1B}[B")
             harness.waitUntil("an arrow in the dialog") { harness.shell.updateSidebar(); return pty.cachedAgentState != .needsAttention }
             sync(harness, until: "a heartbeat after") { true }
@@ -479,7 +481,7 @@ final class CloudJournalFlowTests: XCTestCase {
             try show(task, true)
             try allowProfiles(task)
             harness.shell.cloudJournalCenter.settings.removeAll()
-            sync(harness, until: "its thread") { cloud.snapshots.last?.first?["thread"] as? Bool == true }
+            sync(harness, until: "its thread") { cloud.snapshots.last?.first?["thread"] as? Bool == true && task.cloudJournal?.line.taskID != nil }
             let thread = task.cloudJournal?.line.taskID
             pty.sendRaw(Data([26]))
             harness.waitUntil("the shell in front") { pty.foregroundProcess(snapshot: harness.shownReading()).map { Shell.isShell($0.name) } == true }
