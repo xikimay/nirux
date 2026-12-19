@@ -54,7 +54,30 @@ final class LocalNotes {
         didSet {
             let kept = stored.imageIDs
             if kept != oldValue.imageIDs { images = images.filter { kept.contains($0.key) } }
+            if !failedSends.isEmpty {
+                failedSends = failedSends.filter { draft, _ in
+                    stored.text(draft.task, wait: draft.wait) == oldValue.text(draft.task, wait: draft.wait)
+                        && stored.pictures(draft.task, wait: draft.wait) == oldValue.pictures(draft.task, wait: draft.wait)
+                }
+            }
         }
+    }
+
+    private struct Draft: Hashable {
+        let task: String
+        let wait: String?
+    }
+    /// Why a draft didn't go, until it changes. A question can open again under the same id.
+    private var failedSends: [Draft: (opened: Int?, reason: String)] = [:]
+
+    func sendFailure(in task: String, to wait: NiruxCloud.Wait?) -> String? {
+        failedSends[Draft(task: task, wait: wait?.id)].flatMap { $0.opened == wait?.opened ? $0.reason : nil }
+    }
+
+    func recordSend(of text: String, images: [UUID], in task: String, to wait: NiruxCloud.Wait?, failure: String?) {
+        let unchanged = value.text(task, wait: wait?.id).trimmingCharacters(in: .whitespacesAndNewlines) == text
+            && value.pictures(task, wait: wait?.id) == images
+        failedSends[Draft(task: task, wait: wait?.id)] = unchanged ? failure.map { (wait?.opened, $0) } : nil
     }
 
     var value: PhoneNotes {

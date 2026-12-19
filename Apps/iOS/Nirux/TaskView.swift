@@ -15,7 +15,7 @@ struct TaskView: View {
     @State private var preparations: [String?: ReplyPhotos.Preparation] = [:]
     @State private var selection: ThreadState.Input?
     @State private var sending = false
-    @State private var refusal: String?
+    @State private var stopFailure: String?
     @State private var failed: ThreadSubmission?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dismiss) private var dismiss
@@ -196,7 +196,7 @@ struct TaskView: View {
                     Task {
                         guard list.notes.isActive(activation) else { return }
                         let result = await list.send(.stop, to: task, key: UUID())
-                        if list.notes.isActive(activation) { refusal = result }
+                        if list.notes.isActive(activation) { stopFailure = result }
                     }
                 }
             } message: {
@@ -320,6 +320,10 @@ struct TaskView: View {
         let question = state.reply.flatMap { live.history.sequence(for: $0) }
         let notice = state.reply.flatMap { availability($0).notice }
         let activation = list.notes.activation
+        let problems = [
+            stopFailure, list.notes.sendFailure(in: task.id, to: state.reply), list.notes.failure,
+            live.trouble.map { String(localized: "Not live: \($0)") }
+        ].compactMap(\.self)
         let submit = { send(state.input, draft: draft, photos: pictures, activation: activation) }
         let action: ThreadComposerAction
         if sending { action = .sending }
@@ -328,11 +332,11 @@ struct TaskView: View {
         return ThreadComposer(
             state: state, destination: [task.space?.name, task.title, task.role == nil ? task.agentName : nil].compactMap { $0 }.joined(separator: " · "),
             leadReadOnly: leadReadOnly, navigation: navigation, notice: sending ? nil : notice,
-            note: refusal ?? list.notes.failure ?? live.trouble.map { String(localized: "Not live: \($0)") },
+            note: problems.isEmpty ? nil : problems.joined(separator: "\n"),
             draft: draft, photos: pictures,
             choose: {
                 selection = $0
-                refusal = nil
+                stopFailure = nil
             },
             viewQuestion: question.map { seq in { navigation.go(to: seq) } },
             action: action
@@ -357,9 +361,8 @@ struct TaskView: View {
                 id: UUID(), to: address, text: draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines),
                 images: photos.wrappedValue.pictures.map(\.id)
             )
-            refusal = list.enqueue(message, in: task.id)
-            guard refusal == nil else { return }
-            photos.wrappedValue = ReplyPhotos()
+            stopFailure = nil
+            if list.enqueue(message, in: task.id) == nil { photos.wrappedValue = ReplyPhotos() }
             return
         case .readOnly: return
         }
@@ -367,18 +370,19 @@ struct TaskView: View {
         let submission = ThreadSubmission(
             after: live.journal.last?.seq ?? 0, wait: state.reply?.id, text: draft.wrappedValue, images: pictures.map(\.id)
         )
+        selection = input
         sending = true
+        stopFailure = nil
         failed = nil
         Task {
             guard current, list.notes.isActive(activation) else { return }
-            let result = await list.reply(submission.message, pictures: pictures, to: task, target: target) {
+            let failure = await list.reply(submission.message, pictures: pictures, to: task, target: target) {
                 guard current else { return [] }
                 if case .wait(let wait) = target, availability(wait) != .open { return [] }
                 return live.digest.current
             }
             guard current, list.notes.isActive(activation) else { return }
-            refusal = result
-            if refusal == nil {
+            if failure == nil {
                 if let wait = submission.wait {
                     list.notes.clearSubmitted(submission, in: task.id)
                     preparations[wait] = nil
@@ -400,7 +404,6 @@ struct TaskView: View {
         guard let failed, failed.recorded(in: live.journal) else { return }
         list.notes.clearSubmitted(failed, in: task.id)
         self.failed = nil
-        refusal = nil
     }
 }
 

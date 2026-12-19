@@ -11,7 +11,9 @@ extension TaskList {
     }
 
     func enqueue(_ message: NiruxCloud.DirectMessage, in task: String) -> String? {
-        enqueue(message, in: task, from: nil)
+        let failure = enqueue(message, in: task, from: nil)
+        notes.recordSend(of: message.text, images: message.images, in: task, to: nil, failure: failure)
+        return failure
     }
 
     private func enqueue(_ message: NiruxCloud.DirectMessage, in task: String, from draft: PhoneNotes.RecoveredDraft?) -> String? {
