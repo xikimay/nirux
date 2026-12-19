@@ -93,7 +93,7 @@ enum MissionWaitHook {
     /// the main thread: a transcript passes 100 MB.
     static func modelRead(_ letter: MissionMailbox.Letter, claimedAt: TimeInterval, transcript path: String?) -> TimeInterval? {
         guard let path, let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .alwaysMapped) else { return nil }
-        let needle = Data(jsonEscaped(String(String.UnicodeScalarView(letter.text.unicodeScalars.prefix(200)))).utf8)
+        let needle = Data(TranscriptSearch.jsonEscaped(String(String.UnicodeScalarView(letter.text.unicodeScalars.prefix(200)))).utf8)
         guard !needle.isEmpty else { return nil }
         let offset = letter.transcriptOffset.map { Int(clamping: $0) }.flatMap { $0 <= data.count ? $0 : nil } ?? 0
         var start = data.startIndex + offset
@@ -108,25 +108,6 @@ enum MissionWaitHook {
             start = lineEnd
         }
         return nil
-    }
-
-    /// `text` as JSON.stringify writes it in a transcript, without quotes.
-    static func jsonEscaped(_ text: String) -> String {
-        var escaped = ""
-        for scalar in text.unicodeScalars {
-            switch scalar {
-            case "\"": escaped += "\\\""
-            case "\\": escaped += "\\\\"
-            case "\n": escaped += "\\n"
-            case "\r": escaped += "\\r"
-            case "\t": escaped += "\\t"
-            case "\u{08}": escaped += "\\b"
-            case "\u{0C}": escaped += "\\f"
-            case _ where scalar.value < 0x20: escaped += String(format: "\\u%04x", scalar.value)
-            default: escaped.unicodeScalars.append(scalar)
-            }
-        }
-        return escaped
     }
 
     private static func transcriptTime(_ text: String) -> TimeInterval? {
