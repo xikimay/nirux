@@ -19,13 +19,9 @@ final class MissionEventCenter {
     /// `MissionEvent.deliveredAt`); false retries it on the next drain.
     var onEvent: ((Mission, MissionEvent) -> Bool)?
 
-    private var dirSource: DispatchSourceFileSystemObject?
-    private var fileSource: DispatchSourceFileSystemObject?
-    private var dirFd: Int32 = -1
-    private var pendingDrain: DispatchWorkItem?
     private var nextRetryDelay: TimeInterval
-    private var started = false
     private let queue = QueueFile.Reader(name: "MissionEvents")
+    private lazy var watcher = QueueWatcher(url: eventsURL, name: queue.name) { [weak self] in self?.drain() }
 
     init(
         store: MissionStore,
@@ -46,68 +42,13 @@ final class MissionEventCenter {
     }
 
     func start() {
-        guard !started else { return }
-        started = true
-
-        let dirPath = eventsURL.deletingLastPathComponent().path
-        dirFd = open(dirPath, O_RDONLY | O_DIRECTORY)
-        if dirFd >= 0 {
-            let source = DispatchSource.makeFileSystemObjectSource(
-                fileDescriptor: dirFd,
-                eventMask: [.write, .extend, .rename, .delete],
-                queue: .main
-            )
-            source.setEventHandler { [weak self] in
-                self?.watchEventsFileIfPresent()
-                self?.scheduleDrain()
-            }
-            source.setCancelHandler { [dirFd] in close(dirFd) }
-            source.resume()
-            dirSource = source
-        } else {
-            NSLog("[MissionEvents] cannot watch state dir %@", dirPath)
-        }
-        watchEventsFileIfPresent()
-        drain()
-    }
-
-    private func watchEventsFileIfPresent() {
-        guard fileSource == nil else { return }
-        let fd = open(eventsURL.path, O_RDONLY)
-        guard fd >= 0 else { return }
-        let source = DispatchSource.makeFileSystemObjectSource(
-            fileDescriptor: fd,
-            eventMask: [.write, .extend, .delete, .rename, .revoke],
-            queue: .main
-        )
-        source.setEventHandler { [weak self] in
-            guard let self else { return }
-            if !source.data.isDisjoint(with: [.delete, .rename, .revoke]) {
-                self.fileSource?.cancel()
-                self.fileSource = nil
-                return
-            }
-            self.scheduleDrain()
-        }
-        source.setCancelHandler { [fd] in close(fd) }
-        source.resume()
-        fileSource = source
-    }
-
-    private func scheduleDrain(after delay: TimeInterval = 0.15) {
-        guard pendingDrain == nil else { return }
-        let item = DispatchWorkItem { [weak self] in
-            self?.pendingDrain = nil
-            self?.drain()
-        }
-        pendingDrain = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+        watcher.start()
     }
 
     private func scheduleRetry() {
         let delay = nextRetryDelay
         nextRetryDelay = min(maximumRetryDelay, nextRetryDelay * 2)
-        scheduleDrain(after: delay)
+        watcher.schedule(after: delay)
     }
 
     private func resetRetryDelay() {
@@ -118,8 +59,7 @@ final class MissionEventCenter {
     /// and what to type mustn't be decided on it.
     @discardableResult
     func drain() -> Bool {
-        pendingDrain?.cancel()
-        pendingDrain = nil
+        watcher.cancelScheduled()
         guard store.ensureLoaded() else {
             scheduleRetry()
             return true
@@ -133,7 +73,7 @@ final class MissionEventCenter {
             scheduleRetry()
             return true
         case .busy:
-            scheduleDrain()
+            watcher.schedule()
             return false
         }
     }
@@ -178,14 +118,7 @@ final class MissionEventCenter {
     }
 
     func stop() {
-        pendingDrain?.cancel()
-        pendingDrain = nil
+        watcher.stop()
         resetRetryDelay()
-        dirSource?.cancel()
-        dirSource = nil
-        dirFd = -1
-        fileSource?.cancel()
-        fileSource = nil
-        started = false
     }
 }

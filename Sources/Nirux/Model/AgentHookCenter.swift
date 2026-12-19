@@ -95,11 +95,7 @@ final class AgentHookCenter {
     static let turnDoneFreshness: TimeInterval = 30
     private var lastApprovalSweep: TimeInterval = 0
 
-    private var dirSource: DispatchSourceFileSystemObject?
-    private var fileSource: DispatchSourceFileSystemObject?
-    private var dirFd: Int32 = -1
-    private var pendingDrain: DispatchWorkItem?
-    private var started = false
+    private lazy var watcher = QueueWatcher(url: Self.eventsURL, name: queue.name) { [weak self] in self?.drain() }
     private let noteWrites = DispatchQueue(label: "Nirux.AgentNoteSource.writes", qos: .utility)
     private let queue = QueueFile.Reader(name: "AgentHooks")
 
@@ -109,76 +105,9 @@ final class AgentHookCenter {
     private static let maxDrainBytes = 1_000_000
 
     func start() {
-        guard !started else { return }
-        started = true
-
-        // Two watchers, because vnode events don't cover both cases:
-        // - the DIRECTORY fires when hook-events.jsonl is created/renamed/
-        //   deleted (first event ever, or the next event after a drain),
-        // - the FILE itself fires when a receiver appends to it — appends
-        //   don't touch directory metadata, so a dir-only watcher would
-        //   miss them entirely.
         let state = Persistence.stateDirectory
         noteWrites.async { AgentNoteSource.prune(in: state) }
-        let dirPath = state.path
-        dirFd = open(dirPath, O_RDONLY | O_DIRECTORY)
-        if dirFd >= 0 {
-            let source = DispatchSource.makeFileSystemObjectSource(
-                fileDescriptor: dirFd,
-                eventMask: [.write, .extend, .rename, .delete],
-                queue: .main
-            )
-            source.setEventHandler { [weak self] in
-                self?.watchEventsFileIfPresent()
-                self?.scheduleDrain()
-            }
-            source.setCancelHandler { [dirFd] in close(dirFd) }
-            source.resume()
-            dirSource = source
-        } else {
-            NSLog("[AgentHooks] cannot watch state dir %@ — hook status disabled", dirPath)
-        }
-        watchEventsFileIfPresent()
-
-        // Replay anything queued while the app was closed.
-        drain()
-    }
-
-    private func watchEventsFileIfPresent() {
-        guard fileSource == nil else { return }
-        let fd = open(Self.eventsURL.path, O_RDONLY)
-        guard fd >= 0 else { return } // not created yet — the dir watcher will call back
-        let source = DispatchSource.makeFileSystemObjectSource(
-            fileDescriptor: fd,
-            eventMask: [.write, .extend, .delete, .rename, .revoke],
-            queue: .main
-        )
-        source.setEventHandler { [weak self] in
-            guard let self else { return }
-            // The drain renames the file aside — the vnode we were watching
-            // is now the processing file, so re-attach to the fresh log on
-            // the next directory event instead of draining a deleted node.
-            if !source.data.isDisjoint(with: [.delete, .rename, .revoke]) {
-                self.fileSource?.cancel()
-                self.fileSource = nil
-                return
-            }
-            self.scheduleDrain()
-        }
-        source.setCancelHandler { [fd] in close(fd) }
-        source.resume()
-        fileSource = source
-    }
-
-    /// Coalesce rapid hook bursts (PreToolUse storms) into one read.
-    private func scheduleDrain() {
-        guard pendingDrain == nil else { return }
-        let item = DispatchWorkItem { [weak self] in
-            self?.pendingDrain = nil
-            self?.drain()
-        }
-        pendingDrain = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: item)
+        watcher.start()
     }
 
     /// Reads and deletes each file set aside (`QueueFile.Reader.drain`),
@@ -233,7 +162,7 @@ final class AgentHookCenter {
             // The next hook, or caller, drains it again.
             return false
         case .busy:
-            scheduleDrain()
+            watcher.schedule()
             return false
         }
     }
@@ -608,13 +537,6 @@ final class AgentHookCenter {
     }
 
     func stop() {
-        pendingDrain?.cancel()
-        pendingDrain = nil
-        dirSource?.cancel()
-        dirSource = nil
-        dirFd = -1
-        fileSource?.cancel()
-        fileSource = nil
-        started = false
+        watcher.stop()
     }
 }
