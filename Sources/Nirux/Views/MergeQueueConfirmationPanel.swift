@@ -280,17 +280,7 @@ final class MergeQueueConfirmationPanel: NSObject {
 
     private func buildPanel(repository: String, baseBranch: String) -> NSPanel {
         let size = Self.size
-        let panel = NSPanel(
-            contentRect: NSRect(origin: .zero, size: size),
-            styleMask: [.titled, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
-        )
-        panel.isReleasedWhenClosed = false
-        panel.titlebarAppearsTransparent = true
-        panel.titleVisibility = .hidden
-        panel.appearance = Theme.appearance
-        panel.backgroundColor = Theme.Color.base
+        let panel = NSPanel(fullHeightSheet: size)
 
         let container = NSView(frame: NSRect(origin: .zero, size: size))
         let heading = NSTextField(labelWithString: joinsRunningTrain ? "Add to the Next Train"

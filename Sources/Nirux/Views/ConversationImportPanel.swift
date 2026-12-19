@@ -86,14 +86,7 @@ final class ConversationImportPanel: NSObject {
 
     private func buildPanel() -> NSPanel {
         let size = Self.size
-        let panel = ImportSheet(
-            contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .fullSizeContentView],
-            backing: .buffered, defer: false
-        )
-        panel.titlebarAppearsTransparent = true
-        panel.titleVisibility = .hidden
-        panel.appearance = Theme.appearance
-        panel.backgroundColor = Theme.Color.base
+        let panel = ImportSheet(fullHeightSheet: size)
 
         let container = NSView(frame: NSRect(origin: .zero, size: size))
         let heading = NSTextField(labelWithString: "Import Conversations and Worktrees")

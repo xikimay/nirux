@@ -1582,17 +1582,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         subtaskCheckbox.state = .on
         subtaskCheckbox.isHidden = parentTask == nil
 
-        let panel = NewTaskSheet(
-            contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 320),
-            styleMask: [.titled, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
-        )
-        panel.titlebarAppearsTransparent = true
-        panel.titleVisibility = .hidden
-        panel.appearance = Theme.appearance
-        panel.backgroundColor = Theme.Color.base
-        panel.isReleasedWhenClosed = false
+        let panel = NewTaskSheet(fullHeightSheet: NSSize(width: Self.width, height: 320))
         panel.autorecalculatesKeyViewLoop = true
         panel.contentView = content
         panel.multilineView = descriptionView

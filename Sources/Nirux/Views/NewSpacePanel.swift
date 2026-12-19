@@ -265,17 +265,7 @@ final class NewSpacePanel: NSObject, NSTextFieldDelegate {
         ] + swatches
         persistent.forEach(content.addSubview)
 
-        let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 400),
-            styleMask: [.titled, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
-        )
-        panel.titlebarAppearsTransparent = true
-        panel.titleVisibility = .hidden
-        panel.appearance = Theme.appearance
-        panel.backgroundColor = Theme.Color.base
-        panel.isReleasedWhenClosed = false
+        let panel = NSPanel(fullHeightSheet: NSSize(width: Self.width, height: 400))
         panel.autorecalculatesKeyViewLoop = true
         panel.contentView = content
         return panel
