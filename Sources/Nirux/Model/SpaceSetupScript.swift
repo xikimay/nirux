@@ -44,7 +44,7 @@ enum SpaceSetupScript {
     /// The script's text; nil when there is none, or it can't be read as a
     /// small UTF-8 regular file.
     static func read(at url: URL) -> String? {
-        guard case .data(let data) = BoardConfigStore.read(url, maxBytes: maxFileBytes) else { return nil }
+        guard case .data(let data) = RegularFileRead.read(url, maxBytes: maxFileBytes) else { return nil }
         return String(data: data, encoding: .utf8)
     }
 
@@ -73,7 +73,7 @@ enum SpaceSetupScript {
             return
         }
         let normalized = text.hasSuffix("\n") ? text : text + "\n"
-        try SpaceDefaultsStore.writePrivately(Data(normalized.utf8), to: url)
+        try PrivateFileWrite.write(Data(normalized.utf8), to: url)
     }
 
     /// What Space Settings shows for a repository without a script.
@@ -125,17 +125,12 @@ enum SpaceSetupScript {
     /// read and exits, instead of opening a second window on the same
     /// state. Without an executable (xctest), nothing reports the failure.
     static func command(script: String, executable: String?, workspaceID: String, then agentCommand: String?) -> String {
-        var line = "/bin/sh -e " + quoted(script) + " </dev/null"
+        var line = "/bin/sh -e " + script.shellQuoted + " </dev/null"
         if let executable {
-            line += " || " + ([executable] + SetupFailureSignal.arguments(workspaceID: workspaceID)).map(quoted).joined(separator: " ")
+            line += " || " + ([executable] + SetupFailureSignal.arguments(workspaceID: workspaceID)).map(\.shellQuoted).joined(separator: " ")
         }
         if let agentCommand { line += "; " + agentCommand }
         return line
-    }
-
-    /// One single-quoted shell word, as `NiruxShellView.shellQuotedArgument`.
-    private static func quoted(_ value: String) -> String {
-        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 }
 

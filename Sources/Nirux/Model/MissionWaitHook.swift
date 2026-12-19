@@ -43,9 +43,9 @@ enum MissionWaitHook {
     ) -> [String: [ClaudeSpaceSettings.File.HookGroup]]? {
         // Detected only then: it reads every claude install on the PATH.
         guard enabled, let executable, let version = version(), version >= claudeVersion else { return nil }
-        let path = AgentHookInstaller.shellQuoted(executable)
+        let path = executable.shellQuoted
         let command = #"if [ -n "$NIRUX_AGENT_UUID" ] && [ -x \#(path) ]; then exec \#(path) --hook mission-wait "#
-            + AgentHookInstaller.shellQuoted(mailbox.path) + "; else /bin/cat >/dev/null; fi"
+            + mailbox.path.shellQuoted + "; else /bin/cat >/dev/null; fi"
         let waiter = ClaudeSpaceSettings.File.HookGroup(hooks: [
             .init(command: command, asyncRewake: true, timeout: timeout, rewakeSummary: summary, rewakeMessage: preamble)
         ])

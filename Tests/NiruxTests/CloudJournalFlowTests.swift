@@ -3,14 +3,11 @@ import XCTest
 import os
 @testable import Nirux
 
-/// A space with "Show tasks in Nirux Cloud" on keeps each Claude task's
-/// journal on the server: where its Claude stands, what it says at a turn's
-/// end, and that turn's end as a wait any screen answers, the answer typed
-/// at Claude's prompt. Off, nothing leaves the Mac.
+/// A space with "Show tasks in Nirux Cloud" on keeps each task's journal and
+/// card on the server: where its agent stands, what it says and does, who may
+/// answer it. Off, nothing leaves the Mac.
 @MainActor
 final class CloudJournalFlowTests: XCTestCase {
-    nonisolated private static let server = URL(string: "https://nirux.example.com")!
-
     func testDirectClaudeWaitsForAnEmptyPromptAndReportsPartialPasteOnce() throws {
         try withClaudeTask { harness, task, cloud, worker in
             cloud.version = 7
@@ -442,7 +439,7 @@ final class CloudJournalFlowTests: XCTestCase {
                 AgentHookCenter.shared.journalsFinalMessages = false
             }
             let command = worker.command(named: agent.rawValue, launchPrompt: agent == .codex ? "Review" : nil)
-            column.launch("exec /bin/zsh -fic " + NiruxShellView.shellQuotedArgument("(\(command)); source /dev/stdin"), agent: agent)
+            column.launch("exec /bin/zsh -fic " + "(\(command)); source /dev/stdin".shellQuoted, agent: agent)
             harness.waitUntil("Lead prompt") { column.pty?.foregroundProcess(snapshot: harness.shownReading())?.name == agent.rawValue }
             AgentHookCenter.shared.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
             AgentHookCenter.shared.onTurnSaid = { [weak shell] resolution, words, conversation in
@@ -1354,7 +1351,12 @@ final class CloudJournalFlowTests: XCTestCase {
             XCTAssertNil(center.retryAt[server.absoluteString])
         }
     }
+}
 
+/// The end of a turn is a wait any screen answers, the answer typed at
+/// Claude's prompt: when it may be typed, and what closes the wait.
+@MainActor
+final class CloudJournalAnswerFlowTests: XCTestCase {
     func testAnOverlongImageReplyLeavesTheWaitOpenForACorrection() throws {
         try withClaudeTask { harness, task, cloud, worker in
             cloud.version = 7
@@ -1971,7 +1973,7 @@ final class CloudJournalFlowTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: program) }
         try withClaudeTask(workerCommand: { worker in
             "set +m; stty -icanon -echo -isig min 1 time 0; exec -a claude /usr/bin/perl "
-                + NiruxShellView.shellQuotedArgument(program.path) + " " + NiruxShellView.shellQuotedArgument(worker.received.path)
+                + program.path.shellQuoted + " " + worker.received.path.shellQuoted
         }) { harness, task, cloud, worker in
             let shell = harness.shell
             let index = try XCTUnwrap(shell.workspaces.firstIndex { $0 === task })
@@ -2260,7 +2262,7 @@ final class CloudJournalFlowTests: XCTestCase {
     func testTheClaudeUnderALauncherCanReceiveItsCloudAnswer() throws {
         try withClaudeTask(workerCommand: { worker in
             let child = "(" + worker.command() + "); exit $?"
-            return "exec -a claude /bin/zsh -fc " + NiruxShellView.shellQuotedArgument(child)
+            return "exec -a claude /bin/zsh -fc " + child.shellQuoted
         }) { harness, task, cloud, worker in
             let column = try XCTUnwrap(task.columns.first)
             let leader = try XCTUnwrap(column.pty?.foregroundProcess(snapshot: harness.shownReading()))
@@ -2304,7 +2306,7 @@ final class CloudJournalFlowTests: XCTestCase {
         let peer = """
         set +m
         /bin/sh -c 'echo ready > "$1"; read -r line; exec 3</dev/tty; echo editing > "$1"; read -r line; exec 3<&-; echo done > "$1"; read -r line' \
-            sh \(NiruxShellView.shellQuotedArgument(phase.path)) < \(NiruxShellView.shellQuotedArgument(pipe.path)) >/dev/null 2>&1 &
+            sh \(phase.path.shellQuoted) < \(pipe.path.shellQuoted) >/dev/null 2>&1 &
         """
         try withClaudeTask(beforeWorker: peer) { harness, task, cloud, worker in
             @MainActor func waitForPeer(_ expected: String) {
@@ -2553,19 +2555,6 @@ final class CloudJournalFlowTests: XCTestCase {
             harness.shell.syncCloudJournals(snapshot: harness.shownReading())
             return false
         }
-    }
-
-    private func terminal(_ shell: pid_t, claude: ForegroundProcess, editor: pid_t? = nil, editorGroup: pid_t? = nil, front: pid_t) -> [ProcessSnapshot.Entry] {
-        let pid = claude.instance.pid
-        return [
-            .init(pid: shell, parentPID: 1, processGroupID: shell, terminalForegroundProcessGroupID: front,
-                  name: "zsh", startedAt: 1, arguments: ["zsh"]),
-            .init(pid: pid, parentPID: shell, processGroupID: pid, terminalForegroundProcessGroupID: front,
-                  name: claude.name, startedAt: claude.instance.startedAt, arguments: claude.arguments),
-        ] + (editor.map {
-            [.init(pid: $0, parentPID: pid, processGroupID: editorGroup ?? $0, terminalForegroundProcessGroupID: front,
-                   name: "vim", startedAt: 2, arguments: ["vim"])]
-        } ?? [])
     }
 
     func testAutomaticEnterCannotWaitInTheQueueForAPermissionDialog() throws {
@@ -2999,8 +2988,26 @@ final class CloudJournalFlowTests: XCTestCase {
             XCTAssertTrue(center.performing.isEmpty, "nothing read or written")
         }
     }
+}
 
-    private func allowProfiles(_ task: WorkspaceState, _ on: Bool = true) throws {
+@MainActor
+private extension XCTestCase {
+    nonisolated static let server = URL(string: "https://nirux.example.com")!
+
+    func terminal(_ shell: pid_t, claude: ForegroundProcess, editor: pid_t? = nil, editorGroup: pid_t? = nil, front: pid_t) -> [ProcessSnapshot.Entry] {
+        let pid = claude.instance.pid
+        return [
+            .init(pid: shell, parentPID: 1, processGroupID: shell, terminalForegroundProcessGroupID: front,
+                  name: "zsh", startedAt: 1, arguments: ["zsh"]),
+            .init(pid: pid, parentPID: shell, processGroupID: pid, terminalForegroundProcessGroupID: front,
+                  name: claude.name, startedAt: claude.instance.startedAt, arguments: claude.arguments),
+        ] + (editor.map {
+            [.init(pid: $0, parentPID: pid, processGroupID: editorGroup ?? $0, terminalForegroundProcessGroupID: front,
+                   name: "vim", startedAt: 2, arguments: ["vim"])]
+        } ?? [])
+    }
+
+    func allowProfiles(_ task: WorkspaceState, _ on: Bool = true) throws {
         let store = try XCTUnwrap(SpaceDefaultsStore(spaceID: task.profileID))
         var defaults = store.load().defaults
         defaults.cloudAgentProfiles = on ? true : nil
@@ -3008,14 +3015,14 @@ final class CloudJournalFlowTests: XCTestCase {
     }
 
     /// Space Settings › Defaults, "Show tasks in Nirux Cloud", for `task`'s space.
-    private func show(_ task: WorkspaceState, _ on: Bool) throws {
+    func show(_ task: WorkspaceState, _ on: Bool) throws {
         let store = try XCTUnwrap(SpaceDefaultsStore(spaceID: task.profileID))
         var defaults = store.load().defaults
         defaults.cloudJournal = on ? true : nil
         XCTAssertNoThrow(try store.save(defaults).get())
     }
 
-    private func question(
+    func question(
         in task: WorkspaceState, _ harness: UIFlowHarness, _ cloud: JournalCloud,
         emitter: ProcessInstance? = nil, saying words: String = "Shall I renew it?"
     ) throws -> String {
@@ -3040,7 +3047,7 @@ final class CloudJournalFlowTests: XCTestCase {
 
     /// Heartbeats until `done`: the rows read each agent's status, then
     /// the journals sync.
-    private func sync(_ harness: UIFlowHarness, until what: String, _ done: @escaping @MainActor () -> Bool) {
+    func sync(_ harness: UIFlowHarness, until what: String, _ done: @escaping @MainActor () -> Bool) {
         harness.waitUntil(what) {
             harness.shell.updateSidebar()
             harness.shell.syncCloudJournals(snapshot: harness.shownReading())
@@ -3049,7 +3056,7 @@ final class CloudJournalFlowTests: XCTestCase {
     }
 
     /// A hook event of `column`'s Claude, through the app's drain; a turn's end `saying` its last message.
-    private func hook(
+    func hook(
         _ name: AgentHookEvent.Name, of column: ColumnState, in shell: NiruxShellView, saying message: String? = nil,
         at timestamp: TimeInterval = Date().timeIntervalSince1970, continued: Bool = false, emitter: ProcessInstance? = nil,
         transcript: String? = nil
@@ -3066,12 +3073,12 @@ final class CloudJournalFlowTests: XCTestCase {
 
     /// A task whose worker is a stand-in Claude, on a state where
     /// Settings › Nirux Cloud has `server`.
-    private func withClaudeTask(beforeWorker: String = "", workerCommand: (AgentStandIn) -> String = { $0.command() }, _ body: (UIFlowHarness, WorkspaceState, JournalCloud, AgentStandIn) throws -> Void) throws {
+    func withClaudeTask(beforeWorker: String = "", workerCommand: (AgentStandIn) -> String = { $0.command() }, _ body: (UIFlowHarness, WorkspaceState, JournalCloud, AgentStandIn) throws -> Void) throws {
         try withTask(.claude, beforeWorker: beforeWorker, workerCommand: workerCommand, body)
     }
 
     /// A folder for rollouts, removed at the test's end.
-    private func rolloutFolder() throws -> URL {
+    func rolloutFolder() throws -> URL {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
@@ -3079,13 +3086,13 @@ final class CloudJournalFlowTests: XCTestCase {
     }
 
     /// The same, with a stand-in `codex <prompt>`.
-    private func withCodexTask(
+    func withCodexTask(
         prompt: String, beforeWorker: String = "", _ body: (UIFlowHarness, WorkspaceState, JournalCloud, AgentStandIn) throws -> Void
     ) throws {
         try withTask(.codex, beforeWorker: beforeWorker, workerCommand: { $0.command(named: "codex", launchPrompt: prompt) }, body)
     }
 
-    private func withTask(
+    func withTask(
         _ agent: CodingAgent, beforeWorker: String = "", workerCommand: (AgentStandIn) -> String,
         _ body: (UIFlowHarness, WorkspaceState, JournalCloud, AgentStandIn) throws -> Void
     ) throws {
@@ -3110,7 +3117,7 @@ final class CloudJournalFlowTests: XCTestCase {
             let pty = try XCTUnwrap(column.pty)
             // Keep the worker's job table in the same interactive zsh through Ctrl-Z and fg.
             let script = "(\(beforeWorker)\n\(workerCommand(worker))); source /dev/stdin"
-            column.launch("exec /bin/zsh -fic " + NiruxShellView.shellQuotedArgument(script), agent: agent)
+            column.launch("exec /bin/zsh -fic " + script.shellQuoted, agent: agent)
             harness.waitUntil(agent.name) { pty.foregroundProcess(snapshot: harness.shownReading())?.name == agent.rawValue }
             try body(harness, task, cloud, worker)
         }
@@ -3128,7 +3135,7 @@ private struct RolloutFile {
     }
 
     /// The shell line that opens it on `descriptor`, made if need be, for the Codex launched next.
-    func held(on descriptor: Int = 3) -> String { "exec \(descriptor)>>" + NiruxShellView.shellQuotedArgument(url.path) }
+    func held(on descriptor: Int = 3) -> String { "exec \(descriptor)>>" + url.path.shellQuoted }
 
     func append(_ items: [[String: Any]]) throws {
         if !FileManager.default.fileExists(atPath: url.path) { FileManager.default.createFile(atPath: url.path, contents: nil) }

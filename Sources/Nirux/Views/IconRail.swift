@@ -337,10 +337,6 @@ final class IconRail: NSView {
     }
 }
 
-private final class FlippedView: NSView {
-    override var isFlipped: Bool { true }
-}
-
 extension StateIcon {
     /// An agent of the task waits for the user: amber, and a click asks for
     /// the request rather than going to the task.

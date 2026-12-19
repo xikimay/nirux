@@ -40,9 +40,9 @@ final class RequestInboxView: NSView {
     private let headerLine = NSView()
     let emptyLabel = NSTextField(labelWithString: "No agent waits for you")
     /// Everything on the glass, counting y down.
-    private let content = BoardStagesFlippedView()
+    private let content = FlippedView()
     private let scroll = NSScrollView()
-    private let list = BoardStagesFlippedView()
+    private let list = FlippedView()
     /// One card per request, reused by id.
     private(set) var cards: [String: RequestCardView] = [:]
     private var lines: [NSView] = []

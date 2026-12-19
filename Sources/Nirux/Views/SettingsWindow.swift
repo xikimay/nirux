@@ -78,8 +78,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     /// The widest pane's width, measured once per set of panes.
     private var paneWidth: CGFloat?
     let sidebar = SettingsSidebar()
-    private final class PaneHost: NSView { override var isFlipped: Bool { true } }
-    private let paneHost = PaneHost()
+    private let paneHost = FlippedView()
     private let paneScroll = NSScrollView()
     private let divider = NSView()
     private weak var shownPane: NSView?

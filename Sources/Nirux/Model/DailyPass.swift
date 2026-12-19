@@ -1036,7 +1036,7 @@ struct DailyPassState: Codable, Equatable, Sendable {
 
     static func load(spaceID: String, stateDirectory: URL = Persistence.stateDirectory) -> DailyPassState {
         guard let url = url(spaceID: spaceID, stateDirectory: stateDirectory),
-              case .data(let data) = BoardConfigStore.read(url, maxBytes: 64 * 1024)
+              case .data(let data) = RegularFileRead.read(url, maxBytes: 64 * 1024)
         else { return DailyPassState() }
         return (try? JSONDecoder().decode(DailyPassState.self, from: data)) ?? DailyPassState()
     }
@@ -1045,6 +1045,6 @@ struct DailyPassState: Codable, Equatable, Sendable {
         guard let url = Self.url(spaceID: spaceID, stateDirectory: stateDirectory) else { return }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        try SpaceDefaultsStore.writePrivately(try encoder.encode(self), to: url)
+        try PrivateFileWrite.write(try encoder.encode(self), to: url)
     }
 }

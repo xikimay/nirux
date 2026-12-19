@@ -54,8 +54,7 @@ extension NiruxShellView {
 }
 
 private final class CheckpointList: NSScrollView {
-    private final class Rows: NSView { override var isFlipped: Bool { true } }
-    private let rows = Rows()
+    private let rows = FlippedView()
     private let store: LocalCheckpoints
 
     private let worktree: String

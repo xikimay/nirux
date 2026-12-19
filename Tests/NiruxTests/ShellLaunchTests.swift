@@ -53,9 +53,10 @@ final class ShellLaunchTests: XCTestCase {
     /// deadline the launch says it waits on them, then gets the user's
     /// answer, not the launch; the agent starts after it.
     func testAStartupQuestionWaitsOnTheUserAndSaysSo() throws {
-        let column = try column(startup: "read -r answer; printf %s \"$answer\" > \"$HOME/answered\"")
+        let column = try column(startup: "echo asked > \"$HOME/asked\"; read -r answer; printf %s \"$answer\" > \"$HOME/answered\"")
         column.launch(agent, agent: .claude, startupDeadline: 0.5)
         waitUntil("the launch says it waits on the startup") { column.shellLaunch?.waitsOnStartup(at: ProcessInfo.processInfo.systemUptime) == true }
+        waitUntil("the startup asks") { self.file("asked") == "asked\n" }
         XCTAssertEqual(column.shellLaunch?.stuckState, .waitsOnStartup(agent: .claude))
         column.pty?.sendRaw("yes\n")
         waitUntil("the agent runs") { self.file("ran") == "ran\n" && column.shellLaunch == nil }
@@ -182,6 +183,24 @@ final class ShellLaunchTests: XCTestCase {
         column.readsProcesses = { ProcessSnapshot() }
         waitUntil("the launch said it didn't start") { column.shellLaunch?.didNotStart == true }
         XCTAssertEqual(file("ran"), "")
+    }
+
+    /// A dropped file's path and the merge queue's journal leave plain words
+    /// unquoted: a quote or a `;` that shares a `Character` with another
+    /// scalar makes neither of them plain.
+    func testAWordLeftPlainHoldsNothingTheShellReads() throws {
+        for word in ["/tmp/a.b-c_1", "a'\u{301} b", "a'\u{300} b", "a'\u{20DD} b", "a'\u{FE0F} b", "a'\u{200D} b", "\u{D4E};b"] {
+            for quoted in [ColumnState.shellEscape(word), GitHubCLIQueueClient.shellQuoted(word)] {
+                let process = Process()
+                let output = Pipe()
+                process.executableURL = URL(fileURLWithPath: "/bin/sh")
+                process.arguments = ["-c", "printf '%s|' " + quoted]
+                process.standardOutput = output
+                try process.run()
+                XCTAssertEqual(output.fileHandleForReading.readDataToEndOfFile(), Data((word + "|").utf8), quoted)
+            }
+        }
+        XCTAssertEqual(ColumnState.shellEscape("/tmp/été-1"), "/tmp/été-1")
     }
 
     /// direnv's hook, which runs before a prompt, runs before the agent.

@@ -79,7 +79,7 @@ enum ReviewChecklist {
         else { return nil }
         let url = URL(fileURLWithPath: transcript).deletingPathExtension()
             .appendingPathComponent("subagents").appendingPathComponent("agent-\(agent).forked-skill.json")
-        guard case .data(let data) = BoardConfigStore.read(url, maxBytes: 4_096),
+        guard case .data(let data) = RegularFileRead.read(url, maxBytes: 4_096),
               let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         else { return nil }
         return object["skillName"] as? String

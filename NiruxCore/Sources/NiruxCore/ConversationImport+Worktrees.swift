@@ -52,7 +52,7 @@ extension ConversationImport {
             // Open reads again from the list's scan: a worktree removed since stays out.
             repository.worktrees.filter { worktree in
                 let place = worktree.comparablePath
-                return locator.isDirectory(worktree) && !taken.contains { contains(place, $0) }
+                return locator.isDirectory(worktree) && !taken.contains { $0.isInside(place) }
             }.map { (repository.root, $0) }
         }
         let projects = Set(quiet.flatMap { claudeProjectNames(of: $0.1) })
@@ -61,7 +61,7 @@ extension ConversationImport {
         ) { name in projects.contains { name == $0 || name.hasPrefix($0 + "-") } }.map { ($0, $0.folder.comparablePath) }
         return quiet.map { root, path in
             let place = path.comparablePath
-            let conversation = found.filter { contains(place, $0.1) }.map(\.0).max { $0.modified < $1.modified }
+            let conversation = found.filter { $0.1.isInside(place) }.map(\.0).max { $0.modified < $1.modified }
                 .map { found in
                     FirstRunScan.Conversation(
                         agent: found.agent, sessionID: found.sessionID, transcriptPath: found.path, folder: found.folder,
@@ -78,11 +78,6 @@ extension ConversationImport {
                 conversation: conversation, lastActivity: [recorded, conversation?.lastActivity].compactMap { $0 }.max()
             )
         }
-    }
-
-    /// Whether `path` is `folder` or inside it; both `comparablePath`s.
-    static func contains(_ folder: String, _ path: String) -> Bool {
-        path == folder || path.hasPrefix(folder.hasSuffix("/") ? folder : folder + "/")
     }
 
     /// The names Claude Code (2.1.335) gives `folder`'s conversations

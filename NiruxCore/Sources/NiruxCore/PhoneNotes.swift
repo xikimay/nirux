@@ -39,14 +39,23 @@ public struct PhoneNotes: Codable, Equatable, Sendable {
     public mutating func retireLeads(_ tasks: Set<String>) {
         let removed = tasks.subtracting(retiredLeads ?? [])
         guard !removed.isEmpty else { return }
-        retiredLeads = (retiredLeads ?? []).union(removed)
         for task in removed { holdLeadDrafts(in: task) }
-        pending?.removeAll { removed.contains($0.task) && $0.phase != .unconfirmed }
+        retiredLeads = (retiredLeads ?? []).union(removed)
+        if let journaled {
+            pending = letters + journaled.filter { removed.contains($0.task) }
+            let open = journaled.filter { !removed.contains($0.task) }
+            self.journaled = open.isEmpty ? nil : open
+        }
+        closeLetters(of: removed)
     }
 
     var pending: [Letter]?
+    /// What a Lead's journal shows as refused or uncertain, kept for when its thread closes and takes the journal away.
+    var journaled: [Letter]?
     var attachments: [String: [String: [UUID]]]?
     var recovered: [RecoveredDraft]?
+    /// By task and question, the reply whose send nothing has settled yet.
+    var sentReplies: [String: [String: String]]?
 
     public init() {}
 
@@ -106,12 +115,19 @@ public struct PhoneNotes: Codable, Equatable, Sendable {
             case message(UUID)
         }
 
+        public enum Delivery: Sendable {
+            case unsent
+            /// Waiting on the server when this iPhone last read the thread. The computer may have taken it since.
+            case queued
+            case declined
+            case unconfirmed
+        }
+
         public let id: ID
         public let space: String
         public let text: String
         public let images: [UUID]
-        /// The computer may have received it.
-        public let unconfirmed: Bool
+        public let delivery: Delivery
     }
 
     public var leftovers: [Leftover] {
@@ -119,12 +135,18 @@ public struct PhoneNotes: Codable, Equatable, Sendable {
             guard let space = leadScopes?[task]?.space else { return [] }
             return draftKeys(task).map {
                 Leftover(id: .draft(task: task, wait: $0), space: space, text: text(task, wait: $0),
-                         images: pictures(task, wait: $0), unconfirmed: false)
+                         images: pictures(task, wait: $0),
+                         delivery: sentReply(to: $0, in: task) == submitted(task, wait: $0) ? .unconfirmed : .unsent)
             } + recoveredDrafts.filter { $0.task == task }.map {
-                Leftover(id: .message($0.id), space: space, text: $0.text, images: $0.images, unconfirmed: false)
+                Leftover(id: .message($0.id), space: space, text: $0.text, images: $0.images, delivery: .unsent)
             } + letters.filter { $0.task == task }.compactMap { letter in
-                letter.message.map {
-                    Leftover(id: .message(letter.id), space: space, text: $0.text, images: $0.images, unconfirmed: true)
+                let delivery: Leftover.Delivery = switch letter.phase {
+                case .recorded(.queued): .queued
+                case .recorded(.refused): .declined
+                default: .unconfirmed
+                }
+                return letter.message.map {
+                    Leftover(id: .message(letter.id), space: space, text: $0.text, images: $0.images, delivery: delivery)
                 }
             }
         }
@@ -136,6 +158,7 @@ public struct PhoneNotes: Codable, Equatable, Sendable {
         case .draft(let task, let wait):
             edit("", in: task, wait: wait)
             attach([], in: task, wait: wait)
+            setSentReply(nil, to: wait, in: task)
         case .message(let id):
             recovered?.removeAll { $0.id == id }
             pending?.removeAll { $0.id == id }

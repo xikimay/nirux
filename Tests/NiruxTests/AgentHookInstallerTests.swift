@@ -66,7 +66,7 @@ final class AgentHookInstallerTests: XCTestCase {
         let url = home.appendingPathComponent("My Apps/Ni'rux")
         try FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let output = AgentHookInstaller.shellQuoted(receiverOutput.path)
+        let output = receiverOutput.path.shellQuoted
         try """
         #!/bin/sh
         { printf '%s\\n' "$@"; echo "ppid=$PPID"; cat; } > \(output)

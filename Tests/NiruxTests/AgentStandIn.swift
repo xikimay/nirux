@@ -83,7 +83,7 @@ struct GrokStandIn {
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
         let script = """
         #!/bin/zsh
-        for arg do printf '%s\\0' "$arg"; done > \(NiruxShellView.shellQuotedArgument(received.path))
+        for arg do printf '%s\\0' "$arg"; done > \(received.path.shellQuoted)
         exec -a grok /bin/cat > /dev/null
         """
         try script.write(to: executable, atomically: true, encoding: .utf8)

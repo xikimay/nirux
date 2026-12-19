@@ -274,7 +274,7 @@ extension NiruxShellView {
     /// ⌘N opened), if any.
     func workspaceOpen(in worktree: String) -> WorkspaceState? {
         let place = worktree.comparablePath
-        return workspaces.first { !$0.isClosing && ProjectBoard.contains(place, $0.cwd.comparablePath) }
+        return workspaces.first { !$0.isClosing && $0.cwd.comparablePath.isInside(place) }
     }
 
     /// The space of a workspace open in `worktree` as the space is picked,

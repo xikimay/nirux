@@ -7,9 +7,6 @@ import XCTest
 /// interface may not.
 @MainActor
 final class ReliefTests: XCTestCase {
-    private final class FlippedView: NSView {
-        override var isFlipped: Bool { true }
-    }
 
     private static let enter = NSEvent.enterExitEvent(
         with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,

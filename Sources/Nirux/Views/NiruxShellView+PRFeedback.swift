@@ -86,7 +86,7 @@ extension NiruxShellView {
         let sessions = typedPromptTargets(in: [workspace], snapshot: snapshot).filter {
             $0.workspaceID == workspace.id
                 && workspace.columns[$0.columnIndex].pty?.foregroundProcess(snapshot: snapshot)?.agent == .claude
-                && ProjectBoard.contains(resolvedRoot, $0.cwd.comparablePath)
+                && $0.cwd.comparablePath.isInside(resolvedRoot)
         }
         return sessions.first { $0.columnIndex == workspace.focusedIndex } ?? sessions.first
     }

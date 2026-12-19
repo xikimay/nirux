@@ -54,7 +54,7 @@ extension FinishedCloseFlowTests {
             shell.addWorkspace(title: "Desk", cwd: harness.repo)
             let active = try XCTUnwrap(shell.activeWorkspace)
             waitForQuietFinished([first, second], in: harness)
-            terminal.sendRaw("cd " + NiruxShellView.shellQuotedArgument(harness.repo) + "\r")
+            terminal.sendRaw("cd " + harness.repo.shellQuoted + "\r")
             harness.waitUntil("Fern's terminal entered another directory") { terminal.childCwd?.comparablePath == harness.repo.comparablePath }
             waitForQuietFinished([first, second], in: harness)
 
@@ -71,15 +71,15 @@ extension FinishedCloseFlowTests {
             let order = shell.workspaces.map(\.id)
             let received = harness.root + "/resumed-arguments"
             let cli = harness.root + "/resume-cli"
-            try ("#!/bin/sh\npwd -P > " + NiruxShellView.shellQuotedArgument(received)
-                + "\nprintf '%s\\n' \"$@\" >> " + NiruxShellView.shellQuotedArgument(received))
+            try ("#!/bin/sh\npwd -P > " + received.shellQuoted
+                + "\nprintf '%s\\n' \"$@\" >> " + received.shellQuoted)
                 .write(toFile: cli, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cli)
             var launches: [String?] = []
             shell.sideEffects.startRestoredAgent = { column, command, _ in
                 guard command.contains("command claude ") else { return XCTFail("expected the Claude resume command") }
                 launches.append(column.agentUUID)
-                column.startShell(command: command.replacingOccurrences(of: "command claude", with: NiruxShellView.shellQuotedArgument(cli)))
+                column.startShell(command: command.replacingOccurrences(of: "command claude", with: cli.shellQuoted))
             }
             confirmFinished(in: harness)
             let offer = try XCTUnwrap(shell.finishedCloseUndo)

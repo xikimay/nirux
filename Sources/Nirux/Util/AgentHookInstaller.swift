@@ -146,7 +146,7 @@ enum AgentHookInstaller {
     /// the 64 KB pipe buffer) is written as failed. `if` rather than `&&` so
     /// a false guard exits 0.
     static func claudeHookCommand(executablePath: String) -> String {
-        let path = shellQuoted(executablePath)
+        let path = executablePath.shellQuoted
         return #"if [ -n "$NIRUX_AGENT_UUID" ] && [ -x \#(path) ]; then \#(path) --hook claude; else /bin/cat >/dev/null; fi"#
     }
 
@@ -384,7 +384,7 @@ enum AgentHookInstaller {
     /// at the same path (a rollback) reads a payload without an event and
     /// exits, instead of opening its UI on every turn.
     static func agyHookCommand(executablePath: String) -> String {
-        let path = shellQuoted(executablePath)
+        let path = executablePath.shellQuoted
         return #"if [ -n "$NIRUX_AGENT_UUID" ] && [ -x \#(path) ]; then exec \#(path) --hook claude --agy; else /bin/cat >/dev/null; fi"#
     }
 
@@ -395,9 +395,9 @@ enum AgentHookInstaller {
     /// The state folder is the receiver's: NIRUX_STATE_DIR when the
     /// terminal has it, else `stateDirectory`.
     static func agyKnowledgeHookCommand(executablePath: String, stateDirectory: URL = defaultStateDirectory) -> String {
-        let path = shellQuoted(executablePath)
+        let path = executablePath.shellQuoted
         let served = #""$d/projects/$NIRUX_PROFILE_ID/\#(KnowledgeStore.folderName)/\#(ServedKnowledge.fileName)""#
-        return #"d=${NIRUX_STATE_DIR:-\#(shellQuoted(stateDirectory.path))}; if [ -n "$NIRUX_AGENT_UUID" ] && [ -n "$NIRUX_PROFILE_ID" ] && [ -f \#(served) ] && [ -x \#(path) ]; then exec \#(path) --hook claude --agy; else /bin/cat >/dev/null; fi"#
+        return #"d=${NIRUX_STATE_DIR:-\#(stateDirectory.path.shellQuoted)}; if [ -n "$NIRUX_AGENT_UUID" ] && [ -n "$NIRUX_PROFILE_ID" ] && [ -f \#(served) ] && [ -x \#(path) ]; then exec \#(path) --hook claude --agy; else /bin/cat >/dev/null; fi"#
     }
 
     /// The real state's folder, whatever this build runs on.
@@ -504,12 +504,6 @@ enum AgentHookInstaller {
     }
 
     // MARK: - Helpers
-
-    /// POSIX single-quoting: the path stays one inert word whatever it holds
-    /// (spaces, `$`, quotes).
-    static func shellQuoted(_ string: String) -> String {
-        "'" + string.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
-    }
 
     /// Dotfiles setups symlink these configs into a repo. An atomic write
     /// renames a temp file over the path it's given, which would replace the

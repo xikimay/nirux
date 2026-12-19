@@ -168,7 +168,7 @@ extension MergeQueue {
         }
 
         static func load(from url: URL) -> SavedQueue? {
-            guard let data = BoardConfigStore.read(url, maxBytes: maxFileBytes).contents,
+            guard let data = RegularFileRead.read(url, maxBytes: maxFileBytes).contents,
                   let saved = try? decoder.decode(SavedQueue.self, from: data),
                   saved.schemaVersion <= schemaVersion
             else { return nil }

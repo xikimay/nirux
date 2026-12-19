@@ -61,7 +61,7 @@ extension NiruxShellView {
         let root = URL(fileURLWithPath: context.identity.repositoryRoot).standardizedFileURL.path
         if let cwd {
             let cwd = URL(fileURLWithPath: cwd).standardizedFileURL.path
-            guard ProjectBoard.contains(root, cwd), AgentSessionRecord.checkoutRoot(containing: cwd) == root else {
+            guard cwd.isInside(root), AgentSessionRecord.checkoutRoot(containing: cwd) == root else {
                 return nil
             }
         }

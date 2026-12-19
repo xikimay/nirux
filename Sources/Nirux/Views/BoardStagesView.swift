@@ -276,7 +276,7 @@ final class BoardStagesView: NSView {
     /// The Board resizes its scroll view itself, right before laying the
     /// lines out.
     private var isResizingScrollView = false
-    private let documentView = BoardStagesFlippedView()
+    private let documentView = FlippedView()
     /// What the scrolling area holds, from the top.
     private var items: [Item] = []
     /// Where Tab goes after the Board's last stop: the column's first.
@@ -1381,11 +1381,6 @@ final class BoardStagesView: NSView {
 
     /// A section's header, while the section is shown.
     func sectionHeader(section id: String) -> BoardStagesSectionHeaderView? { sectionHeaders[id] }
-}
-
-/// The scrolling area: its lines run from the top.
-final class BoardStagesFlippedView: NSView {
-    override var isFlipped: Bool { true }
 }
 
 // MARK: - A repository's header

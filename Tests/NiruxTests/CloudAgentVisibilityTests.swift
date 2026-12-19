@@ -190,7 +190,7 @@ final class CloudAgentVisibilityTests: XCTestCase {
         for (index, column) in columns.enumerated() {
             // Keep the same interactive shell and job table through Ctrl-Z.
             let script = "(\(workers[index].command(named: agents[index].rawValue))); source /dev/stdin"
-            column.launch("exec /bin/zsh -fic " + NiruxShellView.shellQuotedArgument(script), agent: agents[index])
+            column.launch("exec /bin/zsh -fic " + script.shellQuoted, agent: agents[index])
         }
         guard harness.waitUntil("all five workers in front", {
             let snapshot = harness.shownReading()

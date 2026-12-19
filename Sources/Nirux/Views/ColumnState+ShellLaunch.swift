@@ -73,7 +73,7 @@ extension ColumnState {
         let commands = [setup, command].compactMap { $0 }.joined(separator: "; ")
         guard let agent else { return runAsShellCommand(commands, waitingFor: jobs) }
         let commandBegan = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-launch-\(UUID().uuidString)")
-        runAsShellCommand("true > " + NiruxShellView.shellQuotedArgument(commandBegan.path) + "; " + commands, waitingFor: jobs)
+        runAsShellCommand("true > " + commandBegan.path.shellQuoted + "; " + commands, waitingFor: jobs)
         let launch = ShellLaunch(
             command: command, sessionID: sessionID, setup: setup, agent: agent, shellGeneration: shellGeneration,
             startupDeadline: startupDeadline, commandBegan: commandBegan

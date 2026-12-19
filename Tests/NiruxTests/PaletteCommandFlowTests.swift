@@ -219,7 +219,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             let place = harness.shell.columnPlace(workspace: other, index: 0)
             XCTAssertTrue(place.hasPrefix("other › "), place)
             XCTAssertEqual(panel.rows.map(\.place), Array(repeating: place, count: 3))
-            XCTAssertEqual(panel.statusLabel?.stringValue, "3 matches in 1 of 2 terminals")
+            XCTAssertEqual(panel.statusLabel.stringValue, "3 matches in 1 of 2 terminals")
 
             try shellPrints(["\(needle) 201", "\(needle) 202"], as: "new-matches")
             harness.waitUntil("the new matches") { TerminalScreenText.read(session)?.contains("\(needle) 202") == true }
@@ -708,13 +708,13 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             XCTAssertTrue(panel.isVisible)
             XCTAssertEqual(panel.items, [.header("Open"), .row(0), .header("Ended"), .row(1), .row(2)])
             XCTAssertEqual(titles(panel), ["restored-task", "past-task", "reviewed-task"])
-            XCTAssertTrue(panel.actionLabel?.stringValue.hasPrefix("↩ Go to repo › ") == true)
-            XCTAssertEqual(panel.resumeButton?.title, "Go To")
+            XCTAssertTrue(panel.actionLabel.stringValue.hasPrefix("↩ Go to repo › "))
+            XCTAssertEqual(panel.resumeButton.title, "Go To")
 
             let field = try XCTUnwrap(panel.searchField)
             harness.type("nothing-like-it", into: field)
             XCTAssertEqual(panel.items, [])
-            XCTAssertEqual(panel.actionLabel?.stringValue, "No matching sessions")
+            XCTAssertEqual(panel.actionLabel.stringValue, "No matching sessions")
             harness.type("", into: field)
             try pick(1, of: panel.pullRequestControl)
             XCTAssertEqual(titles(panel), ["reviewed-task"])
@@ -741,8 +741,8 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             XCTAssertEqual(panel.selectedRow.map { SessionHistory.title(of: $0.record) }, "restored-task")
             harness.press(.down, in: field.window)
             XCTAssertEqual(panel.selectedRow.map { SessionHistory.title(of: $0.record) }, "past-task")
-            harness.waitUntil("its plan") { panel.actionLabel?.stringValue == "↩ Resume in \(harness.worktree.abbreviatedPath())" }
-            XCTAssertEqual(panel.resumeButton?.title, "Resume")
+            harness.waitUntil("its plan") { panel.actionLabel.stringValue == "↩ Resume in \(harness.worktree.abbreviatedPath())" }
+            XCTAssertEqual(panel.resumeButton.title, "Resume")
             harness.press(.returnKey, in: field.window)
             XCTAssertFalse(panel.isVisible)
             harness.waitUntil("the resume") { harness.agentLaunches.count == 1 }

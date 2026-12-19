@@ -1072,8 +1072,3 @@ final class FirstRunProgress: NSView {
         CATransaction.commit()
     }
 }
-
-/// A container whose children lay out from the top.
-private final class FlippedView: NSView {
-    override var isFlipped: Bool { true }
-}

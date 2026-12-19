@@ -88,7 +88,7 @@ final class SessionHistoryFlowTests: XCTestCase {
     private func waitForShellPrompt(_ column: ColumnState, in harness: UIFlowHarness) throws -> Bool {
         let pty = try XCTUnwrap(column.pty)
         let marker = harness.root + "/prompt-" + UUID().uuidString
-        pty.sendRaw("printf ready > " + NiruxShellView.shellQuotedArgument(marker) + "\r")
+        pty.sendRaw("printf ready > " + marker.shellQuoted + "\r")
         return harness.waitUntil("its shell alone at its prompt") {
             (try? String(contentsOfFile: marker, encoding: .utf8)) == "ready"
                 && NiruxShellView.shellIsAlone(pty, snapshot: harness.shownReading())
@@ -389,7 +389,7 @@ final class SessionHistoryFlowTests: XCTestCase {
             shell.showSessionHistory()
             let panel = try XCTUnwrap(shell.sessionHistoryPanel)
             XCTAssertEqual(panel.items, [.header("Open"), .row(0)])
-            harness.press(.returnKey, in: panel.searchField?.window)
+            harness.press(.returnKey, in: panel.searchField.window)
             XCTAssertIdentical(workspace.columns[safe: workspace.focusedIndex], column)
             XCTAssertEqual(harness.agentLaunches, [])
         }
@@ -420,7 +420,7 @@ final class SessionHistoryFlowTests: XCTestCase {
             XCTAssertEqual(panel.rows.map(\.place), ["transcript-task"])
             XCTAssertEqual(panel.rows.first?.excerpt, "please fix the \(needle)")
             XCTAssertTrue(panel.rows.first?.detail.hasPrefix("you · ") == true, panel.rows.first?.detail ?? "")
-            let status = panel.statusLabel?.stringValue ?? ""
+            let status = panel.statusLabel.stringValue
             XCTAssertTrue(status.hasSuffix(" · 1 match in 1 of 1 session"), status)
 
             harness.press(.returnKey, in: field.window)

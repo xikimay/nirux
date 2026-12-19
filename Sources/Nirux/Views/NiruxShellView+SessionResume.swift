@@ -309,7 +309,7 @@ extension NiruxShellView {
     private static func folderRanIn(_ record: AgentSessionRecord, inside directory: String) -> String {
         var isDirectory: ObjCBool = false
         guard let cwd = record.cwd.map({ ($0 as NSString).standardizingPath }),
-              ProjectBoard.contains((directory as NSString).standardizingPath, cwd),
+              cwd.isInside((directory as NSString).standardizingPath),
               FileManager.default.fileExists(atPath: cwd, isDirectory: &isDirectory), isDirectory.boolValue
         else { return directory }
         return cwd

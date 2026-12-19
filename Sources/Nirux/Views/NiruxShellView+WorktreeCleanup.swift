@@ -172,7 +172,7 @@ extension NiruxShellView {
         return { candidate in
             guard let candidate else { return false }
             // The Project Board places workspaces by the same rule.
-            return ProjectBoard.contains(resolvedRoot, candidate.comparablePath)
+            return candidate.comparablePath.isInside(resolvedRoot)
         }
     }
 

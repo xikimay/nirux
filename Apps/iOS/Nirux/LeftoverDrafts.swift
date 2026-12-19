@@ -42,7 +42,12 @@ private struct LeftoverDraft: View {
                 }
             }
             if !list.notes.missing(leftover.images).isEmpty { note("This draft has missing photos.") }
-            if leftover.unconfirmed { note("Delivery unconfirmed · check on Mac before resending") }
+            switch leftover.delivery {
+            case .unsent: EmptyView()
+            case .queued: note("Still queued when last read · check on Mac before resending")
+            case .declined: note("Message declined")
+            case .unconfirmed: note("Delivery unconfirmed · check on Mac before resending")
+            }
             if let failure { Text(failure).font(.footnote).foregroundStyle(.orange) }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 20) { actions(text) }

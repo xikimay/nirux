@@ -21,7 +21,7 @@ final class TaskResumeFlowTests: XCTestCase {
             XCTAssertFalse(try command(omitted, prompt: "continue").contains("--model"))
             let chosen = try TaskAgentChoice.parse(["agent": agent.rawValue, "model": "vendor/model's-v2"]).get()
             let args = try command(chosen, prompt: "continue")
-            XCTAssertTrue(args.contains("--model " + NiruxShellView.shellQuotedArgument("vendor/model's-v2")))
+            XCTAssertTrue(args.contains("--model " + "vendor/model's-v2".shellQuoted))
             XCTAssertTrue(args.hasSuffix(agent == .agy ? "-i 'continue'" : "'continue'"))
         }
         for arguments: [String: Any] in [["agent": "unknown"], ["agent": "codex", "model": 7],
@@ -327,18 +327,18 @@ final class TaskResumeFlowTests: XCTestCase {
             let state = store.fileURL.deletingLastPathComponent()
             let queue = MissionEventCenter(store: store, eventsURL: state.appendingPathComponent("mission-events.jsonl"))
             let received = URL(fileURLWithPath: harness.root).appendingPathComponent("reply")
-            let cli = NiruxShellView.shellQuotedArgument(executable)
-            let output = NiruxShellView.shellQuotedArgument(received.path)
+            let cli = executable.shellQuoted
+            let output = received.path.shellQuoted
             let worker = AgentStandIn()
             defer { worker.remove() }
-            harness.restartedAgent = "export NIRUX_STATE_DIR=\(NiruxShellView.shellQuotedArgument(state.path)); "
+            harness.restartedAgent = "export NIRUX_STATE_DIR=\(state.path.shellQuoted); "
                 + "(\(cli) --mission ask --kind decision --message 'Which timezone?' --recommend UTC > \(output) && "
                 + "\(cli) --mission completed --message 'Invoice verified') </dev/null & "
                 + worker.command(named: "codex")
             let resumed = try harness.callLeadTool(LeadTools.resumeTask, arguments, lead: lead)
             XCTAssertFalse(resumed.isError, resumed.text)
             let command = try XCTUnwrap(harness.terminalRestarts.last)
-            XCTAssertTrue(command.hasPrefix("command " + NiruxShellView.shellQuotedArgument(harness.root + "/codex") + " "))
+            XCTAssertTrue(command.hasPrefix("command " + (harness.root + "/codex").shellQuoted + " "))
             XCTAssertTrue(command.contains("--model 'gpt-6.2-astra'"))
             XCTAssertTrue(command.contains("Preserve the invoice format"))
             XCTAssertTrue(command.contains(NiruxShellView.waitingMission.replacingOccurrences(of: "'", with: "'\\''")))

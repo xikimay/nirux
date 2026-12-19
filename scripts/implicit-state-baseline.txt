@@ -37,7 +37,6 @@ NSHomeDirectory() NiruxCore/Sources/NiruxCore/String+Path.swift 1
 NSHomeDirectory() NiruxCore/Sources/NiruxCore/UsageLedger.swift 1
 Task NiruxCore/Sources/NiruxCore/ChangelogStore.swift 1
 URLSession.shared NiruxCore/Sources/NiruxCore/ChangelogStore.swift 1
-UUID() NiruxCore/Sources/NiruxCore/KnowledgeStore.swift 1
 UUID() NiruxCore/Sources/NiruxCore/MissionDelivery.swift 2
 UUID() NiruxCore/Sources/NiruxCore/PrivateFileWrite.swift 1
 nonisolated(unsafe) Sources/Nirux/NiruxApp+Updates.swift 1

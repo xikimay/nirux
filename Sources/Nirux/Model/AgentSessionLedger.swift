@@ -359,7 +359,7 @@ final class AgentSessionLedger {
 
     /// Nil when there is no file.
     private static func load(_ url: URL) -> SpaceFile? {
-        switch BoardConfigStore.read(url, maxBytes: maxFileBytes) {
+        switch RegularFileRead.read(url, maxBytes: maxFileBytes) {
         case .missing:
             return nil
         case .notARegularFile, .unreadableBytes:

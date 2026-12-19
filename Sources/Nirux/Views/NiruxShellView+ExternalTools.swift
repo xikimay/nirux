@@ -3,10 +3,6 @@ import AppKit
 // MARK: - External Tools, Cookie Import, URL Input
 
 extension NiruxShellView {
-    static func shellQuotedArgument(_ value: String) -> String {
-        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
-    }
-
     /// Build a `claude …` shell command for the given launch mode.
     /// Restores use an exact session ID, Claude's interactive picker, or a
     /// fresh session (nil); they deliberately never guess with `--continue`.
@@ -45,33 +41,33 @@ extension NiruxShellView {
         usesChrome: Bool = false
     ) -> String {
         var parts = ["command"] + (usesChrome ? ["env", "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0"] : [])
-            + [executablePath.map(Self.shellQuotedArgument) ?? "claude"]
+            + [executablePath.map(\.shellQuoted) ?? "claude"]
         if let resume {
             parts.append("--resume")
             if case .session(let sessionID) = resume {
-                parts.append(Self.shellQuotedArgument(sessionID))
+                parts.append(sessionID.shellQuoted)
             }
         }
         parts.append(contentsOf: mode.cliArgs)
-        if let model { parts += ["--model", Self.shellQuotedArgument(model)] }
+        if let model { parts += ["--model", model.shellQuoted] }
         if let effort { parts += effort.arguments(for: .claude) }
         if usesChrome { parts.append("--chrome") }
         if resume == nil, let sessionName {
             // One `--name=` argument, so a name starting with "-" can't be
             // read as another flag.
-            parts.append(Self.shellQuotedArgument("--name=" + sessionName))
+            parts.append(("--name=" + sessionName).shellQuoted)
         }
         if let briefFile {
             parts.append(contentsOf: Self.claudeAppendSystemPromptArguments(briefFile: briefFile, shell: shell))
         }
         if let settingsFile {
-            parts.append(Self.shellQuotedArgument("--settings=" + settingsFile))
+            parts.append(("--settings=" + settingsFile).shellQuoted)
         }
         if let niruxExecutable {
-            parts.append(contentsOf: NiruxMCPServer.claudeArguments(executable: niruxExecutable).map(Self.shellQuotedArgument))
+            parts.append(contentsOf: NiruxMCPServer.claudeArguments(executable: niruxExecutable).map(\.shellQuoted))
         }
         if let prompt = handoverPrompt {
-            parts.append(Self.shellQuotedArgument(prompt))
+            parts.append(prompt.shellQuoted)
         }
         return parts.joined(separator: " ")
     }
@@ -111,27 +107,27 @@ extension NiruxShellView {
         shell: String = PtySession.defaultShell,
         handoverPrompt: String? = nil
     ) -> String {
-        var parts = ["command", executablePath.map(Self.shellQuotedArgument) ?? "codex"]
+        var parts = ["command", executablePath.map(\.shellQuoted) ?? "codex"]
         if let resume {
             parts.append("resume")
             if case .session(let sessionID) = resume {
-                parts.append(Self.shellQuotedArgument(sessionID))
+                parts.append(sessionID.shellQuoted)
             }
             if let workingDirectory {
-                parts.append(contentsOf: ["-C", Self.shellQuotedArgument(workingDirectory)])
+                parts.append(contentsOf: ["-C", workingDirectory.shellQuoted])
             }
         }
         parts.append(contentsOf: mode.cliArgs)
-        if let model { parts += ["--model", Self.shellQuotedArgument(model)] }
+        if let model { parts += ["--model", model.shellQuoted] }
         if let effort { parts += effort.arguments(for: .codex) }
         if let briefFile, let override = Self.codexDeveloperInstructionsOverride(briefFile: briefFile, shell: shell) {
             parts.append(contentsOf: ["-c", override])
         }
         if let niruxExecutable {
-            parts += NiruxMCPServer.codexArguments(executable: niruxExecutable).map(Self.shellQuotedArgument)
+            parts += NiruxMCPServer.codexArguments(executable: niruxExecutable).map(\.shellQuoted)
         }
         if let prompt = handoverPrompt {
-            parts.append(Self.shellQuotedArgument(prompt))
+            parts.append(prompt.shellQuoted)
         }
         return parts.joined(separator: " ")
     }
@@ -148,21 +144,21 @@ extension NiruxShellView {
         resume: AgentResumeTarget? = nil, mode: AgyLaunchMode = .auto, model: String? = nil, effort: AgentEffort? = nil,
         settings: String? = nil, handoverPrompt: String? = nil
     ) -> String {
-        var parts = ["command", executablePath.map(Self.shellQuotedArgument) ?? "agy"]
+        var parts = ["command", executablePath.map(\.shellQuoted) ?? "agy"]
         switch resume {
         case .session(let sessionID)?:
-            parts.append(contentsOf: ["--conversation", Self.shellQuotedArgument(sessionID)])
+            parts.append(contentsOf: ["--conversation", sessionID.shellQuoted])
         case .picker?:
             parts.append("--continue")
         case nil:
             break
         }
         parts.append(contentsOf: mode.cliArgs)
-        if let model { parts += ["--model", Self.shellQuotedArgument(model)] }
+        if let model { parts += ["--model", model.shellQuoted] }
         if let effort { parts += effort.arguments(for: .agy) }
-        if let settings { parts += ["--settings", Self.shellQuotedArgument(settings)] }
+        if let settings { parts += ["--settings", settings.shellQuoted] }
         if let prompt = handoverPrompt {
-            parts.append(contentsOf: ["-i", Self.shellQuotedArgument(prompt)])
+            parts.append(contentsOf: ["-i", prompt.shellQuoted])
         }
         return parts.joined(separator: " ")
     }
@@ -170,10 +166,10 @@ extension NiruxShellView {
     static func grokCommand(
         executablePath: String? = nil, resume: AgentResumeTarget? = nil, model: String? = nil, handoverPrompt: String? = nil
     ) -> String {
-        var parts = ["command", executablePath.map(Self.shellQuotedArgument) ?? "grok"]
-        if case .session(let id) = resume { parts += ["--resume", Self.shellQuotedArgument(id)] }
-        if let model { parts += ["--model", Self.shellQuotedArgument(model)] }
-        if let handoverPrompt { parts += ["--", Self.shellQuotedArgument(handoverPrompt)] }
+        var parts = ["command", executablePath.map(\.shellQuoted) ?? "grok"]
+        if case .session(let id) = resume { parts += ["--resume", id.shellQuoted] }
+        if let model { parts += ["--model", model.shellQuoted] }
+        if let handoverPrompt { parts += ["--", handoverPrompt.shellQuoted] }
         return parts.joined(separator: " ")
     }
 

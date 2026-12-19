@@ -21,7 +21,7 @@ enum TaskResumeHandover {
         guard UUID(uuidString: workspaceID) != nil,
               let space = SpaceBrief.directory(spaceID: spaceID, stateDirectory: Persistence.stateDirectory) else { return [] }
         let file = space.appendingPathComponent("threads/\(workspaceID).jsonl")
-        guard let data = BoardConfigStore.read(file, maxBytes: 2_065_536).contents else { return [] }
+        guard let data = RegularFileRead.read(file, maxBytes: 2_065_536).contents else { return [] }
         struct Entry: Decodable {
             let kind: String
             let text: String?

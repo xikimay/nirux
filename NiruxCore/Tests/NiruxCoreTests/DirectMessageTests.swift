@@ -36,6 +36,7 @@ struct DirectMessageTests {
         ]
         notes.reconcile(task, journal: journal)
         #expect(notes.letters.map(\.id) == [second.id])
+        #expect(notes.journaled == nil, "Only a Lead's journal goes away")
         #expect(notes.text(task, wait: "asked") == "answer")
         #expect(NiruxCloud.Digest(journal).waits.map(\.answered) == [false, false])
         #expect(NiruxCloud.Moment.timeline(journal).map(\.id) == [2, 3])

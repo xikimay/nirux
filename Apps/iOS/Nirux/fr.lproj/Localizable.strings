@@ -163,6 +163,7 @@
 "Agent resumed work" = "L’agent a repris";
 "Message declined" = "Message refusé";
 "Delivery unconfirmed · check on Mac before resending" = "Remise non confirmée · vérifie sur le Mac avant de renvoyer";
+"Still queued when last read · check on Mac before resending" = "Encore en file à la dernière lecture · vérifie sur le Mac avant de renvoyer";
 "Delivery unconfirmed. %@" = "Remise non confirmée. %@";
 "Delivery unconfirmed. Check the original conversation before replying again." = "Remise non confirmée. Vérifie le fil d’origine avant de répondre à nouveau.";
 "Cancellation unconfirmed. The Mac may still receive this message. %@" = "Annulation non confirmée. Le Mac peut encore recevoir ce message. %@";

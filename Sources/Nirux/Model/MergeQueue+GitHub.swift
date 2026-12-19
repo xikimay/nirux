@@ -535,7 +535,7 @@ struct GitHubCLIQueueClient: MergeQueueGitHub {
     static func shellQuoted(_ argument: String) -> String {
         let safe = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_./=:@%+,")
         guard !argument.isEmpty, argument.unicodeScalars.allSatisfy(safe.contains) else {
-            return AgentHookInstaller.shellQuoted(argument)
+            return argument.shellQuoted
         }
         return argument
     }

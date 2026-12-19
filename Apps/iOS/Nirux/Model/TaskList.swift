@@ -728,6 +728,12 @@ final class TaskList {
                 return false
             }
         }
+        let unsettled = notes.value.sentReply(to: wait.id, in: task.id)
+        if visit != nil, case .message(let text, _, _) = command,
+           !notes.commit({ $0.setSentReply(text, to: wait.id, in: task.id); return true }) {
+            refusals[asked] = String(localized: "Couldn’t save the message before sending.")
+            return false
+        }
         let written: NiruxCloud.EntryData
         do {
             written = try await withJournal(task.id, activation: activation, visit: visit, checking: {
@@ -738,6 +744,8 @@ final class TaskList {
             }.data
         } catch {
             let why = reading(error)
+            // Why: a refusal says nothing of an earlier send whose receipt was lost.
+            if !Self.deliveryUnconfirmed(error) { notes.value.setSentReply(unsettled, to: wait.id, in: task.id) }
             guard isCurrent(activation), visits[task.id] == visit else { return false }
             if case .permission(let id, _) = command, let decision = PermissionConflict.decision(in: error) {
                 written = .permissionAnswered(wait: id, allow: decision)
@@ -758,6 +766,7 @@ final class TaskList {
             }
         }
         let earlier = written.answer(otherThan: command)
+        if case .message(_, let recorded, _, _) = written { notes.value.replyRecorded(recorded, to: wait.id, in: task.id) }
         guard isCurrent(activation) else { return earlier == nil }
         sent.insert(asked)
         if case .permission(let id, let chosen) = command,

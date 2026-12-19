@@ -82,7 +82,7 @@ final class SpaceDefaultsTests: XCTestCase {
             #"{"schemaVersion":1,"cloudJournal":true}"#,
             #"{"schemaVersion":1,"cloudJournal":true,"cloudAgentProfiles":true}"#
         ] {
-            try SpaceDefaultsStore.writePrivately(Data(contents.utf8), to: store.fileURL)
+            try PrivateFileWrite.write(Data(contents.utf8), to: store.fileURL)
             let original = store.load()
             XCTAssertEqual(original.status, .loaded)
             XCTAssertNil(original.defaults.cloudLeadProfileID)

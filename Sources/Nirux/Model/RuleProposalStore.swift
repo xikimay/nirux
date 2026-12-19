@@ -79,7 +79,7 @@ struct RuleProposalStore: Sendable {
     }
 
     func load() -> Loaded {
-        switch BoardConfigStore.read(fileURL, maxBytes: Self.maxFileBytes) {
+        switch RegularFileRead.read(fileURL, maxBytes: Self.maxFileBytes) {
         case .missing:
             return Loaded(proposals: [])
         case .unreadableBytes:
@@ -109,7 +109,7 @@ struct RuleProposalStore: Sendable {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(File(schemaVersion: Self.schemaVersion, proposals: kept))
-        try SpaceDefaultsStore.writePrivately(data, to: fileURL)
+        try PrivateFileWrite.write(data, to: fileURL)
     }
 
     // MARK: - Changes

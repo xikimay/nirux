@@ -68,7 +68,7 @@ struct PRFollowUpStore: Codable, Equatable {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         do {
-            try SpaceDefaultsStore.writePrivately(encoder.encode(self), to: url)
+            try PrivateFileWrite.write(encoder.encode(self), to: url)
         } catch {
             NiruxDebugLog.log("PRFollowUpStore: could not save \(url.path): \(error)")
         }

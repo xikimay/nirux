@@ -144,7 +144,7 @@ extension NiruxShellView {
         guard let uuid = column.agentUUID, let pty = column.pty else { return }
         let spaceID = task.profileID
         let foreground = pty.foregroundProcess(snapshot: ProcessSnapshot())?.instance
-        let notice = "printf '%s\\n' " + Self.shellQuotedArgument(Self.promotionNoticeLine)
+        let notice = "printf '%s\\n' " + Self.promotionNoticeLine.shellQuoted
         sideEffects.restartTaskTerminal(column, notice, { [weak self] in
             guard pty.foregroundProcess(snapshot: ProcessSnapshot())?.instance == foreground,
                   pty.taskResumeDraft == nil else {

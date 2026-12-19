@@ -86,7 +86,7 @@ struct SpaceLog<Entry: Codable & Sendable>: Sendable {
     /// The lines it can read, in the order they came.
     func load(spaceID: String, stateDirectory: URL = Persistence.stateDirectory) -> [Entry] {
         guard let url = fileURL(spaceID: spaceID, stateDirectory: stateDirectory),
-              case .data(let data) = BoardConfigStore.read(url, maxBytes: readLimit) else { return [] }
+              case .data(let data) = RegularFileRead.read(url, maxBytes: readLimit) else { return [] }
         return decode(data)
     }
 
@@ -109,11 +109,11 @@ struct SpaceLog<Entry: Codable & Sendable>: Sendable {
         let firstTime = (try? JSONDecoder().decode(Entry.self, from: first)).map(time) ?? -.infinity
         guard firstTime < now - Double(keptDays) * Self.day else { return }
         // Never over a file it couldn't read.
-        guard case .data(let data) = BoardConfigStore.read(url, maxBytes: readLimit) else { return }
+        guard case .data(let data) = RegularFileRead.read(url, maxBytes: readLimit) else { return }
         let kept = decode(data).filter { time($0) >= now - Double(keptDays - 1) * Self.day }
         let encoded = Data.encodeJSONLines(kept, capacityHint: kept.count * 128)
         do {
-            try SpaceDefaultsStore.writePrivately(encoded, to: url)
+            try PrivateFileWrite.write(encoded, to: url)
         } catch {
             NiruxDebugLog.log("\(fileName): could not trim \(url.path): \(error)")
         }

@@ -143,7 +143,7 @@ final class BoardStagesViewTests: XCTestCase {
             BoardStages.Merged(lineID: nil, title: "Merged title", number: 7, mergedAt: now)
         ])], order: .progress))
         let window = try XCTUnwrap(view.window)
-        let host = BoardStagesFlippedView(frame: view.bounds)
+        let host = FlippedView(frame: view.bounds)
         host.wantsLayer = true
         window.contentView = host
         host.addSubview(view)
@@ -211,7 +211,7 @@ final class BoardStagesViewTests: XCTestCase {
         }
         let view = board(rows(.progress, standalone: "Speed up tests"))
         let window = try XCTUnwrap(view.window)
-        let host = BoardStagesFlippedView(frame: view.bounds)
+        let host = FlippedView(frame: view.bounds)
         host.wantsLayer = true
         window.contentView = host
         host.addSubview(view)

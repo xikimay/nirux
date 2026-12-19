@@ -427,14 +427,8 @@ struct BoardConfigStore: Sendable {
 
     // MARK: - Files
 
-    typealias ReadResult = RegularFileRead
-
-    private func read() -> ReadResult {
-        Self.read(fileURL, maxBytes: Self.maxFileBytes)
-    }
-
-    static func read(_ fileURL: URL, maxBytes: Int) -> ReadResult {
-        RegularFileRead.read(fileURL, maxBytes: maxBytes)
+    private func read() -> RegularFileRead {
+        RegularFileRead.read(fileURL, maxBytes: Self.maxFileBytes)
     }
 
     /// Keeps an unreadable file's bytes next to it before Save replaces it.

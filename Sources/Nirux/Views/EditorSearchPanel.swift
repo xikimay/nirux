@@ -13,16 +13,14 @@ final class EditorSearchPanel: NSObject {
         let text: String
     }
 
-    private var panel: NSPanel?
-    private var searchField: NSTextField?
-    private var tableView: NSTableView?
+    private let searchWindow = SearchPanelWindow(
+        size: NSSize(width: 720, height: 480), icon: "magnifyingglass", placeholder: "Search workspace…",
+        tableInsets: (top: 46, bottom: 0)
+    )
 
     private var results: [Result] = []
     private var workspaceCwd: String = ""
     private var onPick: ((_ absolutePath: String, _ line: Int) -> Void)?
-
-    private var keyMonitor: Any?
-    private var clickMonitor: Any?
 
     private var currentProcess: Process?
     private var searchDebounce: DispatchWorkItem?
@@ -30,9 +28,19 @@ final class EditorSearchPanel: NSObject {
     /// flight are dropped instead of joining the next one's results.
     private var searchGeneration = 0
 
-    private static let panelSize = NSSize(width: 720, height: 480)
     private static let maxResults = 500
     private static let minQueryLength = 2
+
+    override init() {
+        super.init()
+        searchWindow.addLine(at: searchWindow.content.bounds.height - 45)
+        searchWindow.field.delegate = self
+        searchWindow.table.rowHeight = 38
+        searchWindow.table.dataSource = self
+        searchWindow.table.delegate = self
+        searchWindow.table.target = self
+        searchWindow.table.doubleAction = #selector(commitSelection)
+    }
 
     /// Show the search panel over `window`, scoped to `workspaceCwd`. Calls
     /// `onPick` with absolute path + line number on selection.
@@ -46,178 +54,43 @@ final class EditorSearchPanel: NSObject {
         self.workspaceCwd = workspaceCwd
         self.onPick = onPick
 
-        if panel == nil { createPanel() }
-        guard let panel, let searchField, let tableView else { return }
-
-        searchField.stringValue = ""
+        searchWindow.field.stringValue = ""
         results = []
-        tableView.reloadData()
+        searchWindow.table.reloadData()
 
-        let frame = window.frame
-        let x = frame.origin.x + (frame.width - Self.panelSize.width) / 2
-        let y = frame.origin.y + frame.height * 0.55
-        panel.setFrame(
-            NSRect(x: x, y: y, width: Self.panelSize.width, height: Self.panelSize.height),
-            display: true
+        searchWindow.show(
+            over: window,
+            onKey: { [weak self] event in
+                guard let self else { return event }
+                return handleKey(event)
+            },
+            onClickOutside: { [weak self] in self?.dismiss() }
         )
-
-        installMonitors()
-        panel.makeKeyAndOrderFront(nil)
-        panel.makeFirstResponder(searchField)
     }
 
     func dismiss() {
         cancelSearch()
-        removeMonitors()
-        panel?.orderOut(nil)
+        searchWindow.close()
     }
 
-    // MARK: - Panel construction
-
-    private func createPanel() {
-        let p = NSPanel(
-            contentRect: NSRect(origin: .zero, size: Self.panelSize),
-            styleMask: [.titled, .fullSizeContentView],
-            backing: .buffered, defer: false
-        )
-        p.titlebarAppearsTransparent = true
-        p.titleVisibility = .hidden
-        p.isMovable = false
-        p.level = .floating
-        p.backgroundColor = .clear
-        p.isOpaque = false
-        p.hasShadow = true
-        p.appearance = Theme.appearance
-        p.becomesKeyOnlyIfNeeded = false
-
-        let bg = NSView(frame: NSRect(origin: .zero, size: Self.panelSize))
-        bg.wantsLayer = true
-        bg.layer?.cornerRadius = 12
-        bg.layer?.backgroundColor = Theme.Color.base.withAlphaComponent(0.98).cgColor
-        bg.layer?.borderWidth = 1
-        bg.layer?.borderColor = NSColor.white.withAlphaComponent(0.08).cgColor
-        bg.layer?.masksToBounds = true
-
-        // Search row
-        let fieldRow = NSView(frame: NSRect(x: 0, y: Self.panelSize.height - 44, width: Self.panelSize.width, height: 44))
-        fieldRow.wantsLayer = true
-        fieldRow.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.03).cgColor
-
-        fieldRow.addSubview(PaletteIconView(.symbol("magnifyingglass"), frame: NSRect(x: 14, y: 10, width: 24, height: 24)))
-
-        let field = NSTextField()
-        field.font = Theme.Font.input
-        field.textColor = .white
-        field.backgroundColor = .clear
-        field.isBezeled = false
-        field.focusRingType = .none
-        field.drawsBackground = false
-        field.placeholderString = "Search workspace…"
-        field.frame = NSRect(x: 42, y: 10, width: Self.panelSize.width - 56, height: 24)
-        field.delegate = self
-        fieldRow.addSubview(field)
-
-        bg.addSubview(fieldRow)
-
-        let sep = NSView(frame: NSRect(x: 0, y: Self.panelSize.height - 45, width: Self.panelSize.width, height: 1))
-        sep.wantsLayer = true
-        sep.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.06).cgColor
-        bg.addSubview(sep)
-
-        // Table view
-        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: Self.panelSize.width, height: Self.panelSize.height - 46))
-        scroll.hasVerticalScroller = true
-        scroll.drawsBackground = false
-        scroll.autoresizingMask = [.width, .height]
-
-        let table = NSTableView()
-        table.headerView = nil
-        table.backgroundColor = .clear
-        table.gridStyleMask = []
-        table.intercellSpacing = NSSize(width: 0, height: 0)
-        table.rowHeight = 38
-        table.rowSizeStyle = .custom
-        table.selectionHighlightStyle = .regular
-        table.allowsMultipleSelection = false
-        table.style = .plain
-        table.dataSource = self
-        table.delegate = self
-        table.target = self
-        table.action = #selector(tableClicked)
-        table.doubleAction = #selector(tableDoubleClicked)
-
-        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("result"))
-        column.resizingMask = .autoresizingMask
-        column.width = Self.panelSize.width
-        table.addTableColumn(column)
-
-        scroll.documentView = table
-        bg.addSubview(scroll)
-
-        p.contentView = bg
-        panel = p
-        searchField = field
-        tableView = table
-    }
-
-    // MARK: - Monitors
-
-    private func installMonitors() {
-        removeMonitors()
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self else { return event }
-            return self.handleKey(event)
-        }
-        clickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
-            guard let self, let panel = self.panel else { return event }
-            if event.window !== panel { self.dismiss() }
-            return event
-        }
-    }
-
-    private func removeMonitors() {
-        if let monitor = keyMonitor { NSEvent.removeMonitor(monitor); keyMonitor = nil }
-        if let monitor = clickMonitor { NSEvent.removeMonitor(monitor); clickMonitor = nil }
-    }
+    // MARK: - Keys
 
     private func handleKey(_ event: NSEvent) -> NSEvent? {
-        guard let table = tableView else { return event }
-        switch event.keyCode {
-        case 0x35: // Escape
-            dismiss()
-            return nil
-        case 0x24, 0x4C: // Return / Enter
-            commitSelection()
-            return nil
-        case 0x7E: // Up
-            let row = max(0, table.selectedRow - 1)
-            if !results.isEmpty {
-                table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-                table.scrollRowToVisible(row)
-            }
-            return nil
-        case 0x7D: // Down
-            let row = min(results.count - 1, table.selectedRow + 1)
-            if !results.isEmpty {
-                table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-                table.scrollRowToVisible(row)
-            }
-            return nil
-        default:
-            return event
+        switch SearchPanelWindow.Key(event) {
+        case .cancel: dismiss()
+        case .commit: commitSelection()
+        case .move(let step): searchWindow.moveSelection(by: step)
+        case nil: return event
         }
+        return nil
     }
 
-    private func commitSelection() {
-        guard let table = tableView, table.selectedRow >= 0, table.selectedRow < results.count else { return }
-        let result = results[table.selectedRow]
+    @objc private func commitSelection() {
+        guard let result = results[safe: searchWindow.table.selectedRow] else { return }
         let abs = (workspaceCwd as NSString).appendingPathComponent(result.relativePath)
         dismiss()
         onPick?(abs, result.line)
     }
-
-    @objc private func tableClicked() {}
-    @objc private func tableDoubleClicked() { commitSelection() }
 
     // MARK: - Search
 
@@ -243,7 +116,7 @@ final class EditorSearchPanel: NSObject {
     private func runSearch(query: String) {
         cancelSearch()
         results = []
-        tableView?.reloadData()
+        searchWindow.table.reloadData()
 
         guard query.count >= Self.minQueryLength else { return }
 
@@ -325,9 +198,9 @@ final class EditorSearchPanel: NSObject {
         guard results.count < Self.maxResults else { return }
         let wasEmpty = results.isEmpty
         results.append(result)
-        tableView?.reloadData()
+        searchWindow.table.reloadData()
         if wasEmpty {
-            tableView?.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+            searchWindow.select(row: 0)
         }
     }
 
@@ -410,7 +283,7 @@ final class EditorSearchPanel: NSObject {
 
 extension EditorSearchPanel: NSTextFieldDelegate {
     func controlTextDidChange(_ obj: Notification) {
-        scheduleSearch(query: searchField?.stringValue ?? "")
+        scheduleSearch(query: searchWindow.field.stringValue)
     }
 }
 

@@ -147,7 +147,7 @@ struct SpaceDefaultsStore: Sendable {
             return cached.loaded
         }
         let loaded: Loaded
-        switch BoardConfigStore.read(fileURL, maxBytes: Self.maxFileBytes) {
+        switch RegularFileRead.read(fileURL, maxBytes: Self.maxFileBytes) {
         case .missing: loaded = Loaded(defaults: SpaceDefaults(), status: .missing)
         case .notARegularFile: loaded = Loaded(defaults: Self.unreadDefaults, status: .readOnly(.notARegularFile))
         case .tooLarge: loaded = Loaded(defaults: Self.unreadDefaults, status: .readOnly(.tooLarge))
@@ -262,7 +262,7 @@ struct SpaceDefaultsStore: Sendable {
     /// a file changed since is left alone; a read-only one always is; an
     /// unreadable one is copied aside first.
     func save(_ defaults: SpaceDefaults, replacing expected: Loaded? = nil) -> Result<Loaded, SaveError> {
-        let current = BoardConfigStore.read(fileURL, maxBytes: Self.maxFileBytes)
+        let current = RegularFileRead.read(fileURL, maxBytes: Self.maxFileBytes)
         if let expected, current.contents != expected.contents {
             return .failure(.changedSinceLoaded)
         }
@@ -297,7 +297,7 @@ struct SpaceDefaultsStore: Sendable {
         do {
             var data = try encoder.encode(defaults)
             data.append(0x0A)
-            try Self.writePrivately(data, to: fileURL)
+            try PrivateFileWrite.write(data, to: fileURL)
             return .success(Loaded(defaults: defaults, status: .loaded, contents: data))
         } catch {
             if let copy { try? FileManager.default.removeItem(at: copy) }
@@ -312,7 +312,7 @@ struct SpaceDefaultsStore: Sendable {
             .appendingPathComponent("defaults.corrupt.\(stamp)-\(UUID().uuidString.prefix(8)).json")
         do {
             if let data {
-                try Self.writePrivately(data, to: copy)
+                try PrivateFileWrite.write(data, to: copy)
             } else {
                 try FileManager.default.copyItem(at: fileURL, to: copy)
                 try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: copy.path)
@@ -321,9 +321,5 @@ struct SpaceDefaultsStore: Sendable {
         } catch {
             return .failure(.couldNotSetAside(error.localizedDescription))
         }
-    }
-
-    static func writePrivately(_ data: Data, to url: URL) throws {
-        try PrivateFileWrite.write(data, to: url)
     }
 }
