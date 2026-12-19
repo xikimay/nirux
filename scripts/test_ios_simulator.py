@@ -44,7 +44,7 @@ class IOSSimulatorTests(unittest.TestCase):
         # A watcher's fifteen minutes last until the test writes "wake", or "wake" and its pid.
         self.tool("sleep", '#!/bin/bash\necho "watcher $PPID sleeps $1" >> ~/watchers\n'
                            "until [[ -e ~/wake || -e ~/wake$PPID ]]; do /bin/sleep 0.02; done\n")
-        self.devices(("Other Air", AIR, "OTHER"), ("P11 Lead Air", AIR, "KEPT"))
+        self.devices(("Other Air", AIR, "OTHER"), ("P11 Lead Air", AIR, "GONE"), ("P11 Lead Air", AIR, "KEPT"))
         self.environment = {**os.environ, "PATH": f"{self.root}/bin:{os.environ['PATH']}", "HOME": str(self.root),
                             "NIRUX_SIMULATOR_LOCKS": str(self.root / "locks")}
 
@@ -56,7 +56,7 @@ class IOSSimulatorTests(unittest.TestCase):
 
     def devices(self, *devices):
         (self.root / "devices.json").write_text(json.dumps(
-            [{"name": name, "deviceTypeIdentifier": model, "udid": udid} for name, model, udid in devices]))
+            [{"name": name, "deviceTypeIdentifier": model, "udid": udid, "isAvailable": udid != "GONE"} for name, model, udid in devices]))
 
     def start(self, model, command):
         loan = subprocess.Popen([str(SCRIPT), model, "/bin/bash", "-c", command], cwd=self.root, env=self.environment,

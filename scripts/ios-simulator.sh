@@ -39,7 +39,7 @@ simctl() { /usr/bin/perl -e 'alarm 600; exec @ARGV' xcrun simctl "$@"; }
 
 take_lock
 device="$(simctl list -j devices | jq -r --arg name "$name" --arg type "$type" \
-  '[.devices[][] | select(.deviceTypeIdentifier == $type)] | sort_by(.name != $name) | .[0] // empty | "\(.udid) \(.name)"')"
+  '[.devices[][] | select(.deviceTypeIdentifier == $type)] | sort_by([.name != $name, (.isAvailable | not)]) | .[0] // empty | "\(.udid) \(.name)"')"
 id="${device%% *}"
 if [[ -z $device ]]; then
   id="$(simctl create "$name" "$type")"
@@ -56,12 +56,12 @@ shut_down_once_idle() {
   trap '' HUP
   cd /
   take_lock
-  local loan="$(stat -f %Fm "$lock")"
+  local loan="$(/usr/bin/stat -f %Fm "$lock")"
   exec 9>&-
   sleep 900
   take_lock
   # A loan made since has its own watcher.
-  if [[ $(stat -f %Fm "$lock") == "$loan" ]]; then simctl shutdown "$id"; fi
+  if [[ $(/usr/bin/stat -f %Fm "$lock") == "$loan" ]]; then simctl shutdown "$id"; fi
 }
 # Neither a child of this script nor in its process group: whatever stops them
 # leaves it alone.
