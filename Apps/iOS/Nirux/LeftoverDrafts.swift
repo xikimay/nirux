@@ -45,6 +45,7 @@ private struct LeftoverDraft: View {
             switch leftover.delivery {
             case .unsent: EmptyView()
             case .queued: note("Still queued when last read · check on Mac before resending")
+            case .declined: note("Message declined")
             case .unconfirmed: note("Delivery unconfirmed · check on Mac before resending")
             }
             if let failure { Text(failure).font(.footnote).foregroundStyle(.orange) }

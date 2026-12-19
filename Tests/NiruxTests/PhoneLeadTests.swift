@@ -630,6 +630,78 @@ final class PhoneLeadTests: XCTestCase {
         XCTAssertEqual(restored.draftCount, 0)
     }
 
+    func testAReplyKeptFromAClosedThreadSaysWhetherItMayHaveArrived() async throws {
+        enum Send { case lost, refused, photoFailed, answeredElsewhere, answeredWithPhoto }
+        let cases: [([Send], PhoneNotes.Leftover.Delivery)] = [
+            ([], .unsent), ([.refused], .unsent), ([.photoFailed], .unsent), ([.answeredElsewhere], .unsent), ([.lost], .unconfirmed), ([.lost, .refused], .unconfirmed),
+            ([.lost, .answeredElsewhere], .unsent), ([.lost, .answeredWithPhoto], .unconfirmed)
+        ]
+        for (sends, delivery) in cases {
+            try? FileManager.default.removeItem(at: root)
+            let cloud = try LeadFixture()
+            let list = try phone(cloud)
+            await list.load()
+            let image = try XCTUnwrap(NiruxCloud.Picture(id: UUID(), format: .png, bytes: Data([1])))
+            list.notes.value.edit("Friday", in: task, wait: "question-1")
+            for send in sends {
+                let row = try XCTUnwrap(list.tasks.first)
+                let question = try XCTUnwrap(list.digests[task]?.question)
+                cloud.loseReceipt = send == .lost
+                cloud.refuseDirect = send == .refused
+                cloud.failImage = send == .photoFailed
+                cloud.earlierAnswer = send == .answeredElsewhere ? "Monday" : nil
+                cloud.earlierPhoto = send == .answeredWithPhoto ? image.id : nil
+                let failure = await list.reply("Friday", pictures: send == .photoFailed ? [image] : [], to: row, target: .wait(question)) { [question] }
+                XCTAssertNotNil(failure)
+                await list.load()
+            }
+            XCTAssertEqual(cloud.writes, sends.map { $0 == .photoFailed ? "images" : "commands" })
+
+            list.setSelected(false)
+            cloud.leads = []
+            let restored = TaskList(link: list.link) { _ in }
+            restored.notes.restore(list.link.phone, in: NoteFiles(root: root, defaults: UserDefaults(suiteName: root.lastPathComponent)!, protection: []))
+            await restored.load()
+            let left = try XCTUnwrap(restored.home(.drafts, matching: "").leftovers.first)
+            XCTAssertEqual(left.text, "Friday")
+            XCTAssertEqual(left.delivery, delivery, "\(sends)")
+            XCTAssertEqual(cloud.writes.count, sends.count)
+            restored.notes.finishSaving()
+        }
+    }
+
+    func testAReplyTheServerRecordedLeavesNoMark() async throws {
+        let cloud = try LeadFixture()
+        let list = try phone(cloud)
+        await list.load()
+        let row = try XCTUnwrap(list.tasks.first)
+        let question = try XCTUnwrap(list.digests[task]?.question)
+        list.notes.value.edit("Friday", in: task, wait: question.id)
+        let failure = await list.reply("Friday", pictures: [], to: row, target: .wait(question)) { [question] }
+        XCTAssertNil(failure)
+        list.notes.clearSubmitted(.init(after: 6, wait: question.id, text: "Friday", images: []), in: task)
+        XCTAssertFalse(list.notes.value.hasDraft(task))
+        XCTAssertNil(list.notes.value.sentReply(to: question.id, in: task))
+    }
+
+    func testAReplyThatCantBeSavedFirstIsNotSent() async throws {
+        let cloud = try LeadFixture()
+        let list = try phone(cloud)
+        await list.load()
+        let row = try XCTUnwrap(list.tasks.first)
+        let question = try XCTUnwrap(list.digests[task]?.question)
+        list.notes.value.edit("Friday", in: task, wait: question.id)
+        list.notes.finishSaving()
+        let folder = NoteFiles(root: root, defaults: UserDefaults(suiteName: root.lastPathComponent)!, protection: []).directory.path
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder) }
+        let failure = await list.reply("Friday", pictures: [], to: row, target: .wait(question)) { [question] }
+        XCTAssertNotNil(failure)
+        XCTAssertEqual(cloud.writes, [])
+        XCTAssertNil(list.notes.value.sentReply(to: question.id, in: task))
+        XCTAssertEqual(list.notes.value.text(task, wait: question.id), "Friday")
+    }
+
     func testRevocationAndReassociationKeepDraftsIsolatedFromTheNextGeneration() async throws {
         let cloud = try LeadFixture()
         cloud.showCard = false
@@ -950,6 +1022,9 @@ private final class LeadFixture {
     var writes: [String] = []
     var hold = false
     var holdImage = false
+    var failImage = false
+    var earlierAnswer: String?
+    var earlierPhoto: UUID?
     var permission = false
     var closed = false
     var ownerChecks = 0
@@ -1055,6 +1130,7 @@ private final class LeadFixture {
         XCTAssertEqual(request.value(forHTTPHeaderField: "X-Nirux-Lead"), access["generation"]?.lowercased())
         if url.path.contains("/images/") {
             writes.append("images")
+            if failImage { throw URLError(.networkConnectionLost) }
             if holdImage { await withCheckedContinuation { held = $0 } }
             return (Data(), response)
         }
@@ -1081,9 +1157,9 @@ private final class LeadFixture {
         }
         writes.append(url.lastPathComponent)
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any])
+        if loseReceipt { throw URLError(.networkConnectionLost) }
+        if refuseDirect { return (Data(), HTTPURLResponse(url: url, statusCode: 409, httpVersion: nil, headerFields: nil)!) }
         if url.lastPathComponent == "direct" {
-            if loseReceipt { throw URLError(.networkConnectionLost) }
-            if refuseDirect { return (Data(), HTTPURLResponse(url: url, statusCode: 409, httpVersion: nil, headerFields: nil)!) }
             let message = try XCTUnwrap(body["message"] as? [String: Any])
             return try json(["id": try XCTUnwrap(message["id"]), "state": "queued"])
         }
@@ -1098,6 +1174,8 @@ private final class LeadFixture {
         XCTAssertEqual(data.removeValue(forKey: "type") as? String, "message")
         XCTAssertEqual(data["answers"] as? String, "question-1")
         data["from"] = "user"
+        if let earlierAnswer { data["text"] = earlierAnswer }
+        if let earlierPhoto { data["images"] = [earlierPhoto.uuidString] }
         return try json(["seq": 7, "type": "message", "data": data])
     }
 }
