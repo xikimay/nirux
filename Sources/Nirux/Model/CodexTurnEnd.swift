@@ -1,0 +1,29 @@
+import Foundation
+import NiruxCore
+
+/// How a thread's last turn ended, as Codex records it in its rollout.
+struct CodexTurnEnd: Equatable {
+    /// The plan's limit, not the network's or the servers'.
+    let reachedUsageLimit: Bool
+    /// Epoch seconds, to the millisecond.
+    let at: TimeInterval
+
+    private static let tailBytes = 256 * 1024
+    private static let starts: Set<String> = ["task_started", "turn_started"]
+    private static let ends: Set<String> = ["task_complete", "turn_complete", "turn_aborted"]
+
+    /// Nil while a turn goes on, and when the file's end doesn't say.
+    static func last(inRolloutAt path: String) -> CodexTurnEnd? {
+        guard let tail = TranscriptLastMessage.tail(of: path, bytes: tailBytes) else { return nil }
+        for line in tail.data.split(separator: UInt8(ascii: "\n")).reversed() {
+            guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any], object["type"] as? String == "event_msg",
+                  let payload = object["payload"] as? [String: Any], let event = payload["type"] as? String else { continue }
+            if starts.contains(event) { return nil }
+            guard ends.contains(event) else { continue }
+            let cause = (payload["error"] as? [String: Any])?["codex_error_info"] as? String
+            return (object["timestamp"] as? String).flatMap { ISO8601Timestamp.parse($0) }
+                .map { CodexTurnEnd(reachedUsageLimit: cause == "usage_limit_exceeded", at: $0) }
+        }
+        return nil
+    }
+}
