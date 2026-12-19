@@ -139,6 +139,8 @@ struct ThreadComposer<Picker: View>: View {
                 switch state.activity {
                 case _ where leadReadOnly:
                     notice("Read-only for now", detail: "Check the Lead on your Mac.", compact: "Read-only")
+                case _ where state.dialogOnMac:
+                    notice("Waiting for you on your Mac", detail: "Answer in the agent’s terminal.", compact: "Answer on your Mac")
                 case .received:
                     notice("Answer received", detail: "Waiting for the agent to read it.", compact: "Answer received")
                 case .stopped:

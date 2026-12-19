@@ -53,10 +53,12 @@ struct TaskView: View {
     private var leadReadOnly: Bool { task.requiresLeadAccess && list.destination(task.id) == nil }
 
     private var state: ThreadState {
-        ThreadState(
-            owner: task.owner, status: live.status ?? TaskList.status(task), waits: task.requiresLeadAccess
+        let status = live.status ?? TaskList.status(task)
+        return ThreadState(
+            owner: task.owner, status: status, waits: task.requiresLeadAccess
                 ? live.digest.current.filter { ($0 == live.digest.question && list.destination(task.id) != nil) || $0.answered } : live.digest.current,
             target: list.destination(task.id), selection: selection,
+            dialogOnMac: live.digest.hasTerminalDialog(agent: task.agent, status: status),
             suggests: { list.suggests($0, in: task) }
         ) {
             list.isAnswered($0, in: task)

@@ -15,18 +15,21 @@ struct ThreadState: Equatable {
     let question: NiruxCloud.Wait?
     let free: Input?
     let available: Bool
+    /// The agent waits at a dialog in its terminal: nothing written here would answer it.
+    let dialogOnMac: Bool
 
     init(
         owner: NiruxCloud.Side, status: NiruxCloud.Status?, waits: [NiruxCloud.Wait],
-        target: NiruxCloud.DirectTarget? = nil, selection: Input? = nil,
+        target: NiruxCloud.DirectTarget? = nil, selection: Input? = nil, dialogOnMac: Bool = false,
         suggests: (NiruxCloud.Wait) -> Bool = { _ in true }, answered: (NiruxCloud.Wait) -> Bool
     ) {
+        self.dialogOnMac = dialogOnMac
         let open = waits.filter { !answered($0) }
         let stopped = owner == .mac && status == .stopped
         let continuation = stopped ? nil : open.first { if case .reply = $0.ask { true } else { false } }
         question = continuation.flatMap { suggests($0) ? $0 : nil }
         if stopped { activity = .stopped }
-        else if question != nil || open.contains(where: { if case .permission = $0.ask { true } else { false } }) { activity = .asking }
+        else if dialogOnMac || question != nil || open.contains(where: { if case .permission = $0.ask { true } else { false } }) { activity = .asking }
         else if waits.count > open.count { activity = .received }
         else if status == .needsYou, continuation != nil { activity = .idle }
         else { activity = TaskList.Activity(status: status) }
@@ -38,7 +41,9 @@ struct ThreadState: Equatable {
             free = nil
         }
         let reply = continuation.map(Input.reply)
-        if let selection {
+        if dialogOnMac {
+            input = .readOnly
+        } else if let selection {
             if case .direct(let old) = selection, case .direct(let current) = free, old.target == current.target {
                 input = .direct(current)
             } else {
