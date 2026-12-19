@@ -26,7 +26,11 @@ struct PathAndCollectionTests {
         #expect(!"/Users".isInside("/Users/me"))
     }
 
-    @Test(arguments: ["", "'", "it's 'here'", "two words", "line\nbreak", "-rf", "$HOME `id` \\ \"quoted\""])
+    @Test(arguments: [
+        "", "'", "it's 'here'", "two words", "line\nbreak", "-rf", "$HOME `id` \\ \"quoted\"",
+        // A quote that isn't a `Character` of its own.
+        "a'\u{301} b", "a'\u{300} b", "a'\u{20DD} b", "a'\u{FE0F} b", "a'\u{200D} b", "a'\u{200C} b", "\u{D4E}' b"
+    ])
     func aQuotedWordReachesTheShellAsItIs(word: String) throws {
         let shell = Process()
         let output = Pipe()

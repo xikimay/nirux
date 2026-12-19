@@ -184,6 +184,24 @@ final class ShellLaunchTests: XCTestCase {
         XCTAssertEqual(file("ran"), "")
     }
 
+    /// A dropped file's path and the merge queue's journal leave plain words
+    /// unquoted: a quote or a `;` that shares a `Character` with another
+    /// scalar makes neither of them plain.
+    func testAWordLeftPlainHoldsNothingTheShellReads() throws {
+        for word in ["/tmp/a.b-c_1", "a'\u{301} b", "a'\u{300} b", "a'\u{20DD} b", "a'\u{FE0F} b", "a'\u{200D} b", "\u{D4E};b"] {
+            for quoted in [ColumnState.shellEscape(word), GitHubCLIQueueClient.shellQuoted(word)] {
+                let process = Process()
+                let output = Pipe()
+                process.executableURL = URL(fileURLWithPath: "/bin/sh")
+                process.arguments = ["-c", "printf '%s|' " + quoted]
+                process.standardOutput = output
+                try process.run()
+                XCTAssertEqual(output.fileHandleForReading.readDataToEndOfFile(), Data((word + "|").utf8), quoted)
+            }
+        }
+        XCTAssertEqual(ColumnState.shellEscape("/tmp/été-1"), "/tmp/été-1")
+    }
+
     /// direnv's hook, which runs before a prompt, runs before the agent.
     func testDirenvsHookRunsBeforeTheAgent() throws {
         let column = try column(startup: "_direnv_hook() { echo hooked > \"$HOME/hooked\"; }")

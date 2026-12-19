@@ -145,16 +145,16 @@ extension AgentHookInstaller {
     /// character is the opening quote), unquoted.
     private static func quotedPath(after prefix: String, in command: String) -> String? {
         guard command.hasPrefix(prefix) else { return nil }
-        var rest = command.dropFirst(prefix.count)
-        var path = ""
-        while let character = rest.first {
+        var rest = command.unicodeScalars.dropFirst(prefix.unicodeScalars.count)
+        var path = String.UnicodeScalarView()
+        while let scalar = rest.first {
             rest = rest.dropFirst()
-            guard character == "'" else {
-                path.append(character)
+            guard scalar == "'" else {
+                path.append(scalar)
                 continue
             }
             // `'\''` stands for a quote inside the path; any other quote ends it.
-            guard rest.hasPrefix(#"\''"#) else { return path }
+            guard rest.starts(with: #"\''"#.unicodeScalars) else { return String(path) }
             path.append("'")
             rest = rest.dropFirst(3)
         }
