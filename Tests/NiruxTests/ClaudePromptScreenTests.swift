@@ -3,8 +3,8 @@ import XCTest
 @testable import Nirux
 
 /// Screens of Claude Code 2.1.353, recorded at the end of a turn: "prompt",
-/// an ordinary prompt; "offer", with the offer to teach auto mode beside it;
-/// "none", a screen that takes the place of the prompt box.
+/// an ordinary prompt; "offer", a menu that takes its keys, the offer to
+/// teach auto mode or a question; "none", neither.
 struct RecordedClaudeScreen {
     enum Kind: String { case prompt, offer, none }
     let kind: Kind

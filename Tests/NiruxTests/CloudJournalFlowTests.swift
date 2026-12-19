@@ -2278,8 +2278,9 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
         }
     }
 
-    /// The offer can draw while Nirux pastes an answer by itself: the same.
-    func testAnAnswerClaudesOfferMayHaveTakenMeanwhileIsKept() throws {
+    /// An answer already in the box when the offer draws stays there: given,
+    /// and no Enter, which would accept the offer.
+    func testAnAnswerInTheBoxWhenClaudesOfferDrawsIsGiven() throws {
         try withClaudeTask { harness, task, cloud, worker in
             let shell = harness.shell
             let pty = try XCTUnwrap(task.columns.first?.pty)
@@ -2301,10 +2302,9 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
                 worker.input.contains("Renew it") && pty.showsClaudeOffer && shell.cloudJournalCenter.pasting.isEmpty
             }
             XCTAssertFalse(worker.input.contains("\r"), "no Enter")
-            XCTAssertEqual(task.cloudJournal?.line.runner?.toGive.first?.seq, answer)
-            XCTAssertTrue(shell.toast?.message.contains("may have taken the answer") == true, shell.toast?.message ?? "no toast")
-            let row = try XCTUnwrap(shell.cloudAnswerWait(task, snapshot: harness.shownReading()))
-            XCTAssertEqual(row.text, "Claude’s offer holds an answer from Nirux Cloud · Paste it")
+            XCTAssertTrue(shell.toast?.message.contains("unsent: answer Claude’s offer there, then press Enter") == true, shell.toast?.message ?? "no toast")
+            XCTAssertNil(shell.cloudAnswerWait(task, snapshot: harness.shownReading()))
+            sync(harness, until: "given") { cloud.entries.contains { $0.type == "wait.closed" && $0.fields["by"] as? Int == answer } }
         }
     }
 

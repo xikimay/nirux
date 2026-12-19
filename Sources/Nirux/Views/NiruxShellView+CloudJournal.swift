@@ -1013,8 +1013,7 @@ extension NiruxShellView {
             cloudJournalCenter.pasting.remove(key)
             guard var journal = cloudJournal(key), journal.pendingPaste == answer.seq else { return }
             let isWhole = result.outcome == .pasted && result.written == paste.utf8.count
-            let mayBeTaken = isWhole && (pastedOnOffer || pty.showsClaudeOffer)
-            if isWhole && !mayBeTaken {
+            if isWhole && !pastedOnOffer {
                 journal.pendingPaste = nil
                 journal.line = journal.line.after(.agent(.gives(seq: answer.seq)))
                 if hooksReady, !workspace.isClosing {
@@ -1024,9 +1023,11 @@ extension NiruxShellView {
                         pty.submitPastedPrompt(keepingInFront: owner.process)
                     }
                 }
-            } else if mayBeTaken || result.written == 0 { journal.pendingPaste = held.pendingPaste }
-            if mayBeTaken {
+            } else if isWhole || result.written == 0 { journal.pendingPaste = held.pendingPaste }
+            if isWhole && pastedOnOffer {
                 showToast("Claude’s offer in “\(workspace.title)” may have taken the answer from Nirux Cloud: answer the offer, then paste it again if the prompt is empty")
+            } else if isWhole && pty.showsClaudeOffer {
+                showToast("The answer from Nirux Cloud is in the prompt of “\(workspace.title)”, unsent: answer Claude’s offer there, then press Enter")
             }
             updateCloudJournal(journal)
             saveState()

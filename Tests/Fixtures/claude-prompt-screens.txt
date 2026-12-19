@@ -1531,6 +1531,97 @@ main
 ❯
 ────────────────────────────────────────────────────────────────────────────────────────────────────
   ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents
+== offer: offer 14 rows
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Teach auto mode about your environment?
+
+  Auto mode works better when it knows your environment. Takes about a minute.
+
+  ❯ 1. Yes
+    2. Not now
+    3. Don't show again
+
+  enter to confirm · esc to cancel
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents
+== offer: offer 12 rows
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Teach auto mode about your environment?
+
+  Auto mode works better when it knows your environment. Takes about a minute.
+
+  ❯ 1. Yes
+    2. Not now
+    3. Don't show again
+
+  enter to confirm · esc to cancel
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents
+== offer: offer 8 rows
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Teach auto mode about your environment?
+
+  Auto mode works better when it knows your environment. Takes about a minute.
+
+  ❯ 1. Yes
+== offer: offer 18 rows narrow 28
+────────────────────────────
+  Teach auto mode about
+  your environment?
+
+  Auto mode works better
+  when it knows your
+  environment. Takes about
+  a minute.
+
+  ❯ 1. Yes
+    2. Not now
+    3. Don't show again
+
+  enter to confirm · esc
+  to cancel
+────────────────────────────
+  ⏵⏵ auto mode on · ← for…
+== offer: offer inline status unindented
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Sonnet 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ question
+
+⏺ q01 the river runs past the old mill.
+
+  q02 the river runs past the old mill.
+
+  q03 the river runs past the old mill.
+
+  q04 the river runs past the old mill.
+
+  q05 the river runs past the old mill.
+
+  q06 the river runs past the old mill.
+
+✻ Crunched for 0s · done 12:18 AM
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+────────────────────────────────────────────────────────────────────────────────────────────────────
+main
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents
+                                                                                ◐ medium · /effort
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Teach auto mode about your environment?
+
+  Auto mode works better when it knows your environment. Takes about a minute.
+
+  ❯ 1. Yes
+    2. Not now
+    3. Don't show again
+
+  enter to confirm · esc to cancel
 == prompt: slash menu
  ▐▛███▛█   Claude Code v2.1.353
 ▝▜██████▀  Haiku 5.5 · API Usage Billing
@@ -1651,7 +1742,7 @@ main
    4. No
 
  tab to amend · esc to cancel
-== none: question
+== offer: question
  ▐▛███▛█   Claude Code v2.1.353
 ▝▜██████▀  Haiku 5.5 · API Usage Billing
  ▝▝   ▝▝   /tmp/project
