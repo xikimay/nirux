@@ -2147,27 +2147,35 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
     }
 
     /// Pasted on the offer, or on a screen Nirux takes for it, an answer
-    /// stays until it can be pasted again.
+    /// stays, to paste again; the next turn closes its question as ever.
     func testAnAnswerPastedOnClaudesOfferIsKept() throws {
-        try withClaudeTask { harness, task, cloud, worker in
-            let shell = harness.shell
-            let pty = try showClaudesOffer(in: task, harness)
-            let wait = try question(in: task, harness, cloud)
-            let answer = cloud.answer("Renew it", to: wait)
-            waitForAnswer(answer, in: task, harness)
-            @MainActor func row() throws -> SidebarCloudLine { try XCTUnwrap(shell.cloudAnswerWait(task, snapshot: harness.shownReading())) }
-            shell.pasteCloudAnswer(try XCTUnwrap(row().answer))
-            harness.waitUntil("the paste over") { worker.input.contains("Renew it") && shell.cloudJournalCenter.pasting.isEmpty }
-            XCTAssertEqual(try row().text, "Claude’s offer may have taken the answer from Nirux Cloud · Paste again")
-            XCTAssertEqual(task.cloudJournal?.line.runner?.toGive.first?.seq, answer)
+        for goesOn in [false, true] {
+            try withClaudeTask { harness, task, cloud, worker in
+                let shell = harness.shell
+                let pty = try showClaudesOffer(in: task, harness)
+                let wait = try question(in: task, harness, cloud)
+                let answer = cloud.answer("Renew it", to: wait)
+                waitForAnswer(answer, in: task, harness)
+                @MainActor func row() throws -> SidebarCloudLine { try XCTUnwrap(shell.cloudAnswerWait(task, snapshot: harness.shownReading())) }
+                shell.pasteCloudAnswer(try XCTUnwrap(row().answer))
+                harness.waitUntil("the paste over") { worker.input.contains("Renew it") && shell.cloudJournalCenter.pasting.isEmpty }
+                XCTAssertEqual(try row().text, "Claude’s offer holds an answer from Nirux Cloud · Paste it")
+                XCTAssertEqual(task.cloudJournal?.line.runner?.toGive.first?.seq, answer)
 
-            try RecordedClaudeScreen.named("narrow 28").draw(on: pty.terminalSession)
-            harness.waitUntil("the offer gone") { !pty.showsClaudeOffer }
-            shell.pasteCloudAnswer(try XCTUnwrap(row().answer))
-            sync(harness, until: "the answer given") {
-                cloud.entries.contains { $0.type == "wait.closed" && $0.fields["by"] as? Int == answer }
+                try RecordedClaudeScreen.named("narrow 28").draw(on: pty.terminalSession)
+                harness.waitUntil("the offer gone") { !pty.showsClaudeOffer }
+                if goesOn {
+                    let next = try question(in: task, harness, cloud, saying: "And the other one?")
+                    XCTAssertNotEqual(next, wait)
+                    XCTAssertEqual(task.cloudJournal?.line.runner?.waits, [next])
+                } else {
+                    shell.pasteCloudAnswer(try XCTUnwrap(row().answer))
+                    sync(harness, until: "the answer given") {
+                        cloud.entries.contains { $0.type == "wait.closed" && $0.fields["by"] as? Int == answer }
+                    }
+                    harness.waitUntil("pasted again") { worker.input.components(separatedBy: "Renew it").count == 3 }
+                }
             }
-            harness.waitUntil("pasted again") { worker.input.components(separatedBy: "Renew it").count == 3 }
         }
     }
 

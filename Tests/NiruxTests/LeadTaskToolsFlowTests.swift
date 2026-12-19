@@ -1482,6 +1482,36 @@ final class LeadTaskToolsFlowTests: XCTestCase {
         }
     }
 
+    /// An offer Claude Code draws once a long tell is in its box, before its
+    /// Enter: Enter would accept the offer, so there is none, and the sender
+    /// hears the tell may be lost.
+    func testALongTellAnOfferMayHaveTakenGetsNoEnter() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try harness.makeLead()
+            let message = (1...70).map { "Line \($0): read the file and add up the totals." }.joined(separator: "\n")
+            let task = try reportingTask("Reader", lead: lead, harness: harness)
+            defer { task.agent.remove() }
+            let offer = try RecordedClaudeScreen.named("offer narrow 28")
+            shell.switchToWorkspace(try XCTUnwrap(shell.workspaces.firstIndex { $0 === task.workspace }))
+            harness.waitUntil("its terminal") { (task.column.pty?.terminalSession).flatMap(TerminalScreenText.activeScreen) != nil }
+            task.hook(.userPromptSubmit)
+            task.hook(.stop)
+            shell.sideEffects.willPressEnter = { pty in
+                guard pty === task.column.pty else { return }
+                offer.draw(on: pty.terminalSession)
+                let deadline = Date().addingTimeInterval(10)
+                while !pty.showsClaudeOffer, Date() < deadline { usleep(1_000) }
+            }
+            XCTAssertFalse(try harness.callLeadTool(LeadTools.tell, ["task": "Reader", "message": message], lead: lead).isError)
+            harness.waitUntil("its typing over", timeout: 60) { shell.missionWaits.typing.isEmpty }
+            XCTAssertTrue(task.agent.input.contains("Line 70:"), "all of it went in")
+            XCTAssertFalse(task.agent.input.contains("\r"), "no Enter")
+            XCTAssertTrue(shell.pendingLeadNotices.contains { $0.text.contains("makes an offer beside its prompt, which may have taken it") },
+                          shell.pendingLeadNotices.map(\.text).joined())
+        }
+    }
+
     private static func isZombie(_ pid: pid_t) -> Bool {
         var info = kinfo_proc()
         var size = MemoryLayout<kinfo_proc>.stride
@@ -2103,8 +2133,8 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             XCTAssertEqual(refusal(afterTurnEnd: settleTime / 2), .verdict, "an offer may still draw")
             XCTAssertNil(refusal(afterTurnEnd: settleTime))
             XCTAssertTrue(pty.mayPressEnter(after: pty.lastInputAt, for: task.claude, snapshot: ProcessSnapshot()))
-            shell.turnEndSettled(typingAgainAfter: settleTime)
-            harness.waitUntil("typed once nothing more draws") { task.agent.input.contains("Read this.") }
+            shell.typeMissionMessages()
+            harness.waitUntil("typed once nothing more draws, without another turn's end") { task.agent.input.contains("Read this.") }
 
             task.hook(.userPromptSubmit)
             task.hook(.stop)

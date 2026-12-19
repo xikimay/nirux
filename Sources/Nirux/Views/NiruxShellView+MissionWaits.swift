@@ -136,6 +136,8 @@ struct MissionWaitState {
     var recordReadings: [ProcessInstance: ClaudeSessionRecord.Reading] = [:]
     /// A typing pass waits for a queue a writer held (`hooksReadBeforeTyping`).
     var typingPassSoon = false
+    /// A pass waits for the offers of turns just ended (`typeAgainOnceOffersDrew`).
+    var offerPassSoon = false
     /// How long Codex or Antigravity may take to start a message Nirux
     /// handed it at a free prompt before its sender hears it hasn't
     /// (`checkStarted`).

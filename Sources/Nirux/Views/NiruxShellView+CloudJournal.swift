@@ -326,12 +326,8 @@ extension NiruxShellView {
         case .stopped: return nil
         }
         if case .foreground = agent, (!again && !pty.cloudAnswerNeedsClick) || !pty.isCurrentTurnEnd(endedAt) { return nil }
-        let headline = switch (again, pty.showsClaudeOffer) {
-        case (true, true): "Claude’s offer may have taken the answer from Nirux Cloud"
-        case (true, false): "Answer from Nirux Cloud may be partly pasted"
-        case (false, true): "Claude’s offer holds an answer from Nirux Cloud"
-        case (false, false): "Answer from Nirux Cloud waits"
-        }
+        let headline = again ? "Answer from Nirux Cloud may be partly pasted"
+            : pty.showsClaudeOffer ? "Claude’s offer holds an answer from Nirux Cloud" : "Answer from Nirux Cloud waits"
         return SidebarCloudLine(mark: .needsYou, place: CloudSettingsPane.name(journal.server), headline: headline,
                                 detail: again ? "Paste again" : "Paste it", tone: .needsYou,
                                 answer: CloudAnswerLink(journal: journal.line.key, sequence: answer.seq, again: again))
@@ -1015,7 +1011,9 @@ extension NiruxShellView {
             let hooksReady = clicked == nil && AgentHookCenter.shared.drain()
             cloudJournalCenter.pasting.remove(key)
             guard var journal = cloudJournal(key), journal.pendingPaste == answer.seq else { return }
-            if result.outcome == .pasted && result.written == paste.utf8.count, !pty.showsClaudeOffer {
+            let isWhole = result.outcome == .pasted && result.written == paste.utf8.count
+            let mayBeTaken = isWhole && pty.showsClaudeOffer
+            if isWhole && !mayBeTaken {
                 journal.pendingPaste = nil
                 journal.line = journal.line.after(.agent(.gives(seq: answer.seq)))
                 if hooksReady, !workspace.isClosing {
@@ -1025,7 +1023,8 @@ extension NiruxShellView {
                         pty.submitPastedPrompt(keepingInFront: owner.process)
                     }
                 }
-            } else if result.written == 0 { journal.pendingPaste = held.pendingPaste }
+            } else if mayBeTaken || result.written == 0 { journal.pendingPaste = held.pendingPaste }
+            if mayBeTaken, clicked != nil { showToast("Claude’s offer may have taken the answer: answer the offer, then paste it again if the prompt is empty") }
             updateCloudJournal(journal)
             saveState()
             followCloudJournalsAway(soon: true)

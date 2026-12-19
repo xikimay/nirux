@@ -832,7 +832,14 @@ final class PtySession: @unchecked Sendable {
         }
         guard refusal == nil, agent == .claude, !seenByUser, let screen = claudePromptScreen else { return refusal }
         if screen.showsOffer { return .offer }
-        return (0..<offerSettleTime).contains(now - state.machine.lastTurnEndedAt) ? .verdict : nil
+        return offerMayDraw(for: now) > 0 ? .verdict : nil
+    }
+
+    /// How much longer at `now` Claude Code may still draw the offer it
+    /// makes at its turn's end (`ClaudePromptScreen`): 0 once settled.
+    func offerMayDraw(for now: TimeInterval) -> TimeInterval {
+        let sinceTurnEnd = now - state.machine.lastTurnEndedAt
+        return (0..<offerSettleTime).contains(sinceTurnEnd) ? offerSettleTime - sinceTurnEnd : 0
     }
 
     /// Whether `foreground`, the column's `claude`, that took no prompt since

@@ -283,6 +283,7 @@ extension NiruxShellView {
     /// in on their word.
     @discardableResult
     func typeMissionMessages(seenAtPrompt: UUID? = nil) -> TypedOnSight? {
+        typeAgainOnceOffersDrew()
         var onSight = typeLeadNotices(seenAtPrompt: seenAtPrompt)
         typeRuleDecisions()
         let handoffsEnabled = Self.currentMissionHandoffsEnabled()
@@ -443,6 +444,20 @@ extension NiruxShellView {
         }
     }
 
+    /// Another pass, for the prompts this one leaves alone as their turn just
+    /// ended (`PtySession.offerMayDraw`).
+    private func typeAgainOnceOffersDrew() {
+        let now = Date().timeIntervalSince1970
+        let wait = workspaces.flatMap(\.columns).compactMap { $0.pty?.offerMayDraw(for: now) }.max() ?? 0
+        guard wait > 0, !missionWaits.offerPassSoon else { return }
+        missionWaits.offerPassSoon = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+            self?.missionWaits.offerPassSoon = false
+            self?.typeMissionMessages()
+            self?.checkAgentWakes()
+        }
+    }
+
     func typeMissionMessagesSoon() {
         guard !missionWaits.typingPassSoon else { return }
         missionWaits.typingPassSoon = true
@@ -575,7 +590,7 @@ extension NiruxShellView {
         switch typed {
         case .left:
             break
-        case .sent, .inPrompt, .cut, .endedBeforeEnter:
+        case .sent, .inPrompt, .beforeOffer, .cut, .endedBeforeEnter:
             let recorded = typed != .sent && delivery.event.kind == .instruction
                 ? store.noteInstructions(heldNotice: [], expired: [id], at: Date().timeIntervalSince1970)
                 : store.markTyped(delivery, at: takenAt ?? (delivery.event.kind == .question ? timestamp : Date().timeIntervalSince1970))
@@ -601,6 +616,10 @@ extension NiruxShellView {
             user = "All of \(what) for “\(recipient)” is in its prompt, unsent: \(why). Press Enter there to send it."
             writer = "Your message to “\(recipient)” is in its prompt but wasn't sent: \(why). "
                 + "It waits there for someone to press Enter or clear it."
+        case .beforeOffer:
+            user = "Claude Code makes an offer in “\(recipient)”, which may have taken \(what). Answer it there, then look at the prompt: Enter now accepts the offer."
+            writer = "Your message to “\(recipient)” wasn't sent: Claude Code makes an offer beside its prompt, which may have taken it, "
+                + "and Nirux won't type it again. Look at “\(recipient)” once that offer is answered before sending it again."
         case .cut:
             user = "Only the start of \(what) for “\(recipient)” went into its prompt: it stopped taking it. Clear it there."
             writer = "Your message to “\(recipient)” was cut off: only its start reached its prompt, and Nirux won't type it again. "
@@ -622,6 +641,9 @@ extension NiruxShellView {
         case left
         /// All of it is in the prompt: Nirux didn't press Enter, for `why`.
         case inPrompt(why: String)
+        /// All of it went in, and Claude Code's offer, which may have taken it,
+        /// would take the Enter (`ClaudePromptScreen`).
+        case beforeOffer
         /// Only its start reached the prompt.
         case cut
         /// All of it went in, and its agent ended before Enter.
@@ -682,6 +704,7 @@ extension NiruxShellView {
         // Its agent ended after the paste, its exit maybe not read yet.
         if let process, !snapshot.contains(process) { return done(.endedBeforeEnter) }
         // The paste's own keys are the last: anything since is someone's.
+        guard !pty.showsClaudeOffer else { return done(.beforeOffer) }
         guard pty.mayPressEnter(after: typedAt, for: process, snapshot: snapshot)
         else { return done(.inPrompt(why: "someone typed meanwhile or a dialog opened")) }
         if let process, PtySession.sessionRecord(of: process).showsWait(of: process) {

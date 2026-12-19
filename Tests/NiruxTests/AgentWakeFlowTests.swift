@@ -564,6 +564,30 @@ final class AgentWakeFlowTests: XCTestCase {
         }
     }
 
+    /// Right after a turn's end its Claude may still draw an offer: the wake
+    /// goes once it would have, with no other turn's end.
+    func testAWakeWaitsOutClaudesOffer() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let kept = try keptAgent(harness)
+            kept.pty.offerSettleTime = 0.2
+            shell.switchToWorkspace(try XCTUnwrap(shell.workspaces.firstIndex { $0 === kept.task }))
+            harness.waitUntil("its terminal") { TerminalScreenText.activeScreen(kept.pty.terminalSession) != nil }
+            try RecordedClaudeScreen.named("narrow 28").draw(on: kept.pty.terminalSession)
+            harness.waitUntil("its prompt drawn") { TerminalScreenText.activeScreen(kept.pty.terminalSession)?.contains("manual mode") == true }
+            let claude = try XCTUnwrap(kept.pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
+            for name in [AgentHookEvent.Name.userPromptSubmit, .stop] {
+                _ = kept.pty.applyAgentHook(AgentHookEvent(
+                    kind: .claude, name: name, agentUUID: kept.agentUUID, sessionID: kept.agentUUID, emitterProcess: claude,
+                    timestamp: Date().timeIntervalSince1970
+                ), isUserFocused: false)
+            }
+            kept.task.wake = AgentWake(at: Date().timeIntervalSince1970 - 1, reason: "renewal")
+            shell.typeMissionMessages()
+            harness.waitUntil("the wake in its prompt") { kept.claude.input.contains("You asked to wake for: renewal.") }
+        }
+    }
+
     /// A dialog of its Claude's holds the wake: Enter would answer it.
     func testAWakeWaitsForAClaudeDialog() throws {
         try UIFlowHarness.run { harness in
