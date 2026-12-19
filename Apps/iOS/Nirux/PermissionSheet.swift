@@ -4,6 +4,8 @@ import SwiftUI
 struct PermissionSheet: View {
     let request: TaskRequest
     let list: TaskList
+    /// Opens the thread, unless the sheet covers it.
+    var read: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     @State private var contentHeight: CGFloat = 360
@@ -77,6 +79,12 @@ struct PermissionSheet: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(14)
                     .background(.fill.quaternary, in: .rect(cornerRadius: 15))
+            }
+            if let read {
+                Button(action: read) {
+                    Label("Read thread", systemImage: "text.bubble").frame(minHeight: 44).contentShape(.rect)
+                }
+                .font(.subheadline.weight(.medium))
             }
             if wait.pushesOrMerges {
                 Label("Push or merge. Confirm with Face ID, Touch ID or your passcode.", systemImage: "lock.shield")

@@ -30,7 +30,6 @@ struct AgentShelf: View {
     let form: Form
     let fold: (Bool) -> Void
     let open: (AgentRow) -> Void
-    let read: (AgentRow) -> Void
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
@@ -179,7 +178,11 @@ struct AgentShelf: View {
                     title(agent, horizontal: horizontal)
                         .multilineTextAlignment(horizontal ? .leading : .center)
                         .fixedSize(horizontal: false, vertical: true)
-                    if showsSpace { Text(agent.space?.name ?? String(localized: "No Space")).font(.caption).opacity(0.8).lineLimit(horizontal ? nil : 1).minimumScaleFactor(0.6) }
+                    // Compact, only the Leads need it: they share one name.
+                    if showsSpace && (form != .compact || agent.isLead) {
+                        Text(agent.space?.name ?? String(localized: "No Space")).font(.caption).opacity(0.8)
+                            .lineLimit(form == .compact ? 1 : nil).minimumScaleFactor(form == .compact ? 0.6 : 1)
+                    }
                     if horizontal {
                         Text(activity == .asking ? activity.title : agent.task == nil ? String(localized: "Profile only") : readOnly ? String(localized: "Read-only") : activity.title)
                             .font(.subheadline).opacity(0.78)
@@ -195,12 +198,7 @@ struct AgentShelf: View {
         }
         .accessibilityHint(agent.task == nil ? "Open profile" : "Open session")
         .contextMenu {
-            if let task = agent.task {
-                if list.requests(task).contains(where: { $0.permission != nil }) {
-                    Button("Read thread", systemImage: "text.bubble") { read(agent) }
-                }
-                FollowButton(list: list, task: task)
-            }
+            if let task = agent.task { FollowButton(list: list, task: task) }
         }
     }
 

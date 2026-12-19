@@ -208,7 +208,10 @@ struct TasksView: View {
                 if let reviewing, !ids.contains(reviewing.task.id) { self.reviewing = nil }
             }
             .sheet(item: $reviewing) { reviewing in
-                PermissionSheet(request: reviewing, list: list)
+                PermissionSheet(request: reviewing, list: list) {
+                    self.reviewing = nil
+                    open(SessionRoute(.journal(reviewing.task.id, reviewing.task), in: list))
+                }
             }
     }
 
@@ -290,7 +293,7 @@ struct TasksView: View {
         let shelf = { form in
             AgentShelf(agents: home.portraits, list: list, showsSpace: space == nil, moves: moves, form: form, fold: { folds in
                 if folds { foldedAgents.insert(space) } else { foldedAgents.remove(space) }
-            }, open: open, read: { open(SessionRoute($0, in: list)) })
+            }, open: open)
         }
         // Why: no row is under 44 points, so more of them can't fit.
         if foldedAgents.contains(space) {
