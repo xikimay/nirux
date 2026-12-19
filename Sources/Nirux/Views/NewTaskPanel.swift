@@ -1074,16 +1074,9 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
             : "“\(repository.name)” isn’t in a git repository: pick another, or No Repository."
     }
 
-    /// `path` with the home folder as "~".
-    private func tildePath(_ path: String) -> String {
-        let home = homeFolder.hasSuffix("/") ? String(homeFolder.dropLast()) : homeFolder
-        if path == home { return "~" }
-        return path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
-    }
-
     /// Where a folder goes, after its name.
     private func folderPlaceText(_ parent: String) -> String {
-        let place = subtaskFolder == parent ? "“\(parentTask?.title ?? "")”" : tildePath(parent)
+        let place = subtaskFolder == parent ? "“\(parentTask?.title ?? "")”" : parent.tildePath(home: homeFolder)
         return "new folder in \(place), no repository"
     }
 
@@ -1130,7 +1123,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         } else if taskText.isEmpty, subtaskParentID != nil {
             setLine("Describe the sub-task.", secondary)
         } else if taskText.isEmpty {
-            setLine("Start opens a shell in \(tildePath(selectedRepository?.folder ?? homeFolder)).", secondary)
+            setLine("Start opens a shell in \((selectedRepository?.folder ?? homeFolder).tildePath(home: homeFolder)).", secondary)
         } else if asksForRepository, subtaskParentID == nil {
             setLine(Self.asksText, secondary)
         } else if let reason = noTaskReason {
@@ -1182,7 +1175,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         editBranchButton.isHidden = !showsEdit
         if showsHint {
             trustHint.stringValue = "Claude Code asks whether to trust each new folder. To stop that, run claude once in "
-                + "\(tildePath(tasksFolder)) and trust it."
+                + "\(tasksFolder.tildePath(home: homeFolder)) and trust it."
         }
         trustHint.isHidden = !showsHint
         // Only a task's Claude reads it: nothing typed opens a shell.
@@ -1246,7 +1239,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         guard let menu = repositoryPopup.menu else { return }
         let none = NSMenuItem(title: Self.noRepositoryTitle, action: nil, keyEquivalent: "")
         none.tag = Self.noRepositoryTag
-        none.toolTip = "A new folder in \(tildePath(tasksFolder)), no git"
+        none.toolTip = "A new folder in \(tasksFolder.tildePath(home: homeFolder)), no git"
         if allRepositories.isEmpty, !space.isGeneral {
             menu.addItem(none)
             menu.addItem(.separator())

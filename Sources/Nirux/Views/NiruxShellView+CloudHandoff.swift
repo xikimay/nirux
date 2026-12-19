@@ -570,7 +570,7 @@ extension NiruxShellView {
         let code: String
         switch route {
         case .folder(let bytes):
-            code = "Its folder, \(Self.homeAbbreviated(task.cwd, home: sideEffects.homeDirectory())): every file but those a .gitignore "
+            code = "Its folder, \(task.cwd.tildePath(home: sideEffects.homeDirectory())): every file but those a .gitignore "
                 + "leaves out, as an archive (\(Self.bytes(bytes))), to \(place)."
         case .repository(let archive, let depth):
             let history = switch depth {
@@ -747,11 +747,6 @@ extension NiruxShellView {
             // Refused before asking anything (no terminal).
             if !worker.column.isRestartingShell { answer.give(false) }
         }
-    }
-
-    /// "~/Nirux Tasks/Review invoices".
-    static func homeAbbreviated(_ path: String, home: String) -> String {
-        path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
     }
 
     static func onlineNotice(_ server: URL) -> String {
