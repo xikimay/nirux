@@ -247,6 +247,35 @@ final class SpaceDefaultsTests: XCTestCase {
         XCTAssertEqual(store.load().defaults.agent, .codex)
     }
 
+    /// No copy, no save: the folder takes no new file, or the bytes can't
+    /// be read. A copy goes when the file it was made for stays.
+    func testAnUnreadableFileStaysWhenItCantBeCopiedOrReplaced() throws {
+        let store = try store()
+        let folder = store.fileURL.deletingLastPathComponent()
+        let files = FileManager.default
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("{ not json".utf8).write(to: store.fileURL)
+        func isAsItWas(_ reason: String) throws {
+            XCTAssertEqual(try String(contentsOf: store.fileURL, encoding: .utf8), "{ not json", reason)
+            XCTAssertEqual(try files.contentsOfDirectory(atPath: folder.path), [store.fileURL.lastPathComponent], reason)
+        }
+
+        try files.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        guard case .failure(.couldNotSetAside) = store.save(SpaceDefaults()) else { return XCTFail("saved without a copy") }
+        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        try isAsItWas("a folder that takes no file")
+
+        try files.setAttributes([.posixPermissions: 0o000], ofItemAtPath: store.fileURL.path)
+        guard case .failure(.couldNotSetAside) = store.save(SpaceDefaults()) else { return XCTFail("replaced bytes it couldn't copy") }
+        try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: store.fileURL.path)
+        try isAsItWas("bytes that can't be read")
+
+        try files.setAttributes([.immutable: true], ofItemAtPath: store.fileURL.path)
+        defer { try? files.setAttributes([.immutable: false], ofItemAtPath: store.fileURL.path) }
+        guard case .failure(.couldNotWrite) = store.save(SpaceDefaults()) else { return XCTFail("replaced a locked file") }
+        try isAsItWas("a locked file")
+    }
+
     func testALinkIsNeitherReadNorReplaced() throws {
         let store = try store()
         let folder = store.fileURL.deletingLastPathComponent()

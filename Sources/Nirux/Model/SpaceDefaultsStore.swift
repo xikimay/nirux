@@ -67,14 +67,7 @@ struct SpaceDefaultsStore: Sendable {
     // MARK: - Loading
 
     struct Loaded: Equatable, Sendable {
-        enum Status: Equatable, Sendable {
-            case missing
-            case loaded
-            /// Not JSON this build can read: a save copies it aside first.
-            case unreadable
-            /// This build never writes it.
-            case readOnly(ReadOnlyReason)
-        }
+        typealias Status = SpaceFileStatus<ReadOnlyReason>
 
         var defaults: SpaceDefaults
         var status: Status
@@ -105,7 +98,7 @@ struct SpaceDefaultsStore: Sendable {
         }
     }
 
-    enum ReadOnlyReason: Equatable, Sendable {
+    enum ReadOnlyReason: SpaceFileReadOnlyReason {
         case newerSchema(Int)
         /// Keys, or values of known keys, this build doesn't know.
         case unknownSettings([String])
@@ -226,7 +219,7 @@ struct SpaceDefaultsStore: Sendable {
 
     // MARK: - Saving
 
-    enum SaveError: Error, Equatable {
+    enum SaveError: SpaceFileSaveError, Equatable {
         /// The file isn't what was loaded: another Nirux saved it since.
         case changedSinceLoaded
         case readOnly(ReadOnlyReason)
@@ -252,64 +245,12 @@ struct SpaceDefaultsStore: Sendable {
     /// a file changed since is left alone; a read-only one always is; an
     /// unreadable one is copied aside first.
     func save(_ defaults: SpaceDefaults, replacing expected: Loaded? = nil) -> Result<Loaded, SaveError> {
-        let current = RegularFileRead.read(fileURL, maxBytes: Self.maxFileBytes)
-        if let expected, current.contents != expected.contents {
-            return .failure(.changedSinceLoaded)
-        }
-        var copy: URL?
-        switch current {
-        case .missing:
-            break
-        case .notARegularFile:
-            return .failure(.readOnly(.notARegularFile))
-        case .tooLarge:
-            return .failure(.readOnly(.tooLarge))
-        case .unreadableBytes:
-            switch setAside(nil) {
-            case .success(let url): copy = url
-            case .failure(let error): return .failure(error)
-            }
-        case .data(let data):
-            switch Self.decode(data).status {
-            case .readOnly(let reason):
-                return .failure(.readOnly(reason))
-            case .unreadable:
-                switch setAside(data) {
-                case .success(let url): copy = url
-                case .failure(let error): return .failure(error)
-                }
-            case .missing, .loaded:
-                break
-            }
-        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        do {
-            var data = try encoder.encode(defaults)
-            data.append(0x0A)
-            try PrivateFileWrite.write(data, to: fileURL)
-            return .success(Loaded(defaults: defaults, status: .loaded, contents: data))
-        } catch {
-            if let copy { try? FileManager.default.removeItem(at: copy) }
-            NiruxDebugLog.log("SpaceDefaultsStore: could not save \(fileURL.path): \(error)")
-            return .failure(.couldNotWrite(error.localizedDescription))
-        }
-    }
-
-    private func setAside(_ data: Data?) -> Result<URL, SaveError> {
-        let stamp = Int(Date().timeIntervalSince1970)
-        let copy = fileURL.deletingLastPathComponent()
-            .appendingPathComponent("defaults.corrupt.\(stamp)-\(UUID().uuidString.prefix(8)).json")
-        do {
-            if let data {
-                try PrivateFileWrite.write(data, to: copy)
-            } else {
-                try FileManager.default.copyItem(at: fileURL, to: copy)
-                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: copy.path)
-            }
-            return .success(copy)
-        } catch {
-            return .failure(.couldNotSetAside(error.localizedDescription))
-        }
+        return SpaceFile(url: fileURL, maxBytes: Self.maxFileBytes).replace(
+            when: { expected == nil || $0 == expected?.contents },
+            status: { Self.decode($0).status },
+            encode: { try encoder.encode(defaults) }
+        ).map { Loaded(defaults: defaults, status: .loaded, contents: $0.data) }
     }
 }
