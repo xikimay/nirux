@@ -4,7 +4,7 @@ import AppKit
 /// capsule floating at the top of the window with the space, the current
 /// task and its state, ⌘P, and how many agents wait for the user (⌘J).
 /// The window's toolbar holds it (`CommandBarToolbar`, step 3.1).
-final class CommandBarView: NSView {
+final class CommandBarView: NSView, GlassBacked {
     /// What the bar says, read from the shell by its caller.
     struct Content: Equatable {
         var spaceName: String
@@ -43,19 +43,8 @@ final class CommandBarView: NSView {
     var onSearch: (() -> Void)?
     var onWaiting: (() -> Void)?
 
-    var level: InterfaceTransparency {
-        get { glass.level }
-        set { glass.level = newValue }
-    }
-    /// Turns the picked level into the one drawn (the shell's, so that the
-    /// window and its chrome agree).
-    var resolveLevel: @MainActor (InterfaceTransparency) -> InterfaceTransparency {
-        get { glass.resolveLevel }
-        set { glass.resolveLevel = newValue }
-    }
-
     private(set) var content: Content?
-    private let glass: GlassView
+    let glass: GlassView
 
     let spaceChip = NSView()
     let spaceLabel = NSTextField(labelWithString: "")

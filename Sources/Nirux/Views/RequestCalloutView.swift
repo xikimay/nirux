@@ -7,7 +7,7 @@ import AppKit
 /// icon `IconRail.onRequest` gives (`openCallout`, a `RequestPanel`); as it
 /// follows the icon, the answers that slid on screen wait again by
 /// themselves.
-final class RequestCalloutView: NSView {
+final class RequestCalloutView: NSView, GlassBacked {
     static let width: CGFloat = 330
 
     /// A click on an answer: the request, the answer, its button.
@@ -16,20 +16,9 @@ final class RequestCalloutView: NSView {
     var onOpenTask: ((WaitingRequest) -> Void)?
     var onClose: (() -> Void)?
 
-    var level: InterfaceTransparency {
-        get { glass.level }
-        set { glass.level = newValue }
-    }
-    /// Turns the picked level into the one drawn (the shell's, so that the
-    /// window and its chrome agree).
-    var resolveLevel: @MainActor (InterfaceTransparency) -> InterfaceTransparency {
-        get { glass.resolveLevel }
-        set { glass.resolveLevel = newValue }
-    }
-
     private(set) var request: WaitingRequest?
     private(set) var othersWaiting = 0
-    private let glass: GlassView
+    let glass: GlassView
     private let content = FlippedView()
     /// Holds the card, which scrolls once the host caps the callout's
     /// height (a short window, a tall command).
