@@ -15,7 +15,9 @@ struct PairedView: View {
                 guard phase == .active else { return }
                 list.notes.restore(list.link.phone, in: phone.noteFiles)
                 while !Task.isCancelled {
+                    async let starts: Void = list.loadStarts()
                     await list.load()
+                    await starts
                     try? await Task.sleep(for: .seconds(10))
                 }
             }

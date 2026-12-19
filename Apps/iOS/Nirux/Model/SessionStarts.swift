@@ -1,0 +1,120 @@
+import Foundation
+import NiruxCore
+
+/// What the Macs let this iPhone start, as last read, and how the request on its way goes.
+struct SessionStarts {
+    fileprivate(set) var listing: NiruxCloud.StartListing?
+    fileprivate(set) var failure: String?
+    /// Why the request didn't go, or may not have.
+    fileprivate(set) var problem: String?
+    fileprivate(set) var isSending = false
+}
+
+extension TaskList {
+    /// The request, once the server takes them.
+    var start: PhoneStart? { notes.value.start }
+
+    /// The session to open once the Mac shares it.
+    var startedTask: String? { start?.receipt.flatMap { $0.state == .started ? $0.taskId : nil } }
+
+    private func callStarts<Answer: Sendable>(
+        _ activation: UUID, _ body: @Sendable (NiruxCloudClient) async throws -> Answer
+    ) async throws -> Answer {
+        let answer = try await link.call(checking: { [weak self] in
+            guard await self?.notes.isActive(activation) == true else { throw CancellationError() }
+        }, body)
+        guard notes.isActive(activation) else { throw CancellationError() }
+        return answer
+    }
+
+    func loadStarts() async {
+        guard let activation = notes.activation else { return }
+        do {
+            if starts.listing == nil {
+                guard try await callStarts(activation, { try await $0.capabilities() }).macStartsV1 == true else {
+                    if start?.isOut != true, start?.text.isEmpty != false { notes.value.start = nil }
+                    return
+                }
+                if start == nil { notes.value.start = PhoneStart() }
+            }
+            let listing = try await callStarts(activation) { try await $0.starts() }
+            (starts.listing, starts.failure) = (listing, nil)
+            if let receipt = listing.starts.first(where: { $0.id == start?.request?.id }) { hear(receipt) }
+        } catch {
+            guard notes.isActive(activation), !(error is CancellationError) else { return }
+            starts.failure = reading(error)
+        }
+    }
+
+    private func hear(_ receipt: NiruxCloud.StartReceipt) {
+        let before = start?.receipt
+        notes.value.start?.hear(receipt)
+        if start?.receipt != before { starts.problem = nil }
+    }
+
+    /// Where the request goes: what was picked while a Mac still offers it, else the space on screen or the only one.
+    func startOption() -> NiruxCloud.StartListing.Option? {
+        let options = starts.listing?.options ?? []
+        if let picked = start?.destination { return options.first { $0.source == picked.source && $0.space.id == picked.space } }
+        return options.first { $0.space.id == shownSpace?.id } ?? (options.count == 1 ? options.first : nil)
+    }
+
+    /// On disk before it goes: a relaunch sends the same one again.
+    func startSession() async {
+        let destination = startOption()?.destination(keeping: start?.destination)
+        let saved = notes.commit {
+            $0.start?.destination = destination
+            return $0.start?.ask(id: UUID()) == true
+        }
+        guard saved else { return starts.problem = String(localized: "Couldn’t save the request on this iPhone. Nothing was sent.") }
+        await sendStart()
+    }
+
+    /// Sends the saved request, as many times as asked: the server keeps one.
+    func sendStart() async {
+        guard let request = start?.request, start?.isOut == true else { return }
+        await exchangeStart(refused: {
+            // Why: an earlier copy may still be on its way, and must start nothing once another is offered.
+            let receipt = try await $0.cancelStart(request.id)
+            return (receipt, receipt.state == .cancelled)
+        }) { try await $0.start(request) }
+    }
+
+    func cancelStart() async {
+        guard let request = start?.request, start?.isOut == true else { return }
+        await exchangeStart { try await $0.cancelStart(request.id) }
+    }
+
+    private func exchangeStart(
+        refused: (@Sendable (NiruxCloudClient) async throws -> (NiruxCloud.StartReceipt, wasRefused: Bool))? = nil,
+        _ body: @Sendable (NiruxCloudClient) async throws -> NiruxCloud.StartReceipt
+    ) async {
+        guard let activation = notes.activation, !starts.isSending else { return }
+        starts.isSending = true
+        defer { starts.isSending = false }
+        starts.problem = nil
+        do {
+            do {
+                hear(try await callStarts(activation, body))
+            } catch NiruxCloudClient.Failure.answered(status: 409, _) where refused != nil {
+                guard let refused else { return }
+                let (receipt, wasRefused) = try await callStarts(activation, refused)
+                hear(receipt)
+                if wasRefused {
+                    starts.problem = String(localized: "The Mac no longer takes sessions there. Nothing started. Choose again, then press Start.")
+                    await loadStarts()
+                }
+            }
+        } catch {
+            guard notes.isActive(activation) else { return }
+            starts.problem = reading(error)
+        }
+    }
+
+    /// Clears a request the server has nothing more to say about.
+    func closeStart() {
+        guard start?.canClose == true else { return }
+        notes.value.start = PhoneStart()
+        starts.problem = nil
+    }
+}
