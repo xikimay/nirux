@@ -257,6 +257,7 @@ extension NiruxShellView {
             }
         }, opened: { [weak self] workspaceID, created in
             guard let self else { return }
+            if request.phoneStart != nil, let problem = created.handoverError { return answer(problem.explanation, true) }
             let label = created.checkedOutBranch ?? created.folderName ?? request.name
             let title = request.workspaceTitle ?? label
             let place: String

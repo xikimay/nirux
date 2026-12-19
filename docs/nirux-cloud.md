@@ -127,7 +127,7 @@ The Mac sends its name and, for each shared space, the names of its repositories
 
 A session starts as **⌘N** starts it: in a worktree of its own, or a new folder for a space without a repository, reporting to the space’s Lead if it has one. It opens behind what you are doing, in the space chosen on the iPhone.
 
-Nirux must be open and the Mac awake: Nirux asks the server every 10 seconds, in the background too, and the server drops a request after two minutes. A request starts at most one session. If Nirux quits before the start began, the request is refused. If it quits once the start had begun and no session is there at relaunch, the request ends as uncertain: check the Mac for a leftover worktree before asking again. Nirux never starts it twice.
+Nirux must be open and the Mac awake: Nirux asks the server every 10 seconds, in the background too, and the server drops a request after two minutes. A request starts at most one session. If Nirux quits before the start began, the request is refused. If it quits once the start had begun and no session is there at relaunch, the request ends as uncertain: check the Mac for a leftover worktree before asking again. Nirux never starts it twice. A refusal names no folder: the Mac shows why it couldn’t start.
 
 ### Messages from a paired iPhone
 

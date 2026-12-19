@@ -123,6 +123,81 @@ final class CloudStartsFlowTests: XCTestCase {
         }
     }
 
+    func testASessionOpensInTheSpacePickedEvenWhenAnotherHasItsRepository() throws {
+        try withShell { harness, cloud in
+            _ = try NewTaskFlowTests.anchoredSpace(harness)
+            let docs = SpaceAnchor(kind: .folder(path: harness.repo + "/docs"), name: "docs", isDefault: true)
+            let writing = harness.shell.workspaceStore.createProfile(named: "Writing", anchors: [docs], select: false)
+            let asked = try self.start(in: writing.id, harness, cloud)
+            sync(harness, until: "the session") { cloud.ends[asked.id] == "started" }
+            XCTAssertEqual(harness.shell.workspaces.first { $0.id == asked.id.uuidString }?.profileID, writing.id)
+        }
+    }
+
+    func testARefusalKeepsTheMacsPathsToItself() throws {
+        try withShell { harness, cloud in
+            let file = harness.home + "/taken"
+            try Data().write(to: URL(fileURLWithPath: file))
+            XCTAssertTrue(Persistence.updateSettings(liveLayout: harness.shell.persistedState()) { $0.tasksFolder = file })
+            let plain = harness.shell.workspaceStore.createProfile(named: "Ideas", anchors: [], select: false)
+            let asked = try self.start(in: plain.id, harness, cloud)
+            sync(harness, until: "the refusal") { cloud.ends[asked.id] == "refused" }
+            XCTAssertEqual(cloud.details[asked.id], "Nirux couldn’t start the session on the Mac.")
+            XCTAssertTrue(harness.shell.toast?.message.contains("taken") == true, "the Mac says why")
+        }
+    }
+
+    func testASessionOpenedWithoutItsRequestIsNoSuccess() throws {
+        try withShell { harness, cloud in
+            let folder = harness.repo + "/.claude-handover.md"
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            try Data().write(to: URL(fileURLWithPath: folder + "/kept"))
+            try UIFlowHarness.git(["add", "-f", ".claude-handover.md"], at: harness.repo)
+            try UIFlowHarness.git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "in the way"], at: harness.repo)
+            let asked = try self.start(in: try NewTaskFlowTests.anchoredSpace(harness).id, harness, cloud)
+            sync(harness, until: "the refusal") { cloud.ends[asked.id] == "refused" }
+            XCTAssertTrue(cloud.details[asked.id]?.contains("without your request") == true)
+            XCTAssertNil(harness.shell.window?.attachedSheet, "a sheet over the user's work")
+        }
+    }
+
+    func testTurningTheSwitchOffStopsAStartStillBeingNamed() throws {
+        try withShell { harness, cloud in
+            let shell = harness.shell
+            shell.sideEffects.generateTaskNames = { [weak shell] _, _ in
+                await MainActor.run { shell?.cloudJournalCenter.startsServer = nil }
+                return nil
+            }
+            let asked = try self.start(in: try NewTaskFlowTests.anchoredSpace(harness).id, harness, cloud)
+            sync(harness, until: "the refusal") { cloud.ends[asked.id] == "refused" }
+            XCTAssertFalse(shell.workspaces.contains { $0.id == asked.id.uuidString })
+        }
+    }
+
+    func testASessionWhoseAgentNeverComesUpShowsAsStopped() throws {
+        try withShell { harness, cloud in
+            let asked = try self.start(in: try NewTaskFlowTests.anchoredSpace(harness).id, harness, cloud)
+            sync(harness, until: "the session") { cloud.ends[asked.id] == "started" }
+            sync(harness, until: "its launch followed") { harness.shell.cloudJournalCenter.launching[asked.id] != nil }
+            XCTAssertEqual(cloud.tasks, [])
+            harness.shell.cloudJournalCenter.launchDelay = 0
+            sync(harness, until: "its task, stopped") { cloud.statuses.last == "stopped" }
+            XCTAssertEqual(cloud.tasks, [asked.id.uuidString.lowercased()])
+        }
+    }
+
+    func testOnlyTheAgentsOnThisMacAreOffered() throws {
+        try withShell { harness, _ in
+            let shell = harness.shell
+            let space = try NewTaskFlowTests.anchoredSpace(harness)
+            try allow(shell, space.id)
+            shell.sideEffects.taskExecutable = { agent, _ in agent == .codex ? "/bin/codex" : nil }
+            XCTAssertEqual(shell.cloudStartOffer(on: server).spaces?.map(\.agents), [[.codex]])
+            shell.sideEffects.taskExecutable = { _, _ in nil }
+            XCTAssertEqual(shell.cloudStartOffer(on: server).spaces, [])
+        }
+    }
+
     func testAServerFromBeforeStartsGetsNone() throws {
         try withShell { harness, cloud in
             cloud.supports = false
@@ -193,6 +268,39 @@ final class CloudStartsFlowTests: XCTestCase {
         try await exchange(fresh, cloud, on) { cloud.revisions.contains { $0 > last } }
     }
 
+    func testALedgerFromABackupOffersAgain() async throws {
+        let (cloud, starts, _) = try granting()
+        cloud.dropQueue()
+        let on = shell { _ in .started }
+        try await exchange(starts, cloud, on) { !cloud.revisions.isEmpty }
+        let folder = Persistence.stateDirectory.appendingPathComponent("CloudStarts")
+        let backup = try temporaryFolder().appendingPathComponent("CloudStarts")
+        try FileManager.default.copyItem(at: folder, to: backup)
+        let off = CloudStarts.Shell(offer: { .init(name: "Mac", spaces: nil) }, opened: { _ in false }, start: { _ in .started }, synced: { _ in })
+        try await exchange(starts, cloud, off) { cloud.offers.last?["on"] as? Bool == false }
+        try FileManager.default.removeItem(at: folder)
+        try FileManager.default.copyItem(at: backup, to: folder)
+        let restored = try CloudStarts(server: server)
+        restored.supported = true
+        try await exchange(restored, cloud, on) { cloud.offers.last?["on"] as? Bool == true }
+        XCTAssertGreaterThan(cloud.turnedDown, 0)
+    }
+
+    func testASwitchTurnedOnDuringAPollIsToldNext() async throws {
+        let (cloud, starts, _) = try granting()
+        cloud.dropQueue()
+        var isOn = false
+        cloud.onPoll = { isOn = true }
+        let client = client(cloud)
+        let shell = CloudStarts.Shell(
+            offer: { .init(name: "Mac", spaces: isOn ? [] : nil) }, opened: { _ in false }, start: { _ in .started }, synced: { _ in }
+        )
+        try await waitUntil("the switch on") {
+            starts.sync(client, secret: "secret", now: Date(), retry: 0, shell: shell)
+            return cloud.offers.last?["on"] as? Bool == true
+        }
+    }
+
     private var crashed: [CheckedContinuation<NiruxCloud.StartEnd, Never>] = []
 
     override func tearDown() async throws {
@@ -245,6 +353,14 @@ final class CloudStartsFlowTests: XCTestCase {
         _ = try store.save(defaults).get()
     }
 
+    /// A request for `space`, whose sharing lets iPhones start there.
+    private func start(in space: String, _ harness: UIFlowHarness, _ cloud: StartCloud) throws -> NiruxCloud.StartRequest {
+        try allow(harness.shell, space)
+        let asked = request(in: space, place: harness.shell.cloudStartOffer(on: server).spaces?.first?.places.first?.id)
+        cloud.queue(asked)
+        return asked
+    }
+
     private func allow(_ shell: NiruxShellView, _ space: String) throws {
         try share(space)
         shell.cloudJournalCenter.startsServer = server
@@ -278,6 +394,9 @@ private final class StartCloud {
     var losesGrants = false
     var losesEnds = false
     private(set) var lostEnds = 0
+    private(set) var turnedDown = 0
+    private(set) var statuses: [String] = []
+    var onPoll: () -> Void = {}
     private(set) var offers: [NSDictionary] = []
     private(set) var revisions: [Int] = []
     private(set) var takes: [UUID] = []
@@ -307,6 +426,7 @@ private final class StartCloud {
             tasks.append(try XCTUnwrap(body["key"] as? String))
             return try reply(["task": ["id": "task_1"]], 201)
         case "/tasks/task_1/journal" where request.httpMethod == "POST":
+            if let entry = body["data"] as? [String: Any], let status = (entry["data"] as? [String: Any])?["status"] as? String { statuses.append(status) }
             return try reply(["seq": 1, "type": "task.status", "data": ["status": "idle"]])
         default:
             return try reply([])
@@ -317,8 +437,14 @@ private final class StartCloud {
         switch body["type"] as? String {
         case "poll":
             let offer = try XCTUnwrap(body["offer"] as? NSDictionary)
+            let revision = try XCTUnwrap(body["revision"] as? Int)
+            guard revision >= revisions.last ?? 0 else {
+                turnedDown += 1
+                return try reply(["error": "this start is not available"], 409)
+            }
             offers.append(offer)
-            revisions.append(try XCTUnwrap(body["revision"] as? Int))
+            revisions.append(revision)
+            onPoll()
             guard let head = waiting.first else { return try reply([:] as [String: Any], 200) }
             return try reply(["head": JSONSerialization.jsonObject(with: JSONEncoder().encode(head))], 200)
         case "take":

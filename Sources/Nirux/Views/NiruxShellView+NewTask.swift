@@ -475,6 +475,10 @@ extension NiruxShellView {
            decision.spaceID != lead.profileID {
             decision = decideSpace(identity: nil, parentWorkspaceID: lead.id, startedFromSpaceID: lead.profileID)
         }
+        // The space picked on the iPhone, whose sharing the user agreed to.
+        if request.phoneStart != nil, decision.spaceID != request.projectID {
+            decision = decideSpace(identity: nil, parentWorkspaceID: nil, startedFromSpaceID: request.projectID)
+        }
         let childWorkspaceID = request.productStart?.workspace ?? request.phoneStart?.id.uuidString ?? UUID().uuidString
         let childAgentUUID = UUID().uuidString
         // The branch, or the folder's name as it was made.
@@ -558,7 +562,9 @@ extension NiruxShellView {
         let gitWarning = created.gitWarning.map {
             "git reported a problem: the worktree may be incomplete.\n\n" + NewTaskPanel.lastLines(of: $0, maxLines: 12)
         }
-        if let handoverError = created.handoverError {
+        if request.phoneStart != nil {
+            if let gitWarning { showToast("“\(label)”: \(gitWarning)", tone: .error) }
+        } else if let handoverError = created.handoverError {
             NSLog("[NewTask] Handover not written in \(created.workingDirectory): \(handoverError)")
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(created.handover, forType: .string)

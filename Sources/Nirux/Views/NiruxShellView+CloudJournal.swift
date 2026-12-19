@@ -35,6 +35,11 @@ final class CloudJournalCenter {
     /// server it was turned on for.
     var startsServer: URL?
     var starts: [URL: CloudStarts] = [:]
+    /// Since when each session an iPhone started has only its shell in
+    /// front, its agent not seen yet.
+    var launching: [UUID: Date] = [:]
+    /// How long that stays a launch; tests make it short.
+    var launchDelay: TimeInterval = 30
     var directServers: Set<URL> = []
     var mail: [UUID: DirectMailbox] = [:]
     var protocolRequests: [URL: UUID] = [:]
@@ -173,8 +178,7 @@ extension NiruxShellView {
         let takesSteps = takesCloudSteps(server)
         for workspace in shown {
             guard let agent = cloudAgent(in: workspace, snapshot: snapshot) else { continue }
-            // Started from an iPhone, its agent isn't up yet.
-            if case .stopped = agent, let line = workspace.cloudJournal?.line, line.taskID == nil, line.kept.isEmpty { continue }
+            if case .stopped = agent, awaitsLaunch(workspace, snapshot: snapshot, now: now) { continue }
             let started: NiruxCloud.Agent
             if let journal = workspace.cloudJournal {
                 started = journal.agent

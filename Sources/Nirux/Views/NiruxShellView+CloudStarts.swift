@@ -33,28 +33,43 @@ extension NiruxShellView {
         return [now.addingTimeInterval(Self.heartbeatInterval), starts.next, center.turnedDown[server]?.until].compactMap { $0 }.max()
     }
 
+    /// A session an iPhone started whose agent isn't up yet, its setup
+    /// script still running maybe: it shows there once it is, or stopped
+    /// when the shell stays alone.
+    func awaitsLaunch(_ workspace: WorkspaceState, snapshot: ProcessSnapshot, now: Date) -> Bool {
+        let center = cloudJournalCenter
+        guard let line = workspace.cloudJournal?.line, line.taskID == nil, line.kept.isEmpty else { return false }
+        let pty = workspace.columns.first?.pty
+        let isBusy = pty?.hasExited == false && pty?.foregroundProcess(snapshot: snapshot).map { $0.instance.pid != pty?.shellPID } == true
+        let since = isBusy ? now : center.launching[line.key] ?? now
+        let waits = now.timeIntervalSince(since) < center.launchDelay
+        center.launching[line.key] = waits ? since : nil
+        return waits
+    }
+
     func cloudStartOffer(on server: URL) -> NiruxCloud.StartOffer {
         let center = cloudJournalCenter
         let mac = NiruxCloud.plain(sideEffects.computerName(), to: 100)
-        let spaces = profiles.filter { center.showsAllSpaces || cloudSharing(inSpace: $0.id).tasks == true }.prefix(200)
-        return .init(name: mac.isEmpty ? "Mac" : mac, spaces: center.startsServer == server && center.server?.url == server ? spaces.map(startSpace) : nil)
+        let spaces = profiles.filter { center.showsAllSpaces || cloudSharing(inSpace: $0.id).tasks == true }
+        return .init(name: mac.isEmpty ? "Mac" : mac, spaces: center.startsServer == server && center.server?.url == server ? Array(spaces.compactMap(startSpace).prefix(200)) : nil)
     }
 
-    private func startSpace(_ space: WorkspaceProfile) -> NiruxCloud.StartOffer.Space {
+    /// Nil without Claude or Codex on this Mac.
+    private func startSpace(_ space: WorkspaceProfile) -> NiruxCloud.StartOffer.Space? {
+        let usual = defaultTaskAgent(forSpace: space.id)
+        let found = [CodingAgent.claude, .codex].filter { sideEffects.taskExecutable($0, [:]) != nil }
+        guard !found.isEmpty else { return nil }
         let name = NiruxCloud.plain(space.name)
         let preferred = space.anchors.defaultAnchor.map(space.anchors.canonical)?.key
         let repositories = newTaskRepositories(of: space)
         let places = (repositories.filter { $0.key == preferred } + repositories.filter { $0.key != preferred }).prefix(100)
-        let usual = defaultTaskAgent(forSpace: space.id)
-        let agents = [CodingAgent.claude, .codex].filter { $0 == usual || sideEffects.taskExecutable($0, [:]) != nil }
         return .init(
             .init(id: space.id, name: name.isEmpty ? "Space" : name, order: profiles.firstIndex { $0.id == space.id } ?? 0),
             places: places.map {
                 let name = NiruxCloud.plain($0.name)
                 return .init(id: Self.startPlace($0), name: name.isEmpty ? "Repository" : name)
             },
-            agents: (agents.isEmpty ? [.claude] : agents.filter { $0 == usual } + agents.filter { $0 != usual })
-                .compactMap { NiruxCloud.Agent(rawValue: $0.rawValue) }
+            agents: (found.filter { $0 == usual } + found.filter { $0 != usual }).compactMap { NiruxCloud.Agent(rawValue: $0.rawValue) }
         )
     }
 
@@ -63,26 +78,39 @@ extension NiruxShellView {
 
     /// As ⌘N's Start, behind what the user is doing: the same names, permissions and Lead.
     private func startFromPhone(_ asked: NiruxCloud.StartRequest, on server: URL) async -> NiruxCloud.StartEnd {
-        guard cloudStartOffer(on: server).takes(asked), let space = profiles.first(where: { $0.id == asked.space }),
-              let agent = CodingAgent(rawValue: asked.agent.rawValue) else {
-            return .refused("This Mac no longer starts sessions there.")
-        }
-        let repository = newTaskRepositories(of: space).first { Self.startPlace($0) == asked.place }
         let generate = PersistedSettings.effective(Persistence.load()?.settings).generateTaskNames ? sideEffects.generateTaskNames : nil
         let names = await generate?(asked.text, LeadTools.maxTaskTitleLength)
-        let info = await withCheckedContinuation { read in
+        func place() -> (space: WorkspaceProfile, repository: NewTaskPanel.Repository?)? {
+            guard cloudStartOffer(on: server).takes(asked) else { return nil }
+            return profiles.first { $0.id == asked.space }.map { space in
+                (space, newTaskRepositories(of: space).first { Self.startPlace($0) == asked.place })
+            }
+        }
+        let withdrawn = NiruxCloud.StartEnd.refused("This Mac no longer starts sessions there.")
+        guard let read = place() else { return withdrawn }
+        let info = await withCheckedContinuation { continuation in
             Self.readNewTaskInfo(
-                spaceID: space.id, folder: repository?.folder, anchors: space.anchors, stateDirectory: Persistence.stateDirectory
-            ) { read.resume(returning: $0) }
+                spaceID: read.space.id, folder: read.repository?.folder, anchors: read.space.anchors, stateDirectory: Persistence.stateDirectory
+            ) { continuation.resume(returning: $0) }
+        }
+        guard let (space, repository) = place(), let agent = CodingAgent(rawValue: asked.agent.rawValue) else { return withdrawn }
+        let folder = newTaskFolder(named: names?.title ?? asked.text, in: repository, info: info)
+        if let repository, folder == nil, info.target == nil {
+            return .refused("“\(repository.name)” isn’t a git repository this Mac can start a session in.")
         }
         let hasName = !NewTask.suggestedBranch(description: asked.text, title: names?.title, templateName: nil).isEmpty
-        return await withCheckedContinuation { start in
+        let problem = await withCheckedContinuation { (start: CheckedContinuation<String?, Never>) in
             startAgentTask(
                 asked.text, options: .init(title: names?.title, branch: hasName ? nil : "feat/session", goal: names?.goal), templateName: nil,
                 info: info, selection: .init(agent: agent), spaceID: space.id, parent: leadMissionParent(inSpace: space.id),
-                folder: newTaskFolder(named: names?.title ?? asked.text, in: repository, info: info), repository: repository,
-                configure: { $0.phoneStart = (asked.id, server) }
-            ) { message, failed in start.resume(returning: failed ? .refused(message) : .started) }
+                folder: folder, repository: repository, configure: { $0.phoneStart = (asked.id, server) }
+            ) { message, failed in start.resume(returning: failed ? message : nil) }
         }
+        guard let problem else { return .started }
+        // Its words may name folders, which stay on the Mac.
+        showToast("iPhone session: \(problem)", tone: .error)
+        return .refused(workspaces.contains { $0.id == asked.id.uuidString }
+            ? "The session opened on the Mac without your request. Close it there before you start again."
+            : "Nirux couldn’t start the session on the Mac.")
     }
 }

@@ -71,14 +71,27 @@ final class CloudStarts {
                     try change { $0.revision = max($0.revision + 1, Int(now.timeIntervalSince1970 * 1000)); $0.offer = offer }
                 }
                 let revision = ledger.revision
-                let head = try await client.pollStarts(offer, revision: revision, secret: secret)
+                let head = try await poll(client, offer, revision: revision, secret: secret)
                 if ledger.acknowledged != revision { try change { $0.acknowledged = revision } }
-                next = now.addingTimeInterval(offer.on ? Self.pollInterval : Self.offInterval)
+                let changed = shell.offer() != offer || ledger.entries.contains { $0.id != beginning }
+                next = changed ? .distantPast : now.addingTimeInterval(offer.on ? Self.pollInterval : Self.offInterval)
                 if let head, beginning == nil, offer.takes(head) { begin(head, client: client, secret: secret, shell: shell) }
                 shell.synced(nil)
             } catch {
                 shell.synced(error)
             }
+        }
+    }
+
+    private func poll(
+        _ client: NiruxCloudClient, _ offer: NiruxCloud.StartOffer, revision: Int, secret: String
+    ) async throws -> NiruxCloud.StartRequest? {
+        do {
+            return try await client.pollStarts(offer, revision: revision, secret: secret)
+        } catch let error as NiruxCloudClient.Failure {
+            // The server holds a later revision than a ledger read back from a backup.
+            if case .answered(status: 409, _) = error { try change { $0.offer = nil; $0.acknowledged = 0 } }
+            throw error
         }
     }
 
