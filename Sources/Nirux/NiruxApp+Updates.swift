@@ -83,10 +83,6 @@ extension NiruxApp {
         })
     }
 
-    @objc func installUpdate(_ sender: Any?) {
-        manualCheckForUpdates(sender)
-    }
-
     func validateMenuItemForUpdate(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(manualCheckForUpdates(_:)) {
             return updaterReady

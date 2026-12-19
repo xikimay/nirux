@@ -61,12 +61,6 @@ extension BranchReview {
         }
     }
 
-    /// Where `anchor`'s rows are in `hunks` (rows as `diffRows` makes
-    /// them); nil when they aren't, or not so that it can tell.
-    static func place(_ anchor: CommentAnchor, inRows hunks: [[DiffRow]], path: String) -> CommentAnchor? {
-        search(anchor, in: hunks, path: path)?.anchor
-    }
-
     /// Each run of rows that reads as `anchor`'s, within one hunk.
     static func runs(of anchor: CommentAnchor, in hunks: [[DiffRow]]) -> [(hunk: Int, range: ClosedRange<Int>)] {
         guard let first = anchor.rows.first else { return [] }

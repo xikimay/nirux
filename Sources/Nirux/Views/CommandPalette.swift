@@ -344,12 +344,6 @@ final class CommandPalette: NSObject {
         panel?.invalidateShadow()
     }
 
-    /// Apply a prefilter to an already-visible palette without re-showing
-    func applyPrefilter(_ query: String) {
-        searchField?.stringValue = query
-        filterActions(query: query)
-    }
-
     var isVisible: Bool { panel?.isVisible ?? false }
 
     /// The drag and release of a press the palette took: AppKit would hand

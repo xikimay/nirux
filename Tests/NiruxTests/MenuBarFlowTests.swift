@@ -565,12 +565,6 @@ struct MenuBar {
         return found
     }
 
-    func titles(of path: [String]) -> [String] {
-        guard let submenu = item(path)?.submenu else { return [] }
-        submenu.delegate?.menuNeedsUpdate?(submenu)
-        return submenu.items.map(\.title)
-    }
-
     func isEnabled(_ path: [String]) -> Bool {
         guard let item = item(path) else { return false }
         return item.target != nil || app.validateMenuItem(item)
