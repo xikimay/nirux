@@ -15,7 +15,7 @@ SE = "com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation"
 
 XCRUN = """\
 #!/usr/bin/python3 -I
-import json, sys
+import json, signal, sys
 from pathlib import Path
 root = Path(__file__).resolve().parent.parent
 call = sys.argv[2:]
@@ -24,6 +24,8 @@ with (root / "log").open("a") as log:
 devices = json.loads((root / "devices.json").read_text())
 if call[0] == "list":
     print(json.dumps({"devices": {"iOS": devices}}))
+elif call[0] == "bootstatus":
+    sys.exit("no time limit" if signal.alarm(0) == 0 else 0)
 elif call[0] == "create":
     devices.append({"name": call[1], "deviceTypeIdentifier": call[2], "udid": "CREATED"})
     (root / "devices.json").write_text(json.dumps(devices))
@@ -39,9 +41,9 @@ class IOSSimulatorTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root)
         self.addCleanup(self.end_watchers)
         self.tool("xcrun", XCRUN)
-        # The watcher's fifteen minutes last until the test writes "wake".
+        # A watcher's fifteen minutes last until the test writes "wake", or "wake" and its pid.
         self.tool("sleep", '#!/bin/bash\necho "watcher $PPID sleeps $1" >> ~/watchers\n'
-                           "until [[ -e ~/wake ]]; do /bin/sleep 0.02; done\n")
+                           "until [[ -e ~/wake || -e ~/wake$PPID ]]; do /bin/sleep 0.02; done\n")
         self.devices(("Other Air", AIR, "OTHER"), ("P11 Lead Air", AIR, "KEPT"))
         self.environment = {**os.environ, "PATH": f"{self.root}/bin:{os.environ['PATH']}", "HOME": str(self.root),
                             "NIRUX_SIMULATOR_LOCKS": str(self.root / "locks")}
@@ -86,10 +88,6 @@ class IOSSimulatorTests(unittest.TestCase):
         _, pid, _, seconds = self.lines("watchers")[0].split()
         self.assertEqual(seconds, "900")
         return int(pid)
-
-    def wake(self, last_loan_ended):
-        os.utime(self.root / "locks/air", (last_loan_ended, last_loan_ended))
-        (self.root / "wake").touch()
 
     def end_watchers(self):
         """One for each loan that got as far as the boot."""
@@ -157,18 +155,17 @@ class IOSSimulatorTests(unittest.TestCase):
         self.assertLess(self.log().index("done"), self.log().index("second"))
 
     def test_shuts_down_after_fifteen_idle_minutes_whatever_stops_the_caller(self):
-        loan = self.lend("air", "[[ ! -e watchers ]]")
-        self.assertEqual(loan.returncode, 0, "the fifteen minutes start at the end of the loan")
+        loan = self.lend("air", "[[ ! -e watchers ]] || exit 1; ! pgrep -P $(ps -o ppid= $PPID) || exit 2")
+        self.assertEqual(loan.returncode, 0, "1: the minutes started before the end of the loan, 2: the watcher is a child")
         self.sleeping_watcher()
         self.signal_group(loan, signal.SIGTERM)
-        self.wake(last_loan_ended=time.time() - 900)
         self.end_watchers()
         self.assertEqual(self.log()[-1], "shutdown KEPT")
 
     def test_stays_on_when_a_loan_ended_since(self):
         self.lend("air")
         self.sleeping_watcher()
-        self.wake(last_loan_ended=time.time())
+        (self.root / "locks/air").touch()
         self.end_watchers()
         self.assertNotIn("shutdown KEPT", self.log())
 
@@ -177,12 +174,11 @@ class IOSSimulatorTests(unittest.TestCase):
         watcher = self.sleeping_watcher()
         loan = self.start("air", "echo lent >> log; until [[ -e go ]]; do /bin/sleep 0.02; done")
         self.wait_until(lambda: "lent" in self.log())
-        self.wake(last_loan_ended=0)
+        (self.root / f"wake{watcher}").touch()
         self.wait_until(lambda: not self.sleeps(watcher))
         self.assertTrue(self.runs(watcher), "it waits for the end of the loan")
         (self.root / "go").touch()
-        loan.communicate(timeout=60)
-        self.end_watchers()
+        self.wait_until(lambda: not self.runs(watcher))
         self.assertNotIn("shutdown KEPT", self.log())
 
     def test_refuses_an_unknown_model_or_no_command(self):

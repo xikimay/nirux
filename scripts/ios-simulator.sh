@@ -50,23 +50,25 @@ fi
 # A simulator shut down less than 8 minutes after its boot left 1 to 4 crash
 # reports of daemons killed at work, and almost none after 15 (measured on 161
 # simulators, December 2026).
-idle=900
 shut_down_once_idle() {
   trap '' HUP
   cd /
   take_lock
+  last_end="$(stat -f %Fm "$lock")"
   exec 9>&-
-  sleep "$idle"
+  sleep 900
   take_lock
   # A loan that ended since has its own watcher.
-  if (($(date +%s) - $(stat -f %m "$lock") >= idle)); then xcrun simctl shutdown "$id"; fi
+  if [[ $(stat -f %Fm "$lock") == "$last_end" ]]; then xcrun simctl shutdown "$id"; fi
 }
-# In a process group of its own, which a signal to this one's doesn't reach.
+# Neither a child of this script nor in its process group: whatever stops them
+# leaves it alone.
 set -m
-shut_down_once_idle 9>&- </dev/null >/dev/null 2>&1 &
+(shut_down_once_idle &) 9>&- </dev/null >/dev/null 2>&1 &
 set +m
 
-xcrun simctl bootstatus "$id" -b >/dev/null 9>&-
+# A boot that hangs would keep the device from every worktree.
+/usr/bin/perl -e 'alarm 600; exec @ARGV' xcrun simctl bootstatus "$id" -b >/dev/null
 # It crashes at each launch in the iOS 27.2 simulator, and launchd launches it
 # again: 16 times in 9 minutes. The setting may not survive a boot.
 daemon=user/foreground/com.apple.intelligencetasksd
