@@ -575,6 +575,7 @@ extension NiruxApp {
         if let center = shell?.cloudJournalCenter {
             shell?.stopSharingLeads()
             center.server = (server, Date())
+            center.starts.keys.filter { $0 != server }.forEach { shell?.withdrawCloudStarts(from: $0) }
             center.tokenReads.values.forEach { $0.cancel() }
             center.tokenReads = [:]
             center.tokens = [:]

@@ -631,7 +631,7 @@ extension NiruxShellView {
         cloudJournalCenter.showsAllSpaces = persisted?.settings?.showsAllSpacesInCloud ?? false
         if let server = persisted?.settings?.cloudServer.flatMap(NiruxCloud.serverURL) {
             cloudJournalCenter.presence[server] = try? CloudPresence(server: server)
-            cloudJournalCenter.starts[server] = try? CloudStarts(server: server)
+            loadCloudStarts(server)
         }
         cloudJournalCenter.startsServer = persisted?.settings?.phonesStartOn.flatMap(NiruxCloud.serverURL)
     }
@@ -751,7 +751,7 @@ extension NiruxShellView {
                 let version = capabilities.version
                 if center.presence[server] == nil { center.presence[server] = try? CloudPresence(server: server) }
                 center.presence[server]?.supported = capabilities.agentPresence == 1
-                if center.starts[server] == nil { center.starts[server] = try? CloudStarts(server: server) }
+                if center.starts[server] == nil { loadCloudStarts(server) }
                 center.starts[server]?.supported = capabilities.macStartsV1 == true
                 if capabilities.directMessagesV1 == true { center.directServers.insert(server) } else { center.directServers.remove(server) }
                 if capabilities.offersLeadConversations { center.leads.supported.insert(server) }

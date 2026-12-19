@@ -563,7 +563,7 @@ extension NiruxShellView {
             "git reported a problem: the worktree may be incomplete.\n\n" + NewTaskPanel.lastLines(of: $0, maxLines: 12)
         }
         if request.phoneStart != nil {
-            if let gitWarning { showToast("“\(label)”: \(gitWarning)", tone: .error) }
+            if let gitWarning { tellOfPhoneStart("“\(label)”: \(gitWarning)", workspaceID: childWorkspaceID) }
         } else if let handoverError = created.handoverError {
             NSLog("[NewTask] Handover not written in \(created.workingDirectory): \(handoverError)")
             NSPasteboard.general.clearContents()

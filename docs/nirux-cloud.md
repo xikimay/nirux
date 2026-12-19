@@ -121,7 +121,7 @@ A temporary switch away from the Lead can resume on the same process. Stopping o
 
 ### Start a session from a paired iPhone
 
-On the Mac, open **Settings › Nirux Cloud** and turn on **Let paired iPhones start sessions**. It is off by default, and belongs to the server set there: another server needs its own approval. Every iPhone paired with that server can then start Claude or Codex in the spaces you share, with the permissions those sessions have on this Mac. This requires a server advertising `macStartsV1`.
+On the Mac, open **Settings › Nirux Cloud** and turn on **Let paired iPhones start sessions**. It is off by default, and belongs to the server set there: another server needs its own approval, and the one you leave hears that this Mac stopped. Every iPhone paired with that server can then start Claude or Codex in the spaces you share, with the permissions those sessions have on this Mac. This requires a server advertising `macStartsV1`.
 
 The Mac sends its name and, for each shared space, the names of its repositories and the agents it can start there. Paths stay on the Mac. With the switch off it sends its name and “off”, when it already shares something, so the iPhone can say which switch to turn on.
 

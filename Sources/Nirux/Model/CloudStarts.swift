@@ -52,6 +52,9 @@ final class CloudStarts {
             ledger = try JSONDecoder().decode(Ledger.self, from: Data(contentsOf: file))
         } catch CocoaError.fileReadNoSuchFile {
             ledger = Ledger()
+        } catch is DecodingError {
+            // Safe to lose: the server gives each request once, and revisions follow the clock.
+            ledger = Ledger()
         }
     }
 
@@ -66,13 +69,7 @@ final class CloudStarts {
             defer { syncing = false }
             do {
                 try await report(to: client, secret: secret, opened: shell.opened)
-                if offer != ledger.offer {
-                    // Ahead of the last one even when the ledger was lost.
-                    try change { $0.revision = max($0.revision + 1, Int(now.timeIntervalSince1970 * 1000)); $0.offer = offer }
-                }
-                let revision = ledger.revision
-                let head = try await poll(client, offer, revision: revision, secret: secret)
-                if ledger.acknowledged != revision { try change { $0.acknowledged = revision } }
+                let head = try await publish(offer, to: client, secret: secret, now: now)
                 let changed = shell.offer() != offer || ledger.entries.contains { $0.id != beginning }
                 next = changed ? .distantPast : now.addingTimeInterval(offer.on ? Self.pollInterval : Self.offInterval)
                 if let head, beginning == nil, offer.takes(head) { begin(head, client: client, secret: secret, shell: shell) }
@@ -83,11 +80,20 @@ final class CloudStarts {
         }
     }
 
-    private func poll(
-        _ client: NiruxCloudClient, _ offer: NiruxCloud.StartOffer, revision: Int, secret: String
+    /// Publishes `offer`, beside an exchange maybe: the server keeps the later one.
+    @discardableResult
+    func publish(
+        _ offer: NiruxCloud.StartOffer, to client: NiruxCloudClient, secret: String, now: Date
     ) async throws -> NiruxCloud.StartRequest? {
+        if offer != ledger.offer {
+            // Ahead of the last one even when the ledger was lost.
+            try change { $0.revision = max($0.revision + 1, Int(now.timeIntervalSince1970 * 1000)); $0.offer = offer }
+        }
+        let revision = ledger.revision
         do {
-            return try await client.pollStarts(offer, revision: revision, secret: secret)
+            let head = try await client.pollStarts(offer, revision: revision, secret: secret)
+            if ledger.acknowledged != revision { try change { $0.acknowledged = revision } }
+            return head
         } catch let error as NiruxCloudClient.Failure {
             // The server holds a later revision than a ledger read back from a backup.
             if case .answered(status: 409, _) = error { try change { $0.offer = nil; $0.acknowledged = 0 } }
@@ -96,7 +102,8 @@ final class CloudStarts {
     }
 
     private func report(to client: NiruxCloudClient, secret: String, opened: (UUID) -> Bool) async throws {
-        for entry in ledger.entries where entry.id != beginning {
+        // Read again after each answer: one can end meanwhile.
+        while let entry = ledger.entries.first(where: { $0.id != beginning }) {
             let end: NiruxCloud.StartEnd = switch entry.step {
             case .taking: .refused("The connection to the Mac was lost before the session started.")
             case .starting: opened(entry.id) ? .started : .uncertain

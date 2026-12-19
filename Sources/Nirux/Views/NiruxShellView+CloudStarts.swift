@@ -5,7 +5,40 @@ import NiruxCore
 
 extension NiruxShellView {
     var needsCloudStarts: Bool {
-        cloudJournalCenter.startsServer != nil || cloudJournalCenter.starts.values.contains(where: \.pending)
+        let center = cloudJournalCenter
+        guard let set = center.server else { return center.startsServer != nil || center.starts.values.contains(where: \.pending) }
+        return set.url.map { $0 == center.startsServer || center.starts[$0]?.pending == true } ?? false
+    }
+
+    func loadCloudStarts(_ server: URL) {
+        do {
+            cloudJournalCenter.starts[server] = try CloudStarts(server: server)
+        } catch {
+            Self.cloudJournalLogger.error("iPhone starts unreadable: \(error.localizedDescription, privacy: .private)")
+        }
+    }
+
+    /// Another server is set, or none: `server` hears once that this Mac stops, while Nirux still holds its token.
+    func withdrawCloudStarts(from server: URL) {
+        let center = cloudJournalCenter
+        guard let starts = center.starts.removeValue(forKey: server), starts.pending, let secret = try? center.presence[server]?.leadSecret(),
+              let token = try? center.tokens[server]?.answer.get() else { return }
+        let client = NiruxCloudClient(server: server, token: token, transport: sideEffects.cloudTransport)
+        let off = cloudStartOffer(on: server)
+        Task {
+            do {
+                try await starts.publish(off, to: client, secret: secret, now: Date())
+            } catch {
+                Self.cloudJournalLogger.error("iPhone starts not withdrawn: \(error.localizedDescription, privacy: .private)")
+            }
+        }
+    }
+
+    /// What went wrong with a session an iPhone started, for whoever is at the Mac: its words may name folders.
+    func tellOfPhoneStart(_ problem: String, workspaceID: String? = nil) {
+        Self.cloudJournalLogger.error("iPhone start: \(problem, privacy: .private)")
+        showToast(problem, tone: .error)
+        sideEffects.notifyPhoneStart(workspaceID, problem)
     }
 
     func syncCloudStarts(server: URL, client: NiruxCloudClient, now: Date) {
@@ -57,7 +90,8 @@ extension NiruxShellView {
     /// Nil without Claude or Codex on this Mac.
     private func startSpace(_ space: WorkspaceProfile) -> NiruxCloud.StartOffer.Space? {
         let usual = defaultTaskAgent(forSpace: space.id)
-        let found = [CodingAgent.claude, .codex].filter { sideEffects.taskExecutable($0, [:]) != nil }
+        let environment = SpaceDefaultsStore.defaults(forSpace: space.id).effectiveEnvironment
+        let found = [CodingAgent.claude, .codex].filter { sideEffects.taskExecutable($0, environment) != nil }
         guard !found.isEmpty else { return nil }
         let name = NiruxCloud.plain(space.name)
         let preferred = space.anchors.defaultAnchor.map(space.anchors.canonical)?.key
@@ -107,9 +141,9 @@ extension NiruxShellView {
             ) { message, failed in start.resume(returning: failed ? message : nil) }
         }
         guard let problem else { return .started }
-        // Its words may name folders, which stay on the Mac.
-        showToast("iPhone session: \(problem)", tone: .error)
-        return .refused(workspaces.contains { $0.id == asked.id.uuidString }
+        let opened = workspaces.first { $0.id == asked.id.uuidString }
+        tellOfPhoneStart(problem, workspaceID: opened?.id)
+        return .refused(opened != nil
             ? "The session opened on the Mac without your request. Close it there before you start again."
             : "Nirux couldn’t start the session on the Mac.")
     }

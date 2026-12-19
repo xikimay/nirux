@@ -253,6 +253,9 @@ extension NiruxShellView {
                 }
                 var retry = request
                 retry.fetchesFirst = false
+                if retry.phoneStart != nil, let base = target.remoteBranchName {
+                    self.tellOfPhoneStart("Couldn’t fetch \(base): the session starts from it as last fetched. \(message)")
+                }
                 self.startLeadTask(retry, repository: repository, fetchError: message, answer: answer)
             }
         }, opened: { [weak self] workspaceID, created in

@@ -310,6 +310,12 @@ struct ShellSideEffects {
         NiruxNotifier.shared.postSetupFailure(workspaceID: workspaceID, workspaceTitle: title)
     }
 
+    /// Posts what went wrong with a session an iPhone started (its
+    /// workspace id when it opened, the reason).
+    var notifyPhoneStart: @MainActor (_ workspaceID: String?, _ reason: String) -> Void = {
+        NiruxNotifier.shared.postPhoneStart(workspaceID: $0, reason: $1)
+    }
+
     /// Posts the notification of a Mission question that came to the user
     /// (workspace id, title, column, question). Tests replace it: xctest
     /// must never reach UNUserNotificationCenter.
