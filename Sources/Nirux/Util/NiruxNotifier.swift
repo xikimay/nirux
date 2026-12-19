@@ -246,6 +246,17 @@ final class NiruxNotifier: NSObject, UNUserNotificationCenterDelegate {
         post(content)
     }
 
+    /// A session an iPhone started went wrong. Clicking focuses it, if it opened.
+    func postPhoneStart(workspaceID: String?, reason: String) {
+        guard !NSApp.isActive else { return }
+        let content = UNMutableNotificationContent()
+        content.title = "Session started from iPhone"
+        content.body = reason
+        content.sound = .default
+        content.userInfo = workspaceID.map { ["workspaceID": $0, "columnIndex": 0] } ?? [:]
+        post(content)
+    }
+
     /// A plan limit about to fill, or full (`QuotaAlerter`): a click opens
     /// the task that spends it most; its button queues that task's
     /// compaction. Not while the app is active (the title bar says it): it

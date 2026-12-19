@@ -80,6 +80,8 @@ final class UIFlowHarness {
     var chosenFolders: [String] = []
     /// Workspaces whose setup script failure was notified.
     private(set) var setupFailures: [String] = []
+    /// What went wrong with the sessions an iPhone started.
+    private(set) var phoneStartNotices: [String] = []
     /// Workspaces whose Mission question came to the user and was notified.
     private(set) var missionQuestionNotices: [String] = []
     /// CI failures notified: each with why it looks flaky, when it does.
@@ -233,6 +235,8 @@ final class UIFlowHarness {
             restart(column, command, { true }, starts)
         }
         shell.sideEffects.generateTaskNames = { _, _ in nil }
+        shell.sideEffects.computerName = { "Studio Mac" }
+        shell.sideEffects.notifyPhoneStart = { [weak self] _, reason in self?.phoneStartNotices.append(reason) }
         shell.sideEffects.listOpenIssues = { _ in nil }
         shell.sideEffects.writeAgentHooks = { AgentHooksStatus(claude: false, codex: false, installsHooks: false) }
         shell.sideEffects.homeDirectory = { [home] in home }

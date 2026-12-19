@@ -21,6 +21,7 @@ struct ShellSideEffects {
         try AgentModels.validate($0, environment: $1)
     }
     var taskExecutable: @MainActor (CodingAgent, [String: String]) -> String? = { AgentCLILocator.executable(for: $0, environment: $1) }
+    var computerName: @MainActor () -> String = { Host.current().localizedName ?? "Mac" }
     var generateTaskNames: TaskNameSuggestion.Generator = TaskNameSuggestion.generate
     /// A repository's open issues assigned to the user (a stranger's issue
     /// is no task to offer), as `gh issue list --json number,title` writes
@@ -307,6 +308,12 @@ struct ShellSideEffects {
     /// UNUserNotificationCenter.
     var notifySetupFailure: @MainActor (_ workspaceID: String, _ title: String) -> Void = { workspaceID, title in
         NiruxNotifier.shared.postSetupFailure(workspaceID: workspaceID, workspaceTitle: title)
+    }
+
+    /// Posts what went wrong with a session an iPhone started (its
+    /// workspace id when it opened, the reason).
+    var notifyPhoneStart: @MainActor (_ workspaceID: String?, _ reason: String) -> Void = {
+        NiruxNotifier.shared.postPhoneStart(workspaceID: $0, reason: $1)
     }
 
     /// Posts the notification of a Mission question that came to the user

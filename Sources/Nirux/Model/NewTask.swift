@@ -71,6 +71,10 @@ enum NewTask {
         /// A task's agent started it by itself (`start_task`): it opens
         /// behind what the user is doing, as a Lead's task does.
         var startedByTaskAgent = false
+        /// A paired iPhone asked for it: it opens behind what the user is
+        /// doing, and its journal on `server` takes the request's id, as
+        /// its workspace does.
+        var phoneStart: (asked: NiruxCloud.StartRequest, server: URL)?
         /// The task's agent that proposed it in the sheet: it hears what the
         /// user started, a sub-task reporting to it or not.
         var proposedByTaskAgent: MissionParent?
@@ -97,7 +101,7 @@ enum NewTask {
         /// A repository no space had, picked in the sheet: once the task is
         /// made, a space is born from it, or it joins the one chosen.
         var newRepository: NewRepository?
-        var opensInFront: Bool { !startedByLead && !startedByTaskAgent }
+        var opensInFront: Bool { !startedByLead && !startedByTaskAgent && phoneStart == nil }
 
         /// The request opened in `spaceID`: a plan line, a feature and a Lead are their space's, so one opened
         /// elsewhere stays planned, goes in no feature, and reports to no one.

@@ -156,20 +156,7 @@ extension NiruxShellView {
                                                      selection: arguments["agent"] != nil || selection.model != nil ? selection : nil, options: options)
                 return self.queueWaitingTask(pending, after: after, planLine: planLine, in: space, answer: answer)
             }
-            var folder: NewTask.Place?
-            if repository == nil || info.target == nil {
-                // No repository, or a folder of the space surely outside
-                // git: a folder of its own, as ⌘N makes.
-                if let repository, !(repository.isFolder && info.isOutsideGit) {
-                    return answer("\(repository.name) isn’t a git repository Nirux can start a task in.", true)
-                }
-                let tasksFolder = self.tasksFolder()
-                folder = .folder(
-                    parent: repository?.folder ?? tasksFolder.path,
-                    name: NewTask.suggestedFolderName(description: options.title ?? description),
-                    makesParent: repository == nil && tasksFolder.isDefault
-                )
-            }
+            let folder = newTaskFolder(named: options.title ?? description, in: repository, info: info)
             // It opens behind what the user is doing.
             self.startAgentTask(
                 description, options: options, templateName: templateName, info: info, selection: selection, spaceID: space.id, parent: parent,
@@ -181,7 +168,20 @@ extension NiruxShellView {
         }
     }
 
-    /// What a Lead's start_task and a task's do once the space's templates
+    /// No repository, or a folder of the space surely outside git: a folder
+    /// of its own, as ⌘N makes. Nil for a repository.
+    func newTaskFolder(
+        named name: String, in repository: NewTaskPanel.Repository?, info: NewTaskPanel.ProjectInfo
+    ) -> NewTask.Place? {
+        if let repository, info.target != nil || !repository.isFolder || !info.isOutsideGit { return nil }
+        let tasksFolder = tasksFolder()
+        return .folder(
+            parent: repository?.folder ?? tasksFolder.path, name: NewTask.suggestedFolderName(description: name),
+            makesParent: repository == nil && tasksFolder.isDefault
+        )
+    }
+
+    /// What a Lead's start_task, a task's and a paired iPhone's do once the space's templates
     /// and the repository's info are read: the template asked for, then the
     /// task in `folder`, or on a new branch of `repository`: the branch
     /// `options` gives, else one made from its title or the description.
@@ -190,7 +190,7 @@ extension NiruxShellView {
     // swiftlint:disable:next function_parameter_count
     func startAgentTask(
         _ description: String, options: NewTask.StartOptions, templateName: String?, info: NewTaskPanel.ProjectInfo, selection: TaskAgentSelection,
-        spaceID: String, parent: NewTask.MissionParent, folder: NewTask.Place?, repository: NewTaskPanel.Repository?,
+        spaceID: String, parent: NewTask.MissionParent?, folder: NewTask.Place?, repository: NewTaskPanel.Repository?,
         configure: @escaping @MainActor @Sendable (inout NewTask.Request) -> Void, answer: @escaping LeadAnswer
     ) {
         if let templateName, !info.templates.contains(where: { $0.name.caseInsensitiveCompare(templateName) == .orderedSame }) {
@@ -253,10 +253,14 @@ extension NiruxShellView {
                 }
                 var retry = request
                 retry.fetchesFirst = false
+                if retry.phoneStart != nil, let base = target.remoteBranchName {
+                    self.tellOfPhoneStart("Couldn’t fetch \(base): the session starts from it as last fetched. \(message)")
+                }
                 self.startLeadTask(retry, repository: repository, fetchError: message, answer: answer)
             }
         }, opened: { [weak self] workspaceID, created in
             guard let self else { return }
+            if request.phoneStart != nil, let problem = created.handoverError { return answer(problem.explanation, true) }
             let label = created.checkedOutBranch ?? created.folderName ?? request.name
             let title = request.workspaceTitle ?? label
             let place: String
