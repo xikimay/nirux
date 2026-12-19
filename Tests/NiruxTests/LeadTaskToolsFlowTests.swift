@@ -1049,7 +1049,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             try (lines + [longPrompt, tool]).joined(separator: "\n").write(toFile: transcript, atomically: true, encoding: .utf8)
             let cutPrompt = try read().text
             XCTAssertTrue(cutPrompt.contains("which starts “[withheld: it looks like a secret]”"), cutPrompt)
-            let spaced = #"{"type":"user","message":{"role":"user","content":"API_TOKEN      = abcd1234efgh5678"}}"#
+            let spaced = #"{"type":"user","message":{"role":"user","content":"API_TOKEN\#(String(repeating: " ", count: 50))= abcd1234efgh5678"}}"#
             try (lines + [spaced, tool]).joined(separator: "\n").write(toFile: transcript, atomically: true, encoding: .utf8)
             XCTAssertTrue(try read().text.contains("which starts “[withheld: it looks like a secret]”"), "read as it shows")
             let far = #"{"type":"user","message":{"role":"user","content":"Fix the importer. \#(filler)\#(filler)Use api_token=abcd1234efgh5678"}}"#
