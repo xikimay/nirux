@@ -318,6 +318,231 @@ final class CloudJournalFlowTests: XCTestCase {
         }
     }
 
+    func testAntigravityShowsItsThreadToAServerThatKeepsItAndNeverWhatWasTyped() throws {
+        let home = try rolloutFolder()
+        let conversation = UUID().uuidString.lowercased()
+        let transcript = home.appendingPathComponent(".gemini/antigravity-cli/brain/\(conversation)/.system_generated/logs/transcript_full.jsonl")
+        func append(_ lines: [[String: Any]]) throws {
+            try FileManager.default.createDirectory(at: transcript.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let old = (try? Data(contentsOf: transcript)) ?? Data()
+            try (old + AgyTranscript.file(lines)).write(to: transcript)
+        }
+        try withTask(.agy, workerCommand: { $0.command(named: "agy") }) { harness, task, cloud, _ in
+            let shell = harness.shell
+            shell.sideEffects.homeDirectory = { home.path }
+            cloud.version = 7
+            cloud.supportsPresence = true
+            cloud.direct = true
+            task.isResident = true
+            AgentHookCenter.shared.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
+            let column = try XCTUnwrap(task.columns.first)
+            column.onAgentAttention = { _ in }
+            let pty = try XCTUnwrap(column.pty)
+            let agy = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot()))
+            @MainActor func says(_ state: AgentProgramStatus.State, _ kind: String? = nil) {
+                pty.onProgramStatus?(.init(state: state, kind: kind, message: nil, agent: .agy))
+            }
+            @MainActor func statuses() -> [String] { cloud.entries.filter { $0.type == "task.status" }.compactMap { $0.fields["status"] as? String } }
+            @MainActor func messages() -> [String] { cloud.entries.filter { $0.type == "message" }.compactMap { $0.fields["text"] as? String } }
+            let event = try XCTUnwrap(AgentHookEvent(
+                kind: .agy, payload: ["hookEventName": "SessionStart", "conversationId": conversation, "cwd": task.cwd, "lastUserInput": "TYPED one"],
+                env: ["NIRUX_AGENT_UUID": try XCTUnwrap(column.agentUUID)], now: Date().timeIntervalSince1970, emitterProcess: agy.instance
+            ))
+            shell.applyAgentHookEvents([try XCTUnwrap(AgentHookCenter.shared.dispatch(event))])
+            says(.working)
+            try append([AgyTranscript.typed("TYPED one"), AgyTranscript.said("Reading.", calling: "read_file", ["Path": task.cwd + "/note.txt"])])
+            try show(task, true)
+            try allowProfiles(task)
+            shell.cloudJournalCenter.settings.removeAll()
+
+            sync(harness, until: "the older server has the profile") { cloud.snapshots.last?.first?["cli"] as? String == "agy" }
+            XCTAssertNil(cloud.snapshots.last?.first?["journal"])
+            XCTAssertTrue(cloud.started.isEmpty, "it would hide the thread")
+
+            cloud.keepsAgyThreads = true
+            shell.cloudJournalCenter.recheck(Self.server)
+            sync(harness, until: "the updated server links its thread") {
+                cloud.snapshots.last?.first?["thread"] as? Bool == true && cloud.started.map(\.agent) == ["agy"]
+            }
+            sync(harness, until: "its turn so far") { cloud.steps.count == 2 && statuses() == ["working"] }
+            XCTAssertEqual(cloud.steps, [["kind": "text", "text": "Reading."], ["kind": "tool", "tool": "Read", "target": "note.txt"]])
+
+            says(.blocked, "permission")
+            sync(harness, until: "a dialog in its terminal") {
+                statuses() == ["working", "needs-you"] && cloud.snapshots.last?.first?["status"] as? String == "needs-you"
+            }
+            pty.sendRaw("\u{1B}[B")
+            harness.waitUntil("an arrow in the dialog") { harness.shell.updateSidebar(); return pty.cachedAgentState != .needsAttention }
+            sync(harness, until: "a heartbeat after") { true }
+            XCTAssertEqual(statuses().last, "needs-you", "the dialog still waits")
+            says(.working)
+            sync(harness, until: "the dialog answered") { statuses().last == "working" }
+
+            try append([AgyTranscript.said("Three ideas to keep.")])
+            says(.done)
+            sync(harness, until: "its answer") { messages() == ["Three ideas to keep."] && statuses().last == "idle" }
+            sync(harness, until: "its card at rest") { cloud.snapshots.last?.first?["status"] as? String == "idle" }
+            XCTAssertEqual(statuses(), ["working", "needs-you", "working", "idle"], "a turn's end never needs the user")
+
+            says(.working)
+            sync(harness, until: "another turn") { statuses().last == "working" }
+            try append([AgyTranscript.typed("TYPED two"), AgyTranscript.said("Half an answer")])
+            says(.error)
+            sync(harness, until: "the turn failed") { statuses().last == "idle" && cloud.steps.last?["text"] as? String == "Half an answer" }
+            XCTAssertEqual(statuses().filter { $0 == "needs-you" }.count, 1)
+            XCTAssertEqual(messages(), ["Three ideas to keep."])
+
+            says(.working)
+            try append([AgyTranscript.typed("TYPED three"), AgyTranscript.said("The key:\nAKIAIOSFODNN7EXAMPLE\nKeep it safe.")])
+            says(.done)
+            says(.working)
+            try append([AgyTranscript.typed("TYPED four"), AgyTranscript.called("run_command", ["CommandLine": "ls"])])
+            sync(harness, until: "an answer another turn followed at once") { messages().count == 2 }
+            XCTAssertEqual(messages().last, "The key:\n[withheld: it looks like a secret]\nKeep it safe.")
+
+            XCTAssertFalse(cloud.entries.contains { ["wait.opened", "side.speaks"].contains($0.type) }, "nothing to answer from a phone")
+            XCTAssertEqual(cloud.polls, 0, "no address to write to")
+            XCTAssertFalse(cloud.bodies.isEmpty)
+            for secret in ["TYPED", "THOUGHT"] { XCTAssertFalse(cloud.bodies.contains { $0.contains(secret) }, secret) }
+
+            cloud.keepsAgyThreads = false
+            shell.cloudJournalCenter.recheck(Self.server)
+            sync(harness, until: "back on an older server, the profile alone") {
+                task.cloudJournal == nil && cloud.snapshots.last?.first.map { $0["journal"] == nil } == true
+            }
+            XCTAssertEqual(cloud.started.count, 1)
+        }
+    }
+
+    func testAContinuedAntigravityConversationShowsTheTurnsOfItsProcess() throws {
+        for isKnownBefore in [true, false] { try continuedConversation(isKnownBefore: isKnownBefore) }
+    }
+
+    private func continuedConversation(isKnownBefore: Bool) throws {
+        let home = try rolloutFolder()
+        let conversation = UUID().uuidString.lowercased()
+        let logs = home.appendingPathComponent(".gemini/antigravity-cli/brain/\(conversation)/.system_generated/logs")
+        try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
+        try withTask(.agy, workerCommand: { $0.command(named: "agy") }) { harness, task, cloud, _ in
+            let shell = harness.shell
+            shell.sideEffects.homeDirectory = { home.path }
+            cloud.version = 7
+            cloud.keepsAgyThreads = true
+            AgentHookCenter.shared.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
+            let column = try XCTUnwrap(task.columns.first)
+            column.onAgentAttention = { _ in }
+            let pty = try XCTUnwrap(column.pty)
+            let agy = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot()))
+            pty.onProgramStatus?(.init(state: .working, kind: nil, message: nil, agent: .agy))
+            try show(task, true)
+            sync(harness, until: "its thread") { task.cloudJournal?.line.taskID != nil }
+
+            // `agy --continue`: its conversation is known once its first turn is over.
+            let before = [AgyTranscript.typed("TYPED", at: Date(timeIntervalSince1970: agy.instance.startedAt - 3600)), AgyTranscript.said("Yesterday's answer.")]
+            let today = [AgyTranscript.typed("TYPED"), AgyTranscript.called("run_command", ["CommandLine": "ls"]), AgyTranscript.said("Today's answer.")]
+            @MainActor func write(_ turns: [[String: Any]]) throws {
+                try AgyTranscript.file(turns).write(to: logs.appendingPathComponent("transcript_full.jsonl"))
+            }
+            try write(isKnownBefore ? before : before + today)
+            let stop = try XCTUnwrap(AgentHookEvent(
+                kind: .agy, payload: ["hookEventName": "Stop", "conversationId": conversation, "cwd": task.cwd],
+                env: ["NIRUX_AGENT_UUID": try XCTUnwrap(column.agentUUID)], now: Date().timeIntervalSince1970, emitterProcess: agy.instance
+            ))
+            shell.applyAgentHookEvents([try XCTUnwrap(AgentHookCenter.shared.dispatch(stop))])
+            if isKnownBefore {
+                sync(harness, until: "its transcript read") { task.cloudJournal.map { shell.cloudJournalCenter.stepReaders[$0.line.key] != nil } == true }
+                try write(before + today)
+            }
+            pty.onProgramStatus?(.init(state: .done, kind: nil, message: nil, agent: .agy))
+            sync(harness, until: "the turn it ran") { cloud.entries.contains { $0.type == "message" } }
+            XCTAssertEqual(cloud.entries.filter { $0.type == "message" }.map { $0.fields["text"] as? String }, ["Today's answer."])
+            XCTAssertEqual(cloud.steps, [["kind": "tool", "tool": "Bash", "target": "ls"]])
+        }
+    }
+
+    func testClaudeTakingOverFromAntigravityGetsItsOwnThread() throws {
+        try withClaudeTask { harness, task, cloud, _ in
+            cloud.version = 7
+            cloud.keepsAgyThreads = true
+            let before = NiruxCloud.Line(key: UUID()).after(.launched(keys: UUID())).after(.started(taskID: "task_agy"))
+            task.cloudJournal = CloudJournal(server: Self.server, title: task.title, agent: .agy, line: before)
+            try show(task, true)
+            sync(harness, until: "Claude's thread") { cloud.started.map(\.agent) == ["claude"] && task.cloudJournal?.agent == .claude }
+        }
+    }
+
+    func testClaudeInFrontOfASuspendedAntigravityLeavesItsThread() throws {
+        try withTask(.agy, workerCommand: { $0.command(named: "agy") }) { harness, task, cloud, worker in
+            cloud.version = 7
+            cloud.keepsAgyThreads = true
+            cloud.supportsPresence = true
+            task.isResident = true
+            let pty = try XCTUnwrap(task.columns.first?.pty)
+            try show(task, true)
+            try allowProfiles(task)
+            harness.shell.cloudJournalCenter.settings.removeAll()
+            sync(harness, until: "its thread") { cloud.snapshots.last?.first?["thread"] as? Bool == true && task.cloudJournal?.line.taskID != nil }
+            let thread = task.cloudJournal?.line.taskID
+            pty.sendRaw(Data([26]))
+            harness.waitUntil("the shell in front") { pty.foregroundProcess(snapshot: harness.shownReading()).map { Shell.isShell($0.name) } == true }
+            sync(harness, until: "its card without a status") { cloud.snapshots.last?.first.map { $0["status"] == nil } == true }
+            XCTAssertEqual(cloud.snapshots.last?.first?["thread"] as? Bool, true, "suspended, its thread still opens")
+            pty.sendRaw("(" + worker.command(named: "claude") + ")\r")
+            harness.waitUntil("Claude in front") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
+            sync(harness, until: "a heartbeat with Claude in front") { true }
+            XCTAssertEqual(task.cloudJournal?.line.taskID, thread)
+            XCTAssertFalse(cloud.entries.contains { $0.fields["status"] as? String == "stopped" })
+        }
+    }
+
+    func testAnotherAntigravityInTheSameTerminalStartsWithoutTheFirstsDialogNorTurnsRunElsewhere() throws {
+        let home = try rolloutFolder()
+        let conversation = UUID().uuidString.lowercased()
+        let logs = home.appendingPathComponent(".gemini/antigravity-cli/brain/\(conversation)/.system_generated/logs")
+        try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
+        try withTask(.agy, workerCommand: { $0.command(named: "agy") }) { harness, task, cloud, worker in
+            let shell = harness.shell
+            shell.sideEffects.homeDirectory = { home.path }
+            cloud.version = 7
+            cloud.keepsAgyThreads = true
+            AgentHookCenter.shared.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
+            let column = try XCTUnwrap(task.columns.first)
+            column.onAgentAttention = { _ in }
+            let pty = try XCTUnwrap(column.pty)
+            @MainActor func binds(_ agy: ForegroundProcess) throws {
+                let event = try XCTUnwrap(AgentHookEvent(
+                    kind: .agy, payload: ["hookEventName": "Stop", "conversationId": conversation, "cwd": task.cwd],
+                    env: ["NIRUX_AGENT_UUID": try XCTUnwrap(column.agentUUID)], now: Date().timeIntervalSince1970, emitterProcess: agy.instance
+                ))
+                shell.applyAgentHookEvents([try XCTUnwrap(AgentHookCenter.shared.dispatch(event))])
+            }
+            @MainActor func statuses() -> [String] { cloud.entries.compactMap { $0.fields["status"] as? String } }
+            let first = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot()))
+            try binds(first)
+            let typed = [AgyTranscript.typed("TYPED", at: Date(timeIntervalSince1970: first.instance.startedAt))]
+            let transcript = logs.appendingPathComponent("transcript_full.jsonl")
+            try AgyTranscript.file(typed).write(to: transcript)
+            pty.onProgramStatus?(.init(state: .blocked, kind: "permission", message: nil, agent: .agy))
+            try show(task, true)
+            sync(harness, until: "its dialog") { statuses().last == "needs-you" }
+
+            kill(first.instance.pid, SIGKILL)
+            harness.waitUntil("the shell in front") { pty.foregroundProcess(snapshot: harness.shownReading()).map { Shell.isShell($0.name) } == true }
+            try AgyTranscript.file(typed + [AgyTranscript.said("Said in another app.")]).write(to: transcript)
+            harness.waitUntil("a later second") { Date().timeIntervalSince1970.rounded(.down) > first.instance.startedAt.rounded(.down) }
+            pty.sendRaw("(" + worker.command(named: "agy") + ")\r")
+            harness.waitUntil("another agy") { pty.foregroundProcess(snapshot: harness.shownReading()).map { $0.name == "agy" && $0.instance != first.instance } == true }
+            try binds(try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot())))
+            sync(harness, until: "followed again") { task.cloudJournal?.questionOwner.map { $0.process != first.instance } == true }
+            sync(harness, until: "its state written") { !["needs-you", "stopped"].contains(statuses().last) }
+            pty.onProgramStatus?(.init(state: .working, kind: nil, message: nil, agent: .agy))
+            pty.onProgramStatus?(.init(state: .done, kind: nil, message: nil, agent: .agy))
+            sync(harness, until: "a heartbeat after its turn") { statuses().last == "idle" }
+            XCTAssertFalse(String(describing: task.cloudJournal).contains("another app"))
+            XCTAssertFalse(cloud.bodies.contains { $0.contains("another app") })
+        }
+    }
+
     func testPresenceKeepsItsSourceAcrossRelaunchAndWithdrawsWithoutAWorker() throws {
         try withCodexTask(prompt: "Review") { harness, task, cloud, _ in
             let shell = harness.shell
@@ -3163,6 +3388,8 @@ private final class JournalCloud {
 
     var version = 2
     var supportsPresence = false
+    var keepsAgyThreads = false
+    private(set) var bodies: [String] = []
     private(set) var snapshots: [[NSDictionary]] = []
     private(set) var journalOnly: [String] = []
     private(set) var sources: [String] = []
@@ -3234,6 +3461,7 @@ private final class JournalCloud {
         let url = try XCTUnwrap(request.url)
         let method = request.httpMethod ?? "GET"
         requests.append("\(method) \(url.path)")
+        if let body = request.httpBody { bodies.append(String(decoding: body, as: UTF8.self)) }
         if turnsTokensDown { return (Data(), HTTPURLResponse(url: url, statusCode: 403, httpVersion: nil, headerFields: nil)!) }
         var parts = url.path.split(separator: "/").map(String.init)
         let body = try request.httpBody.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] }
@@ -3314,7 +3542,9 @@ private final class JournalCloud {
         }
         switch (method, parts) {
         case ("GET", ["protocol"]):
-            return try reply(["version": version, "phones": leads, "agentPresence": supportsPresence ? 1 : 0, "directMessagesV1": direct, "leadConversationV1": leads])
+            let agy = keepsAgyThreads ? ["agyThreadsV1": true] : [:]
+            return try reply(["version": version, "phones": leads, "agentPresence": supportsPresence ? 1 : 0, "directMessagesV1": direct,
+                              "leadConversationV1": leads].merging(agy) { $1 })
         case ("PUT", _) where parts.first == "agents":
             let secret = try XCTUnwrap(body?["secret"] as? String)
             let source = try XCTUnwrap(parts.last)

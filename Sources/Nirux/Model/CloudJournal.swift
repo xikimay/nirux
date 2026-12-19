@@ -12,7 +12,8 @@ struct CloudJournal: Codable, Equatable {
     var line: NiruxCloud.Line
     struct QuestionOwner: Codable, Equatable {
         let shellPID: pid_t
-        /// The agent's process that ended the turn.
+        /// The agent's process that ended the turn; for Antigravity, which
+        /// ends none on a question, the one the thread follows.
         let process: ProcessInstance
         var turnEndedAt: TimeInterval?
 

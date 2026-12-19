@@ -332,7 +332,7 @@ final class CloudSettingsPane: NSObject {
             [
                 allSpacesBox,
                 SettingsForm.hint(
-                    "Share Claude and Codex tasks in every space. Turn off to choose per space. Agent profiles, Lead cards and "
+                    "Share Claude, Codex and Antigravity tasks in every space. Turn off to choose per space. Agent profiles, Lead cards and "
                         + "Lead threads each need separate approval in Space Settings › Defaults.",
                     under: allSpacesBox
                 ),
