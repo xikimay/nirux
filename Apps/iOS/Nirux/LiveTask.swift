@@ -29,8 +29,9 @@ final class LiveTask {
     }
 
     func hasTerminalDialog(in list: TaskList) -> Bool {
-        let task = list.tasks.first { $0.id == id }
-        return digest.hasTerminalDialog(agent: task?.agent, status: status ?? task.flatMap(TaskList.status))
+        // Why: a journal the phone can't read may still show a dialog answered since.
+        guard trouble == nil, let task = list.tasks.first(where: { $0.id == id }) else { return false }
+        return digest.hasTerminalDialog(agent: task.agent, owner: task.owner, status: status ?? TaskList.status(task))
     }
 
     /// Follows the journal until cancelled: reads what it missed in one go,

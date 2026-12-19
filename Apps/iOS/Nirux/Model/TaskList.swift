@@ -387,7 +387,7 @@ final class TaskList {
         if waits(task).contains(where: { suggests($0, in: task) }) { return true }
         guard Self.status(task) == .needsYou, !unread.contains(task.id), let digest = digests[task.id] else { return false }
         // Older Macs can signal a local dialog without publishing a wait.
-        return digest.mayHaveLocalDialog || digest.hasTerminalDialog(agent: task.agent, status: .needsYou)
+        return digest.mayHaveLocalDialog || digest.hasTerminalDialog(agent: task.agent, owner: task.owner, status: .needsYou)
     }
 
     func takeJournal(_ journal: [NiruxCloud.Entry], for id: String, visit: LeadVisit? = nil) {

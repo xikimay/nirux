@@ -67,7 +67,7 @@ struct TaskView: View {
         let saved = list.notes.value
         var waits = Set<String?>(saved.draftReplies(task.id))
         if !saved.text(task.id).isEmpty || !saved.pictures(task.id).isEmpty { waits.insert(nil) }
-        if state.input != .readOnly { waits.remove(state.reply?.id) }
+        if state.input != .readOnly, !state.dialogOnMac { waits.remove(state.reply?.id) }
         return waits.sorted { ($0 ?? "") < ($1 ?? "") }
     }
 
@@ -263,6 +263,7 @@ struct TaskView: View {
                             attachments(wait).wrappedValue = ReplyPhotos()
                             if !hasDrafts { showingDrafts = false }
                         }
+                        .disabled(preparations[wait]?.loading == true)
                     }
                 }
             }

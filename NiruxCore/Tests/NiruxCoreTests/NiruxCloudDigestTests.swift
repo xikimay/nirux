@@ -41,11 +41,12 @@ struct NiruxCloudDigestTests {
         [\#(asks),{"seq":2,"type":"wait.opened","data":{"wait":"w1"}},{"seq":3,"type":"wait.closed","data":{"wait":"w1"}}]
         """#))
         let turnEnd = NiruxCloud.Digest(try Self.entries(#"[\#(asks),{"seq":2,"type":"wait.opened","data":{"wait":"w1"}}]"#))
-        #expect(dialog.hasTerminalDialog(agent: "agy", status: .needsYou))
-        #expect(nextDialog.hasTerminalDialog(agent: "agy", status: .needsYou))
-        #expect(!dialog.hasTerminalDialog(agent: "agy", status: .idle))
-        #expect(!dialog.hasTerminalDialog(agent: "claude", status: .needsYou))
-        #expect(!turnEnd.hasTerminalDialog(agent: "agy", status: .needsYou))
+        #expect(dialog.hasTerminalDialog(agent: "agy", owner: .mac, status: .needsYou))
+        #expect(nextDialog.hasTerminalDialog(agent: "agy", owner: .mac, status: .needsYou))
+        #expect(!dialog.hasTerminalDialog(agent: "agy", owner: .mac, status: .idle))
+        #expect(!dialog.hasTerminalDialog(agent: "agy", owner: .cloud, status: .needsYou))
+        #expect(!dialog.hasTerminalDialog(agent: "claude", owner: .mac, status: .needsYou))
+        #expect(!turnEnd.hasTerminalDialog(agent: "agy", owner: .mac, status: .needsYou))
     }
 
     /// The working row shows the turn so far, whatever entries its steps
