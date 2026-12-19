@@ -127,6 +127,10 @@ On the Mac, open **Settings › Nirux Cloud** and turn on **Let paired iPhones s
 
 The Mac sends its name and, for each shared space, the names of its repositories and the agents it can start there. Paths stay on the Mac. With the switch off it sends its name and “off”, when it already shares something, so the iPhone can say which switch to turn on.
 
+On the iPhone, tap **+** above the agents. Pick the space, and the repository and agent when there is a choice, write the request and press **Start**. The thread opens once the session’s agent is up. The **+** appears once the server takes starts. If nothing can start, the screen says why: the switch is off, the Mac can’t be reached, or it shares no space. Your words stay on the iPhone.
+
+A request waits two minutes for the Mac, then expires. The iPhone saves it before sending and only sends that same one again, so a lost answer never starts two sessions. You can write another once the Mac refused it, you cancelled it or it expired. If the iPhone says to check the Mac, the session may have started there: look before asking again.
+
 A session starts as **⌘N** starts it: in a worktree of its own, or a new folder for a space without a repository, reporting to the space’s Lead if it has one. It opens behind what you are doing, in the space chosen on the iPhone.
 
 Nirux must be open and the Mac awake: Nirux asks the server every 10 seconds, in the background too, and the server drops a request after two minutes. A request starts at most one session. If Nirux quits before the start began, the request is refused. If it quits once the start had begun and no session is there at relaunch, the request ends as uncertain: check the Mac for a leftover worktree before asking again. Nirux never starts it twice. A refusal names no folder: the Mac shows why it couldn’t start.
