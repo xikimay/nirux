@@ -87,12 +87,7 @@ final class ProjectMemoryPreview: NSView {
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
         textView.textContainer?.widthTracksTextView = true
-        // Agents read what is typed here as written: no curly quotes, no
-        // `—` for `--`, no corrected command names.
-        textView.isAutomaticQuoteSubstitutionEnabled = false
-        textView.isAutomaticDashSubstitutionEnabled = false
-        textView.isAutomaticTextReplacementEnabled = false
-        textView.isAutomaticSpellingCorrectionEnabled = false
+        textView.keepTextAsTyped()
         textView.linkTextAttributes = [
             .foregroundColor: Theme.Color.accent, .cursor: NSCursor.pointingHand
         ]

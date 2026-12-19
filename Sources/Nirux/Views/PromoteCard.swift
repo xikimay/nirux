@@ -88,22 +88,18 @@ final class PromoteCard: NSObject {
     }
 
     func close() {
-        guard let window else { return }
-        window.sheetParent?.endSheet(window)
-        window.orderOut(nil)
-        self.window = nil
+        window?.closeSheet()
+        window = nil
     }
 
-    private func makeWindow() -> NSWindow {
+    private func makeWindow() -> NSPanel {
         let width = Self.width
         let inset = Theme.Space.lg
         let textWidth = width - inset * 2
         let content = NSView()
 
-        let promote = button(Self.promoteTitle, action: #selector(promote))
-        promote.keyEquivalent = "\r"
-        let cancel = button("Cancel", action: #selector(cancel))
-        cancel.keyEquivalent = "\u{1b}"
+        let promote = NSButton.sheetButton(Self.promoteTitle, target: self, action: #selector(promote), key: "\r")
+        let cancel = NSButton.sheetButton("Cancel", target: self, action: #selector(cancel), key: "\u{1b}")
         let another = NSButton(title: Self.anotherTitle, target: self, action: #selector(showAnother))
         another.isBordered = false
         another.attributedTitle = NSAttributedString(
@@ -164,19 +160,5 @@ final class PromoteCard: NSObject {
 
         let size = NSSize(width: width, height: height)
         content.frame = NSRect(origin: .zero, size: size)
-        let window = NSPanel(contentRect: content.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.appearance = Theme.appearance
-        window.backgroundColor = Theme.Color.base
-        window.contentView = content
-        return window
-    }
-
-    private func button(_ title: String, action: Selector) -> NSButton {
-        let button = NSButton(title: title, target: self, action: action)
-        button.bezelStyle = .rounded
-        button.sizeToFit()
-        button.frame.size.width = max(button.frame.width, 88)
-        return button
-    }
-}
+        return .sheet(content)
+    }}

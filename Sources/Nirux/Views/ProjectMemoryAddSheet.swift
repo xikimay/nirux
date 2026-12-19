@@ -84,10 +84,8 @@ final class ProjectMemoryAddSheet: NSObject, NSTextFieldDelegate, NSTextViewDele
     }
 
     private func close() {
-        guard let window else { return }
-        window.sheetParent?.endSheet(window)
-        window.orderOut(nil)
-        self.window = nil
+        window?.closeSheet()
+        window = nil
     }
 
     /// A title and a text: Return in the title field never adds an empty
@@ -121,13 +119,8 @@ final class ProjectMemoryAddSheet: NSObject, NSTextFieldDelegate, NSTextViewDele
 
     // MARK: - Construction
 
-    private func makeWindow() -> NSWindow {
+    private func makeWindow() -> NSPanel {
         let size = Self.size
-        // A panel: ⌘Z reaches its fields (see PanelTextUndo).
-        let window = NSPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.appearance = Theme.appearance
-        window.backgroundColor = Theme.Color.base
         let content = NSView(frame: NSRect(origin: .zero, size: size))
         let inset = Theme.Space.xl
         let labelWidth: CGFloat = 92
@@ -187,11 +180,7 @@ final class ProjectMemoryAddSheet: NSObject, NSTextFieldDelegate, NSTextViewDele
         textView.isRichText = false
         textView.allowsUndo = true
         textView.delegate = self
-        // Agents read it as written: no curly quotes, no `—` for `--`.
-        textView.isAutomaticQuoteSubstitutionEnabled = false
-        textView.isAutomaticDashSubstitutionEnabled = false
-        textView.isAutomaticTextReplacementEnabled = false
-        textView.isAutomaticSpellingCorrectionEnabled = false
+        textView.keepTextAsTyped()
         textView.font = Theme.Font.body
         textView.textColor = Theme.Color.textPrimary
         textView.backgroundColor = Theme.Color.surface
@@ -202,23 +191,14 @@ final class ProjectMemoryAddSheet: NSObject, NSTextFieldDelegate, NSTextViewDele
         content.addSubview(scroll)
         label("Text", for: textView, at: y - 22)
 
-        let add = NSButton(title: Self.addTitle, target: self, action: #selector(add))
-        add.keyEquivalent = "\r"
-        add.bezelStyle = .rounded
-        add.sizeToFit()
-        add.frame.size.width = max(add.frame.width, 88)
+        let add = NSButton.sheetButton(Self.addTitle, target: self, action: #selector(add), key: "\r")
         add.frame.origin = NSPoint(x: size.width - inset - add.frame.width, y: 14)
         content.addSubview(add)
-        let cancel = NSButton(title: "Cancel", target: self, action: #selector(cancel))
-        cancel.keyEquivalent = "\u{1b}"
-        cancel.bezelStyle = .rounded
-        cancel.sizeToFit()
-        cancel.frame.size.width = max(cancel.frame.width, 88)
+        let cancel = NSButton.sheetButton("Cancel", target: self, action: #selector(cancel), key: "\u{1b}")
         cancel.frame.origin = NSPoint(x: add.frame.minX - Theme.Space.sm - cancel.frame.width, y: 14)
         content.addSubview(cancel)
         addButton = add
 
-        window.contentView = content
-        return window
+        return .sheet(content)
     }
 }

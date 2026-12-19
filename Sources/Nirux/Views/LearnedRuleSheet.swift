@@ -108,10 +108,8 @@ final class LearnedRuleSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate 
     }
 
     func close() {
-        guard let window else { return }
-        window.sheetParent?.endSheet(window)
-        window.orderOut(nil)
-        self.window = nil
+        window?.closeSheet()
+        window = nil
     }
 
     // MARK: - State
@@ -193,13 +191,8 @@ final class LearnedRuleSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate 
 
     // MARK: - Construction
 
-    private func makeWindow() -> NSWindow {
+    private func makeWindow() -> NSPanel {
         let size = Self.size
-        // A panel: ⌘Z reaches its fields (see PanelTextUndo).
-        let window = NSPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.appearance = Theme.appearance
-        window.backgroundColor = Theme.Color.base
         let content = NSView(frame: NSRect(origin: .zero, size: size))
         let inset = Theme.Space.xl
         let width = size.width - inset * 2
@@ -237,11 +230,7 @@ final class LearnedRuleSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate 
         ruleView.isRichText = false
         ruleView.allowsUndo = true
         ruleView.delegate = self
-        // Agents read it as written: no curly quotes, no `—` for `--`.
-        ruleView.isAutomaticQuoteSubstitutionEnabled = false
-        ruleView.isAutomaticDashSubstitutionEnabled = false
-        ruleView.isAutomaticTextReplacementEnabled = false
-        ruleView.isAutomaticSpellingCorrectionEnabled = false
+        ruleView.keepTextAsTyped()
         ruleView.font = Theme.Font.body
         ruleView.textColor = Theme.Color.textPrimary
         ruleView.backgroundColor = Theme.Color.surface
@@ -275,18 +264,16 @@ final class LearnedRuleSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate 
         statusLabel.frame = NSRect(x: inset, y: buttonsTop + 2, width: width, height: max(0, y - buttonsTop - 6))
         content.addSubview(statusLabel)
 
-        let add = button(Self.addTitle, action: #selector(add))
-        add.keyEquivalent = "\r"
+        let add = NSButton.sheetButton(Self.addTitle, target: self, action: #selector(add), key: "\r")
         add.frame.origin = NSPoint(x: size.width - inset - add.frame.width, y: 14)
         content.addSubview(add)
         addButton = add
-        let close = button(isProposal ? "Later" : "Cancel", action: #selector(cancel))
-        close.keyEquivalent = "\u{1b}"
+        let close = NSButton.sheetButton(isProposal ? "Later" : "Cancel", target: self, action: #selector(cancel), key: "\u{1b}")
         close.frame.origin = NSPoint(x: add.frame.minX - Theme.Space.sm - close.frame.width, y: 14)
         content.addSubview(close)
         closeButton = close
         if isProposal {
-            let dismiss = button("Dismiss", action: #selector(dismissProposal))
+            let dismiss = NSButton.sheetButton("Dismiss", target: self, action: #selector(dismissProposal))
             dismiss.toolTip = "The Lead hears it, and can’t propose this rule again for 90 days."
             dismiss.frame.origin = NSPoint(x: inset, y: 14)
             content.addSubview(dismiss)
@@ -295,8 +282,7 @@ final class LearnedRuleSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate 
         ruleView.nextKeyView = evidenceField
         evidenceField.nextKeyView = add
 
-        window.contentView = content
-        return window
+        return .sheet(content)
     }
 
     private func fieldLabel(_ text: String, y: CGFloat, x: CGFloat) -> NSTextField {
@@ -305,13 +291,4 @@ final class LearnedRuleSheet: NSObject, NSTextFieldDelegate, NSTextViewDelegate 
         label.textColor = Theme.Color.textSecondary
         label.frame = NSRect(x: x, y: y, width: 200, height: 15)
         return label
-    }
-
-    private func button(_ title: String, action: Selector) -> NSButton {
-        let button = NSButton(title: title, target: self, action: action)
-        button.bezelStyle = .rounded
-        button.sizeToFit()
-        button.frame.size.width = max(button.frame.width, 88)
-        return button
-    }
-}
+    }}

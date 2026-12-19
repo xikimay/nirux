@@ -50,10 +50,8 @@ final class KeepAnEyeSheet: NSObject, NSTextFieldDelegate {
     }
 
     func close() {
-        guard let window else { return }
-        window.sheetParent?.endSheet(window)
-        window.orderOut(nil)
-        self.window = nil
+        window?.closeSheet()
+        window = nil
     }
 
     /// Keep an Eye takes words that fit a row; past that, the sheet says so.
@@ -70,13 +68,8 @@ final class KeepAnEyeSheet: NSObject, NSTextFieldDelegate {
         update()
     }
 
-    private func makeWindow() -> NSWindow {
+    private func makeWindow() -> NSPanel {
         let size = Self.size
-        // A panel: ⌘Z reaches its field (see PanelTextUndo).
-        let window = NSPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.appearance = Theme.appearance
-        window.backgroundColor = Theme.Color.base
         let content = NSView(frame: NSRect(origin: .zero, size: size))
         let inset = Theme.Space.xl
         let width = size.width - inset * 2
@@ -113,13 +106,11 @@ final class KeepAnEyeSheet: NSObject, NSTextFieldDelegate {
         statusLabel.frame = NSRect(x: inset, y: y, width: width, height: 15)
         content.addSubview(statusLabel)
 
-        let keep = button(Self.keepTitle, action: #selector(keep))
-        keep.keyEquivalent = "\r"
+        let keep = NSButton.sheetButton(Self.keepTitle, target: self, action: #selector(keep), key: "\r")
         keep.frame.origin = NSPoint(x: size.width - inset - keep.frame.width, y: 14)
         content.addSubview(keep)
         keepButton = keep
-        let cancel = button("Cancel", action: #selector(cancel))
-        cancel.keyEquivalent = "\u{1b}"
+        let cancel = NSButton.sheetButton("Cancel", target: self, action: #selector(cancel), key: "\u{1b}")
         cancel.frame.origin = NSPoint(x: keep.frame.minX - Theme.Space.sm - cancel.frame.width, y: 14)
         content.addSubview(cancel)
         whatField.nextKeyView = rhythmControl
@@ -127,15 +118,5 @@ final class KeepAnEyeSheet: NSObject, NSTextFieldDelegate {
         keep.nextKeyView = cancel
         cancel.nextKeyView = whatField
 
-        window.contentView = content
-        return window
-    }
-
-    private func button(_ title: String, action: Selector) -> NSButton {
-        let button = NSButton(title: title, target: self, action: action)
-        button.bezelStyle = .rounded
-        button.sizeToFit()
-        button.frame.size.width = max(button.frame.width, 88)
-        return button
-    }
-}
+        return .sheet(content)
+    }}
