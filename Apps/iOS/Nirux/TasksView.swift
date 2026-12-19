@@ -290,7 +290,7 @@ struct TasksView: View {
         let shelf = { form in
             AgentShelf(agents: home.portraits, list: list, showsSpace: space == nil, moves: moves, form: form, fold: { folds in
                 if folds { foldedAgents.insert(space) } else { foldedAgents.remove(space) }
-            }, open: open)
+            }, open: open, read: { open(SessionRoute($0, in: list)) })
         }
         // Why: no row is under 44 points, so more of them can't fit.
         if foldedAgents.contains(space) {
@@ -477,12 +477,11 @@ struct TasksView: View {
 
     /// An agent opens on what it asks, else on its thread or profile.
     private func open(_ agent: AgentRow) {
-        guard let request = agent.task.flatMap({ list.requests($0).first }) else { return open(SessionRoute(agent, in: list)) }
-        if request.canDecide(in: list) {
-            reviewing = request
-        } else {
-            open(SessionRoute(request, writes: false, in: list) ?? SessionRoute(agent, in: list))
+        for request in agent.task.map(list.requests) ?? [] {
+            if request.canDecide(in: list) { return reviewing = request }
+            if let question = SessionRoute(request, writes: false, in: list) { return open(question) }
         }
+        open(SessionRoute(agent, in: list))
     }
 
     private func open(_ route: SessionRoute) {

@@ -30,6 +30,7 @@ struct AgentShelf: View {
     let form: Form
     let fold: (Bool) -> Void
     let open: (AgentRow) -> Void
+    let read: (AgentRow) -> Void
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
@@ -101,7 +102,7 @@ struct AgentShelf: View {
         } else {
             ViewThatFits(in: .horizontal) {
                 portraitRow(width: nil)
-                ScrollView(.horizontal) { portraitRow(width: 58) }
+                ScrollView(.horizontal) { portraitRow(width: 60) }
                     .scrollIndicators(.hidden)
             }
         }
@@ -109,9 +110,9 @@ struct AgentShelf: View {
 
     /// Portraits of one width, or sharing the row's.
     private func portraitRow(width: CGFloat?) -> some View {
-        HStack(alignment: .top, spacing: 4) {
+        HStack(alignment: .top, spacing: 2) {
             ForEach(agents, id: \.displayID) { agent in
-                member(agent, horizontal: false, side: 48).frame(minWidth: 48, idealWidth: width ?? 48, maxWidth: width ?? .infinity)
+                member(agent, horizontal: false, side: 44).frame(minWidth: 44, idealWidth: width ?? 44, maxWidth: width ?? .infinity)
             }
         }
     }
@@ -194,7 +195,12 @@ struct AgentShelf: View {
         }
         .accessibilityHint(agent.task == nil ? "Open profile" : "Open session")
         .contextMenu {
-            if let task = agent.task { FollowButton(list: list, task: task) }
+            if let task = agent.task {
+                if list.requests(task).contains(where: { $0.permission != nil }) {
+                    Button("Read thread", systemImage: "text.bubble") { read(agent) }
+                }
+                FollowButton(list: list, task: task)
+            }
         }
     }
 
