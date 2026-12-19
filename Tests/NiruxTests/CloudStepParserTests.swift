@@ -104,8 +104,8 @@ final class CloudStepParserTests: XCTestCase {
             AgyTranscript.said("I'm waiting for its reply."), ["type": "SYSTEM_MESSAGE", "content": "SYSTEM"],
             AgyTranscript.said("All done."),
         ])
-        XCTAssertEqual(parser.takeFinalMessage(), "All done.")
-        XCTAssertNil(parser.takeFinalMessage())
+        XCTAssertEqual(parser.endTurn(answered: true), "All done.")
+        XCTAssertNil(parser.endTurn(answered: true))
         XCTAssertEqual(parser.takeSteps(readThrough: true), [
             .text("Reading the note."), .tool("Read", target: "note.txt"), .tool("Bash", target: "curl"),
             .tool("AskUserQuestion", target: "Red or blue?"), .tool("Agent", target: "Reviewer"),
@@ -114,8 +114,12 @@ final class CloudStepParserTests: XCTestCase {
         ], "the latest turn: no prompt, thought, tool output, system message or unknown argument")
 
         try read([AgyTranscript.said("Stopped here."), AgyTranscript.typed("PROMPT three"), AgyTranscript.said("Next answer.")])
-        XCTAssertEqual(parser.takeFinalMessage(), "Next answer.")
+        XCTAssertEqual(parser.endTurn(answered: true), "Next answer.")
         XCTAssertEqual(parser.takeSteps(readThrough: true), [.text("Stopped here.")], "a message whose turn ended unread is kept")
+
+        try read([AgyTranscript.typed("PROMPT four"), AgyTranscript.said("Half an answer")])
+        XCTAssertNil(parser.endTurn(answered: false))
+        XCTAssertEqual(parser.takeSteps(readThrough: true), [.text("Half an answer")], "Esc or an error ended it")
     }
 
     func testAConversationAntigravityTookUpGivesOnlyTheTurnsOfItsProcess() throws {
@@ -124,11 +128,11 @@ final class CloudStepParserTests: XCTestCase {
         let old = [AgyTranscript.typed("PROMPT", at: began.addingTimeInterval(-60)), AgyTranscript.called("run_command", ["CommandLine": "ls"]),
                    AgyTranscript.said("Old answer.")]
         for line in old { parser.consume(line: try JSONSerialization.data(withJSONObject: line)) }
-        XCTAssertNil(parser.takeFinalMessage())
+        XCTAssertNil(parser.endTurn(answered: true))
         XCTAssertEqual(parser.takeSteps(readThrough: true), [])
         for line in [AgyTranscript.typed("PROMPT", at: began), AgyTranscript.said("New answer.")] {
             parser.consume(line: try JSONSerialization.data(withJSONObject: line))
         }
-        XCTAssertEqual(parser.takeFinalMessage(), "New answer.", "typed in the second its process began")
+        XCTAssertEqual(parser.endTurn(answered: true), "New answer.", "typed in the second its process began")
     }
 }

@@ -369,6 +369,10 @@ final class CloudJournalFlowTests: XCTestCase {
             says(.blocked, "permission")
             sync(harness, until: "a dialog in its terminal") { statuses() == ["working", "needs-you"] }
             XCTAssertEqual(cloud.snapshots.last?.first?["status"] as? String, "needs-you")
+            pty.sendRaw("\u{1B}[B")
+            harness.waitUntil("an arrow in the dialog") { harness.shell.updateSidebar(); return pty.cachedAgentState != .needsAttention }
+            sync(harness, until: "a heartbeat after") { true }
+            XCTAssertEqual(statuses().last, "needs-you", "the dialog still waits")
             says(.working)
             sync(harness, until: "the dialog answered") { statuses().last == "working" }
 
@@ -382,7 +386,7 @@ final class CloudJournalFlowTests: XCTestCase {
             sync(harness, until: "another turn") { statuses().last == "working" }
             try append([AgyTranscript.typed("TYPED two"), AgyTranscript.said("Half an answer")])
             says(.error)
-            sync(harness, until: "the turn failed") { statuses().last == "idle" }
+            sync(harness, until: "the turn failed") { statuses().last == "idle" && cloud.steps.last?["text"] as? String == "Half an answer" }
             XCTAssertEqual(statuses().filter { $0 == "needs-you" }.count, 1)
             XCTAssertEqual(messages(), ["Three ideas to keep."])
 
@@ -411,7 +415,11 @@ final class CloudJournalFlowTests: XCTestCase {
         }
     }
 
-    func testAnAntigravityConversationKnownAtItsTurnsEndShowsThatTurnAlone() throws {
+    func testAContinuedAntigravityConversationShowsTheTurnsOfItsProcess() throws {
+        for isKnownBefore in [true, false] { try continuedConversation(isKnownBefore: isKnownBefore) }
+    }
+
+    private func continuedConversation(isKnownBefore: Bool) throws {
         let home = try rolloutFolder()
         let conversation = UUID().uuidString.lowercased()
         let logs = home.appendingPathComponent(".gemini/antigravity-cli/brain/\(conversation)/.system_generated/logs")
@@ -431,15 +439,22 @@ final class CloudJournalFlowTests: XCTestCase {
             sync(harness, until: "its thread") { task.cloudJournal?.line.taskID != nil }
 
             // `agy --continue`: its conversation is known once its first turn is over.
-            let turns = [AgyTranscript.typed("TYPED", at: Date(timeIntervalSince1970: agy.instance.startedAt - 3600)), AgyTranscript.said("Yesterday's answer."),
-                         AgyTranscript.typed("TYPED"), AgyTranscript.called("run_command", ["CommandLine": "ls"]), AgyTranscript.said("Today's answer.")]
-            try turns.reduce(Data()) { try $0 + JSONSerialization.data(withJSONObject: $1) + Data("\n".utf8) }
-                .write(to: logs.appendingPathComponent("transcript_full.jsonl"))
+            let before = [AgyTranscript.typed("TYPED", at: Date(timeIntervalSince1970: agy.instance.startedAt - 3600)), AgyTranscript.said("Yesterday's answer.")]
+            let today = [AgyTranscript.typed("TYPED"), AgyTranscript.called("run_command", ["CommandLine": "ls"]), AgyTranscript.said("Today's answer.")]
+            @MainActor func write(_ turns: [[String: Any]]) throws {
+                try turns.reduce(Data()) { try $0 + JSONSerialization.data(withJSONObject: $1) + Data("\n".utf8) }
+                    .write(to: logs.appendingPathComponent("transcript_full.jsonl"))
+            }
+            try write(isKnownBefore ? before : before + today)
             let stop = try XCTUnwrap(AgentHookEvent(
                 kind: .agy, payload: ["hookEventName": "Stop", "conversationId": conversation, "cwd": task.cwd],
                 env: ["NIRUX_AGENT_UUID": try XCTUnwrap(column.agentUUID)], now: Date().timeIntervalSince1970, emitterProcess: agy.instance
             ))
             shell.applyAgentHookEvents([try XCTUnwrap(AgentHookCenter.shared.dispatch(stop))])
+            if isKnownBefore {
+                sync(harness, until: "its transcript read") { task.cloudJournal.map { shell.cloudJournalCenter.stepReaders[$0.line.key] != nil } == true }
+                try write(before + today)
+            }
             pty.onProgramStatus?(.init(state: .done, kind: nil, message: nil, agent: .agy))
             sync(harness, until: "the turn it ran") { cloud.entries.contains { $0.type == "message" } }
             XCTAssertEqual(cloud.entries.filter { $0.type == "message" }.map { $0.fields["text"] as? String }, ["Today's answer."])
@@ -455,6 +470,24 @@ final class CloudJournalFlowTests: XCTestCase {
             task.cloudJournal = CloudJournal(server: Self.server, title: task.title, agent: .agy, line: before)
             try show(task, true)
             sync(harness, until: "Claude's thread") { cloud.started.map(\.agent) == ["claude"] && task.cloudJournal?.agent == .claude }
+        }
+    }
+
+    func testClaudeInFrontOfASuspendedAntigravityLeavesItsThread() throws {
+        try withTask(.agy, workerCommand: { $0.command(named: "agy") }) { harness, task, cloud, worker in
+            cloud.version = 7
+            cloud.keepsAgyThreads = true
+            let pty = try XCTUnwrap(task.columns.first?.pty)
+            pty.onProgramStatus?(.init(state: .working, kind: nil, message: nil, agent: .agy))
+            try show(task, true)
+            sync(harness, until: "its thread") { task.cloudJournal?.line.taskID != nil }
+            let thread = task.cloudJournal?.line.taskID
+            pty.sendRaw(Data([26]))
+            harness.waitUntil("the shell in front") { pty.foregroundProcess(snapshot: harness.shownReading()).map { Shell.isShell($0.name) } == true }
+            pty.sendRaw("(" + worker.command(named: "claude") + ")\r")
+            harness.waitUntil("Claude in front") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
+            sync(harness, until: "a heartbeat with Claude in front") { true }
+            XCTAssertEqual(task.cloudJournal?.line.taskID, thread)
         }
     }
 

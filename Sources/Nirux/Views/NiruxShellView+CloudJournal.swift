@@ -380,8 +380,9 @@ extension NiruxShellView {
         guard var reader = found else { return line }
         let readThrough = reader.readAppended(budget: Self.cloudStepBudget)
         // Antigravity hands Nirux no final message: its transcript has it before `done` comes.
-        let said = foreground.interactiveAgent == .agy && readThrough && pty.agyAnswered(foreground.instance)
-            ? reader.parser.takeFinalMessage().flatMap { TurnEndText.excerpt(TranscriptLastMessage.withholdingSecrets($0).text) } : nil
+        let ended = foreground.interactiveAgent == .agy && readThrough && pty.agyTurn?.process == foreground.instance ? pty.agyTurn?.ended : nil
+        let said = ended.flatMap { reader.parser.endTurn(answered: $0 == .done) }
+            .flatMap { TurnEndText.excerpt(TranscriptLastMessage.withholdingSecrets($0).text) }
         let steps = reader.parser.takeSteps(readThrough: readThrough)
         center.stepReaders[line.key] = reader
         let done = line.after(.agent(.did(steps)))
@@ -397,11 +398,12 @@ extension NiruxShellView {
         workspace.cloudJournal?.line = cloudSteps(after: journal.line, of: column, pty: pty, foreground: agy, snapshot: snapshot, in: workspace)
     }
 
-    /// Whether Claude or Codex runs where Antigravity did: the task's thread
-    /// starts over with it.
+    /// Whether Claude or Codex runs where Antigravity did, and it is gone,
+    /// not suspended: the task's thread starts over.
     private func hasLeftAgy(_ task: WorkspaceState, snapshot: ProcessSnapshot) -> Bool {
-        guard let front = taskWorker(task, snapshot: snapshot)?.pty?.foregroundProcess(snapshot: snapshot)?.interactiveAgent else { return false }
-        return [.claude, .codex].contains(front)
+        guard let pty = taskWorker(task, snapshot: snapshot)?.pty, let front = pty.foregroundProcess(snapshot: snapshot)?.interactiveAgent,
+              [.claude, .codex].contains(front) else { return false }
+        return pty.agyTurn?.process.map { !snapshot.contains($0) } ?? true
     }
 
     /// The reader of the transcript of the conversation `agy` runs, for its
@@ -878,13 +880,15 @@ extension NiruxShellView {
     /// Where an agent stands. A phone reads Antigravity's `needs-you` as a
     /// dialog in its terminal (`Digest.hasTerminalDialog`): its turn over,
     /// on its answer or an error, is `idle`.
-    static func cloudStatus(_ state: AgentStatus, of agent: CodingAgent?, for reason: AgentAttentionReason?) -> NiruxCloud.Status {
+    static func cloudStatus(_ state: AgentStatus, of agent: CodingAgent?, in pty: PtySession) -> NiruxCloud.Status {
         switch state {
+        case _ where agent == .agy && pty.agyDialogWaits: return .needsYou
         case .working: return .working
         case .idle: return .idle
         case .needsAttention:
             guard agent == .agy else { return .needsYou }
-            switch reason {
+            switch pty.agentAttentionReason {
+            // Only `blocked` gives a `message`: a kind of wait Nirux doesn't know, or a sign-in.
             case .permission, .question, .message: return .needsYou
             default: return .idle
             }
@@ -894,7 +898,7 @@ extension NiruxShellView {
     private func cloudAgentEvents(
         of column: ColumnState?, pty: PtySession, foreground: ForegroundProcess, at stops: [NiruxCloud.Runner.Stop]
     ) -> [NiruxCloud.Runner.Event] {
-        let status = Self.cloudStatus(pty.cachedAgentState, of: foreground.interactiveAgent, for: pty.agentAttentionReason)
+        let status = Self.cloudStatus(pty.cachedAgentState, of: foreground.interactiveAgent, in: pty)
         let session = column?.confirmedClaudeSessionID(foregroundProcess: foreground).map { [NiruxCloud.Runner.Event.session($0)] } ?? []
         return [.waits(at: stops), .status(status)] + session
     }

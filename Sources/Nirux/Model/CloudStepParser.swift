@@ -143,10 +143,10 @@ struct CloudStepParser: TranscriptLineParser {
         }
     }
 
-    /// What the agent ended its turn on, once; what it wrote before that
-    /// since its last call becomes steps.
-    mutating func takeFinalMessage() -> String? {
-        guard let final = unsent.popLast() else { return nil }
+    /// The turn is over. What the agent ended it on, once, when it answered;
+    /// the rest of what it wrote since its last call becomes steps.
+    mutating func endTurn(answered: Bool) -> String? {
+        let final = answered ? unsent.popLast() : nil
         sayUnsent()
         return final
     }

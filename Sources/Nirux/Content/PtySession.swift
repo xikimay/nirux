@@ -864,11 +864,12 @@ final class PtySession: @unchecked Sendable {
         return worked.process.map { $0 == process } ?? (process.startedAt <= worked.at)
     }
 
-    /// Whether the last turn of `agy`, the column's, ended on its answer:
-    /// not stopped with Esc, nor failed.
-    func agyAnswered(_ agy: ProcessInstance) -> Bool {
-        state.machine.agyTurn.map { $0.process == agy && $0.ended == .done } ?? false
-    }
+    /// The last turn this terminal's `agy` ran (`AgentStatusMachine.agyTurn`).
+    var agyTurn: AgentStatusMachine.AgyTurn? { state.machine.agyTurn }
+
+    /// Whether a dialog of `agy` waits for a key that answers it: an arrow
+    /// moves in it and leaves it open.
+    var agyDialogWaits: Bool { state.machine.agyAnswering }
 
     /// See `AgentStatusMachine.agyFacts`.
     func agyFacts(_ agy: ForegroundProcess?, now: TimeInterval) -> String {
