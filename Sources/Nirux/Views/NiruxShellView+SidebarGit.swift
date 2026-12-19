@@ -717,6 +717,7 @@ extension NiruxShellView {
         wireThread(workspace)
         workspace.onProgramTurnOver = { [weak self, weak workspace] in
             DispatchQueue.main.async { [weak self, weak workspace] in
+                if let workspace { self?.journalAgyTurnEnd(in: workspace) }
                 self?.typeMissionMessages()
                 if workspace?.isResident == true { self?.checkAgentWakes() }
             }

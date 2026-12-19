@@ -18,14 +18,19 @@ struct CloudStepParser: TranscriptLineParser {
     /// message drops what came before it, so one read from its start keeps
     /// its latest turn's.
     private var catchesUp = false
+    /// Antigravity: when its process began, to the second as its transcript
+    /// dates a step. A conversation it took up holds turns from before.
+    private var turnsSince = Date.distantPast
+    private var isInEarlierTurn = true
     private var cwd: String?
     private var home: String?
 
     init() {}
 
-    init(agent: CodingAgent = .claude, cwd: String?, home: String?) {
+    init(agent: CodingAgent = .claude, cwd: String?, home: String?, turnsSince: TimeInterval = 0) {
         self.agent = agent
         catchesUp = agent != .claude
+        self.turnsSince = Date(timeIntervalSince1970: turnsSince.rounded(.down))
         self.cwd = cwd
         self.home = home
     }
@@ -110,7 +115,9 @@ struct CloudStepParser: TranscriptLineParser {
         switch object["type"] as? String {
         case "USER_INPUT":
             if catchesUp { (steps, unsent) = ([], []) } else { sayUnsent() }
-        case "PLANNER_RESPONSE":
+            let typedAt = (object["created_at"] as? String).flatMap { try? Date($0, strategy: .iso8601) }
+            isInEarlierTurn = typedAt.map { $0 < turnsSince } ?? true
+        case "PLANNER_RESPONSE" where !isInEarlierTurn:
             if let text = object["content"] as? String, !text.isEmpty { unsent.append(text) }
             for call in object["tool_calls"] as? [[String: Any]] ?? [] {
                 guard let name = call["name"] as? String else { continue }
@@ -127,6 +134,9 @@ struct CloudStepParser: TranscriptLineParser {
         case "run_command": ("Bash", ["command": args["CommandLine"] as? String ?? ""])
         case "read_file": ("Read", ["file_path": args["Path"] as? String ?? ""])
         case "edit_file": ("Edit", ["file_path": args["Path"] as? String ?? ""])
+        case "write_file": ("Write", ["file_path": args["Path"] as? String ?? ""])
+        case "search_web": ("WebSearch", ["query": args["query"] as? String ?? ""])
+        case "call_mcp_tool": ("mcp__\(args["ServerName"] as? String ?? "")__\(args["ToolName"] as? String ?? "")", [:])
         case "invoke_subagent": ("Agent", ["description": args["Role"] as? String ?? ""])
         case "ask_question": ("AskUserQuestion", args)
         default: (name, [:])
