@@ -373,7 +373,7 @@ enum LearnedRules {
     /// there is none; why not when they can't read it (past 1 MB, not a
     /// regular file, not UTF-8), and no rule can go in.
     static func readForAdding(at url: URL) -> (text: String, problem: String?) {
-        switch BoardConfigStore.read(url.resolvingSymlinksInPath(), maxBytes: SpaceBrief.maxFileBytes) {
+        switch RegularFileRead.read(url.resolvingSymlinksInPath(), maxBytes: SpaceBrief.maxFileBytes) {
         case .missing:
             return ("", nil)
         case .data(let data):

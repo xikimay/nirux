@@ -14,8 +14,8 @@ extension NiruxShellView {
     /// keeps a multi-line text in one word.
     static func claudeAppendSystemPromptArguments(briefFile: String, shell: String) -> [String] {
         switch (shell as NSString).lastPathComponent {
-        case "tcsh", "csh": return [Self.shellQuotedArgument("--append-system-prompt-file=" + briefFile)]
-        default: return ["--append-system-prompt", "\"$(command cat \(Self.shellQuotedArgument(briefFile)))\""]
+        case "tcsh", "csh": return [("--append-system-prompt-file=" + briefFile).shellQuoted]
+        default: return ["--append-system-prompt", "\"$(command cat \(briefFile.shellQuoted))\""]
         }
     }
 
@@ -24,7 +24,7 @@ extension NiruxShellView {
     /// inline: the shell reads the one-line file. `command cat` skips a user's
     /// `cat` alias or function. Nil for tcsh and csh, which lack `$(…)`.
     static func codexDeveloperInstructionsOverride(briefFile: String, shell: String) -> String? {
-        let read = "command cat \(Self.shellQuotedArgument(briefFile))"
+        let read = "command cat \(briefFile.shellQuoted)"
         switch (shell as NSString).lastPathComponent {
         case "tcsh", "csh": return nil
         // fish before 3.4 has no `$(…)`; `(…)` works in every version.

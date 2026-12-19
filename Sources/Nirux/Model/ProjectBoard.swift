@@ -418,15 +418,10 @@ extension ProjectBoard {
         }
     }
 
-    /// Whether `path` is `root` or inside it. Both comparable.
-    static func contains(_ root: String, _ path: String) -> Bool {
-        path == root || path.hasPrefix(root.hasSuffix("/") ? root : root + "/")
-    }
-
     /// The index of the root holding `path`, the innermost one when they
     /// nest (a worktree inside the main checkout).
     static func innermost(of roots: [String], holding path: String) -> Int? {
-        roots.indices.filter { contains(roots[$0], path) }.max { roots[$0].count < roots[$1].count }
+        roots.indices.filter { path.isInside(roots[$0]) }.max { roots[$0].count < roots[$1].count }
     }
 
     /// The newest pull request of each head branch.

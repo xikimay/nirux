@@ -120,7 +120,7 @@ extension GitWorktree {
         let info = URL(fileURLWithPath: commonDir).appendingPathComponent("info", isDirectory: true)
         let file = info.appendingPathComponent("exclude")
         let existing: String
-        switch BoardConfigStore.read(file, maxBytes: SpaceBrief.maxFileBytes) {
+        switch RegularFileRead.read(file, maxBytes: SpaceBrief.maxFileBytes) {
         case .missing: existing = ""
         case .data(let data):
             guard let text = String(bytes: data, encoding: .utf8) else { return false }

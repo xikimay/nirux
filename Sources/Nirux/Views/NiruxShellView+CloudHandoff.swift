@@ -755,7 +755,7 @@ extension NiruxShellView {
     }
 
     static func onlineNotice(_ server: URL) -> String {
-        "printf '%s\\n' " + shellQuotedArgument("This task runs on Nirux Cloud (\(CloudSettingsPane.name(server))). Resume Here brings it back.")
+        "printf '%s\\n' " + "This task runs on Nirux Cloud (\(CloudSettingsPane.name(server))). Resume Here brings it back.".shellQuoted
     }
 
     nonisolated static func detached<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {

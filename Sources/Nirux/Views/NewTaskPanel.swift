@@ -322,7 +322,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     static let newProjectTag = 6
 
     private let content = NewTaskContentView()
-    private let descriptionBox = NewTaskFlippedView()
+    private let descriptionBox = FlippedView()
     private let descriptionScroll = NSScrollView()
 
     private static let width: CGFloat = 620
@@ -1654,13 +1654,9 @@ final class NewTaskSheet: NSPanel {
     }
 }
 
-private class NewTaskFlippedView: NSView {
-    override var isFlipped: Bool { true }
-}
-
 /// Takes a folder or a GitHub link dropped on the sheet, outside the
 /// description, which keeps its own drops.
-private final class NewTaskContentView: NewTaskFlippedView {
+private final class NewTaskContentView: FlippedView {
     var onDropProject: ((NewProject.Source) -> Void)?
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {

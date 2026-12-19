@@ -118,7 +118,7 @@ enum RealStateGuard {
     /// bundle would point them at itself.
     static func isolatedLaunchCommand(executablePath: String) -> String {
         #"NIRUX_STATE_DIR="${TMPDIR:-/tmp}/nirux-dev" NIRUX_SKIP_HOOK_INSTALL=1 "#
-            + AgentHookInstaller.shellQuoted(executablePath)
+            + executablePath.shellQuoted
     }
 
     /// Says on stderr why this copy won't start, and in an alert too when

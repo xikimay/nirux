@@ -333,12 +333,11 @@ final class ColumnState {
 
     var isBranchReview: Bool { branchReview != nil }
 
-    /// Escape a file path for safe pasting into a shell.
-    private static func shellEscape(_ path: String) -> String {
-        if path.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "/" || $0 == "." || $0 == "-" || $0 == "_" }) {
-            return path
-        }
-        return "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    /// Escape a file path for safe pasting into a shell. Read by scalar: one
+    /// `Character` can hold a letter and a `;`.
+    static func shellEscape(_ path: String) -> String {
+        let plain = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "/.-_"))
+        return path.unicodeScalars.allSatisfy(plain.contains) ? path : path.shellQuoted
     }
 
     convenience init(cwd: String, environment: [String: String] = [:]) {
@@ -504,10 +503,9 @@ final class ColumnState {
     static func commandShell(_ command: String, userShell: String = PtySession.defaultShell) -> ShellLine {
         let loginFlagOnly = Shell.loginFlagOnly.contains((userShell as NSString).lastPathComponent)
         let runner = loginFlagOnly ? "/bin/zsh" : userShell
-        let quotedShell = "'" + userShell.replacingOccurrences(of: "'", with: "'\\''") + "'"
         return ShellLine(
             program: runner,
-            arguments: ["-i", "-l", "-c", direnvHook(of: runner) + command + "; exec \(quotedShell)" + (loginFlagOnly ? " -l" : " -i -l")]
+            arguments: ["-i", "-l", "-c", direnvHook(of: runner) + command + "; exec \(userShell.shellQuoted)" + (loginFlagOnly ? " -l" : " -i -l")]
         )
     }
 
@@ -932,7 +930,7 @@ final class ColumnState {
         else { return nil }
         let root = (repositoryRoot as NSString).resolvingSymlinksInPath
         let folder = (cwd as NSString).resolvingSymlinksInPath
-        guard folder == root || folder.hasPrefix(root.hasSuffix("/") ? root : root + "/") else { return nil }
+        guard folder.isInside(root) else { return nil }
         return claudeAccount.onNiruxAccount
     }
 

@@ -10,7 +10,7 @@ import AppKit
 final class SessionHistoryPanel: NSObject {
     typealias PlanResult = Result<AgentSessionResume.Plan, AgentSessionResume.Unavailable>
 
-    static let panelSize = NSSize(width: 720, height: 480)
+    private static let panelSize = NSSize(width: 720, height: 480)
     static let placeholder = "Filter sessions…"
     static let openTitle = "Open"
     static let endedTitle = "Ended"
@@ -24,14 +24,18 @@ final class SessionHistoryPanel: NSObject {
         case row(Int)
     }
 
-    private var panel: NSPanel?
-    private(set) var searchField: NSTextField?
-    private(set) var pullRequestControl: NSSegmentedControl?
-    private(set) var agentControl: NSSegmentedControl?
-    private(set) var tableView: NSTableView?
-    private(set) var actionLabel: NSTextField?
-    private(set) var detailLabel: NSTextField?
-    private(set) var resumeButton: NSButton?
+    private let searchWindow: SearchPanelWindow
+    let pullRequestControl = NSSegmentedControl(
+        labels: ["All", "With PR", "No PR"], trackingMode: .selectOne, target: nil, action: #selector(reload)
+    )
+    let agentControl = NSSegmentedControl(
+        labels: ["All Agents"] + SessionHistory.agents.map(\.name), trackingMode: .selectOne, target: nil, action: #selector(reload)
+    )
+    let actionLabel = NSTextField(labelWithString: "")
+    let detailLabel = NSTextField(labelWithString: "")
+    let resumeButton = NSButton(title: "Resume", target: nil, action: #selector(commit))
+    var searchField: NSTextField { searchWindow.field }
+    var tableView: NSTableView { searchWindow.table }
 
     private(set) var rows: [SessionHistoryRow] = []
     private(set) var items: [Item] = []
@@ -48,15 +52,77 @@ final class SessionHistoryPanel: NSObject {
     private var planProvider: (AgentSessionRecord, @escaping @MainActor @Sendable (PlanResult) -> Void) -> Void = { _, _ in }
     private var onPick: (SessionHistoryRow) -> Void = { _ in }
 
-    private var keyMonitor: Any?
-    private var clickMonitor: Any?
-
-    var isVisible: Bool { panel?.isVisible == true }
+    var isVisible: Bool { searchWindow.isVisible }
 
     /// The selected row; nil on none.
     var selectedRow: SessionHistoryRow? {
-        guard let table = tableView, case .row(let index)? = items[safe: table.selectedRow] else { return nil }
+        guard case .row(let index)? = items[safe: tableView.selectedRow] else { return nil }
         return rows[safe: index]
+    }
+
+    override init() {
+        let size = Self.panelSize
+        let footerHeight: CGFloat = 48
+        for control in [pullRequestControl, agentControl] {
+            // The keyboard stays in the field, whatever is clicked.
+            control.refusesFirstResponder = true
+            control.selectedSegmentBezelColor = Theme.Color.accent
+            control.controlSize = .small
+            control.font = Theme.Font.caption
+            control.sizeToFit()
+        }
+        // The field, then the filters, at the top.
+        let headerHeight = SearchPanelWindow.fieldRowHeight + pullRequestControl.frame.height + 2 * Theme.Space.sm
+        searchWindow = SearchPanelWindow(
+            size: size, icon: Theme.Symbol.sessionHistory, placeholder: Self.placeholder,
+            tableInsets: (top: headerHeight, bottom: footerHeight + 1),
+            colors: SearchPanelWindow.Colors(
+                background: Theme.Color.base, border: Theme.Color.lineStrong, fieldRow: Theme.Color.fillHover,
+                line: Theme.Color.line, text: Theme.Color.textPrimary
+            )
+        )
+        super.init()
+        for (control, x) in [(pullRequestControl, Theme.Space.lg), (agentControl, size.width / 2)] {
+            control.target = self
+            control.frame.origin = NSPoint(
+                x: x, y: size.height - SearchPanelWindow.fieldRowHeight - control.frame.height - Theme.Space.sm
+            )
+            searchWindow.content.addSubview(control)
+        }
+        searchWindow.addLine(at: size.height - headerHeight)
+
+        // What Return does, at the bottom.
+        resumeButton.target = self
+        resumeButton.bezelStyle = .rounded
+        resumeButton.controlSize = .regular
+        resumeButton.sizeToFit()
+        resumeButton.frame.size.width = max(resumeButton.frame.width, 96)
+        resumeButton.frame.origin = NSPoint(
+            x: size.width - Theme.Space.lg - resumeButton.frame.width, y: (footerHeight - resumeButton.frame.height) / 2
+        )
+        searchWindow.content.addSubview(resumeButton)
+        let textWidth = resumeButton.frame.minX - 2 * Theme.Space.lg
+        actionLabel.font = Theme.Font.bodyEmphasized
+        actionLabel.textColor = Theme.Color.textPrimary
+        actionLabel.lineBreakMode = .byTruncatingMiddle
+        actionLabel.frame = NSRect(x: Theme.Space.lg, y: 24, width: textWidth, height: 16)
+        searchWindow.content.addSubview(actionLabel)
+        detailLabel.font = Theme.Font.caption
+        detailLabel.textColor = Theme.Color.textSecondary
+        detailLabel.lineBreakMode = .byTruncatingTail
+        detailLabel.frame = NSRect(x: Theme.Space.lg, y: 7, width: textWidth, height: 15)
+        searchWindow.content.addSubview(detailLabel)
+        searchWindow.addLine(at: footerHeight)
+
+        searchField.delegate = self
+        tableView.refusesFirstResponder = true
+        tableView.allowsEmptySelection = false
+        // A floating header would draw over the rows under it.
+        tableView.floatsGroupRows = false
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.target = self
+        tableView.doubleAction = #selector(tableDoubleClicked)
     }
 
     /// Shows `rows` over `window`, filters cleared. `plan` reads where a
@@ -73,33 +139,25 @@ final class SessionHistoryPanel: NSObject {
         generation += 1
         plans = [:]
         plansReading = []
-        if panel == nil { createPanel() }
-        guard let panel, let searchField else { return }
         searchField.stringValue = ""
-        pullRequestControl?.selectedSegment = 0
-        agentControl?.selectedSegment = 0
+        pullRequestControl.selectedSegment = 0
+        agentControl.selectedSegment = 0
 
-        let frame = window.frame
-        panel.setFrame(
-            NSRect(
-                x: frame.origin.x + (frame.width - Self.panelSize.width) / 2,
-                y: frame.origin.y + frame.height * 0.55,
-                width: Self.panelSize.width,
-                height: Self.panelSize.height
-            ),
-            display: true
+        searchWindow.show(
+            over: window,
+            onKey: { [weak self] event in
+                guard let self else { return event }
+                return handleKey(event)
+            },
+            onClickOutside: { [weak self] in self?.dismiss() }
         )
-        installMonitors()
-        panel.makeKeyAndOrderFront(nil)
-        panel.makeFirstResponder(searchField)
         reload()
     }
 
     func dismiss() {
         pendingPlan?.cancel()
         pendingPlan = nil
-        removeMonitors()
-        panel?.orderOut(nil)
+        searchWindow.close()
     }
 
     // MARK: - Rows
@@ -108,9 +166,9 @@ final class SessionHistoryPanel: NSObject {
         let pullRequests: [AgentSessionLedger.Query.PullRequestFilter] = [.any, .with, .without]
         let agents = [nil] + SessionHistory.agents
         return SessionHistoryFilter(
-            text: searchField?.stringValue ?? "",
-            pullRequest: pullRequests[safe: pullRequestControl?.selectedSegment ?? 0] ?? .any,
-            agent: agents[safe: agentControl?.selectedSegment ?? 0] ?? nil
+            text: searchField.stringValue,
+            pullRequest: pullRequests[safe: pullRequestControl.selectedSegment] ?? .any,
+            agent: agents[safe: agentControl.selectedSegment] ?? nil
         )
     }
 
@@ -121,7 +179,7 @@ final class SessionHistoryPanel: NSObject {
         let ended = rows.indices.filter { !rows[$0].isOpen }
         items = (open.isEmpty ? [] : [.header(Self.openTitle)] + open.map(Item.row))
             + (ended.isEmpty ? [] : [.header(Self.endedTitle)] + ended.map(Item.row))
-        tableView?.reloadData()
+        tableView.reloadData()
         if let first = items.firstIndex(where: { if case .row = $0 { return true } else { return false } }) {
             select(item: first)
         } else {
@@ -130,16 +188,13 @@ final class SessionHistoryPanel: NSObject {
     }
 
     private func select(item index: Int) {
-        guard let table = tableView else { return }
-        table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
-        table.scrollRowToVisible(index)
+        searchWindow.select(row: index)
         updateFooter()
     }
 
     /// The row `step` rows above or below the selected one, headers skipped.
     private func moveSelection(by step: Int) {
-        guard let table = tableView else { return }
-        var index = table.selectedRow + step
+        var index = tableView.selectedRow + step
         while let item = items[safe: index] {
             if case .row = item { return select(item: index) }
             index += step
@@ -150,27 +205,27 @@ final class SessionHistoryPanel: NSObject {
 
     private func updateFooter() {
         guard let row = selectedRow else {
-            actionLabel?.stringValue = rows.isEmpty
+            actionLabel.stringValue = rows.isEmpty
                 ? allRows.isEmpty ? "No sessions in this space" : "No matching sessions"
                 : ""
-            detailLabel?.stringValue = ""
-            detailLabel?.toolTip = nil
-            resumeButton?.isEnabled = false
+            detailLabel.stringValue = ""
+            detailLabel.toolTip = nil
+            resumeButton.isEnabled = false
             return
         }
         let plan = plans[row.record.key]
         if !row.isOpen, plan == nil { schedulePlan(for: row.record) }
         let outcome = SessionHistory.outcome(of: row, plan: plan) { $0.abbreviatedPath() }
-        actionLabel?.stringValue = outcome.isPossible ? "↩ " + outcome.action : outcome.action
-        detailLabel?.stringValue = (outcome.isWarning ? outcome.detail?.asWarning : outcome.detail) ?? ""
+        actionLabel.stringValue = outcome.isPossible ? "↩ " + outcome.action : outcome.action
+        detailLabel.stringValue = (outcome.isWarning ? outcome.detail?.asWarning : outcome.detail) ?? ""
         // A long warning is cut: all of it on hover, and in the question.
-        detailLabel?.toolTip = outcome.detail
+        detailLabel.toolTip = outcome.detail
         // A warning, not a wait on the user: never amber.
-        detailLabel?.textColor = outcome.isWarning
+        detailLabel.textColor = outcome.isWarning
             ? .niruxWarning
             : outcome.isPossible ? Theme.Color.textSecondary : Theme.Color.error
-        resumeButton?.title = row.isOpen ? "Go To" : "Resume"
-        resumeButton?.isEnabled = outcome.isPossible
+        resumeButton.title = row.isOpen ? "Go To" : "Resume"
+        resumeButton.isEnabled = outcome.isPossible
     }
 
     private func schedulePlan(for record: AgentSessionRecord) {
@@ -194,197 +249,28 @@ final class SessionHistoryPanel: NSObject {
     // MARK: - Picking
 
     @objc private func commit() {
-        guard let row = selectedRow, resumeButton?.isEnabled == true else { return NSSound.beep() }
+        guard let row = selectedRow, resumeButton.isEnabled else { return NSSound.beep() }
         dismiss()
         onPick(row)
     }
 
     @objc private func tableDoubleClicked() {
-        guard let table = tableView, table.clickedRow >= 0, case .row = items[safe: table.clickedRow] else { return }
-        select(item: table.clickedRow)
+        guard case .row = items[safe: tableView.clickedRow] else { return }
+        select(item: tableView.clickedRow)
         commit()
     }
 
     // MARK: - Keys and clicks
 
-    private func installMonitors() {
-        removeMonitors()
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self else { return event }
-            return self.handleKey(event)
-        }
-        clickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
-            guard let self, let panel = self.panel else { return event }
-            if event.window !== panel { self.dismiss() }
-            return event
-        }
-    }
-
-    private func removeMonitors() {
-        if let monitor = keyMonitor { NSEvent.removeMonitor(monitor); keyMonitor = nil }
-        if let monitor = clickMonitor { NSEvent.removeMonitor(monitor); clickMonitor = nil }
-    }
-
     private func handleKey(_ event: NSEvent) -> NSEvent? {
-        guard event.window === panel else { return event }
-        // An input method composing in the field keeps its keys.
-        if (searchField?.currentEditor() as? NSTextView)?.hasMarkedText() == true { return event }
-        switch event.keyCode {
-        case 0x35: // Escape
-            dismiss()
-            return nil
-        case 0x24, 0x4C: // Return / Enter
-            commit()
-            return nil
-        case 0x7E: // Up
-            moveSelection(by: -1)
-            return nil
-        case 0x7D: // Down
-            moveSelection(by: 1)
-            return nil
-        default:
-            return event
+        guard event.window === searchWindow.panel, !searchWindow.isComposing else { return event }
+        switch SearchPanelWindow.Key(event) {
+        case .cancel: dismiss()
+        case .commit: commit()
+        case .move(let step): moveSelection(by: step)
+        case nil: return event
         }
-    }
-
-    // MARK: - Panel construction
-
-    private func createPanel() {
-        let size = Self.panelSize
-        let panel = NSPanel(
-            contentRect: NSRect(origin: .zero, size: size),
-            styleMask: [.titled, .fullSizeContentView],
-            backing: .buffered, defer: false
-        )
-        panel.titlebarAppearsTransparent = true
-        panel.titleVisibility = .hidden
-        panel.isMovable = false
-        panel.level = .floating
-        panel.backgroundColor = .clear
-        panel.isOpaque = false
-        panel.hasShadow = true
-        panel.appearance = Theme.appearance
-        panel.becomesKeyOnlyIfNeeded = false
-        panel.isReleasedWhenClosed = false
-
-        let background = NSView(frame: NSRect(origin: .zero, size: size))
-        background.wantsLayer = true
-        background.layer?.cornerRadius = Theme.Radius.panel
-        background.layer?.backgroundColor = Theme.Color.base.cgColor
-        background.layer?.borderWidth = 1
-        background.layer?.borderColor = Theme.Color.lineStrong.cgColor
-        background.layer?.masksToBounds = true
-
-        // The field, then the filters, at the top.
-        let fieldRow = NSView(frame: NSRect(x: 0, y: size.height - 44, width: size.width, height: 44))
-        fieldRow.wantsLayer = true
-        fieldRow.layer?.backgroundColor = Theme.Color.fillHover.cgColor
-        fieldRow.addSubview(PaletteIconView(
-            .symbol(Theme.Symbol.sessionHistory), frame: NSRect(x: 14, y: 10, width: 24, height: 24)
-        ))
-        let field = NSTextField()
-        field.font = Theme.Font.input
-        field.textColor = Theme.Color.textPrimary
-        field.backgroundColor = .clear
-        field.isBezeled = false
-        field.focusRingType = .none
-        field.drawsBackground = false
-        field.placeholderString = Self.placeholder
-        field.frame = NSRect(x: 42, y: 10, width: size.width - 56, height: 24)
-        field.delegate = self
-        fieldRow.addSubview(field)
-        background.addSubview(fieldRow)
-
-        let pullRequests = NSSegmentedControl(
-            labels: ["All", "With PR", "No PR"], trackingMode: .selectOne, target: self, action: #selector(reload)
-        )
-        let agents = NSSegmentedControl(
-            labels: ["All Agents"] + SessionHistory.agents.map(\.name), trackingMode: .selectOne, target: self, action: #selector(reload)
-        )
-        for (control, x) in [(pullRequests, Theme.Space.lg), (agents, size.width / 2)] {
-            // The keyboard stays in the field, whatever is clicked.
-            control.refusesFirstResponder = true
-            control.selectedSegmentBezelColor = Theme.Color.accent
-            control.controlSize = .small
-            control.font = Theme.Font.caption
-            control.sizeToFit()
-            control.frame.origin = NSPoint(x: x, y: size.height - 44 - control.frame.height - Theme.Space.sm)
-            background.addSubview(control)
-        }
-        let filtersBottom = size.height - 44 - pullRequests.frame.height - 2 * Theme.Space.sm
-
-        let separator = NSView(frame: NSRect(x: 0, y: filtersBottom, width: size.width, height: 1))
-        separator.wantsLayer = true
-        separator.layer?.backgroundColor = Theme.Color.line.cgColor
-        background.addSubview(separator)
-
-        // What Return does, at the bottom.
-        let footerHeight: CGFloat = 48
-        let button = NSButton(title: "Resume", target: self, action: #selector(commit))
-        button.bezelStyle = .rounded
-        button.controlSize = .regular
-        button.sizeToFit()
-        button.frame.size.width = max(button.frame.width, 96)
-        button.frame.origin = NSPoint(
-            x: size.width - Theme.Space.lg - button.frame.width, y: (footerHeight - button.frame.height) / 2
-        )
-        background.addSubview(button)
-        let textWidth = button.frame.minX - 2 * Theme.Space.lg
-        let action = NSTextField(labelWithString: "")
-        action.font = Theme.Font.bodyEmphasized
-        action.textColor = Theme.Color.textPrimary
-        action.lineBreakMode = .byTruncatingMiddle
-        action.frame = NSRect(x: Theme.Space.lg, y: 24, width: textWidth, height: 16)
-        background.addSubview(action)
-        let detail = NSTextField(labelWithString: "")
-        detail.font = Theme.Font.caption
-        detail.textColor = Theme.Color.textSecondary
-        detail.lineBreakMode = .byTruncatingTail
-        detail.frame = NSRect(x: Theme.Space.lg, y: 7, width: textWidth, height: 15)
-        background.addSubview(detail)
-        let footerLine = NSView(frame: NSRect(x: 0, y: footerHeight, width: size.width, height: 1))
-        footerLine.wantsLayer = true
-        footerLine.layer?.backgroundColor = Theme.Color.line.cgColor
-        background.addSubview(footerLine)
-
-        let scroll = NSScrollView(frame: NSRect(
-            x: 0, y: footerHeight + 1, width: size.width, height: filtersBottom - footerHeight - 1
-        ))
-        scroll.hasVerticalScroller = true
-        scroll.drawsBackground = false
-        let table = NSTableView()
-        table.refusesFirstResponder = true
-        table.allowsEmptySelection = false
-        // A floating header would draw over the rows under it.
-        table.floatsGroupRows = false
-        table.headerView = nil
-        table.backgroundColor = .clear
-        table.gridStyleMask = []
-        table.intercellSpacing = NSSize(width: 0, height: 0)
-        table.rowSizeStyle = .custom
-        table.selectionHighlightStyle = .regular
-        table.allowsMultipleSelection = false
-        table.style = .plain
-        table.dataSource = self
-        table.delegate = self
-        table.target = self
-        table.doubleAction = #selector(tableDoubleClicked)
-        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("session"))
-        column.resizingMask = .autoresizingMask
-        column.width = size.width
-        table.addTableColumn(column)
-        scroll.documentView = table
-        background.addSubview(scroll)
-
-        panel.contentView = background
-        self.panel = panel
-        searchField = field
-        pullRequestControl = pullRequests
-        agentControl = agents
-        tableView = table
-        actionLabel = action
-        detailLabel = detail
-        resumeButton = button
+        return nil
     }
 }
 

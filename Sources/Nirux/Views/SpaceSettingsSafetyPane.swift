@@ -350,7 +350,7 @@ extension SpaceSettingsSafetyPane {
         rows.orientation = .vertical
         rows.alignment = .leading
         fillWidth(rows)
-        let document = SafetyFlippedView()
+        let document = FlippedView()
         document.translatesAutoresizingMaskIntoConstraints = false
         rows.translatesAutoresizingMaskIntoConstraints = false
         document.addSubview(rows)
@@ -379,9 +379,4 @@ extension SpaceSettingsSafetyPane {
     fileprivate static func fillWidth(_ rows: NSStackView) {
         for row in rows.arrangedSubviews { row.widthAnchor.constraint(equalTo: rows.widthAnchor).isActive = true }
     }
-}
-
-/// A scrolled list's document: rows from the top.
-private final class SafetyFlippedView: NSView {
-    override var isFlipped: Bool { true }
 }
