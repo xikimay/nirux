@@ -475,7 +475,11 @@ extension NiruxShellView {
            decision.spaceID != lead.profileID {
             decision = decideSpace(identity: nil, parentWorkspaceID: lead.id, startedFromSpaceID: lead.profileID)
         }
-        let childWorkspaceID = request.productStart?.workspace ?? UUID().uuidString
+        // The space picked on the iPhone, whose sharing the user agreed to.
+        if request.phoneStart != nil, decision.spaceID != request.projectID {
+            decision = decideSpace(identity: nil, parentWorkspaceID: nil, startedFromSpaceID: request.projectID)
+        }
+        let childWorkspaceID = request.productStart?.workspace ?? request.phoneStart?.asked.id.uuidString ?? UUID().uuidString
         let childAgentUUID = UUID().uuidString
         // The branch, or the folder's name as it was made.
         let label = created.checkedOutBranch ?? created.folderName ?? request.name
@@ -518,6 +522,9 @@ extension NiruxShellView {
         )
         if let born = workspaces.first(where: { $0.id == childWorkspaceID }) {
             recordRequest(request, of: born, bornAt: bornAt)
+            if let start = request.phoneStart, let agent = NiruxCloud.Agent(rawValue: request.agent.rawValue) {
+                born.cloudJournal = CloudJournal(server: start.server, title: title, agent: agent, line: .init(key: start.asked.id), cwd: born.cwd)
+            }
             playTaskBirth(of: born)
         }
         if let task = request.productStart?.task ?? request.inheritedProduct ?? request.product?.id, decision.spaceID == request.projectID {
@@ -544,7 +551,7 @@ extension NiruxShellView {
         // started in the tasks folder, where the hint applies.
         // The cheap checks first: the settings are read only for such a task.
         if case .folder(let parent, _, _) = request.place, created.folderName != nil, request.agent == .claude,
-           !request.startedByLead, request.parentWorkspaceID == nil {
+           request.opensInFront, request.parentWorkspaceID == nil {
             let settings = Persistence.load()?.settings
             if settings?.startedFolderTask != true, parent == tasksFolder(settings).path {
                 _ = Persistence.updateSettings(liveLayout: persistedState()) { $0.startedFolderTask = true }
@@ -555,7 +562,9 @@ extension NiruxShellView {
         let gitWarning = created.gitWarning.map {
             "git reported a problem: the worktree may be incomplete.\n\n" + NewTaskPanel.lastLines(of: $0, maxLines: 12)
         }
-        if let handoverError = created.handoverError {
+        if request.phoneStart != nil {
+            if let gitWarning { tellOfPhoneStart("“\(label)”: \(gitWarning)", workspaceID: childWorkspaceID) }
+        } else if let handoverError = created.handoverError {
             NSLog("[NewTask] Handover not written in \(created.workingDirectory): \(handoverError)")
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(created.handover, forType: .string)
@@ -662,6 +671,9 @@ extension NiruxShellView {
                     Self.offMain({ GitWorktree.fetch(branch: remote, repoRoot: target.repository) }) {
                         continuation.resume(returning: $0)
                     }
+                }
+                if let start = request.phoneStart, !cloudStartOffer(on: start.server).takes(start.asked) {
+                    return completion(request, .failed("This Mac stopped taking sessions from iPhones there."))
                 }
                 if let error { return completion(request, .fetchFailed(error)) }
             }

@@ -31,7 +31,7 @@ To replace the token, type the new Client ID and Client Secret and click Connect
 
 - The Client ID and the Client Secret stay in your login Keychain, under "Nirux Cloud service token". Nirux never writes them to its settings, its logs, or an agent's environment. The fields never show them again; empty, Connect keeps the saved ones.
 - They go only to the server you set, with each request. Nirux doesn't follow redirects, so a token that Access refuses never reaches Access's sign-in page. It keeps no cookie or cache from an earlier answer either: each request gets in on its own token.
-- Connecting and testing send one request each, for the list of tasks. Nothing else is sent until you send a task, or turn on Show tasks in Nirux Cloud for a space, or Show all my spaces (below).
+- Connecting and testing send one request each, for the list of tasks. Nothing else is sent until you send a task, or turn on Show tasks in Nirux Cloud for a space, or Show all my spaces, or Let paired iPhones start sessions (below).
 
 ## Show the tasks of a space
 
@@ -118,6 +118,16 @@ If the Mac hasn’t offered delivery for two minutes, the thread stays readable 
 Turn sharing off to block new delivery on the Mac immediately. The phone loses server access when the server receives the withdrawal. Offline withdrawals retry when the Mac can contact that server again. A paste already underway can leave text at the prompt, and a message already handed to the CLI cannot be recalled. Check the original session if delivery is uncertain.
 
 A temporary switch away from the Lead can resume on the same process. Stopping or replacing the Lead, changing servers or relaunching Nirux requires a fresh approval. Reopening starts a new thread under the same star. Unsent drafts and their photos remain isolated on this iPhone under the original pairing and journal. The new thread cannot read or send them. Find them under **… › Drafts › Closed threads**, where you can copy the text or delete the draft, but not send it. A message that may not have arrived shows there too, as does an answer sent without a receipt, with what this iPhone last knew of it. **Message declined** never reached the agent. **Delivery unconfirmed** was sent without a receipt. **Still queued when last read** may have reached the Mac since: a closed thread can’t be read again. Check the Mac before writing one of the last two again.
+
+### Start a session from a paired iPhone
+
+On the Mac, open **Settings › Nirux Cloud** and turn on **Let paired iPhones start sessions**. It is off by default, and belongs to the server set there: another server needs its own approval, and the one you leave hears that this Mac stopped. Every iPhone paired with that server can then start Claude or Codex in the spaces you share, with the permissions those sessions have on this Mac. This requires a server advertising `macStartsV1`.
+
+The Mac sends its name and, for each shared space, the names of its repositories and the agents it can start there. Paths stay on the Mac. With the switch off it sends its name and “off”, when it already shares something, so the iPhone can say which switch to turn on.
+
+A session starts as **⌘N** starts it: in a worktree of its own, or a new folder for a space without a repository, reporting to the space’s Lead if it has one. It opens behind what you are doing, in the space chosen on the iPhone.
+
+Nirux must be open and the Mac awake: Nirux asks the server every 10 seconds, in the background too, and the server drops a request after two minutes. A request starts at most one session. If Nirux quits before the start began, the request is refused. If it quits once the start had begun and no session is there at relaunch, the request ends as uncertain: check the Mac for a leftover worktree before asking again. Nirux never starts it twice. A refusal names no folder: the Mac shows why it couldn’t start.
 
 ### Messages from a paired iPhone
 

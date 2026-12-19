@@ -31,6 +31,17 @@ final class CloudJournalCenter {
     var protocols: [URL: Int] = [:]
     var presence: [URL: CloudPresence] = [:]
     let leads = LeadConversations()
+    /// Settings › Nirux Cloud, "Let paired iPhones start sessions": the
+    /// server it was turned on for.
+    var startsServer: URL?
+    var starts: [URL: CloudStarts] = [:]
+    /// Since when each session an iPhone started waits for its agent, and
+    /// when its terminal last ran something else.
+    var launching: [UUID: (since: Date, busyAt: Date)] = [:]
+    /// How long its shell may stay alone, and the whole wait last; tests
+    /// make them short.
+    var launchDelay: TimeInterval = 30
+    var launchLimit: TimeInterval = 900
     var directServers: Set<URL> = []
     var mail: [UUID: DirectMailbox] = [:]
     var protocolRequests: [URL: UUID] = [:]
@@ -72,6 +83,7 @@ final class CloudJournalCenter {
         presence[server]?.supported = false
         directServers.remove(server)
         leads.supported.remove(server)
+        starts[server]?.supported = false
         retryAt[server.absoluteString] = nil
     }
 }
@@ -119,9 +131,10 @@ extension NiruxShellView {
         let now = Date()
         let shares = cloudJournalCenter.leads
         settleLeadWithdrawals(now: now)
+        syncCloudStartsLeft(now: now)
         let shown = workspaces.filter { showsInCloud($0) == true }
         // Unknown while the state can't be read: nothing moves.
-        guard let server = shown.isEmpty && shares.active.isEmpty && !needsCloudPresence ? .some(nil) : cloudJournalServer(now: now) else { return }
+        guard let server = shown.isEmpty && shares.active.isEmpty && !needsCloudPresence && !needsCloudStarts ? .some(nil) : cloudJournalServer(now: now) else { return }
         // Another server set, or none: the task starts over there. A switch
         // that can't be read leaves it as it is.
         for (space, share) in shares.active {
@@ -154,6 +167,7 @@ extension NiruxShellView {
         } ?? false))
         // A process table that couldn't be read would read as Claude gone.
         guard speaks, let server, let client else { return }
+        syncCloudStarts(server: server, client: client, now: now)
         defer { syncCloudPresence(server: server, client: client, snapshot: snapshot, now: now) }
         guard !snapshot.isEmpty else { return }
         for space in shares.active.keys {
@@ -167,6 +181,7 @@ extension NiruxShellView {
         let takesSteps = takesCloudSteps(server)
         for workspace in shown {
             guard let agent = cloudAgent(in: workspace, snapshot: snapshot) else { continue }
+            if case .stopped = agent, awaitsLaunch(workspace, snapshot: snapshot, now: now) { continue }
             let started: NiruxCloud.Agent
             if let journal = workspace.cloudJournal {
                 started = journal.agent
@@ -532,8 +547,9 @@ extension NiruxShellView {
                 }
                 return awayDue(journal, works: works, now: now)
             }
-        } + center.retiring.compactMap { awayDue($0, works: false, now: now) }
+        } + center.retiring.compactMap { awayDue($0, works: false, now: now) } + [cloudStartsDue(now: now)].compactMap { $0 }
         let shows = !center.leads.withdrawals.isEmpty || !center.retiring.isEmpty || workspaces.contains { showsInCloud($0) == true } || needsCloudPresence
+            || needsCloudStarts
         guard stuckWatchTimer != nil,
               let due = (dues + (soon && shows ? [now.addingTimeInterval(Self.heartbeatInterval)] : [])).min(),
               center.awayTick.map({ due < $0.at || $0.at <= now }) ?? true
@@ -618,7 +634,9 @@ extension NiruxShellView {
         cloudJournalCenter.showsAllSpaces = persisted?.settings?.showsAllSpacesInCloud ?? false
         if let server = persisted?.settings?.cloudServer.flatMap(NiruxCloud.serverURL) {
             cloudJournalCenter.presence[server] = try? CloudPresence(server: server)
+            loadCloudStarts(server)
         }
+        cloudJournalCenter.startsServer = persisted?.settings?.phonesStartOn.flatMap(NiruxCloud.serverURL)
     }
 
     /// A state that can't be read keeps the server last read: nil without
@@ -736,6 +754,8 @@ extension NiruxShellView {
                 let version = capabilities.version
                 if center.presence[server] == nil { center.presence[server] = try? CloudPresence(server: server) }
                 center.presence[server]?.supported = capabilities.agentPresence == 1
+                if center.starts[server] == nil { loadCloudStarts(server) }
+                center.starts[server]?.supported = capabilities.macStartsV1 == true
                 if capabilities.directMessagesV1 == true { center.directServers.insert(server) } else { center.directServers.remove(server) }
                 if capabilities.offersLeadConversations { center.leads.supported.insert(server) }
                 else if server == Self.currentCloudServer() { stopSharingLeads() }
