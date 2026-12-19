@@ -179,7 +179,7 @@ extension MergeQueue {
                 .filter { $0.remotes.contains { $0.hasOwnerAndName(of: repository) } }
             // gh's token only, asked by git: never on a command line.
             let signIn = tools.ghPath.map {
-                ["-c", "credential.helper=", "-c", "credential.helper=!\(AgentHookInstaller.shellQuoted($0)) auth git-credential"]
+                ["-c", "credential.helper=", "-c", "credential.helper=!\($0.shellQuoted) auth git-credential"]
             }
             return Composer(
                 directory: directory, remote: remote(settings.repository), remoteOptions: signIn ?? [],

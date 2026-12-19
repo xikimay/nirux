@@ -317,8 +317,3 @@ final class MissionReplyTextView: NSTextView {
         super.keyDown(with: event)
     }
 }
-
-/// A scroll view's document laid out from the top.
-private final class FlippedView: NSView {
-    override var isFlipped: Bool { true }
-}

@@ -445,7 +445,7 @@ extension BranchReview {
         /// The bytes too, for `open` to tell whether the file changed
         /// while git answered.
         private func read() -> (loaded: Loaded, bytes: Data?) {
-            switch BoardConfigStore.read(fileURL, maxBytes: Self.maxFileBytes) {
+            switch RegularFileRead.read(fileURL, maxBytes: Self.maxFileBytes) {
             case .missing: return (Loaded(record: Record(), status: .missing), nil)
             case .notARegularFile: return (Loaded(record: Record(), status: .readOnly(.notARegularFile)), nil)
             case .tooLarge: return (Loaded(record: Record(), status: .readOnly(.tooLarge)), nil)

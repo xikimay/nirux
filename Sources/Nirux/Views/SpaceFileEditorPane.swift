@@ -317,7 +317,7 @@ extension SpaceFileEditorPane.Contents {
     /// reason it isn't one. `followingLinks`: through a link to where it
     /// points (the brief is read that way at launch too).
     static func read(_ url: URL, maxBytes: Int = SpaceBrief.maxFileBytes, followingLinks: Bool = true) -> Self {
-        switch BoardConfigStore.read(followingLinks ? url.resolvingSymlinksInPath() : url, maxBytes: maxBytes) {
+        switch RegularFileRead.read(followingLinks ? url.resolvingSymlinksInPath() : url, maxBytes: maxBytes) {
         case .missing:
             return .missing
         case .data(let data):

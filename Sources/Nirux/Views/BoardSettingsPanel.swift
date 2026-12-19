@@ -663,7 +663,3 @@ final class BoardSettingsPanel: NSObject, NSTextViewDelegate {
         }
     }
 }
-
-private final class FlippedView: NSView {
-    override var isFlipped: Bool { true }
-}

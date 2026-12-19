@@ -153,7 +153,7 @@ extension ProjectBoard {
     /// Whether `path` (comparable) is a listed worktree, or inside one with
     /// no `.git` between them.
     private static func isInListedCheckout(_ path: String, listed: Set<String>) -> Bool {
-        guard let root = listed.filter({ contains($0, path) }).max(by: { $0.count < $1.count }) else { return false }
+        guard let root = listed.filter({ path.isInside($0) }).max(by: { $0.count < $1.count }) else { return false }
         var current = path
         while current != root, current.count > root.count {
             if FileManager.default.fileExists(atPath: current + "/.git") { return false }

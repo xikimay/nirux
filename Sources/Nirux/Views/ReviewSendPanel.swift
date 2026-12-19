@@ -64,7 +64,7 @@ final class ReviewSendPanel: NSObject {
 
     private var panel: NSPanel?
     private weak var parentWindow: NSWindow?
-    private var documentView: ReviewSendFlippedView?
+    private var documentView: FlippedView?
     private(set) var titleLabel: NSTextField?
     private(set) var subtitleLabel: NSTextField?
     private(set) var targetPopUp: NSPopUpButton?
@@ -293,7 +293,7 @@ final class ReviewSendPanel: NSObject {
         notesScroll.hasVerticalScroller = true
         notesScroll.autohidesScrollers = true
         notesScroll.drawsBackground = false
-        let document = ReviewSendFlippedView(frame: NSRect(origin: .zero, size: notesFrame.size))
+        let document = FlippedView(frame: NSRect(origin: .zero, size: notesFrame.size))
         notesScroll.documentView = document
         container.addSubview(notesScroll)
 
@@ -358,8 +358,4 @@ final class ReviewSendPanel: NSObject {
         sendButton = send
         return panel
     }
-}
-
-private final class ReviewSendFlippedView: NSView {
-    override var isFlipped: Bool { true }
 }

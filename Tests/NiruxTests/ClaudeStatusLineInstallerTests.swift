@@ -181,7 +181,7 @@ final class ClaudeStatusLineInstallerTests: XCTestCase {
         // Spelled as a Claude hook: a build without the indicator (a
         // rollback at the same path) drops a hook payload naming no event
         // and exits, instead of launching its UI on every response.
-        XCTAssertTrue(command.contains(AgentHookInstaller.shellQuoted(nirux) + " --hook claude --statusline;"))
+        XCTAssertTrue(command.contains(nirux.shellQuoted + " --hook claude --statusline;"))
         let stateDir = home.appendingPathComponent("state")
         let limitsFile = stateDir.appendingPathComponent("claude-usage-limits.json")
         let resetsAt = Int(Date().timeIntervalSince1970) + 3600

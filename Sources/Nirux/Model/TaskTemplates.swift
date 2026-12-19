@@ -57,7 +57,7 @@ enum TaskTemplates {
     /// owner meant to replace the defaults. Reads the disk: call it off the main thread.
     static func load(spaceID: String, stateDirectory: URL = Persistence.stateDirectory) -> [Template] {
         guard let url = fileURL(spaceID: spaceID, stateDirectory: stateDirectory) else { return defaults }
-        switch BoardConfigStore.read(url.resolvingSymlinksInPath(), maxBytes: SpaceBrief.maxFileBytes) {
+        switch RegularFileRead.read(url.resolvingSymlinksInPath(), maxBytes: SpaceBrief.maxFileBytes) {
         case .missing: return defaults
         case .notARegularFile, .tooLarge, .unreadableBytes: return []
         case .data(let data): return String(bytes: data, encoding: .utf8).map(parse) ?? []

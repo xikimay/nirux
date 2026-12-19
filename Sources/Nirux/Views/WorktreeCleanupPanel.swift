@@ -361,7 +361,3 @@ final class WorktreeCleanupPanel: NSObject {
         onCleanUp?(selected)
     }
 }
-
-private final class FlippedView: NSView {
-    override var isFlipped: Bool { true }
-}

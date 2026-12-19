@@ -36,7 +36,7 @@ extension MergeQueue {
         let listed = snapshot.repositories.flatMap { $0.worktrees.map(\.path) }
         for folder in folders where !snapshot.missingFolders.contains(folder) {
             let comparable = snapshot.folders[folder] ?? folder.comparablePath
-            guard !listed.contains(where: { ProjectBoard.contains($0, comparable) }) else { continue }
+            guard !listed.contains(where: { comparable.isInside($0) }) else { continue }
             // A bare repository's folder answers `false`; a checkout git
             // refuses (dubious ownership, say) fails otherwise than "not a
             // git repository".
@@ -109,8 +109,8 @@ extension MergeQueue {
     /// worktree nested in that root. Paths comparable.
     static func isInside(_ path: String, roots: [String], allWorktrees: [String]) -> Bool {
         roots.contains { root in
-            ProjectBoard.contains(root, path) && !allWorktrees.contains { other in
-                other != root && ProjectBoard.contains(root, other) && ProjectBoard.contains(other, path)
+            path.isInside(root) && !allWorktrees.contains { other in
+                other != root && other.isInside(root) && path.isInside(other)
             }
         }
     }

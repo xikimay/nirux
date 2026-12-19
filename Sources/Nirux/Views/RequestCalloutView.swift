@@ -30,11 +30,11 @@ final class RequestCalloutView: NSView {
     private(set) var request: WaitingRequest?
     private(set) var othersWaiting = 0
     private let glass: GlassView
-    private let content = BoardStagesFlippedView()
+    private let content = FlippedView()
     /// Holds the card, which scrolls once the host caps the callout's
     /// height (a short window, a tall command).
     let scroll = NSScrollView()
-    private let cardHolder = BoardStagesFlippedView()
+    private let cardHolder = FlippedView()
     let card = RequestCardView(trailing: .openTask)
     /// "1 more · ⌘J".
     let moreLabel = NSTextField(labelWithString: "")

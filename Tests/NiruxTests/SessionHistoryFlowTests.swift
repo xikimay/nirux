@@ -88,7 +88,7 @@ final class SessionHistoryFlowTests: XCTestCase {
     private func waitForShellPrompt(_ column: ColumnState, in harness: UIFlowHarness) throws -> Bool {
         let pty = try XCTUnwrap(column.pty)
         let marker = harness.root + "/prompt-" + UUID().uuidString
-        pty.sendRaw("printf ready > " + NiruxShellView.shellQuotedArgument(marker) + "\r")
+        pty.sendRaw("printf ready > " + marker.shellQuoted + "\r")
         return harness.waitUntil("its shell alone at its prompt") {
             (try? String(contentsOfFile: marker, encoding: .utf8)) == "ready"
                 && NiruxShellView.shellIsAlone(pty, snapshot: harness.shownReading())

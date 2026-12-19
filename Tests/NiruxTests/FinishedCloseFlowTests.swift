@@ -30,7 +30,7 @@ final class FinishedCloseFlowTests: XCTestCase {
         for pty in tasks.flatMap({ $0.openColumns.compactMap(\.pty) }) {
             guard harness.waitUntil("the task shell starts", { pty.shellPID != nil }) else { return }
             let marker = harness.root + "/prompt-" + UUID().uuidString
-            pty.sendRaw("printf ready > " + NiruxShellView.shellQuotedArgument(marker) + "\r")
+            pty.sendRaw("printf ready > " + marker.shellQuoted + "\r")
             guard harness.waitUntil("the shell executed a command after startup", {
                 (try? String(contentsOfFile: marker, encoding: .utf8)) == "ready"
             }) else { return }
@@ -323,7 +323,7 @@ final class FinishedCloseFlowTests: XCTestCase {
             harness.waitUntil("the task has a shell prompt") {
                 pty.foregroundProcessName(snapshot: ProcessSnapshot()).map(Shell.isShell) == true
             }
-            pty.sendRaw("stty intr '^G'; pwd > " + NiruxShellView.shellQuotedArgument(output))
+            pty.sendRaw("stty intr '^G'; pwd > " + output.shellQuoted)
             pty.sendRaw("\r")
             harness.waitUntil("pwd returned and the shell owns its prompt") {
                 FileManager.default.fileExists(atPath: output) && pty.foregroundProcessName(snapshot: ProcessSnapshot()).map(Shell.isShell) == true
@@ -723,7 +723,7 @@ final class FinishedCloseFlowTests: XCTestCase {
             let task = try XCTUnwrap(shell.activeWorkspace)
             let pty = try XCTUnwrap(task.columns.first?.pty)
             harness.waitUntil("the task shell starts") { pty.shellPID != nil }
-            pty.sendRaw("cd " + NiruxShellView.shellQuotedArgument(harness.repo) + "\r")
+            pty.sendRaw("cd " + harness.repo.shellQuoted + "\r")
             harness.waitUntil("the shell entered the other checkout") {
                 pty.childCwd.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path } ==
                     URL(fileURLWithPath: harness.repo).resolvingSymlinksInPath().path
@@ -778,7 +778,7 @@ final class FinishedCloseFlowTests: XCTestCase {
             @MainActor func leaveVisitedFolder(_ task: WorkspaceState) throws {
                 let pty = try XCTUnwrap(task.columns.first?.pty)
                 harness.waitUntil("the task's terminal is running") { pty.shellPID != nil }
-                pty.sendRaw("cd " + NiruxShellView.shellQuotedArgument(harness.repo) + "\r")
+                pty.sendRaw("cd " + harness.repo.shellQuoted + "\r")
                 harness.waitUntil("the visited folder is free for cleanup") { pty.childCwd?.comparablePath == harness.repo.comparablePath }
             }
             try leaveVisitedFolder(original)
@@ -786,7 +786,7 @@ final class FinishedCloseFlowTests: XCTestCase {
             let gh = harness.root + "/gh"
             let lookedUp = harness.root + "/looked-up"
             let script = try String(contentsOfFile: gh, encoding: .utf8)
-            try script.replacingOccurrences(of: "#!/bin/sh", with: "#!/bin/sh\ntouch " + NiruxShellView.shellQuotedArgument(lookedUp))
+            try script.replacingOccurrences(of: "#!/bin/sh", with: "#!/bin/sh\ntouch " + lookedUp.shellQuoted)
                 .write(toFile: gh, atomically: false, encoding: .utf8)
             @MainActor func inspect() throws -> WorkspaceState {
                 let task = try XCTUnwrap(shell.workspaces.first { $0.id == child })
@@ -963,7 +963,7 @@ final class FinishedCloseFlowTests: XCTestCase {
             let pty = try XCTUnwrap(shell.activeWorkspace?.columns.first?.pty)
             harness.waitUntil("the current task has a shell") { pty.shellPID != nil }
             let submitted = harness.root + "/submitted"
-            pty.sendRaw("printf 'once:%s\\n' >> " + NiruxShellView.shellQuotedArgument(submitted))
+            pty.sendRaw("printf 'once:%s\\n' >> " + submitted.shellQuoted)
             harness.waitUntil("the terminal holds an unsubmitted command") { pty.shellHasDraft }
             let row = try XCTUnwrap(shell.sidebar.finishedDisclosure)
             XCTAssertTrue(harness.window.makeFirstResponder(row))
