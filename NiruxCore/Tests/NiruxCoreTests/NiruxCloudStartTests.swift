@@ -164,6 +164,17 @@ struct NiruxCloudStartTests {
         #expect(start.text == "Go")
     }
 
+    @Test(arguments: [(.queued, false), (.refused, true), (.expired, true), (.cancelled, false)] as [(NiruxCloud.StartReceipt.State, Bool)])
+    func aFailureStaysMarkedUntilItIsRead(state: NiruxCloud.StartReceipt.State, marked: Bool) {
+        var start = Self.asking()
+        _ = start.ask(id: Self.id)
+        start.see()
+        start.hear(.init(id: Self.id, state: state))
+        #expect(start.failedUnseen == marked)
+        start.see()
+        #expect(!start.failedUnseen)
+    }
+
     @Test func anAnswerReadLateTakesNothingBack() {
         var start = Self.asking()
         _ = start.ask(id: Self.id)

@@ -23,6 +23,8 @@ public struct PhoneStart: Codable, Equatable, Sendable {
     /// Saved before it goes.
     public private(set) var request: NiruxCloud.StartRequest?
     public private(set) var receipt: NiruxCloud.StartReceipt?
+    /// The last receipt the user has read.
+    public private(set) var seen: NiruxCloud.StartReceipt?
 
     public init() {}
 
@@ -37,6 +39,10 @@ public struct PhoneStart: Codable, Equatable, Sendable {
 
     /// Nothing more can be asked of the server about it.
     public var canClose: Bool { receipt?.state == .started || receipt?.state == .uncertain }
+
+    public var failedUnseen: Bool { (receipt?.state == .refused || receipt?.state == .expired) && receipt != seen }
+
+    public mutating func see() { seen = receipt }
 
     public var words: String {
         String(String.UnicodeScalarView(text.unicodeScalars.filter { "\n\r\t".unicodeScalars.contains($0) || $0.properties.generalCategory != .control }))

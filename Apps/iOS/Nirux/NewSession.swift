@@ -8,15 +8,15 @@ struct NewSessionButton: View {
     var body: some View {
         Button("New Session", systemImage: "plus", action: open)
             .overlay(alignment: .topTrailing) {
-                if start.isOut {
-                    Circle().fill(start.receipt?.state == .uncertain ? AnyShapeStyle(.orange) : AnyShapeStyle(.tint))
+                if start.isOut || start.failedUnseen {
+                    Circle().fill(start.receipt?.state == .uncertain || start.failedUnseen ? AnyShapeStyle(.orange) : AnyShapeStyle(.tint))
                         .frame(width: 10, height: 10)
                         .padding(6)
                         .accessibilityHidden(true)
                 }
             }
             .glassEffect(in: .circle)
-            .accessibilityValue(start.isOut ? Text("Request in progress") : Text(verbatim: ""))
+            .accessibilityValue(start.failedUnseen ? Text("Nothing started") : start.isOut ? Text("Request in progress") : Text(verbatim: ""))
     }
 }
 
@@ -59,6 +59,7 @@ struct NewSession: View {
             }
         }
         .presentationDragIndicator(.visible)
+        .onChange(of: start.receipt, initial: true) { list.notes.value.start?.see() }
         .task(id: start.isOut) {
             while !Task.isCancelled {
                 await list.loadStarts()
