@@ -45,11 +45,11 @@ enum TranscriptLastMessage {
     /// `text` with each line that holds a secret replaced (a private key's
     /// block whole: its lines after the first hold none), and how many were.
     static func withholdingSecrets(_ text: String) -> (text: String, withheld: Int) {
-        guard HistorySearch.holdsSecret(text) else { return (text, 0) }
+        guard HistorySearch.holdsOrAssignsSecret(text) else { return (text, 0) }
         var withheld = 0
         var inKey = false
         let lines = text.components(separatedBy: "\n").map { line -> String in
-            let secret = inKey || HistorySearch.holdsSecret(line)
+            let secret = inKey || HistorySearch.holdsOrAssignsSecret(line)
             if secret, line.contains("-----BEGIN") { inKey = true }
             if inKey, line.contains("-----END") { inKey = false }
             guard secret else { return line }
