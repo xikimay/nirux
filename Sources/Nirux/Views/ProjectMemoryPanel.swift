@@ -14,7 +14,6 @@ import AppKit
 final class ProjectMemoryPanel: NSObject {
     static let panelSize = NSSize(width: 900, height: 600)
     static let listWidth: CGFloat = 380
-    static let title = "Space Memory"
     static let heading = "What agents know"
     static let openTitle = "Open in Editor"
     static let addTitle = "+ Add"
