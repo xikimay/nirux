@@ -6,6 +6,7 @@ import Foundation
 struct CrashReportHeader: Equatable, Sendable {
     /// `bug_type` of a crash; hang and resource reports use other values.
     static let crashBugType = "309"
+    static let iOSSimulatorPlatform = 7
 
     var bugType: String?
     var bundleID: String?
@@ -13,12 +14,18 @@ struct CrashReportHeader: Equatable, Sendable {
     var appVersion: String?
     var buildVersion: String?
     var osVersion: String?
+    /// The platform the binary was built for, as Mach-O numbers it: 1 for
+    /// macOS, 0 when ReportCrash couldn't tell.
+    var platform: Int?
     var incidentID: String?
     /// When the report was written, not when the app crashed: ReportCrash
     /// writes it seconds later, several crashes can share one.
     var timestamp: Date?
 
     var isCrash: Bool { bugType == nil || bugType == Self.crashBugType }
+
+    /// Without a platform, the report counts as the Mac's.
+    var isFromSimulator: Bool { platform == Self.iOSSimulatorPlatform }
 }
 
 /// What a crash report says about the crash. Parsed leniently: a report
@@ -98,6 +105,7 @@ enum CrashReportParser {
             appVersion: string(object["app_version"]),
             buildVersion: string(object["build_version"]),
             osVersion: string(object["os_version"]),
+            platform: int(object["platform"]),
             incidentID: string(object["incident_id"]),
             timestamp: string(object["timestamp"]).flatMap(date(from:))
         )
