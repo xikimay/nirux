@@ -23,7 +23,39 @@ struct SessionMarks: View {
     }
 }
 
+/// A session in a List, with the gestures its row answers to.
 struct SessionRow: View {
+    let card: SessionCard
+
+    var body: some View {
+        let (task, list) = (card.task, card.list)
+        card
+            .swipeActions(edge: .leading) { FollowButton(list: list, task: task) }
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) { visibility(of: task, in: list) }
+            .listRowSeparator(list.requests(task).isEmpty ? .automatic : .hidden)
+            .contextMenu {
+                if card.permission != nil { Button("Read thread", systemImage: "text.bubble", action: card.open) }
+                FollowButton(list: list, task: task)
+                visibility(of: task, in: list)
+            }
+    }
+
+    @ViewBuilder private func visibility(of task: NiruxCloud.TaskSummary, in list: TaskList) -> some View {
+        if let wait = list.digests[task.id]?.question, TaskList.status(task) != .stopped,
+           !list.unread.contains(task.id), !list.isAnswered(wait, in: task) {
+            let hidden = list.isHidden(wait, in: task)
+            Button(hidden ? "Show request again" : "Hide on this iPhone", systemImage: hidden ? "eye" : "eye.slash") {
+                list.setHidden(!hidden, for: wait, in: task)
+            }
+            .accessibilityHint(hidden ? Text(verbatim: "") : Text("Keeps your draft. Restore from the thread."))
+            .disabled(list.isAnswering(wait, in: task))
+        }
+    }
+}
+
+struct SessionCard: View {
+    static let margins = EdgeInsets(top: 5, leading: 3, bottom: 5, trailing: 3)
+
     let task: NiruxCloud.TaskSummary
     let list: TaskList
     let history: Bool
@@ -35,10 +67,16 @@ struct SessionRow: View {
     @Environment(\.dynamicTypeSize) private var size
     @Environment(\.colorScheme) private var scheme
 
-    var body: some View {
+    /// The permission this card only asks to review, when it is all the session wants.
+    var permission: (tool: String, summary: String)? {
         let requests = list.requests(task)
         let untouched = requests.allSatisfy { !list.isAnswering($0.wait, in: task) && list.refusal($0.wait, in: task) == nil }
-        let permission = requests.count == 1 && untouched ? requests.first?.permission : nil
+        return requests.count == 1 && untouched ? requests.first?.permission : nil
+    }
+
+    var body: some View {
+        let requests = list.requests(task)
+        let permission = permission
         VStack(alignment: .leading, spacing: 8) {
             if requests.isEmpty {
                 Button(action: open) {
@@ -64,14 +102,6 @@ struct SessionRow: View {
                     RowPane().clipShape(.rect(cornerRadius: 23))
                 }
             }
-        }
-        .swipeActions(edge: .leading) { FollowButton(list: list, task: task) }
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) { visibility }
-        .listRowSeparator(requests.isEmpty ? .automatic : .hidden)
-        .contextMenu {
-            if permission != nil { Button("Read thread", systemImage: "text.bubble", action: open) }
-            FollowButton(list: list, task: task)
-            visibility
         }
     }
 
@@ -122,7 +152,7 @@ struct SessionRow: View {
                 }
                 SessionMarks(list: list, task: task)
                 Spacer(minLength: 0)
-                if singleQuestion {
+                if singleQuestion, !size.isAccessibilitySize {
                     HStack(spacing: 4) {
                         Image(systemName: "bubble.left")
                         if size <= .xxLarge { Text("Question") }
@@ -145,18 +175,6 @@ struct SessionRow: View {
         }
         .font(.subheadline)
         .foregroundStyle(.secondary)
-    }
-
-    @ViewBuilder private var visibility: some View {
-        if let wait = list.digests[task.id]?.question, TaskList.status(task) != .stopped,
-           !list.unread.contains(task.id), !list.isAnswered(wait, in: task) {
-            let hidden = list.isHidden(wait, in: task)
-            Button(hidden ? "Show request again" : "Hide on this iPhone", systemImage: hidden ? "eye" : "eye.slash") {
-                list.setHidden(!hidden, for: wait, in: task)
-            }
-            .accessibilityHint(hidden ? Text(verbatim: "") : Text("Keeps your draft. Restore from the thread."))
-            .disabled(list.isAnswering(wait, in: task))
-        }
     }
 }
 

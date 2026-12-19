@@ -718,8 +718,6 @@ final class HeldMutationClient: MergeQueueGitHub, @unchecked Sendable {
 
     var isDryRun: Bool { false }
     var isHoldingMutation: Bool { lock.withLock { holding } }
-    /// The mutations answered at once (`mutate`).
-    var mutations: [MergeQueue.Mutation] { reads.mutations }
 
     func release() { gate.signal() }
 

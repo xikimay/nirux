@@ -134,8 +134,6 @@ enum Theme {
         /// Short codes in a chip or a badge: a file's git letter, a command
         /// to copy.
         static var monoBadge: NSFont { NSFont.monospacedSystemFont(ofSize: 10, weight: .semibold) }
-        /// A letter beside a state icon: the "z" of an agent falling asleep.
-        static var iconMark: NSFont { NSFont.systemFont(ofSize: 7, weight: .semibold) }
         /// Commands to approve, raw context.
         static var code: NSFont { NSFont.monospacedSystemFont(ofSize: 12, weight: .regular) }
         /// A code read on one screen to check it on another: a device's

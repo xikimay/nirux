@@ -1,6 +1,24 @@
 import NiruxCore
 import SwiftUI
 
+/// Offers its first view the height that leaves the second, only measured, in full above the bottom of the screen.
+struct FirstScreen: Layout {
+    let height: CGFloat
+
+    private func offer(_ width: CGFloat?, _ views: Subviews) -> ProposedViewSize {
+        ProposedViewSize(width: width, height: max(0, height - views[1].sizeThatFits(.init(width: width, height: nil)).height))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) -> CGSize {
+        subviews[0].sizeThatFits(offer(proposal.width, subviews))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) {
+        subviews[0].place(at: bounds.origin, proposal: offer(bounds.width, subviews))
+        subviews[1].place(at: bounds.origin, proposal: .init(width: bounds.width, height: nil))
+    }
+}
+
 struct AgentShelf: View {
     let agents: [AgentRow]
     let list: TaskList

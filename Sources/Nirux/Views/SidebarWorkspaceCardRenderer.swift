@@ -520,15 +520,6 @@ final class SidebarWorkspaceCardRenderer {
         mark == .idle || mark == .finished || mark == .checksRunning
     }
 
-    /// The rail's working badge breathes, in phase with every other one
-    /// and with the columns' lights: a rebuild doesn't restart it. Only
-    /// where `SidebarView.animates` allows it (Reduce motion, the setting,
-    /// a window nobody sees). A row shows work as a line of light instead
-    /// (`buildWorkingLine`).
-    static func breathe(_ layer: CALayer?) {
-        layer?.add(CABasicAnimation.lightMovement(for: .working), forKey: "breathe")
-    }
-
     // MARK: - Motion
 
     static let workingLineID = NSUserInterfaceItemIdentifier("nirux.sidebar.workingLine")

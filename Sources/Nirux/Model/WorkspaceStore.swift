@@ -70,10 +70,6 @@ final class WorkspaceStore {
         visibleWorkspaceIndices(in: activeProfileID)
     }
 
-    var activeVisibleWorkspacePosition: Int? {
-        visibleWorkspaceIndices.firstIndex(of: activeWorkspaceIndex)
-    }
-
     func replaceProfiles(_ newProfiles: [WorkspaceProfile], activeProfileID requestedActiveProfileID: String?) {
         profiles = Self.normalizedProfiles(newProfiles)
         let validIDs = Set(profiles.map { $0.id })

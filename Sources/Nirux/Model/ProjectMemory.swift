@@ -84,7 +84,6 @@ enum ProjectMemory {
         let linesRead: Set<Int>?
         let isTruncated: Bool
 
-        var hasIndex: Bool { linesRead != nil }
         /// Whether Claude Code reads `line` at the start of a session.
         func isRead(_ line: IndexLine) -> Bool { linesRead?.contains(line.number) == true }
         var unindexed: [Memory] { memories.filter { $0.indexLine == nil } }

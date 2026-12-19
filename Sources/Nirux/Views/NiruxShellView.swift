@@ -1421,17 +1421,6 @@ extension NiruxShellView {
         commandBarToolbar.map { .underBar($0.bar, level: $0.bar.level) } ?? .centered
     }
 
-    func showCommandPalette(prefilter: String) {
-        if commandPalette?.isVisible == true {
-            commandPalette?.dismiss()
-            return
-        }
-        showCommandPalette()
-        if !prefilter.isEmpty {
-            commandPalette?.applyPrefilter(prefilter)
-        }
-    }
-
     func showCommandPaletteURLMode() {
         showCommandPalette()
         commandPalette?.switchToURLMode()

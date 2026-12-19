@@ -232,6 +232,29 @@ extension PhoneTaskListTests {
         XCTAssertTrue(phone.home(.all, matching: "", everywhere: true).isEmpty)
     }
 
+    func testTheOpeningOfTheListEndsAtItsFirstRequest() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let phone = try list()
+        defer { phone.notes.finishSaving() }
+        let ask = #"[{"seq":1,"type":"message","data":{"from":"agent","text":"Which one?"}},{"seq":2,"type":"wait.opened","data":{"wait":"turn-1234567890123"}}]"#
+        await server.list(.rows(["a", "b"].map { row($0, space: "s", order: 0) } + ["c", "ask", "d"].map { row($0, space: "g", order: 1) }))
+        await server.serve(["ask": ask])
+        await phone.load()
+        func opening(_ limit: Int) -> [[String]]? {
+            phone.opening(of: phone.home(.all, matching: ""), limit: limit)?.map { $0.tasks.map(\.id) }
+        }
+        XCTAssertEqual(opening(9), [["a", "b"], ["ask"]])
+        XCTAssertEqual(opening(1), [["a"], []])
+        phone.space = "g"
+        XCTAssertEqual(opening(9), [["ask"]])
+        phone.space = "s"
+        XCTAssertNil(opening(9))
+        phone.space = nil
+        let task = try XCTUnwrap(phone.tasks.first { $0.id == "ask" })
+        phone.setHidden(true, for: try XCTUnwrap(phone.requests(task).first).wait, in: task)
+        XCTAssertNil(opening(9))
+    }
+
     func testSpaceShortcutsExcludeProfilesHistoryTransfersAndPartialLists() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let phone = try list()
