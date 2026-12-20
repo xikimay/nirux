@@ -97,7 +97,7 @@ extension AgentStop.State {
         case .refused(.question) where answersHere: String(localized: "Answer its request first.")
         case .refused(.question): String(localized: "The agent is waiting for your answer on your Mac.")
         case .refused(.turnOver): String(localized: "That turn was already over.")
-        case .refused(.alreadyAsked): String(localized: "A Stop was already asked for this turn. Check on your Mac.")
+        case .refused(.alreadyAsked): String(localized: "A Stop already went out for this turn.")
         case .refused(.agentGone): String(localized: "The agent isn’t at the front of its terminal.")
         case .refused: String(localized: "Nothing was sent to the agent. Check on your Mac.")
         case .expired: String(localized: "Your Mac didn’t answer within 30 seconds.")
