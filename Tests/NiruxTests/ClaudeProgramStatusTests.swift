@@ -76,7 +76,7 @@ final class ClaudeProgramStatusTests: XCTestCase {
                 }
                 for (index, turn) in turns.enumerated() {
                     let step = index + 1
-                    try claude.printer.say((speaking ? turn.says.map(AgentPrinter.status).joined() : "") + "\u{1b}]2;step \(step)\u{07}", step: step)
+                    try claude.printer.say((speaking ? turn.says.map(AgentPrinter.status).joined() : "") + "\u{1b}]2;step \(step)\u{07}")
                     harness.waitUntil("step \(step) read") { claude.column.terminalTitle == "step \(step)" }
                     note("\(step), before \(turn.hook)")
                     _ = AgentHookCenter.shared.apply(AgentHookEvent(
@@ -101,8 +101,8 @@ final class ClaudeProgramStatusTests: XCTestCase {
             harness.waitUntil("it says it works") { claude.pty.saysItWorks(claude.front) }
             let held = DispatchSemaphore(value: 0)
             claude.pty.readQueue.async { held.wait() }
-            try claude.printer.say(AgentPrinter.status("state=blocked:kind=permission:app=claude-code"), step: 1)
-            harness.waitUntil("its dialog written") { claude.printer.said(step: 1) }
+            try claude.printer.say(AgentPrinter.status("state=blocked:kind=permission:app=claude-code"))
+            harness.waitUntil("its dialog written") { claude.printer.hasSaidAll }
             XCTAssertTrue(claude.pty.saysItWorks(claude.front), "as far as Nirux read")
             held.signal()
             XCTAssertTrue(claude.pty.readWritten())
@@ -122,8 +122,8 @@ final class ClaudeProgramStatusTests: XCTestCase {
                 ("state=blocked:kind=question:app=claude-code", false), ("state=clear", true),
                 ("state=blocked:kind=permission:app=claude-code", false), ("?", true)
             ]
-            for (index, (word, allows)) in words.enumerated() {
-                try claude.printer.say(AgentPrinter.status(word), step: index + 1)
+            for (word, allows) in words {
+                try claude.printer.say(AgentPrinter.status(word))
                 harness.waitUntil("Enter \(allows ? "let through" : "held") after \(word)") { mayPressEnter() == allows }
             }
         }
@@ -136,7 +136,7 @@ final class ClaudeProgramStatusTests: XCTestCase {
             @MainActor func mayPressEnter(for process: ProcessInstance) -> Bool {
                 claude.pty.mayPressEnter(after: claude.pty.lastInputAt, for: process, snapshot: ProcessSnapshot())
             }
-            try claude.printer.say(AgentPrinter.status("state=blocked:kind=permission:app=claude-code"), step: 1)
+            try claude.printer.say(AgentPrinter.status("state=blocked:kind=permission:app=claude-code"))
             harness.waitUntil("Enter held") { !mayPressEnter(for: claude.front.instance) }
             kill(claude.front.instance.pid, SIGKILL)
             var second: ProcessInstance?

@@ -61,11 +61,15 @@ struct AgentStandIn {
     }
 }
 
-/// An agent that prints each text it is given, and keeps what it is sent.
-struct AgentPrinter {
+/// An agent that prints each text it is given, in order, and keeps what it is sent.
+final class AgentPrinter: @unchecked Sendable {
     static func status(_ payload: String) -> String { AgentProgramStatus.prefix + payload + "\u{07}" }
 
     let folder: URL
+    /// Its texts' files, numbered: each goes once printed.
+    private var last = 0
+    init(folder: URL) { self.folder = folder }
+
     var received: String { (try? String(contentsOf: folder.appending(path: "received"), encoding: .utf8)) ?? "" }
 
     /// Its `first` text printed by `/bin/cat`, before it starts, if `afterCat`.
@@ -87,7 +91,7 @@ struct AgentPrinter {
                     print $log $keys;
                     $typed .= $keys;
                     show("pasted") if $typed =~ /\e\[201~/;
-                    if ($typed =~ /\e\[201~\s*[\r\n]/) { show("sent"); $typed = ""; }
+                    if ($typed =~ /\e\[201~[^\r\n]*[\r\n]/) { show("sent"); $typed = ""; }
                 }
             }
             """#.utf8).write(to: program)
@@ -96,10 +100,12 @@ struct AgentPrinter {
             + "exec -a \(name) /usr/bin/perl \(program.path.shellQuoted) \(folder.path.shellQuoted) \(arguments)"
     }
 
-    func say(_ text: String, step: Int) throws { try put(text, at: String(step)) }
+    func say(_ text: String) throws {
+        last += 1
+        try put(text, at: String(last))
+    }
 
-    /// Said, as it was printed: its file is gone.
-    func said(step: Int) -> Bool { !FileManager.default.fileExists(atPath: folder.appending(path: String(step)).path) }
+    var hasSaidAll: Bool { !FileManager.default.fileExists(atPath: folder.appending(path: String(last)).path) }
 
     /// What it prints once a paste reaches it, and once the Enter after it does.
     func answer(paste: String? = nil, enter: String? = nil) throws {
