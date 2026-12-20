@@ -39,6 +39,9 @@ public struct LiveScreenGrant: Codable, Sendable {
         valid && server == phone.server && device == phone.device && Data(SHA256.hash(data: point)).base64URL == pairingID
     }
 
+    /// A cue to finish on the phone only after Allow succeeds. It conveys no authority.
+    public var approvalCode: String { NiruxCloud.Pairing.code(publicKey: Data(channel.uuidString.utf8)) }
+
     public func code() throws -> String {
         Self.prefix + (try JSONEncoder().encode(self)).base64URL
     }

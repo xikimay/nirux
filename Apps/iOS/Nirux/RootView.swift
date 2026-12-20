@@ -5,6 +5,7 @@ import SwiftUI
 struct RootView: View {
     let phone: Phone
     let ringer: Ringer
+    @State private var approval = ""
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -31,8 +32,13 @@ struct RootView: View {
                     Text("Link Live Text?").font(.title.bold())
                     Text(server).font(.headline)
                     Text("Only continue if you scanned the code on your Mac. Live text can include secrets. This replaces any previous live text link for this pairing.")
+                    Text("Enter the six digits shown on your Mac after you choose Allow.")
+                    TextField("Six digits", text: $approval)
+                        .keyboardType(.numberPad).textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 180).onDisappear { approval = "" }
                 } action: {
-                    Button("Link This Mac", action: phone.confirmLiveScreen).buttonStyle(.glassProminent)
+                    Button("Link This Mac") { phone.confirmLiveScreen(approval) }
+                        .buttonStyle(.glassProminent).disabled(approval.count != 6)
                     Button("Cancel", role: .cancel, action: phone.cancel)
                 }
             case .claiming: WaitView(title: "Pairing…", code: nil, cancel: phone.cancel)

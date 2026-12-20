@@ -104,17 +104,19 @@ final class Phone {
         } catch { notice = String(localized: "Couldn’t remove the live text link.") }
     }
 
-    func confirmLiveScreen() {
+    func confirmLiveScreen(_ digits: String) {
         guard case .verifyScreen = stage, let code = pendingScreen else { return }
-        defer {
-            pendingScreen = nil
-            stage = .ready
-        }
         guard let list = active,
               let grant = LiveScreenGrant(scanning: code, for: list.link.phone, pairingID: list.link.pairingID, now: Date()) else {
+            cancel()
             notice = String(localized: "This live text code expired or belongs to another pairing.")
             return
         }
+        guard digits == grant.approvalCode else {
+            notice = String(localized: "Enter the six digits shown on your Mac after you choose Allow.")
+            return
+        }
+        cancel()
         do {
             try store.saveGrant(list.link.pairingID, grant)
             list.screenGrant = grant

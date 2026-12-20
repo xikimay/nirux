@@ -17,27 +17,31 @@ final class PhonePairingTests: XCTestCase {
         let device = try JSONDecoder().decode(NiruxCloud.Device.self, from: JSONSerialization.data(withJSONObject: [
             "id": saved.phone.device, "state": "approved", "screenKey": signer.point.base64URL, "createdAt": "", "expiresAt": ""
         ]))
-        func scan() throws {
+        func scan() throws -> String {
             let grant = try XCTUnwrap(LiveScreenGrant(server: saved.phone.server, device: device, installation: UUID(), now: Date()))
             phone.scan()
             XCTAssertTrue(try phone.scanned(grant.code()))
             XCTAssertEqual(phone.stage, .verifyScreen(saved.address))
+            return grant.approvalCode
         }
-        try scan()
+        let approved = try scan()
         XCTAssertNil(list.screenGrant)
-        phone.confirmLiveScreen()
+        phone.confirmLiveScreen(approved)
         let first = try XCTUnwrap(list.screenGrant?.channel)
-        try scan()
+        let cancelled = try scan()
+        phone.confirmLiveScreen(cancelled == "000000" ? "000001" : "000000")
+        XCTAssertEqual(phone.stage, .verifyScreen(saved.address))
+        XCTAssertEqual(list.screenGrant?.channel, first)
+        XCTAssertEqual(fixture.launch().active?.screenGrant?.channel, first)
         phone.cancel()
         XCTAssertEqual(list.screenGrant?.channel, first)
-        try scan()
+        let failed = try scan()
         fixture.failWrites = true
-        phone.confirmLiveScreen()
+        phone.confirmLiveScreen(failed)
         XCTAssertEqual(list.screenGrant?.channel, first)
         XCTAssertEqual(fixture.launch().active?.screenGrant?.channel, first)
         fixture.failWrites = false
-        try scan()
-        phone.confirmLiveScreen()
+        phone.confirmLiveScreen(try scan())
         XCTAssertNotEqual(list.screenGrant?.channel, first)
         phone.removeLiveScreen()
         XCTAssertNil(list.screenGrant)

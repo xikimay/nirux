@@ -233,7 +233,7 @@ final class CloudDevicesSection: NSObject {
                 do {
                     try screens.remove(device.id, on: server)
                     refresh(saying: "Live access removed. This iPhone is still paired.")
-                } catch { show("Live access stopped here. The Keychain couldn’t remove the link. Try again before restarting.") }
+                } catch { render(displayed, status: "") }
             } else if answer == .alertFirstButtonReturn, canShareScreen(), let grant = screens.offer(device, now: Date()) {
                 showCode(grant, for: device, in: window)
             }
@@ -244,7 +244,7 @@ final class CloudDevicesSection: NSObject {
         guard let text = try? grant.code(), let image = DevicePairingSheet.qrImage(text) else { return show("Couldn’t create a live text code.") }
         let alert = NSAlert()
         alert.messageText = "Scan with “\(label(for: device))”"
-        alert.informativeText = "On this iPhone, choose Add a Nirux, scan this code and confirm the link. Then choose Allow here within two minutes."
+        alert.informativeText = "On this iPhone, choose Add a Nirux and scan this code. Choose Allow here to get the six digits to enter on the iPhone. The code expires in two minutes."
         let qr = NSImageView(image: image)
         qr.imageScaling = .scaleProportionallyUpOrDown
         qr.frame = NSRect(x: 0, y: 0, width: 300, height: 300)
@@ -267,7 +267,12 @@ final class CloudDevicesSection: NSObject {
                   grant.server == readServer(), paired.contains(device), let screens else { return }
             do {
                 try screens.confirm(grant, for: device)
-                refresh(saying: "Live text linked.")
+                let approved = NSAlert()
+                approved.messageText = grant.approvalCode
+                approved.informativeText = "Live text allowed. Enter these digits on the iPhone before the code expires."
+                approved.addButton(withTitle: "Done")
+                approved.beginSheetModal(for: window)
+                refresh(saying: "Live text allowed.")
             } catch { show("The Keychain couldn’t save this link. Scan a new code.") }
         }
     }
@@ -301,6 +306,14 @@ final class CloudDevicesSection: NSObject {
         onResize?()
     }
 
+    @objc private func retryScreenRemoval() {
+        guard let screens, screens.server == readServer() else { return }
+        do {
+            try screens.retryRemoval()
+            render(displayed, status: "Live access removed.")
+        } catch { render(displayed, status: "") }
+    }
+
     private func render(_ pairings: Pairings?, status: String) {
         displayed = pairings
         list.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -329,7 +342,12 @@ final class CloudDevicesSection: NSObject {
             row.spacing = 8
             list.addArrangedSubview(row)
         }
-        show(status)
+        if let screens, screens.server == pairings?.server, screens.removalPending {
+            list.addArrangedSubview(NSButton(title: "Retry Live Access Removal", target: self, action: #selector(retryScreenRemoval)))
+            show([status, "Live access stopped here. The Keychain couldn’t remove the link. Retry before restarting."].filter { !$0.isEmpty }.joined(separator: " "))
+        } else {
+            show(status)
+        }
     }
 
     private func showControls() {

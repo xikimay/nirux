@@ -68,8 +68,8 @@ final class TaskList {
     @ObservationIgnored var stopPause: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     var sendingDirect: Set<String> = []
     var localFailures: [UUID: String] = [:]
-    let link: PhoneLink
     var screenGrant: LiveScreenGrant?
+    let link: PhoneLink
     private let checkOwner: @MainActor (String) async -> OwnerCheck
     private let gone: (String?) -> Void
     private(set) var journals: [String: [NiruxCloud.Entry]] = [:]
