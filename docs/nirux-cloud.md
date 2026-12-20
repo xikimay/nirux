@@ -155,13 +155,11 @@ The Mac keeps its address across a network outage while the same process runs. I
 
 ### Stop a turn from your iPhone
 
-While Claude Code or Codex is working, tap **Stop** above the message field. On the home screen, touch and hold the agent, then tap **Stop**.
+The **Stop** button appears above the message field when your Mac offers to interrupt the current turn. Both Nirux on your Mac and your Nirux Cloud server must support this feature. **Stop** is unavailable while a question or permission request awaits your answer.
 
-**Stop** applies only to the turn you see. Your Mac sends at most one Stop per turn, even if two phones ask. **Stop** is unavailable while a question or permission request awaits your answer. Queued messages stay in place, so the agent may start a new turn right away.
+Tap **Stop** in the thread, or touch and hold the agent on the home screen and choose **Stop**. Your Mac sends at most one Stop per turn, even if two phones ask. A late request can’t stop the next turn.
 
-**Stop requested…** changes to **Stopped** only when the agent confirms. **Not stopped** explains why. If you see **Stop unconfirmed**, check the session on your Mac.
-
-**Stop** requires up-to-date versions of Nirux on your Mac and the Nirux Cloud server. Antigravity doesn’t support it yet.
+**Stop requested…** changes to **Stopped** only when the agent confirms. A message you already sent may start a new turn right away. **Not stopped** explains why the request failed. If you see **Stop unconfirmed**, check the session on your Mac.
 
 ### Limits on answer delivery
 
