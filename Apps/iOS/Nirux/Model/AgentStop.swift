@@ -127,7 +127,7 @@ extension TaskList {
         let own = asked.flatMap { asked -> AgentStop.State? in
             let state = asked.outcome(in: history)
             if !evenRead, state.isBrief, outcomes[asked.id]?.isRead == true { return nil }
-            if state == .unconfirmed, turn?.turn == asked.offer.turn { return state }
+            if state == .unconfirmed, turn.map({ $0.turn == asked.offer.turn }) ?? (status == .working) { return state }
             if history.interrupts[asked.id]?.isFinal == true, history.stop?.id != asked.id { return nil }
             return asked.stands(state, while: turn?.turn, ended: turn == nil && status != .working) ? state : nil
         }
@@ -192,6 +192,7 @@ extension TaskList {
         let deadline = Date.now.addingTimeInterval(40)
         var (reached, claims, why) = (false, 0, "")
         for _ in 0..<20 where Date.now < deadline {
+            guard notes.isActive(activation), visits[task] == visit else { return settle(reached ? .unconfirmed : moved) }
             do {
                 let receipt = try await withJournal(task, activation: activation, visit: visit) { [offer] in
                     try await $0.interrupt(offer, id: id, in: task)
@@ -205,7 +206,8 @@ extension TaskList {
                 // Why: the Mac answers about 5 s after it took a Stop.
                 if claims > 5 { break }
             } catch is CancellationError {
-                return settle(reached ? .unconfirmed : moved)
+                // Why: the conversation can change while the request is on its way.
+                return settle(.unconfirmed)
             } catch {
                 why = reading(error)
                 switch Self.delivery(of: error) {

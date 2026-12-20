@@ -398,6 +398,20 @@ final class PhoneStopTests: XCTestCase {
         XCTAssertEqual(shown(list), .unconfirmed)
     }
 
+    func testAnUnconfirmedStopStaysSaidWhileItsAgentWorksAndNoTurnIsNamed() async throws {
+        let list = try await list()
+        server.receipts = [.init(#""state":"uncertain""#)]
+        try await stop(list)
+        server.journal = [#"{"seq":1,"type":"direct.interrupt","data":{"id":"\#(server.asked[0]["id"]!)","state":"uncertain"}}"#,
+                          #"{"seq":2,"type":"task.status","data":{"status":"working"}}"#]
+        server.turn = nil
+        try await reload(list)
+        XCTAssertEqual(shown(list), .unconfirmed)
+        server.status = "idle"
+        try await reload(list)
+        XCTAssertNil(shown(list))
+    }
+
     func testASecondStopOfATurnIsNotOfferedAThird() async throws {
         let list = try await list()
         server.receipts = [.init(#""state":"refused","reason":"already-asked""#)]

@@ -15,7 +15,7 @@ struct TasksView: View {
     @State private var renaming = false
     @State private var showsStop = false
     @State private var stopped: [StopNotice] = []
-    /// Until the alert is closed for good.
+    /// Until what covered the home is gone for good.
     @State private var holdsStops = false
     /// What Stops gave while something covered the home, or another alert was up.
     @State private var waitingStops: [StopNotice] = []
@@ -220,13 +220,16 @@ struct TasksView: View {
             .onChange(of: list.tasks.map(\.id)) { _, ids in
                 if let reviewing, !ids.contains(reviewing.task.id) { self.reviewing = nil }
             }
-            .onChange(of: isCovered || holdsStops) { showWaitingStops() }
-            .onChange(of: showsStop) {
-                guard !showsStop else { return }
-                Task {
-                    try? await Task.sleep(for: .seconds(1))
-                    holdsStops = false
+            .onChange(of: list.stops) { before, now in
+                for (task, stop) in now where stop.state != .requested && (before[task]?.id != stop.id || before[task]?.state == .requested) {
+                    tell(stop, of: task)
                 }
+            }
+            .task(id: isCovered || showsStop) {
+                holdsStops = true
+                guard !isCovered, !showsStop, (try? await Task.sleep(for: .seconds(1))) != nil else { return }
+                holdsStops = false
+                showWaitingStops()
             }
             .alert(stopTitle, isPresented: $showsStop) {} message: { Text(stopDetail) }
             .sheet(item: $reviewing) { reviewing in
@@ -463,8 +466,7 @@ struct TasksView: View {
 
     private struct StopNotice {
         let task: NiruxCloud.TaskSummary
-        let stop: UUID?
-        let agent: String
+        let stop: UUID
         let state: AgentStop.State
     }
 
@@ -479,43 +481,42 @@ struct TasksView: View {
         stopped.count > 1 ? stopped.map { "\(title($0))\n\(detail($0))" }.joined(separator: "\n\n") : stopped.first.map(detail) ?? ""
     }
 
-    private func title(_ notice: StopNotice) -> String { "\(notice.agent) · \(notice.state.title)" }
+    private func title(_ notice: StopNotice) -> String { "\(notice.task.title) · \(notice.state.title)" }
 
     private func detail(_ notice: StopNotice) -> String {
-        notice.state.detail(notice.agent, answersHere: list.asksPermission(notice.task))
+        notice.state.detail(notice.task.title, answersHere: list.asksPermission(notice.task))
     }
 
     private func show(_ notices: [StopNotice]) {
         guard !notices.isEmpty else { return }
         stopped = notices
         // Why: iOS neither updates an open alert nor opens one while another closes.
-        (showsStop, holdsStops) = (true, true)
+        showsStop = true
     }
 
     /// As they stand now, without those whose agent moved on since.
     private func showWaitingStops() {
-        guard !isCovered, !holdsStops else { return }
         show(waitingStops.compactMap { notice in
             guard list.stops[notice.task.id]?.id == notice.stop, let task = list.tasks.first(where: { $0.id == notice.task.id }),
                   let state = list.askedStop(task, evenRead: true), state != .stopped else { return nil }
-            return StopNotice(task: task, stop: notice.stop, agent: notice.agent, state: state)
+            return StopNotice(task: task, stop: notice.stop, state: state)
         })
         waitingStops = []
     }
 
-    /// The portrait shows a Stop that worked; anything else needs its reason.
+    /// The portrait shows a Stop that worked; anything else needs its reason, unless its own thread says it.
+    private func tell(_ stop: AgentStop, of id: String) {
+        guard path.last?.id != id, let task = list.tasks.first(where: { $0.id == id }) else { return }
+        if stop.state == .stopped {
+            return AccessibilityNotification.Announcement("\(task.title). \(stop.state.title)").post()
+        }
+        let notice = StopNotice(task: task, stop: stop.id, state: stop.state)
+        if isCovered || showsStop || holdsStops { waitingStops.append(notice) } else { show([notice]) }
+    }
+
     private func stop(_ agent: AgentRow, _ turn: NiruxCloud.DirectTurn) {
         guard let task = agent.task else { return }
-        Task {
-            // Its own thread says it already.
-            guard let state = await list.stopTurn(turn, in: task.id), path.last?.id != task.id else { return }
-            if state == .stopped {
-                AccessibilityNotification.Announcement("\(agent.title). \(state.title)").post()
-            } else {
-                let notice = StopNotice(task: task, stop: list.stops[task.id]?.id, agent: agent.title, state: state)
-                if isCovered || holdsStops { waitingStops.append(notice) } else { show([notice]) }
-            }
-        }
+        Task { await list.stopTurn(turn, in: task.id) }
     }
 
     private func agentRow(_ agent: AgentRow) -> some View {
