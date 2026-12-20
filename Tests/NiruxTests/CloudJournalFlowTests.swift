@@ -3611,7 +3611,9 @@ private struct WorkingClaude {
     func command() throws -> String {
         try Data().write(to: transcript)
         try FileManager.default.createDirectory(at: printer.folder.appending(path: "sessions"), withIntermediateDirectories: true)
-        return try printer.command(named: "claude", printing: Self.working + Self.screen())
+        // Read there where the system lets one read its environment, else in Nirux's.
+        return "export CLAUDE_CONFIG_DIR=\(printer.folder.path.shellQuoted); "
+            + (try printer.command(named: "claude", printing: Self.working + Self.screen()))
     }
 
     /// Its session record; `json` nil: none.
