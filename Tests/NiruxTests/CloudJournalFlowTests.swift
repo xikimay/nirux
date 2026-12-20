@@ -3846,33 +3846,33 @@ final class DirectMidTurnFlowTests: XCTestCase {
             let pull = try livePull(shell, turn.task, turn.pty, turn.front)
             var reader = LiveScreenReader()
             XCTAssertNil(pull(reader))
-            try say(WorkingClaude.screen(above: "The sea moves\r\n"), turn)
-            XCTAssertEqual(pull(reader), "The sea")
+            try say(WorkingClaude.screen(above: "We go at\r\n"), turn)
+            XCTAssertEqual(pull(reader), "We go")
 
             // Link replaces the reader when the journal commits agent text.
             reader = LiveScreenReader()
             XCTAssertNil(pull(reader))
-            try say(WorkingClaude.screen(above: "The sea moves toward us\r\n"), turn)
-            XCTAssertEqual(pull(reader), "toward")
+            try say(WorkingClaude.screen(above: "We go at 6 am\r\n"), turn)
+            XCTAssertEqual(pull(reader), "6")
 
             shell.noteAway(missing: [.screenUnlocked])
             XCTAssertNil(pull(reader))
-            try say(WorkingClaude.screen(above: "The sea moves toward us beyond shore\r\n"), turn)
+            try say(WorkingClaude.screen(above: "We go at 6 am on\r\n"), turn)
             shell.noteAway(missing: [])
             XCTAssertNil(pull(reader))
-            try say(WorkingClaude.screen(above: "The sea moves toward us beyond shore in waves\r\n"), turn)
-            XCTAssertEqual(pull(reader), "in")
+            try say(WorkingClaude.screen(above: "We go at 6 am on May 1\r\n"), turn)
+            XCTAssertEqual(pull(reader), "May")
 
             let app = NiruxApp()
             app.shell = shell
             defer { app.shell = nil }
             XCTAssertTrue(app.writeCloudLiveScreens(false))
-            try say(WorkingClaude.screen(above: "The sea moves toward us beyond shore in waves at noon\r\n"), turn)
+            try say(WorkingClaude.screen(above: "We go at 6 am on May 10\r\n"), turn)
             XCTAssertTrue(app.writeCloudLiveScreens(true))
             XCTAssertNil(pull(reader), "even if no pull observed the disabled state")
             reader = LiveScreenReader()
             XCTAssertNil(pull(reader))
-            try say(WorkingClaude.screen(above: "The sea moves toward us beyond shore in waves at noon and dusk\r\n"), turn)
+            try say(WorkingClaude.screen(above: "We go at 6 am on May 10 and 11\r\n"), turn)
             XCTAssertEqual(pull(reader), "and")
         }
     }
