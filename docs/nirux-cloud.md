@@ -153,6 +153,14 @@ A stopped Claude or Codex worker offers **Resume and Send** only when the Mac ca
 
 The Mac keeps its address across a network outage while the same process runs. If a replacement process opens the same session, the Mac saves a new address before offering delivery. This protects queued messages even when the server missed the stop.
 
+### Stop a turn from your iPhone
+
+The **Stop** button appears above the message field when your Mac offers to interrupt the current turn. Both Nirux on your Mac and your Nirux Cloud server must support this feature. **Stop** is unavailable while a question or permission request awaits your answer.
+
+Tap **Stop** in the thread, or touch and hold the agent on the home screen and choose **Stop**. Your Mac sends at most one Stop per turn, even if two phones ask. A late request can’t stop the next turn.
+
+**Stop requested…** changes to **Stopped** only when the agent confirms. A message you already sent may start a new turn right away. **Not stopped** explains why the request failed. If you see **Stop unconfirmed**, check the session on your Mac.
+
 ### Limits on answer delivery
 
 - The journal follows the Claude process that asked the question. If a second Claude finishes a turn in the same terminal, bring the original Claude back with `fg` and click **Paste it**. If Nirux can’t confirm the original process, turn or terminal reader, the row says what it is waiting for. Close an editor or finish an open dialog before pasting. If the returning Claude reports an idle prompt after another Claude’s Stop, the row says “Waiting to confirm Claude’s turn” until the original Claude reports its next Stop.
