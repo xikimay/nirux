@@ -256,6 +256,9 @@ final class PtySession: @unchecked Sendable {
     /// See `AgentStatusMachine.lastTurnEndedAt`.
     var agentLastTurnEndedAt: TimeInterval { state.machine.lastTurnEndedAt }
 
+    /// See `AgentStatusMachine.turnInterruptedAt`.
+    var agentTurnInterruptedAt: TimeInterval { state.machine.turnInterruptedAt }
+
     /// When Codex last reported `thread`'s turn complete.
     func codexTurnEnd(of thread: String) -> TimeInterval? { state.machine.codexTurnEnds[thread] }
 

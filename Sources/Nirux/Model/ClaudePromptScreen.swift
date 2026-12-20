@@ -83,5 +83,8 @@ struct ClaudePromptBox {
         return words == Self.unspaced(lines.joined()) || words.wholeMatch(of: #/\[Pastedtext#\d+(\+\d+lines?)?\]/#) != nil
     }
 
-    private static func unspaced(_ text: String) -> String { text.filter { !$0.isWhitespace } }
+    /// Without spaces, which wrapping moves, nor what shows nothing, which a screen may drop.
+    private static func unspaced(_ text: String) -> String {
+        String(String.UnicodeScalarView(text.unicodeScalars.filter { !$0.properties.isWhitespace && !$0.properties.isDefaultIgnorableCodePoint }))
+    }
 }

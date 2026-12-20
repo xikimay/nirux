@@ -235,7 +235,7 @@ struct AgentStatusMachine {
     /// for it, and its idle reminder may never come), or a main-thread call
     /// that ended interrupted (a stop Nirux didn't type). Unlike
     /// `lastCancelKeyAt`, no dialog's reminder takes it back.
-    private var turnInterruptedAt: TimeInterval = 0
+    private(set) var turnInterruptedAt: TimeInterval = 0
     /// The last Esc or Ctrl-C that closed a dialog of the main thread's:
     /// its call ends with no hook. An Esc elsewhere (a menu, vim's mode)
     /// ends nothing.

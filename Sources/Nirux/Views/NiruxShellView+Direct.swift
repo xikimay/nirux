@@ -319,7 +319,8 @@ extension NiruxShellView {
         }
         let now = Date().timeIntervalSince1970
         // A wake's turn ends as the wake's only with no message typed into it.
-        let takesMidTurn = answer == nil && column.wakeTurn == nil && !pty.hasPromptDraft && !sideEffects.sharesTerminalInput(snapshot, front.instance)
+        let takesMidTurn = answer == nil && column.wakeTurn == nil && !pty.hasPromptDraft
+            && !sideEffects.sharesTerminalInput(snapshot, front.instance)
             && pty.worksAtPrompt(front, runningSince: now, snapshot: snapshot) && pty.promptShows(nil, of: front)
         let rollout = takesMidTurn && front.interactiveAgent == .codex
             ? Self.rollouts(heldBy: front.instance, in: snapshot).first { $0.hasSuffix("-\(binding.session).jsonl") } : nil
@@ -486,7 +487,7 @@ extension NiruxShellView {
     /// turn it went into is over.
     private static func stillWatched(_ watch: DirectMailbox.Watch, agent: CloudAgent, now: TimeInterval) -> DirectMailbox.Watch? {
         guard case .foreground(_, let pty, let front) = agent, front.instance == watch.process,
-              pty.agentLastTurnEndedAt == watch.turnBefore, pty.saysItsTurnRuns(front)
+              pty.agentLastTurnEndedAt == watch.turnBefore, pty.agentTurnInterruptedAt < watch.since, pty.saysItsTurnRuns(front)
         else { return now <= watch.until ? watch : nil }
         var watch = watch
         watch.until = now + CodexQueue.timeout

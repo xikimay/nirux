@@ -69,7 +69,7 @@ final class ClaudePromptScreenTests: XCTestCase {
         let long = "the river runs past the old mill and over the stones"
         let held: [(text: String, rows: [String])] = [
             ("MSG vérifié, ça marche — « oui »", ["❯ MSG vérifié, ça marche —", "  « oui »"]),
-            ("cafe\u{301} noir", ["❯ café noir"]), ("one\ttwo", ["❯ one    two"]), ("one\n\nthree", ["❯ one", "", "  three"]),
+            ("cafe\u{301} noir", ["❯ café noir"]), ("one\u{200B}two", ["❯ onetwo"]), ("one\ttwo", ["❯ one    two"]), ("one\n\nthree", ["❯ one", "", "  three"]),
             (long, ["❯ the river runs past the old", "  mill and over the stones"]), (long, ["  the old mill and over", "  the stones"]),
             ("a\nb\nc\nd\ne", ["❯ [Pasted text #1 +4 lines]"]), (long, ["❯ [Pasted text #12]"]), (long, ["❯ [Pasted text #2 +1 line]"]),
             ("── ❯ ──", ["❯ ── ❯ ──"]), ("───────────", ["❯ ───────────"]),

@@ -3681,12 +3681,19 @@ final class DirectMidTurnFlowTests: XCTestCase {
             poll(turn, until: "read, then the next") { cloud.outcomes == ["delivered", "active", "delivered"] }
             XCTAssertEqual(turn.received.components(separatedBy: Self.text).count, 2, "typed once")
 
-            // The turn ends with the message unread, put back or dropped: the next turn doesn't wait for it.
-            try hook(.stop, of: turn.column, in: turn.shell, saying: "Done.")
-            try submit(turn)
-            XCTAssertTrue(turn.pty.saysItWorks(turn.front))
-            turn.box?.watch?.until = 0
-            poll(turn, until: "no longer watched") { turn.box?.watch == nil }
+            // The turn is over with the message unread, put back or dropped: the next turn doesn't wait for it.
+            let ends: [() throws -> Void] = [
+                { turn.pty.sendRaw("\u{1B}") }, { try self.hook(.stop, of: turn.column, in: turn.shell, saying: "Done.") }
+            ]
+            for end in ends {
+                turn.box?.watch = .init(
+                    id: UUID(), process: turn.front.instance, since: Date().timeIntervalSince1970, turnBefore: turn.pty.agentLastTurnEndedAt, until: 0
+                )
+                try end()
+                try submit(turn)
+                XCTAssertTrue(turn.pty.saysItWorks(turn.front))
+                poll(turn, until: "no longer watched") { turn.box?.watch == nil }
+            }
         }
     }
 
