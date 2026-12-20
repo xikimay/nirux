@@ -57,6 +57,19 @@ final class PhoneStopTests: XCTestCase {
         XCTAssertEqual(shown(list), .stopped)
     }
 
+    func testAntigravityOffersTheSameStopInTheMenuAndThread() async throws {
+        server.agent = "agy"
+        let list = try await list()
+        let task = try XCTUnwrap(list.tasks.first)
+        XCTAssertEqual(task.agent, "agy")
+        let turn = try XCTUnwrap(list.stopOffer(task))
+        XCTAssertEqual(list.stopOffer(task.id, status: .working, history: ThreadHistory([])), turn)
+        server.receipts = [.init(#""state":"interrupted""#)]
+        await list.stopTurn(turn, in: task.id)
+        XCTAssertEqual(shown(list), .stopped)
+        XCTAssertNil(offer(list))
+    }
+
     func testNoButtonWithoutARunningTurnTheMacStillNames() async throws {
         let list = try await list()
         XCTAssertNotNil(offer(list))
@@ -454,6 +467,7 @@ private final class StopServer: @unchecked Sendable {
     }
 
     var turn: UUID? = UUID()
+    var agent = "claude"
     var seenAt = time(0)
     var status = "working"
     var journal: [String] = []
@@ -471,7 +485,7 @@ private final class StopServer: @unchecked Sendable {
         case "tasks":
             if let listingError { throw listingError }
             let offer = turn.map { #","directInterruptV1":{"turn":"\#($0)","seenAt":"\#(seenAt)"}"# } ?? ""
-            return response(#"[{"id":"a","title":"Test","owner":"mac","wanted":"mac","agent":"claude","status":"\#(status)"\#(offer)}]"#)
+            return response(#"[{"id":"a","title":"Test","owner":"mac","wanted":"mac","agent":"\#(agent)","status":"\#(status)"\#(offer)}]"#)
         case "journal":
             let after = url.query().flatMap { Int($0.split(separator: "=").last ?? "") } ?? 0
             return response("[" + journal.dropFirst(after).joined(separator: ",") + "]")

@@ -962,25 +962,32 @@ final class PtySession: @unchecked Sendable {
         let process: ProcessInstance
         let rests: Int
         let endedAt, interruptedAt: TimeInterval
+        let agyStartedAt: TimeInterval?
     }
 
     /// The turn of `front` the user may stop: it runs, as the agent says
     /// itself, even behind a dialog, and no Esc of Nirux's went into it yet.
     func stoppableTurn(of front: ForegroundProcess) -> TurnMark? {
         guard saysItsTurnRuns(front) else { return nil }
+        var agyStartedAt: TimeInterval?
         switch front.interactiveAgent {
         case .claude:
             readTranscriptPrompts()
             guard [nil, .dialog].contains(state.machine.stopRefusal(foreground: front)) else { return nil }
         case .codex where escTurn?.rests != saidRests: break
+        case .agy:
+            // A sign-in or trust screen can say blocked before any turn.
+            guard let turn = agyTurn, turn.process == front.instance, turn.ended == nil, escTurn?.rests != saidRests else { return nil }
+            agyStartedAt = turn.startedAt
         default: return nil
         }
-        return TurnMark(process: front.instance, rests: saidRests, endedAt: agentLastTurnEndedAt, interruptedAt: agentTurnInterruptedAt)
+        return TurnMark(process: front.instance, rests: saidRests, endedAt: agentLastTurnEndedAt,
+                        interruptedAt: agentTurnInterruptedAt, agyStartedAt: agyStartedAt)
     }
 
     /// A dialog Esc would answer is open in `front`, as any of its signs tells.
     func showsDialog(_ front: ForegroundProcess) -> Bool {
-        dialogWaitsForKeys || lastSaid(by: front) == .blocked
+        dialogWaitsForKeys || lastSaid(by: front) == .blocked || agyDialogWaits(of: front.instance)
             || front.interactiveAgent == .claude && Self.sessionRecord(of: front.instance).showsWait(of: front.instance)
     }
 
