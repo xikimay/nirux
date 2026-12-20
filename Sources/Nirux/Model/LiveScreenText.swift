@@ -5,6 +5,7 @@ import NiruxCore
 /// rows is attributable to this watch. Losing the overlap clears the preview.
 struct LiveScreenText: Sendable {
     private let rows: [String]
+    private let baseline: String
     private let hidden: Int
     let text: String
 
@@ -18,6 +19,7 @@ struct LiveScreenText: Sendable {
             onSecret()
             return nil
         }
+        baseline = prior?.baseline ?? body
         guard let prior else {
             hidden = body.utf8.count
             text = ""
@@ -31,6 +33,16 @@ struct LiveScreenText: Sendable {
         // next frame could reveal as a credential can leave the Mac.
         let start = hidden == 0 ? added.startIndex : added.firstIndex(where: Self.space) ?? added.endIndex
         let visible = added[start...]
+        // A redraw can restore a private row below the overlap, even on a
+        // later pull or with different line breaks.
+        let scrolled = baseline.utf8.dropLast(hidden)
+        if !scrolled.isEmpty {
+            let writing = String(decoding: visible, as: UTF8.self).filter { !$0.isWhitespace }
+            for row in scrolled.split(separator: 10) {
+                let words = String(decoding: row, as: UTF8.self).filter { !$0.isWhitespace }
+                if writing.contains(words) { return nil }
+            }
+        }
         guard let end = visible.lastIndex(where: Self.space) else {
             text = ""
             return
@@ -55,8 +67,8 @@ struct LiveScreenText: Sendable {
               Set(rows[...start]).isDisjoint(with: added),
               !zip(rows.dropFirst(overlap.count), added).contains(where: { compatible($0, $1) }) else { return nil }
         let removed = rows.prefix(start).reduce(0) { $0 + $1.utf8.count + 1 }
-        // A fragment of a private row is insufficient evidence of movement.
-        guard removed >= hidden || rows[start] == next[0] else { return nil }
+        // A changing heading can match even a complete private row.
+        guard removed >= hidden || overlap.count > 1 else { return nil }
         return removed
     }
 

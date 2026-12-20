@@ -3994,11 +3994,15 @@ final class DirectMidTurnFlowTests: XCTestCase {
     func testLiveScreenCodexRestartsPrivatelyAfterAnAmbiguousRedraw() throws {
         try withCodexAtWork { turn, _ in
             let pull = try livePull(turn.shell, turn.task, turn.pty, turn.front)
-            for (fixed, last) in [("I was already here", "I"), ("Status\r\nEarlier private result", "Status")] {
+            for (before, redraw) in [
+                ("I was already here\r\nI", "I was already here\r\nA new beginning"),
+                ("Status\r\nEarlier private result\r\nStatus", "Status\r\nEarlier private result\r\nA new beginning"),
+                ("Reading\r\nEarlier private result\r\nWriting", "Writing\r\nEarlier private result\r\nA new beginning"),
+                ("⠋ Working\r\nEarlier private result\r\n⠙", "⠙ Working\r\nEarlier private result\r\nA new beginning")
+            ] {
                 let reader = LiveScreenReader()
-                try paintCodex(fixed + "\r\n" + last, turn)
+                try paintCodex(before, turn)
                 XCTAssertNil(pull(reader))
-                let redraw = fixed + "\r\nA new beginning"
                 try paintCodex(redraw, turn)
                 XCTAssertNil(pull(reader))
                 try paintCodex(redraw + " in private", turn)

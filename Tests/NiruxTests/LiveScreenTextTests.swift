@@ -34,7 +34,10 @@ final class LiveScreenTextTests: XCTestCase {
         for agent in [NiruxCloud.Agent.claude, .codex, .agy] {
             for (before, after) in [
                 ("I was already here\nI", "I was already here\nA new beginning"),
-                ("Status\nEarlier private result\nStatus", "Status\nEarlier private result\nA new beginning")
+                ("Status\nEarlier private result\nStatus", "Status\nEarlier private result\nA new beginning"),
+                ("Reading\nEarlier private result\nWriting", "Writing\nEarlier private result\nA new beginning"),
+                ("Reading\nEarlier private result\nWriting", "Writing\nA new beginning"),
+                ("⠋ Working\nEarlier private result\n⠙", "⠙ Working\nEarlier private result\nA new beginning")
             ] {
                 let baseline = try XCTUnwrap(frame(before, agent: agent))
                 XCTAssertEqual(baseline.text, "")
@@ -45,6 +48,21 @@ final class LiveScreenTextTests: XCTestCase {
                 let next = frame(after + " still private then fresh words", agent: agent, after: resumed)
                 XCTAssertEqual(next?.text, "then fresh")
             }
+        }
+    }
+
+    func testScrollCannotReintroducePrivateRowsAmongNewWords() throws {
+        let retained = "Writing\nAnother line"
+        let before = "Reading\nEarlier private result\n" + retained
+        for agent in [NiruxCloud.Agent.claude, .codex, .agy] {
+            let baseline = try XCTUnwrap(frame(before, agent: agent))
+            for returned in ["Earlier private result", "Earlier private result extended", "Earlier private\nresult", "Earlier pri\nvate result"] {
+                let redraw = retained + "\nNew words\n" + returned + "\nA new beginning"
+                XCTAssertNil(frame(redraw, agent: agent, after: baseline), "\(agent): \(returned)")
+            }
+            let scroll = try XCTUnwrap(frame(retained + "\nNew words", agent: agent, after: baseline))
+            XCTAssertEqual(scroll.text, "New")
+            XCTAssertNil(frame(retained + "\nNew words\nEarlier private result\nA new beginning", agent: agent, after: scroll))
         }
     }
 
