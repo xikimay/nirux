@@ -1,13 +1,15 @@
+import NiruxCore
 import SwiftUI
 
 enum ThreadDelivery: View {
     case reply(ThreadHistory.Receipt)
     case pending(cancel: (() -> Void)?)
-    case queued(cancel: (() -> Void)?)
+    case queued(NiruxCloud.DirectReason?, cancel: (() -> Void)?)
     case deferred(cancel: (() -> Void)?)
     case cancelling, cancelled
     case claimed, delivered, active
-    case refused, uncertain
+    case refused(NiruxCloud.DirectReason?)
+    case uncertain
     case failed(reason: String, retry: () -> Void)
 
     var body: some View {
@@ -31,8 +33,15 @@ enum ThreadDelivery: View {
         case .reply: EmptyView()
         case .pending(let cancel):
             status(String(localized: "On iPhone · waiting for Cloud"), symbol: "iphone", button: "Cancel", action: cancel)
-        case .queued(let cancel):
-            status(String(localized: "Queued in Cloud"), symbol: "clock", button: "Cancel", action: cancel)
+        case .queued(let reason, let cancel):
+            let text = switch reason {
+            case .question: String(localized: "Waiting · answer the agent on your Mac")
+            case .draft: String(localized: "Waiting · a draft is in the prompt on your Mac")
+            case .unreadMessage: String(localized: "Waiting · the previous message isn’t read yet")
+            case .turnRunning: String(localized: "Waiting for the turn to end")
+            default: String(localized: "Queued in Cloud")
+            }
+            status(text, symbol: "clock", button: "Cancel", action: cancel)
         case .deferred(let cancel):
             status(String(localized: "In Cloud · awaiting Mac connection"), symbol: "wifi.slash", button: "Cancel", action: cancel)
         case .cancelling: Label("Cancelling", systemImage: "clock")
@@ -40,7 +49,14 @@ enum ThreadDelivery: View {
         case .claimed: Label("Received by Mac", systemImage: "laptopcomputer")
         case .delivered: Label("Delivered to agent", systemImage: "checkmark.circle")
         case .active: Label("Agent resumed work", systemImage: "play.circle")
-        case .refused: Label("Message declined", systemImage: "exclamationmark.circle")
+        case .refused(let reason):
+            let text = switch reason {
+            case .question: String(localized: "Message declined · the agent was asking something on your Mac")
+            case .draft: String(localized: "Message declined · a draft was in the prompt on your Mac")
+            case .agentGone: String(localized: "Message declined · the agent wasn’t at the front of its terminal")
+            default: String(localized: "Message declined")
+            }
+            Label(text, systemImage: "exclamationmark.circle")
         case .uncertain: Label("Delivery unconfirmed · check on Mac before resending", systemImage: "questionmark.circle")
         case .failed(let reason, let retry):
             status(reason, symbol: "exclamationmark.circle", button: "Retry", action: retry)

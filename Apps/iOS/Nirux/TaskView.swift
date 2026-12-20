@@ -92,6 +92,8 @@ struct TaskView: View {
             }
         }
         .onChange(of: selection, initial: true) { list.remember(selection, in: task.id) }
+        .modifier(StopMotion(bar: stopBar))
+        .task(id: live.workSequence) { await readTurn() }
         .navigationTitle(task.space?.name ?? task.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.visible, for: .navigationBar)
@@ -332,7 +334,7 @@ struct TaskView: View {
         else { action = .send(submit) }
         return ThreadComposer(
             state: state, destination: [task.space?.name, task.title, task.role == nil ? task.agentName : nil].compactMap { $0 }.joined(separator: " · "),
-            leadReadOnly: leadReadOnly, navigation: navigation, notice: sending ? nil : notice,
+            leadReadOnly: leadReadOnly, navigation: navigation, notice: sending ? nil : notice, stop: stopBar,
             note: problems.isEmpty ? nil : problems.joined(separator: "\n"),
             draft: draft, photos: pictures,
             choose: {
@@ -346,6 +348,24 @@ struct TaskView: View {
                 selection = state.input
             }
         }
+    }
+
+    /// The list is read every 10 s: until then it names no turn, or the one before.
+    private func readTurn() async {
+        guard live.workSequence != nil else { return }
+        // Why: a load cut short by the next status would also have cut the regular one.
+        await Task { await list.load() }.value
+        try? await Task.sleep(for: .seconds(2))
+        if !Task.isCancelled { await Task { await list.load() }.value }
+    }
+
+    private var stopBar: StopBar? {
+        let status = live.status ?? TaskList.status(task)
+        let offer = list.stopOffer(task.id, status: status, history: live.history)
+        let stop = list.stopState(in: task.id, status: status, history: live.history)
+        guard offer != nil || stop != nil else { return nil }
+        return StopBar(agent: task.role == nil ? task.agentName : task.title, state: stop, answersHere: list.asksPermission(task),
+                       action: offer.map { offer in { _ = Task { await list.stopTurn(offer, in: task.id) } } })
     }
 
     private func send(_ input: ThreadState.Input, draft: Binding<String>, photos: Binding<ReplyPhotos>, activation: UUID?) {
