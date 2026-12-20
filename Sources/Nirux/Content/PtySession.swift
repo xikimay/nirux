@@ -146,12 +146,21 @@ final class PtySession: @unchecked Sendable {
         return state.machine.interruptRefusal(foreground: foregroundProcess(snapshot: snapshot))
     }
 
-    /// Esc, as the key, but no draft (see `noteInterruptSent`): the prompt
-    /// whose turn it interrupts.
-    func sendInterrupt() -> TimeInterval? {
-        guard let promptAt = state.machine.noteInterruptSent(now: state.now.timeIntervalSince1970) else { return nil }
-        state.writeToPty(Data([0x1B]))
+    /// Esc, as the key, but no draft (see `noteInterruptSent`), into the turn
+    /// of `process` while it is in front: the prompt whose turn it interrupts.
+    func sendInterrupt(keepingInFront process: ProcessInstance) -> TimeInterval? {
+        guard let promptAt = agentLastPromptAt, pressEsc(keepingInFront: process) else { return nil }
         return promptAt
+    }
+
+    /// The same, in a turn whose prompt no hook told.
+    func pressEsc(keepingInFront process: ProcessInstance) -> Bool {
+        let turn = (rests: saidRests, endedAt: agentLastTurnEndedAt)
+        guard press(0x1B, keepingInFront: process) else { return false }
+        escTurn = turn
+        state.machine.noteUserInput(now: state.now)
+        state.machine.noteInterruptSent(now: state.now.timeIntervalSince1970)
+        return true
     }
 
     /// See `AgentStatusMachine.noteInterruptIgnored`.
@@ -159,11 +168,21 @@ final class PtySession: @unchecked Sendable {
         state.machine.noteInterruptIgnored(promptAt: promptAt)
     }
 
+    /// See `AgentStatusMachine.notePromptGivenBack`.
+    func notePromptGivenBack() { state.machine.notePromptGivenBack(now: state.now.timeIntervalSince1970) }
+
     /// Claude confirmed the interrupt of `promptAt`'s turn: it is over.
     func noteInterrupted(promptAt: TimeInterval) -> Bool {
         state.machine.noteInterrupted(promptAt: promptAt, now: state.now.timeIntervalSince1970)
     }
 
+    /// Codex stopped at Nirux's Esc, and `goesOn` with a message it held:
+    /// that turn may be stopped too.
+    func noteCodexStopped(goesOn: Bool) {
+        if goesOn { escTurn = nil } else { state.machine.noteCodexStopped(now: state.now.timeIntervalSince1970) }
+    }
+
+    var agentLastPromptAt: TimeInterval? { state.machine.lastPromptAt }
     /// When a key or paste last reached the terminal.
     var lastInputAt: TimeInterval { state.machine.lastInputAt }
     /// The same, for the user's keys only (Esc, a prompt), none Nirux typed.
@@ -471,7 +490,7 @@ final class PtySession: @unchecked Sendable {
         else { return .notSilent }
         let plan = silentInterruptPlan(foreground: foreground)
         if case .refused(let refusal) = plan { return .refused(refusal) }
-        guard let promptAt = sendInterrupt() else { return .refused(.notWorking) }
+        guard let foreground, let promptAt = sendInterrupt(keepingInFront: foreground.instance) else { return .refused(.notWorking) }
         guard plan == .givesBackPrompt else { return .stopping(promptAt: promptAt) }
         _ = state.machine.noteInterrupted(promptAt: promptAt, now: now)
         state.machine.notePromptGivenBack(now: now)
@@ -660,7 +679,17 @@ final class PtySession: @unchecked Sendable {
 
     @discardableResult
     func submitPastedPrompt(keepingInFront process: ProcessInstance) -> Bool {
-        // The prompt check applies now. A full input queue leaves Enter to the user.
+        let enter: UInt8 = 13
+        guard press(enter, keepingInFront: process) else { return false }
+        state.machine.notePromptFromUser()
+        state.noteTypedInput(Data([enter]))
+        state.machine.noteUserInput(now: state.now)
+        return true
+    }
+
+    /// One key, only if `process` is in front as it is written and the
+    /// terminal takes it at once.
+    private func press(_ key: UInt8, keepingInFront process: ProcessInstance) -> Bool {
         guard !hasExited, !isPasting, !dialogWaitsForKeys, let fd = state.duplicateDescriptor() else { return false }
         defer { close(fd) }
         let group = getpgid(process.pid)
@@ -668,12 +697,7 @@ final class PtySession: @unchecked Sendable {
         let flags = fcntl(fd, F_GETFL)
         guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else { return false }
         defer { _ = fcntl(fd, F_SETFL, flags) }
-        var enter: UInt8 = 13
-        guard write(fd, &enter, 1) == 1 else { return false }
-        state.machine.notePromptFromUser()
-        state.noteTypedInput(Data([enter]))
-        state.machine.noteUserInput(now: state.now)
-        return true
+        return withUnsafeBytes(of: key) { write(fd, $0.baseAddress, 1) } == 1
     }
 
     /// A long paste is still being written: anything typed now would land
@@ -920,6 +944,54 @@ final class PtySession: @unchecked Sendable {
     /// How often the state it says changed: a dialog may have come and gone.
     var saidChanges: Int { state.said.withLock { $0.changes } }
 
+    /// Whether Codex rests where Nirux's Esc stopped it, no key since (one
+    /// typed on the Mac may leave a draft): its queue waits for a turn's end
+    /// there, and only what is typed starts one.
+    func restsAfterEsc(_ front: ForegroundProcess) -> Bool {
+        front.interactiveAgent == .codex && lastSaid(by: front) == .idle && !hasPromptDraft
+            && lastInputAt <= agentTurnInterruptedAt && !startedTurn(since: agentTurnInterruptedAt, by: front.instance)
+    }
+
+    private var saidRests: Int { state.said.withLock { $0.rests } }
+    /// What Nirux's last Esc found: the same in the turn it went into.
+    private var escTurn: (rests: Int, endedAt: TimeInterval)?
+
+    /// A turn, told from the one before and the next: none of it moves while
+    /// it runs.
+    struct TurnMark: Equatable {
+        let process: ProcessInstance
+        let rests: Int
+        let endedAt, interruptedAt: TimeInterval
+    }
+
+    /// The turn of `front` the user may stop: it runs, as the agent says
+    /// itself, even behind a dialog, and no Esc of Nirux's went into it yet.
+    func stoppableTurn(of front: ForegroundProcess) -> TurnMark? {
+        guard saysItsTurnRuns(front) else { return nil }
+        switch front.interactiveAgent {
+        case .claude:
+            readTranscriptPrompts()
+            guard [nil, .dialog].contains(state.machine.stopRefusal(foreground: front)) else { return nil }
+        case .codex where escTurn?.rests != saidRests: break
+        default: return nil
+        }
+        return TurnMark(process: front.instance, rests: saidRests, endedAt: agentLastTurnEndedAt, interruptedAt: agentTurnInterruptedAt)
+    }
+
+    /// A dialog Esc would answer is open in `front`, as any of its signs tells.
+    func showsDialog(_ front: ForegroundProcess) -> Bool {
+        dialogWaitsForKeys || lastSaid(by: front) == .blocked
+            || front.interactiveAgent == .claude && Self.sessionRecord(of: front.instance).showsWait(of: front.instance)
+    }
+
+    /// Its `claude` rests with text in its box and its turn never said it
+    /// ended: the Esc of `time` came before its first word.
+    func gavePromptBack(since time: TimeInterval) -> Bool {
+        let report = state.said.withLock { $0.reports[.claude] }
+        return report?.status.state == .idle && (report?.at ?? 0) >= time && agentLastTurnEndedAt == escTurn?.endedAt
+            && claudePromptBox?.isEmpty == false
+    }
+
     /// Whether the prompt of `front` shows `text` and nothing else, nil for an
     /// empty one. Only Claude's is read: what the others say of themselves
     /// tells their dialogs.
@@ -929,18 +1001,21 @@ final class PtySession: @unchecked Sendable {
         return text.map(box.holds) ?? box.isEmpty
     }
 
-    /// Takes in what the agent already wrote, before its Enter: false while
-    /// it goes on writing. The queue may be stuck on a reply to an agent that
-    /// reads nothing: the main thread doesn't wait for it.
-    func readWritten() -> Bool {
+    /// Takes in what the agent already wrote, before a key goes to it, and
+    /// says whether that was all: nil when the queue doesn't answer, stuck on
+    /// a reply to an agent that reads nothing. The main thread waits 50 ms.
+    func readWritten() -> Bool? {
         let isRead = OSAllocatedUnfairLock(initialState: false)
         let reading = DispatchWorkItem { [state, terminalSession] in
             let tookAll = state.readWritten(into: terminalSession)
             isRead.withLock { $0 = tookAll }
         }
         readQueue.async(execute: reading)
-        return reading.wait(timeout: .now() + 0.05) == .success && isRead.withLock { $0 }
+        return reading.wait(timeout: .now() + 0.05) == .success ? isRead.withLock { $0 } : nil
     }
+
+    /// How many times in a row that queue may not answer: each stalls the interface.
+    static let readWrittenTries = 3
 
     /// Its `claude` read the prompt sent with the Enter of `time`, as its
     /// transcript tells.
@@ -1499,6 +1574,14 @@ final class PtySession: @unchecked Sendable {
     }
 }
 
+/// What the agents of a terminal said of themselves, and how often that
+/// changed, a turn's end aside.
+private struct Said {
+    var reports: [CodingAgent: AgentStatusMachine.ReportedStatus] = [:]
+    var changes = 0
+    var rests = 0
+}
+
 /// Sendable state container for PTY file descriptors
 private final class PtyState: @unchecked Sendable {
     var ptyFd: Int32 = -1
@@ -1516,7 +1599,7 @@ private final class PtyState: @unchecked Sendable {
     /// Read-queue only.
     private var programStatusScanner = AgentProgramStatus.Scanner()
     /// What each agent last said of itself, read as soon as it is written.
-    let said = OSAllocatedUnfairLock<(reports: [CodingAgent: AgentStatusMachine.ReportedStatus], changes: Int)>(initialState: ([:], 0))
+    let said = OSAllocatedUnfairLock(initialState: Said())
     var onLocalServerURL: ((LocalServerURL) -> Void)?
     var onProcessExit: (() -> Void)?
     var machine = AgentStatusMachine()
@@ -1813,9 +1896,14 @@ private final class PtyState: @unchecked Sendable {
 
     private func noteSaid(_ report: AgentStatusMachine.ReportedStatus?) {
         said.withLock {
-            guard let report else { return $0 = ([:], $0.changes + ($0.reports.isEmpty ? 0 : 1)) }
+            guard let report else {
+                if !$0.reports.isEmpty { $0 = Said(changes: $0.changes + 1, rests: $0.rests + 1) }
+                return
+            }
             let last = $0.reports.updateValue(report, forKey: report.status.agent)
-            if last?.status.state != report.status.state { $0.changes += 1 }
+            guard last?.status.state != report.status.state else { return }
+            $0.changes += 1
+            if ![.working, .blocked].contains(report.status.state) { $0.rests += 1 }
         }
     }
 

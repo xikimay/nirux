@@ -778,7 +778,9 @@ extension NiruxShellView {
             return answer("Nirux doesn't follow “\(title)”'s conversation yet, so it couldn't tell whether Esc stopped it: ask the user.", true)
         }
         let (sentAt, offset) = (Date(), TranscriptLastMessage.size(of: transcript.follower.path))
-        guard let promptAt = pty.sendInterrupt() else { return answer("“\(title)”'s agent took no prompt: there is no turn to interrupt.", true) }
+        guard let promptAt = pty.sendInterrupt(keepingInFront: foreground.instance) else {
+            return answer("“\(title)”'s agent has no turn to interrupt, or just left its terminal: call list_tasks.", true)
+        }
         confirmInterrupt(
             SentInterrupt(column: column, pty: pty, transcript: transcript.follower.path, offset: offset, sentAt: sentAt, promptAt: promptAt),
             taskID: task.id, title: title, answer: answer
@@ -803,6 +805,9 @@ extension NiruxShellView {
                 answer("Esc went to “\(title)”, but its conversation shows no interrupt yet: call list_tasks before telling it more.", true)
             case .superseded:
                 answer("Esc stopped “\(title)”'s turn, but a new prompt went in since: it works on that one now.", false)
+            case .promptGivenBack:
+                answer("Esc stopped “\(title)”'s turn before its first word: its prompt is back in its box, and your next message "
+                    + "would join it. Ask the user.", true)
             case .interrupted:
                 let waiting = MissionStore.shared.pendingPromptDeliveries().contains { delivery in
                     delivery.mission.childWorkspaceID == taskID && !Self.goesToParent(delivery.event)
