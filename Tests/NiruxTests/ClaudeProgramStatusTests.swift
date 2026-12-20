@@ -106,7 +106,7 @@ final class ClaudeProgramStatusTests: XCTestCase {
             harness.waitUntil("its dialog written") { claude.printer.hasSaidAll }
             XCTAssertTrue(claude.pty.saysItWorks(claude.front), "as far as Nirux read")
             held.signal()
-            XCTAssertTrue(claude.pty.readWritten())
+            harness.waitUntil("all it wrote read") { claude.pty.readWritten() }
             XCTAssertFalse(claude.pty.saysItWorks(claude.front))
         }
     }
@@ -124,50 +124,45 @@ final class ClaudeProgramStatusTests: XCTestCase {
                 usleep(50_000)
                 held.signal()
             }
-            XCTAssertTrue(pty.readWritten())
+            harness.waitUntil("all it wrote read") { pty.readWritten() }
             let isFree = expectation(description: "its terminal free to read")
             pty.readQueue.async { isFree.fulfill() }
             wait(for: [isFree], timeout: 10)
         }
     }
 
-    /// Its input full, or with less room than the reply: the main thread waits for nothing.
-    func testAReplyWaitsForNoClaudeThatTakesNoInput() throws {
-        for bytes in [1_016, 8_192] {
-            try UIFlowHarness.run { harness in
-                let claude = try start("claude", in: harness)
-                let (printer, pty) = (claude.printer, claude.pty)
-                @MainActor func prints(_ text: String) throws {
-                    try printer.say(text)
-                    harness.waitUntil("\(text.debugDescription) written") { printer.hasSaidAll }
+    /// The reply waits for room in its input, and goes whole once there is.
+    func testTheAppWaitsForNoClaudeThatTakesNoInput() throws {
+        try UIFlowHarness.run { harness in
+            let claude = try start("claude", in: harness)
+            let (printer, pty) = (claude.printer, claude.pty)
+            let isFull = expectation(description: "its input full")
+            isFull.assertForOverFulfill = false
+            let lastLook = OSAllocatedUnfairLock(initialState: Date()), isOver = OSAllocatedUnfairLock(initialState: false)
+            printer.readsInput(false)
+            pty.pasteInBackground(String(repeating: "x", count: 8_192), keepingInFront: nil, cancelled: {
+                let wait = lastLook.withLock { last in
+                    defer { last = Date() }
+                    return Date().timeIntervalSince(last)
                 }
-                printer.readsInput(false)
-                try prints(" ")
-                let isFull = expectation(description: "its input full")
-                isFull.assertForOverFulfill = false
-                let lastLook = OSAllocatedUnfairLock(initialState: Date()), isOver = OSAllocatedUnfairLock(initialState: false)
-                pty.pasteInBackground(String(repeating: "x", count: bytes), keepingInFront: nil, cancelled: {
-                    let wait = lastLook.withLock { last in
-                        defer { last = Date() }
-                        return Date().timeIntervalSince(last)
-                    }
-                    if wait > 0.09 { isFull.fulfill() }
-                    return isOver.withLock { $0 }
-                }, done: { _, _ in isFull.fulfill() })
-                wait(for: [isFull], timeout: 20)
+                if wait > 0.09 { isFull.fulfill() }
+                return isOver.withLock { $0 }
+            }, done: { _, _ in })
+            wait(for: [isFull], timeout: 20)
 
-                try prints(AgentPrinter.status("?"))
-                let wasStuck = OSAllocatedUnfairLock(initialState: false)
-                DispatchQueue.global().asyncAfter(deadline: .now() + 5) {
-                    guard !isOver.withLock({ $0 }) else { return }
-                    wasStuck.withLock { $0 = true }
-                    printer.readsInput(true)
-                }
-                _ = pty.readWritten()
-                isOver.withLock { $0 = true }
+            try printer.say(AgentPrinter.status("?"))
+            harness.waitUntil("its question written") { printer.hasSaidAll }
+            let wasStuck = OSAllocatedUnfairLock(initialState: false)
+            DispatchQueue.global().asyncAfter(deadline: .now() + 5) {
+                guard !isOver.withLock({ $0 }) else { return }
+                wasStuck.withLock { $0 = true }
                 printer.readsInput(true)
-                XCTAssertFalse(wasStuck.withLock { $0 }, "\(bytes) bytes")
             }
+            _ = pty.readWritten()
+            isOver.withLock { $0 = true }
+            printer.readsInput(true)
+            XCTAssertFalse(wasStuck.withLock { $0 })
+            harness.waitUntil("the reply") { printer.received.contains(AgentProgramStatus.support) }
         }
     }
 
@@ -185,8 +180,7 @@ final class ClaudeProgramStatusTests: XCTestCase {
             ]
             for (word, allows) in words {
                 try claude.printer.say(AgentPrinter.status(word))
-                harness.waitUntil("\(word) written") { claude.printer.hasSaidAll }
-                XCTAssertTrue(claude.pty.readWritten())
+                harness.waitUntil("\(word) read") { claude.printer.hasSaidAll && claude.pty.readWritten() }
                 XCTAssertEqual(mayPressEnter(), allows, word)
             }
         }

@@ -68,19 +68,6 @@ final class BranchReviewSendTests: XCTestCase {
         try await waitUntil("the second paste's bytes", timeout: 10) { (try? Data(contentsOf: file))?.count == text.utf8.count + 5 }
     }
 
-    /// More than a pipe holds, written without blocking.
-    func testAWriteCutShortGoesOn() throws {
-        let ends = Pipe()
-        let writer = ends.fileHandleForWriting
-        XCTAssertEqual(fcntl(writer.fileDescriptor, F_SETFL, O_NONBLOCK), 0)
-        let text = Data(repeating: 0x61, count: 200_000)
-        DispatchQueue.global().async {
-            PtySession.writeWhole(text, to: writer.fileDescriptor)
-            try? writer.close()
-        }
-        XCTAssertEqual(try ends.fileHandleForReading.readToEnd()?.count, text.count)
-    }
-
     /// A terminal that isn't running takes nothing, and says so.
     @MainActor
     func testPasteIntoATerminalNotRunningSaysSo() async throws {

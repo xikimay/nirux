@@ -25,9 +25,9 @@ final class LeadConversations {
         let startedAt: TimeInterval
         var through: TimeInterval
         var codexInputs: [String] = []
-        /// Codex worked when sharing began and wasn't idle since: it may
-        /// answer a prompt from before, and its words stay on the Mac.
-        var mayAnswerOlder = false
+        /// When Codex was first seen out of a turn: until then it may answer
+        /// a prompt from before sharing, and its words stay on the Mac.
+        var idleAt: TimeInterval?
         let cancelled = OSAllocatedUnfairLock(initialState: false)
         var withdrawal: Withdrawal
         var question: String?
@@ -133,8 +133,8 @@ extension NiruxShellView {
             }
             withdrawal.task = row.id
             let share = LeadConversations.Share(destination: intended, scope: scope, phone: phone.leadLabel, line: line, withdrawal: withdrawal)
-            if let pty = lead.leadTerminal?.pty, let front = pty.foregroundProcess(snapshot: readsProcesses()) {
-                share.mayAnswerOlder = pty.saysItsTurnRuns(front)
+            if let pty = lead.leadTerminal?.pty, let front = pty.foregroundProcess(snapshot: readsProcesses()), !pty.saysItsTurnRuns(front) {
+                share.idleAt = share.startedAt
             }
             center.server = (server, Date())
             shares.active[space] = share
@@ -208,8 +208,7 @@ extension NiruxShellView {
         guard let share = cloudJournalCenter.leads.active[task.profileID],
               case .foreground(let column, let pty, let front)? = cloudAgent(in: task, snapshot: snapshot),
               front.instance == share.destination.process else { return }
-        // Codex tells no end of a turn stopped with Esc.
-        if max(share.through, pty.agentTurnInterruptedAt) > share.startedAt, !pty.saysItsTurnRuns(front) { share.mayAnswerOlder = false }
+        if share.idleAt == nil, !pty.saysItsTurnRuns(front) { share.idleAt = Date().timeIntervalSince1970 }
         let turn = cloudTurnEnd(of: column, pty: pty, foreground: front, snapshot: snapshot)
         let stop = turn.map { Self.cloudTurnStop($0.at) }
         let waits = stop.flatMap { $0 == share.question ? [NiruxCloud.Runner.Stop(name: $0)] : nil } ?? []
@@ -245,7 +244,8 @@ extension NiruxShellView {
             if let index = share.codexInputs.firstIndex(of: input.digest) {
                 share.codexInputs.remove(at: index)
             } else {
-                guard !share.mayAnswerOlder, !input.isByNirux, let submit = pty.lastUserSubmit, submit > since, submit <= ended else { return }
+                guard let idleAt = share.idleAt, !input.isByNirux, let submit = pty.lastUserSubmit,
+                      submit > max(since, idleAt), submit <= ended else { return }
             }
         }
         guard !words.heldSecret, let text = Self.sharedLeadMessage(words.text) else { return }

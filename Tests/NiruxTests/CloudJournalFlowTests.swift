@@ -1097,15 +1097,18 @@ final class CloudJournalFlowTests: XCTestCase {
         }
     }
 
-    /// Codex tells no end of a turn stopped with Esc: the next one is another.
-    func testLeadCodexSharesTheTurnAfterAStoppedOne() throws {
+    /// It tells no end of a turn stopped with Esc, and is idle before it tells another's.
+    func testLeadCodexSharesOnlyWhatFollowsItsFirstIdle() throws {
         try withSharedLeadCodexAtWork { harness, column, cloud, printer, ends in
             let pty = try XCTUnwrap(column.pty)
+            pty.sendRaw("\r")
             pty.sendRaw("\u{1B}")
             try idles(harness, pty, cloud, printer)
+            try ends("Typed before sharing", "Private.")
             pty.sendRaw("Go on\r")
             try ends("Go on", "Going on.")
             sync(harness, until: "its reply on the phone") { cloud.entries.contains { $0.fields["text"] as? String == "Going on." } }
+            XCTAssertFalse(cloud.entries.contains { $0.fields["text"] as? String == "Private." })
         }
     }
 
@@ -3812,8 +3815,7 @@ final class DirectMidTurnFlowTests: XCTestCase {
                 try turn.printer.answer(paste: WorkingClaude.screen(Self.text), enter: WorkingClaude.screen())
                 cloud.onTake = {
                     try turn.printer.say("\u{1B}[2J")
-                    while !turn.printer.hasSaidAll { usleep(500) }
-                    XCTAssertTrue(turn.pty.readWritten())
+                    while !turn.printer.hasSaidAll || !turn.pty.readWritten() { usleep(500) }
                 }
                 cloud.directText = Self.text
                 poll(turn, until: "granted") { cloud.takes == index + 1 }

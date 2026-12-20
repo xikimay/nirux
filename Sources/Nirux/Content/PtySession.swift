@@ -665,8 +665,11 @@ final class PtySession: @unchecked Sendable {
         defer { close(fd) }
         let group = getpgid(process.pid)
         guard group > 0, tcgetpgrp(fd) == group else { return false }
+        let flags = fcntl(fd, F_GETFL)
+        guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else { return false }
+        defer { _ = fcntl(fd, F_SETFL, flags) }
         var enter: UInt8 = 13
-        guard state.withoutBlocking(fd, { write(fd, &enter, 1) }) == 1 else { return false }
+        guard write(fd, &enter, 1) == 1 else { return false }
         state.machine.notePromptFromUser()
         state.noteTypedInput(Data([enter]))
         state.machine.noteUserInput(now: state.now)
@@ -699,24 +702,6 @@ final class PtySession: @unchecked Sendable {
                 return writePaste(data, to: fd, group: group, cancelled: cancelled, deadline: Date().addingTimeInterval(pasteTimeout))
             } ?? PasteResult(outcome: .closed, written: 0)
             DispatchQueue.main.async { done(result) }
-        }
-    }
-
-    /// `data` written to `fd` to its end, also when `withoutBlocking` cuts a write short.
-    nonisolated static func writeWhole(_ data: Data, to fd: Int32) {
-        data.withUnsafeBytes { bytes in
-            var offset = 0
-            while offset < bytes.count {
-                let written = write(fd, bytes.baseAddress! + offset, bytes.count - offset)
-                if written > 0 {
-                    offset += written
-                } else if errno == EAGAIN {
-                    var room = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
-                    _ = poll(&room, 1, -1)
-                } else if errno != EINTR {
-                    return
-                }
-            }
         }
     }
 
@@ -944,9 +929,16 @@ final class PtySession: @unchecked Sendable {
     }
 
     /// Takes in what the agent already wrote, before its Enter: false while
-    /// it goes on writing.
+    /// it goes on writing. The queue may be stuck on a reply to an agent that
+    /// reads nothing: the main thread doesn't wait for it.
     func readWritten() -> Bool {
-        readQueue.sync { state.readWritten(into: terminalSession) }
+        let isRead = OSAllocatedUnfairLock(initialState: false)
+        let reading = DispatchWorkItem { [state, terminalSession] in
+            let tookAll = state.readWritten(into: terminalSession)
+            isRead.withLock { $0 = tookAll }
+        }
+        readQueue.async(execute: reading)
+        return reading.wait(timeout: .now() + 0.05) == .success && isRead.withLock { $0 }
     }
 
     /// Its `claude` read the prompt sent with the Enter of `time`, as its
@@ -1256,7 +1248,7 @@ final class PtySession: @unchecked Sendable {
             write: { data in
                 guard !st.dropsDuringPaste(data) else { return }
                 st.noteTerminalWrite(data)
-                st.writeToPty(data, isReply: !PtySession.isUserText(data))
+                st.writeToPty(data)
             },
             resize: { viewport in
                 st.resize(cols: Int(viewport.columns), rows: Int(viewport.rows))
@@ -1734,28 +1726,12 @@ private final class PtyState: @unchecked Sendable {
         return fd
     }
 
-    /// `isReply`: to what the terminal's program wrote. It is lost if that
-    /// program takes no input: the main thread may wait for the read queue.
-    func writeToPty(_ data: Data, isReply: Bool = false) {
+    func writeToPty(_ data: Data) {
         machine.noteUserInput(now: now)
         guard ptyFd >= 0 else { return }
-        if isReply {
-            _ = withoutBlocking(ptyFd) { data.withUnsafeBytes { write(ptyFd, $0.baseAddress, $0.count) } }
-        } else {
-            PtySession.writeWhole(data, to: ptyFd)
-        }
-    }
-
-    private let blockingChange = NSLock()
-
-    /// `body`, a write to `fd`, returns at once. One at a time: the flag is
-    /// the terminal's, whatever the descriptor.
-    func withoutBlocking<T>(_ fd: Int32, _ body: () -> T) -> T? {
-        blockingChange.withLock {
-            let flags = fcntl(fd, F_GETFL)
-            guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else { return nil }
-            defer { _ = fcntl(fd, F_SETFL, flags) }
-            return body()
+        data.withUnsafeBytes { buf in
+            guard let ptr = buf.baseAddress else { return }
+            _ = write(ptyFd, ptr, buf.count)
         }
     }
 
@@ -1900,7 +1876,7 @@ private final class PtyState: @unchecked Sendable {
             if payload == AgentProgramStatus.query {
                 guard claudeIsInFront else { continue }
                 noteSaid(nil)
-                writeToPty(Data(AgentProgramStatus.support.utf8), isReply: true)
+                writeToPty(Data(AgentProgramStatus.support.utf8))
             } else if payload == AgentProgramStatus.clear {
                 noteSaid(nil)
             } else if let status = AgentProgramStatus.parse(payload) {

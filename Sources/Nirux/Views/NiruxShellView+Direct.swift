@@ -457,12 +457,12 @@ extension NiruxShellView {
             return .uncertain
         }
         guard result.outcome == .pasted, result.written == paste.utf8.count else { return leftUnsent("Part of the message") }
-        let patience = agent == .codex ? pty.codexPatience : pty.midTurnPatience
+        let limit = agent == .codex ? typedAt + pty.codexPatience : Date().timeIntervalSince1970 + pty.midTurnPatience
         async let access = recheck()
         if prompt.isMidTurn { try? await Task.sleep(for: .seconds(pty.midTurnPause)) }
         let isAllowed = await access
         // What the agent wrote and its hooks are read first, and nothing runs between a look and its Enter.
-        while isAllowed, !prompt.isMidTurn || Date().timeIntervalSince1970 - typedAt < patience {
+        while isAllowed, !prompt.isMidTurn || Date().timeIntervalSince1970 < limit {
             let isRead = hooksReadBeforeTyping() && (!prompt.isMidTurn || pty.readWritten())
             let snapshot = readsProcesses()
             guard isRead || prompt.isMidTurn, directAllowed(task, journal: journal),
