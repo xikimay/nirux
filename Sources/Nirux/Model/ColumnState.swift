@@ -895,6 +895,9 @@ final class ColumnState {
             shellPID: pty?.shellPID ?? 0,
             snapshot: snapshot
         )
+        // A run its Bash tool started: not the column's, as for a `claude` in front.
+        if emitter == .elsewhere, launchedClaude(under: foregroundProcess, snapshot: snapshot) != nil { return .rejected }
+        noteLaunchedClaude(event.emitterProcess, under: foregroundProcess, snapshot: snapshot)
         let admission = claudeSessionTracker.admit(
             event.name,
             sessionID: event.sessionID,
@@ -902,7 +905,6 @@ final class ColumnState {
             emitter: emitter,
             foregroundProcess: foregroundProcess
         )
-        if admission != .rejected, foregroundProcess?.agent == nil { launchedClaude = event.emitterProcess }
         // Follow the transcript of the session now bound to the foreground
         // `claude` — never one a subagent, teammate or nested run reports.
         if admission != .rejected, event.agentID == nil,
@@ -978,15 +980,30 @@ final class ColumnState {
         claudeSessionTracker.hasFiredHooks(process)
     }
 
-    /// The last `claude` whose hooks came with no agent in front.
-    private var launchedClaude: ProcessInstance?
+    /// The last `claude` whose hooks came from under a launcher in front.
+    private var launchedClaude: ForegroundProcess?
+
+    private func noteLaunchedClaude(_ emitter: ProcessInstance?, under launcher: ForegroundProcess?, snapshot: ProcessSnapshot) {
+        guard let emitter, launcher?.agent == nil, pty?.isProcessInForegroundJob(emitter, snapshot: snapshot) == true else { return }
+        let claude = ForegroundProcess(
+            instance: emitter, name: CodingAgent.claude.rawValue, arguments: snapshot.resolvedArguments(of: emitter.pid, maxArgs: 32)
+        )
+        if claude.interactiveAgent != nil { launchedClaude = claude }
+    }
+
+    /// The `claude` whose hooks reached this column, while `launcher`
+    /// (npx's `node`) runs it in front: not one another agent there runs.
+    func launchedClaude(under launcher: ForegroundProcess?, snapshot: ProcessSnapshot) -> ForegroundProcess? {
+        guard let launcher, launcher.agent == nil, let pty, let launchedClaude,
+              pty.isProcessInForegroundJob(launchedClaude.instance, snapshot: snapshot),
+              pty.runningAgent(snapshot: snapshot) == .claude else { return nil }
+        return launchedClaude
+    }
 
     /// Whether the `claude` in front, or under the launcher in front, fired
-    /// hooks here: not one another agent under that launcher runs.
+    /// hooks here.
     func claudeHooksFired(inFront foreground: ForegroundProcess, snapshot: ProcessSnapshot) -> Bool {
-        if claudeHooksFired(by: foreground.instance) { return true }
-        guard let pty, let launchedClaude, pty.isProcessInForegroundJob(launchedClaude, snapshot: snapshot) else { return false }
-        return pty.runningAgent(snapshot: snapshot) == .claude
+        claudeHooksFired(by: foreground.instance) || launchedClaude(under: foreground, snapshot: snapshot) != nil
     }
 
     func persistedClaudeRestore(foregroundProcess: ForegroundProcess?) -> ClaudeSessionTracker.Restore? {

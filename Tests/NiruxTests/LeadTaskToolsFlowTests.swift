@@ -37,36 +37,52 @@ final class LeadTaskToolsFlowTests: XCTestCase {
         "stty -icanon min 1 time 0; exec -a node /bin/sh -c '(exec -a claude /bin/cat > \"\(agent.received.path)\"); true'"
     }
 
-    /// A refresh reads a `claude` under a launcher as its hooks left it,
-    /// and close_task closes one at rest.
+    /// A refresh reads a `claude` under a launcher as one started
+    /// directly, its dialog still open once looked at too, and close_task
+    /// closes one at rest.
     func testAClaudeUnderALauncherKeepsTheStateItsHooksGave() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             let lead = try harness.makeLead()
             shell.sideEffects.appIsActive = { false }
-            shell.addWorkspace(title: "Wrapped", cwd: harness.worktree, profileID: lead.space)
-            let task = try XCTUnwrap(shell.workspaces.first { $0.title == "Wrapped" })
-            let agent = AgentStandIn()
-            defer { agent.remove() }
-            let wrapped = try startAgent(underLauncher(agent), in: task, harness: harness)
-            shell.switchToWorkspace(try XCTUnwrap(shell.workspaces.firstIndex { $0 === lead.workspace }))
-            let row = {
-                shell.updateSidebar()
-                return try XCTUnwrap(shell.sidebar.displayedWorkspaceInfos.first { $0.id == task.id })
+            let agents = (AgentStandIn(), AgentStandIn())
+            defer { agents.0.remove(); agents.1.remove() }
+            for (title, command) in [("Direct", agents.0.command()), ("Wrapped", underLauncher(agents.1))] {
+                shell.addWorkspace(title: title, cwd: harness.worktree, profileID: lead.space)
+                let task = try XCTUnwrap(shell.workspaces.first { $0.title == title })
+                let agent = try startAgent(command, in: task, harness: harness)
+                /// The row with the task on screen, or not: its state and its chip.
+                @MainActor func row(onScreen: Bool) throws -> [String?] {
+                    shell.switchToWorkspace(try XCTUnwrap(shell.workspaces.firstIndex { $0 === (onScreen ? task : lead.workspace) }))
+                    shell.updateSidebar()
+                    let info = try XCTUnwrap(shell.sidebar.displayedWorkspaceInfos.first { $0.id == task.id })
+                    let column = try XCTUnwrap(info.columns.last)
+                    XCTAssertEqual(column.isFocused, onScreen)
+                    XCTAssertEqual([column.agentLabel, column.processName], ["Claude Code", "claude"], title)
+                    return ["\(info.cardState)", column.attentionLabel]
+                }
+                XCTAssertEqual(try row(onScreen: false), ["idle", nil], title)
+                agent.hook(.userPromptSubmit)
+                let asked = agent.pty.applyAgentHook(AgentHookEvent(
+                    kind: .claude, name: .stop, finalMessage: "Shall I go on?", timestamp: Date().timeIntervalSince1970
+                ), isUserFocused: false).turnEnd
+                _ = agent.pty.applyTurnEndVerdict(.asks(nil), for: try XCTUnwrap(asked), isUserFocused: false)
+                XCTAssertEqual(try row(onScreen: false), ["waiting", "asks"], title)
+                XCTAssertEqual(try row(onScreen: true), ["waiting", "asks"], "\(title), on screen")
+                for (hook, offScreen, onScreen) in [
+                    (.userPromptSubmit, ["working", nil], ["working", nil]),
+                    (.permissionRequest, ["waiting", "permission"], ["waiting", "permission"]),
+                    (.postToolUse, ["working", nil], ["working", nil]), (.stop, ["idle", "done"], ["idle", nil])
+                ] as [(AgentHookEvent.Name, [String?], [String?])] {
+                    agent.hook(hook)
+                    XCTAssertEqual(try row(onScreen: false), offScreen, "\(title) \(hook)")
+                    XCTAssertEqual(try row(onScreen: true), onScreen, "\(title) \(hook), on screen")
+                }
+                XCTAssertNil(agent.pty.agentHold, "at rest")
+                _ = try row(onScreen: false)
+                let closed = try harness.callLeadTool(LeadTools.closeTask, ["task": title], lead: lead)
+                XCTAssertFalse(closed.isError, closed.text)
             }
-            XCTAssertEqual(try row().cardState, .idle)
-            for (hook, state, chip) in [
-                (.userPromptSubmit, .working, nil), (.permissionRequest, .waiting, "permission"),
-                (.postToolUse, .working, nil), (.stop, .idle, "done")
-            ] as [(AgentHookEvent.Name, SidebarCardState, String?)] {
-                wrapped.hook(hook)
-                let shown = try row()
-                XCTAssertEqual(shown.cardState, state, "\(hook)")
-                XCTAssertEqual(shown.columns.last?.attentionLabel, chip, "\(hook)")
-            }
-            XCTAssertNil(wrapped.pty.agentHold, "at rest")
-            let closed = try harness.callLeadTool(LeadTools.closeTask, ["task": "Wrapped"], lead: lead)
-            XCTAssertFalse(closed.isError, closed.text)
         }
     }
 
@@ -90,7 +106,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
                     func entry(_ name: String, _ pid: pid_t, parent: pid_t, group: pid_t) -> ProcessSnapshot.Entry {
                         .init(
                             pid: pid, parentPID: parent, processGroupID: group, terminalForegroundProcessGroupID: front,
-                            name: name, startedAt: start, arguments: [name]
+                            name: name, startedAt: start, arguments: name.components(separatedBy: " ")
                         )
                     }
                     return ProcessSnapshot(entries: [entry("zsh", shellPID, parent: 1, group: shellPID)] + names.enumerated().map { index, name in
@@ -101,26 +117,33 @@ final class LeadTaskToolsFlowTests: XCTestCase {
                     shell.updateSidebar(snapshot: table)
                     return pty.cachedAgentState
                 }
-                @MainActor func prompt(from pid: pid_t, in table: ProcessSnapshot) {
+                /// As the hook center: a rejected event goes no further.
+                @MainActor func hook(_ name: AgentHookEvent.Name = .userPromptSubmit, from pid: pid_t, in table: ProcessSnapshot) {
                     let event = AgentHookEvent(
-                        kind: .claude, name: .userPromptSubmit, sessionID: "s",
+                        kind: .claude, name: name, sessionID: "s",
                         emitterProcess: ProcessInstance(pid: pid, startedAt: start), timestamp: Date().timeIntervalSince1970
                     )
-                    _ = column.admitClaudeHook(event, foregroundProcess: pty.foregroundProcess(snapshot: table), snapshot: table)
+                    let front = pty.foregroundProcess(snapshot: table)
+                    guard column.admitClaudeHook(event, foregroundProcess: front, snapshot: table) != .rejected else { return }
                     pty.applyAgentHook(event, isUserFocused: false)
                 }
-                let wrapped = table(["node", "claude"]), alone = table(["node"]), codex = table(["node", "codex", "claude"])
+                let wrapped = table(["node", "claude"]), alone = table(["node"])
+                let codex = table(["node", "codex", "claude"]), headless = table(["node", "claude -p"])
                 XCTAssertEqual(state(wrapped), .idle, "no hook came")
                 XCTAssertNil(pty.hookAgent)
-                prompt(from: 90_001, in: wrapped)
+                hook(from: 90_001, in: wrapped)
                 XCTAssertEqual(state(wrapped), .working)
+                hook(.stop, from: 95_000, in: wrapped)
+                XCTAssertEqual(state(wrapped), .working, "its Bash tool’s own claude ended")
                 XCTAssertEqual(state(table(["node", "claude"], inFront: false)), .idle, "suspended")
                 XCTAssertEqual(state(wrapped), .working, "back in front")
                 XCTAssertEqual(state(alone), .idle, "its claude ended")
                 XCTAssertNil(pty.hookAgent)
-                prompt(from: 90_002, in: codex)
-                XCTAssertEqual(state(codex), .idle, "Codex’s own claude")
-                XCTAssertNil(pty.hookAgent)
+                for (name, table, claude) in [("Codex’s own claude", codex, 90_002), ("a script’s claude -p", headless, 90_001)] as [(String, ProcessSnapshot, pid_t)] {
+                    hook(from: claude, in: table)
+                    XCTAssertEqual(state(table), .idle, name)
+                    XCTAssertNil(pty.hookAgent, name)
+                }
             }
         }
     }

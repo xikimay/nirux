@@ -200,12 +200,14 @@ extension NiruxShellView {
         // say; behind a dialog, the dialog is what waits.
         let activity = col.pty?.taskActivity(foreground: foregroundProcess, status: agentStatus)
         let agentStatus = activity?.status ?? agentStatus
-        let dialog = agentStatus == .working ? nil : col.pty?.agentVisibleDialog(foreground: foregroundProcess)
-        let asked = dialog == nil ? col.pty?.agentQuestion(foreground: foregroundProcess) : nil
+        // What is typed or resumed still goes by the program in front.
+        let agentProcess = col.launchedClaude(under: foregroundProcess, snapshot: snapshot) ?? foregroundProcess
+        let dialog = agentStatus == .working ? nil : col.pty?.agentVisibleDialog(foreground: agentProcess)
+        let asked = dialog == nil ? col.pty?.agentQuestion(foreground: agentProcess) : nil
         return ColumnInfo(
             index: colIndex,
-            processName: foregroundProcess?.name,
-            agentLabel: col.taskAgentSelection(foreground: foregroundProcess)?.label,
+            processName: agentProcess?.name,
+            agentLabel: col.taskAgentSelection(foreground: agentProcess)?.label,
             abbreviatedCwd: col.pty?.childCwd?.abbreviatedPath(),
             isFocused: isUserFocused,
             isWebView: col.isWebView,
