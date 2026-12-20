@@ -24,6 +24,9 @@ final class LeadConversations {
         let line: UUID
         var through = Date().timeIntervalSince1970
         var codexInputs: [String] = []
+        /// Codex was in a turn when sharing began: what it answers to a prompt
+        /// from before stays on the Mac.
+        var beganInTurn = false
         let cancelled = OSAllocatedUnfairLock(initialState: false)
         var withdrawal: Withdrawal
         var question: String?
@@ -127,6 +130,9 @@ extension NiruxShellView {
             }
             withdrawal.task = row.id
             let share = LeadConversations.Share(destination: intended, scope: scope, phone: phone.leadLabel, line: line, withdrawal: withdrawal)
+            if let pty = lead.leadTerminal?.pty, let front = pty.foregroundProcess(snapshot: readsProcesses()) {
+                share.beganInTurn = pty.saysItsTurnRuns(front)
+            }
             center.server = (server, Date())
             shares.active[space] = share
             shares.supported.insert(server)
@@ -224,8 +230,8 @@ extension NiruxShellView {
             ended = pty.codexTurnEnd(of: share.destination.session)
         }
         guard let ended, ended > share.through else { return }
-        let since = share.through
-        share.through = ended
+        let (since, beganInTurn) = (share.through, share.beganInTurn)
+        (share.through, share.beganInTurn) = (ended, false)
         share.question = nil
         if journal.agent == .claude {
             guard let prompt = pty.userPromptRead(by: ended), prompt > since else { return }
@@ -234,7 +240,7 @@ extension NiruxShellView {
             if let index = share.codexInputs.firstIndex(of: input.digest) {
                 share.codexInputs.remove(at: index)
             } else {
-                guard !input.isByNirux, let submit = pty.lastUserSubmit, submit > since, submit <= ended else { return }
+                guard !beganInTurn, !input.isByNirux, let submit = pty.lastUserSubmit, submit > since, submit <= ended else { return }
             }
         }
         guard !words.heldSecret, let text = Self.sharedLeadMessage(words.text) else { return }

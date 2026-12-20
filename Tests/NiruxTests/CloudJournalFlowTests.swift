@@ -697,6 +697,7 @@ final class CloudJournalFlowTests: XCTestCase {
 
     private func withSharedLead(
         _ agent: CodingAgent = .claude, command: String? = nil, thread: String = UUID().uuidString.lowercased(),
+        beforeSharing: (UIFlowHarness, PtySession) throws -> Void = { _, _ in },
         _ body: (UIFlowHarness, WorkspaceState, ColumnState, JournalCloud, AgentStandIn) throws -> Void
     ) throws {
         try UIFlowHarness.run { harness in
@@ -734,6 +735,7 @@ final class CloudJournalFlowTests: XCTestCase {
             } else {
                 try hook(.sessionStart, of: column, in: shell)
             }
+            try beforeSharing(harness, XCTUnwrap(column.pty))
             let cloud = JournalCloud()
             cloud.version = 7
             cloud.supportsPresence = true
@@ -1042,31 +1044,43 @@ final class CloudJournalFlowTests: XCTestCase {
         }
     }
 
+    /// Sharing begins during a turn, and the phone's message comes during its last answer.
     func testLeadCodexTakesAMessageIntoItsTurnAndSharesItsReply() throws {
         let words = "CI failed on PR #12: why?"
         let printer = AgentPrinter(folder: try temporaryFolder("nirux-mid-turn"))
         let rollout = RolloutFile(in: try rolloutFolder(), startedAt: "12-00-00")
         let command = try rollout.held() + "; " + printer.command(named: "codex", arguments: "Review")
-        try withSharedLead(.codex, command: command, thread: rollout.thread) { harness, lead, column, cloud, _ in
-            let pty = try XCTUnwrap(column.pty)
-            let front = try XCTUnwrap(pty.foregroundProcess(snapshot: harness.shownReading()))
-            pty.codexPatience = 5
+        let works: (UIFlowHarness, PtySession) throws -> Void = { harness, pty in
             try printer.say(AgentPrinter.status("state=working:app=codex"))
-            harness.waitUntil("its turn") { pty.worksAtPrompt(front, runningSince: Date().timeIntervalSince1970, snapshot: ProcessSnapshot()) }
+            harness.waitUntil("its turn") {
+                let reading = ProcessSnapshot()
+                guard let front = pty.foregroundProcess(snapshot: reading) else { return false }
+                return pty.worksAtPrompt(front, runningSince: Date().timeIntervalSince1970, snapshot: reading)
+            }
+        }
+        try withSharedLead(.codex, command: command, thread: rollout.thread, beforeSharing: works) { harness, _, column, cloud, _ in
+            let pty = try XCTUnwrap(column.pty)
+            pty.codexPatience = 5
             cloud.directText = words
             sync(harness, until: "typed in its turn") { cloud.outcomes == ["delivered"] }
             harness.waitUntil("its Enter") { printer.received == "\u{1B}[200~\(words) \u{1B}[201~\n" }
             XCTAssertEqual(cloud.checks, 2)
-            let told = MissionPromptText.prefix + " Done."
-            for (inputs, reply) in [([told], "Noted."), ([told, words], "Checked.")] {
+            @MainActor func ends(_ input: String, saying reply: String) throws {
                 let event = try XCTUnwrap(AgentHookEvent(kind: .codex, payload: [
-                    "type": "agent-turn-complete", "thread-id": try XCTUnwrap(lead.cloudJournal?.conversation?.session),
-                    "input-messages": ["Review"] + inputs, "last-assistant-message": reply
-                ], env: ["NIRUX_AGENT_UUID": try XCTUnwrap(column.agentUUID)], now: Date().timeIntervalSince1970, emitterProcess: front.instance))
+                    "type": "agent-turn-complete", "thread-id": rollout.thread, "input-messages": ["Review", input], "last-assistant-message": reply
+                ], env: ["NIRUX_AGENT_UUID": try XCTUnwrap(column.agentUUID)], now: Date().timeIntervalSince1970,
+                   emitterProcess: try XCTUnwrap(pty.foregroundProcess(snapshot: harness.shownReading())).instance))
                 harness.shell.applyAgentHookEvents([try XCTUnwrap(AgentHookCenter.shared.dispatch(event))])
             }
-            sync(harness, until: "its reply on the phone") { cloud.entries.contains { $0.fields["text"] as? String == "Checked." } }
-            XCTAssertFalse(cloud.entries.contains { $0.fields["text"] as? String == "Noted." }, "what Nirux told it stays on the Mac")
+            try ends("Typed before sharing", saying: "Private.")
+            try ends(words, saying: "Checked.")
+            pty.sendRaw("\r")
+            try ends(MissionPromptText.prefix + " Done.", saying: "Noted.")
+            pty.sendRaw("\r")
+            try ends("Typed on the Mac", saying: "Typed.")
+            sync(harness, until: "the last reply on the phone") { cloud.entries.contains { $0.fields["text"] as? String == "Typed." } }
+            let shared = cloud.entries.compactMap { $0.fields["text"] as? String }
+            XCTAssertEqual(shared.filter { ["Private.", "Checked.", "Noted.", "Typed."].contains($0) }, ["Checked.", "Typed."])
         }
     }
 
@@ -3735,9 +3749,11 @@ final class DirectMidTurnFlowTests: XCTestCase {
             let process = turn.front.instance
             let asksToAnswer = WorkingClaude.rule + " ❯ 1. Yes\r\n   2. No\r\n\r\n"
             let holds: [(why: String, hold: () throws -> Void, release: () throws -> Void)] = [
-                ("it said nothing through its terminal", { try claude.printer.say(AgentPrinter.status("state=clear")) }, { try claude.printer.say(WorkingClaude.working) }),
+                ("it said nothing through its terminal", { try claude.printer.say(AgentPrinter.status("state=clear")) },
+                 { try claude.printer.say(WorkingClaude.working) }),
                 ("it says a dialog shows", { try claude.printer.say(WorkingClaude.blocked) }, { try claude.printer.say(WorkingClaude.working) }),
-                ("a menu above the box", { try claude.printer.say(WorkingClaude.screen(above: asksToAnswer)) }, { try claude.printer.say(WorkingClaude.screen()) }),
+                ("a menu above the box", { try claude.printer.say(WorkingClaude.screen(above: asksToAnswer)) },
+                 { try claude.printer.say(WorkingClaude.screen()) }),
                 ("words in the box", { try claude.printer.say(WorkingClaude.screen("draft")) }, { try claude.printer.say(WorkingClaude.screen()) }),
                 ("a screen without the box", { try claude.printer.say("\u{1B}[2J\u{1B}[Hvim") }, { try claude.printer.say(WorkingClaude.screen()) }),
                 ("no session record", { try claude.record(nil, of: process) }, { try claude.record(WorkingClaude.busy(), of: process) }),

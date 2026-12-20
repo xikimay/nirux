@@ -385,7 +385,8 @@ extension NiruxShellView {
                   front == prompt.foreground, column === prompt.column, pty === prompt.pty,
                   !pty.dialogWaitsForKeys, pty.agentVisibleDialog(foreground: front) == nil,
                   !sideEffects.sharesTerminalInput(snapshot, process) else { return false }
-            if front.interactiveAgent == .codex, !prompt.isMidTurn, column.codexMissionRefusal(runningSince: now, snapshot: snapshot) != nil { return false }
+            if front.interactiveAgent == .codex, !prompt.isMidTurn,
+               column.codexMissionRefusal(runningSince: now, snapshot: snapshot) != nil { return false }
             switch proof {
             case .direct(_, _, let message):
                 guard share.withdrawal.directAttempts?.contains(message.id) == true else { return false }
@@ -431,7 +432,8 @@ extension NiruxShellView {
         cancelled: OSAllocatedUnfairLock<Bool>?, recheck: @escaping @MainActor @Sendable () async -> Bool
     ) async -> NiruxCloud.DirectReceipt.State {
         let agent = prompt.foreground.interactiveAgent
-        guard let text = TypedPromptSanitizer.sanitize(words), let paste = TypedPromptSanitizer.bracketedPaste(for: text, to: agent) else { return .refused }
+        guard let text = TypedPromptSanitizer.sanitize(words),
+              let paste = TypedPromptSanitizer.bracketedPaste(for: text, to: agent) else { return .refused }
         let now = Date().timeIntervalSince1970
         let pty = prompt.pty
         let process = prompt.foreground.instance
@@ -497,7 +499,8 @@ extension NiruxShellView {
     /// The watched message its agent went on with.
     private func directActivity(in box: DirectMailbox, task: WorkspaceState, binding: CloudJournal.Conversation) -> UUID? {
         guard let watch = box.watch, case .foreground(let column, let pty, let front)? = cloudAgent(in: task, snapshot: readsProcesses()),
-              front.instance == watch.process, column.agentUUID == binding.worker, conversation(of: column, foreground: front) == binding.session else { return nil }
+              front.instance == watch.process, column.agentUUID == binding.worker,
+              conversation(of: column, foreground: front) == binding.session else { return nil }
         let isActive: Bool
         switch front.interactiveAgent {
         case .codex? where watch.isMidTurn:
