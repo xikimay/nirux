@@ -66,7 +66,8 @@ extension NiruxCloud {
     /// Why a message waits or was refused, or how a Stop ended.
     public enum DirectReason: String, Codable, Sendable {
         case question, draft, resumed, returned
-        case unreadMessage = "unread-message", turnRunning = "turn-running", turnOver = "turn-over", agentGone = "agent-gone"
+        case unreadMessage = "unread-message", turnRunning = "turn-running", turnOver = "turn-over", alreadyAsked = "already-asked"
+        case agentGone = "agent-gone"
     }
 
     /// The turn an agent runs: what a Stop names, `seenAt` sent back as the server wrote it.
