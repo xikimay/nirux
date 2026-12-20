@@ -139,6 +139,12 @@ Nirux must be open and the Mac awake: Nirux asks the server every 10 seconds, in
 
 When the encrypted link is available, **Settings › Nirux Cloud › Share live agent text from this Mac** lets an authorized iPhone see new writing while it watches a shared task. This switch starts off and applies to this Mac and server. It grants no keyboard access or permission to start sessions. Lead conversations are excluded.
 
+First pair your iPhone as usual. On a server with `nirux.screen.v1`, turn on sharing above. In **Devices**, choose **Live Text…** beside the phone, then **Show Code**. On the iPhone, select this server, choose **Add a Nirux** and scan the code inside Nirux. Choose **Allow** on the Mac. Enter the six digits on the iPhone and tap **Link This Mac** within two minutes. Keep the code private.
+
+Each phone needs its own approval. A phone can watch one Mac per server at a time. To change Macs, link the new one and remove the old approval on the previous Mac. **Live Text… › Remove Live Access** on Mac or **Remove Live Text Link** on iPhone leaves ordinary pairing intact. Turning off sharing pauses access for every phone on this Mac.
+
+Open the thread on the iPhone while the agent is working. Live text requires the current Mac conversation to accept messages and offer Stop. Leaving the thread, locking either device, or putting Nirux on the iPhone in the background clears it. The saved conversation still arrives through the journal.
+
 The preview starts with the next words from Claude Code, Codex or Antigravity. It can miss words while the terminal redraws or the journal catches up. The Mac reads only active rows, keeps the preview in memory and clears it when the turn ends, the Mac locks or the session can no longer be verified. Scrolling back on the Mac does not share the scrollback. **Visible text can contain secrets.** Nirux withholds likely credentials, but cannot recognize every secret.
 
 ### Messages from a paired iPhone

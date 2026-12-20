@@ -1818,7 +1818,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             let wait = try question(in: task, harness, cloud)
             let id = UUID()
             let image = Data([137, 80, 78, 71])
-            let path = "/tasks/task_1/images/\(id.uuidString.lowercased())"
+            let path = "/tasks/task_synthetic1/images/\(id.uuidString.lowercased())"
             XCTAssertEqual(cloud.entries.filter { $0.type == "side.speaks" }.compactMap { $0.fields["protocol"] as? Int }, [7])
             cloud.answer("/clear", to: wait, images: [id])
             let answer = cloud.answer("", to: wait, images: [id])
@@ -2039,7 +2039,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
                 finish = done
             }
             let photo = UUID()
-            let path = "/tasks/task_1/images/\(photo.uuidString.lowercased())"
+            let path = "/tasks/task_synthetic1/images/\(photo.uuidString.lowercased())"
             let pixel = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="))
             cloud.pictures[path] = pixel
             let caption = String(repeating: "界", count: NiruxCloud.Picture.maxCaption - 6) + "Tag v2"
@@ -2952,7 +2952,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
         XCTAssertNil(pty.agentTurnEmitter)
         let journal = CloudJournal(
             server: Self.server, title: task.title, agent: .claude,
-            line: .init(key: UUID()).after(.launched(keys: UUID())).after(.started(taskID: "task_1")),
+            line: .init(key: UUID()).after(.launched(keys: UUID())).after(.started(taskID: "task_synthetic1")),
             questionOwner: .init(shellPID: try XCTUnwrap(pty.shellPID), process: front.instance, turnEndedAt: 10), cwd: task.cwd
         )
         return try JSONDecoder().decode(CloudJournal.self, from: JSONEncoder().encode(journal)).relaunched
@@ -3783,6 +3783,42 @@ final class DirectMidTurnFlowTests: XCTestCase {
         poll(turn, until: "\(outcome): \(why)") { turn.cloud.stopOutcomes.count > outcomes.count }
         XCTAssertEqual(turn.cloud.stopOutcomes, outcomes + [outcome], why)
         XCTAssertEqual(turn.received.dropFirst(received.count), act == nil ? "" : "\u{1B}", why)
+    }
+
+    func testLiveScreenLinkChecksTheWholeWatchBeforeEachPull() throws {
+        try withClaudeAtWork { turn in
+            _ = try livePull(turn.shell, turn.task, turn.pty, turn.front)
+            let journal = try XCTUnwrap(turn.task.cloudJournal)
+            let binding = try XCTUnwrap(journal.conversation)
+            let mailbox = try XCTUnwrap(turn.box)
+            let mark = try XCTUnwrap(turn.pty.stoppableTurn(of: turn.front))
+            let id = try XCTUnwrap(mailbox.name(of: mark))
+            let task = try XCTUnwrap(journal.line.taskID)
+            let after = try XCTUnwrap(turn.cloud.entries.last { $0.type == "message" }?.seq)
+            XCTAssertEqual(journal.line.liveScreenAfter, after)
+            let reference = ScreenReference()
+            @MainActor func pull(_ space: String, _ target: UUID, _ turnID: UUID) throws -> LiveScreenPreview? {
+                let row = try JSONDecoder().decode(NiruxCloud.TaskSummary.self, from: JSONSerialization.data(withJSONObject: [
+                    "id": task, "title": "Synthetic", "owner": "mac", "wanted": "mac", "status": "working",
+                    "space": ["id": space, "name": "Synthetic", "order": 0],
+                    "directMessagesV1": ["mode": "send", "target": target.uuidString, "seenAt": "now"],
+                    "directInterruptV1": ["turn": turnID.uuidString, "seenAt": "now"]
+                ]))
+                let request = try XCTUnwrap(LiveScreenScope(row))
+                return try turn.shell.sampleScreen(request, server: Self.server, reference: reference)
+            }
+            let space = turn.task.profileID
+            XCTAssertNil(try pull(space, binding.target, id))
+            try say(WorkingClaude.screen(above: "The sea moves\r\n"), turn)
+            XCTAssertEqual(try pull(space, binding.target, id), .init(turn: id, after: after, text: "The sea"))
+            XCTAssertThrowsError(try pull(space + "x", binding.target, id))
+            XCTAssertNil(try pull(space, binding.target, id))
+            XCTAssertThrowsError(try pull(space, UUID(), id))
+            XCTAssertThrowsError(try pull(space, binding.target, UUID()))
+            XCTAssertNil(mailbox.name(of: nil))
+            XCTAssertThrowsError(try pull(space, binding.target, id))
+            XCTAssertEqual(mailbox.name(of: mark), id)
+        }
     }
 
     func testLiveScreenPullsCoalesceOutputAndRecheckAccessAfterReading() throws {
@@ -5298,7 +5334,7 @@ private final class JournalCloud {
                     try onCheckAnswer?()
                     return try reply(["current": true])
                 }
-                parts[1] = "task_1"
+                parts[1] = "task_synthetic1"
             }
         }
         if let picture = pictures[url.path], method == "GET" {
@@ -5373,13 +5409,13 @@ private final class JournalCloud {
             snapshots.append(try XCTUnwrap(body?["agents"] as? [NSDictionary]))
             return try reply(["revision": body?["revision"] ?? 0])
         case ("POST", ["tasks"]):
-            let id = "task_1"
+            let id = "task_synthetic1"
             if started.isEmpty {
                 started.append((id, body?["title"] as? String ?? "", body?["agent"] as? String ?? "", body?["owner"] as? String ?? "", body?["workspace"] as? NSDictionary))
             }
             if losesStartAnswers { throw URLError(.timedOut) }
             return try reply(["task": ["id": id]], status: 201)
-        case ("POST", ["tasks", "task_1", "journal"]):
+        case ("POST", ["tasks", "task_synthetic1", "journal"]):
             if taskDeleted { return try reply(["error": "task not found"], status: 404) }
             let data = try XCTUnwrap(body?["data"] as? [String: Any])
             if losesWaitCloses, data["type"] as? String == "wait.closed" { throw URLError(.networkConnectionLost) }
@@ -5388,7 +5424,7 @@ private final class JournalCloud {
             entries.append(Entry(seq: entries.count + 1, type: try XCTUnwrap(data["type"] as? String), fields: data["data"] as? [String: Any] ?? [:]))
             keys[key] = entries.count
             return try reply(json(entries[entries.count - 1]))
-        case ("GET", ["tasks", "task_1", "journal"]):
+        case ("GET", ["tasks", "task_synthetic1", "journal"]):
             if taskDeleted { return try reply(["error": "task not found"], status: 404) }
             let after = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "after" }?.value.flatMap(Int.init) ?? 0
             return try reply(entries.filter { $0.seq > after }.map(json))

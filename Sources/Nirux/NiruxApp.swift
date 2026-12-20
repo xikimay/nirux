@@ -254,6 +254,7 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
         }
         // The app's shell only: whether the user is away is the app's.
         shellView.wireCatchUp()
+        shellView.wireScreenLinks { [weak self] in self?.settingsCloudPane?.devices?.closeScreenCode() }
         shellView.startDailyPassWatch()
         shellView.startKnowledgeWatch()
         shellView.startConversationArchive()
@@ -384,6 +385,7 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
         // A Nirux opened meanwhile (Sparkle's relaunch, a quick reopen)
         // waits for this one to go instead of bringing it to the front.
         Self.stateFolderLock?.markQuitting()
+        shell?.stopLiveScreens()
         shell?.stopSharingLeads()
         // Apply hooks still inside the drain debounce (a first prompt just
         // sent) so the saved Claude restore targets are current.

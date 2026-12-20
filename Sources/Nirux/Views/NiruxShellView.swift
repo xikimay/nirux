@@ -349,6 +349,8 @@ final class NiruxShellView: NSView {
     let ciTriageCenter = CITriageCenter()
     let prFollowUpCenter = PRFollowUpCenter()
     let cloudJournalCenter = CloudJournalCenter()
+    let screenAccess: LiveScreenAccess
+    var screenListeners: [String: ScreenListener] = [:]
     let liveScreens = CloudLiveScreens()
 
     // Panel references (stored properties must live in main class declaration)
@@ -479,7 +481,8 @@ final class NiruxShellView: NSView {
         self.init(frame: frame, willRestoreState: false)
     }
 
-    init(frame: NSRect, willRestoreState: Bool) {
+    init(frame: NSRect, willRestoreState: Bool, screenStore: LiveScreenAccess.Store = .keychain()) {
+        screenAccess = LiveScreenAccess(store: screenStore)
         // How Nirux looks, from one read of the settings.
         let settings = Persistence.load()?.settings
         animatesInterface = settings?.animatesInterface ?? true

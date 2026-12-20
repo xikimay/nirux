@@ -568,6 +568,9 @@ extension NiruxApp {
             )
         )
         pane.onResize = { [weak self] in self?.settingsController?.fitToContent() }
+        pane.devices?.screens = shell?.screenAccess
+        pane.devices?.canShareScreen = { [weak self] in self?.shell?.liveScreenEnabled == true }
+        pane.devices?.screenServer = { [weak self] in self?.shell?.prepareScreenLinks($0) }
         settingsCloudPane = pane
         return pane.view
     }
@@ -578,6 +581,7 @@ extension NiruxApp {
             $0.liveScreenConsent = nil
         }) else { return false }
         if let center = shell?.cloudJournalCenter {
+            shell?.screenAccess.select(nil)
             shell?.liveScreens.installation = nil
             shell?.liveScreenAvailabilityChanged()
             shell?.stopSharingLeads()
@@ -1029,6 +1033,7 @@ extension NiruxApp {
     /// Drops the panes' controls; the next `showSettings` rebuilds them from
     /// persisted state.
     private func clearSettingsWindowReferences() {
+        settingsCloudPane?.devices?.closeScreenCode()
         settingsCloudPane?.devices?.sheet?.close()
         settingsCloudPane = nil
         settingsTaskNamesCheckbox = nil
