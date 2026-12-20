@@ -113,6 +113,9 @@ final class AgentPrinter: @unchecked Sendable {
         if reads { try? FileManager.default.removeItem(atPath: deaf) } else { FileManager.default.createFile(atPath: deaf, contents: nil) }
     }
 
+    /// Until it printed its answer to a paste.
+    var awaitsPaste: Bool { FileManager.default.fileExists(atPath: folder.appending(path: "pasted").path) }
+
     /// What it prints once a paste reaches it, and once the Enter after it does.
     func answer(paste: String? = nil, enter: String? = nil) throws {
         if let paste { try put(paste, at: "pasted") }

@@ -4440,6 +4440,7 @@ final class DirectAntigravityFlowTests: XCTestCase {
                 try agy.printer.answer(paste: answer)
                 agy.shell.sideEffects.pasteCloudAnswer = { pty, text, process, done in
                     paste(pty, text, process) { result, at in
+                        agy.harness.waitUntil("the paste read: \(why)") { !agy.printer.awaitsPaste }
                         act(agy)
                         done(result, at)
                     }
@@ -4451,6 +4452,7 @@ final class DirectAntigravityFlowTests: XCTestCase {
                 XCTAssertEqual(agy.shell.toast?.message, "The message from your iPhone stayed in the prompt of “\(agy.task.title)”, unsent", why)
                 try agy.says("done")
                 agy.pty.sendRaw("\r")
+                agy.harness.waitUntil("its prompt sent") { agy.printer.received.filter { $0 == "\n" }.count == enters + 1 }
                 try agy.says("working")
                 try agy.says("done")
             }
