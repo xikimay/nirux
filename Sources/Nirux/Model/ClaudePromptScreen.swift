@@ -19,7 +19,8 @@ struct ClaudePromptScreen: Equatable {
     /// prompt box nor an offer. Only Claude Code draws from the first column:
     /// what it and the user write, rules included, is indented.
     init?(_ screen: String) {
-        let rows = screen.split(separator: "\n", omittingEmptySubsequences: false)
+        // By bytes: several times faster than by characters, on the main thread.
+        let rows = screen.utf8.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false).map(Substring.init)
         let rules = rows.indices.filter { Self.isRule(rows[$0]) }
         let boxTops = rules.filter { rows[safe: $0 + 1]?.hasPrefix("❯") == true }
         // The status line lies under these.
@@ -32,7 +33,7 @@ struct ClaudePromptScreen: Equatable {
 
     /// Across the screen, the session's name near its end if it has one.
     private static func isRule(_ row: Substring) -> Bool {
-        row.wholeMatch(of: #/──+( .+ ─+)?\s*/#) != nil
+        row.hasPrefix("──") && row.wholeMatch(of: #/──+( .+ ─+)?\s*/#) != nil
     }
 
     private static func isIndented(_ row: Substring) -> Bool {

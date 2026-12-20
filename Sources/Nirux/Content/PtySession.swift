@@ -299,15 +299,18 @@ final class PtySession: @unchecked Sendable {
         return !hasExited && state.machine.acceptsQuickAnswer(to: turnEndedAt, foreground: foreground, now: state.now.timeIntervalSince1970)
     }
 
-    var cloudAnswerNeedsClick: Bool {
-        hasPromptDraft || state.machine.usedCloudShortcutThisTurn || showsClaudeOffer
+    func cloudAnswerNeedsClick(at front: ForegroundProcess?) -> Bool {
+        hasPromptDraft || state.machine.usedCloudShortcutThisTurn || showsClaudeOffer(of: front)
     }
 
-    /// See `ClaudePromptScreen`.
-    var showsClaudeOffer: Bool { claudePromptScreen?.showsOffer == true }
+    /// Whether `front`, the program in front, is a `claude` that makes an
+    /// offer (`ClaudePromptScreen`).
+    func showsClaudeOffer(of front: ForegroundProcess?) -> Bool {
+        front?.interactiveAgent == .claude && claudePromptScreen?.showsOffer == true
+    }
 
-    /// Nil when its terminal has no surface yet, or shows no prompt box of
-    /// Claude Code's that Nirux knows.
+    /// What its `claude` in front draws: nil when its terminal has no surface
+    /// yet, or shows no prompt box of Claude Code's that Nirux knows.
     private var claudePromptScreen: ClaudePromptScreen? {
         TerminalScreenText.activeScreen(terminalSession).flatMap(ClaudePromptScreen.init)
     }
@@ -319,7 +322,7 @@ final class PtySession: @unchecked Sendable {
         if clicked { return state.machine.canAnswerTurn(turn, foreground: foreground) }
         return !state.machine.usedCloudShortcutThisTurn && state.machine.acceptsQuickAnswer(
             to: turn, foreground: foreground, now: state.now.timeIntervalSince1970
-        ) && !showsClaudeOffer
+        ) && !showsClaudeOffer(of: foreground)
     }
 
     /// Types a prompt the user's click sends into this agent (see
@@ -855,10 +858,11 @@ final class PtySession: @unchecked Sendable {
 
     /// Whether Enter may follow a paste whose keys went in at `typedAt`, into
     /// the prompt of `process`: no key since, no dialog its hooks listed,
-    /// no offer on its screen, still in front. (Its session record is read
-    /// apart: it may lag.)
+    /// no offer of a `claude` on its screen, still in front. (Its session
+    /// record is read apart: it may lag.)
     func mayPressEnter(after typedAt: TimeInterval, for process: ProcessInstance?, snapshot: ProcessSnapshot) -> Bool {
-        lastInputAt == typedAt && !dialogWaitsForKeys && foregroundProcess(snapshot: snapshot)?.instance == process && !showsClaudeOffer
+        let front = foregroundProcess(snapshot: snapshot)
+        return lastInputAt == typedAt && !dialogWaitsForKeys && front?.instance == process && !showsClaudeOffer(of: front)
     }
 
     /// The session record of `process`, a `claude`, in the config folder

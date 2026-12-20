@@ -2227,7 +2227,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             XCTAssertEqual(task.cloudJournal?.line.runner?.toGive.first?.seq, answer)
             XCTAssertEqual(worker.input, "")
 
-            try RecordedClaudeScreen.named("narrow 28").draw(on: pty.terminalSession)
+            try RecordedClaudeScreen.named("narrow 28").show(on: pty)
             sync(harness, until: "the offer gone, the answer goes in") { worker.input.contains("Renew it") }
         }
     }
@@ -2242,16 +2242,14 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
                 let wait = try question(in: task, harness, cloud)
                 let answer = cloud.answer("Renew it", to: wait)
                 waitForAnswer(answer, in: task, harness)
+                // On screen already, the click pastes.
+                shell.switchToWorkspace(try XCTUnwrap(shell.workspaces.firstIndex { $0 === task }))
                 // The offer may be gone by the end of the paste it took.
                 let writer = shell.sideEffects.pasteCloudAnswer
                 let box = try RecordedClaudeScreen.named("narrow 28")
                 shell.sideEffects.pasteCloudAnswer = { pty, bytes, owner, done in
                     writer(pty, bytes, owner) { result, typedAt in
-                        if !goesOn {
-                            box.draw(on: pty.terminalSession)
-                            let deadline = Date().addingTimeInterval(10)
-                            while pty.showsClaudeOffer, Date() < deadline { usleep(1_000) }
-                        }
+                        if !goesOn { box.show(on: pty) }
                         done(result, typedAt)
                     }
                 }
@@ -2261,8 +2259,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
                 XCTAssertEqual(try row().text, goesOn ? "Claude’s offer holds an answer from Nirux Cloud · Paste it" : "Answer from Nirux Cloud waits · Paste it")
                 XCTAssertEqual(task.cloudJournal?.line.runner?.toGive.first?.seq, answer)
 
-                box.draw(on: pty.terminalSession)
-                harness.waitUntil("the offer gone") { !pty.showsClaudeOffer }
+                box.show(on: pty)
                 if goesOn {
                     let next = try question(in: task, harness, cloud, saying: "And the other one?")
                     XCTAssertNotEqual(next, wait)
@@ -2283,25 +2280,20 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
     func testAnAnswerInTheBoxWhenClaudesOfferDrawsIsGiven() throws {
         try withClaudeTask { harness, task, cloud, worker in
             let shell = harness.shell
-            let pty = try XCTUnwrap(task.columns.first?.pty)
             let offer = try RecordedClaudeScreen.named("offer narrow 28")
-            shell.switchToWorkspace(try XCTUnwrap(shell.workspaces.firstIndex { $0 === task }))
-            harness.waitUntil("its terminal") { TerminalScreenText.activeScreen(pty.terminalSession) != nil }
             let wait = try question(in: task, harness, cloud)
             let writer = shell.sideEffects.pasteCloudAnswer
             shell.sideEffects.pasteCloudAnswer = { pty, bytes, owner, done in
                 writer(pty, bytes, owner) { result, typedAt in
-                    offer.draw(on: pty.terminalSession)
-                    let deadline = Date().addingTimeInterval(10)
-                    while !pty.showsClaudeOffer, Date() < deadline { usleep(1_000) }
+                    offer.show(on: pty)
                     done(result, typedAt)
                 }
             }
             let answer = cloud.answer("Renew it", to: wait)
             sync(harness, until: "pasted by itself, the offer drawn") {
-                worker.input.contains("Renew it") && pty.showsClaudeOffer && shell.cloudJournalCenter.pasting.isEmpty
+                worker.input.contains("\u{1B}[201~") && shell.cloudJournalCenter.pasting.isEmpty
             }
-            XCTAssertFalse(worker.input.contains("\r"), "no Enter")
+            XCTAssertTrue(worker.input.hasSuffix("\u{1B}[201~"), "no Enter")
             XCTAssertTrue(shell.toast?.message.contains("unsent: answer Claude’s offer there, then press Enter") == true, shell.toast?.message ?? "no toast")
             XCTAssertNil(shell.cloudAnswerWait(task, snapshot: harness.shownReading()))
             sync(harness, until: "given") { cloud.entries.contains { $0.type == "wait.closed" && $0.fields["by"] as? Int == answer } }
@@ -2310,10 +2302,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
 
     private func showClaudesOffer(in task: WorkspaceState, _ harness: UIFlowHarness) throws -> PtySession {
         let pty = try XCTUnwrap(task.columns.first?.pty)
-        harness.shell.switchToWorkspace(try XCTUnwrap(harness.shell.workspaces.firstIndex { $0 === task }))
-        harness.waitUntil("its terminal") { TerminalScreenText.activeScreen(pty.terminalSession) != nil }
-        try RecordedClaudeScreen.named("offer narrow 28").draw(on: pty.terminalSession)
-        harness.waitUntil("the offer drawn") { pty.showsClaudeOffer }
+        try RecordedClaudeScreen.named("offer narrow 28").show(on: pty)
         return pty
     }
 

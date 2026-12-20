@@ -27,9 +27,12 @@ struct RecordedClaudeScreen {
         try XCTUnwrap(all().first { $0.name == name })
     }
 
-    /// In place of what `session`'s terminal shows.
-    func draw(on session: InMemoryTerminalSession) {
-        session.receive("\u{1B}[2J\u{1B}[H" + text.replacingOccurrences(of: "\n", with: "\r\n"))
+    /// In place of what `pty`'s terminal shows; returns once Nirux reads it there.
+    @MainActor func show(on pty: PtySession, file: StaticString = #filePath, line: UInt = #line) {
+        pty.terminalSession.receive("\u{1B}[2J\u{1B}[H" + text.replacingOccurrences(of: "\n", with: "\r\n"))
+        waitUntil("“\(name)” on its screen", file: file, line: line) {
+            TerminalScreenText.activeScreen(pty.terminalSession).flatMap(ClaudePromptScreen.init)?.showsOffer == (kind == .offer)
+        }
     }
 }
 

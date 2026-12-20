@@ -571,10 +571,8 @@ final class AgentWakeFlowTests: XCTestCase {
             let shell = harness.shell
             let kept = try keptAgent(harness)
             kept.pty.offerSettleTime = 0.2
-            shell.switchToWorkspace(try XCTUnwrap(shell.workspaces.firstIndex { $0 === kept.task }))
-            harness.waitUntil("its terminal") { TerminalScreenText.activeScreen(kept.pty.terminalSession) != nil }
-            try RecordedClaudeScreen.named("narrow 28").draw(on: kept.pty.terminalSession)
-            harness.waitUntil("its prompt drawn") { TerminalScreenText.activeScreen(kept.pty.terminalSession)?.contains("manual mode") == true }
+            shell.relayout(animated: false)
+            try RecordedClaudeScreen.named("narrow 28").show(on: kept.pty)
             let claude = try XCTUnwrap(kept.pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
             for name in [AgentHookEvent.Name.userPromptSubmit, .stop] {
                 _ = kept.pty.applyAgentHook(AgentHookEvent(

@@ -703,7 +703,7 @@ extension NiruxShellView {
         guard !snapshot.isEmpty else { return done(.inPrompt(why: "Nirux couldn't read the running processes")) }
         // Its agent ended after the paste, its exit maybe not read yet.
         if let process, !snapshot.contains(process) { return done(.endedBeforeEnter) }
-        guard !pty.showsClaudeOffer else { return done(.beforeOffer) }
+        guard !pty.showsClaudeOffer(of: pty.foregroundProcess(snapshot: snapshot)) else { return done(.beforeOffer) }
         // The paste's own keys are the last: anything since is someone's.
         guard pty.mayPressEnter(after: typedAt, for: process, snapshot: snapshot)
         else { return done(.inPrompt(why: "someone typed meanwhile or a dialog opened")) }
