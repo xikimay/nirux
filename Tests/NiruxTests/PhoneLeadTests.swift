@@ -118,17 +118,58 @@ final class PhoneLeadTests: XCTestCase {
         XCTAssertTrue(cloud.headers.isEmpty)
     }
 
+    func testReadableLeadWithAStopCannotOpenALiveScreen() async throws {
+        let cloud = try LeadFixture()
+        let seen = Date.now.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        cloud.leads[0]["directInterruptV1"] = ["turn": UUID().uuidString, "seenAt": seen]
+        let list = try phone(cloud)
+        await list.load()
+        let row = try XCTUnwrap(list.tasks.first { $0.id == task })
+        let visit = try XCTUnwrap(list.notes.readings.visit(task))
+        XCTAssertNotNil(list.readableTask(row, visit: visit))
+        XCTAssertNotNil(row.directInterruptV1)
+        list.screenFeed = ScreenProbe().feed
+        XCTAssertNil(list.screenScope(for: row, visit: visit))
+    }
+
     func testAStopOfTheLeadGoesThroughItsOwnRoute() async throws {
+        let (cloud, list, offer) = try await staleLeadStop("codex")
+        try cloud.removeAgyLeadSupport()
+        await list.stopTurn(offer, in: task)
+        XCTAssertEqual(cloud.leadQueriesAtStop, ["agy=1", nil])
+        XCTAssertEqual(cloud.writes, ["direct"])
+        XCTAssertEqual(list.stops[task]?.state, .stopped)
+    }
+
+    func testAntigravityStopRefreshesTheLeadWithAgyOptIn() async throws {
+        let (cloud, list, offer) = try await staleLeadStop("agy")
+        await list.stopTurn(offer, in: task)
+        XCTAssertEqual(cloud.leadQueriesAtStop, ["agy=1", "agy=1"])
+        XCTAssertEqual(cloud.writes, ["direct"])
+        XCTAssertEqual(list.stops[task]?.state, .stopped)
+    }
+
+    func testAntigravityStopIsWithheldWhenTheServerLosesSupport() async throws {
+        let (cloud, list, offer) = try await staleLeadStop("agy")
+        try cloud.removeAgyLeadSupport()
+        let result = await list.stopTurn(offer, in: task)
+        XCTAssertEqual(cloud.leadQueries, ["agy=1", nil])
+        XCTAssertTrue(cloud.writes.isEmpty)
+        guard case .failed = result else { return XCTFail("The previous offer must no longer authorize Stop") }
+    }
+
+    private func staleLeadStop(_ agent: String) async throws -> (LeadFixture, TaskList, NiruxCloud.DirectTurn) {
         let cloud = try LeadFixture()
         let turn = UUID(), seenAt = Date.now.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        cloud.leads[0]["agent"] = agent
         cloud.leads[0]["directInterruptV1"] = ["turn": turn.uuidString, "seenAt": seenAt]
         let list = try phone(cloud)
         await list.load()
         let offer = try XCTUnwrap(list.stopOffer(task, status: .working, history: ThreadHistory([])))
         XCTAssertEqual(offer.turn, turn)
-        await list.stopTurn(offer, in: task)
-        XCTAssertEqual(cloud.writes, ["direct"])
-        XCTAssertEqual(list.stops[task]?.state, .stopped)
+        XCTAssertEqual(cloud.leadQueries, ["agy=1"])
+        list.readAt = .distantPast
+        return (cloud, list, offer)
     }
 
     func testOneStarUsesTheDedicatedJournalForRepliesPhotosAndFreeMessages() async throws {
@@ -225,6 +266,81 @@ final class PhoneLeadTests: XCTestCase {
         }
         XCTAssertEqual(cloud.leadReads, 0)
         XCTAssertTrue(cloud.headers.isEmpty)
+    }
+
+    func testPersonalAntigravityAndCodexLeadsHaveSeparateGrantsOnOnePhone() async throws {
+        let cloud = try LeadFixture()
+        let personalID = "task_personal00001"
+        let target = UUID().uuidString
+        let grant = UUID().uuidString.lowercased()
+        let space: [String: Any] = ["id": "personal", "name": "Personal", "order": 1]
+        var row = cloud.leads[0]
+        var access = try XCTUnwrap(row["leadConversationV1"] as? [String: String])
+        access["generation"] = grant
+        access["target"] = target
+        access["id"] = "lead-personal"
+        row["id"] = personalID
+        row["agent"] = "agy"
+        row["space"] = space
+        row["leadConversationV1"] = access
+        row["directMessagesV1"] = ["mode": "send", "target": target, "seenAt": "2026-12-16T13:00:00.000Z"]
+        cloud.leads.append(row)
+        var card = cloud.card
+        card["space"] = space
+        card["id"] = "lead-personal"
+        cloud.moreCards = [card]
+        let list = try phone(cloud)
+        let features = try XCTUnwrap(cloud.fixture["protocol"] as? [String: Any])
+        for flag: Any? in [nil, false, "true", 1] {
+            cloud.protocolBody = features
+            cloud.protocolBody?["agyLeadConversationV1"] = flag
+            await list.load()
+            XCTAssertEqual(list.tasks.map(\.id), [task])
+            XCTAssertEqual(list.cards.map(\.space.id), ["personal"])
+            XCTAssertNil(list.destination(personalID))
+            XCTAssertNil(cloud.leadQueries.last ?? nil)
+        }
+        let codex = try XCTUnwrap(list.leadBinding(for: task))
+        cloud.protocolBody = features
+        cloud.protocolBody?["agyThreadsV1"] = nil
+        await list.load()
+        XCTAssertEqual(cloud.leadQueries.last, "agy=1")
+        let stars = list.home(.all, matching: "").agents
+        XCTAssertEqual(stars.count, 2)
+        XCTAssertEqual(Set(stars.compactMap { $0.task?.agent }), ["agy", "codex"])
+        XCTAssertTrue(list.cards.isEmpty)
+        let personal = try XCTUnwrap(list.leadBinding(for: personalID))
+        let lead = try XCTUnwrap(list.task(for: personal))
+        XCTAssertEqual(lead.agentName, "Antigravity")
+        let wait = try XCTUnwrap(list.digests[personalID]?.question)
+        let photo = try XCTUnwrap(NiruxCloud.Picture(id: UUID(), format: .png, bytes: Data([1])))
+        let sent = await list.reply("My notebook", pictures: [photo], to: lead, target: .wait(wait)) { [wait] }
+        XCTAssertNil(sent)
+        XCTAssertTrue(list.isAnswered(wait, in: lead))
+        XCTAssertFalse(list.isAnswered(wait, in: try XCTUnwrap(list.task(for: codex))))
+        let direct = try XCTUnwrap(list.destination(personalID))
+        XCTAssertEqual(direct.target.uuidString, target)
+        let message = NiruxCloud.DirectMessage(id: UUID(), to: direct, text: "Next page", images: [])
+        list.notes.value.edit(message.text, in: personalID)
+        XCTAssertNil(list.enqueue(message, in: personalID))
+        try await waitUntil("Antigravity direct receipt") { list.sendingDirect.isEmpty }
+        XCTAssertEqual(cloud.writes, ["images", "commands", "direct"])
+        XCTAssertEqual(cloud.writeGrants, [grant, grant, grant])
+        let other = try phone(cloud, device: "dev_fiction00002")
+        await other.load()
+        XCTAssertTrue(other.tasks.isEmpty)
+        XCTAssertEqual(other.cards.count, 2)
+        XCTAssertNil(other.task(for: personal))
+        XCTAssertNil(other.destination(personalID))
+        cloud.leads.removeLast()
+        await list.load()
+        XCTAssertNil(list.task(for: personal))
+        XCTAssertNil(list.destination(personalID))
+        XCTAssertTrue(list.journal(of: lead).isEmpty)
+        XCTAssertFalse(list.canAnswer(lead, wait: wait, command: .message("Again", answers: wait.id)))
+        XCTAssertEqual(list.cards.map(\.space.id), ["personal"])
+        XCTAssertNotNil(list.task(for: codex))
+        XCTAssertNotNil(list.destination(task))
     }
 
     func testOnlyTheMatchingCardIsHiddenAcrossTwoPhonesAndNamesakeSpaces() async throws {
@@ -1030,7 +1146,10 @@ private final class LeadFixture {
     var card: [String: Any]
     var rows: [[String: Any]] = []
     var showCard = true
-    var leadReads = 0
+    var leadReads: Int { leadQueries.count }
+    var leadQueries: [String?] = []
+    var leadQueriesAtStop: [String?] = []
+    var writeGrants: [String] = []
     var headers: [String?] = []
     var writes: [String] = []
     var hold = false
@@ -1043,7 +1162,7 @@ private final class LeadFixture {
     var ownerChecks = 0
     var holdOwner = false
     var owner: CheckedContinuation<OwnerCheck, Never>?
-    var journalSpace = "studio"
+    var journalSpace: String?
     var author = "agent"
     var words = "Use the blue one?"
     var held: CheckedContinuation<Void, Never>?
@@ -1056,6 +1175,11 @@ private final class LeadFixture {
         leads = try XCTUnwrap(fixture["listed"] as? [[String: Any]])
         let presence = try XCTUnwrap(fixture["presence"] as? [String: Any])
         card = try XCTUnwrap((presence["agents"] as? [[String: Any]])?.first)
+    }
+
+    func removeAgyLeadSupport() throws {
+        protocolBody = try XCTUnwrap(fixture["protocol"] as? [String: Any])
+        protocolBody?["agyLeadConversationV1"] = nil
     }
 
     func mac(_ request: URLRequest) throws -> (Data, URLResponse) {
@@ -1129,10 +1253,10 @@ private final class LeadFixture {
             return try json(["tasks": rows, "agents": (showCard ? [card] : []) + moreCards])
         case "/leads":
             XCTAssertEqual(request.httpMethod, "GET")
-            XCTAssertNil(url.query)
+            leadQueries.append(url.query)
+            if protocolBody == nil { XCTAssertEqual(url.query, "agy=1") }
             XCTAssertNil(request.httpBody)
             XCTAssertNil(request.value(forHTTPHeaderField: "X-Nirux-Lead"))
-            leadReads += 1
             return try json(leads)
         default: break
         }
@@ -1141,6 +1265,7 @@ private final class LeadFixture {
         let row = try XCTUnwrap(leads.first { $0["id"] as? String == requested })
         let access = try XCTUnwrap(row["leadConversationV1"] as? [String: String])
         XCTAssertEqual(request.value(forHTTPHeaderField: "X-Nirux-Lead"), access["generation"]?.lowercased())
+        if request.httpMethod != "GET" { writeGrants.append(try XCTUnwrap(request.value(forHTTPHeaderField: "X-Nirux-Lead"))) }
         if url.path.contains("/images/") {
             writes.append("images")
             if failImage { throw URLError(.networkConnectionLost) }
@@ -1154,9 +1279,10 @@ private final class LeadFixture {
             }
             if hold { await withCheckedContinuation { held = $0 } }
             guard url.query == "after=0" else { return try json([]) }
+            let spaceID = journalSpace ?? (row["space"] as? [String: Any])?["id"] as? String ?? "studio"
             var page: [[String: Any]] = [
                 ["seq": 1, "type": "task.created", "data": [:]],
-                ["seq": 2, "type": "task.space", "data": ["space": ["id": journalSpace, "name": "Studio", "order": 0]]],
+                ["seq": 2, "type": "task.space", "data": ["space": ["id": spaceID, "name": "Studio", "order": 0]]],
                 ["seq": 3, "type": "task.role", "data": ["role": ["kind": "lead"]]],
                 ["seq": 4, "type": "side.speaks", "data": ["side": "mac", "protocol": 7]],
                 ["seq": 5, "type": "message", "data": ["from": author, "text": words]],
@@ -1173,7 +1299,10 @@ private final class LeadFixture {
         if loseReceipt { throw URLError(.networkConnectionLost) }
         if refuseDirect { return (Data(), HTTPURLResponse(url: url, statusCode: 409, httpVersion: nil, headerFields: nil)!) }
         if url.lastPathComponent == "direct" {
-            if body["type"] as? String == "interrupt" { return try json(["id": try XCTUnwrap(body["id"]), "state": "interrupted"]) }
+            if body["type"] as? String == "interrupt" {
+                leadQueriesAtStop = leadQueries
+                return try json(["id": try XCTUnwrap(body["id"]), "state": "interrupted"])
+            }
             let message = try XCTUnwrap(body["message"] as? [String: Any])
             return try json(["id": try XCTUnwrap(message["id"]), "state": "queued"])
         }

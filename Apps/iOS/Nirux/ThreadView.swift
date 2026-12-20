@@ -55,6 +55,7 @@ struct ThreadView: View {
     let state: ThreadState
     @Bindable var navigation: ThreadNavigation
     let visit: UUID?
+    let scope: ScreenFeed.Scope?
     var recovered: ((TaskList.LocalMessage) -> Void)?
     var review: ((TaskRequest) -> Void)?
     private enum Extent { case fits, end, earlier }
@@ -72,10 +73,10 @@ struct ThreadView: View {
                     VStack(alignment: .leading, spacing: 10) { row(line) }
                         .padding(.horizontal, 20)
                         .padding(.top, line.id == lines.first?.id ? 16 : 0)
-                        .padding(.bottom, line.id == lines.last?.id ? 16 : 0)
                         .background {
                             if let target = navigation.target, target.line == line.id, target.block == nil {
-                                ThreadLocator(navigation: navigation, passage: target, last: line.id == lines.last?.id)
+                                let last = line.id == lines.last?.id && live.screen.preview(for: scope, journal: live.journal) == nil
+                                ThreadLocator(navigation: navigation, passage: target, last: last)
                             }
                         }
                         .onGeometryChange(for: CGFloat?.self) { proxy in
@@ -87,9 +88,14 @@ struct ThreadView: View {
                             list.notes.readings.remember(mark, in: task.id, visit: visit)
                         }
                 }
+                if let scope {
+                    ThreadScreenView(live: live, scope: scope, author: task.role != nil ? task.title : task.agentName)
+                        .padding(.top, lines.isEmpty ? 16 : 0)
+                }
             }
             .scrollTargetLayout()
             .coordinateSpace(name: "Transcript")
+            .padding(.bottom, 16)
         }
         .scrollDismissesKeyboard(.interactively)
         .defaultScrollAnchor(reading == .latest ? .bottom : .top, for: .initialOffset)
@@ -139,7 +145,7 @@ struct ThreadView: View {
             }
         }
         .overlay {
-            if lines.isEmpty {
+            if lines.isEmpty && live.screen.preview(for: scope, journal: live.journal) == nil {
                 ContentUnavailableView(
                     "Nothing Yet", systemImage: "text.bubble",
                     description: Text("Live updates from the agent appear here.")

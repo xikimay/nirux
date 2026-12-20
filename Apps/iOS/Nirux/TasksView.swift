@@ -167,7 +167,8 @@ struct TasksView: View {
                 }
             }
             .navigationDestination(for: SessionRoute.self) { route in
-                TaskDestination(route: route, list: list, origin: list.origin(of: route, in: path)?.name, opening: $opening, browse: { panel = .spaces })
+                TaskDestination(route: route, list: list, origin: list.origin(of: route, in: path)?.name, opening: $opening,
+                                frontmost: path.last == route && panel == nil, browse: { panel = .spaces })
                     .id(route)
                     .toolbar {
                         if multiple { ToolbarItem(placement: .secondaryAction) { pairingButton } }
@@ -681,6 +682,12 @@ struct TasksView: View {
                         panel = nil
                         phone.scan()
                     }
+                    if list.screenGrant != nil {
+                        Button("Remove Live Text Link", systemImage: "link.badge.minus") {
+                            panel = nil
+                            phone.removeLiveScreen()
+                        }
+                    }
                     Button("Rename This Nirux", systemImage: "pencil") {
                         name = pairing.name
                         renaming = true
@@ -755,6 +762,7 @@ private struct TaskDestination: View {
     let list: TaskList
     let origin: String?
     @Binding var opening: Ringer.Opened?
+    let frontmost: Bool
     let browse: () -> Void
     /// The loads started when this asked the list again.
     @State private var asked: Int?
@@ -764,7 +772,8 @@ private struct TaskDestination: View {
             ContentUnavailableView("Session no longer available", systemImage: "bubble.left.and.exclamationmark.bubble.right")
         } else if let binding = route.binding {
             if let task = list.task(for: binding), task.id == id {
-                TaskView(task: task, list: list, opening: $opening, question: route.question(in: list), writes: route.writes, origin: origin, browse: browse)
+                TaskView(task: task, list: list, opening: $opening, question: route.question(in: list), writes: route.writes,
+                         origin: origin, frontmost: frontmost, browse: browse)
             } else {
                 AgentUnavailable()
             }
@@ -773,7 +782,8 @@ private struct TaskDestination: View {
         } else if route.cardSpace != nil || (id.hasPrefix("agent:") && list.loaded) {
             AgentUnavailable()
         } else if let task = list.tasks.first(where: { $0.id == id && !$0.requiresLeadAccess }) {
-            TaskView(task: task, list: list, opening: $opening, question: route.question(in: list), writes: route.writes, origin: origin, browse: browse)
+            TaskView(task: task, list: list, opening: $opening, question: route.question(in: list), writes: route.writes,
+                         origin: origin, frontmost: frontmost, browse: browse)
         } else if let asked, list.listed > asked {
             ContentUnavailableView("Task Unavailable", systemImage: "questionmark.circle", description: Text("It may have been removed."))
         } else if let asked, list.landed > asked {

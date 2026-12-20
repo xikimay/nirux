@@ -68,7 +68,12 @@ final class TaskList {
     @ObservationIgnored var stopPause: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     var sendingDirect: Set<String> = []
     var localFailures: [UUID: String] = [:]
+    @ObservationIgnored var screenReader: Task<Void, Never>?
+    var screenGrant: LiveScreenGrant? {
+        didSet { if oldValue?.channel != screenGrant?.channel { screenReader?.cancel() } }
+    }
     let link: PhoneLink
+    var screenFeed: ScreenFeed?
     private let checkOwner: @MainActor (String) async -> OwnerCheck
     private let gone: (String?) -> Void
     private(set) var journals: [String: [NiruxCloud.Entry]] = [:]
@@ -431,6 +436,7 @@ final class TaskList {
     func setSelected(_ selected: Bool) {
         let leaving = !selected && notes.activation != nil
         if leaving {
+            screenReader?.cancel()
             for id in visits.keys { withdrawLead(id) }
         }
         notes.setActive(selected)
@@ -449,6 +455,7 @@ final class TaskList {
     }
 
     func forget() {
+        screenReader?.cancel()
         unpaired = true
         lastThreads = [:]
         loads += 1

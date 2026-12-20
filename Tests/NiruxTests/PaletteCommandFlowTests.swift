@@ -1394,7 +1394,9 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             XCTAssertTrue(card.contains("Read-only") && card.contains("agy"))
             XCTAssertEqual(pane.conversationSwitch.accessibilityLabel(), "Share Lead thread…")
             let thread = try XCTUnwrap(pane.conversationSwitch.accessibilityHelp())
-            XCTAssertTrue(thread.contains("One paired iPhone") && thread.contains("Claude or Codex"))
+            XCTAssertTrue(thread.contains("Choose one paired iPhone for this space"), thread)
+            XCTAssertTrue(thread.contains("Claude, Codex or Antigravity Lead"), thread)
+            XCTAssertTrue(thread.contains("Antigravity needs an updated iPhone app"), thread)
             XCTAssertEqual(pane.conversationSwitch.state, .off)
             section.panel?.performClose(nil)
         }

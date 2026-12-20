@@ -120,6 +120,7 @@ struct ThreadComposer<Picker: View>: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(message)
+            .preference(key: ThreadCovered.self, value: showingProblem)
             .sheet(isPresented: $showingProblem) {
                 NavigationStack {
                     Form {

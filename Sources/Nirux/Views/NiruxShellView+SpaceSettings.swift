@@ -141,13 +141,14 @@ extension NiruxShellView {
         defaultsActions.cloudProblem = { [weak self] in await self?.cloudJournalProblem() }
         defaultsActions.conversation = { [weak self] in
             guard let share = self?.cloudJournalCenter.leads.active[spaceID] else { return nil }
-            return share.phone + " · " + CloudSettingsPane.name(share.withdrawal.server)
+            let pairing = share.phone + " · " + CloudSettingsPane.name(share.withdrawal.server)
+            return pairing + (share.replyProblem.map { "\n" + $0.asWarning } ?? "")
         }
         defaultsActions.withdrawing = { [weak self] in
             guard let shares = self?.cloudJournalCenter.leads else { return nil }
             return shares.withdrawals.values.first {
                 $0.space == spaceID && $0.generation != shares.active[spaceID]?.scope.access.generation
-                    && $0.generation != shares.pending[spaceID]
+                    && $0.generation != shares.pending[spaceID]?.generation
             }?.server
         }
         defaultsActions.shareConversation = { [weak self] server in

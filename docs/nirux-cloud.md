@@ -109,7 +109,15 @@ On protocol 7 with `agentPresence: 1`, [iPhone build 7](images/iphone-lead-build
 
 ### Talk to the Lead from one iPhone
 
-Start Claude or Codex in the space’s Lead. On the Mac, open **Space Settings › Defaults › Share Lead thread…**. Check the space and server, select the approved pairing by name and device ID, then choose **Share Thread**. This requires a protocol 7 server with `phones`, `directMessagesV1` and `leadConversationV1` enabled. Each space needs its own approval. The card, task sharing and **Show all my spaces** leave this switch off.
+Start Claude, Codex or Antigravity in the space’s Lead. On the Mac, open **Space Settings › Defaults › Share Lead thread…**. Check the space and server, select the approved pairing by name and device ID, then choose **Share Thread**. This requires a protocol 7 server with `phones`, `directMessagesV1` and `leadConversationV1` enabled. Each space needs its own approval. The card, task sharing and **Show all my spaces** leave this switch off.
+
+You can share Leads from several spaces with the same iPhone, including a space without a repository. For example, sharing a Personal Antigravity Lead leaves a Nirux Codex Lead on that phone.
+
+Antigravity needs a server that also advertises `agyLeadConversationV1` and an updated iPhone app. The updated app requests `GET /leads?agy=1` when the server supports it. Older iPhones, including build 13, keep their Claude and Codex threads through `GET /leads`. Update the iPhone app to open an Antigravity Lead. The `agyThreadsV1` setting for ordinary tasks is independent.
+
+If the Mac hasn’t identified the Antigravity conversation yet, finish a turn on the Mac and try again. A turn in progress when sharing starts stays private. The Mac shares only a completed final reply it can match to a new user submission. If it can’t verify a reply or the privacy filter blocks it, the reason appears under **Share Lead thread…**. You can answer questions in final replies from your iPhone. Antigravity’s interactive dialogs require the Mac.
+
+While Antigravity works, messages for the Lead wait on the server. The Mac checks access before pasting and again before pressing Enter.
 
 The selected pairing sees one starred **Lead** in the space, even with the card enabled. Other pairings can still see the card if you enabled it. The server stores the space, the Lead’s CLI and status, new final replies to user prompts, questions and the phone’s messages, answers and photos. Review what the Lead can access before sharing. A reply can include sensitive information. Mac prompts, earlier turns, terminal history, tool activity and internal notices stay on the Mac.
 
@@ -134,6 +142,18 @@ A request waits two minutes for the Mac, then expires. The iPhone saves it befor
 A session starts as **⌘N** starts it: in a worktree of its own, or a new folder for a space without a repository, reporting to the space’s Lead if it has one. It opens behind what you are doing, in the space chosen on the iPhone.
 
 Nirux must be open and the Mac awake: Nirux asks the server every 10 seconds, in the background too, and the server drops a request after two minutes. A request starts at most one session. If Nirux quits before the start began, the request is refused. If it quits once the start had begun and no session is there at relaunch, the request ends as uncertain: check the Mac for a leftover worktree before asking again. Nirux never starts it twice. A refusal names no folder: the Mac shows why it couldn’t start.
+
+### Share live agent text from this Mac
+
+When the encrypted link is available, **Settings › Nirux Cloud › Share live agent text from this Mac** lets an authorized iPhone see new writing while it watches a shared task. This switch starts off and applies to this Mac and server. It grants no keyboard access or permission to start sessions. Lead conversations are excluded.
+
+First pair your iPhone as usual. On a server with `nirux.screen.v1`, turn on sharing above. In **Devices**, choose **Live Text…** beside the phone, then **Show Code**. On the iPhone, select this server, choose **Add a Nirux** and scan the code inside Nirux. Choose **Allow** on the Mac. Enter the six digits on the iPhone and tap **Link This Mac** within two minutes. Keep the code private.
+
+Each phone needs its own approval. A phone can watch one Mac per server at a time. To change Macs, link the new one and remove the old approval on the previous Mac. **Live Text… › Remove Live Access** on Mac or **Remove Live Text Link** on iPhone leaves ordinary pairing intact. Turning off sharing pauses access for every phone on this Mac.
+
+Open the thread on the iPhone while the agent is working. Live text requires the current Mac conversation to accept messages and offer Stop. Leaving the thread, locking either device, or putting Nirux on the iPhone in the background clears it. The saved conversation still arrives through the journal.
+
+The preview starts with the next words from Claude Code, Codex or Antigravity. It can miss words while the terminal redraws or the journal catches up. The Mac reads only active rows, keeps the preview in memory and clears it when the turn ends, the Mac locks or the session can no longer be verified. Scrolling back on the Mac does not share the scrollback. **Visible text can contain secrets.** Nirux withholds likely credentials, but cannot recognize every secret.
 
 ### Messages from a paired iPhone
 

@@ -26,6 +26,18 @@ final class PersistenceBackupTests: XCTestCase {
 
     // MARK: - Rotating backups
 
+    func testRecoveryDoesNotRestoreLiveScreenConsent() throws {
+        var saved = state("one")
+        var settings = PersistedSettings()
+        settings.liveScreenConsent = .init(server: try XCTUnwrap(URL(string: "https://example.com")), installation: UUID())
+        saved.settings = settings
+        XCTAssertTrue(Persistence.save(saved))
+        XCTAssertEqual(Persistence.load()?.settings?.liveScreenConsent, settings.liveScreenConsent)
+        try write(unreadable, "state.json")
+        let recovered = try XCTUnwrap(Persistence.load())
+        XCTAssertNil(recovered.settings?.liveScreenConsent)
+    }
+
     func testUnchangedSaveDoesNotRotateBackups() throws {
         XCTAssertTrue(Persistence.save(state("one"), now: date(day: 1)))
         XCTAssertTrue(Persistence.save(state("one"), now: date(day: 1)))

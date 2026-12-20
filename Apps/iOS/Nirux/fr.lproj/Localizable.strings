@@ -5,6 +5,7 @@
 "Open profile" = "Ouvrir la fiche";
 "Open session" = "Ouvrir le fil";
 "Profile only" = "Fiche seule";
+"Live from Mac" = "En direct du Mac";
 "Read-only" = "Lecture seule";
 "Needs you" = "À traiter";
 "Working" = "En cours";
@@ -13,7 +14,7 @@
 "Status unknown" = "État inconnu";
 "Agent Unavailable" = "Agent indisponible";
 "See shared agents in Sessions." = "Les agents partagés sont dans Sessions.";
-"Requires Claude or Codex. Antigravity (agy) only shows cards.\nChoose one iPhone in Space Settings › Defaults on Mac." = "Claude ou Codex requis. Antigravity (agy) n’affiche que des fiches.\nChoisis un iPhone sur le Mac dans Space Settings › Defaults.";
+"On your Mac, open Space Settings › Defaults and choose Share Lead thread…\nSelect this paired iPhone for this space." = "Sur ton Mac, ouvre Space Settings › Defaults et choisis Share Lead thread…\nSélectionne cet iPhone jumelé pour cet espace.";
 "Stopped. Resume on your Mac." = "Arrêté. Relance-le sur le Mac.";
 "Thread unconfirmed. Check the agent’s terminal on your Mac." = "Fil non confirmé. Vérifie le terminal de l’agent sur le Mac.";
 "%@ threads aren’t available on iPhone. Use the terminal on your Mac." = "Les fils %@ ne sont pas disponibles sur iPhone. Utilise le terminal du Mac.";
@@ -376,3 +377,13 @@
 "The answer isn’t one of a nirux-cloud server (%@)." = "La réponse ne vient pas d’un serveur nirux-cloud (%@).";
 "Nirux got no HTTP answer from the server." = "Nirux n’a reçu aucune réponse HTTP du serveur.";
 "The server holds another entry under this key." = "Le serveur a déjà une autre entrée sous cette clé.";
+
+"Link Live Text?" = "Associer le texte en direct ?";
+"Only continue if you scanned the code on your Mac. Live text can include secrets. This replaces any previous live text link for this pairing." = "Continue uniquement si tu as scanné le code sur ton Mac. Le texte en direct peut contenir des secrets. Ce lien remplace le précédent pour cette association.";
+"Link This Mac" = "Associer ce Mac";
+"Remove Live Text Link" = "Supprimer le lien du direct";
+"This live text code expired or belongs to another pairing." = "Ce code a expiré ou appartient à une autre association.";
+"Couldn’t save the live text link." = "Impossible d’enregistrer le lien du direct.";
+"Couldn’t remove the live text link." = "Impossible de supprimer le lien du direct.";
+"Enter the six digits shown on your Mac after you choose Allow." = "Choisis Allow sur ton Mac, puis saisis les six chiffres qui s’affichent.";
+"Six digits" = "Six chiffres";

@@ -561,18 +561,29 @@ extension NiruxApp {
                 NiruxShellView.currentCloudServer().map { $0 == self?.shell?.cloudJournalCenter.startsServer } ?? false
             },
             writeStarts: { [weak self] in self?.writeCloudStarts($0) ?? false },
+            readLive: { [weak self] in self?.shell?.liveScreens.setting },
+            writeLive: { [weak self] in self?.writeCloudLiveScreens($0) ?? false },
             devices: CloudDevicesSection(
                 phones: phoneTokens, macs: cloudTokens, readServer: NiruxShellView.currentCloudServer, connect: connectCloud
             )
         )
         pane.onResize = { [weak self] in self?.settingsController?.fitToContent() }
+        pane.devices?.screens = shell?.screenAccess
+        pane.devices?.canShareScreen = { [weak self] in self?.shell?.liveScreenEnabled == true }
+        pane.devices?.screenServer = { [weak self] in self?.shell?.prepareScreenLinks($0) }
         settingsCloudPane = pane
         return pane.view
     }
 
     func writeCloudServer(_ server: URL?) -> Bool {
-        guard Persistence.updateSettings(liveLayout: shell?.persistedState(), { $0.cloudServer = server?.absoluteString }) else { return false }
+        guard Persistence.updateSettings(liveLayout: shell?.persistedState(), {
+            $0.cloudServer = server?.absoluteString
+            $0.liveScreenConsent = nil
+        }) else { return false }
         if let center = shell?.cloudJournalCenter {
+            shell?.screenAccess.select(nil)
+            shell?.liveScreens.installation = nil
+            shell?.liveScreenAvailabilityChanged()
             shell?.stopSharingLeads()
             center.server = (server, Date())
             shell?.keepCloudStartsClients()
@@ -593,6 +604,21 @@ extension NiruxApp {
         guard Persistence.updateSettings(liveLayout: shell?.persistedState(), { $0.showsAllSpacesInCloud = on }) else { return false }
         shell?.cloudJournalCenter.showsAllSpaces = on
         shell?.spaceSettings?.defaults.refreshCloudSwitch()
+        return true
+    }
+
+    func writeCloudLiveScreens(_ on: Bool) -> Bool {
+        guard let shell, let mac = shell.liveScreens.installation,
+              mac.server == NiruxShellView.currentCloudServer() else { return false }
+        let screens = shell.liveScreens
+        let consent = on ? mac : nil
+        if !on {
+            screens.revoked = true
+            shell.liveScreenAvailabilityChanged()
+        }
+        guard Persistence.updateSettings(liveLayout: shell.persistedState(), { $0.liveScreenConsent = consent }) else { return false }
+        screens.revoked = false
+        if on { shell.liveScreenAvailabilityChanged() }
         return true
     }
 
@@ -1007,6 +1033,7 @@ extension NiruxApp {
     /// Drops the panes' controls; the next `showSettings` rebuilds them from
     /// persisted state.
     private func clearSettingsWindowReferences() {
+        settingsCloudPane?.devices?.closeScreenCode()
         settingsCloudPane?.devices?.sheet?.close()
         settingsCloudPane = nil
         settingsTaskNamesCheckbox = nil

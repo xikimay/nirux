@@ -14,7 +14,7 @@ Start with the decision on this screen. Use the same verb and object in the menu
 | --- | --- | --- |
 | Connect an iPhone | Nirux Cloud › Devices › Pair iPhone… on Mac, or Nirux Cloud › Pair iPhone on Windows | The phone can see and answer shared tasks on that server. |
 | Show the Lead | Space Settings › Defaults › Show Lead card on iPhone | Paired iPhones see “Lead” and the space when task sharing is on. The card is read-only, including with Antigravity (agy). |
-| Exchange messages | Space Settings › Defaults › Share Lead thread… | Choose one paired iPhone for a running Claude or Codex Lead. The card is optional. The confirmation lists the data stored on the server. |
+| Exchange messages | Space Settings › Defaults › Share Lead thread… | Choose one paired iPhone for a running Claude, Codex or Antigravity Lead. The card is optional. The confirmation lists the data stored on the server. |
 
 ## Comparing the screens
 

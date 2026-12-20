@@ -25,6 +25,8 @@ final class LeadConversations {
         let startedAt: TimeInterval
         var through: TimeInterval
         var codexInputs: [String] = []
+        var agyReader: TranscriptLineReader<AgyLeadReply>?
+        var replyProblem: String?
         /// When Codex was first seen out of a turn: until then it may answer
         /// a prompt from before sharing, and its words stay on the Mac.
         var idleAt: TimeInterval?
@@ -53,9 +55,16 @@ final class LeadConversations {
         }
     }
 
+    struct Approval {
+        let server: URL
+        let destination: NiruxShellView.LeadDestination
+        let generation = UUID()
+        var cancelled = false
+    }
+
     var active: [String: Share] = [:]
-    var pending: [String: UUID] = [:]
-    var supported: Set<URL> = []
+    var pending: [String: Approval] = [:]
+    var capabilities: [URL: NiruxCloudClient.Capabilities] = [:]
     var removing: Set<UUID> = []
     var retry: [UUID: Date] = [:]
     var withdrawals: [UUID: Withdrawal] = [:]
@@ -71,31 +80,45 @@ final class LeadConversations {
 }
 
 extension NiruxShellView {
+    func noteLeadSupport(_ capabilities: NiruxCloudClient.Capabilities, on server: URL) {
+        let shares = cloudJournalCenter.leads
+        shares.capabilities[server] = capabilities
+        for (space, approval) in shares.pending where approval.server == server && !capabilities.offersLeadConversation(for: approval.destination.agent) {
+            shares.pending[space]?.cancelled = true
+        }
+        for (space, share) in shares.active where share.withdrawal.server == server && !capabilities.offersLeadConversation(for: share.destination.agent) {
+            stopSharingLead(in: space, problem: "This server no longer supports \(share.destination.agent.name) Lead threads. Update Nirux Cloud.")
+        }
+    }
+
     func shareLead(
         in space: String, server: URL,
         choose: ([NiruxCloud.Device], String, URL) -> NiruxCloud.Device?
     ) async -> String? {
         let center = cloudJournalCenter
         let shares = center.leads
+        guard shares.active[space] == nil else { return "This Lead already has a shared thread." }
         guard shares.pending[space] == nil, !shares.withdrawals.values.contains(where: { $0.space == space }) else {
             return "Wait for the previous sharing change to finish."
         }
-        guard let lead = leadWorkspace(inSpace: space), let intended = leadDestination(lead, snapshot: readsProcesses()),
-              lead.cloudJournal == nil else {
-            return "Start a Claude or Codex Lead in this space. Once Nirux identifies the session, try again. Antigravity "
-                + "(agy) supports the card only."
-        }
-        let generation = UUID()
+        guard let lead = leadWorkspace(inSpace: space) else { return "Start a Lead in this space first." }
+        guard lead.cloudJournal == nil else { return "This Lead already has a Cloud journal." }
+        let intended: LeadDestination
+        do { intended = try leadDestination(lead, snapshot: readsProcesses()) }
+        catch { return error.reason }
+        let approval = LeadConversations.Approval(server: server, destination: intended)
+        let generation = approval.generation
         let line = UUID()
         let target = UUID()
-        shares.pending[space] = generation
+        shares.pending[space] = approval
         defer {
-            if shares.pending[space] == generation { shares.pending[space] = nil }
+            if shares.pending[space]?.generation == generation { shares.pending[space] = nil }
             followCloudJournalsAway(soon: true)
         }
         func current() throws {
-            guard !Task.isCancelled, shares.pending[space] == generation, Self.currentCloudServer() == server,
-                  lead.cloudJournal == nil, leadDestination(lead, snapshot: readsProcesses()) == intended else { throw CancellationError() }
+            guard !Task.isCancelled, let pending = shares.pending[space], pending.generation == generation, !pending.cancelled,
+                  Self.currentCloudServer() == server,
+                  lead.cloudJournal == nil, (try? leadDestination(lead, snapshot: readsProcesses())) == intended else { throw CancellationError() }
         }
         do {
             try current()
@@ -105,15 +128,20 @@ extension NiruxShellView {
             let client = NiruxCloudClient(server: server, token: token, transport: sideEffects.cloudTransport)
             let capabilities = try await client.capabilities()
             try current()
-            guard capabilities.offersLeadConversations else { return "This server doesn’t support Lead threads." }
+            noteLeadSupport(capabilities, on: server)
+            guard capabilities.offersLeadConversations else { return "Update Nirux Cloud to a server that supports Lead threads." }
+            guard capabilities.offersLeadConversation(for: intended.agent) else {
+                return "This server doesn’t support Antigravity Lead threads. Update Nirux Cloud, then try again."
+            }
             let phones = Self.leadPhones(try await client.devices())
             try current()
             guard !phones.isEmpty else { return "Pair an iPhone in Settings › Nirux Cloud › Devices first." }
-            guard let phone = choose(phones, intended.space.name, server), phones.contains(phone) else { return nil }
+            guard let phone = choose(phones, intended.space.name, server) else { return nil }
+            guard phones.contains(phone) else { return "Pairing changed. Choose a paired iPhone again." }
             try current()
-            let checked = try await client.device(phone.id)
+            let checked = Self.leadPhones(try await client.devices())
             try current()
-            guard checked == phone, checked.state == .approved else { return "Pairing changed. Choose a paired iPhone again." }
+            guard checked.contains(phone) else { return "Pairing changed. Choose a paired iPhone again." }
             let presence = try center.presence[server] ?? CloudPresence(server: server)
             center.presence[server] = presence
             let secret = try presence.leadSecret()
@@ -133,12 +161,15 @@ extension NiruxShellView {
             }
             withdrawal.task = row.id
             let share = LeadConversations.Share(destination: intended, scope: scope, phone: phone.leadLabel, line: line, withdrawal: withdrawal)
-            if let pty = lead.leadTerminal?.pty, let front = pty.foregroundProcess(snapshot: readsProcesses()), !pty.saysItsTurnRuns(front) {
+            if intended.agent == .agy {
+                let path = agyTranscript(of: intended.session)
+                share.agyReader = TranscriptLineReader(path: path, tailBytes: FileManager.default.fileExists(atPath: path) ? 1 : nil)
+                _ = share.agyReader?.readAppended()
+            } else if let pty = lead.leadTerminal?.pty, let front = pty.foregroundProcess(snapshot: readsProcesses()), !pty.saysItsTurnRuns(front) {
                 share.idleAt = share.startedAt
             }
             center.server = (server, Date())
             shares.active[space] = share
-            shares.supported.insert(server)
             center.noteThreads(capabilities, of: server)
             center.protocols[server] = capabilities.version
             presence.supported = capabilities.agentPresence == 1
@@ -152,13 +183,14 @@ extension NiruxShellView {
         } catch is CancellationError {
             return "The Lead or server changed. Choose the iPhone again."
         } catch {
-            return "Couldn’t confirm sharing. Check this server and the iPhone pairing."
+            return "Couldn’t confirm sharing. " + NiruxCloud.diagnosis(of: error, server: server)
         }
     }
 
-    func stopSharingLead(in space: String) {
+    func stopSharingLead(in space: String, problem: String? = nil) {
         let center = cloudJournalCenter
-        center.leads.pending[space] = nil
+        // Keep the generation held until an in-flight creation returns, so its DELETE cannot overtake the POST.
+        center.leads.pending[space]?.cancelled = true
         guard let share = center.leads.active.removeValue(forKey: space) else { return }
         share.cancelled.withLock { $0 = true }
         if let lead = workspaces.first(where: { $0.cloudJournal?.line.key == share.line }) { lead.cloudJournal = nil }
@@ -166,15 +198,15 @@ extension NiruxShellView {
         center.reads[share.line.uuidString] = nil
         center.retryAt[share.line.uuidString] = nil
         settleLeadWithdrawals(now: Date())
-        if let pane = spaceSettings, pane.spaceID == space { pane.defaults.refreshConversation() }
+        if let pane = spaceSettings, pane.spaceID == space { pane.defaults.refreshConversation(problem: problem) }
         followCloudJournalsAway(soon: true)
     }
 
     func stopSharingLeads() {
         let shares = cloudJournalCenter.leads
-        shares.pending.removeAll()
+        for space in shares.pending.keys { shares.pending[space]?.cancelled = true }
         for space in shares.active.keys { stopSharingLead(in: space) }
-        shares.supported.removeAll()
+        shares.capabilities.removeAll()
     }
 
     func leadShare(_ task: WorkspaceState, journal: CloudJournal) -> LeadConversations.Share? {
@@ -186,9 +218,9 @@ extension NiruxShellView {
               journal.conversation?.target == share.scope.access.target, task.cloudJournal?.conversation == journal.conversation,
               journal.conversation?.worker == share.destination.worker, journal.conversation?.session == share.destination.session,
               journal.conversation?.process == share.destination.process, journal.agent == share.destination.agent,
-              journal.server == Self.currentCloudServer(), center.leads.supported.contains(journal.server),
+              journal.server == Self.currentCloudServer(), center.leads.capabilities[journal.server]?.offersLeadConversation(for: journal.agent) == true,
               center.turnedDown[journal.server] == nil,
-              leadDestination(task, snapshot: readsProcesses()) == share.destination else { return nil }
+              (try? leadDestination(task, snapshot: readsProcesses())) == share.destination else { return nil }
         return share
     }
 
@@ -208,21 +240,61 @@ extension NiruxShellView {
         guard let share = cloudJournalCenter.leads.active[task.profileID],
               case .foreground(let column, let pty, let front)? = cloudAgent(in: task, snapshot: snapshot),
               front.instance == share.destination.process else { return }
-        if share.idleAt == nil, !pty.saysItsTurnRuns(front) { share.idleAt = Date().timeIntervalSince1970 }
-        let turn = cloudTurnEnd(of: column, pty: pty, foreground: front, snapshot: snapshot)
-        let stop = turn.map { Self.cloudTurnStop($0.at) }
+        var line = journal.line
+        if journal.agent == .agy {
+            line = agyLeadLine(journal, share: share, pty: pty)
+        } else if share.idleAt == nil, !pty.saysItsTurnRuns(front) {
+            share.idleAt = Date().timeIntervalSince1970
+        }
+        let turn = leadTurnEnd(of: column, pty: pty, foreground: front, snapshot: snapshot)
+        let stop = turn.map { Self.cloudTurnStop($0) }
         let waits = stop.flatMap { $0 == share.question ? [NiruxCloud.Runner.Stop(name: $0)] : nil } ?? []
-        let working = journal.agent == .codex ? pty.programStatus(of: front)?.state == .working : pty.cachedAgentState == .working
-        let status: NiruxCloud.Status = working ? .working : waits.isEmpty ? .idle : .needsYou
-        let line = journal.line.after(.agent(.waits(at: waits))).after(.agent(.status(status)))
+        let reported = pty.programStatus(of: front)?.state
+        let working = journal.agent == .claude ? pty.cachedAgentState == .working : reported == .working
+        let needsYou = !waits.isEmpty || journal.agent == .agy && reported == .blocked
+        let status: NiruxCloud.Status = working ? .working : needsYou ? .needsYou : .idle
+        line = line.after(.agent(.waits(at: waits))).after(.agent(.status(status)))
         task.cloudJournal?.line = line
         syncDirect(in: task, agent: .foreground(column, pty, front), snapshot: snapshot, client: client, now: now)
-        performCloudStep(of: line.key, client: client, waitsSince: waits.isEmpty ? nil : turn?.at, now: now)
+        performCloudStep(of: line.key, client: client, waitsSince: waits.isEmpty ? nil : turn, now: now)
+    }
+
+    func leadTurnEnd(
+        of column: ColumnState, pty: PtySession, foreground: ForegroundProcess, snapshot: ProcessSnapshot
+    ) -> TimeInterval? {
+        guard foreground.interactiveAgent == .agy else {
+            return cloudTurnEnd(of: column, pty: pty, foreground: foreground, snapshot: snapshot)?.at
+        }
+        guard let turn = pty.agyTurn, turn.process == foreground.instance, turn.ended == .done,
+              pty.lastUserSubmit == turn.startedAt, !pty.saysItsTurnRuns(foreground) else { return nil }
+        return turn.saidAt
+    }
+
+    func agyLeadLine(_ journal: CloudJournal, share: LeadConversations.Share, pty: PtySession) -> NiruxCloud.Line {
+        guard let turn = pty.agyTurn, turn.process == share.destination.process, turn.saidAt > share.through,
+              share.agyReader?.readAppended(budget: Self.cloudStepBudget) == true, let end = turn.ended else { return journal.line }
+        defer {
+            share.through = turn.saidAt
+            share.agyReader?.parser = AgyLeadReply()
+        }
+        share.question = nil
+        guard end == .done, turn.startedAt > share.through, pty.lastUserSubmit == turn.startedAt else { return journal.line }
+        let reply = share.agyReader?.parser.reply(in: turn)
+        let text = reply.flatMap(Self.sharedLeadMessage).flatMap { TurnEndText.excerpt($0) }
+        if reply == nil {
+            share.replyProblem = "Nirux couldn’t verify the last Antigravity reply in the conversation log. Check it on this Mac."
+        } else {
+            share.replyProblem = text == nil ? "The privacy filter kept the last Antigravity reply on this Mac." : nil
+        }
+        if let pane = spaceSettings, pane.spaceID == share.withdrawal.space { pane.defaults.refreshConversation() }
+        guard let text else { return journal.line }
+        if TurnProse.asksForReply(text) { share.question = Self.cloudTurnStop(turn.saidAt) }
+        return journal.line.after(.agent(.said(text)))
     }
 
     func leadSaid(_ words: TurnEndText.FinalWords, session: String?, column: ColumnState, lead: WorkspaceState) {
         let snapshot = readsProcesses()
-        guard let journal = lead.cloudJournal, let share = leadShare(lead, journal: journal),
+        guard let journal = lead.cloudJournal, journal.agent != .agy, let share = leadShare(lead, journal: journal),
               session == share.destination.session, column === lead.leadTerminal,
               case .foreground(_, let pty, let front)? = cloudAgent(in: lead, snapshot: snapshot),
               front.instance == share.destination.process else { return }
@@ -256,7 +328,8 @@ extension NiruxShellView {
     static func sharedLeadMessage(_ words: String) -> String? {
         let text = CloudReplyPictures.shared(words).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !HistorySearch.holdsSecretInAnyCase(text),
-              !["[Nirux]", "NIRUX_", "<system-reminder", "<INSTRUCTIONS>", "/Users/", ".codex-handover.md",
+              !["[Nirux]", MissionPromptText.prefix, "NIRUX_", "<USER_REQUEST>", "<ADDITIONAL_METADATA>",
+                "<system-reminder", "<INSTRUCTIONS>", "/Users/", ".codex-handover.md",
                 "-----BEGIN", "--mission ", "<developer", "<system>", "<environment_context>", "<permissions instructions>",
                 "AGENTS.md instructions", "Authorization: Bearer", "file://", "/private/var/", "/home/"].contains(where: text.localizedCaseInsensitiveContains) else { return nil }
         return text

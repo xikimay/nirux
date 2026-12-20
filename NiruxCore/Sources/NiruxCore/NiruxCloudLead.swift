@@ -28,7 +28,7 @@ extension NiruxCloud {
                   row.id.wholeMatch(of: /task_[0-9A-Za-z]{10,40}/) != nil,
                   let space = row.space, !space.id.isEmpty, space.order >= 0, !space.name.isEmpty,
                   row.role == Role(.lead), row.title == "Lead", row.owner == .mac, row.wanted == .mac,
-                  let agent = row.agent, agent == "claude" || agent == "codex",
+                  let agent = row.agent, Agent(rawValue: agent) != nil,
                   let status = row.status.flatMap(Status.init(rawValue:)) else { return nil }
             if let direct = row.directMessagesV1 {
                 guard status != .stopped, direct.mode == .send, direct.target == access.target, let seen = direct.seenAt,
@@ -80,9 +80,11 @@ extension NiruxCloudClient {
         return row
     }
 
-    public func leads() async throws -> [NiruxCloud.TaskSummary] {
+    public func leads(includingAgy: Bool = false) async throws -> [NiruxCloud.TaskSummary] {
         guard bearer != nil else { throw CancellationError() }
-        return try await send("GET", "leads", timeout: 15)
+        let query = includingAgy ? [URLQueryItem(name: "agy", value: "1")] : []
+        let rows: [NiruxCloud.TaskSummary] = try await send("GET", "leads", query: query, timeout: 15)
+        return rows.filter { includingAgy || $0.agent != NiruxCloud.Agent.agy.rawValue }
     }
 
     public func revokeLead(_ generation: UUID, secret: String) async throws {

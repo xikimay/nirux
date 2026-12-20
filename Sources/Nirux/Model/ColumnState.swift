@@ -17,6 +17,7 @@ final class ColumnState {
     var onShellStarting: (() -> Void)?
     /// Its terminal has a Ghostty surface.
     private(set) var hasSurface = false
+    private(set) var surfaceGeneration = UUID()
     var webViewColumn: WebViewColumn?
     var editorColumn: EditorColumn?
     var noteTurn: AgentNoteTurn?
@@ -473,6 +474,7 @@ final class ColumnState {
 
     /// The terminal's surface came or went.
     func surfaceChanged(attached: Bool) {
+        surfaceGeneration = UUID()
         hasSurface = attached
         updateTerminalFrost()
         roundTerminal()
