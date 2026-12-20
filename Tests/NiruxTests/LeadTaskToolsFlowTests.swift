@@ -159,7 +159,12 @@ final class LeadTaskToolsFlowTests: XCTestCase {
                 hook(from: 90_002, in: serving)
                 hook(from: 90_001, in: serving)
                 XCTAssertEqual(state(wrapped), .working, "its MCP server’s claude ended")
-                // A whole turn before the first refresh that sees the launcher.
+                // A prompt, then a whole turn, before the first refresh that sees it.
+                for (front, claude) in [(table(["claude"]), 90_000), (wrapped, 90_001)] as [(ProcessSnapshot, pid_t)] {
+                    XCTAssertEqual(state(table([], inFront: false)), .idle)
+                    hook(from: claude, in: front)
+                    XCTAssertEqual(state(front), .working, "pid \(claude)")
+                }
                 workspace.focusedIndex = 0
                 XCTAssertEqual(state(table([], inFront: false)), .idle)
                 hook(from: 90_001, in: wrapped)

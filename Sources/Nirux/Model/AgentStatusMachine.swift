@@ -1613,7 +1613,8 @@ struct AgentStatusMachine {
     mutating func tick(fgName: String?, claudeFiredHooks: Bool = false, isUserFocused: Bool, now: Date) -> AgentStatus {
         guard let fgName else { return state }
         let agent = CodingAgent(rawValue: fgName) ?? (claudeFiredHooks ? .claude : nil)
-        if fgName != lastForegroundName { foregroundChanged(to: fgName, agent: agent, now: now) }
+        let isNewInFront = fgName != lastForegroundName
+        if isNewInFront { foregroundChanged(to: fgName, agent: agent, now: now) }
 
         guard let agent else {
             hookWorking = false
@@ -1621,10 +1622,10 @@ struct AgentStatusMachine {
             state = .idle
             return state
         }
-        // Back in front after something else held the terminal (^Z and
-        // `fg`, Ctrl-G's $EDITOR): its hooks still drive it, and the turn
-        // it was in goes on.
-        if claudeFiredHooks, agent == .claude, hookAgent != .claude {
+        // Its hooks came before the first refresh that sees it, or it is back
+        // in front after something else held the terminal (^Z and `fg`,
+        // Ctrl-G's $EDITOR): they drive it, and the turn it was in goes on.
+        if claudeFiredHooks, agent == .claude, isNewInFront || hookAgent != .claude {
             hookAgent = .claude
             hookWorking = hookTurnInFlight && openDialogs.isEmpty
         }
