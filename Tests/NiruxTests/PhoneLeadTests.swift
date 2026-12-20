@@ -118,6 +118,20 @@ final class PhoneLeadTests: XCTestCase {
         XCTAssertTrue(cloud.headers.isEmpty)
     }
 
+    func testReadableLeadWithAStopCannotOpenALiveScreen() async throws {
+        let cloud = try LeadFixture()
+        let seen = Date.now.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        cloud.leads[0]["directInterruptV1"] = ["turn": UUID().uuidString, "seenAt": seen]
+        let list = try phone(cloud)
+        await list.load()
+        let row = try XCTUnwrap(list.tasks.first { $0.id == task })
+        let visit = try XCTUnwrap(list.notes.readings.visit(task))
+        XCTAssertNotNil(list.readableTask(row, visit: visit))
+        XCTAssertNotNil(row.directInterruptV1)
+        list.screenFeed = ScreenProbe().feed
+        XCTAssertNil(list.screenScope(for: row, visit: visit))
+    }
+
     func testAStopOfTheLeadGoesThroughItsOwnRoute() async throws {
         let cloud = try LeadFixture()
         let turn = UUID(), seenAt = Date.now.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))

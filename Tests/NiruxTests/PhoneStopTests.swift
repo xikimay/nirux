@@ -70,6 +70,20 @@ final class PhoneStopTests: XCTestCase {
         XCTAssertNil(offer(list))
     }
 
+    func testStopReachesTheOfferedTurnWhileReadingLiveText() async throws {
+        let list = try await list()
+        let probe = ScreenProbe()
+        let scope = try await probe.open(in: list)
+        defer { probe.live.screen.stop() }
+        probe.subscribers[0](.init(turn: scope.turn, after: 0, text: "In progress"))
+        XCTAssertEqual(probe.text(scope), "In progress")
+        server.receipts = [.init(#""state":"interrupted""#)]
+        try await stop(list)
+        XCTAssertEqual(server.asked.count, 1)
+        XCTAssertEqual(server.asked.first?["turn"].flatMap(UUID.init(uuidString:)), server.turn)
+        XCTAssertEqual(shown(list), .stopped)
+    }
+
     func testNoButtonWithoutARunningTurnTheMacStillNames() async throws {
         let list = try await list()
         XCTAssertNotNil(offer(list))

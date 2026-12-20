@@ -6,6 +6,7 @@ import Observation
 @MainActor @Observable
 final class LiveTask {
     let id: String
+    let screen = ThreadScreen()
     private(set) var journal: [NiruxCloud.Entry]
     private(set) var moments: [NiruxCloud.Moment]
     private(set) var digest: NiruxCloud.Digest
@@ -95,6 +96,7 @@ final class LiveTask {
         let new = entries.drop { $0.seq <= journal.last?.seq ?? 0 }
         guard !new.isEmpty else { return }
         journal += new
+        screen.applied(journal)
         moments = NiruxCloud.Moment.timeline(journal)
         digest = NiruxCloud.Digest(journal)
         history = ThreadHistory(journal)

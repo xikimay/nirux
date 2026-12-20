@@ -27,11 +27,15 @@ struct TaskView: View {
     @Binding var opening: Ringer.Opened?
     /// Whether this is the task on screen: a task twice in the stack opens a ring's wait once.
     @State private var visible = false
+    @State private var covered = false
+    @State private var unlocked = false
+    let frontmost: Bool
     @Environment(\.scenePhase) private var phase
 
     init(task: NiruxCloud.TaskSummary, list: TaskList, opening: Binding<Ringer.Opened?>,
-         question: NiruxCloud.Wait?, writes: Bool, origin: String?, browse: @escaping () -> Void) {
+         question: NiruxCloud.Wait?, writes: Bool, origin: String?, frontmost: Bool, browse: @escaping () -> Void) {
         self.origin = origin
+        self.frontmost = frontmost
         self.browse = browse
         self.task = task
         self.list = list
@@ -71,10 +75,16 @@ struct TaskView: View {
         return waits.sorted { ($0 ?? "") < ($1 ?? "") }
     }
 
+    private var screenScope: ScreenFeed.Scope? {
+        guard visible, frontmost, unlocked, phase == .active, !covered, !navigation.searching, !showingDrafts,
+              reviewing == nil, live.trouble == nil, (live.status ?? TaskList.status(task)) == .working else { return nil }
+        return list.screenScope(for: task, visit: visit)
+    }
+
     private var conversation: some View {
         VStack(spacing: 0) {
             Divider()
-            ThreadView(task: task, list: list, live: live, state: state, navigation: navigation, visit: visit,
+            ThreadView(task: task, list: list, live: live, state: state, navigation: navigation, visit: visit, scope: screenScope,
                        recovered: openRecovered, review: reviewPermission)
                 .environment(\.allowsQuotes, state.available && !sending && editing == nil)
                 .onChange(of: navigation.citedPassage) {
@@ -164,6 +174,24 @@ struct TaskView: View {
     private var session: some View {
         let activation = list.notes.activation
         return conversation
+            .onPreferenceChange(ThreadCovered.self) { covered = $0 }
+            .onChange(of: screenScope, initial: true) {
+                live.screen.watch(screenScope, task: task, list: list)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
+                unlocked = false
+                live.screen.stop()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+                unlocked = true
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+                unlocked = false
+                live.screen.stop()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                unlocked = UIApplication.shared.isProtectedDataAvailable
+            }
             .task(id: task.requiresLeadAccess && phase != .active ? nil : activation) {
                 guard current, !task.requiresLeadAccess || phase == .active else { return }
                 await live.follow(through: list, activation: activation)
@@ -173,6 +201,7 @@ struct TaskView: View {
             .onChange(of: opening) { review() }
             .onChange(of: visible) { review() }
             .onAppear {
+                unlocked = UIApplication.shared.isProtectedDataAvailable
                 visible = true
                 markRead()
             }
@@ -192,7 +221,10 @@ struct TaskView: View {
             }
             .sheet(item: $reviewing) { PermissionSheet(request: $0, list: list) }
             // Why: a task pushed over this one (a ring tapped) shows, not this one's sheet.
-            .onDisappear { (reviewing, confirmingStop, showingDrafts, visible) = (nil, false, false, false) }
+            .onDisappear {
+                live.screen.stop()
+                (reviewing, confirmingStop, showingDrafts, visible) = (nil, false, false, false)
+            }
             .confirmationDialog("Stop “\(task.title)”?", isPresented: $confirmingStop, titleVisibility: .visible) {
                 Button("Stop", role: .destructive) {
                     Task {
