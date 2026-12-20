@@ -266,7 +266,7 @@ final class PtySession: @unchecked Sendable {
 
     var currentUserPrompt: TimeInterval? {
         readTranscriptPrompts()
-        return state.machine.lastPromptByUserAt == state.machine.lastPromptAt ? state.machine.lastPromptAt : nil
+        return state.machine.readUserPromptAt
     }
 
     var lastUserSubmit: TimeInterval? { state.machine.lastUserSubmit }
@@ -887,13 +887,17 @@ final class PtySession: @unchecked Sendable {
 
     func saysItWorks(_ front: ForegroundProcess) -> Bool { lastSaid(by: front) == .working }
 
+    /// A dialog holds its turn, it doesn't end it.
+    func saysItsTurnRuns(_ front: ForegroundProcess) -> Bool { saysItWorks(front) || lastSaid(by: front) == .blocked }
+
     /// How long a text typed to an agent at work waits for its Enter: a dialog
     /// that opened before the paste has said so by then. A test shortens it.
     var midTurnPause: TimeInterval = 0.15
     /// How long Enter may still follow that text, its prompt slow to show it.
     var midTurnPatience: TimeInterval = 5
-    /// Codex shows a dialog that opens behind its prompt only 1 s after the last key.
-    static let codexPatience: TimeInterval = 0.8
+    /// The same for Codex, which shows a dialog that opens behind its prompt
+    /// only 1 s after the last key.
+    var codexPatience: TimeInterval = 0.8
 
     /// Whether `front`, an agent in the middle of a turn, may be typed to: it
     /// says so through its terminal as by its hooks, and shows no dialog. Not

@@ -180,6 +180,9 @@ struct AgentStatusMachine {
     /// Enter at the box), and the last one Nirux typed (its Enter one of
     /// `niruxSubmitKeys`).
     private(set) var lastPromptByUserAt: TimeInterval?
+    /// When Claude read the last prompt it read, if the user typed it: one
+    /// sent during a turn's last answer, only once the next turn begins.
+    private(set) var readUserPromptAt: TimeInterval?
     private(set) var lastPromptByNiruxAt: TimeInterval?
     /// The Enters Nirux pressed after a message it typed, newest last (a
     /// few).
@@ -566,7 +569,7 @@ struct AgentStatusMachine {
             // The notify payload only marks the end of a turn.
             endTurn()
             turnEndedAt = now
-            codexInputDigest = event.notePromptDigest == nil ? event.lastInputDigest : nil
+            codexInputDigest = event.lastInputDigest
             if let thread = event.sessionID { codexTurnEnds[thread] = now }
             outcome.attention = .turnFinished
             outcome.firedAttention = block(for: .turnFinished, isUserFocused: isUserFocused)
@@ -615,6 +618,7 @@ struct AgentStatusMachine {
     /// a `source` that doesn't say otherwise where Claude Code sends one.
     private mutating func notePromptHook(_ hook: PromptHook, source: String?) {
         guard readsTranscript else {
+            readUserPromptAt = nil
             guard source == nil || source == "user", let enter = submitKeys.last(where: { $0 <= hook.at }),
                   hook.at - enter < Self.promptHookDelay
             else { return }
@@ -638,15 +642,14 @@ struct AgentStatusMachine {
     /// nothing tells which). The requests whose dialogs a typed
     /// one closed, for their receivers to be released.
     mutating func noteTranscriptPrompt(_ prompt: TranscriptPrompt) -> [AgentPermissionRequest] {
+        readUserPromptAt = nil
         if let submittedAt = prompt.submittedAt {
             let submitted = submittedAt + Self.transcriptTimeResolution
             // Its Enter came just before it was submitted: an older one sent something else.
             guard prompt.typed, let enter = submitKeys.last(where: { $0 <= submitted }),
                   submitted - enter < Self.submitStampDelay
             else { return [] }
-            // Its hook, if any, dates it as `lastPromptAt` does.
-            let hook = unreadPrompts.firstIndex { $0.at >= enter && $0.at - submitted < Self.submitStampDelay }.map { unreadPrompts.remove(at: $0) }
-            return noteTypedPromptLine(PromptHook(at: hook?.at ?? submitted, promptID: prompt.promptID, sessionID: prompt.sessionID))
+            return noteTypedPromptLine(PromptHook(at: submitted, promptID: prompt.promptID, sessionID: prompt.sessionID), readAt: prompt.at + Self.transcriptTimeResolution)
         }
         guard let id = prompt.promptID else { return [] }
         guard let index = unreadPrompts.firstIndex(where: { $0.promptID == id }) else {
@@ -666,9 +669,9 @@ struct AgentStatusMachine {
 
     /// `noteTypedPrompt` for a prompt its transcript line says was typed:
     /// the requests whose dialogs it closed.
-    private mutating func noteTypedPromptLine(_ hook: PromptHook) -> [AgentPermissionRequest] {
+    private mutating func noteTypedPromptLine(_ hook: PromptHook, readAt: TimeInterval? = nil) -> [AgentPermissionRequest] {
         let held = heldApprovals
-        noteTypedPrompt(hook, saidByTranscript: true)
+        noteTypedPrompt(hook, saidByTranscript: true, readAt: readAt)
         return held.filter { request in !pendingDialogs.contains { $0.approval?.requestID == request.approval?.requestID } }
     }
 
@@ -680,15 +683,19 @@ struct AgentStatusMachine {
     /// `saidByTranscript`: its transcript line says a person typed it, so
     /// with no Enter Nirux saw it was the user, elsewhere, unless it opened
     /// the conversation.
-    private mutating func noteTypedPrompt(_ hook: PromptHook, saidByTranscript: Bool = false) {
+    private mutating func noteTypedPrompt(_ hook: PromptHook, saidByTranscript: Bool = false, readAt: TimeInterval? = nil) {
         guard let enter = submitKeys.last(where: { $0 <= hook.at }), enter > (boxEmptiedAt ?? 0) else {
-            if saidByTranscript, !hook.opensConversation { lastPromptByUserAt = hook.at }
+            if saidByTranscript, !hook.opensConversation { (lastPromptByUserAt, readUserPromptAt) = (hook.at, readAt ?? hook.at) }
             return
         }
         boxEmptiedAt = enter
         if saidByTranscript { readEnters = Array((readEnters + [enter]).suffix(Self.promptMemory)) }
         lastUserPromptAt = hook.at
-        if niruxSubmitKeys.contains(enter) { lastPromptByNiruxAt = hook.at } else { lastPromptByUserAt = hook.at }
+        if niruxSubmitKeys.contains(enter) {
+            lastPromptByNiruxAt = hook.at
+        } else {
+            (lastPromptByUserAt, readUserPromptAt) = (hook.at, readAt ?? hook.at)
+        }
         submitKeys.removeAll { $0 <= enter }
         niruxSubmitKeys.removeAll { $0 <= enter }
         closeDialogs { $0.sessionID == hook.sessionID && $0.requestedAt <= enter }
@@ -726,7 +733,7 @@ struct AgentStatusMachine {
         stopHooksKeepGoing = false
         usedCloudShortcutThisTurn = false
         conversationChangedAt = event.timestamp
-        if event.source == "clear" { lastPromptAt = event.timestamp }
+        if event.source == "clear" { (lastPromptAt, readUserPromptAt) = (event.timestamp, nil) }
         if event.source == "clear" || startedEmpty(event) { boxEmptiedAt = event.timestamp }
         closeDialogs { _ in true }
         lastAttentionReason = nil
@@ -1997,7 +2004,7 @@ struct AgentStatusMachine {
         boxEmptiedAt = nil
         lastUserPromptAt = nil
         codexInputDigest = nil
-        lastPromptByUserAt = nil
+        (lastPromptByUserAt, readUserPromptAt) = (nil, nil)
         lastPromptByNiruxAt = nil
         submitKeys = []
         niruxSubmitKeys = []

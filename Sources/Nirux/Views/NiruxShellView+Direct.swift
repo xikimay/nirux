@@ -355,6 +355,7 @@ extension NiruxShellView {
     ) async -> NiruxCloud.DirectReceipt.State {
         let now = Date().timeIntervalSince1970
         let process = prompt.foreground.instance
+        let agent = prompt.foreground.interactiveAgent
         let line = journal.line.key
         let share = task.isLead ? leadShare(task, journal: journal) : nil
         guard (!task.isLead && journal.leadGeneration == nil) || (proof != nil && share != nil) else { return .refused }
@@ -381,7 +382,10 @@ extension NiruxShellView {
             }
             return true
         }
-        switch prompt.foreground.interactiveAgent {
+        func noteCodexInput() {
+            if let share, let text = TypedPromptSanitizer.sanitize(words) { share.codexInputs.append(CodexLaunch.promptDigest(text)) }
+        }
+        switch agent {
         case .codex? where !prompt.isMidTurn:
             return await withCheckedContinuation { done in
                 let sent = enqueueForCodex(
@@ -390,9 +394,7 @@ extension NiruxShellView {
                 ) {
                     switch $0 {
                     case .queued:
-                        if let share, let text = TypedPromptSanitizer.sanitize(words) {
-                            share.codexInputs.append(CodexLaunch.promptDigest(text))
-                        }
+                        noteCodexInput()
                         done.resume(returning: .delivered)
                     case .refused: done.resume(returning: .refused)
                     case .unconfirmed: done.resume(returning: .uncertain)
@@ -401,7 +403,9 @@ extension NiruxShellView {
                 if !sent { done.resume(returning: .refused) }
             }
         case .claude?, .codex?:
-            return await typeMessage(words, to: prompt, in: task, journal: journal, cancelled: share?.cancelled, recheck: recheck)
+            let result = await typeMessage(words, to: prompt, in: task, journal: journal, cancelled: share?.cancelled, recheck: recheck)
+            if result == .delivered, agent == .codex { noteCodexInput() }
+            return result
         default: return .refused
         }
     }
@@ -409,7 +413,7 @@ extension NiruxShellView {
     /// Pastes `words` at the prompt, then sends them if nothing changed there.
     private func typeMessage(
         _ words: String, to prompt: DirectPrompt, in task: WorkspaceState, journal: CloudJournal,
-        cancelled: OSAllocatedUnfairLock<Bool>?, recheck: @MainActor @Sendable () async -> Bool
+        cancelled: OSAllocatedUnfairLock<Bool>?, recheck: @escaping @MainActor @Sendable () async -> Bool
     ) async -> NiruxCloud.DirectReceipt.State {
         let agent = prompt.foreground.interactiveAgent
         guard let text = TypedPromptSanitizer.sanitize(words), let paste = TypedPromptSanitizer.bracketedPaste(for: text, to: agent) else { return .refused }
@@ -429,13 +433,15 @@ extension NiruxShellView {
         }
         guard result.written > 0 else { return .refused }
         func leftUnsent() -> NiruxCloud.DirectReceipt.State {
-            showToast("The message from your iPhone stayed in the prompt of “\(task.title)”, unsent")
+            let isThere = result.outcome != .agentLeft && readsProcesses().contains(process) && pty.lastUserSubmit ?? 0 <= typedAt
+            if isThere, !task.isClosing { showToast("The message from your iPhone stayed in the prompt of “\(task.title)”, unsent") }
             return .uncertain
         }
         guard result.outcome == .pasted, result.written == paste.utf8.count else { return leftUnsent() }
-        let patience = agent == .codex ? min(PtySession.codexPatience, pty.midTurnPatience) : pty.midTurnPatience
+        let patience = agent == .codex ? pty.codexPatience : pty.midTurnPatience
+        async let access = recheck()
         if prompt.isMidTurn { try? await Task.sleep(for: .seconds(pty.midTurnPause)) }
-        let isAllowed = await recheck()
+        let isAllowed = await access
         // What the agent wrote and its hooks are read first, and nothing runs between a look and its Enter.
         while isAllowed, !prompt.isMidTurn || Date().timeIntervalSince1970 - typedAt < patience {
             let isRead = hooksReadBeforeTyping() && (!prompt.isMidTurn || pty.readWritten())
@@ -464,7 +470,7 @@ extension NiruxShellView {
     /// `watch` while its message may still be read: its time runs once the
     /// turn it went into is over.
     private static func stillWatched(_ watch: DirectMailbox.Watch, agent: CloudAgent, now: TimeInterval) -> DirectMailbox.Watch? {
-        guard watch.isMidTurn, case .foreground(_, let pty, let front) = agent, front.instance == watch.process, pty.saysItWorks(front)
+        guard watch.isMidTurn, case .foreground(_, let pty, let front) = agent, front.instance == watch.process, pty.saysItsTurnRuns(front)
         else { return now <= watch.until ? watch : nil }
         var watch = watch
         watch.until = now + CodexQueue.timeout

@@ -1046,18 +1046,23 @@ final class CloudJournalFlowTests: XCTestCase {
         try withSharedLead(.codex, command: printer.command(named: "codex", arguments: "Review")) { harness, lead, column, cloud, _ in
             let pty = try XCTUnwrap(column.pty)
             let front = try XCTUnwrap(pty.foregroundProcess(snapshot: harness.shownReading()))
+            pty.codexPatience = 5
             try printer.say(AgentPrinter.status("state=working:app=codex"))
             harness.waitUntil("its turn") { pty.worksAtPrompt(front, runningSince: Date().timeIntervalSince1970, snapshot: ProcessSnapshot()) }
             cloud.directText = words
             sync(harness, until: "typed in its turn") { cloud.outcomes == ["delivered"] }
             harness.waitUntil("its Enter") { printer.received == "\u{1B}[200~\(words) \u{1B}[201~\n" }
             XCTAssertEqual(cloud.checks, 2)
-            let event = try XCTUnwrap(AgentHookEvent(kind: .codex, payload: [
-                "type": "agent-turn-complete", "thread-id": try XCTUnwrap(lead.cloudJournal?.conversation?.session),
-                "input-messages": ["Review", "Go on", words], "last-assistant-message": "Checked."
-            ], env: ["NIRUX_AGENT_UUID": try XCTUnwrap(column.agentUUID)], now: Date().timeIntervalSince1970, emitterProcess: front.instance))
-            harness.shell.applyAgentHookEvents([try XCTUnwrap(AgentHookCenter.shared.dispatch(event))])
+            let told = MissionPromptText.prefix + " Done."
+            for (inputs, reply) in [([told], "Noted."), ([told, words], "Checked.")] {
+                let event = try XCTUnwrap(AgentHookEvent(kind: .codex, payload: [
+                    "type": "agent-turn-complete", "thread-id": try XCTUnwrap(lead.cloudJournal?.conversation?.session),
+                    "input-messages": ["Review"] + inputs, "last-assistant-message": reply
+                ], env: ["NIRUX_AGENT_UUID": try XCTUnwrap(column.agentUUID)], now: Date().timeIntervalSince1970, emitterProcess: front.instance))
+                harness.shell.applyAgentHookEvents([try XCTUnwrap(AgentHookCenter.shared.dispatch(event))])
+            }
             sync(harness, until: "its reply on the phone") { cloud.entries.contains { $0.fields["text"] as? String == "Checked." } }
+            XCTAssertFalse(cloud.entries.contains { $0.fields["text"] as? String == "Noted." }, "what Nirux told it stays on the Mac")
         }
     }
 
@@ -3573,7 +3578,7 @@ final class DirectMidTurnFlowTests: XCTestCase {
         /// The message left in its box goes, sent from the Mac, then `read`: as before it came.
         func clear(saying words: String, read: () throws -> Void) throws {
             cloud.directText = nil
-            pty.midTurnPause = 0.02
+            (pty.midTurnPause, pty.codexPatience) = (0.02, 5)
             pty.sendRaw("\r")
             try read()
             try printer.say(words)
@@ -3649,6 +3654,7 @@ final class DirectMidTurnFlowTests: XCTestCase {
             poll(turn, until: "sent in the middle of the turn") { cloud.outcomes == ["delivered"] }
             XCTAssertGreaterThanOrEqual(turn.pty.lastInputAt - pastedAt, 0.2, "a dialog open before the paste has said so")
             XCTAssertGreaterThanOrEqual(PtySession().midTurnPause, 0.15)
+            XCTAssertLessThanOrEqual(PtySession().codexPatience, 0.8)
             turn.harness.waitUntil("its Enter") { turn.received.hasSuffix("\u{1B}[200~\(Self.text)\u{1B}[201~\n") }
             XCTAssertNil(turn.shell.toast)
 
@@ -3659,10 +3665,15 @@ final class DirectMidTurnFlowTests: XCTestCase {
             pollOnce(turn, "queued, not read")
             XCTAssertEqual(cloud.outcomes, ["delivered"])
             XCTAssertEqual(cloud.takes, 1)
+            try turn.printer.say(WorkingClaude.blocked)
+            turn.harness.waitUntil("a dialog") { !turn.pty.saysItWorks(turn.front) }
+            turn.box?.watch?.until = 0
+            pollOnce(turn, "a dialog that stays")
+            XCTAssertNotNil(turn.box?.watch, "its turn isn’t over")
 
             try turn.printer.answer(paste: WorkingClaude.screen("And the second page"))
             try turn.claude.reads(enteredAt: enteredAt)
-            try turn.printer.say(WorkingClaude.screen())
+            try turn.printer.say(WorkingClaude.working + WorkingClaude.screen())
             poll(turn, until: "read, then the next") { cloud.outcomes == ["delivered", "active", "delivered"] }
             XCTAssertEqual(turn.received.components(separatedBy: Self.text).count, 2, "typed once")
 
@@ -3795,7 +3806,7 @@ final class DirectMidTurnFlowTests: XCTestCase {
     }
 
     /// Its Enter never comes once `act` ran, after the paste.
-    private func checkUnsent(_ turn: Turn, _ why: String, since act: @escaping @MainActor (Turn) throws -> Void) {
+    private func checkUnsent(_ turn: Turn, _ why: String, staysThere: Bool = true, since act: @escaping @MainActor (Turn) throws -> Void) {
         let paste = turn.shell.sideEffects.pasteCloudAnswer
         defer { turn.shell.sideEffects.pasteCloudAnswer = paste }
         turn.shell.sideEffects.pasteCloudAnswer = { pty, text, process, done in
@@ -3807,11 +3818,12 @@ final class DirectMidTurnFlowTests: XCTestCase {
         let (outcomes, takes, received) = (turn.cloud.outcomes, turn.cloud.takes, turn.received)
         turn.cloud.directText = Self.text
         poll(turn, until: why) { turn.cloud.outcomes == outcomes + ["uncertain"] }
-        XCTAssertEqual(turn.shell.toast?.message, "The message from your iPhone stayed in the prompt of “\(turn.task.title)”, unsent", why)
+        let notice = "The message from your iPhone stayed in the prompt of “\(turn.task.title)”, unsent"
+        XCTAssertEqual(turn.shell.toast?.message == notice, staysThere, why)
         XCTAssertEqual(turn.cloud.takes, takes + 1, why)
         let typed = turn.received.dropFirst(received.count)
         XCTAssertEqual(typed.components(separatedBy: "\u{1B}[200~").count, 2, why)
-        XCTAssertFalse(typed.contains("\n") || typed.contains("\r"), why)
+        if staysThere { XCTAssertFalse(typed.contains("\n") || typed.contains("\r"), why) }
     }
 
     private static func codex(_ words: String) -> String { AgentPrinter.status(words + ":app=codex") }
@@ -3825,7 +3837,7 @@ final class DirectMidTurnFlowTests: XCTestCase {
             let shell = harness.shell
             let column = try XCTUnwrap(task.columns.first)
             let pty = try XCTUnwrap(column.pty)
-            pty.midTurnPause = 0.02
+            (pty.midTurnPause, pty.codexPatience) = (0.02, 5)
             cloud.version = 7
             cloud.direct = true
             shell.sideEffects.queueCodexMessage = { _, done in
@@ -3899,12 +3911,23 @@ final class DirectMidTurnFlowTests: XCTestCase {
             ("a dialog", says(["state=blocked:kind=permission"])), ("the end of its turn", says(["state=done"])),
             ("a dialog already closed", says(["state=blocked:kind=permission", "state=working"])),
             ("a key typed on the Mac", { $0.pty.sendRaw("d") }),
-            ("a dialog may hide by now", { $0.pty.midTurnPause = PtySession.codexPatience })
+            ("a dialog may hide by now", { $0.pty.codexPatience = 0 })
+        ]
+        let gone: [(why: String, act: @MainActor (Turn) throws -> Void)] = [
+            ("sent with a key on the Mac", { $0.pty.sendRaw("\r") }),
+            ("gone with its Codex", { turn in
+                kill(turn.front.instance.pid, SIGKILL)
+                turn.harness.waitUntil("its end") { !ProcessSnapshot().contains(turn.front.instance) }
+            })
         ]
         try withCodexAtWork { turn, _ in
             for (index, (why, act)) in cases.enumerated() {
                 if index > 0 { try turn.clear(saying: Self.codex("state=working")) { turn.pty.noteCodexRead(enteredAt: turn.pty.lastInputAt) } }
                 checkUnsent(turn, why, since: act)
+            }
+            for (why, act) in gone {
+                try turn.clear(saying: Self.codex("state=working")) { turn.pty.noteCodexRead(enteredAt: turn.pty.lastInputAt) }
+                checkUnsent(turn, why, staysThere: false, since: act)
             }
         }
     }

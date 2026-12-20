@@ -137,7 +137,7 @@ Nirux must be open and the Mac awake: Nirux asks the server every 10 seconds, in
 
 ### Messages from a paired iPhone
 
-On a server advertising `directMessagesV1`, a shared task can take messages between questions. The Mac publishes a random address after it identifies the worker and its Claude session or Codex thread. A card alone, a second terminal and an unconfirmed conversation have no address. Older servers and Macs keep their existing answer controls. A message never answers a question or a permission request.
+On a server advertising `directMessagesV1`, a shared task can take messages between questions, and while its Claude or Codex works. The Mac publishes a random address after it identifies the worker and its Claude session or Codex thread. A card alone, a second terminal and an unconfirmed conversation have no address. Older servers and Macs keep their existing answer controls. A message never answers a question or a permission request.
 
 The iPhone keeps drafts and images separately for each conversation and each question. Sending moves a draft into the protected outbox for this pairing. A cut leaves the same ID in the outbox until the journal or a receipt confirms it. The Cloud keeps messages in order while the Mac is away or the worker is busy. Cancel takes effect once the Cloud confirms it. After the Mac claims a message the phone can no longer withdraw it.
 
@@ -145,7 +145,7 @@ If **Message declined** appears for a message that never entered the journal, ch
 
 To clear the declined message instead, tap the trash icon and confirm **Delete from This iPhone**. The iPhone keeps the final receipt and any photos used elsewhere. This leaves the server journal alone.
 
-The Mac checks the conversation, sharing, terminal reader and prompt again before delivering. Codex receives the text through its own queue. Claude must have an empty prompt and accept the entire paste and Enter. A delivery receipt records that step. A separate update records activity observed in that conversation after delivery. If a paste stops partway, Codex times out or the Mac restarts with a claim outstanding, check that session before sending anything again. Nirux will not replay the message.
+The Mac checks the conversation, sharing, terminal reader and prompt again before delivering. A Claude or Codex at work gets the message in its running turn. Nirux pastes it at the empty prompt, then presses Enter only if no dialog, key or turn end came in between. Otherwise the text stays at the prompt, unsent: the Mac says so, and the phone can’t confirm delivery. With a draft, a dialog or a screen Nirux doesn’t recognize, the message waits for the end of the turn. Codex then receives the text through its own queue, and Claude must have an empty prompt and accept the entire paste and Enter. A delivery receipt records that step. A separate update says that the agent went on with the message. If a paste stops partway, Codex times out or the Mac restarts with a claim outstanding, check that session before sending anything again. Nirux will not replay the message.
 
 A stopped ordinary worker offers **Resume and Send** only when the Mac can identify the saved session and its file. Nirux requests that session explicitly, then verifies it again before giving it the message. An unavailable or different session cannot receive it. A change of owner closes the old queue.
 
