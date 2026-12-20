@@ -51,6 +51,28 @@ final class LiveScreenTextTests: XCTestCase {
         }
     }
 
+    func testRedrawWithOneOrTwoRetainedRowsNeverPublishesPrivateText() throws {
+        let variants = [
+            "Earlier private result", "Earlier private result updated",
+            "Earlier private\nresult", "Earlier\nprivate result now"
+        ]
+        for agent in [NiruxCloud.Agent.claude, .codex, .agy] {
+            for retained in ["Writing", "Writing\nMore output"] {
+                let before = "Reading\nEarlier private result\n" + retained
+                let baseline = try XCTUnwrap(frame(before, agent: agent))
+                for returned in variants {
+                    let after = retained + "\n" + returned + "\nA new beginning"
+                    let redraw = frame(after, agent: agent, after: baseline)
+                    XCTAssertNil(redraw, "\(agent): \(after)")
+                    let resumed = try XCTUnwrap(frame(after + " still private", agent: agent, after: redraw))
+                    XCTAssertEqual(resumed.text, "")
+                    let next = frame(after + " still private then fresh words", agent: agent, after: resumed)
+                    XCTAssertEqual(next?.text, "then fresh")
+                }
+            }
+        }
+    }
+
     func testScrollCannotReintroducePrivateRowsAmongNewWords() throws {
         let retained = "Writing\nAnother line"
         let before = "Reading\nEarlier private result\n" + retained
@@ -98,7 +120,29 @@ final class LiveScreenTextTests: XCTestCase {
             let baseline = try XCTUnwrap(frame("First\nRepeated\n" + retained, agent: agent))
             let scrolled = frame(retained + " with new words", agent: agent, after: baseline)
             XCTAssertEqual(scrolled?.text, "with new")
+
+            let first = try XCTUnwrap(frame("Earlier\nAnother\nThird\nLast", agent: agent))
+            let next = frame("Third\nLast and more words", agent: agent, after: first)
+            XCTAssertEqual(next?.text, "and more")
         }
+    }
+
+    func testLargeScrollClearsWhenCheckingEveryPrivateRowWouldExceedTheBudget() throws {
+        let retained = "Third\nLast"
+        func baseline(_ count: Int) throws -> LiveScreenText {
+            let before = (1...count).map { "Private line \($0)\n" }.joined() + retained
+            return try XCTUnwrap(frame(before, agent: .codex))
+        }
+        XCTAssertEqual(frame(retained + " more words", agent: .codex, after: try baseline(128))?.text, "more")
+        XCTAssertNil(frame(retained + " more words", agent: .codex, after: try baseline(129)))
+        let after = retained + " " + String(repeating: "été ", count: 2500)
+        XCTAssertNotNil(frame(after, agent: .codex, after: try baseline(34)))
+        XCTAssertNil(frame(after, agent: .codex, after: try baseline(35))?.text.utf8.count)
+        let large = try baseline(256)
+        let start = CFAbsoluteTimeGetCurrent()
+        let next = frame(after, agent: .codex, after: large)
+        print("Live screen large scroll ms", (CFAbsoluteTimeGetCurrent() - start) * 1000)
+        XCTAssertNil(next?.text.utf8.count)
     }
 
     func testCredentialInProgressAndSplitAcrossRows() throws {

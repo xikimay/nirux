@@ -36,9 +36,14 @@ struct LiveScreenText: Sendable {
         // A redraw can restore a private row below the overlap, even on a
         // later pull or with different line breaks.
         let scrolled = baseline.utf8.dropLast(hidden)
-        if !scrolled.isEmpty {
+        if !scrolled.isEmpty, !visible.isEmpty {
+            // Bound repeated searches on the main actor. Never check just a
+            // subset of the private rows and publish the remainder.
+            let limit = min(128, 512 * 1024 / visible.count)
+            let privateRows = scrolled.split(separator: 10, maxSplits: limit)
+            guard privateRows.count <= limit else { return nil }
             let writing = String(decoding: visible, as: UTF8.self).filter { !$0.isWhitespace }
-            for row in scrolled.split(separator: 10) {
+            for row in privateRows {
                 let words = String(decoding: row, as: UTF8.self).filter { !$0.isWhitespace }
                 if writing.contains(words) { return nil }
             }
