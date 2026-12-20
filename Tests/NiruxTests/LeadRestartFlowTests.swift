@@ -50,12 +50,19 @@ final class LeadRestartFlowTests: XCTestCase {
         return question
     }
 
-    private func clickLeadLine(_ text: String, in harness: UIFlowHarness) throws {
+    private func clickLeadLine(_ text: String, in harness: UIFlowHarness, line: UInt = #line) throws {
         let sidebar = harness.shell.sidebar
-        let area = try XCTUnwrap(sidebar.hitAreas.first {
-            if case .link(_, let label) = $0.region { return label.stringValue == text }
-            return false
-        })
+        func leadLine() -> SidebarHitArea? {
+            sidebar.hitAreas.first {
+                if case .link(_, let label) = $0.region { return label.stringValue == text }
+                return false
+            }
+        }
+        harness.waitUntil("the Lead's line “\(text)”", line: line) {
+            harness.shell.updateSidebar()
+            return leadLine() != nil
+        }
+        let area = try XCTUnwrap(leadLine(), line: line)
         let location = sidebar.contentDocumentView.convert(NSPoint(x: area.frame.midX, y: area.frame.midY), to: nil)
         let hit = try XCTUnwrap(harness.window.contentView?.superview?.hitTest(location))
         hit.mouseDown(with: try XCTUnwrap(NSEvent.mouseEvent(
@@ -429,7 +436,6 @@ final class LeadRestartFlowTests: XCTestCase {
             XCTAssertNil(shell.sidebar.lastInfos.first(where: \.isLead)?.leadLaunchIssue)
             shell.setClaudeSafety(.sandbox, on: true, spaceID: lead.space)
             shell.changeSpaceDefaults(spaceID: lead.space) { $0.claudeLaunchMode = .manual }
-            shell.updateSidebar()
             let question = try askLead(lead)
             harness.restartedAgent = resumed.command(arguments: flags + ["--resume", sessionID, "--permission-mode", "default"],
                                                      launchPrompt: NiruxShellView.leadRelaunchPrompt)
@@ -564,11 +570,10 @@ final class LeadRestartFlowTests: XCTestCase {
             let lead = try harness.makeLead()
             let column = try XCTUnwrap(lead.workspace.leadTerminal)
             let pty = try XCTUnwrap(column.pty)
-            harness.waitUntil("the bare shell") { pty.foregroundProcess(snapshot: harness.shownReading()) != nil }
+            harness.waitUntil("the bare shell") { pty.shellPID.map(harness.shownReading().hasExecuted) == true }
             let manual = AgentStandIn(), fresh = AgentStandIn()
             defer { manual.remove(); fresh.remove() }
             harness.restartedAgent = manual.command(arguments: ["--mcp-config={}", "--permission-mode", "plan"])
-            shell.updateSidebar()
             harness.alertResponses = [.alertSecondButtonReturn]
             try clickLeadLine("Lead agent isn’t running · Restart Lead", in: harness)
             harness.waitUntil("the unmanaged Claude") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
