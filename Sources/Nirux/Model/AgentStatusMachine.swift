@@ -566,7 +566,7 @@ struct AgentStatusMachine {
             // The notify payload only marks the end of a turn.
             endTurn()
             turnEndedAt = now
-            codexInputDigest = event.notePromptDigest == nil ? event.soleInputDigest : nil
+            codexInputDigest = event.notePromptDigest == nil ? event.lastInputDigest : nil
             if let thread = event.sessionID { codexTurnEnds[thread] = now }
             outcome.attention = .turnFinished
             outcome.firedAttention = block(for: .turnFinished, isUserFocused: isUserFocused)

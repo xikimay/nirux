@@ -1022,7 +1022,7 @@ final class CloudJournalFlowTests: XCTestCase {
             XCTAssertFalse(worker.input.contains("Check that"))
             let front = try XCTUnwrap(column.pty?.foregroundProcess(snapshot: harness.shownReading()))
             let event = try XCTUnwrap(AgentHookEvent(kind: .codex, payload: [
-                "type": "agent-turn-complete", "thread-id": session, "input-messages": submitted, "last-assistant-message": "Checked."
+                "type": "agent-turn-complete", "thread-id": session, "input-messages": ["Review"] + submitted, "last-assistant-message": "Checked."
             ], env: ["NIRUX_AGENT_UUID": try XCTUnwrap(column.agentUUID)], now: Date().timeIntervalSince1970, emitterProcess: front.instance))
             shell.applyAgentHookEvents([try XCTUnwrap(AgentHookCenter.shared.dispatch(event))])
             sync(harness, until: "visible final reply") { cloud.entries.contains { $0.fields["text"] as? String == "Checked." } }
