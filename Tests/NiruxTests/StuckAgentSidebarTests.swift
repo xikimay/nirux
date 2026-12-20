@@ -129,7 +129,8 @@ final class StuckAgentSidebarTests: XCTestCase {
             (SidebarStuckState.Resume.sending, "Resuming…"),
             (.userTyped, "Typed in its prompt: go on from the terminal"),
             (.needsFix, "Needs a fix in the terminal first"),
-            (.unavailable, "Resume once claude is back at its prompt")
+            (.unavailable, "Resume once claude is back at its prompt"),
+            (.underLauncher, "Under a launcher: go on from the terminal")
         ] {
             let result = SidebarWorkspaceCardRenderer(
                 workspace: workspace([column(failed(resume))]), sidebarWidth: 260, yOffset: 800

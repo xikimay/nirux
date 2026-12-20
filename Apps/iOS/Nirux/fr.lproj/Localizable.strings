@@ -176,6 +176,7 @@
 "Delete from This iPhone" = "Supprimer de cet iPhone";
 "Delete this declined message from this iPhone?" = "Supprimer ce message refusé de l’iPhone ?";
 "Deletes local text and photos unused elsewhere." = "Supprime le texte et les photos gardés sur l’iPhone et inutilisés ailleurs.";
+"The conversation changed. Check on your Mac." = "Le fil a changé. Vérifie sur le Mac.";
 "The conversation changed. Check the Mac before sending." = "Le fil a changé. Vérifie sur le Mac avant d’envoyer.";
 "The draft changed. Check it before sending." = "Le brouillon a changé. Relis-le avant d’envoyer.";
 "Check the conversation and photos before sending." = "Vérifie le fil et les photos avant d’envoyer.";
@@ -336,6 +337,34 @@
 "Send Again" = "Renvoyer";
 "Cancel Request" = "Annuler la demande";
 "Clear This Request" = "Effacer cette demande";
+
+"Waiting · answer the agent on your Mac" = "En attente · réponds à l’agent sur le Mac";
+"Waiting · a draft is in the prompt on your Mac" = "En attente · un brouillon est au prompt du Mac";
+"Waiting · the previous message isn’t read yet" = "En attente · le message précédent n’est pas encore lu";
+"Waiting for the turn to end" = "En attente de la fin du tour";
+"Message declined · the agent was asking something on your Mac" = "Message refusé · l’agent posait une question sur le Mac";
+"Message declined · a draft was in the prompt on your Mac" = "Message refusé · un brouillon était au prompt du Mac";
+"Message declined · the agent wasn’t at the front of its terminal" = "Message refusé · l’agent n’était pas au premier plan de son terminal";
+"Stop %@" = "Arrêter %@";
+"Stops the current turn. You can write again right after." = "Arrête le tour en cours. Tu peux réécrire juste après.";
+"%@ is working" = "%@ travaille";
+"Stop requested…" = "Arrêt demandé…";
+"Not stopped" = "Pas arrêté";
+"Stop unconfirmed" = "Arrêt non confirmé";
+"Waiting for your Mac" = "En attente de ton Mac";
+"Write to pick up from here." = "Écris pour reprendre d’ici.";
+"%@ went on with your message." = "%@ a repris avec ton message.";
+"Answer its request first." = "Réponds d’abord à sa demande.";
+"The agent is waiting for your answer on your Mac." = "L’agent attend ta réponse sur le Mac.";
+"Your message is back in the prompt on your Mac." = "Ton message est revenu au prompt du Mac.";
+"Nothing was sent to the agent. Check on your Mac." = "Rien n’a été envoyé à l’agent. Vérifie sur le Mac.";
+"Stops to check" = "Arrêts à vérifier";
+"Your Mac no longer offers to stop this turn. Check there." = "Ton Mac ne propose plus d’arrêter ce tour. Vérifie là-bas.";
+"A Stop already went out for this turn." = "Un Stop est déjà parti pour ce tour.";
+"That turn was already over." = "Ce tour était déjà fini.";
+"The agent isn’t at the front of its terminal." = "L’agent n’est pas au premier plan de son terminal.";
+"Your Mac didn’t answer within 30 seconds." = "Ton Mac n’a pas répondu en 30 secondes.";
+"Check on your Mac." = "Vérifie sur le Mac.";
 
 "Cancel" = "Annuler";
 "Done" = "OK";

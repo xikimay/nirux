@@ -1612,14 +1612,16 @@ struct AgentStatusMachine {
     /// changes. Read as "no agent", it would drop the hook authority of a
     /// `claude` idle at its prompt, and the output fallback would take its
     /// next redraw (an idle compaction's spinner) for a turn.
-    /// `claudeFiredHooks`: the `claude` in front is the very process whose
-    /// own hooks reached this column.
+    /// `claudeFiredHooks`: the `claude` in front, or under the launcher in
+    /// front (npx's `node`), is the very process whose own hooks reached
+    /// this column.
     @discardableResult
     mutating func tick(fgName: String?, claudeFiredHooks: Bool = false, isUserFocused: Bool, now: Date) -> AgentStatus {
         guard let fgName else { return state }
-        if fgName != lastForegroundName { foregroundChanged(to: fgName, now: now) }
+        let agent = CodingAgent(rawValue: fgName) ?? (claudeFiredHooks ? .claude : nil)
+        if fgName != lastForegroundName { foregroundChanged(to: fgName, agent: agent, claudeFiredHooks: claudeFiredHooks, now: now) }
 
-        guard let agent = CodingAgent(rawValue: fgName) else {
+        guard let agent else {
             hookWorking = false
             hookAgent = nil
             state = .idle
@@ -1701,11 +1703,11 @@ struct AgentStatusMachine {
     /// arrive BEFORE the next process-table snapshot notices the change,
     /// and clearing it here would knock the session back into the flaky
     /// fallback for no reason.
-    private mutating func foregroundChanged(to fgName: String, now: Date) {
-        let agent = CodingAgent(rawValue: fgName)
+    private mutating func foregroundChanged(to fgName: String, agent: CodingAgent?, claudeFiredHooks: Bool, now: Date) {
         lastForegroundName = fgName
         foregroundSince = now
-        hookWorking = false
+        // Kept when this `claude`'s own prompt came first.
+        if !claudeFiredHooks || hookAgent != .claude { hookWorking = false }
         lastReadAt = 0 // the old command's dying output is not this one's work
         // Nor its reason to wait — unless the new `claude`'s own hooks gave
         // it, which can come first too: a Stop while the heartbeat waited

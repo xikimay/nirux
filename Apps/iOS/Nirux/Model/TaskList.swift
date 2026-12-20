@@ -31,7 +31,7 @@ final class TaskList {
     /// The number of the last load that read the task list.
     private(set) var listed = 0
     /// When a load last read the task list.
-    private(set) var readAt: Date?
+    var readAt: Date?
     var loaded: Bool { landed > 0 }
     /// Waits answered from here, until the agent closes them.
     private var sent: Set<Asked> = []
@@ -60,12 +60,18 @@ final class TaskList {
 
     let notes = LocalNotes()
     var starts = SessionStarts()
+    /// The last Stop asked from here, by task.
+    var stops: [String: AgentStop] = [:]
+    var outcomes: [UUID: StopOutcome] = [:]
+    @ObservationIgnored var outcomeStays = Duration.seconds(6)
+    @ObservationIgnored var deliveringStops: Set<UUID> = []
+    @ObservationIgnored var stopPause: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     var sendingDirect: Set<String> = []
     var localFailures: [UUID: String] = [:]
     let link: PhoneLink
     private let checkOwner: @MainActor (String) async -> OwnerCheck
     private let gone: (String?) -> Void
-    private var journals: [String: [NiruxCloud.Entry]] = [:]
+    private(set) var journals: [String: [NiruxCloud.Entry]] = [:]
     /// Tasks whose journal the last load couldn't read: their waits may be old.
     private(set) var unread: Set<String> = []
     /// The loads started, the newest one's number: an older one ending later is dropped.
@@ -398,6 +404,7 @@ final class TaskList {
         digests[id] = NiruxCloud.Digest(journal)
         unread.remove(id)
         reconcileDirect(id, journal: journal)
+        noteOutcome(in: journal, of: id)
     }
 
     func binding(for agentID: String) -> AgentBinding? {
@@ -436,6 +443,8 @@ final class TaskList {
         tasks = []
         journals = [:]
         digests = [:]
+        stops = [:]
+        outcomes = [:]
         notes.finishSaving()
     }
 
@@ -449,6 +458,8 @@ final class TaskList {
         tasks = []
         journals = [:]
         digests = [:]
+        stops = [:]
+        outcomes = [:]
         permissionConflicts = []
         messageAttempts = [:]
         sent = []
@@ -505,6 +516,7 @@ final class TaskList {
                 messageAttempts = messageAttempts.filter { ids.contains($0.key) }
             }
             flushOutbox()
+            followStops(activation)
             (landed, self.listed, readAt) = (load, load, .now)
             let pending = pendingSends
             let followed = tasks.filter {
@@ -630,7 +642,7 @@ final class TaskList {
         return result
     }
 
-    private func refresh(after activation: UUID) {
+    func refresh(after activation: UUID) {
         Task {
             guard isCurrent(activation) else { return }
             await load()
@@ -795,7 +807,7 @@ final class TaskList {
         return refusals[asked] == nil
     }
 
-    private static func deliveryUnconfirmed(_ error: Error) -> Bool {
+    static func deliveryUnconfirmed(_ error: Error) -> Bool {
         switch error as? NiruxCloudClient.Failure {
         case .answered(let status, _): status == 408 || status >= 500
         case .signInAsked, .refused, .keyTaken: false

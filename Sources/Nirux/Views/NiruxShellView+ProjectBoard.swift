@@ -364,8 +364,9 @@ extension NiruxShellView {
     ) -> ProjectBoard.Agent {
         guard let pty = column.pty else { return ProjectBoard.Agent() }
         let stuck = sidebarStuckState(of: column, foregroundProcess: foreground, snapshot: snapshot, now: now)
-        let agentInFront = foreground?.agent != nil
-        let activity = pty.taskActivity(foreground: foreground, status: pty.cachedAgentState)
+        let shown = column.shownProcess(inFront: foreground, snapshot: snapshot)
+        let agentInFront = shown?.agent != nil
+        let activity = pty.taskActivity(foreground: shown, status: pty.cachedAgentState)
         let state = ProjectBoard.agentState(
             stuck: stuck,
             hasAgent: agentInFront || pty.terminalAgent(snapshot: snapshot) != nil,
@@ -373,7 +374,7 @@ extension NiruxShellView {
             status: activity.status,
             // A dialog only: the Merge Queue holds a pull request while its
             // agent waits there, not while it waits for an answer in prose.
-            openDialog: activity.codexChoice ?? pty.agentVisibleDialog(foreground: foreground)?.reason,
+            openDialog: activity.codexChoice ?? pty.agentVisibleDialog(foreground: shown)?.reason,
             workingFor: pty.agentTurnStartedAt.map { (now - $0.timeIntervalSince1970).shortDuration }
         )
         var failedAt: TimeInterval?

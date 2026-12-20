@@ -185,12 +185,12 @@ struct ThreadView: View {
             }
             return .cancelling
         case .failed(let reason): return .failed(reason: reason, retry: retry)
-        case .recorded(.queued): return waitingForMac ? .deferred(cancel: cancel) : .queued(cancel: cancel)
+        case .recorded(.queued): return waitingForMac ? .deferred(cancel: cancel) : .queued(live.history.reasons[id], cancel: cancel)
         case .recorded(.claimed): return .claimed
         case .recorded(.delivered): return .delivered
         case .recorded(.active): return .active
         case .recorded(.cancelled): return .cancelled
-        case .recorded(.refused): return .refused
+        case .recorded(.refused): return .refused(live.history.reasons[id])
         case .recorded(.uncertain): return .uncertain
         }
     }
