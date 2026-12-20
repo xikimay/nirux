@@ -20,6 +20,10 @@ extension ScreenFeed {
 }
 
 extension TaskList {
+    @MainActor private final class ScreenAttempt {
+        var active = true
+    }
+
     fileprivate func watchLiveScreen(_ row: NiruxCloud.TaskSummary, connect: @escaping ScreenFeed.Connect, receive: @escaping ScreenFeed.Receive) async {
         guard !Task.isCancelled, let grant = screenGrant, grant.matches(link.phone, pairingID: link.pairingID),
               let scope = LiveScreenScope(row), let watch = screenScope(for: row, visit: notes.readings.visit(row.id)) else { return }
@@ -28,8 +32,11 @@ extension TaskList {
             while !Task.isCancelled, self?.screenScope(for: row, visit: watch.visit) == watch {
                 let started = ContinuousClock.now
                 do {
+                    let attempt = ScreenAttempt()
+                    defer { attempt.active = false }
                     try await connect(link, scope, grant) { [weak self] value in
-                        guard !Task.isCancelled, let self, screenScope(for: row, visit: watch.visit) == watch else { throw CancellationError() }
+                        guard attempt.active, !Task.isCancelled, let self,
+                              screenScope(for: row, visit: watch.visit) == watch else { throw CancellationError() }
                         guard let frame = value, frame.turn == watch.turn,
                               let after = LiveScreenPreview.boundary(in: journal(of: row)), after <= frame.after else { return receive(nil) }
                         receive(frame)
