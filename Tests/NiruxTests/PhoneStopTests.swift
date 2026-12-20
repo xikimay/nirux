@@ -30,6 +30,8 @@ final class PhoneStopTests: XCTestCase {
         list.stopState(in: "a", status: list.tasks.first.flatMap(TaskList.status), history: ThreadHistory(list.journals["a"] ?? []))
     }
 
+    private func offer(_ list: TaskList) -> NiruxCloud.DirectTurn? { list.tasks.first.flatMap { list.stopOffer($0) } }
+
     /// A Stop reads the list again on its own, and the last load wins.
     private func reload(_ list: TaskList) async throws {
         await list.load()
@@ -40,7 +42,7 @@ final class PhoneStopTests: XCTestCase {
     }
 
     private func stop(_ list: TaskList) async throws {
-        await list.stopTurn(try XCTUnwrap(list.stopOffer("a", status: .working)), in: "a")
+        await list.stopTurn(try XCTUnwrap(offer(list)), in: "a")
     }
 
     func testAStopSendsBackTheTurnAndTheServersTimeAsTheyCame() async throws {
@@ -57,14 +59,14 @@ final class PhoneStopTests: XCTestCase {
 
     func testNoButtonWithoutARunningTurnTheMacStillNames() async throws {
         let list = try await list()
-        XCTAssertNotNil(list.stopOffer("a", status: .working))
-        XCTAssertNil(list.stopOffer("a", status: .needsYou))
+        XCTAssertNotNil(offer(list))
+        XCTAssertNil(list.stopOffer("a", status: .needsYou, history: ThreadHistory([])))
         server.seenAt = StopServer.time(-31)
         try await reload(list)
-        XCTAssertNil(list.stopOffer("a", status: .working))
+        XCTAssertNil(offer(list))
         server.turn = nil
         try await reload(list)
-        XCTAssertNil(list.stopOffer("a", status: .working))
+        XCTAssertNil(offer(list))
     }
 
     func testTheSameStopIsAskedAgainUntilItsOutcome() async throws {
@@ -82,7 +84,7 @@ final class PhoneStopTests: XCTestCase {
         server.receipts = Array(repeating: .init(#""state":"claimed""#), count: 6)
         try await stop(list)
         XCTAssertEqual(shown(list), .unconfirmed)
-        XCTAssertEqual(shown(list)?.allowsAnother, false)
+        XCTAssertNil(offer(list))
         let id = try XCTUnwrap(list.stops["a"]?.id)
         server.journal = [#"{"seq":1,"type":"direct.interrupt","data":{"id":"\#(id)","state":"interrupted"}}"#]
         try await reload(list)
@@ -102,7 +104,7 @@ final class PhoneStopTests: XCTestCase {
         server.receipts = [.init(#""error":"conversation unavailable""#, status: 409)]
         try await stop(list)
         XCTAssertEqual(server.asked.count, 1)
-        XCTAssertEqual(shown(list)?.allowsAnother, true)
+        XCTAssertNotNil(offer(list))
     }
 
     func testAnOutcomeLeavesOnceAnotherTurnRuns() async throws {
@@ -113,12 +115,12 @@ final class PhoneStopTests: XCTestCase {
         server.turn = UUID()
         try await reload(list)
         XCTAssertNil(shown(list))
-        XCTAssertNotNil(list.stopOffer("a", status: .working))
+        XCTAssertNotNil(offer(list))
     }
 
     func testTheHomeOffersAStopOnlyWhereTheThreadDoes() async throws {
         let list = try await list()
-        func offered() -> Bool { list.tasks.first.flatMap(list.stopOffer) != nil }
+        func offered() -> Bool { offer(list) != nil }
         XCTAssertTrue(offered())
         server.receipts = [.init(#""state":"interrupted""#)]
         try await stop(list)
@@ -159,13 +161,13 @@ final class PhoneStopTests: XCTestCase {
             try await stop(list)
             XCTAssertTrue(server.receipts.isEmpty)
             XCTAssertEqual(shown(list), .unconfirmed)
-            XCTAssertEqual(shown(list)?.allowsAnother, false)
+            XCTAssertNil(offer(list))
         }
     }
 
     func testAnOldReadingWithoutANetworkSaysSoAndNotThatTheTurnIsOver() async throws {
         let list = try await list()
-        let seen = try XCTUnwrap(list.stopOffer("a", status: .working))
+        let seen = try XCTUnwrap(offer(list))
         list.readAt = .now.addingTimeInterval(-11)
         server.listingError = URLError(.notConnectedToInternet)
         guard case .failed = await list.stopTurn(seen, in: "a") else { return XCTFail("\(String(describing: shown(list)))") }
@@ -189,17 +191,18 @@ final class PhoneStopTests: XCTestCase {
         server.journal = [#"{"seq":1,"type":"direct.interrupt","data":{"id":"\#(UUID())","state":"claimed"}}"#]
         try await reload(list)
         XCTAssertEqual(shown(list), .requested)
-        XCTAssertNil(list.tasks.first.flatMap(list.stopOffer))
+        XCTAssertNil(offer(list))
     }
 
     func testAnOldReadingIsReadAgainAndAnotherTurnIsNeverStopped() async throws {
         let list = try await list()
-        let seen = try XCTUnwrap(list.stopOffer("a", status: .working))
+        let seen = try XCTUnwrap(offer(list))
         list.readAt = .now.addingTimeInterval(-11)
         server.turn = UUID()
         await list.stopTurn(seen, in: "a")
         XCTAssertTrue(server.asked.isEmpty)
-        XCTAssertNotNil(list.stopOffer("a", status: .working), "the button comes back for the turn that runs")
+        try await reload(list)
+        XCTAssertNotNil(offer(list), "the button comes back for the turn that runs")
     }
 
     func testAPermissionOpenOnTheMacKeepsTheReasonUntilItIsAnswered() async throws {
@@ -212,19 +215,19 @@ final class PhoneStopTests: XCTestCase {
         }
         try await stop(list)
         XCTAssertEqual(shown(list), .refused(.question))
-        XCTAssertNil(list.tasks.first.flatMap(list.stopOffer))
+        XCTAssertNil(offer(list))
         server.status = "working"
         server.journal.append(#"{"seq":2,"type":"task.status","data":{"status":"working"}}"#)
         try await reload(list)
         XCTAssertNil(shown(list))
-        XCTAssertNotNil(list.tasks.first.flatMap(list.stopOffer))
+        XCTAssertNotNil(offer(list))
     }
 
     func testAnOutcomeFromAnotherPhoneDoesNotHideTheNextTurnsStop() async throws {
         server.journal = [#"{"seq":1,"type":"direct.interrupt","data":{"id":"\#(UUID())","state":"interrupted"}}"#]
         let list = try await list()
         XCTAssertNil(shown(list))
-        XCTAssertNotNil(list.tasks.first.flatMap(list.stopOffer))
+        XCTAssertNotNil(offer(list))
         (server.turn, server.status) = (nil, "idle")
         try await reload(list)
         XCTAssertEqual(shown(list), .stopped)
@@ -238,7 +241,41 @@ final class PhoneStopTests: XCTestCase {
         try await reload(list)
         try await waitUntil("the server to say the Stop never came") { shown(list) == .expired }
         XCTAssertEqual(Set(server.asked.map { $0["id"] }).count, 1)
-        XCTAssertNotNil(list.tasks.first.flatMap(list.stopOffer))
+        XCTAssertNotNil(offer(list))
+    }
+
+    func testALostStopTheServerDeclinesIsNotAskedForever() async throws {
+        let list = try await list()
+        server.receipts = Array(repeating: .init(error: URLError(.timedOut)), count: 20) + [.init(#""error":"id taken""#, status: 409)]
+        try await stop(list)
+        try await reload(list)
+        try await waitUntil("the server's refusal to settle it") { list.stops["a"]?.isSettled == true }
+        let asked = server.asked.count
+        try await reload(list)
+        XCTAssertEqual(server.asked.count, asked)
+        XCTAssertEqual(shown(list), .unconfirmed)
+    }
+
+    func testATurnAlreadyStoppedIsNotOfferedFromAnOldReading() async throws {
+        let list = try await list()
+        server.receipts = [.init(#""state":"interrupted","reason":"resumed""#)]
+        try await stop(list)
+        XCTAssertEqual(shown(list), .resumed)
+        XCTAssertNil(offer(list), "the list still names the turn that was stopped")
+        server.turn = UUID()
+        try await reload(list)
+        XCTAssertEqual(shown(list), .resumed)
+        XCTAssertNotNil(offer(list))
+    }
+
+    func testAnUnconfirmedStopStaysSaidWhenAPermissionOfItsTurnIsAnswered() async throws {
+        let list = try await list()
+        server.receipts = [.init(#""state":"uncertain""#)]
+        try await stop(list)
+        server.journal = [#"{"seq":1,"type":"direct.interrupt","data":{"id":"\#(server.asked[0]["id"]!)","state":"uncertain"}}"#,
+                          #"{"seq":2,"type":"task.status","data":{"status":"working"}}"#]
+        try await reload(list)
+        XCTAssertNil(offer(list), "its turn still runs")
     }
 
     func testASecondStopOfATurnIsNotOfferedAThird() async throws {
@@ -246,7 +283,7 @@ final class PhoneStopTests: XCTestCase {
         server.receipts = [.init(#""state":"refused","reason":"already-asked""#)]
         try await stop(list)
         XCTAssertEqual(shown(list), .refused(.alreadyAsked))
-        XCTAssertNil(list.tasks.first.flatMap(list.stopOffer))
+        XCTAssertNil(offer(list))
     }
 
     func testTheJournalKeepsAnOutcomeUntilTheAgentMovesOn() throws {
@@ -260,6 +297,7 @@ final class PhoneStopTests: XCTestCase {
         XCTAssertTrue(left(.interrupted, .resumed, then: .waitOpened("w")))
         XCTAssertFalse(left(.refused, .question, then: .status("needs-you")))
         XCTAssertTrue(left(.refused, .question, then: .status("working")))
+        XCTAssertFalse(left(.refused, .question, then: .waitOpened("w")))
         XCTAssertTrue(left(.uncertain, then: .waitOpened("w")))
         XCTAssertTrue(left(.claimed, then: .status("idle")), "nobody else will finish it")
     }

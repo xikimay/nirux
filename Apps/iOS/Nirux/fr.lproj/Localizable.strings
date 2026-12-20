@@ -353,6 +353,7 @@
 "Waiting for your Mac" = "En attente de ton Mac";
 "Write to pick up from here." = "Écris pour reprendre d’ici.";
 "%@ went on with your message." = "%@ a repris avec ton message.";
+"Answer its request first." = "Réponds d’abord à sa demande.";
 "The agent is waiting for your answer on your Mac." = "L’agent attend ta réponse sur le Mac.";
 "Your message is back in the prompt on your Mac." = "Ton message est revenu au prompt du Mac.";
 "Nothing was sent to the agent. Check on your Mac." = "Rien n’a été envoyé à l’agent. Vérifie sur le Mac.";

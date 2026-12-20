@@ -5,6 +5,8 @@ import SwiftUI
 struct StopBar: View {
     let agent: String
     let state: AgentStop.State?
+    /// The agent asks for a permission this iPhone can review.
+    let answersHere: Bool
     /// Nil when nothing can be stopped from here.
     let action: (() -> Void)?
     @Environment(\.dynamicTypeSize) private var size
@@ -63,7 +65,7 @@ struct StopBar: View {
     }
 
     private var title: String { state?.title ?? String(localized: "\(agent) is working") }
-    private var detail: String? { state?.detail(agent) }
+    private var detail: String? { state?.detail(agent, answersHere: answersHere) }
 }
 
 extension AgentStop.State {
@@ -76,12 +78,13 @@ extension AgentStop.State {
         }
     }
 
-    func detail(_ agent: String) -> String {
+    func detail(_ agent: String, answersHere: Bool) -> String {
         switch self {
         case .requested: String(localized: "Waiting for your Mac")
         case .stopped: String(localized: "Write to pick up from here.")
         case .resumed: String(localized: "\(agent) went on with your message.")
         case .returned: String(localized: "Your message is back in the prompt on your Mac.")
+        case .refused(.question) where answersHere: String(localized: "Answer its request first.")
         case .refused(.question): String(localized: "The agent is waiting for your answer on your Mac.")
         case .refused(.turnOver): String(localized: "That turn was already over.")
         case .refused(.alreadyAsked): String(localized: "A Stop was already asked for this turn. Check on your Mac.")

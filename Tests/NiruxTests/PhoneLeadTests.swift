@@ -124,7 +124,7 @@ final class PhoneLeadTests: XCTestCase {
         cloud.leads[0]["directInterruptV1"] = ["turn": turn.uuidString, "seenAt": seenAt]
         let list = try phone(cloud)
         await list.load()
-        let offer = try XCTUnwrap(list.stopOffer(task, status: .working))
+        let offer = try XCTUnwrap(list.stopOffer(task, status: .working, history: ThreadHistory([])))
         XCTAssertEqual(offer.turn, turn)
         await list.stopTurn(offer, in: task)
         XCTAssertEqual(cloud.writes, ["direct"])

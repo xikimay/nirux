@@ -19,6 +19,24 @@ struct FirstScreen: Layout {
     }
 }
 
+struct AgentMenu: View {
+    let agent: AgentRow
+    let list: TaskList
+    let stop: (AgentRow, NiruxCloud.DirectTurn) -> Void
+
+    var body: some View {
+        if let task = agent.task {
+            // Why: the menu opens over the agent it is for.
+            Section(agent.title) {
+                FollowButton(list: list, task: task)
+                if let turn = list.stopOffer(task) {
+                    Button("Stop", systemImage: "stop.fill", role: .destructive) { stop(agent, turn) }.tint(.red)
+                }
+            }
+        }
+    }
+}
+
 struct AgentShelf: View {
     /// Compact shows every agent as a portrait, the Lead included. Only the user folds.
     enum Form { case full, compact, folded }
@@ -180,15 +198,7 @@ struct AgentShelf: View {
         let layout = horizontal ? AnyLayout(HStackLayout(spacing: 13)) : AnyLayout(VStackLayout(spacing: 6))
         // Why: in the single List row that holds the agents, a contextMenu never opens.
         return Menu {
-            if let task = agent.task {
-                // Why: the menu opens over the agent it is for.
-                Section(agent.title) {
-                    FollowButton(list: list, task: task)
-                    if let turn = list.stopOffer(task) {
-                        Button("Stop", systemImage: "stop.fill", role: .destructive) { stop(agent, turn) }.tint(.red)
-                    }
-                }
-            }
+            AgentMenu(agent: agent, list: list, stop: stop)
         } label: {
             layout {
                 AgentBadge(character: agent.character, state: activity.pose, side: side,

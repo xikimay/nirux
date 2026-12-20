@@ -361,13 +361,11 @@ struct TaskView: View {
 
     private var stopBar: StopBar? {
         let status = live.status ?? TaskList.status(task)
-        let offer = list.stopOffer(task.id, status: status)
+        let offer = list.stopOffer(task.id, status: status, history: live.history)
         let stop = list.stopState(in: task.id, status: status, history: live.history)
         guard offer != nil || stop != nil else { return nil }
-        let action = offer.flatMap { offer in
-            stop?.allowsAnother == false ? nil : { _ = Task { await list.stopTurn(offer, in: task.id) } }
-        }
-        return StopBar(agent: task.role == nil ? task.agentName : task.title, state: stop, action: action)
+        return StopBar(agent: task.role == nil ? task.agentName : task.title, state: stop, answersHere: list.asksPermission(task),
+                       action: offer.map { offer in { _ = Task { await list.stopTurn(offer, in: task.id) } } })
     }
 
     private func send(_ input: ThreadState.Input, draft: Binding<String>, photos: Binding<ReplyPhotos>, activation: UUID?) {

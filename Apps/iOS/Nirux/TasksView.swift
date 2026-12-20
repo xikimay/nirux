@@ -14,7 +14,7 @@ struct TasksView: View {
     @State private var panel: Panel?
     @State private var renaming = false
     @State private var showsStop = false
-    @State private var stopped: (agent: String, state: AgentStop.State)?
+    @State private var stopped: (title: String, detail: String)?
     @State private var name = ""
     @State private var path: [SessionRoute]
     /// The wait to show once its task opens, while that task is open.
@@ -215,7 +215,7 @@ struct TasksView: View {
             .onChange(of: list.tasks.map(\.id)) { _, ids in
                 if let reviewing, !ids.contains(reviewing.task.id) { self.reviewing = nil }
             }
-            .alert(stopped.map { "\($0.agent) · \($0.state.title)" } ?? "", isPresented: presentsStop, presenting: stopped) { _ in } message: { Text($0.state.detail($0.agent)) }
+            .alert(stopped?.title ?? "", isPresented: presentsStop, presenting: stopped) { _ in } message: { Text($0.detail) }
             .sheet(item: $reviewing) { reviewing in
                 PermissionSheet(request: reviewing, list: list) {
                     self.reviewing = nil
@@ -448,20 +448,21 @@ struct TasksView: View {
         if let route = SessionRoute(request, writes: false, in: list) { open(route) }
     }
 
-    // Why: an alert doesn't open under a sheet.
+    // Why: an alert doesn't open under a sheet, and another thread is no place for it.
     private var presentsStop: Binding<Bool> {
-        Binding { showsStop && panel == nil && reviewing == nil } set: { showsStop = $0 }
+        Binding { showsStop && path.isEmpty && panel == nil && reviewing == nil } set: { showsStop = $0 }
     }
 
     /// The portrait shows a Stop that worked; anything else needs its reason.
     private func stop(_ agent: AgentRow, _ turn: NiruxCloud.DirectTurn) {
         guard let task = agent.task else { return }
         Task {
-            guard let state = await list.stopTurn(turn, in: task.id), path.isEmpty else { return }
+            // Its own thread says it already.
+            guard let state = await list.stopTurn(turn, in: task.id), path.last?.id != task.id else { return }
             if state == .stopped {
                 AccessibilityNotification.Announcement("\(agent.title). \(state.title)").post()
             } else {
-                stopped = (agent.title, state)
+                stopped = ("\(agent.title) · \(state.title)", state.detail(agent.title, answersHere: list.asksPermission(task)))
                 showsStop = true
             }
         }
@@ -493,6 +494,7 @@ struct TasksView: View {
         .swipeActions(edge: .leading) {
             if let task = agent.task { FollowButton(list: list, task: task) }
         }
+        .contextMenu { AgentMenu(agent: agent, list: list, stop: stop) }
     }
 
     private var multiple: Bool { phone.pairings.saved.count > 1 }
