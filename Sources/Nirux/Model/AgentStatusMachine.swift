@@ -1577,14 +1577,15 @@ struct AgentStatusMachine {
     /// changes. Read as "no agent", it would drop the hook authority of a
     /// `claude` idle at its prompt, and the output fallback would take its
     /// next redraw (an idle compaction's spinner) for a turn.
-    /// `claudeFiredHooks`: the `claude` in front is the very process whose
-    /// own hooks reached this column.
+    /// `claudeFiredHooks`: the `claude` in front, or under the launcher in
+    /// front (npx's `node`), is the very process whose own hooks reached
+    /// this column.
     @discardableResult
     mutating func tick(fgName: String?, claudeFiredHooks: Bool = false, isUserFocused: Bool, now: Date) -> AgentStatus {
         guard let fgName else { return state }
         if fgName != lastForegroundName { foregroundChanged(to: fgName, now: now) }
 
-        guard let agent = CodingAgent(rawValue: fgName) else {
+        guard let agent = CodingAgent(rawValue: fgName) ?? (claudeFiredHooks ? .claude : nil) else {
             hookWorking = false
             hookAgent = nil
             state = .idle

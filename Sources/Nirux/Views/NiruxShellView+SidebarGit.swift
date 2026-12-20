@@ -57,7 +57,7 @@ extension NiruxShellView {
                     foregroundProcess: foregroundProcess,
                     isUserFocused: isUserFocused,
                     processTableRead: processTableRead,
-                    claudeFiredHooks: foregroundProcess.map { col.claudeHooksFired(by: $0.instance) } ?? false
+                    claudeFiredHooks: foregroundProcess.map { col.claudeHooksFired(inFront: $0, snapshot: snapshot) } ?? false
                 ) ?? .idle
                 if let reason = col.pty?.takeLateSignInAlert(isUserFocused: isUserFocused && appIsActive) {
                     col.notifyAgentAttention(reason: reason)
@@ -95,7 +95,8 @@ extension NiruxShellView {
         // Kept: a relaunch doesn't bring its dot back.
         if readALast { saveState(snapshot: snapshot) }
         tickHiddenSpaceAgents(
-            visibleIndices: visibleIndices, foregroundProcesses: foregroundProcesses, processTableRead: processTableRead
+            visibleIndices: visibleIndices, foregroundProcesses: foregroundProcesses, processTableRead: processTableRead,
+            snapshot: snapshot
         )
         // What blocks each column on the user, read once for the terminal
         // headers and the other spaces' marks.
@@ -428,7 +429,8 @@ extension NiruxShellView {
     private func tickHiddenSpaceAgents(
         visibleIndices: [Int],
         foregroundProcesses: [ObjectIdentifier: ForegroundProcess],
-        processTableRead: Bool
+        processTableRead: Bool,
+        snapshot: ProcessSnapshot
     ) {
         let visible = Set(visibleIndices)
         for (index, workspace) in workspaces.enumerated() where !visible.contains(index) {
@@ -438,7 +440,7 @@ extension NiruxShellView {
                     foregroundProcess: foregroundProcess,
                     isUserFocused: false,
                     processTableRead: processTableRead,
-                    claudeFiredHooks: foregroundProcess.map { column.claudeHooksFired(by: $0.instance) } ?? false
+                    claudeFiredHooks: foregroundProcess.map { column.claudeHooksFired(inFront: $0, snapshot: snapshot) } ?? false
                 )
             }
         }

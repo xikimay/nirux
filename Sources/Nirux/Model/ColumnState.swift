@@ -902,6 +902,7 @@ final class ColumnState {
             emitter: emitter,
             foregroundProcess: foregroundProcess
         )
+        if admission != .rejected, foregroundProcess?.agent == nil { launchedClaude = event.emitterProcess }
         // Follow the transcript of the session now bound to the foreground
         // `claude` — never one a subagent, teammate or nested run reports.
         if admission != .rejected, event.agentID == nil,
@@ -975,6 +976,17 @@ final class ColumnState {
 
     func claudeHooksFired(by process: ProcessInstance) -> Bool {
         claudeSessionTracker.hasFiredHooks(process)
+    }
+
+    /// The last `claude` whose hooks came with no agent in front.
+    private var launchedClaude: ProcessInstance?
+
+    /// Whether the `claude` in front, or under the launcher in front, fired
+    /// hooks here: not one another agent under that launcher runs.
+    func claudeHooksFired(inFront foreground: ForegroundProcess, snapshot: ProcessSnapshot) -> Bool {
+        if claudeHooksFired(by: foreground.instance) { return true }
+        guard let pty, let launchedClaude, pty.isProcessInForegroundJob(launchedClaude, snapshot: snapshot) else { return false }
+        return pty.runningAgent(snapshot: snapshot) == .claude
     }
 
     func persistedClaudeRestore(foregroundProcess: ForegroundProcess?) -> ClaudeSessionTracker.Restore? {

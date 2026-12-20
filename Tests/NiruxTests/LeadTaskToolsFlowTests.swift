@@ -15,16 +15,114 @@ final class LeadTaskToolsFlowTests: XCTestCase {
     ) throws -> (pty: PtySession, hook: @MainActor (AgentHookEvent.Name) -> Void) {
         let agentUUID = UUID().uuidString
         workspace.addColumn(command: command, agentUUID: agentUUID, cwd: workspace.cwd)
-        let pty = try XCTUnwrap(workspace.columns.first { $0.agentUUID == agentUUID }?.pty)
+        let column = try XCTUnwrap(workspace.columns.first { $0.agentUUID == agentUUID })
+        let pty = try XCTUnwrap(column.pty)
         harness.waitUntil("its claude") { pty.runningAgent(snapshot: harness.shownReading()) == .claude }
         let hook: @MainActor (AgentHookEvent.Name) -> Void = { name in
-            _ = pty.applyAgentHook(AgentHookEvent(
+            let snapshot = ProcessSnapshot()
+            let event = AgentHookEvent(
                 kind: .claude, name: name, agentUUID: agentUUID, sessionID: agentUUID,
+                emitterProcess: pty.shellPID.flatMap { snapshot.tree(of: $0).first { $0.name == "cat" }?.process },
                 toolName: name == .permissionRequest ? "Bash" : nil, timestamp: Date().timeIntervalSince1970
-            ), isUserFocused: false)
+            )
+            _ = column.admitClaudeHook(event, foregroundProcess: pty.foregroundProcess(snapshot: snapshot), snapshot: snapshot)
+            _ = pty.applyAgentHook(event, isUserFocused: false)
         }
         hook(.sessionStart)
         return (pty, hook)
+    }
+
+    /// The command that runs `agent` under a launcher (npx's `node`), which stays in front.
+    private func underLauncher(_ agent: AgentStandIn) -> String {
+        "stty -icanon min 1 time 0; exec -a node /bin/sh -c '(exec -a claude /bin/cat > \"\(agent.received.path)\"); true'"
+    }
+
+    /// A refresh reads a `claude` under a launcher as its hooks left it,
+    /// and close_task closes one at rest.
+    func testAClaudeUnderALauncherKeepsTheStateItsHooksGave() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try harness.makeLead()
+            shell.sideEffects.appIsActive = { false }
+            shell.addWorkspace(title: "Wrapped", cwd: harness.worktree, profileID: lead.space)
+            let task = try XCTUnwrap(shell.workspaces.first { $0.title == "Wrapped" })
+            let agent = AgentStandIn()
+            defer { agent.remove() }
+            let wrapped = try startAgent(underLauncher(agent), in: task, harness: harness)
+            shell.switchToWorkspace(try XCTUnwrap(shell.workspaces.firstIndex { $0 === lead.workspace }))
+            let row = {
+                shell.updateSidebar()
+                return try XCTUnwrap(shell.sidebar.displayedWorkspaceInfos.first { $0.id == task.id })
+            }
+            XCTAssertEqual(try row().cardState, .idle)
+            for (hook, state, chip) in [
+                (.userPromptSubmit, .working, nil), (.permissionRequest, .waiting, "permission"),
+                (.postToolUse, .working, nil), (.stop, .idle, "done")
+            ] as [(AgentHookEvent.Name, SidebarCardState, String?)] {
+                wrapped.hook(hook)
+                let shown = try row()
+                XCTAssertEqual(shown.cardState, state, "\(hook)")
+                XCTAssertEqual(shown.columns.last?.attentionLabel, chip, "\(hook)")
+            }
+            XCTAssertNil(wrapped.pty.agentHold, "at rest")
+            let closed = try harness.callLeadTool(LeadTools.closeTask, ["task": "Wrapped"], lead: lead)
+            XCTAssertFalse(closed.isError, closed.text)
+        }
+    }
+
+    /// Only the `claude` whose hooks came counts, and while it runs in
+    /// front under its launcher: in the space on screen as in another.
+    func testALauncherAloneIsNoClaude() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let side = shell.workspaceStore.createProfile(named: "side", select: false)
+            shell.addWorkspace(title: "hidden", cwd: harness.repo, profileID: side.id, activate: false)
+            let start = Date().timeIntervalSince1970 - 60
+            for workspace in [try XCTUnwrap(shell.activeWorkspace), try XCTUnwrap(shell.workspaces.first { $0.title == "hidden" })] {
+                workspace.addColumn(cwd: harness.repo)
+                let column = try XCTUnwrap(workspace.columns.last), pty = try XCTUnwrap(column.pty)
+                harness.waitUntil("its shell") { pty.shellPID != nil }
+                let shellPID = try XCTUnwrap(pty.shellPID)
+                /// The shell, then `names`, each the child of the one before, in a job of their own.
+                func table(_ names: [String], inFront: Bool = true) -> ProcessSnapshot {
+                    let job: pid_t = 90_000
+                    let front = inFront ? job : shellPID
+                    func entry(_ name: String, _ pid: pid_t, parent: pid_t, group: pid_t) -> ProcessSnapshot.Entry {
+                        .init(
+                            pid: pid, parentPID: parent, processGroupID: group, terminalForegroundProcessGroupID: front,
+                            name: name, startedAt: start, arguments: [name]
+                        )
+                    }
+                    return ProcessSnapshot(entries: [entry("zsh", shellPID, parent: 1, group: shellPID)] + names.enumerated().map { index, name in
+                        entry(name, job + pid_t(index), parent: index == 0 ? shellPID : job + pid_t(index) - 1, group: job)
+                    })
+                }
+                @MainActor func state(_ table: ProcessSnapshot) -> AgentStatus {
+                    shell.updateSidebar(snapshot: table)
+                    return pty.cachedAgentState
+                }
+                @MainActor func prompt(from pid: pid_t, in table: ProcessSnapshot) {
+                    let event = AgentHookEvent(
+                        kind: .claude, name: .userPromptSubmit, sessionID: "s",
+                        emitterProcess: ProcessInstance(pid: pid, startedAt: start), timestamp: Date().timeIntervalSince1970
+                    )
+                    _ = column.admitClaudeHook(event, foregroundProcess: pty.foregroundProcess(snapshot: table), snapshot: table)
+                    pty.applyAgentHook(event, isUserFocused: false)
+                }
+                let wrapped = table(["node", "claude"]), alone = table(["node"]), codex = table(["node", "codex", "claude"])
+                XCTAssertEqual(state(wrapped), .idle, "no hook came")
+                XCTAssertNil(pty.hookAgent)
+                prompt(from: 90_001, in: wrapped)
+                XCTAssertEqual(state(wrapped), .working)
+                XCTAssertEqual(state(table(["node", "claude"], inFront: false)), .idle, "suspended")
+                XCTAssertEqual(state(wrapped), .working, "back in front")
+                XCTAssertEqual(state(alone), .idle, "its claude ended")
+                XCTAssertNil(pty.hookAgent)
+                prompt(from: 90_002, in: codex)
+                XCTAssertEqual(state(codex), .idle, "Codex’s own claude")
+                XCTAssertNil(pty.hookAgent)
+            }
+        }
     }
 
     /// A task the user keeps as an agent is theirs: close_task and
@@ -204,14 +302,15 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             typed.pty.sendRaw("half a prompt")
             try refusal("Typed", "text typed into its prompt and not sent")
             // Under a launcher, waiting on a permission: its hooks say so,
-            // no screen read does. The dialog goes with the task.
+            // no screen read does, and a refresh keeps it. The dialog goes
+            // with the task.
             let wrappedAgent = AgentStandIn()
             defer { wrappedAgent.remove() }
-            let launcher = "stty -icanon min 1 time 0; exec -a node /bin/sh -c '(exec -a claude /bin/cat > \"\(wrappedAgent.received.path)\"); true'"
-            let wrapped = try startAgent(launcher, in: try named("Wrapped"), harness: harness)
+            let wrapped = try startAgent(underLauncher(wrappedAgent), in: try named("Wrapped"), harness: harness)
             XCTAssertEqual(wrapped.pty.foregroundProcess(snapshot: ProcessSnapshot())?.name, "node", "a launcher in front")
             wrapped.hook(.userPromptSubmit)
             wrapped.hook(.permissionRequest)
+            shell.updateSidebar()
             let dropped = try harness.callLeadTool(LeadTools.closeTask, ["task": "Wrapped"], lead: lead)
             XCTAssertFalse(dropped.isError, dropped.text)
             XCTAssertTrue(dropped.text.contains("What it waited on the user for (permission · Bash) was dropped with it."), dropped.text)
