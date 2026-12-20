@@ -349,6 +349,7 @@ final class NiruxShellView: NSView {
     let ciTriageCenter = CITriageCenter()
     let prFollowUpCenter = PRFollowUpCenter()
     let cloudJournalCenter = CloudJournalCenter()
+    let liveScreens = CloudLiveScreens()
 
     // Panel references (stored properties must live in main class declaration)
     var nameInputPanel: NameInputPanel?

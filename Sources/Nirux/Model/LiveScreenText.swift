@@ -1,0 +1,106 @@
+import Foundation
+import NiruxCore
+
+/// A watch starts with a private baseline. Only a continuation of its last
+/// rows is attributable to this watch. Losing the overlap clears the preview.
+struct LiveScreenText: Sendable {
+    private let rows: [String]
+    private let hidden: Int
+    let text: String
+
+    init?(_ screen: String, agent: NiruxCloud.Agent, after prior: Self?, onSecret: () -> Void = {}) {
+        guard screen.utf8.count <= 64 * 1024,
+              let rows = Self.body(screen, agent: agent), !rows.isEmpty else { return nil }
+        self.rows = rows
+        let body = rows.joined(separator: "\n")
+        guard !Self.sensitive(body) else {
+            // A private key can keep scrolling long after its header disappears.
+            onSecret()
+            return nil
+        }
+        guard let prior else {
+            hidden = body.utf8.count
+            text = ""
+            return
+        }
+
+        // A CLI can move the last word to the next row while finishing it.
+        let joined = rows.joined(separator: " ")
+        guard let shift = prior.rows.indices.first(where: { start in
+            let row = prior.rows[start]
+            guard rows[0].hasPrefix(row) || row.hasPrefix(rows[0]) else { return false }
+            return joined.utf8.starts(with: prior.rows[start...].joined(separator: " ").utf8)
+        }) else { return nil }
+
+        let removed = prior.rows.prefix(shift).reduce(0) { $0 + $1.utf8.count + 1 }
+        hidden = max(0, prior.hidden - removed)
+        let added = body.utf8.dropFirst(hidden)
+        // Neither the tail of a word already on screen nor a token the
+        // next frame could reveal as a credential can leave the Mac.
+        let start = hidden == 0 ? added.startIndex : added.firstIndex(where: Self.space) ?? added.endIndex
+        let visible = added[start...]
+        guard let end = visible.lastIndex(where: Self.space) else {
+            text = ""
+            return
+        }
+        text = String(decoding: visible[..<end], as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func space(_ byte: UInt8) -> Bool { byte == 32 || byte == 10 }
+
+    private static func sensitive(_ body: String) -> Bool {
+        if HistorySearch.holdsSecretInAnyCase(body) || opaque.firstMatch(in: body, range: NSRange(body.startIndex..., in: body)) != nil { return true }
+        let joined = body.filter { !$0.isWhitespace }
+        return HistorySearch.holdsSecretInAnyCase(joined)
+            || fragments.firstMatch(in: joined, range: NSRange(joined.startIndex..., in: joined)) != nil
+    }
+
+    private static let opaque = try! NSRegularExpression(pattern: #"[a-zA-Z0-9_+/-]{32}"#)
+    private static let fragments = try! NSRegularExpression(pattern: [
+        #"-----BEGIN|sk-(?:ant-|proj-|[a-z0-9_-]{8})|gh[pousr]_|github_pat_|glpat-|[rs]k_live_|xox[abprs]-|hf_|npm_"#,
+        #"eyJ[\w-]{4}|AKIA|ASIA[A-Z0-9]|AIza|authorization:|bearer[\w.-]|hooks\.slack\.com/services/"#,
+        #"LS0tLS1C|[0-9]{8,10}:AA|[a-z][a-z0-9+.-]{1,20}://[^/:@]{1,100}:[^/]{0,200}@"#,
+        #"(?:password|passwd|secret|token|api[_-]?key|private[_-]?key)["'`*]*[=:]"#
+    ].joined(separator: "|"), options: .caseInsensitive)
+
+    private static func body(_ screen: String, agent: NiruxCloud.Agent) -> [String]? {
+        let lines = screen.split(separator: "\n", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        let end: Int
+        let prompt: Character
+        switch agent {
+        case .claude:
+            guard ClaudePromptBox(screen)?.isEmpty == true, let box = lines.lastIndex(of: "❯"), box >= 2 else { return nil }
+            prompt = "❯"
+            end = box - 1
+        case .agy:
+            guard let box = lines.lastIndex(of: ">"), box >= 3, box + 2 < lines.count,
+                  lines[box - 1].hasPrefix("──"), lines[box + 1].hasPrefix("──"),
+                  lines[box + 2].hasPrefix("esc to cancel"),
+                  lines[box - 2].firstMatch(of: #/^[⠀-⣿] +(?:Generating|Working)\.\.\./#) != nil else { return nil }
+            prompt = ">"
+            end = box - 2
+        case .codex:
+            guard let box = lines.lastIndex(where: { $0.hasPrefix("›") }),
+                  lines[box] == "›" || lines[box] == "› Ask Codex to do anything",
+                  lines.suffix(from: box + 1).contains(where: { $0.contains("esc to interrupt") }) else { return nil }
+            prompt = "›"
+            end = box
+        }
+        var body = lines[..<end]
+        let echo = body.lastIndex { $0.first == prompt }
+        if let echo {
+            // The echoed request can occupy several rows. Codex may pin it
+            // above the answer again as the first lines scroll away.
+            let gap = body[echo...].firstIndex(of: "") ?? end
+            body = body[gap...]
+        }
+        var content = body.filter { !$0.isEmpty }
+        if agent == .claude {
+            if let last = content.last, last.contains("/effort") || last.contains(" · resets ") { content.removeLast() }
+            if let first = content.last?.first, "✢✳✶✻✽·".contains(first) { content.removeLast() }
+        }
+        if echo != nil, agent != .codex { content.insert(String(prompt), at: 0) }
+        return content
+    }
+}

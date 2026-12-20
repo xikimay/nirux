@@ -135,6 +135,12 @@ A session starts as **⌘N** starts it: in a worktree of its own, or a new folde
 
 Nirux must be open and the Mac awake: Nirux asks the server every 10 seconds, in the background too, and the server drops a request after two minutes. A request starts at most one session. If Nirux quits before the start began, the request is refused. If it quits once the start had begun and no session is there at relaunch, the request ends as uncertain: check the Mac for a leftover worktree before asking again. Nirux never starts it twice. A refusal names no folder: the Mac shows why it couldn’t start.
 
+### Share live agent text from this Mac
+
+When the encrypted link is available, **Settings › Nirux Cloud › Share live agent text from this Mac** lets an authorized iPhone see new writing while it watches a shared task. This switch starts off and applies to this Mac and server. It grants no keyboard access or permission to start sessions. Lead conversations are excluded.
+
+The preview starts with the next words from Claude Code, Codex or Antigravity. It can miss words while the terminal redraws or the journal catches up. The Mac reads only active rows, keeps the preview in memory and clears it when the turn ends, the Mac locks or the session can no longer be verified. Scrolling back on the Mac does not share the scrollback. **Visible text can contain secrets.** Nirux withholds likely credentials, but cannot recognize every secret.
+
 ### Messages from a paired iPhone
 
 On a server advertising `directMessagesV1`, a shared task can take messages between questions, and while its agent works. The Mac publishes a random address after it identifies the worker and its Claude session, Codex thread or Antigravity conversation. A card alone, a second terminal and an unconfirmed conversation have no address. Older servers and Macs keep their existing answer controls. A message never answers a question or a permission request.
