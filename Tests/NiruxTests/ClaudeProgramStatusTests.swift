@@ -106,7 +106,7 @@ final class ClaudeProgramStatusTests: XCTestCase {
             harness.waitUntil("its dialog written") { claude.printer.hasSaidAll }
             XCTAssertTrue(claude.pty.saysItWorks(claude.front), "as far as Nirux read")
             held.signal()
-            harness.waitUntil("all it wrote read") { claude.pty.readWritten() }
+            harness.waitUntil("all it wrote read") { claude.pty.readWritten() == true }
             XCTAssertFalse(claude.pty.saysItWorks(claude.front))
         }
     }
@@ -124,7 +124,7 @@ final class ClaudeProgramStatusTests: XCTestCase {
                 usleep(50_000)
                 held.signal()
             }
-            harness.waitUntil("all it wrote read") { pty.readWritten() }
+            harness.waitUntil("all it wrote read") { pty.readWritten() == true }
             let isFree = expectation(description: "its terminal free to read")
             pty.readQueue.async { isFree.fulfill() }
             wait(for: [isFree], timeout: 10)
@@ -180,7 +180,7 @@ final class ClaudeProgramStatusTests: XCTestCase {
             ]
             for (word, allows) in words {
                 try claude.printer.say(AgentPrinter.status(word))
-                harness.waitUntil("\(word) read") { claude.printer.hasSaidAll && claude.pty.readWritten() }
+                harness.waitUntil("\(word) read") { claude.printer.hasSaidAll && claude.pty.readWritten() == true }
                 XCTAssertEqual(mayPressEnter(), allows, word)
             }
         }

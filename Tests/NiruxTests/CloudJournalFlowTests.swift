@@ -3625,6 +3625,7 @@ private struct WorkingClaude {
         if let json { try Data(json.utf8).write(to: file) }
     }
 
+    static func idling() -> String { #"{"status":"idle","statusUpdatedAt":\#(Date().timeIntervalSince1970 * 1000)}"# }
     static func busy(_ more: String = "") -> String { #"{"status":"busy","statusUpdatedAt":\#(Date().timeIntervalSince1970 * 1000)\#(more)}"# }
 
     /// It reads, into its turn, a message queued with the Enter of `time`.
@@ -3761,7 +3762,7 @@ final class DirectMidTurnFlowTests: XCTestCase {
     /// Ends the turn as its agent does, or starts the next.
     private func say(_ words: String, _ turn: Turn) throws {
         try turn.printer.say(words)
-        turn.harness.waitUntil("all said") { turn.printer.hasSaidAll && turn.pty.readWritten() }
+        turn.harness.waitUntil("all said") { turn.printer.hasSaidAll && turn.pty.readWritten() == true }
     }
 
     private func offeredTurn(_ turn: Turn, _ why: String) -> String? {
@@ -3804,6 +3805,37 @@ final class DirectMidTurnFlowTests: XCTestCase {
             try hook(.stop, of: turn.column, in: turn.shell)
             XCTAssertTrue(turn.pty.saysItWorks(turn.front))
             XCTAssertNil(offeredTurn(turn, "its prompt free"))
+        }
+    }
+
+    /// What to do instead goes in right after the Stop.
+    func testAMessageFollowsAStop() throws {
+        try withClaudeAtWork { turn in
+            try checkStop(turn, "at work", "interrupted") {
+                try turn.claude.stops()
+                try turn.claude.record(WorkingClaude.idling(), of: turn.front.instance)
+                try self.say(WorkingClaude.idle + WorkingClaude.screen(), turn)
+            }
+            turn.cloud.directText = Self.text
+            poll(turn, until: "the message") { turn.cloud.outcomes == ["delivered"] }
+            turn.harness.waitUntil("its Enter") { turn.received.hasSuffix("\n") }
+        }
+    }
+
+    /// A terminal whose output isn't read any more holds both keys, and the
+    /// interface doesn't wait for it as long as for an agent that draws.
+    func testAStuckTerminalTakesNoKey() throws {
+        try withClaudeAtWork { turn in
+            let isFree = DispatchSemaphore(value: 0)
+            defer {
+                turn.cloud.onStopTaken = nil
+                for _ in 0..<2 { isFree.signal() }
+            }
+            turn.pty.midTurnPatience = 60
+            turn.cloud.onStopTaken = { turn.pty.readQueue.async { isFree.wait() } }
+            try checkStop(turn, "stuck", "refused", atEsc: nil)
+            isFree.signal()
+            checkUnsent(turn, "stuck") { $0.pty.readQueue.async { isFree.wait() } }
         }
     }
 
@@ -3939,7 +3971,7 @@ final class DirectMidTurnFlowTests: XCTestCase {
                 try turn.printer.answer(paste: WorkingClaude.screen(Self.text), enter: WorkingClaude.screen())
                 cloud.onTake = {
                     try turn.printer.say("\u{1B}[2J")
-                    while !turn.printer.hasSaidAll || !turn.pty.readWritten() { usleep(500) }
+                    while !turn.printer.hasSaidAll || turn.pty.readWritten() != true { usleep(500) }
                 }
                 cloud.directText = Self.text
                 poll(turn, until: "granted") { cloud.takes == index + 1 }
@@ -4167,6 +4199,34 @@ final class DirectMidTurnFlowTests: XCTestCase {
             XCTAssertNil(offeredTurn(turn, "a second Esc"))
             try say(Self.codex("state=idle"), turn)
             XCTAssertNil(offeredTurn(turn, "at rest"))
+        }
+    }
+
+    /// Codex's queue waits for a turn's end after a Stop: the message is typed.
+    /// An Esc on the Mac may leave a draft, which no message joins.
+    func testAMessageAfterAStopIsTypedToCodex() throws {
+        try withCodexAtWork { turn, rollout in
+            let (cloud, idle) = (turn.cloud, Self.codex("state=idle"))
+            try checkStop(turn, "at work", "interrupted") {
+                try rollout.append(events: "turn_aborted")
+                try self.say(idle, turn)
+            }
+            cloud.directText = Self.text
+            poll(turn, until: "typed") { cloud.outcomes.last == "delivered" }
+            turn.harness.waitUntil("its Enter") { turn.received.hasSuffix("\u{1B}[200~\(Self.text) \u{1B}[201~\n") }
+            try say(Self.codex("state=working"), turn)
+            poll(turn, until: "its turn") { cloud.outcomes.last == "active" }
+            var queued: [String] = []
+            turn.shell.sideEffects.queueCodexMessage = { request, done in
+                queued.append(request.message)
+                done(.queued)
+            }
+            turn.pty.sendRaw("\u{1B}")
+            try say(idle, turn)
+            let received = turn.received
+            cloud.directText = Self.text
+            poll(turn, until: "queued") { queued == [Self.text] }
+            XCTAssertEqual(turn.received, received)
         }
     }
 

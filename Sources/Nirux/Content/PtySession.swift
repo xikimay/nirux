@@ -938,6 +938,14 @@ final class PtySession: @unchecked Sendable {
     /// How often the state it says changed: a dialog may have come and gone.
     var saidChanges: Int { state.said.withLock { $0.changes } }
 
+    /// Whether Codex rests where Nirux's Esc stopped it, no key since (one
+    /// typed on the Mac may leave a draft): its queue waits for a turn's end
+    /// there, and only what is typed starts one.
+    func restsAfterEsc(_ front: ForegroundProcess) -> Bool {
+        front.interactiveAgent == .codex && lastSaid(by: front) == .idle && !hasPromptDraft
+            && lastInputAt <= agentTurnInterruptedAt && !startedTurn(since: agentTurnInterruptedAt, by: front.instance)
+    }
+
     private var saidRests: Int { state.said.withLock { $0.rests } }
     /// `saidRests` when Nirux last pressed Esc: the same in the turn it went into.
     private var escRests: Int?
@@ -986,18 +994,21 @@ final class PtySession: @unchecked Sendable {
         return text.map(box.holds) ?? box.isEmpty
     }
 
-    /// Takes in what the agent already wrote, before its Enter: false while
-    /// it goes on writing. The queue may be stuck on a reply to an agent that
-    /// reads nothing: the main thread doesn't wait for it.
-    func readWritten() -> Bool {
+    /// Takes in what the agent already wrote, before a key goes to it, and
+    /// says whether that was all: nil when the queue doesn't answer, stuck on
+    /// a reply to an agent that reads nothing. The main thread waits 50 ms.
+    func readWritten() -> Bool? {
         let isRead = OSAllocatedUnfairLock(initialState: false)
         let reading = DispatchWorkItem { [state, terminalSession] in
             let tookAll = state.readWritten(into: terminalSession)
             isRead.withLock { $0 = tookAll }
         }
         readQueue.async(execute: reading)
-        return reading.wait(timeout: .now() + 0.05) == .success && isRead.withLock { $0 }
+        return reading.wait(timeout: .now() + 0.05) == .success ? isRead.withLock { $0 } : nil
     }
+
+    /// How many times in a row that queue may not answer: each stalls the interface.
+    static let readWrittenTries = 3
 
     /// Its `claude` read the prompt sent with the Enter of `time`, as its
     /// transcript tells.

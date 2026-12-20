@@ -323,6 +323,8 @@ extension NiruxShellView {
         let snapshot: ProcessSnapshot
         /// Its turn runs: the message goes into it.
         let isMidTurn: Bool
+        /// Typed, not left to Codex's queue.
+        let isTyped: Bool
         /// Where Codex then writes that it read the message.
         let rollout: String?
     }
@@ -367,6 +369,7 @@ extension NiruxShellView {
         let rollout = takesMidTurn && front.interactiveAgent == .codex
             ? codexRollout(of: binding, heldBy: front.instance, in: snapshot) : nil
         let isMidTurn = takesMidTurn && (front.interactiveAgent != .codex || rollout != nil)
+        let isStopped = answer == nil && column.wakeTurn == nil && pty.restsAfterEsc(front) && !sideEffects.sharesTerminalInput(snapshot, front.instance)
         switch front.interactiveAgent {
         case .codex?:
             guard !missionWaits.codexQueuing.contains(column.id),
@@ -380,7 +383,10 @@ extension NiruxShellView {
             }
         default: return nil
         }
-        return DirectPrompt(column: column, pty: pty, foreground: front, snapshot: snapshot, isMidTurn: isMidTurn, rollout: rollout)
+        return DirectPrompt(
+            column: column, pty: pty, foreground: front, snapshot: snapshot, isMidTurn: isMidTurn,
+            isTyped: isMidTurn || isStopped || front.interactiveAgent == .claude, rollout: rollout
+        )
     }
 
     private func deliverDirect(
@@ -444,7 +450,7 @@ extension NiruxShellView {
             if let share, let text = TypedPromptSanitizer.sanitize(words) { share.codexInputs.append(CodexLaunch.promptDigest(text)) }
         }
         switch agent {
-        case .codex? where !prompt.isMidTurn:
+        case .codex? where !prompt.isTyped:
             return await withCheckedContinuation { done in
                 let sent = enqueueForCodex(
                     words, in: prompt.column, runningSince: now, snapshot: prompt.snapshot, now: now,
@@ -500,24 +506,29 @@ extension NiruxShellView {
         guard result.outcome == .pasted, result.written == paste.utf8.count else { return leftUnsent("Part of the message") }
         let limit = agent == .codex ? typedAt + pty.codexPatience : Date().timeIntervalSince1970 + pty.midTurnPatience
         async let access = recheck()
-        if prompt.isMidTurn { try? await Task.sleep(for: .seconds(pty.midTurnPause)) }
+        // Unless Claude rests, anything new since the paste holds its Enter.
+        let holds = prompt.isMidTurn || agent == .codex
+        if holds { try? await Task.sleep(for: .seconds(pty.midTurnPause)) }
         let isAllowed = await access
+        var unanswered = 0
         // What the agent wrote and its hooks are read first, and nothing runs between a look and its Enter.
-        while isAllowed, !prompt.isMidTurn || Date().timeIntervalSince1970 < limit {
-            let isRead = hooksReadBeforeTyping() && (!prompt.isMidTurn || pty.readWritten())
+        while isAllowed, !holds || Date().timeIntervalSince1970 < limit {
+            let isWhole = holds ? pty.readWritten() : true
+            unanswered = isWhole == nil ? unanswered + 1 : 0
+            let isRead = hooksReadBeforeTyping() && isWhole == true
             let snapshot = readsProcesses()
-            guard isRead || prompt.isMidTurn, directAllowed(task, journal: journal),
+            guard isRead || holds, unanswered < PtySession.readWrittenTries, directAllowed(task, journal: journal),
                   (task.isLead ? task.leadTerminal : taskWorker(task, snapshot: snapshot)) === prompt.column,
                   case .foreground(_, let current, let front)? = cloudAgent(in: task, snapshot: snapshot),
                   current === pty, front == prompt.foreground, let binding = task.cloudJournal?.conversation,
                   binding.worker == prompt.column.agentUUID, conversation(of: prompt.column, foreground: front) == binding.session,
                   !task.isClosing, pty.agentVisibleDialog(foreground: front) == nil,
-                  prompt.isMidTurn ? pty.agentLastTurnEndedAt == turn && pty.saidChanges == saidChanges
-                      && pty.worksAtPrompt(front, runningSince: now, snapshot: snapshot)
+                  holds ? pty.agentLastTurnEndedAt == turn && pty.saidChanges == saidChanges
+                      && (!prompt.isMidTurn || pty.worksAtPrompt(front, runningSince: now, snapshot: snapshot))
                       : turn == 0 ? pty.agentLastTurnEndedAt == 0 : pty.acceptsCloudAnswer(to: turn, foreground: front, clicked: true),
                   !sideEffects.sharesTerminalInput(snapshot, process), !PtySession.sessionRecord(of: process).showsWait(of: process),
                   pty.lastDraftInputAt <= typedAt, pty.mayPressEnter(after: typedAt, for: process, snapshot: snapshot) else { break }
-            if isRead, !prompt.isMidTurn || pty.promptShows(text, of: front) {
+            if isRead, !holds || pty.promptShows(text, of: front) {
                 guard pty.submitPastedPrompt(keepingInFront: process) else { break }
                 missionWaits.noteTyped(into: prompt.column, at: now)
                 return .delivered

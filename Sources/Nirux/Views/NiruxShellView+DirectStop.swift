@@ -19,12 +19,15 @@ extension NiruxShellView {
     ) async -> StopOutcome {
         let until = Date().addingTimeInterval(Self.stopPatience)
         var refusal: NiruxCloud.DirectReason?
-        while directAllowed(task, journal: journal) {
+        var unanswered = 0
+        while directAllowed(task, journal: journal), unanswered < PtySession.readWrittenTries {
             let hooksRead = hooksReadBeforeTyping()
             let snapshot = readsProcesses()
             if let (column, pty, front) = directAgent(task, binding: binding, process: turn.process, snapshot: snapshot) {
+                let isWhole = pty.readWritten()
+                unanswered = isWhole == nil ? unanswered + 1 : 0
                 // Nothing runs between this look and the Esc.
-                if hooksRead, pty.readWritten() {
+                if hooksRead, isWhole == true {
                     if pty.showsDialog(front) { return (.refused, .question) }
                     guard pty.stoppableTurn(of: front) == turn else { return (.refused, .turnOver) }
                     guard !sideEffects.sharesTerminalInput(snapshot, front.instance) else { return (.refused, nil) }
