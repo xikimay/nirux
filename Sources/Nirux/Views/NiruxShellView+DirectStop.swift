@@ -55,6 +55,7 @@ extension NiruxShellView {
             guard pty.pressEsc(keepingInFront: front.instance) else { return (.refused, .agentGone) }
             guard let reader else { return (.uncertain, nil) }
             outcome = await codexStopped(reader)
+            if outcome == (.interrupted, nil) { pty.noteCodexStopped() }
         } else {
             let transcript = column.claudeTranscript.flatMap { $0.process == front.instance ? $0.follower.path : nil }
             let offset = transcript.map(TranscriptLastMessage.size(of:)) ?? 0

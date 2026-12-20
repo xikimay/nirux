@@ -176,6 +176,9 @@ final class PtySession: @unchecked Sendable {
         state.machine.noteInterrupted(promptAt: promptAt, now: state.now.timeIntervalSince1970)
     }
 
+    /// See `AgentStatusMachine.noteCodexStopped`.
+    func noteCodexStopped() { state.machine.noteCodexStopped(now: state.now.timeIntervalSince1970) }
+
     var agentLastPromptAt: TimeInterval? { state.machine.lastPromptAt }
     /// When a key or paste last reached the terminal.
     var lastInputAt: TimeInterval { state.machine.lastInputAt }

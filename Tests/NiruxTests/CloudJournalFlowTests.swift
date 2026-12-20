@@ -4207,15 +4207,23 @@ final class DirectMidTurnFlowTests: XCTestCase {
     func testAMessageAfterAStopIsTypedToCodex() throws {
         try withCodexAtWork { turn, rollout in
             let (cloud, idle) = (turn.cloud, Self.codex("state=idle"))
-            try checkStop(turn, "at work", "interrupted") {
+            let stops: @MainActor () throws -> Void = {
                 try rollout.append(events: "turn_aborted")
                 try self.say(idle, turn)
             }
+            try checkStop(turn, "at work", "interrupted", atEsc: stops)
             cloud.directText = Self.text
             poll(turn, until: "typed") { cloud.outcomes.last == "delivered" }
             turn.harness.waitUntil("its Enter") { turn.received.hasSuffix("\u{1B}[200~\(Self.text) \u{1B}[201~\n") }
             try say(Self.codex("state=working"), turn)
             poll(turn, until: "its turn") { cloud.outcomes.last == "active" }
+            poll(turn, until: "it shows at work") {
+                try? turn.printer.say(".")
+                return turn.pty.cachedAgentState == .working
+            }
+            try checkStop(turn, "again", "interrupted", atEsc: stops)
+            XCTAssertEqual(turn.pty.cachedAgentState, .idle, "nobody waits for the user")
+            try say(Self.codex("state=working"), turn)
             var queued: [String] = []
             turn.shell.sideEffects.queueCodexMessage = { request, done in
                 queued.append(request.message)

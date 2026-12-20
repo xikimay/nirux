@@ -1325,6 +1325,14 @@ struct AgentStatusMachine {
         return true
     }
 
+    /// Codex stopped at Nirux's Esc (its thread says so): no hook tells of
+    /// that end, and it waits on no one.
+    mutating func noteCodexStopped(now: TimeInterval) {
+        endTurn()
+        turnEndedAt = now
+        state = .idle
+    }
+
     /// The agent may be going in circles in the turn in flight: its
     /// commands keep hanging, or one keeps failing (see
     /// `AgentCirclingHint`). Shown while the column works.
