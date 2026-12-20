@@ -3,12 +3,15 @@ import Foundation
 import Testing
 
 private struct LocalSocket: ScreenSocket {
+    enum Failure: Error { case overflow, closed }
+
     let incoming: AsyncStream<String>
     let outgoing: AsyncStream<String>.Continuation
     let close: @Sendable () -> Void
 
     static func pair() -> (mac: Self, phone: Self) {
-        let mac = AsyncStream<String>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        // The relay can release a viewer and forward the next watch before the Mac reads either.
+        let mac = AsyncStream<String>.makeStream(bufferingPolicy: .bufferingOldest(2))
         let phone = AsyncStream<String>.makeStream(bufferingPolicy: .bufferingOldest(1))
         let close: @Sendable () -> Void = {
             mac.continuation.finish()
@@ -25,12 +28,20 @@ private struct LocalSocket: ScreenSocket {
         #expect(!text.contains("test-bearer"))
         #expect(!text.contains("test-key"))
         if header.type == "listen" { return }
-        guard case .enqueued = outgoing.yield(text) else { throw CancellationError() }
+        switch outgoing.yield(text) {
+        case .enqueued: return
+        case .dropped: throw Failure.overflow
+        case .terminated: throw Failure.closed
+        @unknown default: throw ScreenFailure.invalid
+        }
     }
 
     func receive() async throws -> String {
         var iterator = incoming.makeAsyncIterator()
-        guard let next = await iterator.next() else { throw CancellationError() }
+        guard let next = await iterator.next() else {
+            try Task.checkCancellation()
+            throw Failure.closed
+        }
         return next
     }
 
@@ -81,6 +92,17 @@ struct LiveScreenRelayTests {
         try await roundTrip(first, label: "reconnected")
     }
 
+    @Test func endAndNextWatchCanBothArriveBeforeTheMacReads() async throws {
+        let sockets = LocalSocket.pair()
+        let end = #"{"type":"end","id":"previous"}"#
+        let watch = #"{"type":"watch","id":"next"}"#
+        try await sockets.phone.send(end)
+        try await sockets.phone.send(watch)
+        #expect(try await sockets.mac.receive() == end)
+        #expect(try await sockets.mac.receive() == watch)
+        sockets.phone.close()
+    }
+
     @Test func endReturnsToTheSameListenerWithAFreshChallenge() async throws {
         let pair = ScreenFixture()
         let sockets = LocalSocket.pair()
@@ -98,6 +120,7 @@ struct LiveScreenRelayTests {
             try await sockets.phone.write(watch)
             let challenge = try JSONDecoder().decode(ScreenChallenge.self, from: await sockets.phone.read())
             #expect(ends == index)
+            #expect(challenge.id == watch.id)
             #expect(challenge.id != previous?.id)
             #expect(challenge.nonce != previous?.nonce)
             previous = challenge
