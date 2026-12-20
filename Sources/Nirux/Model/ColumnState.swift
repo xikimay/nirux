@@ -1006,6 +1006,13 @@ final class ColumnState {
         return launchedClaude
     }
 
+    /// The program whose state this column shows: the `claude` under the
+    /// launcher in front, else what is in front. What Nirux types goes by
+    /// the latter alone.
+    func shownProcess(inFront foreground: ForegroundProcess?, snapshot: ProcessSnapshot) -> ForegroundProcess? {
+        launchedClaude(under: foreground, snapshot: snapshot) ?? foreground
+    }
+
     /// Whether the `claude` in front, or under the launcher in front, fired
     /// hooks here.
     func claudeHooksFired(inFront foreground: ForegroundProcess, snapshot: ProcessSnapshot) -> Bool {

@@ -38,18 +38,19 @@ extension NiruxShellView {
         column.trackForegroundAgent(foregroundProcess, snapshot: snapshot, now: now)
         column.noteTranscriptGrowth(foreground: foregroundProcess, now: now)
         guard let pty = column.pty else { return }
+        let shown = column.shownProcess(inFront: foregroundProcess, snapshot: snapshot)
         let onScreen = appIsActive && workspace === activeWorkspace
             && workspace.columns[safe: workspace.focusedIndex] === column
         // Taken only when it can be delivered: an alert goes out once.
         if !onScreen, let reason = pty.takeAgentStuckAlert(
-            now: now, waitThreshold: stuckAgentWaitThreshold, foreground: foregroundProcess
+            now: now, waitThreshold: stuckAgentWaitThreshold, foreground: shown
         ) {
             column.notifyAgentAttention(reason: reason)
         }
         if !onScreen, column.takeLaunchAlert() { column.notifyAgentAttention(reason: .didNotStart) }
         recordLaunchFailure(of: column, in: workspace, now: now)
         column.refreshFailedLaunch(snapshot: snapshot, now: ProcessInfo.processInfo.systemUptime)
-        let stuck = pty.agentStuckState(now: now, waitThreshold: stuckAgentWaitThreshold, foreground: foregroundProcess)
+        let stuck = pty.agentStuckState(now: now, waitThreshold: stuckAgentWaitThreshold, foreground: shown)
         if case .exitedMidTurn(let exit)? = stuck {
             column.showAgentExit(exit)
         } else {
@@ -128,13 +129,14 @@ extension NiruxShellView {
     ) -> SidebarStuckState? {
         guard let pty = column.pty else { return nil }
         if let stuck = column.shellLaunch?.stuckState { return stuck }
-        switch pty.agentStuckState(now: now, waitThreshold: stuckAgentWaitThreshold, foreground: foregroundProcess) {
+        let shown = column.shownProcess(inFront: foregroundProcess, snapshot: snapshot)
+        switch pty.agentStuckState(now: now, waitThreshold: stuckAgentWaitThreshold, foreground: shown) {
         case .waiting(let reason, let since)?:
             return .waiting(reason, duration: (now - since).shortDuration)
         case .stoppedOnError(let failure)?:
-            let resume = SidebarStuckState.Resume(
-                pty.agentResumeRefusal(foreground: foregroundProcess, snapshot: snapshot, now: now)
-            )
+            let resume = shown == foregroundProcess
+                ? SidebarStuckState.Resume(pty.agentResumeRefusal(foreground: foregroundProcess, snapshot: snapshot, now: now))
+                : .underLauncher
             return .stoppedOnError(kind: failure.kind, detail: failure.detail, failedAt: failure.failedAt, resume: resume)
         case .exitedMidTurn(let exit)?:
             return .exitedMidTurn(agent: exit.agent)
