@@ -1613,8 +1613,7 @@ struct AgentStatusMachine {
     mutating func tick(fgName: String?, claudeFiredHooks: Bool = false, isUserFocused: Bool, now: Date) -> AgentStatus {
         guard let fgName else { return state }
         let agent = CodingAgent(rawValue: fgName) ?? (claudeFiredHooks ? .claude : nil)
-        let isNewInFront = fgName != lastForegroundName
-        if isNewInFront { foregroundChanged(to: fgName, agent: agent, now: now) }
+        if fgName != lastForegroundName { foregroundChanged(to: fgName, agent: agent, claudeFiredHooks: claudeFiredHooks, now: now) }
 
         guard let agent else {
             hookWorking = false
@@ -1622,10 +1621,10 @@ struct AgentStatusMachine {
             state = .idle
             return state
         }
-        // Its hooks came before the first refresh that sees it, or it is back
-        // in front after something else held the terminal (^Z and `fg`,
-        // Ctrl-G's $EDITOR): they drive it, and the turn it was in goes on.
-        if claudeFiredHooks, agent == .claude, isNewInFront || hookAgent != .claude {
+        // Back in front after something else held the terminal (^Z and
+        // `fg`, Ctrl-G's $EDITOR): its hooks still drive it, and the turn
+        // it was in goes on.
+        if claudeFiredHooks, agent == .claude, hookAgent != .claude {
             hookAgent = .claude
             hookWorking = hookTurnInFlight && openDialogs.isEmpty
         }
@@ -1698,10 +1697,11 @@ struct AgentStatusMachine {
     /// arrive BEFORE the next process-table snapshot notices the change,
     /// and clearing it here would knock the session back into the flaky
     /// fallback for no reason.
-    private mutating func foregroundChanged(to fgName: String, agent: CodingAgent?, now: Date) {
+    private mutating func foregroundChanged(to fgName: String, agent: CodingAgent?, claudeFiredHooks: Bool, now: Date) {
         lastForegroundName = fgName
         foregroundSince = now
-        hookWorking = false
+        // Kept when this `claude`'s own prompt came first.
+        if !claudeFiredHooks || hookAgent != .claude { hookWorking = false }
         lastReadAt = 0 // the old command's dying output is not this one's work
         // Nor its reason to wait — unless the new `claude`'s own hooks gave
         // it, which can come first too: a Stop while the heartbeat waited

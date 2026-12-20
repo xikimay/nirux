@@ -100,13 +100,13 @@ final class LeadTaskToolsFlowTests: XCTestCase {
                 harness.waitUntil("its shell") { pty.shellPID != nil }
                 let shellPID = try XCTUnwrap(pty.shellPID)
                 /// The shell, the job it suspended, then `names`, each the child of the one before, in a job of their own.
-                func table(_ names: [String], inFront: Bool = true, suspended: String? = nil) -> ProcessSnapshot {
+                func table(_ names: [String], inFront: Bool = true, suspended: String? = nil, readsArguments: Bool = true) -> ProcessSnapshot {
                     let job: pid_t = 90_000
                     let front = inFront ? job : shellPID
                     func entry(_ name: String, _ pid: pid_t, parent: pid_t, group: pid_t) -> ProcessSnapshot.Entry {
                         .init(
                             pid: pid, parentPID: parent, processGroupID: group, terminalForegroundProcessGroupID: front,
-                            name: name, startedAt: start, arguments: name.components(separatedBy: " ")
+                            name: name, startedAt: start, arguments: readsArguments ? name.components(separatedBy: " ") : []
                         )
                     }
                     let behind = suspended.map { entry($0, 80_000, parent: shellPID, group: 80_000) }
@@ -159,18 +159,23 @@ final class LeadTaskToolsFlowTests: XCTestCase {
                 hook(from: 90_002, in: serving)
                 hook(from: 90_001, in: serving)
                 XCTAssertEqual(state(wrapped), .working, "its MCP server’s claude ended")
-                // A prompt, then a whole turn, before the first refresh that sees it.
-                for (front, claude) in [(table(["claude"]), 90_000), (wrapped, 90_001)] as [(ProcessSnapshot, pid_t)] {
-                    XCTAssertEqual(state(table([], inFront: false)), .idle)
-                    hook(from: claude, in: front)
-                    XCTAssertEqual(state(front), .working, "pid \(claude)")
-                }
-                workspace.focusedIndex = 0
+                // A prompt, then one and what it ends on, before the first refresh that sees it.
                 XCTAssertEqual(state(table([], inFront: false)), .idle)
                 hook(from: 90_001, in: wrapped)
-                hook(.stop, from: 90_001, in: wrapped)
-                XCTAssertEqual(state(wrapped), .needsAttention)
+                XCTAssertEqual(state(wrapped), .working)
+                workspace.focusedIndex = 0
+                for last in [AgentHookEvent.Name.notification, .stop] {
+                    XCTAssertEqual(state(table([], inFront: false)), .idle)
+                    hook(from: 90_001, in: wrapped)
+                    hook(last, from: 90_001, in: wrapped)
+                    XCTAssertEqual(state(wrapped), .needsAttention, "\(last)")
+                }
                 XCTAssertEqual(pty.agentAttentionReason, .turnFinished)
+                XCTAssertEqual(state(table(["node", "claude"], readsArguments: false)), .needsAttention, "its arguments not read")
+                // The same for one started directly, last: its pid is the launcher's above.
+                XCTAssertEqual(state(table([], inFront: false)), .idle)
+                hook(from: 90_000, in: table(["claude"]))
+                XCTAssertEqual(state(table(["claude"])), .working, "started directly")
             }
         }
     }

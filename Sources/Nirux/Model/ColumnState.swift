@@ -999,8 +999,9 @@ final class ColumnState {
     func launchedClaude(under launcher: ForegroundProcess?, snapshot: ProcessSnapshot) -> ForegroundProcess? {
         guard let launcher, launcher.agent == nil, let pty, let launchedClaude,
               pty.isProcessInForegroundJob(launchedClaude.instance, snapshot: snapshot),
-              let agent = snapshot.descendantArguments(of: launcher.instance.pid, named: Set(CodingAgent.allCases.map(\.rawValue))).first,
-              ProcessSnapshot.execName(from: agent) == launchedClaude.name, !CodingAgent.claude.isHeadless(agent)
+              snapshot.firstDescendantName(of: launcher.instance.pid, where: { CodingAgent(rawValue: $0) != nil }) == launchedClaude.name,
+              let arguments = snapshot.descendantArguments(of: launcher.instance.pid, named: [launchedClaude.name]).first,
+              !CodingAgent.claude.isHeadless(arguments)
         else { return nil }
         return launchedClaude
     }
