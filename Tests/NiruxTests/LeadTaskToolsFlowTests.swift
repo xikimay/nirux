@@ -1043,6 +1043,28 @@ final class LeadTaskToolsFlowTests: XCTestCase {
                 + "which starts “Check the tests.”: no turn runs"), unanswered)
             XCTAssertFalse(unanswered.contains("The summary"), unanswered)
 
+            // A cut right after a secret's name, in a prompt then in an answer.
+            let filler = String(repeating: "word ", count: 37)
+            let longPrompt = #"{"type":"user","message":{"role":"user","content":"\#(filler)api_token=abcd1234efgh5678"}}"#
+            try (lines + [longPrompt, tool]).joined(separator: "\n").write(toFile: transcript, atomically: true, encoding: .utf8)
+            let cutPrompt = try read().text
+            XCTAssertTrue(cutPrompt.contains("which starts “[withheld: it looks like a secret]”"), cutPrompt)
+            let spaced = #"{"type":"user","message":{"role":"user","content":"API_TOKEN      = abcd1234efgh5678"}}"#
+            try (lines + [spaced, tool]).joined(separator: "\n").write(toFile: transcript, atomically: true, encoding: .utf8)
+            XCTAssertTrue(try read().text.contains("which starts “[withheld: it looks like a secret]”"), "read as it shows")
+            let far = #"{"type":"user","message":{"role":"user","content":"Fix the importer. \#(filler)\#(filler)Use api_token=abcd1234efgh5678"}}"#
+            try (lines + [far, tool]).joined(separator: "\n").write(toFile: transcript, atomically: true, encoding: .utf8)
+            XCTAssertTrue(try read().text.contains("which starts “Fix the importer. [withheld: it looks like a secret]”"), "the sentence alone")
+            let value = "abcd1234efgh5678"
+            let kept = LeadTools.maxReadLength - LeadTools.maxReadLength / 4
+            let end = String(repeating: "x", count: kept - value.count - 1)
+            let start = String(repeating: "word ", count: 400)
+            let longAnswer = #"{"type":"assistant","message":{"id":"m4","role":"assistant","content":[{"type":"text","text":"\#(start)\napi_token=\#(value)\n\#(end)"}]}}"#
+            try (lines + [longAnswer]).joined(separator: "\n").write(toFile: transcript, atomically: true, encoding: .utf8)
+            let cutAnswer = try read().text
+            XCTAssertFalse(cutAnswer.contains(value), cutAnswer)
+            XCTAssertTrue(cutAnswer.hasSuffix("xxx\nNirux withheld a line that looked like a secret."), cutAnswer)
+
             // After a /clear, nothing said yet: the conversation before it.
             let cleared = harness.root + "/writer-2.jsonl"
             try #"{"type":"assistant","message":{"id":"m2","role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}}]}}"#
