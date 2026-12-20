@@ -285,6 +285,31 @@ final class PhoneStopTests: XCTestCase {
         XCTAssertNotNil(offer(list))
     }
 
+    func testTheBarGoesBackToTheTurnThatRunsOnceTheUserReadThatItWentOn() async throws {
+        let list = try await list()
+        list.resumedStays = .milliseconds(1)
+        server.receipts = [.init(#""state":"interrupted","reason":"resumed""#)]
+        let outcome = await list.stopTurn(try XCTUnwrap(offer(list)), in: "a")
+        XCTAssertEqual(outcome, .resumed)
+        server.journal = [#"{"seq":1,"type":"direct.interrupt","data":{"id":"\#(server.asked[0]["id"]!)","state":"interrupted","reason":"resumed"}}"#]
+        server.turn = UUID()
+        try await reload(list)
+        try await waitUntil("the bar to speak of the new turn") { shown(list) == nil }
+        XCTAssertNotNil(offer(list))
+    }
+
+    func testAResumedStopFromAnotherPhoneLeavesOnceTheNewTurnIsNamed() async throws {
+        server.journal = [#"{"seq":1,"type":"direct.interrupt","data":{"id":"\#(UUID())","state":"interrupted","reason":"resumed"}}"#]
+        let turn = server.turn
+        server.turn = nil
+        let list = try await list()
+        XCTAssertEqual(shown(list), .resumed)
+        server.turn = turn
+        try await reload(list)
+        XCTAssertNil(shown(list))
+        XCTAssertNotNil(offer(list))
+    }
+
     func testAnUnconfirmedStopStaysSaidWhenAPermissionOfItsTurnIsAnswered() async throws {
         let list = try await list()
         server.receipts = [.init(#""state":"uncertain""#)]

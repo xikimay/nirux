@@ -62,6 +62,7 @@ final class TaskList {
     var starts = SessionStarts()
     /// The last Stop asked from here, by task.
     var stops: [String: AgentStop] = [:]
+    @ObservationIgnored var resumedStays = Duration.seconds(6)
     @ObservationIgnored var deliveringStops: Set<UUID> = []
     @ObservationIgnored var stopPause: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     var sendingDirect: Set<String> = []

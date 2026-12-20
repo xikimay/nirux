@@ -22,6 +22,8 @@ struct AgentStop: Equatable {
     var state: State = .requested
     /// The server said all it will of it.
     var isSettled = false
+    /// The user had time to read that the agent went on.
+    var isTold = false
 
     /// The journal has the last word.
     func outcome(in history: ThreadHistory) -> State {
@@ -33,7 +35,7 @@ struct AgentStop: Equatable {
         switch state {
         case .requested: true
         case .stopped, .returned: turn == nil || turn == offer.turn
-        case .resumed: !ended
+        case .resumed: !ended && !isTold
         case .refused(.turnOver): turn == nil && !ended
         case .failed: turn == offer.turn
         case .refused, .expired, .unconfirmed: turn == offer.turn || turn == nil && !ended
@@ -115,6 +117,8 @@ extension TaskList {
         let asked = stops[task]
         let own = asked.flatMap { asked -> AgentStop.State? in
             let state = asked.outcome(in: history)
+            // Why: the journal can say it after the last request, when no deadline runs.
+            if state == .resumed, asked.state != .resumed, stopOffer(task, status: status, history: history) != nil { return nil }
             if state == .unconfirmed, turn?.turn == asked.offer.turn { return state }
             if history.interrupts[asked.id]?.isFinal == true, history.stop?.id != asked.id { return nil }
             return asked.stands(state, while: turn?.turn, ended: turn == nil && status != .working) ? state : nil
@@ -124,7 +128,7 @@ extension TaskList {
         guard last.isFinal else { return turn.map(isFresh) == true ? .requested : .unconfirmed }
         let state = AgentStop.State(last)
         // Why: the journal names no turn. One that can be stopped is another than the one that was.
-        let isOld = [.stopped, .returned].contains(state) && stopOffer(task, status: status, history: history) != nil
+        let isOld = [.stopped, .resumed, .returned].contains(state) && stopOffer(task, status: status, history: history) != nil
         return isOld ? nil : state
     }
 
@@ -153,6 +157,7 @@ extension TaskList {
             guard notes.isActive(activation), stops[task]?.id == id else { return nil }
             let state = said() ?? state
             stops[task]?.state = state
+            if state == .resumed { tell(id, in: task) }
             return state
         }
         let moved = AgentStop.State.failed(String(localized: "The conversation changed. Check the Mac before sending."))
@@ -226,8 +231,18 @@ extension TaskList {
                     guard !(error is CancellationError), Self.delivery(of: error) == .declined else { return }
                 }
                 answer.isSettled = true
-                if notes.isActive(activation), stops[task]?.id == stop.id { stops[task] = answer }
+                guard notes.isActive(activation), stops[task]?.id == stop.id else { return }
+                stops[task] = answer
+                if answer.state == .resumed { tell(stop.id, in: task) }
             }
+        }
+    }
+
+    /// Leaves the bar to the turn that runs now, once the user read how the last one ended.
+    private func tell(_ stop: UUID, in task: String) {
+        Task {
+            try? await Task.sleep(for: resumedStays)
+            if stops[task]?.id == stop { stops[task]?.isTold = true }
         }
     }
 
