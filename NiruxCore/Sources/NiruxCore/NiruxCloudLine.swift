@@ -35,7 +35,7 @@ extension NiruxCloud {
             case launched(keys: UUID)
             case started(taskID: String)
             /// The server took the kept entry `key`.
-            case wrote(UUID)
+            case wrote(UUID, seq: Int? = nil)
             /// The server will never take the kept entry `key`: it answered
             /// 400 with its reason, 413 or 422, or holds another entry under
             /// the key (`keyTaken`). The line goes on without it.
@@ -74,6 +74,13 @@ extension NiruxCloud {
         /// four bytes. Nil until the line launches: it takes nothing else
         /// meanwhile.
         private var run: UUID?
+        private var lastAgentText: Int?
+
+        public var liveScreenAfter: Int? {
+            guard !isLost, runner != nil, !kept.contains(where: { $0.data.hasAgentText }) else { return nil }
+            return lastAgentText
+        }
+
         /// Entries kept in this run.
         private var keptCount = 0
         /// Nil after a restart until the terminal's stops are known.
@@ -105,8 +112,17 @@ extension NiruxCloud {
             case .started(let id):
                 guard taskID == nil else { return self }
                 next.taskID = id
-            case .wrote(let done), .refused(let done):
-                if kept.first?.key == done { next.kept.removeFirst() }
+                next.lastAgentText = 0
+            case .wrote(let done, let seq):
+                guard let first = kept.first, first.key == done else { return self }
+                if first.data.hasAgentText {
+                    next.lastAgentText = seq.flatMap { $0 > (lastAgentText ?? 0) ? $0 : nil }
+                }
+                next.kept.removeFirst()
+            case .refused(let done):
+                guard let first = kept.first, first.key == done else { return self }
+                if first.data.hasAgentText { next.lastAgentText = nil }
+                next.kept.removeFirst()
             case .lost:
                 next.isLost = true
                 next.runner = nil
@@ -120,6 +136,7 @@ extension NiruxCloud {
                 let (resumed, write) = Runner.resuming(journal, at: stops)
                 next.metadataBeforeResume = nil
                 next.runner = resumed
+                next.lastAgentText = LiveScreenPreview.boundary(in: journal)
                 next.keep(write)
             case .read(let entries):
                 next.runner = runner.map { entries.reduce($0) { $0.after(.journal($1)).runner } }
