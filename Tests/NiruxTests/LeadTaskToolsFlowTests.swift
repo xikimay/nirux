@@ -99,8 +99,8 @@ final class LeadTaskToolsFlowTests: XCTestCase {
                 let column = try XCTUnwrap(workspace.columns.last), pty = try XCTUnwrap(column.pty)
                 harness.waitUntil("its shell") { pty.shellPID != nil }
                 let shellPID = try XCTUnwrap(pty.shellPID)
-                /// The shell, then `names`, each the child of the one before, in a job of their own.
-                func table(_ names: [String], inFront: Bool = true) -> ProcessSnapshot {
+                /// The shell, the job it suspended, then `names`, each the child of the one before, in a job of their own.
+                func table(_ names: [String], inFront: Bool = true, suspended: String? = nil) -> ProcessSnapshot {
                     let job: pid_t = 90_000
                     let front = inFront ? job : shellPID
                     func entry(_ name: String, _ pid: pid_t, parent: pid_t, group: pid_t) -> ProcessSnapshot.Entry {
@@ -109,7 +109,8 @@ final class LeadTaskToolsFlowTests: XCTestCase {
                             name: name, startedAt: start, arguments: name.components(separatedBy: " ")
                         )
                     }
-                    return ProcessSnapshot(entries: [entry("zsh", shellPID, parent: 1, group: shellPID)] + names.enumerated().map { index, name in
+                    let behind = suspended.map { entry($0, 80_000, parent: shellPID, group: 80_000) }
+                    return ProcessSnapshot(entries: [entry("zsh", shellPID, parent: 1, group: shellPID), behind].compactMap { $0 } + names.enumerated().map { index, name in
                         entry(name, job + pid_t(index), parent: index == 0 ? shellPID : job + pid_t(index) - 1, group: job)
                     })
                 }
@@ -135,15 +136,35 @@ final class LeadTaskToolsFlowTests: XCTestCase {
                 XCTAssertEqual(state(wrapped), .working)
                 hook(.stop, from: 95_000, in: wrapped)
                 XCTAssertEqual(state(wrapped), .working, "its Bash tool’s own claude ended")
+                for nested in ["claude -p", "claude"] {
+                    hook(.stop, from: 90_002, in: table(["node", "claude", nested]))
+                    XCTAssertEqual(state(wrapped), .working, "its MCP server’s \(nested) ended")
+                }
+                XCTAssertEqual(state(table(["node", "claude"], suspended: "codex")), .working, "a Codex suspended behind")
                 XCTAssertEqual(state(table(["node", "claude"], inFront: false)), .idle, "suspended")
                 XCTAssertEqual(state(wrapped), .working, "back in front")
                 XCTAssertEqual(state(alone), .idle, "its claude ended")
                 XCTAssertNil(pty.hookAgent)
-                for (name, table, claude) in [("Codex’s own claude", codex, 90_002), ("a script’s claude -p", headless, 90_001)] as [(String, ProcessSnapshot, pid_t)] {
+                let behind = table(["node", "codex", "claude"], suspended: "claude")
+                for (name, table, claude) in [
+                    ("Codex’s own claude", codex, 90_002), ("the same, a claude suspended behind", behind, 90_002), ("a script’s claude -p", headless, 90_001)
+                ] as [(String, ProcessSnapshot, pid_t)] {
                     hook(from: claude, in: table)
                     XCTAssertEqual(state(table), .idle, name)
                     XCTAssertNil(pty.hookAgent, name)
                 }
+                // Its MCP server spoke first: the one that runs it takes over.
+                let serving = table(["node", "claude", "claude"])
+                hook(from: 90_002, in: serving)
+                hook(from: 90_001, in: serving)
+                XCTAssertEqual(state(wrapped), .working, "its MCP server’s claude ended")
+                // A whole turn before the first refresh that sees the launcher.
+                workspace.focusedIndex = 0
+                XCTAssertEqual(state(table([], inFront: false)), .idle)
+                hook(from: 90_001, in: wrapped)
+                hook(.stop, from: 90_001, in: wrapped)
+                XCTAssertEqual(state(wrapped), .needsAttention)
+                XCTAssertEqual(pty.agentAttentionReason, .turnFinished)
             }
         }
     }

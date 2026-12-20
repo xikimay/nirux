@@ -895,9 +895,12 @@ final class ColumnState {
             shellPID: pty?.shellPID ?? 0,
             snapshot: snapshot
         )
-        // A run its Bash tool started: not the column's, as for a `claude` in front.
-        if emitter == .elsewhere, launchedClaude(under: foregroundProcess, snapshot: snapshot) != nil { return .rejected }
-        noteLaunchedClaude(event.emitterProcess, under: foregroundProcess, snapshot: snapshot)
+        if let process = event.emitterProcess {
+            // Another `claude` the launched one runs (its Bash tool, an MCP server): not the column's.
+            if let launched = launchedClaude(under: foregroundProcess, snapshot: snapshot), launched.instance != process,
+               !snapshot.tree(of: process.pid).contains(where: { $0.process == launched.instance }) { return .rejected }
+            noteLaunchedClaude(process, under: foregroundProcess, snapshot: snapshot)
+        }
         let admission = claudeSessionTracker.admit(
             event.name,
             sessionID: event.sessionID,
@@ -983,8 +986,8 @@ final class ColumnState {
     /// The last `claude` whose hooks came from under a launcher in front.
     private var launchedClaude: ForegroundProcess?
 
-    private func noteLaunchedClaude(_ emitter: ProcessInstance?, under launcher: ForegroundProcess?, snapshot: ProcessSnapshot) {
-        guard let emitter, launcher?.agent == nil, pty?.isProcessInForegroundJob(emitter, snapshot: snapshot) == true else { return }
+    private func noteLaunchedClaude(_ emitter: ProcessInstance, under launcher: ForegroundProcess?, snapshot: ProcessSnapshot) {
+        guard launcher?.agent == nil, pty?.isProcessInForegroundJob(emitter, snapshot: snapshot) == true else { return }
         let claude = ForegroundProcess(
             instance: emitter, name: CodingAgent.claude.rawValue, arguments: snapshot.resolvedArguments(of: emitter.pid, maxArgs: 32)
         )
@@ -996,7 +999,8 @@ final class ColumnState {
     func launchedClaude(under launcher: ForegroundProcess?, snapshot: ProcessSnapshot) -> ForegroundProcess? {
         guard let launcher, launcher.agent == nil, let pty, let launchedClaude,
               pty.isProcessInForegroundJob(launchedClaude.instance, snapshot: snapshot),
-              pty.runningAgent(snapshot: snapshot) == .claude else { return nil }
+              snapshot.firstDescendantName(of: launcher.instance.pid, where: { CodingAgent(rawValue: $0) != nil }) == launchedClaude.name
+        else { return nil }
         return launchedClaude
     }
 

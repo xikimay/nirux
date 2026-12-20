@@ -1583,9 +1583,10 @@ struct AgentStatusMachine {
     @discardableResult
     mutating func tick(fgName: String?, claudeFiredHooks: Bool = false, isUserFocused: Bool, now: Date) -> AgentStatus {
         guard let fgName else { return state }
-        if fgName != lastForegroundName { foregroundChanged(to: fgName, now: now) }
+        let agent = CodingAgent(rawValue: fgName) ?? (claudeFiredHooks ? .claude : nil)
+        if fgName != lastForegroundName { foregroundChanged(to: fgName, agent: agent, now: now) }
 
-        guard let agent = CodingAgent(rawValue: fgName) ?? (claudeFiredHooks ? .claude : nil) else {
+        guard let agent else {
             hookWorking = false
             hookAgent = nil
             state = .idle
@@ -1667,8 +1668,7 @@ struct AgentStatusMachine {
     /// arrive BEFORE the next process-table snapshot notices the change,
     /// and clearing it here would knock the session back into the flaky
     /// fallback for no reason.
-    private mutating func foregroundChanged(to fgName: String, now: Date) {
-        let agent = CodingAgent(rawValue: fgName)
+    private mutating func foregroundChanged(to fgName: String, agent: CodingAgent?, now: Date) {
         lastForegroundName = fgName
         foregroundSince = now
         hookWorking = false
