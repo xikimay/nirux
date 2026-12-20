@@ -80,6 +80,7 @@ final class Phone {
         }) { [weak self] note in
             self?.revoked(link, note: note)
         }
+        list.screenFeed = .live()
         restoreGrant(for: list)
         return list
     }
