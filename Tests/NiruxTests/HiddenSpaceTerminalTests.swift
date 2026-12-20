@@ -3,9 +3,9 @@ import XCTest
 @testable import Nirux
 
 /// Only the space on screen is laid out: a terminal whose shell starts in
-/// another one gets the size it will have on screen all the same, so it has
-/// a surface that parses what it prints at once (see
-/// `NiruxShellView.sizeTerminalOffScreen`).
+/// another one, or in a workspace not on screen, gets the size it will have
+/// there all the same, so it has a surface that parses what it prints at
+/// once (see `NiruxShellView.sizeTerminalOffScreen`).
 @MainActor
 final class HiddenSpaceTerminalTests: XCTestCase {
     /// A task its Lead starts while the user views another space.
@@ -38,6 +38,25 @@ final class HiddenSpaceTerminalTests: XCTestCase {
             shell.sideEffects.startRestoredAgent = { column, _, _ in column.startShell(command: "true") }
             XCTAssertTrue(shell.resumeAllDeferredAgents())
             harness.waitUntil("the resumed agent's surface") { column.hasSurface }
+        }
+    }
+
+    /// The same in the space on screen, in a workspace nobody shows: its
+    /// surface waits for no layout.
+    func testAnAgentResumedInAHiddenWorkspaceOfTheSpaceOnScreenGetsASurface() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            shell.addWorkspace(title: "task", cwd: harness.repo, profileID: shell.activeProfileID, activate: false)
+            let task = try XCTUnwrap(shell.workspaces.first { $0.title == "task" })
+            task.addColumn(
+                deferredAgent: DeferredAgentLaunch(launch: .claude(resume: .session("s1"), mode: .default), title: nil, lastStatus: nil),
+                agentUUID: UUID().uuidString, cwd: harness.repo
+            )
+            let column = try XCTUnwrap(task.columns.first(where: \.isAwaitingResume))
+            shell.sideEffects.startRestoredAgent = { column, _, _ in column.startShell(command: "true") }
+            XCTAssertTrue(shell.resumeAllDeferredAgents())
+            harness.waitUntil("the resumed agent's surface") { column.hasSurface }
+            XCTAssertFalse(shell.activeWorkspace === task)
         }
     }
 

@@ -1114,7 +1114,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
         ), enabled: true)) : nil
         harness.shell.addWorkspace(
             title: title, cwd: harness.worktree, profileID: lead.space, workspaceID: workspaceID,
-            missionID: mission?.id, reportsToLead: reports
+            missionID: mission?.id, reportsToLead: reports, activate: false
         )
         let task = try XCTUnwrap(harness.shell.workspaces.first { $0.id == workspaceID })
         let agent = AgentStandIn()
@@ -1501,6 +1501,31 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             XCTAssertTrue(harness.shell.pendingLeadNotices.contains {
                 $0.text.contains("“Reader” went into its prompt, but its agent ended before Enter: it may not have read it")
             }, harness.shell.pendingLeadNotices.map(\.text).joined())
+        }
+    }
+
+    /// An offer Claude Code draws once a long tell is in its box, before its
+    /// Enter: Enter would accept the offer, so there is none, and the sender
+    /// hears what its tell waits for.
+    func testALongTellBesideAnOfferGetsNoEnter() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try harness.makeLead()
+            let message = (1...70).map { "Line \($0): read the file and add up the totals." }.joined(separator: "\n")
+            let task = try reportingTask("Reader", lead: lead, harness: harness)
+            defer { task.agent.remove() }
+            let offer = try RecordedClaudeScreen.named("offer narrow 28")
+            task.hook(.userPromptSubmit)
+            task.hook(.stop)
+            shell.sideEffects.willPressEnter = { pty in
+                if pty === task.column.pty { offer.show(on: pty) }
+            }
+            XCTAssertFalse(try harness.callLeadTool(LeadTools.tell, ["task": "Reader", "message": message], lead: lead).isError)
+            harness.waitUntil("its typing over", timeout: 60) { shell.missionWaits.typing.isEmpty }
+            harness.waitUntil("all of it read") { task.agent.input.contains("\u{1B}[201~") }
+            XCTAssertTrue(task.agent.input.hasSuffix("\u{1B}[201~"), "no Enter")
+            XCTAssertTrue(shell.pendingLeadNotices.contains { $0.text.contains("“Reader” is in its prompt but wasn't sent: Claude Code makes an offer there") },
+                          shell.pendingLeadNotices.map(\.text).joined())
         }
     }
 
@@ -2094,6 +2119,74 @@ final class LeadTaskToolsFlowTests: XCTestCase {
         }
     }
 
+    /// The offer Claude Code may make once its turn is over takes what is
+    /// typed at its prompt: a tell waits for what it draws then, and as long
+    /// as the offer is there, its row and its sender told why.
+    func testATellWaitsOutClaudesOffer() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try harness.makeLead()
+            let task = try reportingTask("Reader", lead: lead, harness: harness)
+            defer { task.agent.remove() }
+            let pty = try XCTUnwrap(task.column.pty)
+            let (prompt, offer) = try (RecordedClaudeScreen.named("narrow 28"), RecordedClaudeScreen.named("offer narrow 28"))
+            let settleTime: TimeInterval = 0.2
+            pty.offerSettleTime = settleTime
+            @MainActor func tell(_ message: String) throws {
+                XCTAssertFalse(try harness.callLeadTool(LeadTools.tell, ["task": "Reader", "message": message], lead: lead).isError)
+            }
+            @MainActor func refusal(afterTurnEnd seconds: TimeInterval) -> AgentPromptRefusal? {
+                let now = pty.agentLastTurnEndedAt + seconds
+                return pty.missionPromptRefusal(runningSince: Date().timeIntervalSince1970, snapshot: ProcessSnapshot(), now: now)
+            }
+
+            XCTAssertFalse(shell.activeWorkspace === task.workspace, "a task nobody has shown")
+            prompt.show(on: pty)
+            task.hook(.userPromptSubmit)
+            try tell("Read this.")
+            task.hook(.stop)
+            XCTAssertEqual(refusal(afterTurnEnd: settleTime / 2), .verdict, "an offer may still draw")
+            XCTAssertNil(refusal(afterTurnEnd: settleTime))
+            XCTAssertTrue(pty.mayPressEnter(after: pty.lastInputAt, for: task.claude, snapshot: ProcessSnapshot()))
+            shell.typeMissionMessages()
+            harness.waitUntil("typed once nothing more draws, without another turn's end") { task.agent.input.contains("Read this.") }
+
+            task.hook(.userPromptSubmit)
+            task.hook(.stop)
+            harness.waitUntil("Claude at rest") { pty.acceptsMissionMessage(runningSince: Date().timeIntervalSince1970, snapshot: ProcessSnapshot()) }
+            let lastInputAt = pty.lastInputAt
+            try tell("At rest.")
+            XCTAssertGreaterThan(pty.lastInputAt, lastInputAt, "typed as it comes: only the turn's end is waited out")
+            harness.waitUntil("typed at rest") { task.agent.input.contains("At rest.") }
+
+            task.hook(.userPromptSubmit)
+            try tell("Then this.")
+            offer.show(on: pty)
+            task.hook(.stop)
+            XCTAssertEqual(refusal(afterTurnEnd: settleTime), .offer)
+            XCTAssertFalse(pty.mayPressEnter(after: pty.lastInputAt, for: task.claude, snapshot: ProcessSnapshot()))
+            XCTAssertTrue(pty.acceptsMissionMessage(runningSince: Date().timeIntervalSince1970, snapshot: ProcessSnapshot(), seenByUser: true),
+                          "the user who looked may type it")
+            @MainActor func check(after seconds: TimeInterval) {
+                shell.missionWaits.checkedAt = nil
+                shell.checkMissionWaits(snapshot: ProcessSnapshot(), now: Date().timeIntervalSince1970 + seconds)
+            }
+            check(after: NiruxShellView.missionMessageStallAge + 1)
+            let row = try XCTUnwrap(shell.missionWaits.shown[task.column.id])
+            XCTAssertTrue(row.line.hasSuffix("· held by an offer of Claude Code's"), row.line)
+            shell.sweepWaitingInstructions(now: Date().timeIntervalSince1970 + MissionEventCLI.instructionHeldNotice + 1, snapshot: ProcessSnapshot())
+            XCTAssertTrue(shell.pendingLeadNotices.contains { $0.text.contains("isn't typed yet: held by an offer of Claude Code's") })
+
+            prompt.show(on: pty)
+            harness.waitUntil("nothing more to draw") {
+                pty.acceptsMissionMessage(runningSince: Date().timeIntervalSince1970, snapshot: ProcessSnapshot())
+            }
+            XCTAssertFalse(task.agent.input.contains("Then this."), task.agent.input)
+            check(after: 2 * NiruxShellView.missionMessageStallAge)
+            harness.waitUntil("typed at the next check") { task.agent.input.contains("Then this.") }
+        }
+    }
+
     /// A tell to a Codex task goes into Codex's own queue, nothing typed:
     /// for the thread its `codex` started with its launch prompt (never one
     /// it runs out of sight), once it says its turn is over. A refusal leaves
@@ -2441,6 +2534,18 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             report(.idle, in: launched.column)
             try tell("Review the export.", to: "Launched agy")
             harness.waitUntil("delivered to the launched worker") { launched.agent.input.contains("Review the export.") }
+
+            // A menu on its screen is no offer of Claude Code's: long enough
+            // to be looked at between paste and Enter, a tell gets its Enter.
+            report(.working, in: launched.column)
+            report(.done, in: launched.column)
+            harness.shell.relayout(animated: false)
+            let menu = try RecordedClaudeScreen.named("offer narrow 28")
+            harness.shell.sideEffects.willPressEnter = { pty in
+                if pty === launched.column.pty { menu.show(on: pty) }
+            }
+            try tell((1...70).map { "Line \($0): read the file and add up the totals." }.joined(separator: "\n"), to: "Launched agy")
+            harness.waitUntil("all of it, then Enter") { launched.agent.input.contains("Line 70:") && launched.agent.input.hasSuffix("\u{1B}[201~\n") }
         }
     }
 

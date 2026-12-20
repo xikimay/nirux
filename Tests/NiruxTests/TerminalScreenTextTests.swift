@@ -31,6 +31,11 @@ final class TerminalScreenTextTests: XCTestCase {
         try await waitUntil("row 300", timeout: 10) { session.readViewportText()?.contains("row 300 ") == true }
         XCTAssertFalse(session.readViewportText()?.contains("row 1 ") ?? true)
 
+        _ = terminal.performBindingAction("scroll_to_top")
+        try await waitUntil("the top scrolled into view", timeout: 10) { session.readViewportText()?.contains("row 1 ") == true }
+        let drawnOn = try XCTUnwrap(TerminalScreenText.activeScreen(session))
+        XCTAssertTrue(drawnOn.contains("row 300 ") && !drawnOn.contains("row 1 "), drawnOn)
+
         let read = await Self.readOffMain(session)
         let text = try XCTUnwrap(read)
         XCTAssertEqual(text.split(separator: "\n").map(String.init), lines)
