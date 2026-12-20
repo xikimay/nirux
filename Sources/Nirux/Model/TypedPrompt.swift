@@ -39,7 +39,9 @@ enum TypedPromptSanitizer {
     /// `text` with what a terminal would read as a key left out: tabs and
     /// line feeds kept, a carriage return (alone or before a line feed)
     /// made a line feed, every other C0 control, DEL and C1 control
-    /// dropped. Nothing in it can end a bracketed paste.
+    /// dropped. Nothing in it can end a bracketed paste. Marks of the text's
+    /// direction go too: at the first Enter, Claude Code (2.1.353) only
+    /// removes them.
     static func filtered(_ text: String) -> String {
         var result = String.UnicodeScalarView()
         var previousWasCarriageReturn = false
@@ -54,7 +56,7 @@ enum TypedPromptSanitizer {
             case 0x0D:
                 result.append("\n")
                 previousWasCarriageReturn = true
-            case 0x20...0x7E, 0xA0...0x10FFFF:
+            case 0x20...0x7E, 0xA0...0x10FFFF where !scalar.properties.isBidiControl:
                 result.append(scalar)
             default:
                 continue
