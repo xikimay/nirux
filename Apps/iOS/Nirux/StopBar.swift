@@ -71,7 +71,7 @@ struct StopBar: View {
 extension TaskList {
     /// The Stop an agent of the home shows: asked, or done. An alert says the others.
     func shownStop(_ agent: AgentRow) -> AgentStop.State? {
-        agent.task.flatMap(askedStop).flatMap { [.requested, .stopped].contains($0) ? $0 : nil }
+        agent.task.flatMap { askedStop($0) }.flatMap { [.requested, .stopped].contains($0) ? $0 : nil }
     }
 }
 

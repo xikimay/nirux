@@ -110,8 +110,9 @@ extension TaskList {
     }
 
     /// What became of the Stop asked from this iPhone.
-    func askedStop(_ task: NiruxCloud.TaskSummary) -> AgentStop.State? {
-        stops[task.id] == nil ? nil : stopState(in: task.id, status: Self.status(task), history: ThreadHistory(journal(of: task)))
+    func askedStop(_ task: NiruxCloud.TaskSummary, evenRead: Bool = false) -> AgentStop.State? {
+        guard stops[task.id] != nil else { return nil }
+        return stopState(in: task.id, status: Self.status(task), history: ThreadHistory(journal(of: task)), evenRead: evenRead)
     }
 
     private func isFresh(_ offer: NiruxCloud.DirectTurn) -> Bool {
@@ -120,12 +121,12 @@ extension TaskList {
     }
 
     /// What to say of the last Stop, from here or from another phone.
-    func stopState(in task: String, status: NiruxCloud.Status?, history: ThreadHistory) -> AgentStop.State? {
+    func stopState(in task: String, status: NiruxCloud.Status?, history: ThreadHistory, evenRead: Bool = false) -> AgentStop.State? {
         let turn = tasks.first { $0.id == task }?.directInterruptV1
         let asked = stops[task]
         let own = asked.flatMap { asked -> AgentStop.State? in
             let state = asked.outcome(in: history)
-            if state.isBrief, outcomes[asked.id]?.isRead == true { return nil }
+            if !evenRead, state.isBrief, outcomes[asked.id]?.isRead == true { return nil }
             if state == .unconfirmed, turn?.turn == asked.offer.turn { return state }
             if history.interrupts[asked.id]?.isFinal == true, history.stop?.id != asked.id { return nil }
             return asked.stands(state, while: turn?.turn, ended: turn == nil && status != .working) ? state : nil
@@ -138,7 +139,9 @@ extension TaskList {
         let offers = stopOffer(task, status: status, history: history) != nil
         if offers, [.stopped, .resumed, .returned].contains(state) { return nil }
         guard let seen = outcomes[last.id] else { return state }
-        return seen.isRead && (offers || state.isBrief) || turn.map { $0.turn != seen.turn } == true ? nil : state
+        if let turn, turn.turn != seen.turn { return nil }
+        let holds = !offers && !state.isBrief && (status == .working || [.stopped, .returned].contains(state))
+        return seen.isRead && !holds ? nil : state
     }
 
     /// The turn the server names now, without waiting for the journals a whole load reads.
@@ -171,20 +174,20 @@ extension TaskList {
         }
         let moved = AgentStop.State.failed(String(localized: "The conversation changed. Check the Mac before sending."))
         var offer = offer
-        if readAt.map({ Date.now.timeIntervalSince($0) > 10 }) ?? true {
-            do {
-                guard let row = try await readRow(of: task) else { return settle(moved) }
-                guard let current = row.directInterruptV1, current.turn == offer.turn else {
-                    refresh(after: activation)
-                    // Why: a Mac can stop naming a turn that still runs.
-                    let isOver = row.directInterruptV1 != nil || [.idle, .stopped].contains(Self.status(row))
-                    return settle(isOver ? .refused(.turnOver) : .failed(String(localized: "Your Mac no longer offers to stop this turn. Check there.")))
-                }
-                offer = current
-                if stops[task]?.id == id { stops[task]?.offer = current }
-            } catch {
-                return settle(.failed(reading(error)))
+        let isOld = readAt.map { Date.now.timeIntervalSince($0) > 10 } ?? true
+        do {
+            // Why: a menu left open keeps the offer it opened with.
+            guard let row = isOld ? try await readRow(of: task) : tasks.first(where: { $0.id == task }) else { return settle(moved) }
+            guard let current = row.directInterruptV1, current.turn == offer.turn else {
+                refresh(after: activation)
+                // Why: a Mac can stop naming a turn that still runs.
+                let isOver = row.directInterruptV1 != nil || [.idle, .stopped].contains(Self.status(row))
+                return settle(isOver ? .refused(.turnOver) : .failed(String(localized: "Your Mac no longer offers to stop this turn. Check there.")))
             }
+            offer = current
+            if stops[task]?.id == id { stops[task]?.offer = current }
+        } catch {
+            return settle(.failed(reading(error)))
         }
         let deadline = Date.now.addingTimeInterval(40)
         var (reached, claims, why) = (false, 0, "")

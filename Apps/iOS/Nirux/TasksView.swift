@@ -209,7 +209,7 @@ struct TasksView: View {
             .onChange(of: opened, initial: true) { _, ring in openRing(ring) }
             .onChange(of: path) {
                 if let route = path.last { list.didOpen(route) }
-                waitingStops.removeAll { $0.task == path.last?.id }
+                waitingStops.removeAll { $0.task.id == path.last?.id }
                 if let task = opening?.task, !path.contains(where: { $0.id == task }) { opening = nil }
             }
             .onChange(of: list.startedTask, initial: true) { _, task in
@@ -462,22 +462,27 @@ struct TasksView: View {
     }
 
     private struct StopNotice {
-        let task: String
+        let task: NiruxCloud.TaskSummary
         let stop: UUID?
+        let agent: String
         let state: AgentStop.State
-        let title: String
-        let detail: String
     }
 
     // Why: an alert doesn't open under a sheet, and another thread is no place for it.
-    private var isCovered: Bool { !path.isEmpty || panel != nil || reviewing != nil }
+    private var isCovered: Bool { !path.isEmpty || panel != nil || reviewing != nil || phone.notice != nil }
 
     private var stopTitle: String {
-        stopped.count > 1 ? String(localized: "Stops to check") : stopped.first?.title ?? ""
+        stopped.count > 1 ? String(localized: "Stops to check") : stopped.first.map(title) ?? ""
     }
 
     private var stopDetail: String {
-        stopped.count > 1 ? stopped.map { "\($0.title)\n\($0.detail)" }.joined(separator: "\n\n") : stopped.first?.detail ?? ""
+        stopped.count > 1 ? stopped.map { "\(title($0))\n\(detail($0))" }.joined(separator: "\n\n") : stopped.first.map(detail) ?? ""
+    }
+
+    private func title(_ notice: StopNotice) -> String { "\(notice.agent) · \(notice.state.title)" }
+
+    private func detail(_ notice: StopNotice) -> String {
+        notice.state.detail(notice.agent, answersHere: list.asksPermission(notice.task))
     }
 
     private func show(_ notices: [StopNotice]) {
@@ -487,11 +492,13 @@ struct TasksView: View {
         (showsStop, holdsStops) = (true, true)
     }
 
-    /// Those whose agent didn't move on from them since.
+    /// As they stand now, without those whose agent moved on since.
     private func showWaitingStops() {
         guard !isCovered, !holdsStops else { return }
-        show(waitingStops.filter { notice in
-            list.stops[notice.task]?.id == notice.stop && list.tasks.first { $0.id == notice.task }.flatMap(list.askedStop) == notice.state
+        show(waitingStops.compactMap { notice in
+            guard list.stops[notice.task.id]?.id == notice.stop, let task = list.tasks.first(where: { $0.id == notice.task.id }),
+                  let state = list.askedStop(task, evenRead: true), state != .stopped else { return nil }
+            return StopNotice(task: task, stop: notice.stop, agent: notice.agent, state: state)
         })
         waitingStops = []
     }
@@ -505,8 +512,7 @@ struct TasksView: View {
             if state == .stopped {
                 AccessibilityNotification.Announcement("\(agent.title). \(state.title)").post()
             } else {
-                let notice = StopNotice(task: task.id, stop: list.stops[task.id]?.id, state: state, title: "\(agent.title) · \(state.title)",
-                                        detail: state.detail(agent.title, answersHere: list.asksPermission(task)))
+                let notice = StopNotice(task: task, stop: list.stops[task.id]?.id, agent: agent.title, state: state)
                 if isCovered || holdsStops { waitingStops.append(notice) } else { show([notice]) }
             }
         }

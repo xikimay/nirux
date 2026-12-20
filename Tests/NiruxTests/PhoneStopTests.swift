@@ -125,11 +125,11 @@ final class PhoneStopTests: XCTestCase {
         server.receipts = [.init(#""state":"interrupted""#)]
         try await stop(list)
         XCTAssertFalse(offered(), "a second Escape could reach something else")
-        XCTAssertEqual(list.tasks.first.flatMap(list.askedStop), .stopped)
+        XCTAssertEqual(list.tasks.first.flatMap { list.askedStop($0) }, .stopped)
         server.turn = UUID()
         try await reload(list)
         XCTAssertTrue(offered())
-        XCTAssertNil(list.tasks.first.flatMap(list.askedStop))
+        XCTAssertNil(list.tasks.first.flatMap { list.askedStop($0) })
         server.turn = nil
         try await reload(list)
         XCTAssertFalse(offered())
@@ -343,6 +343,7 @@ final class PhoneStopTests: XCTestCase {
         let id = try XCTUnwrap(list.stops["a"]?.id)
         list.outcomes[id]?.isRead = true
         XCTAssertNil(shown(list))
+        XCTAssertEqual(list.tasks.first.flatMap { list.askedStop($0, evenRead: true) }, .refused(.turnOver), "the home may not have said it yet")
     }
 
     func testAnOldOutcomeFromAnotherPhoneDoesNotStayBesideTheButton() async throws {
@@ -356,6 +357,20 @@ final class PhoneStopTests: XCTestCase {
         server.turn = nil
         try await reload(list)
         XCTAssertEqual(shown(list), .unconfirmed, "nothing can be stopped: the doubt stays said")
+        server.status = "idle"
+        try await reload(list)
+        XCTAssertNil(shown(list))
+    }
+
+    func testAMenuLeftOpenSendsTheOfferTheListHasNow() async throws {
+        let list = try await list()
+        let opened = try XCTUnwrap(offer(list))
+        server.seenAt = StopServer.time(-1)
+        try await reload(list)
+        server.receipts = [.init(#""state":"interrupted""#)]
+        await list.stopTurn(opened, in: "a")
+        XCTAssertEqual(server.asked.first?["seenAt"], server.seenAt)
+        XCTAssertNotEqual(opened.seenAt, server.seenAt)
     }
 
     func testATurnTheMacNoLongerNamesIsNotSaidToBeOver() async throws {
