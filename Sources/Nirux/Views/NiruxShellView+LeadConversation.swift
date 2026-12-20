@@ -24,8 +24,8 @@ final class LeadConversations {
         let line: UUID
         var through = Date().timeIntervalSince1970
         var codexInputs: [String] = []
-        /// Codex was in a turn when sharing began: what it answers to a prompt
-        /// from before stays on the Mac.
+        /// Codex is still in the turn it was in when sharing began: what it
+        /// answers to a prompt from before stays on the Mac.
         var beganInTurn = false
         let cancelled = OSAllocatedUnfairLock(initialState: false)
         var withdrawal: Withdrawal
@@ -205,6 +205,8 @@ extension NiruxShellView {
         guard let share = cloudJournalCenter.leads.active[task.profileID],
               case .foreground(let column, let pty, let front)? = cloudAgent(in: task, snapshot: snapshot),
               front.instance == share.destination.process else { return }
+        // Codex tells no end of a turn stopped with Esc.
+        if pty.agentTurnInterruptedAt > share.through, !pty.saysItsTurnRuns(front) { share.beganInTurn = false }
         let turn = cloudTurnEnd(of: column, pty: pty, foreground: front, snapshot: snapshot)
         let stop = turn.map { Self.cloudTurnStop($0.at) }
         let waits = stop.flatMap { $0 == share.question ? [NiruxCloud.Runner.Stop(name: $0)] : nil } ?? []

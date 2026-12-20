@@ -1047,6 +1047,44 @@ final class CloudJournalFlowTests: XCTestCase {
     /// Sharing begins during a turn, and the phone's message comes during its last answer.
     func testLeadCodexTakesAMessageIntoItsTurnAndSharesItsReply() throws {
         let words = "CI failed on PR #12: why?"
+        try withSharedLeadCodexAtWork { harness, column, cloud, printer, ends in
+            let pty = try XCTUnwrap(column.pty)
+            pty.codexPatience = 5
+            cloud.directText = words
+            sync(harness, until: "typed in its turn") { cloud.outcomes == ["delivered"] }
+            harness.waitUntil("its Enter") { printer.received == "\u{1B}[200~\(words) \u{1B}[201~\n" }
+            XCTAssertEqual(cloud.checks, 2)
+            try ends("Typed before sharing", "Private.")
+            try ends(words, "Checked.")
+            pty.sendRaw("\r")
+            try ends(MissionPromptText.prefix + " Done.", "Noted.")
+            pty.sendRaw("\r")
+            try ends("Typed on the Mac", "Typed.")
+            sync(harness, until: "the last reply on the phone") { cloud.entries.contains { $0.fields["text"] as? String == "Typed." } }
+            let shared = cloud.entries.compactMap { $0.fields["text"] as? String }
+            XCTAssertEqual(shared.filter { ["Private.", "Checked.", "Noted.", "Typed."].contains($0) }, ["Checked.", "Typed."])
+        }
+    }
+
+    /// Codex tells no end of a turn stopped with Esc: the next one is another.
+    func testLeadCodexSharesTheTurnAfterAStoppedOne() throws {
+        try withSharedLeadCodexAtWork { harness, column, cloud, printer, ends in
+            let pty = try XCTUnwrap(column.pty)
+            pty.sendRaw("\u{1B}")
+            try printer.say(AgentPrinter.status("state=idle:app=codex"))
+            harness.waitUntil("its turn over") { pty.foregroundProcess(snapshot: ProcessSnapshot()).map(pty.saysItsTurnRuns) == false }
+            let polls = cloud.polls
+            sync(harness, until: "a heartbeat") { cloud.polls > polls }
+            pty.sendRaw("Go on\r")
+            try ends("Go on", "Going on.")
+            sync(harness, until: "its reply on the phone") { cloud.entries.contains { $0.fields["text"] as? String == "Going on." } }
+        }
+    }
+
+    /// A shared Codex Lead that worked when sharing began; `ends` ends a turn on an input with a reply.
+    private func withSharedLeadCodexAtWork(
+        _ body: (UIFlowHarness, ColumnState, JournalCloud, AgentPrinter, _ ends: @MainActor (_ input: String, _ reply: String) throws -> Void) throws -> Void
+    ) throws {
         let printer = AgentPrinter(folder: try temporaryFolder("nirux-mid-turn"))
         let rollout = RolloutFile(in: try rolloutFolder(), startedAt: "12-00-00")
         let command = try rollout.held() + "; " + printer.command(named: "codex", arguments: "Review")
@@ -1059,28 +1097,13 @@ final class CloudJournalFlowTests: XCTestCase {
             }
         }
         try withSharedLead(.codex, command: command, thread: rollout.thread, beforeSharing: works) { harness, _, column, cloud, _ in
-            let pty = try XCTUnwrap(column.pty)
-            pty.codexPatience = 5
-            cloud.directText = words
-            sync(harness, until: "typed in its turn") { cloud.outcomes == ["delivered"] }
-            harness.waitUntil("its Enter") { printer.received == "\u{1B}[200~\(words) \u{1B}[201~\n" }
-            XCTAssertEqual(cloud.checks, 2)
-            @MainActor func ends(_ input: String, saying reply: String) throws {
+            try body(harness, column, cloud, printer) { input, reply in
+                let front = try XCTUnwrap(column.pty?.foregroundProcess(snapshot: harness.shownReading()))
                 let event = try XCTUnwrap(AgentHookEvent(kind: .codex, payload: [
                     "type": "agent-turn-complete", "thread-id": rollout.thread, "input-messages": ["Review", input], "last-assistant-message": reply
-                ], env: ["NIRUX_AGENT_UUID": try XCTUnwrap(column.agentUUID)], now: Date().timeIntervalSince1970,
-                   emitterProcess: try XCTUnwrap(pty.foregroundProcess(snapshot: harness.shownReading())).instance))
+                ], env: ["NIRUX_AGENT_UUID": try XCTUnwrap(column.agentUUID)], now: Date().timeIntervalSince1970, emitterProcess: front.instance))
                 harness.shell.applyAgentHookEvents([try XCTUnwrap(AgentHookCenter.shared.dispatch(event))])
             }
-            try ends("Typed before sharing", saying: "Private.")
-            try ends(words, saying: "Checked.")
-            pty.sendRaw("\r")
-            try ends(MissionPromptText.prefix + " Done.", saying: "Noted.")
-            pty.sendRaw("\r")
-            try ends("Typed on the Mac", saying: "Typed.")
-            sync(harness, until: "the last reply on the phone") { cloud.entries.contains { $0.fields["text"] as? String == "Typed." } }
-            let shared = cloud.entries.compactMap { $0.fields["text"] as? String }
-            XCTAssertEqual(shared.filter { ["Private.", "Checked.", "Noted.", "Typed."].contains($0) }, ["Checked.", "Typed."])
         }
     }
 

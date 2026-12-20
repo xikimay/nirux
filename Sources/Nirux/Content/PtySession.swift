@@ -665,11 +665,8 @@ final class PtySession: @unchecked Sendable {
         defer { close(fd) }
         let group = getpgid(process.pid)
         guard group > 0, tcgetpgrp(fd) == group else { return false }
-        let flags = fcntl(fd, F_GETFL)
-        guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else { return false }
-        defer { _ = fcntl(fd, F_SETFL, flags) }
         var enter: UInt8 = 13
-        guard write(fd, &enter, 1) == 1 else { return false }
+        guard state.withoutBlocking(fd, { write(fd, &enter, 1) }) == 1 else { return false }
         state.machine.notePromptFromUser()
         state.noteTypedInput(Data([enter]))
         state.machine.noteUserInput(now: state.now)
@@ -899,8 +896,8 @@ final class PtySession: @unchecked Sendable {
     var midTurnPause: TimeInterval = 0.15
     /// How long Enter may still follow that text, its prompt slow to show it.
     var midTurnPatience: TimeInterval = 5
-    /// The same for Codex, which shows a dialog that opens behind its prompt
-    /// only 1 s after the last key.
+    /// The same for Codex, the server's check included: a dialog that opens
+    /// behind its prompt shows 1 s after the last key, and Enter approves it.
     var codexPatience: TimeInterval = 0.8
 
     /// Whether `front`, an agent in the middle of a turn, may be typed to: it
@@ -1723,10 +1720,27 @@ private final class PtyState: @unchecked Sendable {
     /// program takes no input: the main thread may wait for the read queue.
     func writeToPty(_ data: Data, isReply: Bool = false) {
         machine.noteUserInput(now: now)
-        guard ptyFd >= 0, !isReply || isReady(to: POLLOUT) else { return }
+        guard ptyFd >= 0 else { return }
         data.withUnsafeBytes { buf in
             guard let ptr = buf.baseAddress else { return }
-            _ = write(ptyFd, ptr, buf.count)
+            if isReply {
+                _ = withoutBlocking(ptyFd) { write(ptyFd, ptr, buf.count) }
+            } else {
+                _ = write(ptyFd, ptr, buf.count)
+            }
+        }
+    }
+
+    private let blockingChange = NSLock()
+
+    /// `body`, a write to `fd`, returns at once. One at a time: the flag is
+    /// the terminal's, whatever the descriptor.
+    func withoutBlocking<T>(_ fd: Int32, _ body: () -> T) -> T? {
+        blockingChange.withLock {
+            let flags = fcntl(fd, F_GETFL)
+            guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else { return nil }
+            defer { _ = fcntl(fd, F_SETFL, flags) }
+            return body()
         }
     }
 
@@ -1815,21 +1829,21 @@ private final class PtyState: @unchecked Sendable {
 
     func readWritten(into session: InMemoryTerminalSession) -> Bool {
         for _ in 0..<32 {
-            guard isReady(to: POLLIN) else { return true }
+            guard isReadable else { return true }
             readFromPty(into: session)
         }
-        return !isReady(to: POLLIN)
+        return !isReadable
     }
 
-    /// The terminal gives (`POLLIN`) or takes (`POLLOUT`) at once, its end included.
-    private func isReady(to event: Int32) -> Bool {
-        var ready = pollfd(fd: ptyFd, events: Int16(event), revents: 0)
+    /// Output waits, or the end of it.
+    private var isReadable: Bool {
+        var ready = pollfd(fd: ptyFd, events: Int16(POLLIN), revents: 0)
         return ptyFd >= 0 && poll(&ready, 1, 0) > 0
     }
 
     func readFromPty(into session: InMemoryTerminalSession) {
         // The read source's turn may come once `readWritten` took it all: `read` would block.
-        guard isReady(to: POLLIN) else { return }
+        guard isReadable else { return }
         withUnsafeTemporaryAllocation(byteCount: 8192, alignment: 1) { buffer in
             let bytesRead = read(ptyFd, buffer.baseAddress, buffer.count)
             if bytesRead < 0, errno == EAGAIN || errno == EINTR { return }
