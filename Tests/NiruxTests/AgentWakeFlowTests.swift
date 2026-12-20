@@ -1194,7 +1194,8 @@ final class AgentWakeFlowTests: XCTestCase {
                 XCTAssertTrue(try mailbox.post(.init(id: id, text: "Where do you stand?", postedAt: wokeAt - 2, transcriptOffset: nil), to: conversation))
                 XCTAssertEqual(try mailbox.claim(conversation, at: claimedAt).map(\.id), [id])
             }
-            kept.pty.noteInterruptIgnored(promptAt: try XCTUnwrap(kept.pty.sendInterrupt()))
+            let front = try XCTUnwrap(kept.pty.foregroundProcess(snapshot: harness.shownReading()))
+            kept.pty.noteInterruptIgnored(promptAt: try XCTUnwrap(kept.pty.sendInterrupt(keepingInFront: front.instance)))
             try hook(.stop, of: column, in: harness.shell, saying: "Both quotes are in.", at: endedAt)
             let found = AgentLast(at: wokeAt, state: .unread, words: "Both quotes are in")
             harness.waitUntil("what it found") { kept.task.last == found }
@@ -1209,7 +1210,8 @@ final class AgentWakeFlowTests: XCTestCase {
         try UIFlowHarness.run { harness in
             let (kept, column, writer, wokeAt) = try typedWake(harness)
             let sentAt = Date()
-            let promptAt = try XCTUnwrap(kept.pty.sendInterrupt())
+            let front = try XCTUnwrap(kept.pty.foregroundProcess(snapshot: harness.shownReading()))
+            let promptAt = try XCTUnwrap(kept.pty.sendInterrupt(keepingInFront: front.instance))
             let shown = Date(timeInterval: 1, since: sentAt).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
             let transcript = harness.root + "/kept.jsonl"
             try (#"{"type":"user","timestamp":"\#(shown)","message":{"role":"user","content":"[Request interrupted by user]"}}"# + "\n")

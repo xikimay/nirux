@@ -146,11 +146,12 @@ final class PtySession: @unchecked Sendable {
         return state.machine.interruptRefusal(foreground: foregroundProcess(snapshot: snapshot))
     }
 
-    /// Esc, as the key, but no draft (see `noteInterruptSent`): the prompt
-    /// whose turn it interrupts.
-    func sendInterrupt() -> TimeInterval? {
-        guard let promptAt = state.machine.noteInterruptSent(now: state.now.timeIntervalSince1970) else { return nil }
-        state.writeToPty(Data([0x1B]))
+    /// Esc, as the key, but no draft (see `noteInterruptSent`), into the turn
+    /// of `process` while it is in front: the prompt whose turn it interrupts.
+    func sendInterrupt(keepingInFront process: ProcessInstance) -> TimeInterval? {
+        guard let promptAt = state.machine.lastPromptAt, press(0x1B, keepingInFront: process) else { return nil }
+        state.machine.noteUserInput(now: state.now)
+        state.machine.noteInterruptSent(now: state.now.timeIntervalSince1970)
         return promptAt
     }
 
@@ -471,7 +472,7 @@ final class PtySession: @unchecked Sendable {
         else { return .notSilent }
         let plan = silentInterruptPlan(foreground: foreground)
         if case .refused(let refusal) = plan { return .refused(refusal) }
-        guard let promptAt = sendInterrupt() else { return .refused(.notWorking) }
+        guard let foreground, let promptAt = sendInterrupt(keepingInFront: foreground.instance) else { return .refused(.notWorking) }
         guard plan == .givesBackPrompt else { return .stopping(promptAt: promptAt) }
         _ = state.machine.noteInterrupted(promptAt: promptAt, now: now)
         state.machine.notePromptGivenBack(now: now)
@@ -660,7 +661,17 @@ final class PtySession: @unchecked Sendable {
 
     @discardableResult
     func submitPastedPrompt(keepingInFront process: ProcessInstance) -> Bool {
-        // The prompt check applies now. A full input queue leaves Enter to the user.
+        let enter: UInt8 = 13
+        guard press(enter, keepingInFront: process) else { return false }
+        state.machine.notePromptFromUser()
+        state.noteTypedInput(Data([enter]))
+        state.machine.noteUserInput(now: state.now)
+        return true
+    }
+
+    /// One key, only if `process` is in front as it is written and the
+    /// terminal takes it at once.
+    private func press(_ key: UInt8, keepingInFront process: ProcessInstance) -> Bool {
         guard !hasExited, !isPasting, !dialogWaitsForKeys, let fd = state.duplicateDescriptor() else { return false }
         defer { close(fd) }
         let group = getpgid(process.pid)
@@ -668,12 +679,7 @@ final class PtySession: @unchecked Sendable {
         let flags = fcntl(fd, F_GETFL)
         guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else { return false }
         defer { _ = fcntl(fd, F_SETFL, flags) }
-        var enter: UInt8 = 13
-        guard write(fd, &enter, 1) == 1 else { return false }
-        state.machine.notePromptFromUser()
-        state.noteTypedInput(Data([enter]))
-        state.machine.noteUserInput(now: state.now)
-        return true
+        return withUnsafeBytes(of: key) { write(fd, $0.baseAddress, 1) } == 1
     }
 
     /// A long paste is still being written: anything typed now would land

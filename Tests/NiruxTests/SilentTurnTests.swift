@@ -207,7 +207,7 @@ final class SilentTurnTests: XCTestCase {
 
     func testAnEscNiruxSendsIsAnInterruptToo() {
         promptIn()
-        XCTAssertNotNil(machine.noteInterruptSent(now: t0 + 5))
+        machine.noteInterruptSent(now: t0 + 5)
         XCTAssertFalse(isSilent(), "the Lead's interrupt_task, or the Interrupt button")
     }
 

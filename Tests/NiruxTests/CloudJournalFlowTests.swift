@@ -3739,6 +3739,17 @@ final class DirectMidTurnFlowTests: XCTestCase {
         turn.harness.waitUntil("its end: \(why)") { turn.box?.busy == false }
     }
 
+    /// Nirux's Esc, as its Enter, goes only to the agent it was for.
+    func testEscGoesToNoOtherProgram() throws {
+        try withClaudeAtWork { turn in
+            XCTAssertNotNil(turn.pty.sendInterrupt(keepingInFront: turn.front.instance))
+            turn.harness.waitUntil("the Esc read") { turn.received.hasSuffix("\u{1B}") }
+            XCTAssertEqual(kill(turn.front.instance.pid, SIGSTOP), 0)
+            turn.harness.waitUntil("its shell in front") { turn.pty.foregroundProcess(snapshot: turn.harness.shownReading())?.name != "claude" }
+            XCTAssertNil(turn.pty.sendInterrupt(keepingInFront: turn.front.instance))
+        }
+    }
+
     /// Typed is not read: the phone hears "read" when Claude's transcript
     /// shows it, and only then may the next message go.
     func testAMessageGoesIntoTheTurnAndTheNextOnceClaudeReadIt() throws {

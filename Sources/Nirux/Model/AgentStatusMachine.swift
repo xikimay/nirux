@@ -1286,14 +1286,12 @@ struct AgentStatusMachine {
 
     /// Nirux pressed Esc in the turn: no draft (`interruptRefusal` vouched
     /// the box stays empty), but it closes a question dialog as the key
-    /// does. The prompt whose turn it interrupts.
-    mutating func noteInterruptSent(now: TimeInterval) -> TimeInterval? {
-        guard let lastPromptAt else { return nil }
+    /// does.
+    mutating func noteInterruptSent(now: TimeInterval) {
         interruptSentAt = now
         lastCancelKeyAt = now
         turnInterruptedAt = now
         turnStoppedAt = now
-        return lastPromptAt
     }
 
     /// Nirux's Esc gave a prompt Claude hadn't answered back to its box: a
