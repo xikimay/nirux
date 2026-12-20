@@ -14,7 +14,7 @@ struct TasksView: View {
     @State private var panel: Panel?
     @State private var renaming = false
     @State private var showsStop = false
-    @State private var stopped: (title: String, detail: String)?
+    @State private var stopped: (task: NiruxCloud.TaskSummary, title: String, detail: String, waited: Bool)?
     @State private var name = ""
     @State private var path: [SessionRoute]
     /// The wait to show once its task opens, while that task is open.
@@ -450,8 +450,13 @@ struct TasksView: View {
 
     // Why: an alert doesn't open under a sheet, and another thread is no place for it.
     private var presentsStop: Binding<Bool> {
-        Binding { showsStop && path.isEmpty && panel == nil && reviewing == nil } set: { showsStop = $0 }
+        Binding {
+            // One that had to wait may speak of a turn that is over.
+            showsStop && !isCovered && stopped.map { !$0.waited || list.askedStop($0.task) != nil } == true
+        } set: { showsStop = $0 }
     }
+
+    private var isCovered: Bool { !path.isEmpty || panel != nil || reviewing != nil }
 
     /// The portrait shows a Stop that worked; anything else needs its reason.
     private func stop(_ agent: AgentRow, _ turn: NiruxCloud.DirectTurn) {
@@ -462,7 +467,8 @@ struct TasksView: View {
             if state == .stopped {
                 AccessibilityNotification.Announcement("\(agent.title). \(state.title)").post()
             } else {
-                stopped = ("\(agent.title) · \(state.title)", state.detail(agent.title, answersHere: list.asksPermission(task)))
+                let detail = state.detail(agent.title, answersHere: list.asksPermission(task))
+                stopped = (task, "\(agent.title) · \(state.title)", detail, waited: isCovered)
                 showsStop = true
             }
         }
@@ -476,6 +482,9 @@ struct TasksView: View {
                                activity: list.activity(agent),
                                step: agent.task.flatMap { list.digests[$0.id]?.steps.last }, animates: moves)
                     Spacer(minLength: 4)
+                    if let stop = list.shownStop(agent) {
+                        Label(stop.title, systemImage: stop.symbol).labelStyle(.iconOnly).font(.subheadline)
+                    }
                     if let task = agent.task {
                         SessionMarks(list: list, task: task)
                     } else {

@@ -114,8 +114,9 @@ extension TaskList {
         let turn = tasks.first { $0.id == task }?.directInterruptV1
         let asked = stops[task]
         let own = asked.flatMap { asked -> AgentStop.State? in
-            if history.interrupts[asked.id]?.isFinal == true, history.stop?.id != asked.id { return nil }
             let state = asked.outcome(in: history)
+            if state == .unconfirmed, turn?.turn == asked.offer.turn { return state }
+            if history.interrupts[asked.id]?.isFinal == true, history.stop?.id != asked.id { return nil }
             return asked.stands(state, while: turn?.turn, ended: turn == nil && status != .working) ? state : nil
         }
         guard let last = history.stop, last.id != asked?.id, !last.isFinal || own == nil || own == .refused(.alreadyAsked) else { return own }
@@ -140,7 +141,8 @@ extension TaskList {
     /// Asks once, then asks where it stands until the server or the journal knows. Nil once this Stop is nobody's here.
     @discardableResult
     func stopTurn(_ offer: NiruxCloud.DirectTurn, in task: String) async -> AgentStop.State? {
-        guard let activation = notes.activation, stops[task]?.state != .requested else { return nil }
+        let running = stops[task]?.outcome(in: ThreadHistory(journals[task] ?? []))
+        guard let activation = notes.activation, running != .requested else { return nil }
         let visit = visits[task]
         let id = UUID()
         stops[task] = AgentStop(id: id, offer: offer)

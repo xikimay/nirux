@@ -68,7 +68,17 @@ struct StopBar: View {
     private var detail: String? { state?.detail(agent, answersHere: answersHere) }
 }
 
+extension TaskList {
+    /// The Stop an agent of the home shows: asked, or done. An alert says the others.
+    func shownStop(_ agent: AgentRow) -> AgentStop.State? {
+        agent.task.flatMap(askedStop).flatMap { [.requested, .stopped].contains($0) ? $0 : nil }
+    }
+}
+
 extension AgentStop.State {
+    /// Beside an agent of the home.
+    var symbol: String { self == .requested ? "hourglass" : "stop.fill" }
+
     var title: String {
         switch self {
         case .requested: String(localized: "Stop requested…")

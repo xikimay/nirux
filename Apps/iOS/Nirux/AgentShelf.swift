@@ -194,7 +194,7 @@ struct AgentShelf: View {
     private func member(_ agent: AgentRow, horizontal: Bool, side: CGFloat) -> some View {
         let activity = list.activity(agent)
         let readOnly = agent.isLead && agent.task.flatMap { list.destination($0.id) } == nil
-        let stopping = agent.task.flatMap(list.askedStop).flatMap { [.requested, .stopped].contains($0) ? $0 : nil }
+        let stopping = list.shownStop(agent)
         let layout = horizontal ? AnyLayout(HStackLayout(spacing: 13)) : AnyLayout(VStackLayout(spacing: 6))
         // Why: in the single List row that holds the agents, a contextMenu never opens.
         return Menu {
@@ -206,7 +206,7 @@ struct AgentShelf: View {
                     .accessibilityHidden(true)
                     .overlay(alignment: .bottomTrailing) {
                         if activity == .asking { mark("bubble.left.fill", Text("Needs you"), .orange) }
-                        else if let stopping { mark(stopping == .requested ? "hourglass" : "stop.fill", Text(stopping.title), .white) }
+                        else if let stopping { mark(stopping.symbol, Text(stopping.title), .white) }
                         else if agent.task == nil { mark("lock.fill", Text("Profile only"), .white) }
                         else if readOnly { mark("book.closed.fill", Text("Read-only"), .white) }
                         else if activity == .working { mark("waveform", Text("Working"), .mint) }
