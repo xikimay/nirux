@@ -139,9 +139,9 @@ extension NiruxShellView {
             guard let phone = choose(phones, intended.space.name, server) else { return nil }
             guard phones.contains(phone) else { return "Pairing changed. Choose a paired iPhone again." }
             try current()
-            let checked = try await client.device(phone.id)
+            let checked = Self.leadPhones(try await client.devices())
             try current()
-            guard checked == phone, checked.state == .approved else { return "Pairing changed. Choose a paired iPhone again." }
+            guard checked.contains(phone) else { return "Pairing changed. Choose a paired iPhone again." }
             let presence = try center.presence[server] ?? CloudPresence(server: server)
             center.presence[server] = presence
             let secret = try presence.leadSecret()

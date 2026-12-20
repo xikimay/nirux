@@ -1009,12 +1009,21 @@ extension CloudJournalFlowTests {
             cloud.leadTask = "task_fiction00002"
             var finished = false
             Task {
-                cloud.confirmedDevice = first.scope.access.deviceId
-                let refused = await shell.shareLead(in: lead.profileID, server: Self.server) { phones, _, _ in phones.first }
-                XCTAssertNotNil(refused)
-                XCTAssertNil(lead.cloudJournal)
-                XCTAssertEqual(cloud.requests.filter { $0 == "POST /leads" }.count, 1)
-                cloud.confirmedDevice = nil
+                let original = cloud.devices
+                let selected = original[0]
+                let revoked = selected.merging(["state": "revoked"]) { $1 }
+                let renamed = selected.merging(["name": "Other phone"]) { $1 }
+                let reapproved = selected.merging(["approvedAt": "2026-12-17"]) { $1 }
+                for changed in [[original[1]], [revoked], [selected, selected], [selected, revoked], [renamed], [reapproved]] {
+                    let refused = await shell.shareLead(in: lead.profileID, server: Self.server) { phones, _, _ in
+                        cloud.devices = changed
+                        return phones.first
+                    }
+                    cloud.devices = original
+                    XCTAssertEqual(refused, "Pairing changed. Choose a paired iPhone again.")
+                    XCTAssertNil(lead.cloudJournal)
+                    XCTAssertEqual(cloud.requests.filter { $0 == "POST /leads" }.count, 1)
+                }
                 let reason = await shell.shareLead(in: lead.profileID, server: Self.server) { phones, _, _ in phones.first }
                 XCTAssertNil(reason)
                 finished = true
@@ -4606,6 +4615,35 @@ final class DirectAntigravityFlowTests: XCTestCase {
         }
     }
 
+    func testPersonalLeadAndCodexRecheckTheSamePhoneUsingBothFullLists() throws {
+        try withPersonalLead { agy, codex, other in
+            for cloud in [other, agy.cloud] {
+                let requests = cloud.requests.filter { $0.hasPrefix("GET /devices") || $0 == "POST /leads" }
+                XCTAssertEqual(requests, ["GET /devices", "GET /devices", "POST /leads"])
+                XCTAssertEqual(cloud.chosen, "dev_fiction00002")
+            }
+            let shell = agy.shell
+            let space = agy.task.profileID
+            shell.stopSharingLead(in: space)
+            poll(agy, until: "Personal withdrawn") {
+                !shell.cloudJournalCenter.leads.withdrawals.values.contains { $0.space == space }
+            }
+            var finished = false
+            Task { [shell] in
+                let problem = await shell.shareLead(in: space, server: Self.server) { phones, _, _ in
+                    agy.cloud.onDevices = { [weak shell] in shell?.stopSharingLead(in: space) }
+                    return phones.last
+                }
+                XCTAssertEqual(problem, "The Lead or server changed. Choose the iPhone again.")
+                finished = true
+            }
+            agy.harness.waitUntil("cancelled during pairing check") { finished }
+            XCTAssertEqual(agy.cloud.requests.filter { $0 == "POST /leads" }.count, 1)
+            XCTAssertNil(agy.task.cloudJournal)
+            XCTAssertNotNil(shell.leadShare(codex, journal: try XCTUnwrap(codex.cloudJournal)))
+        }
+    }
+
     func testPersonalLeadChecksReadinessAndServerBeforeChoosingAPhone() throws {
         try withPersonalLead(beforeSharing: { agy, pane in
             let toggle = pane.conversationSwitch
@@ -5231,7 +5269,11 @@ private final class JournalCloud {
     private(set) var revisions: [Int] = []
     var leads = false
     var chosen: String?
-    var confirmedDevice: String?
+    var devices = ["dev_fiction00001", "dev_fiction00002"].map {
+        ["id": $0, "name": "Same phone", "createdAt": "2026-12-16", "expiresAt": "2026-12-17",
+         "state": "approved", "screenKey": "synthetic-screen-key-\($0)"]
+    }
+    var onDevices: (() -> Void)?
     var generation = ""
     var secret = ""
     var deletes = 0
@@ -5327,12 +5369,13 @@ private final class JournalCloud {
             (try JSONSerialization.data(withJSONObject: object), HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
         }
         if leads {
-            let device: (String) -> [String: String] = {
-                ["id": $0, "name": "Same phone", "createdAt": "2026-12-16", "expiresAt": "2026-12-17", "state": "approved"]
-            }
             switch (method, parts) {
-            case ("GET", ["devices"]): return try reply([device("dev_fiction00001"), device("dev_fiction00002")])
-            case ("GET", _) where parts.first == "devices": return try reply(device(try XCTUnwrap(confirmedDevice ?? parts.last)))
+            case ("GET", ["devices"]):
+                onDevices?()
+                return try reply(devices)
+            case ("GET", _) where parts.first == "devices":
+                let device = try XCTUnwrap(devices.first { $0["id"] == parts.last })
+                return try reply(device.filter { $0.key != "screenKey" })
             case ("POST", ["leads"]):
                 let body = try XCTUnwrap(body)
                 chosen = body["deviceId"] as? String

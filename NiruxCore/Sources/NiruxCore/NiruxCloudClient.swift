@@ -486,8 +486,10 @@ extension NiruxCloudClient {
 }
 
 extension NiruxCloudClient.Capabilities {
+    private enum LeadAgentKeys: CodingKey { case agyLeadConversationV1 }
+
     private enum Keys: CodingKey { case version, agentPresence, phones, directMessagesV1, directInterruptV1, directHoldingV1,
-        leadConversationV1, agyLeadConversationV1, macStartsV1, agyThreadsV1 }
+        leadConversationV1, macStartsV1, agyThreadsV1 }
 
     public init(from decoder: Decoder) throws {
         let data = try decoder.container(keyedBy: Keys.self)
@@ -498,7 +500,7 @@ extension NiruxCloudClient.Capabilities {
         directInterruptV1 = try? data.decode(Bool.self, forKey: .directInterruptV1)
         directHoldingV1 = try? data.decode(Bool.self, forKey: .directHoldingV1)
         leadConversationV1 = try? data.decode(Bool.self, forKey: .leadConversationV1)
-        agyLeadConversationV1 = try? data.decode(Bool.self, forKey: .agyLeadConversationV1)
+        agyLeadConversationV1 = try? decoder.container(keyedBy: LeadAgentKeys.self).decode(Bool.self, forKey: .agyLeadConversationV1)
         macStartsV1 = try? data.decode(Bool.self, forKey: .macStartsV1)
         agyThreadsV1 = try? data.decode(Bool.self, forKey: .agyThreadsV1)
     }
