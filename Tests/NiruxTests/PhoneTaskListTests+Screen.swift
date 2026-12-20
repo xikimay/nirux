@@ -41,15 +41,17 @@ final class ScreenProbe {
 }
 
 extension PhoneTaskListTests {
+    private func screenRow(agent: String = "codex", target: UUID = UUID(), mode: String? = "send",
+                           turn: UUID? = UUID(), status: String = "working") -> String {
+        let now = Date.now.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        let direct = mode.map { #","directMessagesV1":{"target":"\#(target)","mode":"\#($0)"}"# } ?? ""
+        let stop = turn.map { #","directInterruptV1":{"turn":"\#($0)","seenAt":"\#(now)"}"# } ?? ""
+        return #"{"id":"a","title":"Test","owner":"mac","wanted":"mac","status":"\#(status)","agent":"\#(agent)"\#(direct)\#(stop)}"#
+    }
+
     private func screenList(host: String = "test.invalid", agent: String = "codex") async throws -> TaskList {
         let list = try list(host: host)
-        let now = Date.now.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
-        let task = #"""
-        {"id":"a","title":"Test","owner":"mac","wanted":"mac","status":"working","agent":"\#(agent)",
-         "directMessagesV1":{"target":"\#(UUID())","mode":"send"},
-         "directInterruptV1":{"turn":"\#(UUID())","seenAt":"\#(now)"}}
-        """#
-        await server.list(.rows([task]))
+        await server.list(.rows([screenRow(agent: agent)]))
         await server.serve(["a": "[]"])
         await list.load()
         addTeardownBlock { @MainActor [root] in
@@ -85,7 +87,7 @@ extension PhoneTaskListTests {
         let scope = try XCTUnwrap(list.screenScope(for: task, visit: visit))
         probe.live.screen.watch(scope, task: task, list: list)
         probe.offer = nil
-        await server.list(.rows([row("a", space: "garden", order: 0)]))
+        await server.list(.rows([screenRow(turn: nil)]))
         await list.load()
         let current = try XCTUnwrap(list.tasks.first)
         let next = try XCTUnwrap(list.notes.readings.visit("a"))
@@ -93,6 +95,28 @@ extension PhoneTaskListTests {
         probe.offer = "new"
         XCTAssertNil(list.screenScope(for: current, visit: next))
         XCTAssertTrue(probe.subscribers.isEmpty)
+    }
+
+    func testScreenStopsWhenTheSameTurnLosesSendAccess() async throws {
+        let list = try await screenList()
+        let probe = ScreenProbe()
+        let scope = try await probe.open(in: list)
+        let target = try XCTUnwrap(list.tasks.first?.directMessagesV1?.target)
+        let frame = LiveScreenPreview(turn: scope.turn, after: 0, text: "Visible")
+        probe.subscribers[0](frame)
+        XCTAssertEqual(probe.text(scope), "Visible")
+        for row in [screenRow(target: target, mode: "resume", turn: scope.turn),
+                    screenRow(target: target, turn: scope.turn, status: "stopped"),
+                    screenRow(mode: nil, turn: scope.turn)] {
+            await server.list(.rows([row]))
+            await list.load()
+            let current = try XCTUnwrap(list.tasks.first)
+            XCTAssertEqual(current.directInterruptV1?.turn, scope.turn)
+            XCTAssertNil(list.screenScope(for: current, visit: list.notes.readings.visit("a")))
+            probe.subscribers[0](frame)
+            XCTAssertNil(probe.text(scope))
+        }
+        try await waitUntil("the withdrawn watch to end") { probe.ended == 1 }
     }
 
     func testScreenReplacesSnapshotsAndLeavesMessagesQuestionsAndStopAlone() async throws {
@@ -172,6 +196,26 @@ extension PhoneTaskListTests {
         XCTAssertNil(probe.text(scope))
     }
 
+    func testScreenReconnectInTheSameTurnUsesTheJournalThatAdvancedWhileOffline() async throws {
+        let list = try await screenList()
+        let probe = ScreenProbe()
+        let scope = try await probe.open(in: list)
+        defer { probe.live.screen.stop() }
+        let receive = probe.subscribers[0]
+        let before = LiveScreenPreview(turn: scope.turn, after: 0, text: "Same")
+        receive(before)
+        XCTAssertEqual(probe.text(scope), "Same")
+        receive(nil)
+        XCTAssertNil(probe.text(scope))
+        probe.live.take([.init(seq: 2, data: .message(from: .agent, text: "Same", answers: nil))])
+        receive(before)
+        XCTAssertNil(probe.text(scope))
+        receive(.init(turn: scope.turn, after: 2, text: "New writing"))
+        XCTAssertEqual(probe.text(scope), "New writing")
+        XCTAssertEqual(probe.subscribers.count, 1)
+        XCTAssertEqual(probe.ended, 0)
+    }
+
     func testScreenIgnoresLateCallbacksAndReturnEvenAfterReopeningTheSameTask() async throws {
         let list = try await screenList()
         let probe = ScreenProbe()
@@ -224,12 +268,7 @@ extension PhoneTaskListTests {
         let scope = try await probe.open(in: list)
         let task = try XCTUnwrap(list.tasks.first)
         let turn = UUID()
-        let seen = Date.now.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
-        let row = #"""
-        {"id":"a","title":"Test","owner":"mac","wanted":"mac","status":"working","agent":"codex",
-         "directMessagesV1":{"target":"\#(try XCTUnwrap(task.directMessagesV1?.target))","mode":"send"},
-         "directInterruptV1":{"turn":"\#(turn)","seenAt":"\#(seen)"}}
-        """#
+        let row = screenRow(target: try XCTUnwrap(task.directMessagesV1?.target), turn: turn)
         await server.list(.rows([row]))
         await list.load()
         probe.subscribers[0](.init(turn: scope.turn, after: 0, text: "Previous"))

@@ -71,6 +71,7 @@ final class PhoneStopTests: XCTestCase {
     }
 
     func testStopReachesTheOfferedTurnWhileReadingLiveText() async throws {
+        server.target = UUID()
         let list = try await list()
         let probe = ScreenProbe()
         let scope = try await probe.open(in: list)
@@ -481,6 +482,7 @@ private final class StopServer: @unchecked Sendable {
     }
 
     var turn: UUID? = UUID()
+    var target: UUID?
     var agent = "claude"
     var seenAt = time(0)
     var status = "working"
@@ -499,7 +501,8 @@ private final class StopServer: @unchecked Sendable {
         case "tasks":
             if let listingError { throw listingError }
             let offer = turn.map { #","directInterruptV1":{"turn":"\#($0)","seenAt":"\#(seenAt)"}"# } ?? ""
-            return response(#"[{"id":"a","title":"Test","owner":"mac","wanted":"mac","agent":"\#(agent)","status":"\#(status)"\#(offer)}]"#)
+            let direct = target.map { #","directMessagesV1":{"target":"\#($0)","mode":"send"}"# } ?? ""
+            return response(#"[{"id":"a","title":"Test","owner":"mac","wanted":"mac","agent":"\#(agent)","status":"\#(status)"\#(offer)\#(direct)}]"#)
         case "journal":
             let after = url.query().flatMap { Int($0.split(separator: "=").last ?? "") } ?? 0
             return response("[" + journal.dropFirst(after).joined(separator: ",") + "]")

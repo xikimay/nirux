@@ -23,7 +23,8 @@ extension TaskList {
     func screenScope(for task: NiruxCloud.TaskSummary, visit: UUID?) -> ScreenFeed.Scope? {
         guard let screenFeed, let activation = notes.activation, let visit,
               let row = readableTask(task, visit: visit), !row.requiresLeadAccess, row.owner == .mac, row.wanted == .mac,
-              !unread.contains(row.id), digests[row.id] != nil, let turn = row.directInterruptV1?.turn,
+              !unread.contains(row.id), digests[row.id] != nil, row.directMessagesV1?.mode == .send,
+              Self.status(row) != .stopped, let turn = row.directInterruptV1?.turn,
               let opaque = screenFeed.id(self, row) else { return nil }
         return .init(pairing: link.pairingID, activation: activation, space: row.space?.id, task: row.id, visit: visit, opaque: opaque, turn: turn)
     }
