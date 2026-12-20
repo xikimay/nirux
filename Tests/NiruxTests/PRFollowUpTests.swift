@@ -482,6 +482,7 @@ final class PRFollowUpTests: XCTestCase {
         XCTAssertEqual(gate { $0.refusal = .working }, ["working", "busy"])
         XCTAssertEqual(gate { $0.refusal = .failedTurn }, ["failedTurn", "busy"], "a usage limit: what the round did is unknown")
         XCTAssertEqual(gate { $0.refusal = .noPromptYet }, ["noPromptYet", "idle"], "resumed: it takes nothing until the user types")
+        XCTAssertEqual(gate { $0.refusal = .offer }, ["offer", "idle"], "its turn is over: what the round did can be told")
         XCTAssertEqual(gate { $0.waitsOnUser = true }, ["it waits on the user", "busy"])
         XCTAssertEqual(gate { $0.missionWaits = true }, ["a Mission message waits", "busy"])
         XCTAssertEqual(gate { $0.lastTurnEndedAt = now - 10 }, ["its turn just ended", "idle"])

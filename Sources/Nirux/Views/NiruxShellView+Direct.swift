@@ -301,7 +301,7 @@ extension NiruxShellView {
         case .codex?:
             guard !missionWaits.codexQueuing.contains(column.id), column.codexMissionRefusal(runningSince: now, snapshot: snapshot) == nil else { return nil }
         case .claude?:
-            guard !pty.cloudAnswerNeedsClick, !sideEffects.sharesTerminalInput(snapshot, front.instance),
+            guard !pty.cloudAnswerNeedsClick(at: front), !sideEffects.sharesTerminalInput(snapshot, front.instance),
                   pty.missionPromptRefusal(runningSince: now, snapshot: snapshot) == nil,
                   !PtySession.sessionRecord(of: front.instance).showsWait(of: front.instance) else { return nil }
             if pty.agentLastTurnEndedAt > 0 {

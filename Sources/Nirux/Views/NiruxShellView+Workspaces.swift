@@ -766,16 +766,17 @@ extension NiruxShellView {
         }
     }
 
-    /// Only the space on screen is laid out. A terminal whose shell starts
-    /// in another space (a task its Lead started there, an agent Resume All
-    /// Agents started) would get no surface: what it prints would wait
-    /// unparsed, its PTY stay 80x24 and its terminal queries go unanswered.
-    /// As its shell starts it gets the size it will have on screen, and
+    /// Only the space on screen is laid out, and its hidden workspaces not
+    /// before its next layout. A terminal whose shell starts in a workspace
+    /// not on screen (a task its Lead started in another space, an agent
+    /// resumed after a relaunch) would get no surface: what it prints would
+    /// wait unparsed, its PTY stay 80x24 and its terminal queries go
+    /// unanswered. As its shell starts it gets the size it will have on screen, and
     /// keeps its surface when shown; it draws nothing meanwhile (see
     /// `syncTerminalOcclusion`). Only that column: a hidden workspace's
     /// browsers and editors don't render off screen.
     func sizeTerminalOffScreen(_ column: ColumnState, in workspace: WorkspaceState) {
-        guard isOffScreen(workspace), column.terminalView != nil else { return }
+        guard workspace !== activeWorkspace, !workspace.isClosing, column.terminalView != nil else { return }
         let viewport = workspaceViewportSize
         guard viewport.width > 0, viewport.height > 0 else { return }
         let size = workspace.size(of: column, viewportWidth: viewport.width, height: viewport.height)

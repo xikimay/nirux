@@ -325,9 +325,10 @@ extension NiruxShellView {
             if pty.foregroundProcess(snapshot: snapshot)?.interactiveAgent != nil { return waiting("Bring the original \(name) to the foreground") }
         case .stopped: return nil
         }
-        if case .foreground = agent, (!again && !pty.cloudAnswerNeedsClick) || !pty.isCurrentTurnEnd(endedAt) { return nil }
-        return SidebarCloudLine(mark: .needsYou, place: CloudSettingsPane.name(journal.server),
-                                headline: again ? "Answer from Nirux Cloud may be partly pasted" : "Answer from Nirux Cloud waits",
+        if case .foreground = agent, (!again && !pty.cloudAnswerNeedsClick(at: agent.front)) || !pty.isCurrentTurnEnd(endedAt) { return nil }
+        let headline = again ? "Answer from Nirux Cloud may be partly pasted"
+            : pty.showsClaudeOffer(of: agent.front) ? "Claude’s offer holds an answer from Nirux Cloud" : "Answer from Nirux Cloud waits"
+        return SidebarCloudLine(mark: .needsYou, place: CloudSettingsPane.name(journal.server), headline: headline,
                                 detail: again ? "Paste again" : "Paste it", tone: .needsYou,
                                 answer: CloudAnswerLink(journal: journal.line.key, sequence: answer.seq, again: again))
     }
@@ -840,6 +841,13 @@ extension NiruxShellView {
             case .stopped: nil
             }
         }
+
+        var front: ForegroundProcess? {
+            switch self {
+            case .foreground(_, _, let front), .returned(_, _, let front): front
+            case .away, .stopped: nil
+            }
+        }
     }
 
     func cloudAgent(in task: WorkspaceState, snapshot: ProcessSnapshot) -> CloudAgent? {
@@ -937,7 +945,11 @@ extension NiruxShellView {
         guard let task = cloudTask(holding: link.journal), showsInCloud(task) == true,
               task.cloudJournal?.server == Self.currentCloudServer(), let agent = cloudAgent(in: task, snapshot: snapshot) else { return }
         switch agent {
-        case .foreground(_, let pty, let front), .returned(_, let pty, let front):
+        case .foreground(let column, let pty, let front), .returned(let column, let pty, let front):
+            if pty.showsClaudeOffer(of: front), let workspace = workspaces.firstIndex(where: { $0 === task }),
+               let index = task.columns.firstIndex(where: { $0 === column }), bringIntoView(workspaceIndex: workspace, columnIndex: index) {
+                return showToast("Claude’s offer there would take the paste: answer it first")
+            }
             giveCloudAnswer(in: task, pty: pty, foreground: front, heartbeat: snapshot, clicked: link)
         case .away, .stopped: break
         }
@@ -1002,11 +1014,13 @@ extension NiruxShellView {
         }
         let key = held.line.key
         cloudJournalCenter.pasting.insert(key)
+        let pastedOnOffer = pty.showsClaudeOffer(of: foreground)
         sideEffects.pasteCloudAnswer(pty, paste, owner.process) { [self] result, typedAt in
             let hooksReady = clicked == nil && AgentHookCenter.shared.drain()
             cloudJournalCenter.pasting.remove(key)
             guard var journal = cloudJournal(key), journal.pendingPaste == answer.seq else { return }
-            if result.outcome == .pasted && result.written == paste.utf8.count {
+            let isWhole = result.outcome == .pasted && result.written == paste.utf8.count
+            if isWhole && !pastedOnOffer {
                 journal.pendingPaste = nil
                 journal.line = journal.line.after(.agent(.gives(seq: answer.seq)))
                 if hooksReady, !workspace.isClosing {
@@ -1016,7 +1030,12 @@ extension NiruxShellView {
                         pty.submitPastedPrompt(keepingInFront: owner.process)
                     }
                 }
-            } else if result.written == 0 { journal.pendingPaste = held.pendingPaste }
+            } else if isWhole || result.written == 0 { journal.pendingPaste = held.pendingPaste }
+            if isWhole && pastedOnOffer {
+                showToast("Claude’s offer in “\(workspace.title)” may have taken the answer from Nirux Cloud: answer the offer, then paste it again if the prompt is empty")
+            } else if isWhole && pty.showsClaudeOffer(of: foreground) {
+                showToast("The answer from Nirux Cloud is in the prompt of “\(workspace.title)”, unsent: answer Claude’s offer there, then press Enter")
+            }
             updateCloudJournal(journal)
             saveState()
             followCloudJournalsAway(soon: true)
