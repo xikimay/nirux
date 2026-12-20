@@ -54,19 +54,91 @@ extension NiruxCloud {
         }
         public let id: UUID
         public let state: State
+        public let reason: DirectReason?
 
-        public init(_ id: UUID, _ state: State) {
+        public init(_ id: UUID, _ state: State, _ reason: DirectReason? = nil) {
             self.id = id
             self.state = state
+            self.reason = reason
         }
+    }
+
+    /// Why a message waits or was refused, or how a Stop ended.
+    public enum DirectReason: String, Codable, Sendable {
+        case question, draft, resumed, returned
+        case unreadMessage = "unread-message", turnRunning = "turn-running", turnOver = "turn-over", alreadyAsked = "already-asked"
+        case agentGone = "agent-gone"
+    }
+
+    /// The turn an agent runs: what a Stop names, `seenAt` sent back as the server wrote it.
+    public struct DirectTurn: Codable, Equatable, Sendable {
+        public let turn: UUID
+        public let seenAt: String
+
+        public init(turn: UUID, seenAt: String) {
+            self.turn = turn
+            self.seenAt = seenAt
+        }
+    }
+
+    /// What waits for a task's Mac: its first message, and a Stop of the turn the Mac offers.
+    public struct DirectMail: Equatable, Sendable {
+        public struct Stop: Decodable, Equatable, Sendable {
+            public let id: UUID
+            public let turn: UUID
+        }
+        public let head: DirectMessage?
+        public let stop: Stop?
+    }
+
+    /// What became of a Stop asked from a phone.
+    public struct DirectInterrupt: Equatable, Decodable, Sendable {
+        public enum State: String, Sendable {
+            case queued, claimed, expired, interrupted, refused, uncertain
+        }
+        public let id: UUID
+        public let state: State
+        public let reason: DirectReason?
+
+        public init(_ id: UUID, _ state: State, _ reason: DirectReason? = nil) {
+            self.id = id
+            self.state = state
+            self.reason = reason
+        }
+    }
+}
+
+extension NiruxCloud.DirectReceipt {
+    /// A reason a newer server has leaves the receipt readable.
+    public init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(fields.decode(UUID.self, forKey: .id), fields.decode(State.self, forKey: .state),
+                      try? fields.decode(NiruxCloud.DirectReason.self, forKey: .reason))
+    }
+}
+
+extension NiruxCloud.DirectInterrupt {
+    private enum Keys: CodingKey { case id, state, reason }
+
+    /// A state a newer server has proves no stop: it reads as `uncertain`.
+    public init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: Keys.self)
+        try self.init(fields.decode(UUID.self, forKey: .id), State(rawValue: fields.decode(String.self, forKey: .state)) ?? .uncertain,
+                      try? fields.decode(NiruxCloud.DirectReason.self, forKey: .reason))
     }
 }
 
 extension NiruxCloudClient {
     private struct MailResponse: Decodable {
         let head: NiruxCloud.DirectMessage?
+        let interrupt: NiruxCloud.DirectMail.Stop?
         let granted: Bool?
         let receipt: NiruxCloud.DirectReceipt?
+    }
+
+    private struct StopResponse: Decodable {
+        let granted: Bool?
+        let receipt: NiruxCloud.DirectInterrupt?
     }
 
     public func direct(_ message: NiruxCloud.DirectMessage, to task: String) async throws -> NiruxCloud.DirectReceipt {
@@ -85,36 +157,63 @@ extension NiruxCloudClient {
         return receipt
     }
 
-    public func directHead(_ task: String, line: UUID, offering capability: NiruxCloud.DirectTarget?) async throws -> NiruxCloud.DirectMessage? {
+    /// Asks the Mac to stop `turn`, and no other. Sent again with the same `id`, it answers where that Stop stands.
+    public func interrupt(_ turn: NiruxCloud.DirectTurn, id: UUID, in task: String) async throws -> NiruxCloud.DirectInterrupt {
+        let request = ["type": "interrupt", "id": id.uuidString, "turn": turn.turn.uuidString, "seenAt": turn.seenAt]
+        let stop: NiruxCloud.DirectInterrupt = try await send("POST", "tasks/\(task)/direct", body: request, timeout: 15)
+        guard stop.id == id else { throw Failure.unreadable("another Stop") }
+        return stop
+    }
+
+    /// `turn`: the one a phone may stop, for a server that knows of them.
+    public func directMail(
+        _ task: String, line: UUID, offering capability: NiruxCloud.DirectTarget?, turn: UUID? = nil
+    ) async throws -> NiruxCloud.DirectMail {
         struct Poll: Encodable {
             let type = "poll"
             let line: UUID
             let capability: NiruxCloud.DirectTarget?
+            let turn: UUID?
 
-            enum CodingKeys: CodingKey { case type, line, capability }
+            enum CodingKeys: CodingKey { case type, line, capability, turn }
 
             func encode(to encoder: Encoder) throws {
                 var out = encoder.container(keyedBy: CodingKeys.self)
                 try out.encode(type, forKey: .type)
                 try out.encode(line, forKey: .line)
                 try out.encode(capability, forKey: .capability)
+                try out.encodeIfPresent(turn, forKey: .turn)
             }
         }
-        let reply: MailResponse = try await send("POST", "tasks/\(task)/direct/mac", body: Poll(line: line, capability: capability), timeout: 12)
-        guard let message = reply.head else { return nil }
-        guard message.matches(capability), message.valid else { throw Failure.unreadable("invalid message for this conversation") }
-        return message
+        let reply: MailResponse = try await send("POST", "tasks/\(task)/direct/mac", body: Poll(line: line, capability: capability, turn: turn), timeout: 12)
+        guard reply.head.map({ $0.matches(capability) && $0.valid }) ?? true else { throw Failure.unreadable("invalid message for this conversation") }
+        guard reply.interrupt.map({ $0.turn == turn }) ?? true else { throw Failure.unreadable("a Stop of another turn") }
+        return .init(head: reply.head, stop: reply.interrupt)
     }
 
     public func takeDirect(_ message: NiruxCloud.DirectMessage, in task: String, line: UUID) async throws -> Bool {
         let request = ["type": "take", "id": message.id.uuidString, "target": message.target.uuidString, "line": line.uuidString]
         let reply: MailResponse = try await send("POST", "tasks/\(task)/direct/mac", body: request, timeout: 12)
-        return reply.granted == true && reply.receipt == .init(message.id, .claimed)
+        return reply.granted == true && reply.receipt?.id == message.id && reply.receipt?.state == .claimed
     }
 
     public func finishDirect(_ receipt: NiruxCloud.DirectReceipt, in task: String, line: UUID) async throws {
         let request = ["type": "finish", "id": receipt.id.uuidString, "state": receipt.state.rawValue, "line": line.uuidString]
         let reply: MailResponse = try await send("POST", "tasks/\(task)/direct/mac", body: request, timeout: 12)
-        guard reply.receipt == receipt else { throw Failure.unreadable("unexpected delivery receipt") }
+        guard reply.receipt?.id == receipt.id, reply.receipt?.state == receipt.state else { throw Failure.unreadable("unexpected delivery receipt") }
+    }
+
+    /// Whether `stop` may be carried out: granted once.
+    public func takeInterrupt(_ stop: NiruxCloud.DirectMail.Stop, in task: String, line: UUID) async throws -> Bool {
+        let request = ["type": "take-interrupt", "id": stop.id.uuidString, "turn": stop.turn.uuidString, "line": line.uuidString]
+        let reply: StopResponse = try await send("POST", "tasks/\(task)/direct/mac", body: request, timeout: 12)
+        return reply.granted == true && reply.receipt == .init(stop.id, .claimed)
+    }
+
+    public func finishInterrupt(_ outcome: NiruxCloud.DirectInterrupt, in task: String, line: UUID) async throws {
+        var request = ["type": "finish-interrupt", "id": outcome.id.uuidString, "state": outcome.state.rawValue, "line": line.uuidString]
+        request["reason"] = outcome.reason?.rawValue
+        let reply: StopResponse = try await send("POST", "tasks/\(task)/direct/mac", body: request, timeout: 12)
+        guard reply.receipt?.id == outcome.id, reply.receipt?.state == outcome.state else { throw Failure.unreadable("unexpected Stop receipt") }
     }
 }

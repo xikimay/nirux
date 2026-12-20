@@ -1194,7 +1194,8 @@ final class AgentWakeFlowTests: XCTestCase {
                 XCTAssertTrue(try mailbox.post(.init(id: id, text: "Where do you stand?", postedAt: wokeAt - 2, transcriptOffset: nil), to: conversation))
                 XCTAssertEqual(try mailbox.claim(conversation, at: claimedAt).map(\.id), [id])
             }
-            kept.pty.noteInterruptIgnored(promptAt: try XCTUnwrap(kept.pty.sendInterrupt()))
+            let front = try XCTUnwrap(kept.pty.foregroundProcess(snapshot: harness.shownReading()))
+            kept.pty.noteInterruptIgnored(promptAt: try XCTUnwrap(kept.pty.sendInterrupt(keepingInFront: front.instance)))
             try hook(.stop, of: column, in: harness.shell, saying: "Both quotes are in.", at: endedAt)
             let found = AgentLast(at: wokeAt, state: .unread, words: "Both quotes are in")
             harness.waitUntil("what it found") { kept.task.last == found }
@@ -1209,7 +1210,8 @@ final class AgentWakeFlowTests: XCTestCase {
         try UIFlowHarness.run { harness in
             let (kept, column, writer, wokeAt) = try typedWake(harness)
             let sentAt = Date()
-            let promptAt = try XCTUnwrap(kept.pty.sendInterrupt())
+            let front = try XCTUnwrap(kept.pty.foregroundProcess(snapshot: harness.shownReading()))
+            let promptAt = try XCTUnwrap(kept.pty.sendInterrupt(keepingInFront: front.instance))
             let shown = Date(timeInterval: 1, since: sentAt).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
             let transcript = harness.root + "/kept.jsonl"
             try (#"{"type":"user","timestamp":"\#(shown)","message":{"role":"user","content":"[Request interrupted by user]"}}"# + "\n")
@@ -1907,6 +1909,45 @@ final class AgentWakeFlowTests: XCTestCase {
             shell.checkAgentWakes(now: due + 2 * AgentWake.retryAfter)
             XCTAssertEqual(requests.count, 2)
             XCTAssertTrue(agent.input.isEmpty)
+        }
+    }
+
+    /// Codex's queue starts nothing where an Esc of Nirux's stopped it.
+    func testACodexWakeWaitsForTheTurnAfterAnEsc() throws {
+        try UIFlowHarness.run { harness in
+            let task = try keptTask(harness)
+            let folder = URL(fileURLWithPath: harness.root + "/codex")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let printer = AgentPrinter(folder: folder)
+            let (id, thread) = (UUID().uuidString, UUID().uuidString)
+            task.addColumn(command: try printer.command(named: "codex", arguments: "resume \(thread)"), agentUUID: id, cwd: task.cwd)
+            let column = try XCTUnwrap(task.columns.last)
+            let pty = try XCTUnwrap(column.pty)
+            harness.waitUntil("resumed Codex") { pty.runningAgent(snapshot: harness.shownReading()) == .codex }
+            let front = try XCTUnwrap(pty.foregroundProcess(snapshot: harness.shownReading()))
+            @MainActor func says(_ state: String) throws {
+                let before = pty.saidChanges
+                try printer.say(AgentPrinter.status("state=\(state):app=codex"))
+                harness.waitUntil(state) { pty.saidChanges > before }
+            }
+            try says("working")
+            harness.recordCodexThread(thread, of: task, in: column)
+            let due = Date().timeIntervalSince1970 + 3600
+            let noted = try harness.callLeadTool(ResidentTools.wakeMe, ["at": local(due), "reason": "check cedar"], from: task, agentUUID: id, callerThreadID: thread)
+            XCTAssertFalse(noted.isError, noted.text)
+            harness.shell.usageMonitor = Self.monitor(harness)
+            var queued = 0
+            harness.shell.sideEffects.queueCodexMessage = { _, _ in queued += 1 }
+            XCTAssertTrue(pty.pressEsc(keepingInFront: front.instance))
+            try says("idle")
+            harness.waitUntil("at rest") { pty.codexQueueRefusal(runningSince: due, snapshot: ProcessSnapshot()) == nil }
+            harness.shell.checkAgentWakes(now: due)
+            XCTAssertEqual(queued, 0)
+            try says("working")
+            try says("done")
+            harness.waitUntil("its turn over") { pty.codexQueueRefusal(runningSince: due, snapshot: ProcessSnapshot()) == nil }
+            harness.shell.checkAgentWakes(now: due + 1)
+            XCTAssertEqual(queued, 1)
         }
     }
 

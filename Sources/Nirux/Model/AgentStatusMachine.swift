@@ -102,7 +102,7 @@ struct AgentStatusMachine {
     /// turn that fails lists nothing, so after one it may be over.
     private(set) var hasBackgroundWork = false
     /// Claude's last main-thread turn end (Stop, StopFailure).
-    private var mainTurnEndedAt: TimeInterval = 0
+    private(set) var mainTurnEndedAt: TimeInterval = 0
     /// A Stop hook kept a turn of this conversation going after its Stop
     /// (a review gate). Nothing tells a Stop that such a hook is about to
     /// block from one that ends the turn: Claude only moves again seconds
@@ -182,7 +182,7 @@ struct AgentStatusMachine {
     private(set) var lastPromptByUserAt: TimeInterval?
     /// When Claude read the prompts that opened its last turns, and those the
     /// user sent into them. One sent during a turn's last answer opens the next.
-    private var promptsRead: [(at: TimeInterval, sentByUserAt: TimeInterval?)] = []
+    private(set) var promptsRead: [(at: TimeInterval, sentByUserAt: TimeInterval?)] = []
     private(set) var lastPromptByNiruxAt: TimeInterval?
     /// The Enters Nirux pressed after a message it typed, newest last (a
     /// few).
@@ -1286,14 +1286,12 @@ struct AgentStatusMachine {
 
     /// Nirux pressed Esc in the turn: no draft (`interruptRefusal` vouched
     /// the box stays empty), but it closes a question dialog as the key
-    /// does. The prompt whose turn it interrupts.
-    mutating func noteInterruptSent(now: TimeInterval) -> TimeInterval? {
-        guard let lastPromptAt else { return nil }
+    /// does.
+    mutating func noteInterruptSent(now: TimeInterval) {
         interruptSentAt = now
         lastCancelKeyAt = now
         turnInterruptedAt = now
         turnStoppedAt = now
-        return lastPromptAt
     }
 
     /// Nirux's Esc gave a prompt Claude hadn't answered back to its box: a
@@ -1325,6 +1323,14 @@ struct AgentStatusMachine {
         mainTurnEndedAt = now
         state = .idle
         return true
+    }
+
+    /// Codex stopped at Nirux's Esc (its thread says so): no hook tells of
+    /// that end, and it waits on no one.
+    mutating func noteCodexStopped(now: TimeInterval) {
+        endTurn()
+        turnEndedAt = now
+        state = .idle
     }
 
     /// The agent may be going in circles in the turn in flight: its
@@ -1613,7 +1619,7 @@ struct AgentStatusMachine {
     mutating func tick(fgName: String?, claudeFiredHooks: Bool = false, isUserFocused: Bool, now: Date) -> AgentStatus {
         guard let fgName else { return state }
         let agent = CodingAgent(rawValue: fgName) ?? (claudeFiredHooks ? .claude : nil)
-        if fgName != lastForegroundName { foregroundChanged(to: fgName, agent: agent, now: now) }
+        if fgName != lastForegroundName { foregroundChanged(to: fgName, agent: agent, claudeFiredHooks: claudeFiredHooks, now: now) }
 
         guard let agent else {
             hookWorking = false
@@ -1697,10 +1703,11 @@ struct AgentStatusMachine {
     /// arrive BEFORE the next process-table snapshot notices the change,
     /// and clearing it here would knock the session back into the flaky
     /// fallback for no reason.
-    private mutating func foregroundChanged(to fgName: String, agent: CodingAgent?, now: Date) {
+    private mutating func foregroundChanged(to fgName: String, agent: CodingAgent?, claudeFiredHooks: Bool, now: Date) {
         lastForegroundName = fgName
         foregroundSince = now
-        hookWorking = false
+        // Kept when this `claude`'s own prompt came first.
+        if !claudeFiredHooks || hookAgent != .claude { hookWorking = false }
         lastReadAt = 0 // the old command's dying output is not this one's work
         // Nor its reason to wait — unless the new `claude`'s own hooks gave
         // it, which can come first too: a Stop while the heartbeat waited

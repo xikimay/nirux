@@ -24,6 +24,8 @@ public enum NiruxCloud {
         public var role: Role?
         public var directMessagesV1: DirectTarget?
         public var leadConversationV1: LeadConversation?
+        /// Nil while nothing can be stopped from a phone.
+        public var directInterruptV1: DirectTurn?
 
         public var requiresLeadAccess: Bool { role?.kind == .lead || leadConversationV1 != nil }
 
@@ -208,7 +210,8 @@ extension NiruxCloud.TaskSummary {
             status: try container.decodeIfPresent(String.self, forKey: .status), agent: try container.decodeIfPresent(String.self, forKey: .agent),
             space: try? container.decodeIfPresent(NiruxCloud.Space.self, forKey: .space),
             role: try? container.decodeIfPresent(NiruxCloud.Role.self, forKey: .role),
-            directMessagesV1: direct, leadConversationV1: lead
+            directMessagesV1: direct, leadConversationV1: lead,
+            directInterruptV1: try? container.decodeIfPresent(NiruxCloud.DirectTurn.self, forKey: .directInterruptV1)
         )
     }
 }

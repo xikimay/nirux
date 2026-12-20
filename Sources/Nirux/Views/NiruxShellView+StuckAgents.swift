@@ -38,18 +38,19 @@ extension NiruxShellView {
         column.trackForegroundAgent(foregroundProcess, snapshot: snapshot, now: now)
         column.noteTranscriptGrowth(foreground: foregroundProcess, now: now)
         guard let pty = column.pty else { return }
+        let shown = column.shownProcess(inFront: foregroundProcess, snapshot: snapshot)
         let onScreen = appIsActive && workspace === activeWorkspace
             && workspace.columns[safe: workspace.focusedIndex] === column
         // Taken only when it can be delivered: an alert goes out once.
         if !onScreen, let reason = pty.takeAgentStuckAlert(
-            now: now, waitThreshold: stuckAgentWaitThreshold, foreground: foregroundProcess
+            now: now, waitThreshold: stuckAgentWaitThreshold, foreground: shown
         ) {
             column.notifyAgentAttention(reason: reason)
         }
         if !onScreen, column.takeLaunchAlert() { column.notifyAgentAttention(reason: .didNotStart) }
         recordLaunchFailure(of: column, in: workspace, now: now)
         column.refreshFailedLaunch(snapshot: snapshot, now: ProcessInfo.processInfo.systemUptime)
-        let stuck = pty.agentStuckState(now: now, waitThreshold: stuckAgentWaitThreshold, foreground: foregroundProcess)
+        let stuck = pty.agentStuckState(now: now, waitThreshold: stuckAgentWaitThreshold, foreground: shown)
         if case .exitedMidTurn(let exit)? = stuck {
             column.showAgentExit(exit)
         } else {
@@ -128,13 +129,14 @@ extension NiruxShellView {
     ) -> SidebarStuckState? {
         guard let pty = column.pty else { return nil }
         if let stuck = column.shellLaunch?.stuckState { return stuck }
-        switch pty.agentStuckState(now: now, waitThreshold: stuckAgentWaitThreshold, foreground: foregroundProcess) {
+        let shown = column.shownProcess(inFront: foregroundProcess, snapshot: snapshot)
+        switch pty.agentStuckState(now: now, waitThreshold: stuckAgentWaitThreshold, foreground: shown) {
         case .waiting(let reason, let since)?:
             return .waiting(reason, duration: (now - since).shortDuration)
         case .stoppedOnError(let failure)?:
-            let resume = SidebarStuckState.Resume(
-                pty.agentResumeRefusal(foreground: foregroundProcess, snapshot: snapshot, now: now)
-            )
+            let resume = shown == foregroundProcess
+                ? SidebarStuckState.Resume(pty.agentResumeRefusal(foreground: foregroundProcess, snapshot: snapshot, now: now))
+                : .underLauncher
             return .stoppedOnError(kind: failure.kind, detail: failure.detail, failedAt: failure.failedAt, resume: resume)
         case .exitedMidTurn(let exit)?:
             return .exitedMidTurn(agent: exit.agent)
@@ -266,8 +268,11 @@ extension NiruxShellView {
         case ignored
         case columnClosed
         case terminalRestarted
-        /// Claude stopped the turn, but a newer prompt went in since.
+        /// Claude stopped the turn, but works on a newer prompt since, or on
+        /// a message queued in that turn.
         case superseded
+        /// The Esc came before Claude's first word: the prompt is back in its box.
+        case promptGivenBack
         /// Claude stopped the turn: the messages waiting for it go in next.
         case interrupted
     }
@@ -283,11 +288,18 @@ extension NiruxShellView {
     ) {
         let (transcript, sentAt, offset) = (esc.transcript, esc.sentAt, esc.offset)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-            Self.offMain({ TranscriptLastMessage.showsInterrupt(path: transcript, since: sentAt, after: offset) }) { shown in
+            Self.offMain({ TranscriptLastMessage.interrupt(path: transcript, since: sentAt, after: offset) }) { shown in
                 guard let self else { return }
                 guard let column = esc.column else { return onProgress(.columnClosed, read) }
                 guard let pty = esc.pty, column.pty === pty else { return onProgress(.terminalRestarted, read) }
-                guard shown else {
+                guard let shown else {
+                    if read > 1, pty.gavePromptBack(since: sentAt.timeIntervalSince1970) {
+                        _ = pty.noteInterrupted(promptAt: esc.promptAt)
+                        pty.notePromptGivenBack()
+                        onProgress(.promptGivenBack, read)
+                        self.turnInterrupted(in: column, at: esc.sentAt)
+                        return self.updateSidebar()
+                    }
                     guard read >= self.interruptReads else {
                         if read == Self.interruptReadsBeforeAnswer { onProgress(.notShownYet, read) }
                         return self.followInterrupt(esc, read: read + 1, onProgress: onProgress)
@@ -298,7 +310,7 @@ extension NiruxShellView {
                 }
                 // What its hooks said meanwhile: a dialog the Esc closed.
                 AgentHookCenter.shared.drain()
-                guard pty.noteInterrupted(promptAt: esc.promptAt) else { return onProgress(.superseded, read) }
+                guard shown == .stopped, pty.noteInterrupted(promptAt: esc.promptAt) else { return onProgress(.superseded, read) }
                 onProgress(.interrupted, read)
                 self.turnInterrupted(in: column, at: esc.sentAt)
                 self.updateSidebar()
@@ -308,7 +320,7 @@ extension NiruxShellView {
 
     /// Nirux's Esc of `sentAt` ended the turn in `column`, with no Stop: a
     /// wake's turn is over with it, and the Mission messages waiting go in.
-    private func turnInterrupted(in column: ColumnState, at sentAt: Date) {
+    func turnInterrupted(in column: ColumnState, at sentAt: Date) {
         wakeTurnStopped(in: column, at: sentAt.timeIntervalSince1970)
         typeMissionMessages()
     }

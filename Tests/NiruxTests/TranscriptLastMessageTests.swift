@@ -141,22 +141,33 @@ final class TranscriptLastMessageTests: XCTestCase {
         }
     }
 
-    /// The interrupt is read only from what was written after the Esc.
+    /// The interrupt is read only from what was written after the Esc, once
+    /// the message Claude may go on with had time to follow it.
     func testTheInterruptIsReadPastTheEsc() throws {
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-interrupt-\(UUID().uuidString).jsonl").path
         defer { try? FileManager.default.removeItem(atPath: path) }
         let sentAt = Date()
-        let later = Date(timeInterval: 1, since: sentAt).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
-        let marker = #"{"type":"user","timestamp":"\#(later)","message":{"role":"user","content":"[Request interrupted by user]"}}"#
+        let stoppedAt = Date(timeInterval: 1, since: sentAt)
+        let stamp = stoppedAt.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        let marker = #"{"type":"user","timestamp":"\#(stamp)","message":{"role":"user","content":"[Request interrupted by user]"}}"#
+        func shown(after offset: UInt64, readAfter delay: TimeInterval = 1) -> TranscriptLastMessage.Interrupt? {
+            TranscriptLastMessage.interrupt(path: path, since: sentAt, after: offset, now: stoppedAt.addingTimeInterval(delay))
+        }
         // Stamped after the Esc, yet written before it: not this Esc's.
         try (marker + "\n").write(toFile: path, atomically: true, encoding: .utf8)
         let offset = TranscriptLastMessage.size(of: path)
-        XCTAssertFalse(TranscriptLastMessage.showsInterrupt(path: path, since: sentAt, after: offset))
-        XCTAssertTrue(TranscriptLastMessage.showsInterrupt(path: path, since: sentAt, after: 0))
-        let handle = try XCTUnwrap(FileHandle(forWritingAtPath: path))
-        handle.seekToEndOfFile()
-        handle.write(Data((marker + "\n").utf8))
-        try handle.close()
-        XCTAssertTrue(TranscriptLastMessage.showsInterrupt(path: path, since: sentAt, after: offset))
+        XCTAssertNil(shown(after: offset))
+        XCTAssertEqual(shown(after: 0), .stopped)
+        func write(_ line: String) throws {
+            let handle = try XCTUnwrap(FileHandle(forWritingAtPath: path))
+            defer { try? handle.close() }
+            handle.seekToEndOfFile()
+            handle.write(Data((line + "\n").utf8))
+        }
+        try write(marker)
+        XCTAssertEqual(shown(after: offset), .stopped)
+        XCTAssertNil(shown(after: offset, readAfter: 0.05))
+        try write(#"{"type":"user","timestamp":"\#(stamp)","promptSource":"queued","message":{"role":"user","content":"Go on"}}"#)
+        XCTAssertEqual(shown(after: offset, readAfter: 0.05), .resumed)
     }
 }

@@ -284,9 +284,10 @@ extension NiruxShellView {
             return nil
         }
         // A question to the user stays on top: the wake waits for its answer.
+        // Where an Esc stopped Codex, its queue starts nothing.
         let refusal = wake.cli == .codex ? column.codexMissionRefusal(runningSince: now, snapshot: snapshot)
             : pty.missionPromptRefusal(runningSince: Date().timeIntervalSince1970, snapshot: snapshot)
-        let free = refusal == nil
+        let free = refusal == nil && !pty.restsAfterEsc(foreground)
             && pty.agentQuestion(foreground: foreground) == nil
         // Read only at a free prompt, which holds nothing: no turn, dialog, question or draft.
         let cold = wake.cli == .claude && free && isWorker && ColdLead.startsFresh(

@@ -60,7 +60,7 @@ final class PhoneLeadTests: XCTestCase {
         cloud.wrongSource = nil
         let scope = try XCTUnwrap(NiruxCloud.LeadScope(row, device: device))
         let bound = mac.forLead(scope, secret: secret) {}
-        let head = try await bound.directHead(task, line: line, offering: .init(target: target, mode: .send))
+        let head = try await bound.directMail(task, line: line, offering: .init(target: target, mode: .send)).head
         let message = try XCTUnwrap(head)
         let granted = try await bound.takeDirect(message, in: task, line: line)
         XCTAssertTrue(granted)
@@ -116,6 +116,19 @@ final class PhoneLeadTests: XCTestCase {
         let result = try await list.link.answer(.message("Yes", answers: ring.wait), ring: ring, current: { true })
         XCTAssertEqual(result, .closed)
         XCTAssertTrue(cloud.headers.isEmpty)
+    }
+
+    func testAStopOfTheLeadGoesThroughItsOwnRoute() async throws {
+        let cloud = try LeadFixture()
+        let turn = UUID(), seenAt = Date.now.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        cloud.leads[0]["directInterruptV1"] = ["turn": turn.uuidString, "seenAt": seenAt]
+        let list = try phone(cloud)
+        await list.load()
+        let offer = try XCTUnwrap(list.stopOffer(task, status: .working, history: ThreadHistory([])))
+        XCTAssertEqual(offer.turn, turn)
+        await list.stopTurn(offer, in: task)
+        XCTAssertEqual(cloud.writes, ["direct"])
+        XCTAssertEqual(list.stops[task]?.state, .stopped)
     }
 
     func testOneStarUsesTheDedicatedJournalForRepliesPhotosAndFreeMessages() async throws {
@@ -1160,6 +1173,7 @@ private final class LeadFixture {
         if loseReceipt { throw URLError(.networkConnectionLost) }
         if refuseDirect { return (Data(), HTTPURLResponse(url: url, statusCode: 409, httpVersion: nil, headerFields: nil)!) }
         if url.lastPathComponent == "direct" {
+            if body["type"] as? String == "interrupt" { return try json(["id": try XCTUnwrap(body["id"]), "state": "interrupted"]) }
             let message = try XCTUnwrap(body["message"] as? [String: Any])
             return try json(["id": try XCTUnwrap(message["id"]), "state": "queued"])
         }

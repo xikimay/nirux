@@ -988,9 +988,9 @@ final class ColumnState {
 
     private func noteLaunchedClaude(_ emitter: ProcessInstance, under launcher: ForegroundProcess?, snapshot: ProcessSnapshot) {
         guard launcher?.agent == nil, pty?.isProcessInForegroundJob(emitter, snapshot: snapshot) == true else { return }
-        launchedClaude = ForegroundProcess(
-            instance: emitter, name: CodingAgent.claude.rawValue, arguments: snapshot.resolvedArguments(of: emitter.pid, maxArgs: 32)
-        )
+        let arguments = snapshot.resolvedArguments(of: emitter.pid, maxArgs: 32)
+        if arguments.isEmpty, launchedClaude?.instance == emitter { return }
+        launchedClaude = ForegroundProcess(instance: emitter, name: CodingAgent.claude.rawValue, arguments: arguments)
     }
 
     /// The `claude` whose hooks reached this column, while `launcher`
@@ -999,10 +999,20 @@ final class ColumnState {
     func launchedClaude(under launcher: ForegroundProcess?, snapshot: ProcessSnapshot) -> ForegroundProcess? {
         guard let launcher, launcher.agent == nil, let pty, let launchedClaude,
               pty.isProcessInForegroundJob(launchedClaude.instance, snapshot: snapshot),
-              let agent = snapshot.descendantArguments(of: launcher.instance.pid, named: Set(CodingAgent.allCases.map(\.rawValue))).first,
-              ProcessSnapshot.execName(from: agent) == launchedClaude.name, !CodingAgent.claude.isHeadless(agent)
+              let first = snapshot.firstDescendant(of: launcher.instance.pid, where: {
+                  $0.agent != nil || $0.instance == launchedClaude.instance
+              }), first.instance == launchedClaude.instance
         else { return nil }
-        return launchedClaude
+        // A failed read cannot turn a known `claude -p` into an interactive one.
+        let process = first.arguments.isEmpty ? launchedClaude : first
+        return !process.arguments.isEmpty && process.interactiveAgent == .claude ? process : nil
+    }
+
+    /// The program whose state this column shows: the `claude` under the
+    /// launcher in front, else what is in front. What Nirux types goes by
+    /// the latter alone.
+    func shownProcess(inFront foreground: ForegroundProcess?, snapshot: ProcessSnapshot) -> ForegroundProcess? {
+        launchedClaude(under: foreground, snapshot: snapshot) ?? foreground
     }
 
     /// Whether the `claude` in front, or under the launcher in front, fired

@@ -43,6 +43,8 @@ final class CloudJournalCenter {
     var launchDelay: TimeInterval = 30
     var launchLimit: TimeInterval = 900
     var directServers: Set<URL> = []
+    /// Those where a phone can stop a turn (`directInterruptV1`).
+    var stopServers: Set<URL> = []
     /// Those that show Antigravity's threads (`agyThreadsV1`).
     var agyServers: Set<URL> = []
     var mail: [UUID: DirectMailbox] = [:]
@@ -84,6 +86,7 @@ final class CloudJournalCenter {
         protocols[server] = nil
         presence[server]?.supported = false
         directServers.remove(server)
+        stopServers.remove(server)
         agyServers.remove(server)
         leads.supported.remove(server)
         starts[server]?.supported = false
@@ -93,6 +96,7 @@ final class CloudJournalCenter {
     /// What `server` does with a task's thread.
     func noteThreads(_ capabilities: NiruxCloudClient.Capabilities, of server: URL) {
         if capabilities.directMessagesV1 == true { directServers.insert(server) } else { directServers.remove(server) }
+        if capabilities.directInterruptV1 == true { stopServers.insert(server) } else { stopServers.remove(server) }
         if capabilities.agyThreadsV1 == true { agyServers.insert(server) } else { agyServers.remove(server) }
     }
 }

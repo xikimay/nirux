@@ -3602,6 +3602,8 @@ private struct WorkingClaude {
 
     nonisolated static let working = AgentPrinter.status("state=working:app=claude-code")
     nonisolated static let blocked = AgentPrinter.status("state=blocked:kind=permission:app=claude-code")
+    nonisolated static let idle = AgentPrinter.status("state=idle:app=claude-code")
+    nonisolated static let done = AgentPrinter.status("state=done:app=claude-code")
     static let rule = String(repeating: "─", count: 30) + "\r\n"
     static func screen(_ box: String = "", above: String = "") -> String {
         "\u{1B}[2J\u{1B}[H● Reading the notes\r\n\r\n\(above)\(rule)❯\u{A0}\(box)\r\n\(rule)  ⏸ manual mode on"
@@ -3622,6 +3624,7 @@ private struct WorkingClaude {
         if let json { try Data(json.utf8).write(to: file) }
     }
 
+    static func idling() -> String { #"{"status":"idle","statusUpdatedAt":\#(Date().timeIntervalSince1970 * 1000)}"# }
     static func busy(_ more: String = "") -> String { #"{"status":"busy","statusUpdatedAt":\#(Date().timeIntervalSince1970 * 1000)\#(more)}"# }
 
     /// It reads, into its turn, a message queued with the Enter of `time`.
@@ -3639,6 +3642,12 @@ private struct WorkingClaude {
         }
         try write(#"{"type":"user","origin":{"kind":"human"},"promptId":"\#(id)","promptSource":"\#(queued ? "queued" : "typed")","#
             + #""timestamp":"\#(now)","message":{"role":"user","content":"x"}}"#)
+    }
+
+    /// It stops its turn at an Esc.
+    func stops() throws {
+        try write(#"{"type":"user","timestamp":"\#(Self.stamp(Date().timeIntervalSince1970))","message":{"role":"user","content":"#
+            + #"[{"type":"text","text":"[Request interrupted by user]"}]}}"#)
     }
 
     private static func stamp(_ time: TimeInterval) -> String {
@@ -3703,7 +3712,7 @@ final class DirectMidTurnFlowTests: XCTestCase {
             let pty = try XCTUnwrap(column.pty)
             pty.midTurnPause = 0.02
             cloud.version = 7
-            cloud.direct = true
+            (cloud.direct, cloud.stops) = (true, true)
             _ = try question(in: task, harness, cloud)
             sync(harness, until: "the proven session") { cloud.offered != nil }
             let front = try XCTUnwrap(pty.foregroundProcess(snapshot: harness.shownReading()))
@@ -3736,6 +3745,165 @@ final class DirectMidTurnFlowTests: XCTestCase {
         let before = turn.cloud.polls
         poll(turn, until: "a poll: \(why)") { turn.cloud.polls > before }
         turn.harness.waitUntil("its end: \(why)") { turn.box?.busy == false }
+    }
+
+    /// Nirux's Esc, as its Enter, goes only to the agent it was for.
+    func testEscGoesToNoOtherProgram() throws {
+        try withClaudeAtWork { turn in
+            XCTAssertNotNil(turn.pty.sendInterrupt(keepingInFront: turn.front.instance))
+            turn.harness.waitUntil("the Esc read") { turn.received.hasSuffix("\u{1B}") }
+            XCTAssertEqual(kill(turn.front.instance.pid, SIGSTOP), 0)
+            turn.harness.waitUntil("its shell in front") { turn.pty.foregroundProcess(snapshot: turn.harness.shownReading())?.name != "claude" }
+            XCTAssertNil(turn.pty.sendInterrupt(keepingInFront: turn.front.instance))
+        }
+    }
+
+    /// Ends the turn as its agent does, or starts the next.
+    private func say(_ words: String, _ turn: Turn) throws {
+        try turn.printer.say(words)
+        turn.harness.waitUntil("all said") { turn.printer.hasSaidAll && turn.pty.readWritten() == true }
+    }
+
+    private func offeredTurn(_ turn: Turn, _ why: String) -> String? {
+        pollOnce(turn, why)
+        return turn.cloud.turns.last ?? nil
+    }
+
+    /// A phone asks to stop the turn offered, until `outcome`: what the
+    /// agent does once the Esc reached it, nil where none may.
+    private func checkStop(_ turn: Turn, _ why: String, _ outcome: String, atEsc act: (@MainActor () throws -> Void)?) throws {
+        XCTAssertNotNil(offeredTurn(turn, why), why)
+        let (received, outcomes) = (turn.received, turn.cloud.stopOutcomes)
+        turn.cloud.askStop()
+        if let act {
+            poll(turn, until: "the Esc: \(why)") { turn.received != received }
+            XCTAssertEqual(turn.cloud.stopOutcomes, outcomes, why)
+            try act()
+        }
+        poll(turn, until: "\(outcome): \(why)") { turn.cloud.stopOutcomes.count > outcomes.count }
+        XCTAssertEqual(turn.cloud.stopOutcomes, outcomes + [outcome], why)
+        XCTAssertEqual(turn.received.dropFirst(received.count), act == nil ? "" : "\u{1B}", why)
+    }
+
+    /// The turn keeps its name until it ends, and one Esc stops it and no other.
+    func testAStopEndsTheTurnItNames() throws {
+        try withClaudeAtWork { turn in
+            let name = try XCTUnwrap(offeredTurn(turn, "its turn"))
+            let shares = turn.shell.sideEffects.sharesTerminalInput
+            turn.shell.sideEffects.sharesTerminalInput = { _, _ in true }
+            XCTAssertNil(offeredTurn(turn, "a tool reads the terminal"))
+            turn.shell.sideEffects.sharesTerminalInput = shares
+            XCTAssertEqual(offeredTurn(turn, "the same turn"), name)
+            turn.cloud.losesStopOutcome = true
+            try checkStop(turn, "at work", "interrupted") {
+                try turn.claude.stops()
+                try self.say(WorkingClaude.idle + WorkingClaude.screen(), turn)
+            }
+            XCTAssertNotEqual(turn.pty.cachedAgentState, .working)
+            XCTAssertNil(offeredTurn(turn, "at rest"))
+            try say(WorkingClaude.working, turn)
+            try start(turn)
+            XCTAssertNotEqual(try XCTUnwrap(offeredTurn(turn, "its next turn")), name)
+            // Its background agent works on after its Stop.
+            try hook(.stop, of: turn.column, in: turn.shell)
+            XCTAssertTrue(turn.pty.saysItWorks(turn.front))
+            XCTAssertNil(offeredTurn(turn, "its prompt free"))
+        }
+    }
+
+    /// What to do instead goes in right after the Stop.
+    func testAMessageFollowsAStop() throws {
+        try withClaudeAtWork { turn in
+            try checkStop(turn, "at work", "interrupted") {
+                try turn.claude.stops()
+                try turn.claude.record(WorkingClaude.idling(), of: turn.front.instance)
+                try self.say(WorkingClaude.idle + WorkingClaude.screen(), turn)
+            }
+            turn.cloud.directText = Self.text
+            poll(turn, until: "the message") { turn.cloud.outcomes == ["delivered"] }
+            turn.harness.waitUntil("its Enter") { turn.received.hasSuffix("\n") }
+        }
+    }
+
+    /// A terminal whose output isn't read any more holds both keys, and the
+    /// interface doesn't wait for it as long as for an agent that draws.
+    func testAStuckTerminalTakesNoKey() throws {
+        try withClaudeAtWork { turn in
+            let isFree = DispatchSemaphore(value: 0)
+            defer {
+                turn.cloud.onStopTaken = nil
+                for _ in 0..<2 { isFree.signal() }
+            }
+            turn.pty.midTurnPatience = 60
+            turn.cloud.onStopTaken = { turn.pty.readQueue.async { isFree.wait() } }
+            try checkStop(turn, "stuck", "refused", atEsc: nil)
+            isFree.signal()
+            checkUnsent(turn, "stuck") { $0.pty.readQueue.async { isFree.wait() } }
+        }
+    }
+
+    /// Told as the agent shows it: gone on with the message it held, its
+    /// prompt given back, over just before, or not shown.
+    func testAStopTellsWhatBecameOfTheTurn() throws {
+        try withClaudeAtWork { turn in
+            let cloud = turn.cloud
+            try turn.printer.answer(paste: WorkingClaude.screen(Self.text), enter: WorkingClaude.screen())
+            cloud.directText = Self.text
+            poll(turn, until: "the message") { cloud.outcomes == ["delivered"] }
+            let enteredAt = turn.pty.lastInputAt
+            let name = offeredTurn(turn, "a message not read yet")
+            try checkStop(turn, "a message not read yet", "interrupted resumed") {
+                try turn.claude.stops()
+                try turn.claude.opensTurn("next", enteredAt: enteredAt, queued: true)
+            }
+            XCTAssertEqual(turn.pty.cachedAgentState, .working)
+            poll(turn, until: "its message read") { cloud.outcomes == ["delivered", "active"] }
+            XCTAssertNotEqual(offeredTurn(turn, "the turn of that message"), name)
+            try checkStop(turn, "its end crossed the Esc", "refused turn-over") {
+                try self.say(WorkingClaude.done, turn)
+                try self.hook(.stop, of: turn.column, in: turn.shell)
+            }
+            try say(WorkingClaude.working, turn)
+            try start(turn)
+            try checkStop(turn, "the same, a draft in its box", "refused turn-over") {
+                try self.say(WorkingClaude.idle + WorkingClaude.screen("my draft"), turn)
+                try self.hook(.stop, of: turn.column, in: turn.shell, at: turn.pty.agentTurnInterruptedAt - 0.01)
+            }
+            try say(WorkingClaude.working + WorkingClaude.screen(), turn)
+            try start(turn)
+            try checkStop(turn, "before its first word", "interrupted returned") {
+                try self.say(WorkingClaude.idle + WorkingClaude.screen("Clean up"), turn)
+            }
+            XCTAssertTrue(turn.pty.hasPromptDraft)
+            try say(WorkingClaude.working + WorkingClaude.screen(), turn)
+            try start(turn)
+            try checkStop(turn, "Claude hangs", "uncertain") {}
+            XCTAssertNil(offeredTurn(turn, "a second Esc"))
+        }
+    }
+
+    /// Granted, yet nothing goes to an agent that ended that turn, asks
+    /// something, or left the front.
+    func testAStopPressesNothingOnceItsTurnIsOverOrWaits() throws {
+        try withClaudeAtWork { turn in
+            let cloud = turn.cloud
+            turn.pty.sendRaw("my draft")
+            turn.harness.waitUntil("a draft") { turn.received.hasSuffix("my draft") }
+            defer { cloud.onStopTaken = nil }
+            cloud.onStopTaken = { try self.say(WorkingClaude.blocked, turn) }
+            try checkStop(turn, "a dialog", "refused question", atEsc: nil)
+            try checkStop(turn, "still that dialog", "refused question", atEsc: nil)
+            let line = try XCTUnwrap(turn.task.cloudJournal?.line.key)
+            cloud.onStopTaken = { turn.shell.cloudJournalCenter.pasting.insert(line) }
+            try say(WorkingClaude.working, turn)
+            try checkStop(turn, "a paste on its way", "refused", atEsc: nil)
+            turn.shell.cloudJournalCenter.pasting.remove(line)
+            cloud.onStopTaken = { try self.hook(.stop, of: turn.column, in: turn.shell) }
+            try checkStop(turn, "its turn over", "refused turn-over", atEsc: nil)
+            cloud.onStopTaken = { XCTAssertEqual(kill(turn.front.instance.pid, SIGSTOP), 0) }
+            try start(turn)
+            try checkStop(turn, "suspended", "refused agent-gone", atEsc: nil)
+        }
     }
 
     /// Typed is not read: the phone hears "read" when Claude's transcript
@@ -3816,7 +3984,7 @@ final class DirectMidTurnFlowTests: XCTestCase {
                 try turn.printer.answer(paste: WorkingClaude.screen(Self.text), enter: WorkingClaude.screen())
                 cloud.onTake = {
                     try turn.printer.say("\u{1B}[2J")
-                    while !turn.printer.hasSaidAll || !turn.pty.readWritten() { usleep(500) }
+                    while !turn.printer.hasSaidAll || turn.pty.readWritten() != true { usleep(500) }
                 }
                 cloud.directText = Self.text
                 poll(turn, until: "granted") { cloud.takes == index + 1 }
@@ -3983,7 +4151,7 @@ final class DirectMidTurnFlowTests: XCTestCase {
             let pty = try XCTUnwrap(column.pty)
             (pty.midTurnPause, pty.codexPatience) = (0.02, 5)
             cloud.version = 7
-            cloud.direct = true
+            (cloud.direct, cloud.stops) = (true, true)
             shell.sideEffects.queueCodexMessage = { _, done in
                 XCTFail("queued for the end of its turn")
                 done(.refused("Test"))
@@ -4023,6 +4191,66 @@ final class DirectMidTurnFlowTests: XCTestCase {
             try rollout.append([CodexRollout.user("Look at @READ")])
             poll(turn, until: "read, then the next") { cloud.outcomes == ["delivered", "active", "delivered"] }
             turn.harness.waitUntil("its Enter") { turn.received.hasSuffix("\u{1B}[200~And the second page \u{1B}[201~\n") }
+        }
+    }
+
+    func testAStopTellsWhatBecameOfCodexsTurn() throws {
+        try withCodexAtWork { turn, rollout in
+            for (events, outcome) in [(["turn_aborted"], "interrupted"), (["turn_aborted", "task_started"], "interrupted resumed"),
+                                      (["task_complete"], "refused turn-over")] {
+                try checkStop(turn, events.joined(separator: ", "), outcome) {
+                    for event in events { try rollout.append(events: event) }
+                    // Gone on at once, it may never say that it rested.
+                    if !outcome.hasSuffix("resumed") { try self.say(Self.codex("state=idle") + Self.codex("state=working"), turn) }
+                }
+            }
+            defer { turn.cloud.onStopTaken = nil }
+            turn.cloud.onStopTaken = { try self.say(Self.codex("state=blocked:kind=permission"), turn) }
+            try checkStop(turn, "a dialog", "refused question", atEsc: nil)
+            turn.cloud.onStopTaken = nil
+            try say(Self.codex("state=working"), turn)
+            try checkStop(turn, "Codex hangs", "uncertain") {}
+            XCTAssertNil(offeredTurn(turn, "a second Esc"))
+            try say(Self.codex("state=idle"), turn)
+            XCTAssertNil(offeredTurn(turn, "at rest"))
+        }
+    }
+
+    /// Codex's queue waits for a turn's end after a Stop: the message is typed.
+    /// An Esc on the Mac may leave a draft, which no message joins.
+    func testAMessageAfterAStopIsTypedToCodex() throws {
+        try withCodexAtWork { turn, rollout in
+            let (cloud, idle) = (turn.cloud, Self.codex("state=idle"))
+            let stops: @MainActor () throws -> Void = {
+                try rollout.append(events: "turn_aborted")
+                try self.say(idle, turn)
+            }
+            turn.column.wakeWent(at: Date().timeIntervalSince1970)
+            try checkStop(turn, "at work", "interrupted", atEsc: stops)
+            XCTAssertNil(turn.column.wakeTurn, "a wake’s turn is over")
+            cloud.directText = Self.text
+            poll(turn, until: "typed") { cloud.outcomes.last == "delivered" }
+            turn.harness.waitUntil("its Enter") { turn.received.hasSuffix("\u{1B}[200~\(Self.text) \u{1B}[201~\n") }
+            try say(Self.codex("state=working"), turn)
+            poll(turn, until: "its turn") { cloud.outcomes.last == "active" }
+            poll(turn, until: "it shows at work") {
+                try? turn.printer.say(".")
+                return turn.pty.cachedAgentState == .working
+            }
+            try checkStop(turn, "again", "interrupted", atEsc: stops)
+            XCTAssertEqual(turn.pty.cachedAgentState, .idle, "nobody waits for the user")
+            try say(Self.codex("state=working"), turn)
+            var queued: [String] = []
+            turn.shell.sideEffects.queueCodexMessage = { request, done in
+                queued.append(request.message)
+                done(.queued)
+            }
+            turn.pty.sendRaw("\u{1B}")
+            try say(idle, turn)
+            let received = turn.received
+            cloud.directText = Self.text
+            poll(turn, until: "queued") { queued == [Self.text] }
+            XCTAssertEqual(turn.received, received)
         }
     }
 
@@ -4229,12 +4457,18 @@ private struct RolloutFile {
     /// The shell line that opens it on `descriptor`, made if need be, for the Codex launched next.
     func held(on descriptor: Int = 3) -> String { "exec \(descriptor)>>" + url.path.shellQuoted }
 
-    func append(_ items: [[String: Any]]) throws {
+    func append(_ items: [[String: Any]]) throws { try append(items.map(CodexRollout.completed)) }
+
+    func append(events: String...) throws {
+        try append(events.map { try JSONSerialization.data(withJSONObject: ["type": "event_msg", "payload": ["type": $0]]) })
+    }
+
+    private func append(_ lines: [Data]) throws {
         if !FileManager.default.fileExists(atPath: url.path) { FileManager.default.createFile(atPath: url.path, contents: nil) }
         let handle = try FileHandle(forWritingTo: url)
         defer { try? handle.close() }
         try handle.seekToEnd()
-        for item in items { try handle.write(contentsOf: CodexRollout.completed(item) + Data("\n".utf8)) }
+        for line in lines { try handle.write(contentsOf: line + Data("\n".utf8)) }
     }
 }
 
@@ -4424,6 +4658,18 @@ final class DirectAntigravityFlowTests: XCTestCase {
         }
     }
 
+    func testAMessageReadBehindMuchOutputIsSaidReadOnAStop() throws {
+        try withAgy { agy in
+            try hand(agy)
+            XCTAssertEqual(try agy.asksHook(), [Self.text])
+            let output = String(repeating: "x", count: NiruxShellView.cloudStepBudget)
+            try agy.shows([AgyTranscript.said(output), AgyTranscript.said(output), AgyTranscript.given(Self.text)])
+            try agy.says("idle")
+            poll(agy, until: "read") { !agy.cloud.outcomes.isEmpty }
+            XCTAssertEqual(agy.cloud.outcomes, ["active"])
+        }
+    }
+
     /// At rest too, its Enter follows the paste only if nothing came between.
     func testAnythingAnAntigravitySaysSinceThePasteHoldsItsEnter() throws {
         let holds: [(why: String, answer: String, act: (Agy) -> Void)] = [
@@ -4457,6 +4703,20 @@ final class DirectAntigravityFlowTests: XCTestCase {
                 try agy.says("working")
                 try agy.says("done")
             }
+        }
+    }
+
+    func testAMessageAntigravityWouldRunIsNeverTyped() throws {
+        try withAgy { agy in
+            for text in ["/clear", "!ls", "& later", "# note", "！ls"] {
+                agy.cloud.directText = text
+                let before = agy.cloud.polls
+                poll(agy, until: "polls behind \(text)") { agy.cloud.polls > before + 1 }
+                XCTAssertEqual(agy.cloud.takes, 0, text)
+                XCTAssertFalse(agy.isPasted, text)
+            }
+            agy.cloud.directText = Self.text
+            poll(agy, until: "an ordinary message") { agy.cloud.outcomes == ["delivered"] }
         }
     }
 
@@ -4519,6 +4779,20 @@ private final class JournalCloud {
     var directText: String? { didSet { if directText != nil { directID = UUID().uuidString } } }
     var queuedTarget: String?
     var polls = 0
+    /// Knows a phone's Stop, else refuses a poll that names a turn.
+    var stops = false
+    /// The turn each poll offers.
+    private(set) var turns: [String?] = []
+    private(set) var asked: (id: String, turn: String)?
+    private var stopIsTaken = false
+    var onStopTaken: (() throws -> Void)?
+    /// Its next outcome fails as a lost connection does.
+    var losesStopOutcome = false
+    private(set) var stopOutcomes: [String] = []
+
+    /// A phone asks to stop the turn offered last.
+    func askStop() { asked = turns.last?.map { (UUID().uuidString, $0) } }
+
     var onTake: (() throws -> Void)?
     var onFinish: (([String: String]) throws -> Void)?
     var takes = 0
@@ -4542,6 +4816,11 @@ private final class JournalCloud {
     private var keys: [String: Int] = [:]
 
     private func json(_ entry: Entry) -> [String: Any] { ["seq": entry.seq, "type": entry.type, "data": entry.fields] }
+
+    private func settleStop(_ outcome: String) {
+        (asked, stopIsTaken) = (nil, false)
+        stopOutcomes.append(outcome)
+    }
 
     func digest() throws -> NiruxCloud.Digest {
         let data = try JSONSerialization.data(withJSONObject: entries.map(json))
@@ -4628,9 +4907,29 @@ private final class JournalCloud {
                 offered = (body["capability"] as? [String: Any])?["target"] as? String
                 mode = (body["capability"] as? [String: Any])?["mode"] as? String
                 if let queuedTarget, offered != queuedTarget || mode != "send" { directText = nil }
-                guard let mode, let offered, let directText else { return try reply([:]) }
-                let message: [String: Any] = ["target": offered, "mode": mode, "id": directID, "text": directText, "images": []]
-                return try reply(["head": message])
+                let turn = body["turn"] as? String
+                guard stops || turn == nil else { return try reply(["error": "invalid request"], status: 400) }
+                turns.append(turn)
+                XCTAssertFalse(stopIsTaken, "a poll records a Stop not finished as uncertain")
+                if let asked, asked.turn != turn { settleStop("refused turn-over") }
+                var mail = asked.map { ["interrupt": ["id": $0.id, "turn": $0.turn] as [String: Any]] } ?? [:]
+                if let mode, let offered, let directText {
+                    mail["head"] = ["target": offered, "mode": mode, "id": directID, "text": directText, "images": []]
+                }
+                return try reply(mail)
+            case "take-interrupt":
+                stopIsTaken = true
+                try onStopTaken?()
+                return try reply(["granted": true, "receipt": ["id": XCTUnwrap(body["id"] as? String), "state": "claimed"]])
+            case "finish-interrupt":
+                if losesStopOutcome {
+                    losesStopOutcome = false
+                    throw URLError(.networkConnectionLost)
+                }
+                let receipt = body.filter { ["id", "state", "reason"].contains($0.key) }
+                XCTAssertEqual(receipt["id"] as? String, asked?.id)
+                settleStop([receipt["state"], receipt["reason"]].compactMap { $0 as? String }.joined(separator: " "))
+                return try reply(["receipt": receipt])
             case "check":
                 checks += 1
                 if expireClaim { return try reply(["error": "conversation unavailable"], status: 409) }
@@ -4653,7 +4952,7 @@ private final class JournalCloud {
         case ("GET", ["protocol"]):
             let agy = keepsAgyThreads ? ["agyThreadsV1": true] : [:]
             return try reply(["version": version, "phones": leads, "agentPresence": supportsPresence ? 1 : 0, "directMessagesV1": direct,
-                              "leadConversationV1": leads].merging(agy) { $1 })
+                              "directInterruptV1": stops, "leadConversationV1": leads].merging(agy) { $1 })
         case ("PUT", _) where parts.first == "agents":
             let secret = try XCTUnwrap(body?["secret"] as? String)
             let source = try XCTUnwrap(parts.last)
