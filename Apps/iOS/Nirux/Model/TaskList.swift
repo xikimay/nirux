@@ -60,6 +60,9 @@ final class TaskList {
 
     let notes = LocalNotes()
     var starts = SessionStarts()
+    var stops = AgentStops()
+    /// Nil while the server takes no Stop.
+    @ObservationIgnored var sendStop: (@Sendable (AgentStop, String) async throws -> AgentStop.State)?
     var sendingDirect: Set<String> = []
     var localFailures: [UUID: String] = [:]
     let link: PhoneLink
@@ -795,7 +798,7 @@ final class TaskList {
         return refusals[asked] == nil
     }
 
-    private static func deliveryUnconfirmed(_ error: Error) -> Bool {
+    static func deliveryUnconfirmed(_ error: Error) -> Bool {
         switch error as? NiruxCloudClient.Failure {
         case .answered(let status, _): status == 408 || status >= 500
         case .signInAsked, .refused, .keyTaken: false

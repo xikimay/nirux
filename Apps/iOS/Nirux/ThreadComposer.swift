@@ -12,6 +12,7 @@ struct ThreadComposer<Picker: View>: View {
     var leadReadOnly = false
     var navigation: ThreadNavigation?
     var notice: String?
+    var stop: StopBar?
     let note: String?
     @Binding var draft: String
     @Binding var photos: ReplyPhotos
@@ -30,10 +31,12 @@ struct ThreadComposer<Picker: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            stop
             feedback
             if state.input == .readOnly || state.dialogOnMac {
                 HStack {
-                    availability.frame(maxWidth: .infinity, alignment: .leading)
+                    if stop?.stop?.state != .refused(.permission) { availability }
+                    Spacer(minLength: 0)
                     jumpToLatest
                 }
                 .padding(.vertical, 4)

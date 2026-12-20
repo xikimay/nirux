@@ -337,6 +337,23 @@
 "Cancel Request" = "Annuler la demande";
 "Clear This Request" = "Effacer cette demande";
 
+"Stop %@" = "Arrêter %@";
+"Stops the current turn. You can write again right after." = "Arrête le tour en cours. Tu peux réécrire juste après.";
+"%@ is working" = "%@ travaille";
+"Stop requested…" = "Arrêt demandé…";
+"Stopped, then resumed" = "Arrêté, puis reparti";
+"Not stopped" = "Pas arrêté";
+"Stop unconfirmed" = "Arrêt non confirmé";
+"Waiting for your Mac" = "En attente de ton Mac";
+"Write to pick up from here." = "Écris pour reprendre d’ici.";
+"%@ went on with your message." = "%@ a repris avec ton message.";
+"A permission is waiting. Answer it on your Mac." = "Une autorisation attend. Réponds sur le Mac.";
+"That turn was already over." = "Ce tour était déjà fini.";
+"The agent isn’t at the front of its terminal." = "L’agent n’est pas au premier plan de son terminal.";
+"Your Mac didn’t answer within 30 seconds." = "Ton Mac n’a pas répondu en 30 secondes.";
+"Your Mac couldn’t do it now." = "Ton Mac n’a pas pu le faire.";
+"Check on your Mac." = "Vérifie sur le Mac.";
+
 "Cancel" = "Annuler";
 "Done" = "OK";
 "Save" = "Enregistrer";

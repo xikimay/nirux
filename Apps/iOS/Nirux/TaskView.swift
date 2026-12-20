@@ -332,7 +332,7 @@ struct TaskView: View {
         else { action = .send(submit) }
         return ThreadComposer(
             state: state, destination: [task.space?.name, task.title, task.role == nil ? task.agentName : nil].compactMap { $0 }.joined(separator: " · "),
-            leadReadOnly: leadReadOnly, navigation: navigation, notice: sending ? nil : notice,
+            leadReadOnly: leadReadOnly, navigation: navigation, notice: sending ? nil : notice, stop: stopBar,
             note: problems.isEmpty ? nil : problems.joined(separator: "\n"),
             draft: draft, photos: pictures,
             choose: {
@@ -346,6 +346,14 @@ struct TaskView: View {
                 selection = state.input
             }
         }
+    }
+
+    private var stopBar: StopBar? {
+        let stop = list.stops.asked[task.id]
+        guard stop != nil || list.stops.turns[task.id] != nil && !state.dialogOnMac else { return nil }
+        let canStop = list.stops.canStop(task.id) && !state.dialogOnMac
+        return StopBar(agent: task.role == nil ? task.agentName : task.title, stop: stop,
+                       action: canStop ? { Task { await list.stopTurn(in: task.id) } } : nil)
     }
 
     private func send(_ input: ThreadState.Input, draft: Binding<String>, photos: Binding<ReplyPhotos>, activation: UUID?) {
