@@ -69,12 +69,16 @@ struct ClaudePromptBox {
     /// place of a long one or of each picture whose path is a line of its own.
     func holds(_ text: String) -> Bool {
         let shown = Self.unspaced(rows.joined())
-        guard shown.first == "❯" else { return !shown.isEmpty && Self.unspaced(text).hasSuffix(shown) }
-        let held = shown.dropFirst()
-        if held == Self.unspaced(text) { return true }
+        let isWhole = shown.first == "❯"
+        let held = isWhole ? shown.dropFirst() : shown[...]
+        if isWhole ? held == Self.unspaced(text) : !held.isEmpty && Self.unspaced(text).hasSuffix(held) { return true }
         let pictureMark = #/\[Image#\d+\]/#
         var pictures = held.matches(of: pictureMark).count
         let words = held.replacing(pictureMark, with: "")
+        guard isWhole else {
+            let lines = text.split(separator: "\n"), others = lines.filter { $0.first != "/" }
+            return !words.isEmpty && pictures <= lines.count - others.count && Self.unspaced(others.joined()).hasSuffix(words)
+        }
         let lines = text.split(separator: "\n").filter { line in
             guard pictures > 0, line.first == "/" else { return true }
             pictures -= 1

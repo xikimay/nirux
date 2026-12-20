@@ -898,7 +898,7 @@ final class MissionTellTests: XCTestCase {
             + now() + #"","message":{"role":"user","content":"fix it"}}"#)
         XCTAssertFalse(pty.hasPromptDraft)
 
-        let first = try XCTUnwrap(pty.userPromptRead(by: .infinity))
+        let first = try XCTUnwrap(pty.userPromptRead(by: .infinity)).at
         pty.sendRaw("then this")
         pty.sendRaw("\r")
         try record(#"{"type":"queue-operation","operation":"enqueue","timestamp":""# + now() + #"","sessionId":"lead","content":"then this"}"#)
@@ -908,14 +908,16 @@ final class MissionTellTests: XCTestCase {
         let enter = pty.lastInputAt
         XCTAssertFalse(pty.readPrompt(enteredAt: enter))
         let end = pty.agentLastTurnEndedAt
-        XCTAssertEqual(pty.userPromptRead(by: .infinity), first, "the second one waits")
+        XCTAssertEqual(pty.userPromptRead(by: .infinity)?.at, first, "the second one waits")
         try record(#"{"type":"queue-operation","operation":"dequeue","timestamp":""# + now() + #"","sessionId":"lead"}"#)
         try record(#"{"type":"user","origin":{"kind":"human"},"promptId":"next","promptSource":"queued","sessionId":"lead","timestamp":""#
             + now(2) + #"","message":{"role":"user","content":"then this"}}"#)
         XCTAssertFalse(pty.hasPromptDraft)
         XCTAssertTrue(pty.readPrompt(enteredAt: enter))
-        XCTAssertEqual(pty.userPromptRead(by: end), first, "the turn that ended answered the first")
-        XCTAssertGreaterThan(try XCTUnwrap(pty.userPromptRead(by: .infinity)), end, "the next turn answers the second")
+        XCTAssertEqual(pty.userPromptRead(by: end)?.at, first, "the turn that ended answered the first")
+        let next = try XCTUnwrap(pty.userPromptRead(by: .infinity))
+        XCTAssertGreaterThan(next.at, end, "the next turn answers the second")
+        XCTAssertLessThan(next.sentAt, end, "sent during the first")
         try record(#"{"type":"user","origin":{"kind":"peer"},"promptId":"peer","sessionId":"lead","timestamp":""# + now()
             + #"","message":{"role":"user","content":"news"}}"#)
         XCTAssertNil(pty.userPromptRead(by: .infinity), "not the user’s")

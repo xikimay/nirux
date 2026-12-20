@@ -836,6 +836,33 @@ final class CloudJournalFlowTests: XCTestCase {
         }
     }
 
+    func testLeadKeepsTheAnswerToAPromptQueuedBeforeSharing() throws {
+        let claude = WorkingClaude(printer: AgentPrinter(folder: try temporaryFolder("nirux-mid-turn")))
+        var queuedAt: TimeInterval = 0
+        let queues: (UIFlowHarness, PtySession) throws -> Void = { harness, pty in
+            let column = try XCTUnwrap(harness.shell.workspaces.compactMap(\.leadTerminal).first { $0.pty === pty })
+            try self.hook(.userPromptSubmit, of: column, in: harness.shell, transcript: claude.transcript.path, promptID: "first")
+            pty.sendRaw("Between us\r")
+            queuedAt = pty.lastInputAt
+            try self.hook(.userPromptSubmit, of: column, in: harness.shell, transcript: claude.transcript.path, promptID: "first")
+        }
+        try withSharedLead(command: claude.command(), beforeSharing: queues) { harness, _, column, cloud, _ in
+            let pty = try XCTUnwrap(column.pty)
+            @MainActor func stops(saying words: String) throws {
+                try hook(.stop, of: column, in: harness.shell, saying: words, transcript: claude.transcript.path)
+            }
+            try stops(saying: "Reviewed.")
+            try claude.opensTurn("queued", enteredAt: queuedAt, queued: true)
+            try stops(saying: "Private.")
+            pty.sendRaw("Go on\r")
+            try hook(.userPromptSubmit, of: column, in: harness.shell, transcript: claude.transcript.path, promptID: "next")
+            try claude.opensTurn("next", enteredAt: pty.lastInputAt, queued: false)
+            try stops(saying: "Going on.")
+            sync(harness, until: "the last reply on the phone") { cloud.entries.contains { $0.fields["text"] as? String == "Going on." } }
+            XCTAssertFalse(cloud.entries.contains { $0.fields["text"] as? String == "Private." })
+        }
+    }
+
     func testLeadExpiredClaimBlocksDeliveryWithoutRevokingTheThread() throws {
         try withSharedLead { harness, lead, column, cloud, worker in
             let shell = harness.shell
@@ -1055,7 +1082,11 @@ final class CloudJournalFlowTests: XCTestCase {
             harness.waitUntil("its Enter") { printer.received == "\u{1B}[200~\(words) \u{1B}[201~\n" }
             XCTAssertEqual(cloud.checks, 2)
             try ends("Typed before sharing", "Private.")
+            heartbeat(harness, cloud)
+            pty.sendRaw("\r")
+            try ends("Queued before sharing", "Private.")
             try ends(words, "Checked.")
+            try idles(harness, pty, cloud, printer)
             pty.sendRaw("\r")
             try ends(MissionPromptText.prefix + " Done.", "Noted.")
             pty.sendRaw("\r")
@@ -1071,14 +1102,23 @@ final class CloudJournalFlowTests: XCTestCase {
         try withSharedLeadCodexAtWork { harness, column, cloud, printer, ends in
             let pty = try XCTUnwrap(column.pty)
             pty.sendRaw("\u{1B}")
-            try printer.say(AgentPrinter.status("state=idle:app=codex"))
-            harness.waitUntil("its turn over") { pty.foregroundProcess(snapshot: ProcessSnapshot()).map(pty.saysItsTurnRuns) == false }
-            let polls = cloud.polls
-            sync(harness, until: "a heartbeat") { cloud.polls > polls }
+            try idles(harness, pty, cloud, printer)
             pty.sendRaw("Go on\r")
             try ends("Go on", "Going on.")
             sync(harness, until: "its reply on the phone") { cloud.entries.contains { $0.fields["text"] as? String == "Going on." } }
         }
+    }
+
+    /// Codex says it is idle, and the phone's line sees it.
+    private func idles(_ harness: UIFlowHarness, _ pty: PtySession, _ cloud: JournalCloud, _ printer: AgentPrinter) throws {
+        try printer.say(AgentPrinter.status("state=idle:app=codex"))
+        harness.waitUntil("its turn over") { pty.foregroundProcess(snapshot: ProcessSnapshot()).map(pty.saysItsTurnRuns) == false }
+        heartbeat(harness, cloud)
+    }
+
+    private func heartbeat(_ harness: UIFlowHarness, _ cloud: JournalCloud) {
+        let polls = cloud.polls
+        sync(harness, until: "a heartbeat") { cloud.polls > polls }
     }
 
     /// A shared Codex Lead that worked when sharing began; `ends` ends a turn on an input with a reply.
@@ -3582,8 +3622,26 @@ private struct WorkingClaude {
 
     /// It reads, into its turn, a message queued with the Enter of `time`.
     func reads(enteredAt time: TimeInterval, from origin: String = "human") throws {
-        let at = Date(timeIntervalSince1970: time + 0.005).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
-        let line = #"{"type":"attachment","timestamp":"\#(at)","attachment":{"type":"queued_command","prompt":"x","origin":{"kind":"\#(origin)"}}}"#
+        try write(#"{"type":"attachment","timestamp":"\#(Self.stamp(time + 0.005))","#
+            + #""attachment":{"type":"queued_command","prompt":"x","origin":{"kind":"\#(origin)"}}}"#)
+    }
+
+    /// It opens a turn with a prompt sent with the Enter of `time`, queued until then or not.
+    func opensTurn(_ id: String, enteredAt time: TimeInterval, queued: Bool) throws {
+        let now = Self.stamp(Date().timeIntervalSince1970)
+        if queued {
+            try write(#"{"type":"queue-operation","operation":"enqueue","timestamp":"\#(Self.stamp(time + 0.005))","content":"x"}"#)
+            try write(#"{"type":"queue-operation","operation":"dequeue","timestamp":"\#(now)"}"#)
+        }
+        try write(#"{"type":"user","origin":{"kind":"human"},"promptId":"\#(id)","promptSource":"\#(queued ? "queued" : "typed")","#
+            + #""timestamp":"\#(now)","message":{"role":"user","content":"x"}}"#)
+    }
+
+    private static func stamp(_ time: TimeInterval) -> String {
+        Date(timeIntervalSince1970: time).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+    }
+
+    private func write(_ line: String) throws {
         let handle = try FileHandle(forWritingTo: transcript)
         defer { try? handle.close() }
         try handle.seekToEnd()

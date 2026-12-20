@@ -72,6 +72,8 @@ final class ClaudePromptScreenTests: XCTestCase {
             ("cafe\u{301} noir", ["❯ café noir"]), ("one\u{200B}two", ["❯ onetwo"]),
             ("one\ttwo", ["❯ one    two"]), ("one\n\nthree", ["❯ one", "", "  three"]),
             (long, ["❯ the river runs past the old", "  mill and over the stones"]), (long, ["  the old mill and over", "  the stones"]),
+            (long + "\n\n/tmp/a/1.png\n/tmp/a/2.jpg", ["  the old mill and over", "  the stones"]),
+            ("Look\n\n/tmp/a/1.png\n/tmp/a/2.jpg", ["  [Image #2] Look"]),
             ("a\nb\nc\nd\ne", ["❯ [Pasted text #1 +4 lines]"]), (long, ["❯ [Pasted text #12]"]), (long, ["❯ [Pasted text #2 +1 line]"]),
             ("── ❯ ──", ["❯ ── ❯ ──"]), ("───────────", ["❯ ───────────"]),
             ("Look\n\n/tmp/a/1.png\n/tmp/a/2.jpg", ["❯ [Image #1] [Image #2] Look"]), ("/tmp/a/1.png", ["❯ [Image #3]"]),
@@ -86,7 +88,7 @@ final class ClaudePromptScreenTests: XCTestCase {
             (long, ["❯"]), (long, [""]), (long, ["❯ the river runs past the old mill"]), (long, ["❯ " + long + " again"]), (long, ["❯ x" + long]),
             (long, ["  over the old mill"]), (long, ["❯ [Pasted text #1] again"]), (long, ["❯ Press up to edit queued messages"]),
             ("Look\n\n/tmp/a/1.png", ["❯ Look"]), ("Look\n\n/tmp/a/1.png", ["❯ [Image #1] Look again"]),
-            ("Look\n/tmp/a/1.png\n/tmp/a/2.png", ["❯ [Image #1] Look"])
+            ("Look\n/tmp/a/1.png\n/tmp/a/2.png", ["❯ [Image #1] Look"]), ("Look", ["  [Image #2] Look"]), ("Look\n/tmp/a/1.png", ["  [Image #1]"])
         ]
         for (text, rows) in others {
             XCTAssertEqual(ClaudePromptBox(box(rows.joined(separator: "\n")))?.holds(text), false, "\(text.debugDescription) as \(rows)")

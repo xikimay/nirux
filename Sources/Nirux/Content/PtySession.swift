@@ -268,7 +268,7 @@ final class PtySession: @unchecked Sendable {
     var agentLastUserPromptAt: TimeInterval? { state.machine.lastUserPromptAt }
 
     /// See `AgentStatusMachine.userPromptRead`.
-    func userPromptRead(by time: TimeInterval) -> TimeInterval? {
+    func userPromptRead(by time: TimeInterval) -> (at: TimeInterval, sentAt: TimeInterval)? {
         readTranscriptPrompts()
         return state.machine.userPromptRead(by: time)
     }
@@ -699,6 +699,24 @@ final class PtySession: @unchecked Sendable {
                 return writePaste(data, to: fd, group: group, cancelled: cancelled, deadline: Date().addingTimeInterval(pasteTimeout))
             } ?? PasteResult(outcome: .closed, written: 0)
             DispatchQueue.main.async { done(result) }
+        }
+    }
+
+    /// `data` written to `fd` to its end, also when `withoutBlocking` cuts a write short.
+    nonisolated static func writeWhole(_ data: Data, to fd: Int32) {
+        data.withUnsafeBytes { bytes in
+            var offset = 0
+            while offset < bytes.count {
+                let written = write(fd, bytes.baseAddress! + offset, bytes.count - offset)
+                if written > 0 {
+                    offset += written
+                } else if errno == EAGAIN {
+                    var room = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+                    _ = poll(&room, 1, -1)
+                } else if errno != EINTR {
+                    return
+                }
+            }
         }
     }
 
@@ -1721,13 +1739,10 @@ private final class PtyState: @unchecked Sendable {
     func writeToPty(_ data: Data, isReply: Bool = false) {
         machine.noteUserInput(now: now)
         guard ptyFd >= 0 else { return }
-        data.withUnsafeBytes { buf in
-            guard let ptr = buf.baseAddress else { return }
-            if isReply {
-                _ = withoutBlocking(ptyFd) { write(ptyFd, ptr, buf.count) }
-            } else {
-                _ = write(ptyFd, ptr, buf.count)
-            }
+        if isReply {
+            _ = withoutBlocking(ptyFd) { data.withUnsafeBytes { write(ptyFd, $0.baseAddress, $0.count) } }
+        } else {
+            PtySession.writeWhole(data, to: ptyFd)
         }
     }
 

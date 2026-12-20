@@ -182,7 +182,7 @@ struct AgentStatusMachine {
     private(set) var lastPromptByUserAt: TimeInterval?
     /// When Claude read the prompts that opened its last turns, and those the
     /// user sent into them. One sent during a turn's last answer opens the next.
-    private var promptsRead: [(at: TimeInterval, isByUser: Bool)] = []
+    private var promptsRead: [(at: TimeInterval, sentByUserAt: TimeInterval?)] = []
     private(set) var lastPromptByNiruxAt: TimeInterval?
     /// The Enters Nirux pressed after a message it typed, newest last (a
     /// few).
@@ -621,7 +621,7 @@ struct AgentStatusMachine {
     /// a `source` that doesn't say otherwise where Claude Code sends one.
     private mutating func notePromptHook(_ hook: PromptHook, source: String?) {
         guard readsTranscript else {
-            noteRead(at: hook.at, isByUser: false)
+            noteRead(at: hook.at)
             guard source == nil || source == "user", let enter = submitKeys.last(where: { $0 <= hook.at }),
                   hook.at - enter < Self.promptHookDelay
             else { return }
@@ -645,7 +645,7 @@ struct AgentStatusMachine {
     /// nothing tells which). The requests whose dialogs a typed
     /// one closed, for their receivers to be released.
     mutating func noteTranscriptPrompt(_ prompt: TranscriptPrompt) -> [AgentPermissionRequest] {
-        if prompt.promptID != nil { noteRead(at: prompt.at, isByUser: false) }
+        if prompt.promptID != nil { noteRead(at: prompt.at) }
         if let submittedAt = prompt.submittedAt {
             let submitted = submittedAt + Self.transcriptTimeResolution
             // Its Enter came just before it was submitted: an older one sent something else.
@@ -690,7 +690,7 @@ struct AgentStatusMachine {
         guard let enter = submitKeys.last(where: { $0 <= hook.at }), enter > (boxEmptiedAt ?? 0) else {
             if saidByTranscript, !hook.opensConversation {
                 lastPromptByUserAt = hook.at
-                noteRead(at: readAt ?? hook.at, isByUser: true)
+                noteRead(at: readAt ?? hook.at, sentByUserAt: hook.at)
             }
             return
         }
@@ -701,20 +701,21 @@ struct AgentStatusMachine {
             lastPromptByNiruxAt = hook.at
         } else {
             lastPromptByUserAt = hook.at
-            noteRead(at: readAt ?? hook.at, isByUser: true)
+            noteRead(at: readAt ?? hook.at, sentByUserAt: hook.at)
         }
         submitKeys.removeAll { $0 <= enter }
         niruxSubmitKeys.removeAll { $0 <= enter }
         closeDialogs { $0.sessionID == hook.sessionID && $0.requestedAt <= enter }
     }
 
-    private mutating func noteRead(at time: TimeInterval, isByUser: Bool) {
-        promptsRead = Array((promptsRead + [(time, isByUser)]).suffix(Self.promptMemory))
+    private mutating func noteRead(at time: TimeInterval, sentByUserAt: TimeInterval? = nil) {
+        promptsRead = Array((promptsRead + [(time, sentByUserAt)]).suffix(Self.promptMemory))
     }
 
-    /// When Claude read the user's last prompt in its turn at `time`; nil if it holds none.
-    func userPromptRead(by time: TimeInterval) -> TimeInterval? {
-        promptsRead.last { $0.at <= time }.flatMap { $0.isByUser ? $0.at : nil }
+    /// When Claude read the user's last prompt in its turn at `time`, and when
+    /// the user sent it; nil if the turn holds none.
+    func userPromptRead(by time: TimeInterval) -> (at: TimeInterval, sentAt: TimeInterval)? {
+        promptsRead.last { $0.at <= time }.flatMap { prompt in prompt.sentByUserAt.map { (prompt.at, $0) } }
     }
 
     /// Requests whose receiver waits for the sidebar's decision.
