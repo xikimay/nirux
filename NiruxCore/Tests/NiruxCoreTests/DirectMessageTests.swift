@@ -146,17 +146,37 @@ struct DirectMessageTests {
             let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
             #expect(body["line"] as? String == line.uuidString)
             if body["type"] as? String == "poll" {
+                #expect(body["holding"] == nil)
                 if body["capability"] is NSNull { return (Data("{}".utf8), response) }
                 return (try JSONEncoder().encode(["head": message]), response)
             }
             return (Data(#"{"receipt":{"id":"\#(id)","state":"claimed"}}"#.utf8), response)
         }
-        #expect(try await client.directMail(task, line: line, offering: nil) == .init(head: nil, stop: nil))
+        #expect(try await client.directMail(task, line: line, offering: nil) == .init(head: nil, stop: nil, holdEnded: false))
         #expect(try await client.directMail(task, line: line, offering: target).head == message)
         await #expect(throws: NiruxCloudClient.Failure.self) {
             _ = try await client.directMail(task, line: line, offering: .init(target: UUID(), mode: .send))
         }
         #expect(try await !client.takeDirect(message, in: task, line: line))
+    }
+
+    @Test func anyReceiptForTheHeldMessageEndsTheHold() async throws {
+        let held = UUID()
+        func poll(_ answer: String) async throws -> Bool {
+            let client = NiruxCloudClient(server: URL(string: "https://example.invalid")!, token: .init(clientID: "", clientSecret: "")) { request in
+                let body = try #require(JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any])
+                #expect(body["holding"] as? String == held.uuidString)
+                let url = try #require(request.url)
+                return (Data(answer.utf8), try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)))
+            }
+            return try await client.directMail(task, line: UUID(), offering: target, holding: held).holdEnded
+        }
+        #expect(try await !poll("{}"))
+        #expect(try await !poll(#"{"receipt":{"id":"\#(UUID())","state":"uncertain"}}"#))
+        #expect(try await poll(#"{"receipt":{"id":"\#(held)","state":"uncertain"}}"#))
+        #expect(try await poll(#"{"retired":true}"#))
+        #expect(try await poll(#"{"receipt":{"id":"\#(held)","state":"claimed"}}"#))
+        #expect(try await poll(#"{"receipt":{"id":"\#(held)","state":"newer"}}"#))
     }
 
     @Test func theMacTakesAStopOnlyForTheTurnItOffers() async throws {
@@ -169,7 +189,7 @@ struct DirectMessageTests {
                 let body = try #require(JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any])
                 let answer = switch body["type"] as? String {
                 case "poll": #"{"interrupt":{"id":"\#(stop)","turn":"\#(turn)"}}"#
-                case "take-interrupt" where granted: #"{"granted":true,"receipt":{"id":"\#(stop)","state":"claimed"}}"#
+                case "take-interrupt" where granted: #"{"granted":true,"receipt":{"id":"\#(stop)","state":"claimed","reason":"question"}}"#
                 case "take-interrupt": #"{"receipt":{"id":"\#(stop)","state":"expired"}}"#
                 default: #"{"receipt":{"id":"\#(stop)","state":"\#(body["state"] ?? "")","reason":"\#(body["reason"] ?? "")"}}"#
                 }

@@ -4518,7 +4518,7 @@ final class DirectAntigravityFlowTests: XCTestCase {
         func shows(_ steps: [[String: Any]]) throws { try AgyTranscript.file(steps).write(to: transcript) }
     }
 
-    private func withAgy(_ body: (Agy) throws -> Void) throws {
+    private func withAgy(stops: Bool = false, holding: Bool = false, _ body: (Agy) throws -> Void) throws {
         let home = try rolloutFolder()
         let conversation = UUID().uuidString.lowercased()
         let logs = home.appendingPathComponent(".gemini/antigravity-cli/brain/\(conversation)/.system_generated/logs")
@@ -4529,6 +4529,7 @@ final class DirectAntigravityFlowTests: XCTestCase {
             let shell = harness.shell
             shell.sideEffects.homeDirectory = { home.path }
             (cloud.version, cloud.keepsAgyThreads, cloud.direct) = (7, true, true)
+            (cloud.stops, cloud.supportsHolding) = (stops, holding)
             AgentHookCenter.shared.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
             let column = try XCTUnwrap(task.columns.first)
             let pty = try XCTUnwrap(column.pty)
@@ -4562,6 +4563,120 @@ final class DirectAntigravityFlowTests: XCTestCase {
         try agy.says("working")
         agy.cloud.directText = Self.text
         poll(agy, until: "left for its hook") { agy.box?.handed != nil }
+    }
+
+    func testAStopReachesAntigravityWhileItsHookWaits() throws {
+        try withAgy(stops: true, holding: true) { agy in
+            let cloud = agy.cloud
+            try hand(agy)
+            let id = try XCTUnwrap(agy.box?.handed?.id.uuidString)
+            let address = try XCTUnwrap(cloud.offered)
+            let turn = try XCTUnwrap(cloud.turns.last ?? nil)
+            cloud.directText = "Next message"
+            poll(agy, until: "the same message held") { cloud.held == id }
+            XCTAssertEqual(cloud.offered, address)
+            XCTAssertEqual(cloud.turns.last ?? nil, turn)
+            XCTAssertEqual(cloud.outcomes, [])
+            cloud.askStop()
+            poll(agy, until: "Esc") { agy.printer.received == "\u{1B}" }
+            XCTAssertEqual(cloud.held, id)
+            XCTAssertEqual(cloud.takes, 1)
+            try agy.says("idle")
+            XCTAssertEqual(try agy.asksHook(), [])
+            poll(agy, until: "both receipts") { cloud.outcomes == ["refused"] && cloud.stopOutcomes == ["interrupted"] }
+            XCTAssertEqual(agy.printer.received, "\u{1B}")
+            XCTAssertEqual(cloud.takes, 1)
+        }
+    }
+
+    func testAnOlderServerGetsNoPollWhileTheHookWaits() throws {
+        try withAgy(stops: true) { agy in
+            try hand(agy)
+            let count = agy.cloud.polls
+            agy.box?.next = .distantPast
+            sync(agy.harness, until: "a heartbeat") { agy.box?.next != .distantPast && agy.box?.busy == false }
+            XCTAssertEqual(agy.cloud.polls, count)
+            XCTAssertEqual(try agy.asksHook(), [Self.text])
+        }
+    }
+
+    func testRemovingThePhoneWithdrawsTheMessageFromTheHook() throws {
+        try withAgy(holding: true) { agy in
+            try hand(agy)
+            agy.cloud.expireClaim = true
+            poll(agy, until: "withdrawn") { agy.box?.handed == nil }
+            agy.harness.waitUntil("poll over") { agy.box?.busy == false }
+            XCTAssertEqual(try agy.asksHook(), [])
+            XCTAssertEqual(agy.cloud.outcomes, [])
+            XCTAssertEqual(agy.cloud.takes, 1)
+        }
+    }
+
+    func testLosingTheMessageClaimDoesNotLoseTheStop() throws {
+        try withAgy(stops: true, holding: true) { agy in
+            let cloud = agy.cloud
+            try hand(agy)
+            XCTAssertEqual(try agy.asksHook(), [Self.text])
+            cloud.askStop()
+            poll(agy, until: "Esc") { agy.printer.received == "\u{1B}" }
+            var finished = false
+            cloud.onFinish = { receipt in
+                XCTAssertEqual(receipt["state"], "uncertain")
+                finished = true
+                throw NiruxCloudClient.Failure.answered(status: 409, reason: nil)
+            }
+            try agy.says("idle")
+            poll(agy, until: "both receipts tried") { finished && cloud.stopOutcomes == ["interrupted"] }
+            XCTAssertEqual(cloud.takes, 1)
+            XCTAssertEqual(agy.printer.received, "\u{1B}")
+        }
+    }
+
+    func testOnlyIdleConfirmsAntigravityStopped() throws {
+        try withAgy(stops: true) { agy in
+            let cloud = agy.cloud
+            for end in ["done", "error", nil] {
+                let before = agy.printer.received
+                let count = cloud.stopOutcomes.count
+                try agy.says("working")
+                poll(agy, until: "the turn offered") { (cloud.turns.last ?? nil) != nil }
+                cloud.askStop()
+                poll(agy, until: "Esc") { agy.printer.received == before + "\u{1B}" }
+                if let end {
+                    try agy.says(end)
+                    try agy.says("idle")
+                }
+                poll(agy, until: "Stop settled") { cloud.stopOutcomes.count > count }
+                XCTAssertEqual(cloud.stopOutcomes.last, end == nil ? "uncertain" : "refused turn-over")
+                let polls = cloud.polls
+                poll(agy, until: "no second Esc") { cloud.polls > polls }
+                XCTAssertNil(cloud.turns.last ?? nil)
+            }
+        }
+    }
+
+    func testAStopSkipsADialogAndTheNextAntigravityTurn() throws {
+        try withAgy(stops: true) { agy in
+            let cloud = agy.cloud
+            defer { cloud.onStopTaken = nil }
+            @MainActor func beforeGrant(_ states: String...) throws {
+                let before = agy.pty.saidChanges
+                try agy.printer.say(states.map { Agy.status($0) }.joined())
+                agy.harness.waitUntil("terminal read before grant") { agy.pty.saidChanges == before + states.count }
+            }
+            try agy.says("working")
+            poll(agy, until: "turn offered") { (cloud.turns.last ?? nil) != nil }
+            let turn = try XCTUnwrap(cloud.turns.last ?? nil)
+            cloud.onStopTaken = { try beforeGrant("blocked:kind=permission") }
+            cloud.askStop()
+            poll(agy, until: "dialog refused") { cloud.stopOutcomes == ["refused question"] }
+            try agy.says("working")
+            cloud.onStopTaken = { try beforeGrant("done", "working") }
+            cloud.askStop()
+            poll(agy, until: "another turn") { cloud.stopOutcomes.last == "refused turn-over" }
+            poll(agy, until: "a new name") { (cloud.turns.last ?? nil).map { $0 != turn } == true }
+            XCTAssertEqual(agy.printer.received, "")
+        }
     }
 
     func testAMessageGoesIntoTheTurnThroughItsHookOnceAndTheNextOnceItWasRead() throws {
@@ -4781,6 +4896,8 @@ private final class JournalCloud {
     var polls = 0
     /// Knows a phone's Stop, else refuses a poll that names a turn.
     var stops = false
+    var supportsHolding = false
+    private(set) var held: String?
     /// The turn each poll offers.
     private(set) var turns: [String?] = []
     private(set) var asked: (id: String, turn: String)?
@@ -4913,6 +5030,12 @@ private final class JournalCloud {
                 XCTAssertFalse(stopIsTaken, "a poll records a Stop not finished as uncertain")
                 if let asked, asked.turn != turn { settleStop("refused turn-over") }
                 var mail = asked.map { ["interrupt": ["id": $0.id, "turn": $0.turn] as [String: Any]] } ?? [:]
+                held = body["holding"] as? String
+                if let held {
+                    XCTAssertTrue(supportsHolding)
+                    if expireClaim { mail["receipt"] = ["id": held, "state": "uncertain"] }
+                    return try reply(mail)
+                }
                 if let mode, let offered, let directText {
                     mail["head"] = ["target": offered, "mode": mode, "id": directID, "text": directText, "images": []]
                 }
@@ -4952,7 +5075,7 @@ private final class JournalCloud {
         case ("GET", ["protocol"]):
             let agy = keepsAgyThreads ? ["agyThreadsV1": true] : [:]
             return try reply(["version": version, "phones": leads, "agentPresence": supportsPresence ? 1 : 0, "directMessagesV1": direct,
-                              "directInterruptV1": stops, "leadConversationV1": leads].merging(agy) { $1 })
+                              "directInterruptV1": stops, "directHoldingV1": supportsHolding, "leadConversationV1": leads].merging(agy) { $1 })
         case ("PUT", _) where parts.first == "agents":
             let secret = try XCTUnwrap(body?["secret"] as? String)
             let source = try XCTUnwrap(parts.last)

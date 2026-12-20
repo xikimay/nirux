@@ -60,6 +60,7 @@ public struct NiruxCloudClient: Sendable {
         /// Whether a phone may stop the turn a Mac offers: a server from
         /// before refuses a Mac that names one.
         public let directInterruptV1: Bool?
+        public let directHoldingV1: Bool?
         public let leadConversationV1: Bool?
         public let macStartsV1: Bool?
         /// Whether an Antigravity profile keeps the thread it names: a server
@@ -79,7 +80,7 @@ public struct NiruxCloudClient: Sendable {
             // that lists its tasks is an older nirux-cloud.
             _ = try await tasks()
             return Capabilities(version: 1, agentPresence: nil, phones: nil, directMessagesV1: nil, directInterruptV1: nil,
-                                leadConversationV1: nil, macStartsV1: nil, agyThreadsV1: nil)
+                                directHoldingV1: nil, leadConversationV1: nil, macStartsV1: nil, agyThreadsV1: nil)
         }
     }
 
@@ -480,7 +481,8 @@ extension NiruxCloudClient {
 }
 
 extension NiruxCloudClient.Capabilities {
-    private enum Keys: CodingKey { case version, agentPresence, phones, directMessagesV1, directInterruptV1, leadConversationV1, macStartsV1, agyThreadsV1 }
+    private enum Keys: CodingKey { case version, agentPresence, phones, directMessagesV1, directInterruptV1, directHoldingV1,
+        leadConversationV1, macStartsV1, agyThreadsV1 }
 
     public init(from decoder: Decoder) throws {
         let data = try decoder.container(keyedBy: Keys.self)
@@ -489,6 +491,7 @@ extension NiruxCloudClient.Capabilities {
         phones = try? data.decode(Bool.self, forKey: .phones)
         directMessagesV1 = try data.decodeIfPresent(Bool.self, forKey: .directMessagesV1)
         directInterruptV1 = try? data.decode(Bool.self, forKey: .directInterruptV1)
+        directHoldingV1 = try? data.decode(Bool.self, forKey: .directHoldingV1)
         leadConversationV1 = try? data.decode(Bool.self, forKey: .leadConversationV1)
         macStartsV1 = try? data.decode(Bool.self, forKey: .macStartsV1)
         agyThreadsV1 = try? data.decode(Bool.self, forKey: .agyThreadsV1)

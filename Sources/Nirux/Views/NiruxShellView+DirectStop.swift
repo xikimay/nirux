@@ -7,8 +7,8 @@ extension NiruxShellView {
 
     /// How long what the agent wrote and its hooks may take to be read before the Esc.
     private static let stopPatience: TimeInterval = 1
-    /// How long Codex may take to write that its turn is over.
-    private static let codexStopPatience: TimeInterval = 4
+    /// How long the agent may take to report the end of its turn.
+    private static let turnEndPatience: TimeInterval = 4
     /// Codex starts on a message it held 4 ms after it stops (0.178).
     private static let codexResumeDelay: TimeInterval = 0.2
 
@@ -57,7 +57,12 @@ extension NiruxShellView {
         let endedAt = pty.agentLastTurnEndedAt
         let sentAt = Date()
         let outcome: StopOutcome
-        if front.interactiveAgent == .codex {
+        if front.interactiveAgent == .agy {
+            guard let turn = pty.agyTurn, pty.pressEsc(keepingInFront: front.instance) else { return nil }
+            let result = await agyStopped(pty, turn: turn)
+            if result.state == .interrupted { turnInterrupted(in: column, at: sentAt) }
+            return result
+        } else if front.interactiveAgent == .codex {
             var reader = codexRollout(of: binding, heldBy: front.instance, in: snapshot).map { CodexTurnReader(path: $0, tailBytes: 1) }
             _ = reader?.readAppended()
             guard pty.pressEsc(keepingInFront: front.instance) else { return nil }
@@ -82,6 +87,20 @@ extension NiruxShellView {
         return outcome
     }
 
+    /// Esc ends a running turn with idle. A key after done also says idle,
+    /// but the turn keeps its first end.
+    private func agyStopped(_ pty: PtySession, turn: AgentStatusMachine.AgyTurn) async -> StopOutcome {
+        let until = Date().addingTimeInterval(Self.turnEndPatience)
+        while let current = pty.agyTurn, current.process == turn.process, current.startedAt == turn.startedAt {
+            if let end = current.ended {
+                return end == .idle ? (.interrupted, nil) : (.refused, .turnOver)
+            }
+            guard !pty.hasExited, Date() < until else { break }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return (.uncertain, nil)
+    }
+
     private func claudeStopped(_ esc: SentInterrupt) async -> StopOutcome {
         let (progress, report) = AsyncStream.makeStream(of: InterruptProgress.self)
         followInterrupt(esc) { step, _ in report.yield(step) }
@@ -98,7 +117,7 @@ extension NiruxShellView {
 
     private func codexStopped(_ reader: CodexTurnReader) async -> StopOutcome {
         var reader = reader
-        var until = Date().addingTimeInterval(Self.codexStopPatience)
+        var until = Date().addingTimeInterval(Self.turnEndPatience)
         var stopped = false
         while Date() < until {
             try? await Task.sleep(for: .milliseconds(50))
