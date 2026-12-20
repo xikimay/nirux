@@ -76,18 +76,53 @@ final class PhoneStopTests: XCTestCase {
         let probe = ScreenProbe()
         let scope = try await probe.open(in: list)
         defer { probe.live.screen.stop() }
-        probe.subscribers[0](.init(turn: scope.turn, after: 0, text: "In progress"))
+        let task = try XCTUnwrap(list.tasks.first)
+        let journal = probe.live.journal
+        let receive = probe.subscribers[0]
+        receive(.init(turn: scope.turn, after: 0, text: "In progress"))
         XCTAssertEqual(probe.text(scope), "In progress")
         server.receipts = [.init(#""state":"interrupted""#)]
         try await stop(list)
         XCTAssertEqual(server.asked.count, 1)
         XCTAssertEqual(server.asked.first?["turn"].flatMap(UUID.init(uuidString:)), server.turn)
         XCTAssertEqual(shown(list), .stopped)
-        let task = try XCTUnwrap(list.tasks.first)
-        XCTAssertEqual(task.directInterruptV1?.turn, scope.turn)
+        XCTAssertEqual(list.tasks.first, task)
+        XCTAssertEqual(task.status, "working")
+        XCTAssertEqual(probe.live.journal, journal)
+        XCTAssertEqual(list.journals["a"], [])
         XCTAssertNil(list.screenScope(for: task, visit: scope.visit))
-        probe.subscribers[0](.init(turn: scope.turn, after: 0, text: "After Stop"))
+        XCTAssertNil(probe.text(scope), "The view may still hold the previous scope")
+        receive(.init(turn: scope.turn, after: 0, text: "After Stop"))
         XCTAssertNil(probe.text(scope))
+        try await waitUntil("the interrupted watch to finish") { probe.ended == 1 }
+
+        server.turn = UUID()
+        try await reload(list)
+        let next = try await probe.open(in: list)
+        XCTAssertEqual(next.visit, scope.visit)
+        XCTAssertNotEqual(next.turn, scope.turn)
+        probe.subscribers[1](.init(turn: next.turn, after: 0, text: "Next turn"))
+        XCTAssertEqual(probe.text(next), "Next turn")
+        receive(.init(turn: scope.turn, after: 0, text: "Late"))
+        XCTAssertEqual(probe.text(next), "Next turn")
+    }
+
+    func testRefusedStopKeepsLiveTextForTheRunningTurn() async throws {
+        server.target = UUID()
+        let list = try await list()
+        let probe = ScreenProbe()
+        let scope = try await probe.open(in: list)
+        defer { probe.live.screen.stop() }
+        let receive = probe.subscribers[0]
+        receive(.init(turn: scope.turn, after: 0, text: "Working"))
+        server.receipts = [.init(#""state":"refused","reason":"question""#)]
+        try await stop(list)
+        XCTAssertEqual(shown(list), .refused(.question))
+        let task = try XCTUnwrap(list.tasks.first)
+        XCTAssertEqual(list.screenScope(for: task, visit: scope.visit), scope)
+        XCTAssertEqual(probe.text(scope), "Working")
+        receive(.init(turn: scope.turn, after: 0, text: "Still working"))
+        XCTAssertEqual(probe.text(scope), "Still working")
     }
 
     func testNoButtonWithoutARunningTurnTheMacStillNames() async throws {
@@ -113,15 +148,22 @@ final class PhoneStopTests: XCTestCase {
     }
 
     func testAStopTakenWithoutAnAnswerIsUnconfirmedUntilTheJournalSays() async throws {
+        server.target = UUID()
         let list = try await list()
+        let probe = ScreenProbe()
+        let scope = try await probe.open(in: list)
+        defer { probe.live.screen.stop() }
+        probe.subscribers[0](.init(turn: scope.turn, after: 0, text: "Working"))
         server.receipts = Array(repeating: .init(#""state":"claimed""#), count: 6)
         try await stop(list)
         XCTAssertEqual(shown(list), .unconfirmed)
+        XCTAssertEqual(probe.text(scope), "Working")
         XCTAssertNil(offer(list))
         let id = try XCTUnwrap(list.stops["a"]?.id)
         server.journal = [#"{"seq":1,"type":"direct.interrupt","data":{"id":"\#(id)","state":"interrupted"}}"#]
         try await reload(list)
         XCTAssertEqual(shown(list), .stopped)
+        XCTAssertNil(probe.text(scope))
     }
 
     func testOfflineSaysSoAtOnceAndKeepsNothingToSend() async throws {
