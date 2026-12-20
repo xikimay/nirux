@@ -635,7 +635,7 @@ final class TaskList {
         return result
     }
 
-    private func refresh(after activation: UUID) {
+    func refresh(after activation: UUID) {
         Task {
             guard isCurrent(activation) else { return }
             await load()

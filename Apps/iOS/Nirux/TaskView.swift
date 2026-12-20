@@ -353,9 +353,10 @@ struct TaskView: View {
     /// The list is read every 10 s: until then it names no turn, or the one before.
     private func readTurn() async {
         guard live.workSequence != nil else { return }
-        await list.load()
+        // Why: a load cut short by the next status would also have cut the regular one.
+        await Task { await list.load() }.value
         try? await Task.sleep(for: .seconds(2))
-        if !Task.isCancelled { await list.load() }
+        if !Task.isCancelled { await Task { await list.load() }.value }
     }
 
     private var stopBar: StopBar? {

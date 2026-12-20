@@ -452,8 +452,7 @@ struct TasksView: View {
     private func stop(_ agent: AgentRow, _ turn: NiruxCloud.DirectTurn) {
         guard let task = agent.task else { return }
         Task {
-            await list.stopTurn(turn, in: task.id)
-            guard path.isEmpty, let state = list.askedStop(task) else { return }
+            guard let state = await list.stopTurn(turn, in: task.id), path.isEmpty else { return }
             if state == .stopped {
                 AccessibilityNotification.Announcement("\(agent.title). \(state.title)").post()
             } else {

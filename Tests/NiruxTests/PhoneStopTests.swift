@@ -30,6 +30,15 @@ final class PhoneStopTests: XCTestCase {
         list.stopState(in: "a", history: ThreadHistory(list.journals["a"] ?? []))
     }
 
+    /// A Stop reads the list again on its own, and the last load wins.
+    private func reload(_ list: TaskList) async throws {
+        await list.load()
+        try await waitUntil("the list to say what the server says") {
+            list.tasks.first?.directInterruptV1?.turn == server.turn && list.tasks.first?.status == server.status
+                && list.journals["a"]?.count == server.journal.count
+        }
+    }
+
     private func stop(_ list: TaskList) async throws {
         await list.stopTurn(try XCTUnwrap(list.stopOffer("a", status: .working)), in: "a")
     }
@@ -51,10 +60,10 @@ final class PhoneStopTests: XCTestCase {
         XCTAssertNotNil(list.stopOffer("a", status: .working))
         XCTAssertNil(list.stopOffer("a", status: .needsYou))
         server.seenAt = StopServer.time(-31)
-        await list.load()
+        try await reload(list)
         XCTAssertNil(list.stopOffer("a", status: .working))
         server.turn = nil
-        await list.load()
+        try await reload(list)
         XCTAssertNil(list.stopOffer("a", status: .working))
     }
 
@@ -76,7 +85,7 @@ final class PhoneStopTests: XCTestCase {
         XCTAssertEqual(shown(list)?.allowsAnother, false)
         let id = try XCTUnwrap(list.stops["a"]?.id)
         server.journal = [#"{"seq":1,"type":"direct.interrupt","data":{"id":"\#(id)","state":"interrupted"}}"#]
-        await list.load()
+        try await reload(list)
         XCTAssertEqual(shown(list), .stopped)
     }
 
@@ -102,7 +111,7 @@ final class PhoneStopTests: XCTestCase {
         try await stop(list)
         XCTAssertEqual(shown(list), .expired)
         server.turn = UUID()
-        await list.load()
+        try await reload(list)
         XCTAssertNil(shown(list))
         XCTAssertNotNil(list.stopOffer("a", status: .working))
     }
@@ -116,12 +125,71 @@ final class PhoneStopTests: XCTestCase {
         XCTAssertFalse(offered(), "a second Escape could reach something else")
         XCTAssertEqual(list.tasks.first.flatMap(list.askedStop), .stopped)
         server.turn = UUID()
-        await list.load()
+        try await reload(list)
         XCTAssertTrue(offered())
         XCTAssertNil(list.tasks.first.flatMap(list.askedStop))
         server.turn = nil
-        await list.load()
+        try await reload(list)
         XCTAssertFalse(offered())
+    }
+
+    func testTheNextTurnCanBeStoppedOnceTheJournalEndedTheLastStop() async throws {
+        let list = try await list()
+        server.receipts = [.init(#""state":"queued""#)]
+        list.stopPause = { [server] _ in
+            server.journal = [#"{"seq":1,"type":"direct.interrupt","data":{"id":"\#(server.asked[0]["id"]!)","state":"interrupted"}}"#]
+            await list.load()
+        }
+        try await stop(list)
+        XCTAssertEqual(list.stops["a"]?.state, .stopped)
+        // The status never left "working": only the turn tells.
+        server.turn = UUID()
+        try await reload(list)
+        XCTAssertNil(shown(list))
+        server.receipts = [.init(#""state":"interrupted""#)]
+        try await stop(list)
+        XCTAssertEqual(server.asked.count, 2)
+    }
+
+    func testAStopThatMayHaveArrivedIsNeverSaidNotToHaveStopped() async throws {
+        for first in [Receipt(#""state":"claimed""#), Receipt(error: URLError(.timedOut))] {
+            let list = try await list()
+            server.receipts = [first, .init(#""error":"slow down""#, status: 429), .init(error: URLError(.notConnectedToInternet)),
+                               .init(#""error":"conversation unavailable""#, status: 409)]
+            try await stop(list)
+            XCTAssertTrue(server.receipts.isEmpty)
+            XCTAssertEqual(shown(list), .unconfirmed)
+            XCTAssertEqual(shown(list)?.allowsAnother, false)
+        }
+    }
+
+    func testAnOldReadingWithoutANetworkSaysSoAndNotThatTheTurnIsOver() async throws {
+        let list = try await list()
+        let seen = try XCTUnwrap(list.stopOffer("a", status: .working))
+        list.readAt = .now.addingTimeInterval(-11)
+        server.listingError = URLError(.notConnectedToInternet)
+        guard case .failed = await list.stopTurn(seen, in: "a") else { return XCTFail("\(String(describing: shown(list)))") }
+        XCTAssertTrue(server.asked.isEmpty)
+    }
+
+    func testAnOutcomeThatStoppedNothingLeavesWithTheTurn() async throws {
+        let list = try await list()
+        server.receipts = [.init(#""state":"expired""#)]
+        try await stop(list)
+        (server.turn, server.status) = (nil, "idle")
+        try await reload(list)
+        XCTAssertNil(shown(list))
+    }
+
+    func testAStopFromAnotherPhoneShowsOverAnOldOneFromHere() async throws {
+        let list = try await list()
+        server.receipts = [.init(#""state":"expired""#)]
+        try await stop(list)
+        server.turn = UUID()
+        server.journal = [#"{"seq":1,"type":"direct.interrupt","data":{"id":"\#(UUID())","state":"claimed"}}"#]
+        try await reload(list)
+        XCTAssertEqual(shown(list), .requested)
+        XCTAssertNil(list.tasks.first.flatMap(list.stopOffer))
     }
 
     func testAnOldReadingIsReadAgainAndAnotherTurnIsNeverStopped() async throws {
@@ -158,9 +226,11 @@ final class PhoneStopTests: XCTestCase {
         XCTAssertFalse(left(.refused, .question, then: .status("needs-you")))
         XCTAssertTrue(left(.refused, .question, then: .status("working")))
         XCTAssertTrue(left(.uncertain, then: .waitOpened("w")))
-        XCTAssertFalse(left(.claimed, then: .status("idle")))
+        XCTAssertTrue(left(.claimed, then: .status("idle")), "nobody else will finish it")
     }
 }
+
+private typealias Receipt = StopServer.Receipt
 
 private final class StopServer: @unchecked Sendable {
     struct Receipt {
@@ -182,6 +252,7 @@ private final class StopServer: @unchecked Sendable {
     var journal: [String] = []
     var receipts: [Receipt] = []
     var onStop: (() -> Void)?
+    var listingError: URLError?
     private(set) var asked: [[String: String]] = []
 
     func answer(_ request: URLRequest) throws -> (Data, URLResponse) {
@@ -191,6 +262,7 @@ private final class StopServer: @unchecked Sendable {
         }
         switch url.lastPathComponent {
         case "tasks":
+            if let listingError { throw listingError }
             let offer = turn.map { #","directInterruptV1":{"turn":"\#($0)","seenAt":"\#(seenAt)"}"# } ?? ""
             return response(#"[{"id":"a","title":"Test","owner":"mac","wanted":"mac","agent":"claude","status":"\#(status)"\#(offer)}]"#)
         case "journal":
