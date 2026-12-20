@@ -10,6 +10,7 @@ final class PtySession: @unchecked Sendable {
     let terminalSession: InMemoryTerminalSession
     // Store fd in a sendable wrapper so closures can capture it
     private let state = PtyState()
+    var screenRevision: UInt64 { state.screenRevision.withLock { $0 } }
     /// One read of the PTY at a time: a turn of it, and all that was written is in.
     let readQueue = DispatchQueue(label: "com.xikimay.nirux.pty-read", qos: .userInteractive)
     /// Called when the shell reports a new working directory (via OSC 7)
@@ -1593,6 +1594,7 @@ private struct Said {
 private final class PtyState: @unchecked Sendable {
     var ptyFd: Int32 = -1
     var childPid: pid_t = 0
+    let screenRevision = OSAllocatedUnfairLock(initialState: UInt64(0))
     var readSource: DispatchSourceRead?
     var exitSource: DispatchSourceProcess?
     var hasExited: Bool = false
@@ -1950,6 +1952,7 @@ private final class PtyState: @unchecked Sendable {
                 noteProgramStatuses(programStatusScanner.payloads(in: String(decoding: bytes, as: UTF8.self)))
             }
             session.receive(data)
+            screenRevision.withLock { $0 &+= 1 }
             // Plain output holds no OSC: its first two bytes are looked for
             // before the chunk is decoded.
             if bytes.containsBytes(Self.oscStart), let str = String(bytes: data, encoding: .utf8) {

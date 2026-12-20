@@ -18,6 +18,7 @@ final class TerminalScreenTextTests: XCTestCase {
         window.isReleasedWhenClosed = false
         defer { window.close() }
         let session = InMemoryTerminalSession(write: { _ in }, resize: { _ in })
+        XCTAssertNil(TerminalScreenText.activeSurface(session))
         let terminal = TerminalView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
         terminal.controller = TerminalAppearance.makeController()
         terminal.configuration = TerminalSurfaceOptions(backend: .inMemory(session), workingDirectory: "/tmp")
@@ -33,8 +34,14 @@ final class TerminalScreenTextTests: XCTestCase {
 
         _ = terminal.performBindingAction("scroll_to_top")
         try await waitUntil("the top scrolled into view", timeout: 10) { session.readViewportText()?.contains("row 1 ") == true }
+        let surface = try XCTUnwrap(TerminalScreenText.activeSurface(session))
         let drawnOn = try XCTUnwrap(TerminalScreenText.activeScreen(session))
         XCTAssertTrue(drawnOn.contains("row 300 ") && !drawnOn.contains("row 1 "), drawnOn)
+
+        let strict = try XCTUnwrap(TerminalScreenText.strictActiveScreen(session, on: surface))
+        XCTAssertTrue(strict.contains("row 300 ") && !strict.contains("row 1 "))
+        let other = InMemoryTerminalSession(write: { _ in }, resize: { _ in })
+        XCTAssertNil(TerminalScreenText.strictActiveScreen(other, on: surface))
 
         let read = await Self.readOffMain(session)
         let text = try XCTUnwrap(read)

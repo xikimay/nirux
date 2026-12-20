@@ -297,7 +297,9 @@ enum Persistence {
     private static func recoverFromCopies(in dir: URL, now: Date) -> PersistedState? {
         let candidates = (1...maxBackups).map { backupURL($0, in: dir) } + dailySnapshotURLs(in: dir, now: now)
         for url in candidates {
-            if let recovered = load(from: url) {
+            if var recovered = load(from: url) {
+                // A later save may have revoked access.
+                recovered.settings?.liveScreenConsent = nil
                 NSLog("[Nirux Persistence] state.json unreadable — recovered from %@", url.lastPathComponent)
                 return recovered
             }
@@ -361,6 +363,11 @@ struct PersistedState: Codable {
     var pendingCloudCleanups: [CloudBranchCleanup]?
     /// `CloudJournalCenter.retiring`.
     var retiringCloudJournals: LossyArray<CloudJournal>?
+}
+
+struct LiveScreenConsent: Codable, Equatable {
+    let server: URL
+    let installation: UUID
 }
 
 struct PersistedSettings: Codable {
@@ -475,6 +482,7 @@ struct PersistedSettings: Codable {
     /// Settings › Nirux Cloud, "Let paired iPhones start sessions": the
     /// `cloudServer` it was turned on for, another one needs its own yes.
     var phonesStartOn: String?
+    var liveScreenConsent: LiveScreenConsent?
     /// A fresh install's permissions that wait until they serve; nil for an
     /// install from before, which asks at launch.
     var permissionsOnDemand: PermissionsOnDemand?
@@ -543,6 +551,7 @@ struct PersistedSettings: Codable {
         case cloudServer
         case cloudAllSpaces
         case phonesStartOn
+        case liveScreenConsent
         case permissionsOnDemand
         case teamOfferAfter
         case claudeManualMode
@@ -616,6 +625,7 @@ struct PersistedSettings: Codable {
         cloudServer = (try? container.decodeIfPresent(String.self, forKey: .cloudServer)).flatMap { $0 }
         showsAllSpacesInCloud = (try? container.decodeIfPresent(Bool.self, forKey: .cloudAllSpaces)) ?? false
         phonesStartOn = try? container.decodeIfPresent(String.self, forKey: .phonesStartOn)
+        liveScreenConsent = try? container.decodeIfPresent(LiveScreenConsent.self, forKey: .liveScreenConsent)
         permissionsOnDemand = (try? container.decodeIfPresent(PermissionsOnDemand.self, forKey: .permissionsOnDemand)).flatMap { $0 }
         teamOfferAfter = (try? container.decodeIfPresent([String: Double].self, forKey: .teamOfferAfter)).flatMap { $0 } ?? [:]
     }
@@ -676,6 +686,7 @@ struct PersistedSettings: Codable {
         try container.encodeIfPresent(cloudServer, forKey: .cloudServer)
         if showsAllSpacesInCloud { try container.encode(true, forKey: .cloudAllSpaces) }
         try container.encodeIfPresent(phonesStartOn, forKey: .phonesStartOn)
+        try container.encodeIfPresent(liveScreenConsent, forKey: .liveScreenConsent)
         try container.encodeIfPresent(permissionsOnDemand, forKey: .permissionsOnDemand)
         if !teamOfferAfter.isEmpty { try container.encode(teamOfferAfter, forKey: .teamOfferAfter) }
     }
