@@ -66,6 +66,11 @@ public struct NiruxCloudClient: Sendable {
         /// Whether an Antigravity profile keeps the thread it names: a server
         /// from before hides both.
         public let agyThreadsV1: Bool?
+        public var liveScreen: String?
+
+        public var offersLiveScreen: Bool {
+            liveScreen == LiveScreenGrant.protocolName && phones == true && directMessagesV1 == true && directInterruptV1 == true
+        }
 
         public var offersLeadConversations: Bool {
             version == 7 && phones == true && directMessagesV1 == true && leadConversationV1 == true
@@ -482,7 +487,7 @@ extension NiruxCloudClient {
 
 extension NiruxCloudClient.Capabilities {
     private enum Keys: CodingKey { case version, agentPresence, phones, directMessagesV1, directInterruptV1, directHoldingV1,
-        leadConversationV1, macStartsV1, agyThreadsV1 }
+        leadConversationV1, macStartsV1, agyThreadsV1, liveScreen }
 
     public init(from decoder: Decoder) throws {
         let data = try decoder.container(keyedBy: Keys.self)
@@ -494,6 +499,7 @@ extension NiruxCloudClient.Capabilities {
         directHoldingV1 = try? data.decode(Bool.self, forKey: .directHoldingV1)
         leadConversationV1 = try? data.decode(Bool.self, forKey: .leadConversationV1)
         macStartsV1 = try? data.decode(Bool.self, forKey: .macStartsV1)
+        liveScreen = try? data.decode(String.self, forKey: .liveScreen)
         agyThreadsV1 = try? data.decode(Bool.self, forKey: .agyThreadsV1)
     }
 }

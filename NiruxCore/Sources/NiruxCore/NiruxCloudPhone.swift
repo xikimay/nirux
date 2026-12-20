@@ -186,6 +186,16 @@ public actor PhoneLink {
         }
     }
 
+    public func watchScreen(
+        _ scope: LiveScreenScope, grant: LiveScreenGrant,
+        receive: @escaping @MainActor @Sendable (LiveScreenPreview?) throws -> Void
+    ) async throws {
+        guard grant.matches(phone, pairingID: pairingID) else { throw CancellationError() }
+        try await call { [key] client in
+            try await client.watchScreen(scope, grant: grant, signer: key, receive: receive)
+        }
+    }
+
     private var fresh: NiruxCloud.DeviceToken? {
         let ends = held.flatMap { try? Date($0.expiresAt, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) }
         guard let ends, ends.addingTimeInterval(-60) > now() else { return nil }

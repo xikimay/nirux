@@ -21,6 +21,7 @@ extension NiruxCloud {
         public let createdAt: String
         public let expiresAt: String
         public let approvedAt: String?
+        public var screenKey: String?
     }
 
     /// A pairing the Mac shows as a QR code, single use, until `expiresAt`.
