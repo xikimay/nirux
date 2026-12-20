@@ -7,6 +7,15 @@ final class LiveScreenTextTests: XCTestCase {
         body + "\n› " + prompt + "\nesc to interrupt"
     }
 
+    private func frame(_ body: String, agent: NiruxCloud.Agent, after prior: LiveScreenText? = nil) -> LiveScreenText? {
+        let screen = switch agent {
+        case .claude: body + "\n────\n❯\n────"
+        case .codex: codex(body)
+        case .agy: body + "\n⢿  Generating...\n────\n>\n────\nesc to cancel"
+        }
+        return LiveScreenText(screen, agent: agent, after: prior)
+    }
+
     func testJoiningMidWordAndScrollingNeverRevealsTheBaseline() throws {
         let start = try XCTUnwrap(LiveScreenText(codex("› Earlier prompt\n\nEarlier ans"), agent: .codex, after: nil))
         XCTAssertEqual(start.text, "")
@@ -21,10 +30,31 @@ final class LiveScreenTextTests: XCTestCase {
         XCTAssertNil(LiveScreenText("Another line grows again\nsh %", agent: .codex, after: scrolled))
     }
 
-    func testRedrawCannotTurnAPrivatePrefixIntoAScroll() throws {
-        let baseline = try XCTUnwrap(LiveScreenText(codex("I was already here\nI"), agent: .codex, after: nil))
-        let redraw = LiveScreenText(codex("I was already here\nA new beginning"), agent: .codex, after: baseline)
-        XCTAssertNil(redraw)
+    func testAmbiguousRedrawClearsAndRestartsPrivatelyForEveryAgent() throws {
+        for agent in [NiruxCloud.Agent.claude, .codex, .agy] {
+            for (before, after) in [
+                ("I was already here\nI", "I was already here\nA new beginning"),
+                ("Status\nEarlier private result\nStatus", "Status\nEarlier private result\nA new beginning")
+            ] {
+                let baseline = try XCTUnwrap(frame(before, agent: agent))
+                XCTAssertEqual(baseline.text, "")
+                let redraw = frame(after, agent: agent, after: baseline)
+                XCTAssertNil(redraw, "\(agent): \(before)")
+                let resumed = try XCTUnwrap(frame(after + " still private", agent: agent, after: redraw))
+                XCTAssertEqual(resumed.text, "")
+                let next = frame(after + " still private then fresh words", agent: agent, after: resumed)
+                XCTAssertEqual(next?.text, "then fresh")
+            }
+        }
+    }
+
+    func testFullContinuationWithRepeatedRowsKeepsThePrivateBoundary() throws {
+        let before = "Status\nEarlier private result\nStatus"
+        for agent in [NiruxCloud.Agent.claude, .codex, .agy] {
+            let baseline = try XCTUnwrap(frame(before, agent: agent))
+            let next = frame(before + "\nA new beginning", agent: agent, after: baseline)
+            XCTAssertEqual(next?.text, "A new")
+        }
     }
 
     func testAmbiguousScrollWithRepeatedPrefixesOrRowsClears() throws {
@@ -45,9 +75,12 @@ final class LiveScreenTextTests: XCTestCase {
     }
 
     func testVerifiedScrollKeepsTheRemainingPrivateRowsHidden() throws {
-        let baseline = try XCTUnwrap(LiveScreenText(codex("First\nRepeated\nPrivate words\nRepeated\nLast part"), agent: .codex, after: nil))
-        let scrolled = try XCTUnwrap(LiveScreenText(codex("Private words\nRepeated\nLast part with new words"), agent: .codex, after: baseline))
-        XCTAssertEqual(scrolled.text, "with new")
+        let retained = "Private words\nRepeated\nLast part"
+        for agent in [NiruxCloud.Agent.claude, .codex, .agy] {
+            let baseline = try XCTUnwrap(frame("First\nRepeated\n" + retained, agent: agent))
+            let scrolled = frame(retained + " with new words", agent: agent, after: baseline)
+            XCTAssertEqual(scrolled?.text, "with new")
+        }
     }
 
     func testCredentialInProgressAndSplitAcrossRows() throws {
