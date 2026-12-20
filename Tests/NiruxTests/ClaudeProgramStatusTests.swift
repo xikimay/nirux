@@ -41,7 +41,7 @@ final class ClaudeProgramStatusTests: XCTestCase {
 
     /// `next`: what runs in the same shell once it ends.
     private func start(
-        _ name: String, arguments: String = "", printing text: String = "", afterCat: Bool = false, then next: String = "", in harness: UIFlowHarness
+        _ name: String, arguments: String = "", printing text: String = "", afterCat: Bool = false, then next: String = "true", in harness: UIFlowHarness
     ) throws -> (printer: Printer, column: ColumnState, pty: PtySession, front: ForegroundProcess) {
         let printer = Printer(folder: try temporaryFolder("nirux-program-status"))
         let workspace = try XCTUnwrap(harness.shell.activeWorkspace)
@@ -149,7 +149,7 @@ final class ClaudeProgramStatusTests: XCTestCase {
     func testADialogLeftByAClaudeThatDiedHoldsNothing() throws {
         try UIFlowHarness.run { harness in
             let next = try Printer(folder: temporaryFolder("nirux-program-status")).command(named: "claude")
-            let claude = try start("claude", then: "(\(next)); true", in: harness)
+            let claude = try start("claude", then: "(\(next))", in: harness)
             @MainActor func mayPressEnter(for process: ProcessInstance) -> Bool {
                 claude.pty.mayPressEnter(after: claude.pty.lastInputAt, for: process, snapshot: ProcessSnapshot())
             }
