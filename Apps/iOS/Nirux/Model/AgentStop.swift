@@ -67,6 +67,8 @@ extension AgentStop.State {
     /// It speaks of a turn that is over, beside an agent that may be in the next.
     var isBrief: Bool { self == .resumed || self == .refused(.turnOver) }
 
+    var interrupted: Bool { self == .stopped || self == .resumed || self == .returned }
+
     /// Nothing reached the agent, whose turn still runs.
     // Why: a second Escape can do something else in the agent's terminal.
     var leavesTheTurn: Bool {
@@ -137,7 +139,7 @@ extension TaskList {
         let state = AgentStop.State(last)
         // Why: the journal names no turn. One that can be stopped is another than the one that was.
         let offers = stopOffer(task, status: status, history: history) != nil
-        if offers, [.stopped, .resumed, .returned].contains(state) { return nil }
+        if offers, state.interrupted { return nil }
         guard let seen = outcomes[last.id] else { return state }
         if let turn, turn.turn != seen.turn { return nil }
         let holds = !offers && !state.isBrief && (status == .working || [.stopped, .returned].contains(state))
