@@ -32,7 +32,7 @@ final class Phone {
     private let deviceName: String
     private let transport: NiruxCloudClient.Transport
     private let checkOwner: @MainActor (String) async -> OwnerCheck
-    private var pendingScreen: LiveScreenGrant?
+    private var pendingScreen: String?
     private var pairing: Task<Void, Never>?
     private var retryRemoval = false
 
@@ -105,13 +105,13 @@ final class Phone {
     }
 
     func confirmLiveScreen() {
-        guard case .verifyScreen = stage, let grant = pendingScreen else { return }
+        guard case .verifyScreen = stage, let code = pendingScreen else { return }
         defer {
             pendingScreen = nil
             stage = .ready
         }
-        guard let list = active, let code = try? grant.code(),
-              LiveScreenGrant(scanning: code, for: list.link.phone, pairingID: list.link.pairingID, now: Date()) != nil else {
+        guard let list = active,
+              let grant = LiveScreenGrant(scanning: code, for: list.link.phone, pairingID: list.link.pairingID, now: Date()) else {
             notice = String(localized: "This live text code expired or belongs to another pairing.")
             return
         }
@@ -187,7 +187,7 @@ final class Phone {
                 notice = String(localized: "This live text code expired or belongs to another pairing.")
                 return true
             }
-            pendingScreen = grant
+            pendingScreen = text
             stage = .verifyScreen(NiruxCloud.name(grant.server))
             return true
         }
