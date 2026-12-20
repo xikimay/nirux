@@ -3819,6 +3819,88 @@ final class DirectMidTurnFlowTests: XCTestCase {
         }
     }
 
+    func testLiveScreenEachPhoneAndReconnectStartsPrivate() throws {
+        try withClaudeAtWork { turn in
+            let pull = try livePull(turn.shell, turn.task, turn.pty, turn.front)
+            let first = LiveScreenReader()
+            XCTAssertNil(pull(first))
+            try say(WorkingClaude.screen(above: "The sea mov\r\n"), turn)
+            XCTAssertEqual(pull(first), "The sea")
+            let second = LiveScreenReader()
+            XCTAssertNil(pull(second))
+            XCTAssertEqual(pull(first), "The sea")
+            try say(WorkingClaude.screen(above: "The sea moves toward us\r\n"), turn)
+            XCTAssertEqual(pull(second), "toward")
+            XCTAssertEqual(pull(first), "The sea moves toward")
+            let reconnected = LiveScreenReader()
+            XCTAssertNil(pull(reconnected))
+            try say(WorkingClaude.screen(above: "The sea moves toward us beyond shore\r\n"), turn)
+            XCTAssertEqual(pull(reconnected), "beyond")
+            XCTAssertEqual(pull(second), "toward us beyond")
+        }
+    }
+
+    func testLiveScreenRequiresDirectInterruptAndTheSameTurnOnEveryPull() throws {
+        try withClaudeAtWork { turn in
+            let center = turn.shell.cloudJournalCenter
+            var captures = 0
+            let reader = LiveScreenReader { pty, surface in
+                captures += 1
+                return TerminalScreenText.strictActiveScreen(pty.terminalSession, on: surface)
+            }
+            let read = try liveReader(turn.shell, turn.task, turn.pty, turn.front, reader: reader)
+            XCTAssertNil(read())
+            try say(WorkingClaude.screen(above: "The sea moves\r\n"), turn)
+            XCTAssertEqual(read(), "The sea")
+            center.stopServers.remove(Self.server)
+            XCTAssertNil(read())
+            center.stopServers.insert(Self.server)
+            XCTAssertNil(read())
+            try say(WorkingClaude.screen(above: "The sea moves toward us\r\n"), turn)
+            XCTAssertEqual(read(), "toward")
+            center.directServers.remove(Self.server)
+            XCTAssertNil(read())
+            center.directServers.insert(Self.server)
+            XCTAssertNil(read())
+            let before = captures
+            let old = try XCTUnwrap(turn.pty.stoppableTurn(of: turn.front))
+            try say(WorkingClaude.idle, turn)
+            try say(WorkingClaude.working, turn)
+            try start(turn)
+            XCTAssertNotEqual(try XCTUnwrap(turn.pty.stoppableTurn(of: turn.front)), old)
+            try say(WorkingClaude.screen(above: "The sea moves toward us beyond shore\r\n"), turn)
+            XCTAssertNil(read())
+            XCTAssertEqual(captures, before)
+        }
+    }
+
+    func testLiveScreenRejectsLeadIdentityEvenAfterTheSpaceIsGone() throws {
+        try withClaudeAtWork { turn in
+            let task = turn.task
+            let read = try liveReader(turn.shell, task, turn.pty, turn.front)
+            XCTAssertNil(read())
+            try say(WorkingClaude.screen(above: "The sea moves\r\n"), turn)
+            XCTAssertEqual(read(), "The sea")
+            task.cloudJournal?.leadGeneration = UUID()
+            XCTAssertNil(read())
+            task.cloudJournal?.leadGeneration = nil
+            XCTAssertNil(read())
+            try say(WorkingClaude.screen(above: "The sea moves toward us\r\n"), turn)
+            XCTAssertEqual(read(), "toward")
+            task.leadAgentUUID = turn.column.agentUUID
+            XCTAssertFalse(task.isLead)
+            XCTAssertNil(read())
+            task.leadAgentUUID = nil
+            XCTAssertNil(read())
+            try say(WorkingClaude.screen(above: "The sea moves toward us beyond shore\r\n"), turn)
+            XCTAssertEqual(read(), "beyond")
+            var environment = try XCTUnwrap(turn.column.launchEnvironment)
+            environment[LeadChannel.environmentKey] = "1"
+            turn.column.setLaunch(directory: task.cwd, environment: environment)
+            XCTAssertNil(read())
+        }
+    }
+
     func testLiveScreenClaudeClearsOnEditorSpaceAndTurnChanges() throws {
         try withClaudeAtWork { turn in
             let shell = turn.shell
@@ -4402,6 +4484,13 @@ private extension XCTestCase {
         _ shell: NiruxShellView, _ task: WorkspaceState, _ pty: PtySession, _ front: ForegroundProcess,
         reader: LiveScreenReader = LiveScreenReader()
     ) throws -> @MainActor () -> String? {
+        let pull = try livePull(shell, task, pty, front)
+        return { pull(reader) }
+    }
+
+    func livePull(
+        _ shell: NiruxShellView, _ task: WorkspaceState, _ pty: PtySession, _ front: ForegroundProcess
+    ) throws -> @MainActor (LiveScreenReader) -> String? {
         shell.liveScreens.sessionAvailable = { true }
         shell.setLiveScreenInstallation(UUID(), for: Self.server)
         let app = NiruxApp()
@@ -4411,7 +4500,7 @@ private extension XCTestCase {
         let journal = try XCTUnwrap(task.cloudJournal)
         let binding = try XCTUnwrap(journal.conversation)
         let turn = try XCTUnwrap(pty.stoppableTurn(of: front))
-        return { shell.liveScreenText(in: task, journal: journal, binding: binding, turn: turn, reader: reader) }
+        return { shell.liveScreenText(in: task, journal: journal, binding: binding, turn: turn, reader: $0) }
     }
 
     func terminal(_ shell: pid_t, claude: ForegroundProcess, editor: pid_t? = nil, editorGroup: pid_t? = nil, front: pid_t) -> [ProcessSnapshot.Entry] {

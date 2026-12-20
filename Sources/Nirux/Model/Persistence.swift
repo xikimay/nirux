@@ -365,6 +365,11 @@ struct PersistedState: Codable {
     var retiringCloudJournals: LossyArray<CloudJournal>?
 }
 
+struct LiveScreenConsent: Codable, Equatable {
+    let server: URL
+    let installation: UUID
+}
+
 struct PersistedSettings: Codable {
     var claudeLaunchMode: ClaudeLaunchMode?
     var claudeNoFlicker: Bool? = true
@@ -477,7 +482,7 @@ struct PersistedSettings: Codable {
     /// Settings › Nirux Cloud, "Let paired iPhones start sessions": the
     /// `cloudServer` it was turned on for, another one needs its own yes.
     var phonesStartOn: String?
-    var liveScreenConsent: CloudLiveScreens.Consent?
+    var liveScreenConsent: LiveScreenConsent?
     /// A fresh install's permissions that wait until they serve; nil for an
     /// install from before, which asks at launch.
     var permissionsOnDemand: PermissionsOnDemand?
@@ -620,7 +625,7 @@ struct PersistedSettings: Codable {
         cloudServer = (try? container.decodeIfPresent(String.self, forKey: .cloudServer)).flatMap { $0 }
         showsAllSpacesInCloud = (try? container.decodeIfPresent(Bool.self, forKey: .cloudAllSpaces)) ?? false
         phonesStartOn = try? container.decodeIfPresent(String.self, forKey: .phonesStartOn)
-        liveScreenConsent = try? container.decodeIfPresent(CloudLiveScreens.Consent.self, forKey: .liveScreenConsent)
+        liveScreenConsent = try? container.decodeIfPresent(LiveScreenConsent.self, forKey: .liveScreenConsent)
         permissionsOnDemand = (try? container.decodeIfPresent(PermissionsOnDemand.self, forKey: .permissionsOnDemand)).flatMap { $0 }
         teamOfferAfter = (try? container.decodeIfPresent([String: Double].self, forKey: .teamOfferAfter)).flatMap { $0 } ?? [:]
     }

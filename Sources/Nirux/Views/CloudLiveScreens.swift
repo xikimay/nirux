@@ -7,12 +7,7 @@ extension Notification.Name {
 
 @MainActor
 final class CloudLiveScreens {
-    struct Consent: Codable, Equatable {
-        let server: URL
-        let installation: UUID
-    }
-
-    var installation: Consent?
+    var installation: LiveScreenConsent?
     var suspended = false
     var revoked = false
     var generation = UUID()

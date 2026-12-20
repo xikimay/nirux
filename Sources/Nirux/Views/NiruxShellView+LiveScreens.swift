@@ -9,7 +9,7 @@ extension NiruxShellView {
     func setLiveScreenInstallation(_ installation: UUID?, for server: URL) {
         if installation == nil, liveScreens.installation?.server != server { return }
         guard installation == nil || Self.currentCloudServer() == server else { return }
-        let next = installation.map { CloudLiveScreens.Consent(server: server, installation: $0) }
+        let next = installation.map { LiveScreenConsent(server: server, installation: $0) }
         guard next != liveScreens.installation else { return }
         liveScreens.installation = next
         liveScreenAvailabilityChanged()
@@ -25,18 +25,20 @@ extension NiruxShellView {
         turn: PtySession.TurnMark, reader: LiveScreenReader
     ) -> String? {
         func resolve() -> (PtySession, LiveScreenReader.Terminal)? {
-            guard liveScreenEnabled, !task.isLead, journal.leadGeneration == nil,
+            guard liveScreenEnabled, !task.isLead, task.leadAgentUUID == nil, journal.leadGeneration == nil,
                   let current = task.cloudJournal, current.leadGeneration == nil, current.retiredAt == nil,
                   current.server == journal.server, current.line.key == journal.line.key,
                   current.line.taskID != nil, current.line.taskID == journal.line.taskID,
                   current.agent == journal.agent, journal.conversation == binding, binding.process == turn.process,
                   let settings = Persistence.load()?.settings,
                   settings.showsAllSpacesInCloud || showsTasksInCloud(inSpace: task.profileID) == true,
-                  directAllowed(task, journal: journal), hooksReadBeforeTyping() else { return nil }
+                  directAllowed(task, journal: journal), cloudJournalCenter.stopServers.contains(journal.server),
+                  hooksReadBeforeTyping() else { return nil }
             let process = turn.process
             let snapshot = readsProcesses()
             guard process.startedAt > 0, snapshot.hasExecuted(process.pid),
                   let (column, pty, front) = directAgent(task, binding: binding, process: process, snapshot: snapshot),
+                  column.launchEnvironment?[LeadChannel.environmentKey] == "",
                   column.hasSurface, column.deferredAgent == nil, pty.isProcessInForegroundJob(process, snapshot: snapshot),
                   let shell = pty.shellPID, let device = snapshot.terminalDevice(of: shell),
                   snapshot.terminalDevice(of: process.pid) == device,
