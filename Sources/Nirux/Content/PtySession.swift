@@ -863,7 +863,14 @@ final class PtySession: @unchecked Sendable {
     func mayPressEnter(after typedAt: TimeInterval, for process: ProcessInstance?, snapshot: ProcessSnapshot) -> Bool {
         let front = foregroundProcess(snapshot: snapshot)
         return lastInputAt == typedAt && !dialogWaitsForKeys && front?.instance == process && !showsClaudeOffer(of: front)
-            && (front?.agent != .claude || state.claudeStatus.withLock { $0?.state } != .blocked)
+            && !saysItShowsADialog(front)
+    }
+
+    /// Whether `front`, if a `claude`, last reported itself blocked: one that
+    /// died before it took that back says nothing for the next.
+    private func saysItShowsADialog(_ front: ForegroundProcess?) -> Bool {
+        guard let front, front.agent == .claude, let report = state.claudeStatus.withLock({ $0 }) else { return false }
+        return report.status.state == .blocked && report.isFrom(front.instance)
     }
 
     /// The session record of `process`, a `claude`, in the config folder
@@ -1425,7 +1432,7 @@ private final class PtyState: @unchecked Sendable {
     /// Read-queue only.
     private var programStatusScanner = AgentProgramStatus.Scanner()
     /// What its `claude` last said of itself, read as soon as it is written.
-    let claudeStatus = OSAllocatedUnfairLock<AgentProgramStatus?>(initialState: nil)
+    let claudeStatus = OSAllocatedUnfairLock<AgentStatusMachine.ReportedStatus?>(initialState: nil)
     var onLocalServerURL: ((LocalServerURL) -> Void)?
     var onProcessExit: (() -> Void)?
     var machine = AgentStatusMachine()
@@ -1767,7 +1774,9 @@ private final class PtyState: @unchecked Sendable {
             } else if payload == AgentProgramStatus.clear {
                 claudeStatus.withLock { $0 = nil }
             } else if let status = AgentProgramStatus.parse(payload) {
-                if status.agent == .claude { claudeStatus.withLock { $0 = status } } else { statuses.append(status) }
+                guard status.agent == .claude else { statuses.append(status); continue }
+                let report = AgentStatusMachine.ReportedStatus(status: status, at: now.timeIntervalSince1970, process: nil)
+                claudeStatus.withLock { $0 = report }
             }
         }
         guard !statuses.isEmpty, let callback = onProgramStatus else { return }

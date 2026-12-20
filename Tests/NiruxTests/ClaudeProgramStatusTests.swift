@@ -39,12 +39,14 @@ final class ClaudeProgramStatusTests: XCTestCase {
 
     private static func said(_ payload: String) -> String { AgentProgramStatus.prefix + payload + "\u{07}" }
 
+    /// `next`: what runs in the same shell once it ends.
     private func start(
-        _ name: String, arguments: String = "", printing text: String = "", afterCat: Bool = false, in harness: UIFlowHarness
+        _ name: String, arguments: String = "", printing text: String = "", afterCat: Bool = false, then next: String = "", in harness: UIFlowHarness
     ) throws -> (printer: Printer, column: ColumnState, pty: PtySession, front: ForegroundProcess) {
         let printer = Printer(folder: try temporaryFolder("nirux-program-status"))
         let workspace = try XCTUnwrap(harness.shell.activeWorkspace)
-        workspace.addColumn(command: try printer.command(named: name, arguments: arguments, printing: text, afterCat: afterCat), agentUUID: UUID().uuidString, cwd: harness.repo)
+        let command = try printer.command(named: name, arguments: arguments, printing: text, afterCat: afterCat)
+        workspace.addColumn(command: "(\(command)); \(next)", agentUUID: UUID().uuidString, cwd: harness.repo)
         let column = try XCTUnwrap(workspace.columns.last)
         harness.shell.relayout(animated: false)
         let pty = try XCTUnwrap(column.pty)
@@ -141,6 +143,26 @@ final class ClaudeProgramStatusTests: XCTestCase {
                 try claude.printer.say(Self.said(word), step: index + 1)
                 harness.waitUntil("Enter \(allows ? "let through" : "held") after \(word)") { mayPressEnter() == allows }
             }
+        }
+    }
+
+    func testADialogLeftByAClaudeThatDiedHoldsNothing() throws {
+        try UIFlowHarness.run { harness in
+            let next = try Printer(folder: temporaryFolder("nirux-program-status")).command(named: "claude")
+            let claude = try start("claude", then: "(\(next)); true", in: harness)
+            @MainActor func mayPressEnter(for process: ProcessInstance) -> Bool {
+                claude.pty.mayPressEnter(after: claude.pty.lastInputAt, for: process, snapshot: ProcessSnapshot())
+            }
+            try claude.printer.say(Self.said("state=blocked:kind=permission:app=claude-code"), step: 1)
+            harness.waitUntil("Enter held") { !mayPressEnter(for: claude.front.instance) }
+            kill(claude.front.instance.pid, SIGKILL)
+            var second: ProcessInstance?
+            harness.waitUntil("the next claude") {
+                let front = claude.pty.foregroundProcess(snapshot: harness.shownReading())
+                second = front?.name == "claude" && front?.instance != claude.front.instance ? front?.instance : nil
+                return second != nil
+            }
+            XCTAssertTrue(mayPressEnter(for: try XCTUnwrap(second)))
         }
     }
 }
