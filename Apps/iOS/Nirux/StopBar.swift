@@ -67,8 +67,7 @@ struct StopBar: View {
         switch state {
         case nil: String(localized: "\(agent) is working")
         case .requested: String(localized: "Stop requested…")
-        case .stopped, .returned: String(localized: "Stopped")
-        case .resumed: String(localized: "Stopped, then resumed")
+        case .stopped, .resumed, .returned: String(localized: "Stopped")
         case .refused, .expired, .failed: String(localized: "Not stopped")
         case .unconfirmed: String(localized: "Stop unconfirmed")
         }

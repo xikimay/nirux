@@ -28,6 +28,12 @@ final class LiveTask {
         }.first
     }
 
+    /// The entry that last said the agent works: each one can be a new turn.
+    var workSequence: Int? {
+        let last = journal.last { if case .status = $0.data { true } else { false } }
+        return last?.data == .status(NiruxCloud.Status.working.rawValue) ? last?.seq : nil
+    }
+
     func hasTerminalDialog(in list: TaskList) -> Bool {
         // Why: a journal the phone can't read may still show a dialog answered since.
         guard trouble == nil, let task = list.tasks.first(where: { $0.id == id }) else { return false }

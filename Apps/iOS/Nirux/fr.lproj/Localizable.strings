@@ -348,7 +348,6 @@
 "Stops the current turn. You can write again right after." = "Arrête le tour en cours. Tu peux réécrire juste après.";
 "%@ is working" = "%@ travaille";
 "Stop requested…" = "Arrêt demandé…";
-"Stopped, then resumed" = "Arrêté, puis reparti";
 "Not stopped" = "Pas arrêté";
 "Stop unconfirmed" = "Arrêt non confirmé";
 "Waiting for your Mac" = "En attente de ton Mac";

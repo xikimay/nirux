@@ -31,7 +31,7 @@ final class TaskList {
     /// The number of the last load that read the task list.
     private(set) var listed = 0
     /// When a load last read the task list.
-    private(set) var readAt: Date?
+    var readAt: Date?
     var loaded: Bool { landed > 0 }
     /// Waits answered from here, until the agent closes them.
     private var sent: Set<Asked> = []

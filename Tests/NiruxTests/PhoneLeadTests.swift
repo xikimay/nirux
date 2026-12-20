@@ -118,6 +118,19 @@ final class PhoneLeadTests: XCTestCase {
         XCTAssertTrue(cloud.headers.isEmpty)
     }
 
+    func testAStopOfTheLeadGoesThroughItsOwnRoute() async throws {
+        let cloud = try LeadFixture()
+        let turn = UUID(), seenAt = Date.now.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        cloud.leads[0]["directInterruptV1"] = ["turn": turn.uuidString, "seenAt": seenAt]
+        let list = try phone(cloud)
+        await list.load()
+        let offer = try XCTUnwrap(list.stopOffer(task, status: .working))
+        XCTAssertEqual(offer.turn, turn)
+        await list.stopTurn(offer, in: task)
+        XCTAssertEqual(cloud.writes, ["direct"])
+        XCTAssertEqual(list.stops[task]?.state, .stopped)
+    }
+
     func testOneStarUsesTheDedicatedJournalForRepliesPhotosAndFreeMessages() async throws {
         let cloud = try LeadFixture()
         let list = try phone(cloud)
@@ -1160,6 +1173,7 @@ private final class LeadFixture {
         if loseReceipt { throw URLError(.networkConnectionLost) }
         if refuseDirect { return (Data(), HTTPURLResponse(url: url, statusCode: 409, httpVersion: nil, headerFields: nil)!) }
         if url.lastPathComponent == "direct" {
+            if body["type"] as? String == "interrupt" { return try json(["id": try XCTUnwrap(body["id"]), "state": "interrupted"]) }
             let message = try XCTUnwrap(body["message"] as? [String: Any])
             return try json(["id": try XCTUnwrap(message["id"]), "state": "queued"])
         }

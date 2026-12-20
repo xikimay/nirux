@@ -92,7 +92,7 @@ struct TaskView: View {
             }
         }
         .onChange(of: selection, initial: true) { list.remember(selection, in: task.id) }
-        .task(id: live.status) { await readTurn() }
+        .task(id: live.workSequence) { await readTurn() }
         .navigationTitle(task.space?.name ?? task.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.visible, for: .navigationBar)
@@ -349,9 +349,9 @@ struct TaskView: View {
         }
     }
 
-    /// The list is read every 10 s, and a turn can be stopped from its start.
+    /// The list is read every 10 s: until then it names no turn, or the one before.
     private func readTurn() async {
-        guard live.status == .working, list.tasks.first(where: { $0.id == task.id })?.directInterruptV1 == nil else { return }
+        guard live.workSequence != nil else { return }
         await list.load()
         try? await Task.sleep(for: .seconds(2))
         if !Task.isCancelled { await list.load() }

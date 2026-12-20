@@ -58,6 +58,8 @@ extension AgentStop.State {
 }
 
 extension NiruxCloud.DirectInterrupt {
+    var isFinal: Bool { state != .queued && state != .claimed }
+
     /// Whether what the journal says next makes this outcome old news.
     func isOver(at next: NiruxCloud.EntryData) -> Bool {
         let ended = switch next {
@@ -128,7 +130,7 @@ extension TaskList {
         for attempt in 0..<6 {
             do {
                 let receipt = try await withJournal(task, activation: activation, visit: visit) { [offer] in
-                    try await $0.interrupt(offer, in: task, id: id)
+                    try await $0.interrupt(offer, id: id, in: task)
                 }
                 settle(.init(receipt))
                 if receipt.isFinal {

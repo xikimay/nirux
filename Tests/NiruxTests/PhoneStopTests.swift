@@ -107,6 +107,16 @@ final class PhoneStopTests: XCTestCase {
         XCTAssertNotNil(list.stopOffer("a", status: .working))
     }
 
+    func testAnOldReadingIsReadAgainAndAnotherTurnIsNeverStopped() async throws {
+        let list = try await list()
+        let seen = try XCTUnwrap(list.stopOffer("a", status: .working))
+        list.readAt = .now.addingTimeInterval(-11)
+        server.turn = UUID()
+        await list.stopTurn(seen, in: "a")
+        XCTAssertTrue(server.asked.isEmpty)
+        XCTAssertNotNil(list.stopOffer("a", status: .working), "the button comes back for the turn that runs")
+    }
+
     func testATurnTakenBackByADialogIsNotSaidToBeOver() async throws {
         let list = try await list()
         server.receipts = [.init(#""state":"refused","reason":"turn-over""#)]
@@ -121,7 +131,7 @@ final class PhoneStopTests: XCTestCase {
 
     func testTheJournalKeepsAnOutcomeUntilTheAgentMovesOn() throws {
         func left(_ state: NiruxCloud.DirectInterrupt.State, _ reason: NiruxCloud.DirectReason? = nil, then next: NiruxCloud.EntryData) -> Bool {
-            ThreadHistory([.init(seq: 1, data: .interrupt(.init(UUID(), state, reason: reason))), .init(seq: 2, data: next)]).stop == nil
+            ThreadHistory([.init(seq: 1, data: .interrupt(.init(UUID(), state, reason))), .init(seq: 2, data: next)]).stop == nil
         }
         XCTAssertFalse(left(.interrupted, then: .waitOpened("w")))
         XCTAssertFalse(left(.interrupted, then: .status("idle")))
