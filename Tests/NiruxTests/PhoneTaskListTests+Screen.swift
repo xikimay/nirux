@@ -159,7 +159,7 @@ extension PhoneTaskListTests {
         probe.live.take([.init(seq: 2, data: .message(from: .user, text: "Same", answers: nil)),
                          .init(seq: 3, data: .steps([.tool("Read", target: "x")], skipped: 0))])
         XCTAssertEqual(probe.text(scope), "Same")
-        probe.live.take([.init(seq: 4, data: .steps([.text("Same")], skipped: 0))])
+        probe.live.take([.init(seq: 4, data: .steps([.tool("Read", target: "x"), .text("Same")], skipped: 0))])
         XCTAssertNil(probe.text(scope))
         send(same)
         XCTAssertNil(probe.text(scope))
@@ -173,6 +173,44 @@ extension PhoneTaskListTests {
         XCTAssertEqual(probe.text(scope), "New")
         probe.live.take([.init(seq: 8, data: .status("working"))])
         XCTAssertNil(probe.text(scope))
+    }
+
+    func testScreenReceiptsAndWorkingStatusDoNotAdvanceTheOutputBoundary() async throws {
+        let list = try await screenList()
+        let probe = ScreenProbe()
+        let scope = try await probe.open(in: list)
+        defer { probe.live.screen.stop() }
+        let receive = probe.subscribers[0]
+        probe.live.take([.init(seq: 2, data: .message(from: .agent, text: "First", answers: nil))])
+        receive(.init(turn: scope.turn, after: 2, text: "Second"))
+        probe.live.take([.init(seq: 3, data: .receipt(.init(UUID(), .delivered))),
+                         .init(seq: 4, data: .status("working")),
+                         .init(seq: 5, data: .steps([.tool("Read", target: "x")], skipped: 0))])
+        XCTAssertEqual(probe.text(scope), "Second")
+        receive(.init(turn: scope.turn, after: 5, text: "Wrong boundary"))
+        XCTAssertNil(probe.text(scope))
+        probe.live.take([.init(seq: 6, data: .steps([.text("Second")], skipped: 0))])
+        XCTAssertNil(probe.text(scope))
+    }
+
+    func testScreenEndsBeforeTheFinalMessageEvenWhenWorkResumesInTheSamePage() async throws {
+        let list = try await screenList()
+        for end in ["idle", "stopped"] {
+            let probe = ScreenProbe()
+            let scope = try await probe.open(in: list)
+            let receive = probe.subscribers[0]
+            let frame = LiveScreenPreview(turn: scope.turn, after: 0, text: "Previous turn")
+            receive(frame)
+            XCTAssertEqual(probe.text(scope), "Previous turn")
+            probe.live.take([.init(seq: 2, data: .status(end)), .init(seq: 3, data: .status("working"))])
+            XCTAssertNil(probe.text(scope))
+            receive(frame)
+            XCTAssertNil(probe.text(scope))
+            probe.live.take([.init(seq: 4, data: .message(from: .agent, text: frame.text, answers: nil))])
+            receive(.init(turn: scope.turn, after: 4, text: "Late"))
+            XCTAssertNil(probe.text(scope))
+            try await waitUntil("the previous turn to stop streaming") { probe.ended == 1 }
+        }
     }
 
     func testScreenCanClearAndResumeBeforeTheLinkReturns() async throws {

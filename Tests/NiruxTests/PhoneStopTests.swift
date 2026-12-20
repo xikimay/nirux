@@ -83,6 +83,11 @@ final class PhoneStopTests: XCTestCase {
         XCTAssertEqual(server.asked.count, 1)
         XCTAssertEqual(server.asked.first?["turn"].flatMap(UUID.init(uuidString:)), server.turn)
         XCTAssertEqual(shown(list), .stopped)
+        let task = try XCTUnwrap(list.tasks.first)
+        XCTAssertEqual(task.directInterruptV1?.turn, scope.turn)
+        XCTAssertNil(list.screenScope(for: task, visit: scope.visit))
+        probe.subscribers[0](.init(turn: scope.turn, after: 0, text: "After Stop"))
+        XCTAssertNil(probe.text(scope))
     }
 
     func testNoButtonWithoutARunningTurnTheMacStillNames() async throws {

@@ -26,6 +26,8 @@ extension TaskList {
               !unread.contains(row.id), digests[row.id] != nil, row.directMessagesV1?.mode == .send,
               Self.status(row) != .stopped, let turn = row.directInterruptV1?.turn,
               let opaque = screenFeed.id(self, row) else { return nil }
+        if let stop = stops[row.id], stop.offer.turn == turn,
+           [.stopped, .returned, .resumed, .refused(.turnOver)].contains(stop.state) { return nil }
         return .init(pairing: link.pairingID, activation: activation, space: row.space?.id, task: row.id, visit: visit, opaque: opaque, turn: turn)
     }
 }
@@ -76,7 +78,12 @@ final class ThreadScreen {
         }
     }
 
-    func applied(_ journal: [NiruxCloud.Entry]) {
+    func applied(_ journal: [NiruxCloud.Entry], appended: ArraySlice<NiruxCloud.Entry>) {
+        guard scope != nil else { return }
+        // A single journal page can both end this turn and start the next.
+        if appended.contains(where: { $0.data == .status("idle") || $0.data == .status("stopped") }) {
+            return stop()
+        }
         guard let frame else { return }
         // A frame ahead of the journal stays hidden until its exact boundary arrives.
         if let boundary = LiveScreenPreview.boundary(in: journal), boundary <= frame.after { return }
