@@ -118,20 +118,6 @@ final class PhoneLeadTests: XCTestCase {
         XCTAssertTrue(cloud.headers.isEmpty)
     }
 
-    private func staleLeadStop(_ agent: String) async throws -> (LeadFixture, TaskList, NiruxCloud.DirectTurn) {
-        let cloud = try LeadFixture()
-        let turn = UUID(), seenAt = Date.now.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
-        cloud.leads[0]["agent"] = agent
-        cloud.leads[0]["directInterruptV1"] = ["turn": turn.uuidString, "seenAt": seenAt]
-        let list = try phone(cloud)
-        await list.load()
-        let offer = try XCTUnwrap(list.stopOffer(task, status: .working, history: ThreadHistory([])))
-        XCTAssertEqual(offer.turn, turn)
-        XCTAssertEqual(cloud.leadQueries, ["agy=1"])
-        list.readAt = .distantPast
-        return (cloud, list, offer)
-    }
-
     func testAStopOfTheLeadGoesThroughItsOwnRoute() async throws {
         let (cloud, list, offer) = try await staleLeadStop("codex")
         try cloud.removeAgyLeadSupport()
@@ -156,6 +142,20 @@ final class PhoneLeadTests: XCTestCase {
         XCTAssertEqual(cloud.leadQueries, ["agy=1", nil])
         XCTAssertTrue(cloud.writes.isEmpty)
         guard case .failed = result else { return XCTFail("The previous offer must no longer authorize Stop") }
+    }
+
+    private func staleLeadStop(_ agent: String) async throws -> (LeadFixture, TaskList, NiruxCloud.DirectTurn) {
+        let cloud = try LeadFixture()
+        let turn = UUID(), seenAt = Date.now.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        cloud.leads[0]["agent"] = agent
+        cloud.leads[0]["directInterruptV1"] = ["turn": turn.uuidString, "seenAt": seenAt]
+        let list = try phone(cloud)
+        await list.load()
+        let offer = try XCTUnwrap(list.stopOffer(task, status: .working, history: ThreadHistory([])))
+        XCTAssertEqual(offer.turn, turn)
+        XCTAssertEqual(cloud.leadQueries, ["agy=1"])
+        list.readAt = .distantPast
+        return (cloud, list, offer)
     }
 
     func testOneStarUsesTheDedicatedJournalForRepliesPhotosAndFreeMessages() async throws {
