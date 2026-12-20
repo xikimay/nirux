@@ -68,6 +68,7 @@ final class TaskList {
     @ObservationIgnored var stopPause: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     var sendingDirect: Set<String> = []
     var localFailures: [UUID: String] = [:]
+    var screenGrant: LiveScreenGrant?
     let link: PhoneLink
     var screenFeed: ScreenFeed?
     private let checkOwner: @MainActor (String) async -> OwnerCheck
