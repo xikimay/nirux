@@ -204,22 +204,42 @@ extension HistorySearch {
         #"\beyJ[A-Za-z0-9_-]{8,200}\.eyJ[A-Za-z0-9_-]{8}"#,
         // A URL with a password.
         #"\b[A-Za-z][A-Za-z0-9+.-]{1,20}://[^\s/:@]{1,100}:[^\s/@]{1,200}@"#,
-        // A variable holding one, as a .env file writes it.
-        #"\b[A-Z0-9_]{0,40}(?:PASSWORD|PASSWD|SECRET|TOKEN|API_KEY|APIKEY|PRIVATE_KEY)[A-Z0-9_]{0,40}[ \t]{0,3}[=:][ \t]{0,3}["']?[^\s"'$]{8}"#,
+        // A variable holding one, as a .env file writes it, its value in a
+        // column or not: the blanks have the bound of a name's parts.
+        #"\b[A-Z0-9_]{0,40}(?:PASSWORD|PASSWD|SECRET|TOKEN|API_KEY|APIKEY|PRIVATE_KEY)[A-Z0-9_]{0,40}[ \t]{0,40}[=:][ \t]{0,40}["']?[^\s"'$]{8}"#,
         #"hooks\.slack\.com/services/T[A-Z0-9]{6}"#,
         #"\bhf_[A-Za-z0-9]{30}"#
     ].joined(separator: "|"))).map(Pattern.init)
 
+    /// A secret assigned in any case, quoted or not (`"api_key": "…"`). Its
+    /// value is no word of prose: 8 characters or more without a space, a
+    /// letter and a digit among them. `tokens: 400-970k` counts something.
+    private static let assignedSecretPattern = (try? NSRegularExpression(
+        pattern: #"\b[A-Z0-9_]{0,40}(?:PASSWORD|PASSWD|SECRET(?:(?:ACCESS)?KEY)?|TOKEN|API[ _-]?KEY|PRIVATE[ _-]?KEY)(?:[_-][A-Z0-9_-]{0,40})?"#
+            + #"["'`*\\]{0,3}[ \t]{0,40}(?::=|=>|[=:])["'`*]{0,3}[ \t]{0,40}["'`*\\]{0,3}"#
+            + #"(?!\$)(?=[^\s"'`]{0,200}[0-9])(?=[^\s"'`]{0,200}[A-Z])[^\s"'`]{8}"#,
+        options: .caseInsensitive
+    )).map(Pattern.init)
+
+    /// `holdsSecret`, or a line of `text` assigns one.
+    static func holdsOrAssignsSecret(_ text: String) -> Bool {
+        holdsSecret(text) || matches(assignedSecretPattern, in: text)
+    }
+
     static func holdsSecretInAnyCase(_ text: String) -> Bool {
-        holdsSecret(text) || holdsSecret(text.uppercased())
+        holdsOrAssignsSecret(text) || holdsSecret(text.uppercased())
     }
 
     /// A key Explain would withhold, or a secret pasted in chat. A text the
     /// patterns can't be run over (ICU stopped) counts as holding one.
     static func holdsSecret(_ text: String) -> Bool {
-        guard !BranchReview.Secrets.containsKey(text), let chatSecretPattern else { return true }
+        BranchReview.Secrets.containsKey(text) || matches(chatSecretPattern, in: text)
+    }
+
+    private static func matches(_ pattern: Pattern?, in text: String) -> Bool {
+        guard let pattern else { return true }
         var found = false
-        chatSecretPattern.expression.enumerateMatches(
+        pattern.expression.enumerateMatches(
             in: text, options: .reportCompletion, range: NSRange(text.startIndex..., in: text)
         ) { match, flags, stop in
             if match != nil || flags.contains(.internalError) {

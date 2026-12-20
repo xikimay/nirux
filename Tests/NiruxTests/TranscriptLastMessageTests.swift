@@ -94,6 +94,53 @@ final class TranscriptLastMessageTests: XCTestCase {
         XCTAssertEqual(TranscriptLastMessage.withholdingSecrets("Plain.").withheld, 0)
     }
 
+    /// A named value is withheld in any case when it holds 8 characters or
+    /// more without a space, a letter and a digit among them.
+    func testAnAssignmentIsWithheldWhenItsValueIsNoProse() {
+        for secret in [
+            "api_token=abcd1234efgh5678", #""api_key": "abcd1234efgh5678","#, "password: hunter2hunter2", "apiKey = 'abcd1234'",
+            "x-api-key: abcd1234efgh", "API key: abcd1234efgh", "**Token:** `abcd1234efgh`", #"{\"secret-key\": \"abcd1234efgh\"}"#,
+            "secretAccessKey: 'abcd1234efgh'", "token := abcd1234", "password: Pa$$w0rd", "API_TOKEN=abcdefgh",
+            "API_TOKEN      = abcd1234efgh5678", "api_token      = abcd1234efgh5678", "API_TOKEN:\t\t\t\tabcdefgh", "api_key =      'abcd1234'",
+            "TOKEN" + String(repeating: " ", count: 40) + "= abcdefgh", "token" + String(repeating: " ", count: 40) + "= abcd1234"
+        ] {
+            XCTAssertEqual(
+                TranscriptLastMessage.withholdingSecrets("Use this:\n\(secret)\nThen go on.").text,
+                "Use this:\n[withheld: it looks like a secret]\nThen go on.", secret
+            )
+            XCTAssertEqual(TaskResumeHandover.withholdingSecrets("Fix it.\n\(secret)"), "Fix it.\n[withheld: it looks like a secret]", secret)
+            XCTAssertEqual(DailyPass.quote(secret), DailyPass.quote("[withheld: it looks like a secret]"), secret)
+        }
+        for prose in [
+            "Token: refreshed daily", "Token          : refreshed daily", "the key is in the README",
+            "password: correcthorse", "token: 1,234,567", "token: abc123",
+            "Secret: see step 2", "api_token=$API_TOKEN_2", "tokens: 400-970k", "tokenizer: cl100k_base",
+            "Fix the refresh token:\nOAuth2Session.swift keeps it."
+        ] {
+            XCTAssertEqual(TranscriptLastMessage.withholdingSecrets(prose).withheld, 0, prose)
+            XCTAssertEqual(TaskResumeHandover.withholdingSecrets(prose), prose)
+        }
+        XCTAssertEqual(
+            TaskResumeHandover.withholdingSecrets("Fix the refresh token:\nOAuth2Session.swift\napi_token=abcd1234"),
+            "Fix the refresh token:\nOAuth2Session.swift\n[withheld: it looks like a secret]", "the request stays"
+        )
+        for gap in ["\n    ", "\n\n  ", " \n  "] {
+            let block = "Fix the CI file:\nAPI_TOKEN:" + gap + "required: true\n"
+            XCTAssertEqual(
+                TaskResumeHandover.withholdingSecrets(block + "api_token=abcd1234"), block + "[withheld: it looks like a secret]",
+                "with a block under a name"
+            )
+        }
+        XCTAssertEqual(
+            TaskResumeHandover.withholdingSecrets("API_TOKEN:\nabcdefgh\napi_token=abcd1234"), "[withheld: it looks like a secret]",
+            "a value right under its name"
+        )
+        // A pattern ICU gives up on counts as a match: none on a long run.
+        for run in ["token_", "a1", "api_token=", "Password: ", "TOKEN" + String(repeating: " ", count: 41)] {
+            XCTAssertFalse(HistorySearch.holdsOrAssignsSecret(String(repeating: run, count: 40_000)), run)
+        }
+    }
+
     /// The interrupt is read only from what was written after the Esc.
     func testTheInterruptIsReadPastTheEsc() throws {
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-interrupt-\(UUID().uuidString).jsonl").path

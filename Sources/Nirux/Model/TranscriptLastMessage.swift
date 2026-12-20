@@ -42,14 +42,31 @@ enum TranscriptLastMessage {
         (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)?.uint64Value ?? 0
     }
 
+    /// What `read_task` quotes of `reading`, and how many lines it withheld:
+    /// a whole answer within its bound, the start of a prompt. Withheld
+    /// before the cut: a value without its name no longer looks like a secret.
+    static func quote(_ reading: Reading) -> (text: String?, withheld: Int) {
+        switch reading {
+        case .message(let message):
+            let (text, withheld) = withholdingSecrets(message.text)
+            return (TurnEndText.excerpt(text, limit: LeadTools.maxReadLength, headLength: LeadTools.maxReadLength / 4), withheld)
+        case .unanswered(let prompt):
+            let first = prompt.text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+            let line = AgentText.clean(first, maxLength: first.count) ?? ""
+            return (AgentText.clean(TaskResumeHandover.withholdingSecrets(line), maxLength: 200), 0)
+        case .noText:
+            return (nil, 0)
+        }
+    }
+
     /// `text` with each line that holds a secret replaced (a private key's
     /// block whole: its lines after the first hold none), and how many were.
     static func withholdingSecrets(_ text: String) -> (text: String, withheld: Int) {
-        guard HistorySearch.holdsSecret(text) else { return (text, 0) }
+        guard HistorySearch.holdsOrAssignsSecret(text) else { return (text, 0) }
         var withheld = 0
         var inKey = false
         let lines = text.components(separatedBy: "\n").map { line -> String in
-            let secret = inKey || HistorySearch.holdsSecret(line)
+            let secret = inKey || HistorySearch.holdsOrAssignsSecret(line)
             if secret, line.contains("-----BEGIN") { inKey = true }
             if inKey, line.contains("-----END") { inKey = false }
             guard secret else { return line }
