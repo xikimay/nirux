@@ -130,10 +130,15 @@ extension NiruxCloud.DirectInterrupt {
 }
 
 extension NiruxCloudClient {
-    private struct MailResponse: Decodable {
+    private struct PollResponse: Decodable {
+        struct Receipt: Decodable { let id: UUID }
         let head: NiruxCloud.DirectMessage?
         let interrupt: NiruxCloud.DirectMail.Stop?
         let retired: Bool?
+        let receipt: Receipt?
+    }
+
+    private struct MailResponse: Decodable {
         let granted: Bool?
         let receipt: NiruxCloud.DirectReceipt?
     }
@@ -190,10 +195,10 @@ extension NiruxCloudClient {
             }
         }
         let poll = Poll(line: line, capability: capability, turn: turn, holding: holding)
-        let reply: MailResponse = try await send("POST", "tasks/\(task)/direct/mac", body: poll, timeout: 12)
+        let reply: PollResponse = try await send("POST", "tasks/\(task)/direct/mac", body: poll, timeout: 12)
         guard reply.head.map({ $0.matches(capability) && $0.valid }) ?? true else { throw Failure.unreadable("invalid message for this conversation") }
         guard reply.interrupt.map({ $0.turn == turn }) ?? true else { throw Failure.unreadable("a Stop of another turn") }
-        let holdEnded = holding != nil && (reply.retired == true || reply.receipt?.id == holding && reply.receipt?.state != .claimed)
+        let holdEnded = holding != nil && (reply.retired == true || reply.receipt?.id == holding)
         return .init(head: reply.head, stop: reply.interrupt, holdEnded: holdEnded)
     }
 

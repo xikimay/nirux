@@ -160,7 +160,7 @@ struct DirectMessageTests {
         #expect(try await !client.takeDirect(message, in: task, line: line))
     }
 
-    @Test func aPollKeepsOnlyTheMessageStillClaimed() async throws {
+    @Test func anyReceiptForTheHeldMessageEndsTheHold() async throws {
         let held = UUID()
         func poll(_ answer: String) async throws -> Bool {
             let client = NiruxCloudClient(server: URL(string: "https://example.invalid")!, token: .init(clientID: "", clientSecret: "")) { request in
@@ -175,6 +175,8 @@ struct DirectMessageTests {
         #expect(try await !poll(#"{"receipt":{"id":"\#(UUID())","state":"uncertain"}}"#))
         #expect(try await poll(#"{"receipt":{"id":"\#(held)","state":"uncertain"}}"#))
         #expect(try await poll(#"{"retired":true}"#))
+        #expect(try await poll(#"{"receipt":{"id":"\#(held)","state":"claimed"}}"#))
+        #expect(try await poll(#"{"receipt":{"id":"\#(held)","state":"newer"}}"#))
     }
 
     @Test func theMacTakesAStopOnlyForTheTurnItOffers() async throws {
