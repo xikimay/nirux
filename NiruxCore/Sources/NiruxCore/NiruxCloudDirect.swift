@@ -194,13 +194,13 @@ extension NiruxCloudClient {
     public func takeDirect(_ message: NiruxCloud.DirectMessage, in task: String, line: UUID) async throws -> Bool {
         let request = ["type": "take", "id": message.id.uuidString, "target": message.target.uuidString, "line": line.uuidString]
         let reply: MailResponse = try await send("POST", "tasks/\(task)/direct/mac", body: request, timeout: 12)
-        return reply.granted == true && reply.receipt == .init(message.id, .claimed)
+        return reply.granted == true && reply.receipt?.id == message.id && reply.receipt?.state == .claimed
     }
 
     public func finishDirect(_ receipt: NiruxCloud.DirectReceipt, in task: String, line: UUID) async throws {
         let request = ["type": "finish", "id": receipt.id.uuidString, "state": receipt.state.rawValue, "line": line.uuidString]
         let reply: MailResponse = try await send("POST", "tasks/\(task)/direct/mac", body: request, timeout: 12)
-        guard reply.receipt == receipt else { throw Failure.unreadable("unexpected delivery receipt") }
+        guard reply.receipt?.id == receipt.id, reply.receipt?.state == receipt.state else { throw Failure.unreadable("unexpected delivery receipt") }
     }
 
     /// Whether `stop` may be carried out: granted once.

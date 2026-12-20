@@ -189,6 +189,22 @@ struct DirectMessageTests {
         #expect(try JSONDecoder().decode(NiruxCloudClient.Capabilities.self, from: Data(features.utf8)).directInterruptV1 == true)
     }
 
+    @Test func aReasonChangesNoReceiptOfTheMac() async throws {
+        let message = NiruxCloud.DirectMessage(id: UUID(), to: target, text: "continue", images: [])
+        let client = NiruxCloudClient(server: URL(string: "https://example.invalid")!, token: .init(clientID: "", clientSecret: "")) { request in
+            let body = try #require(JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any])
+            let state = body["type"] as? String == "take" ? "claimed" : "refused"
+            let url = try #require(request.url)
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            return (Data(#"{"granted":true,"receipt":{"id":"\#(message.id)","state":"\#(state)","reason":"question"}}"#.utf8), response)
+        }
+        #expect(try await client.takeDirect(message, in: task, line: UUID()))
+        try await client.finishDirect(.init(message.id, .refused), in: task, line: UUID())
+        await #expect(throws: NiruxCloudClient.Failure.self) {
+            try await client.finishDirect(.init(message.id, .delivered), in: task, line: UUID())
+        }
+    }
+
     @Test func aStopNamesTheTurnTheTaskShowsAndReadsNewerAnswers() async throws {
         let id = UUID()
         let turn = NiruxCloud.DirectTurn(turn: UUID(), seenAt: "2026-12-01T10:00:00.000Z")
