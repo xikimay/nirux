@@ -3873,7 +3873,7 @@ final class DirectMidTurnFlowTests: XCTestCase {
                 turn.harness.waitUntil("over: \(why)") { mayType() }
             }
             check("a key typed on the Mac") { turn.pty.sendRaw("d") }
-            XCTAssertTrue(turn.received.hasSuffix("d"), "the Mac's draft as it was")
+            turn.harness.waitUntil("the Mac's draft as it was") { turn.received.hasSuffix("d") }
 
             try hook(.stop, of: turn.column, in: turn.shell)
             XCTAssertTrue(turn.pty.saysItWorks(turn.front))
@@ -3950,15 +3950,16 @@ final class DirectMidTurnFlowTests: XCTestCase {
 
     /// Its Enter never comes once `act` ran, after the paste.
     private func checkUnsent(_ turn: Turn, _ why: String, staysThere: Bool = true, since act: @escaping @MainActor (Turn) throws -> Void) {
+        let (outcomes, takes, received) = (turn.cloud.outcomes, turn.cloud.takes, turn.received)
         let paste = turn.shell.sideEffects.pasteCloudAnswer
         defer { turn.shell.sideEffects.pasteCloudAnswer = paste }
         turn.shell.sideEffects.pasteCloudAnswer = { pty, text, process, done in
             paste(pty, text, process) { result, at in
+                turn.harness.waitUntil("the paste read: \(why)") { turn.received.dropFirst(received.count).contains("\u{1B}[201~") }
                 do { try act(turn) } catch { XCTFail("\(why): \(error)") }
                 done(result, at)
             }
         }
-        let (outcomes, takes, received) = (turn.cloud.outcomes, turn.cloud.takes, turn.received)
         turn.cloud.directText = Self.text
         poll(turn, until: why) { turn.cloud.outcomes == outcomes + ["uncertain"] }
         let notice = "The message from your iPhone stayed in the prompt of “\(turn.task.title)”, unsent"
@@ -4042,7 +4043,7 @@ final class DirectMidTurnFlowTests: XCTestCase {
             }
             pollOnce(turn, "a draft")
             XCTAssertEqual(turn.cloud.takes, 0)
-            XCTAssertEqual(turn.received, "d")
+            turn.harness.waitUntil("the Mac's draft as it was") { turn.received == "d" }
         }
     }
 
