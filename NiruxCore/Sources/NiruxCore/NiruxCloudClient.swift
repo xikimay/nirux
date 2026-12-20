@@ -62,6 +62,7 @@ public struct NiruxCloudClient: Sendable {
         public let directInterruptV1: Bool?
         public let directHoldingV1: Bool?
         public let leadConversationV1: Bool?
+        public let agyLeadConversationV1: Bool?
         public let macStartsV1: Bool?
         /// Whether an Antigravity profile keeps the thread it names: a server
         /// from before hides both.
@@ -75,6 +76,10 @@ public struct NiruxCloudClient: Sendable {
         public var offersLeadConversations: Bool {
             version == 7 && phones == true && directMessagesV1 == true && leadConversationV1 == true
         }
+
+        public func offersLeadConversation(for agent: NiruxCloud.Agent) -> Bool {
+            offersLeadConversations && (agent != .agy || agyLeadConversationV1 == true)
+        }
     }
 
     public func capabilities() async throws -> Capabilities {
@@ -85,7 +90,7 @@ public struct NiruxCloudClient: Sendable {
             // that lists its tasks is an older nirux-cloud.
             _ = try await tasks()
             return Capabilities(version: 1, agentPresence: nil, phones: nil, directMessagesV1: nil, directInterruptV1: nil,
-                                directHoldingV1: nil, leadConversationV1: nil, macStartsV1: nil, agyThreadsV1: nil)
+                                directHoldingV1: nil, leadConversationV1: nil, agyLeadConversationV1: nil, macStartsV1: nil, agyThreadsV1: nil)
         }
     }
 
@@ -486,6 +491,8 @@ extension NiruxCloudClient {
 }
 
 extension NiruxCloudClient.Capabilities {
+    private enum LeadAgentKeys: CodingKey { case agyLeadConversationV1 }
+
     private enum Keys: CodingKey { case version, agentPresence, phones, directMessagesV1, directInterruptV1, directHoldingV1,
         leadConversationV1, macStartsV1, agyThreadsV1, liveScreen }
 
@@ -498,6 +505,7 @@ extension NiruxCloudClient.Capabilities {
         directInterruptV1 = try? data.decode(Bool.self, forKey: .directInterruptV1)
         directHoldingV1 = try? data.decode(Bool.self, forKey: .directHoldingV1)
         leadConversationV1 = try? data.decode(Bool.self, forKey: .leadConversationV1)
+        agyLeadConversationV1 = try? decoder.container(keyedBy: LeadAgentKeys.self).decode(Bool.self, forKey: .agyLeadConversationV1)
         macStartsV1 = try? data.decode(Bool.self, forKey: .macStartsV1)
         liveScreen = try? data.decode(String.self, forKey: .liveScreen)
         agyThreadsV1 = try? data.decode(Bool.self, forKey: .agyThreadsV1)

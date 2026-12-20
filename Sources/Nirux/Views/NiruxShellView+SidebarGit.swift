@@ -607,6 +607,14 @@ extension NiruxShellView {
                     emitterProcess: event.emitterProcess,
                     snapshot: snapshot
                 ) {
+                    // A switch and a return can both arrive before the next heartbeat.
+                    let space = appliedEvent.resolution.workspace.profileID
+                    let shares = cloudJournalCenter.leads
+                    if let prior = shares.active[space]?.destination ?? shares.pending[space]?.destination,
+                       prior.workspace == appliedEvent.resolution.workspace.id, prior.worker == appliedEvent.resolution.column.agentUUID,
+                       appliedEvent.resolution.column.boundAgySessionID(of: prior.process) != prior.session {
+                        stopSharingLead(in: space)
+                    }
                     changed = true
                 }
                 continue
