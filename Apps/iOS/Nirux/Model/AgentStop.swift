@@ -18,16 +18,16 @@ struct AgentStop: Equatable {
     }
 
     let id: UUID
-    let offer: NiruxCloud.DirectTurn
+    var offer: NiruxCloud.DirectTurn
     var state: State = .requested
 
-    /// Whether `state` still speaks of what the agent does. `ended`: its turn is over, and no dialog took it back.
+    /// Whether `state` still speaks of what the agent does. `ended`: the agent works no more.
     func stands(_ state: State, while turn: UUID?, ended: Bool) -> Bool {
         switch state {
         case .requested: true
         case .stopped, .returned: turn == nil || turn == offer.turn
         case .resumed: !ended
-        case .refused(.question), .refused(.turnOver): turn == nil && !ended
+        case .refused(.turnOver): turn == nil && !ended
         case .failed: turn == offer.turn
         case .refused, .expired, .unconfirmed: turn == offer.turn || turn == nil && !ended
         }
@@ -53,6 +53,7 @@ extension AgentStop.State {
     /// Nothing reached the agent, or it runs another turn since.
     var allowsAnother: Bool {
         switch self {
+        case .refused(.alreadyAsked): false
         case .refused, .expired, .failed, .resumed: true
         // Why: a second Escape can do something else in the agent's terminal.
         case .requested, .stopped, .returned, .unconfirmed: false
@@ -89,13 +90,13 @@ extension TaskList {
     /// The turn the agents of the home offer to stop, under the rules of the thread.
     func stopOffer(_ task: NiruxCloud.TaskSummary) -> NiruxCloud.DirectTurn? {
         guard let offer = stopOffer(task.id, status: Self.status(task)),
-              stopState(in: task.id, history: ThreadHistory(journal(of: task)))?.allowsAnother != false else { return nil }
+              stopState(in: task.id, status: Self.status(task), history: ThreadHistory(journal(of: task)))?.allowsAnother != false else { return nil }
         return offer
     }
 
     /// What became of the Stop asked from this iPhone.
     func askedStop(_ task: NiruxCloud.TaskSummary) -> AgentStop.State? {
-        stops[task.id] == nil ? nil : stopState(in: task.id, history: ThreadHistory(journal(of: task)))
+        stops[task.id] == nil ? nil : stopState(in: task.id, status: Self.status(task), history: ThreadHistory(journal(of: task)))
     }
 
     private func isFresh(_ offer: NiruxCloud.DirectTurn) -> Bool {
@@ -104,36 +105,30 @@ extension TaskList {
     }
 
     /// What to say of the last Stop, from here or from another phone. The journal has the last word.
-    func stopState(in task: String, history: ThreadHistory) -> AgentStop.State? {
-        let row = tasks.first { $0.id == task }
-        let turn = row?.directInterruptV1
+    func stopState(in task: String, status: NiruxCloud.Status?, history: ThreadHistory) -> AgentStop.State? {
+        let turn = tasks.first { $0.id == task }?.directInterruptV1
         let asked = stops[task]
         let own = asked.flatMap { asked -> AgentStop.State? in
             let said = history.interrupts[asked.id].flatMap { $0.isFinal ? AgentStop.State($0) : nil }
             if said != nil, history.stop?.id != asked.id { return nil }
-            let ended = turn == nil && row.flatMap(Self.status) != .working && !dialogIsOpen(in: task)
-            return asked.stands(said ?? asked.state, while: turn?.turn, ended: ended) ? said ?? asked.state : nil
+            return asked.stands(said ?? asked.state, while: turn?.turn, ended: turn == nil && status != .working) ? said ?? asked.state : nil
         }
-        if let last = history.stop, last.id != asked?.id, !last.isFinal || own == nil {
-            // Why: without its Mac, a Stop asked before a relaunch or elsewhere has nobody left to finish it.
-            return last.isFinal || turn.map(isFresh) == true ? .init(last) : .unconfirmed
-        }
-        return own == .refused(.turnOver) && dialogIsOpen(in: task) ? .refused(.question) : own
-    }
-
-    /// A dialog takes the turn back, and the server only sees that turn as gone.
-    private func dialogIsOpen(in task: String) -> Bool {
-        tasks.first { $0.id == task }.flatMap(Self.status) == .needsYou && digests[task]?.mayHaveLocalDialog == true
+        guard let last = history.stop, last.id != asked?.id, !last.isFinal || own == nil || own == .refused(.alreadyAsked) else { return own }
+        // Why: without its Mac, a Stop asked before a relaunch or elsewhere has nobody left to finish it.
+        guard last.isFinal else { return turn.map(isFresh) == true ? .requested : .unconfirmed }
+        // Why: the journal names no turn. While one can be stopped, this outcome is an older one's.
+        let state = AgentStop.State(last)
+        return !state.allowsAnother && stopOffer(task, status: status) != nil ? nil : state
     }
 
     /// The turn the server names now, without waiting for the journals a whole load reads.
-    private func readTurn(of task: String) async throws -> NiruxCloud.DirectTurn? {
+    private func readRow(of task: String) async throws -> NiruxCloud.TaskSummary? {
         let rows = if visits[task] == nil {
             try await link.call { try await $0.phoneListing() }.tasks
         } else {
             try await link.call { try await $0.leads() }
         }
-        return rows.first { $0.id == task }?.directInterruptV1
+        return rows.first { $0.id == task }
     }
 
     /// Asks once, then asks where it stands until the server or the journal knows. Nil once this Stop is nobody's here.
@@ -152,16 +147,17 @@ extension TaskList {
             stops[task]?.state = state
             return state
         }
-        func turnIsOver() async -> AgentStop.State? {
-            let state = settle(.refused(.turnOver))
-            await load()
-            return state == .refused(.turnOver) && dialogIsOpen(in: task) ? .refused(.question) : state
-        }
+        let moved = AgentStop.State.failed(String(localized: "The conversation changed. Check the Mac before sending."))
         var offer = offer
         if readAt.map({ Date.now.timeIntervalSince($0) > 10 }) ?? true {
             do {
-                guard let current = try await readTurn(of: task), current.turn == offer.turn else { return await turnIsOver() }
+                guard let row = try await readRow(of: task) else { return settle(moved) }
+                guard let current = row.directInterruptV1, current.turn == offer.turn else {
+                    refresh(after: activation)
+                    return settle(.refused(.turnOver))
+                }
                 offer = current
+                if stops[task]?.id == id { stops[task]?.offer = current }
             } catch {
                 return settle(.failed(reading(error)))
             }
@@ -174,7 +170,6 @@ extension TaskList {
                     try await $0.interrupt(offer, id: id, in: task)
                 }
                 reached = true
-                if receipt.reason == .turnOver { return await turnIsOver() }
                 if receipt.isFinal {
                     refresh(after: activation)
                     return settle(.init(receipt))
@@ -183,7 +178,7 @@ extension TaskList {
                 // Why: the Mac answers about 5 s after it took a Stop.
                 if claims > 5 { break }
             } catch is CancellationError {
-                return settle(reached ? .unconfirmed : .failed(String(localized: "The conversation changed. Check the Mac before sending.")))
+                return settle(reached ? .unconfirmed : moved)
             } catch {
                 why = reading(error)
                 switch Self.delivery(of: error) {
@@ -198,6 +193,23 @@ extension TaskList {
             if let state = said() { return settle(state) }
         }
         return settle(reached ? .unconfirmed : .failed(why))
+    }
+
+    /// Asks again for the Stops the network left without an answer: the server may never have had them.
+    func followStops(_ activation: UUID) {
+        for (task, stop) in stops where stop.state == .unconfirmed && !deliveringStops.contains(stop.id) {
+            guard ThreadHistory(journals[task] ?? []).interrupts[stop.id]?.isFinal != true else { continue }
+            deliveringStops.insert(stop.id)
+            let visit = visits[task]
+            Task {
+                defer { deliveringStops.remove(stop.id) }
+                let receipt = try? await withJournal(task, activation: activation, visit: visit) {
+                    try await $0.interrupt(stop.offer, id: stop.id, in: task)
+                }
+                guard let receipt, receipt.isFinal, notes.isActive(activation), stops[task]?.id == stop.id else { return }
+                stops[task]?.state = .init(receipt)
+            }
+        }
     }
 
     private enum Delivery { case never, later, declined, unknown }

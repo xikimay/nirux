@@ -215,7 +215,7 @@ struct TasksView: View {
             .onChange(of: list.tasks.map(\.id)) { _, ids in
                 if let reviewing, !ids.contains(reviewing.task.id) { self.reviewing = nil }
             }
-            .alert(stopped.map { "\($0.agent) · \($0.state.title)" } ?? "", isPresented: $showsStop, presenting: stopped) { _ in } message: { Text($0.state.detail($0.agent)) }
+            .alert(stopped.map { "\($0.agent) · \($0.state.title)" } ?? "", isPresented: presentsStop, presenting: stopped) { _ in } message: { Text($0.state.detail($0.agent)) }
             .sheet(item: $reviewing) { reviewing in
                 PermissionSheet(request: reviewing, list: list) {
                     self.reviewing = nil
@@ -446,6 +446,11 @@ struct TasksView: View {
 
     private func read(_ request: TaskRequest) {
         if let route = SessionRoute(request, writes: false, in: list) { open(route) }
+    }
+
+    // Why: an alert doesn't open under a sheet.
+    private var presentsStop: Binding<Bool> {
+        Binding { showsStop && panel == nil && reviewing == nil } set: { showsStop = $0 }
     }
 
     /// The portrait shows a Stop that worked; anything else needs its reason.

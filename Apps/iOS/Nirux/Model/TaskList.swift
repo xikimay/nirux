@@ -62,6 +62,7 @@ final class TaskList {
     var starts = SessionStarts()
     /// The last Stop asked from here, by task.
     var stops: [String: AgentStop] = [:]
+    @ObservationIgnored var deliveringStops: Set<UUID> = []
     @ObservationIgnored var stopPause: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     var sendingDirect: Set<String> = []
     var localFailures: [UUID: String] = [:]
@@ -510,6 +511,7 @@ final class TaskList {
                 messageAttempts = messageAttempts.filter { ids.contains($0.key) }
             }
             flushOutbox()
+            followStops(activation)
             (landed, self.listed, readAt) = (load, load, .now)
             let pending = pendingSends
             let followed = tasks.filter {

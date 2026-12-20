@@ -360,8 +360,9 @@ struct TaskView: View {
     }
 
     private var stopBar: StopBar? {
-        let offer = list.stopOffer(task.id, status: live.status ?? TaskList.status(task))
-        let stop = list.stopState(in: task.id, history: live.history)
+        let status = live.status ?? TaskList.status(task)
+        let offer = list.stopOffer(task.id, status: status)
+        let stop = list.stopState(in: task.id, status: status, history: live.history)
         guard offer != nil || stop != nil else { return nil }
         let action = offer.flatMap { offer in
             stop?.allowsAnother == false ? nil : { _ = Task { await list.stopTurn(offer, in: task.id) } }

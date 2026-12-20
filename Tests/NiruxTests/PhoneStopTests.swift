@@ -27,7 +27,7 @@ final class PhoneStopTests: XCTestCase {
     }
 
     private func shown(_ list: TaskList) -> AgentStop.State? {
-        list.stopState(in: "a", history: ThreadHistory(list.journals["a"] ?? []))
+        list.stopState(in: "a", status: list.tasks.first.flatMap(TaskList.status), history: ThreadHistory(list.journals["a"] ?? []))
     }
 
     /// A Stop reads the list again on its own, and the last load wins.
@@ -202,16 +202,51 @@ final class PhoneStopTests: XCTestCase {
         XCTAssertNotNil(list.stopOffer("a", status: .working), "the button comes back for the turn that runs")
     }
 
-    func testATurnTakenBackByADialogIsNotSaidToBeOver() async throws {
+    func testAPermissionOpenOnTheMacKeepsTheReasonUntilItIsAnswered() async throws {
         let list = try await list()
-        server.receipts = [.init(#""state":"refused","reason":"turn-over""#)]
-        server.onStop = { [server] in
-            server.turn = nil
+        server.receipts = [.init(#""state":"queued""#)]
+        list.stopPause = { [server] _ in
             server.status = "needs-you"
-            server.journal = [#"{"seq":1,"type":"task.status","data":{"status":"needs-you"}}"#]
+            server.journal = [#"{"seq":1,"type":"direct.interrupt","data":{"id":"\#(server.asked[0]["id"]!)","state":"refused","reason":"question"}}"#]
+            await list.load()
         }
         try await stop(list)
         XCTAssertEqual(shown(list), .refused(.question))
+        XCTAssertNil(list.tasks.first.flatMap(list.stopOffer))
+        server.status = "working"
+        server.journal.append(#"{"seq":2,"type":"task.status","data":{"status":"working"}}"#)
+        try await reload(list)
+        XCTAssertNil(shown(list))
+        XCTAssertNotNil(list.tasks.first.flatMap(list.stopOffer))
+    }
+
+    func testAnOutcomeFromAnotherPhoneDoesNotHideTheNextTurnsStop() async throws {
+        server.journal = [#"{"seq":1,"type":"direct.interrupt","data":{"id":"\#(UUID())","state":"interrupted"}}"#]
+        let list = try await list()
+        XCTAssertNil(shown(list))
+        XCTAssertNotNil(list.tasks.first.flatMap(list.stopOffer))
+        (server.turn, server.status) = (nil, "idle")
+        try await reload(list)
+        XCTAssertEqual(shown(list), .stopped)
+    }
+
+    func testAStopTheNetworkLostIsAskedAgainWithTheSameIDOnceTheListReads() async throws {
+        let list = try await list()
+        server.receipts = Array(repeating: .init(error: URLError(.timedOut)), count: 20) + [.init(#""state":"expired""#)]
+        try await stop(list)
+        XCTAssertEqual(shown(list), .unconfirmed)
+        try await reload(list)
+        try await waitUntil("the server to say the Stop never came") { shown(list) == .expired }
+        XCTAssertEqual(Set(server.asked.map { $0["id"] }).count, 1)
+        XCTAssertNotNil(list.tasks.first.flatMap(list.stopOffer))
+    }
+
+    func testASecondStopOfATurnIsNotOfferedAThird() async throws {
+        let list = try await list()
+        server.receipts = [.init(#""state":"refused","reason":"already-asked""#)]
+        try await stop(list)
+        XCTAssertEqual(shown(list), .refused(.alreadyAsked))
+        XCTAssertNil(list.tasks.first.flatMap(list.stopOffer))
     }
 
     func testTheJournalKeepsAnOutcomeUntilTheAgentMovesOn() throws {
@@ -251,8 +286,8 @@ private final class StopServer: @unchecked Sendable {
     var status = "working"
     var journal: [String] = []
     var receipts: [Receipt] = []
-    var onStop: (() -> Void)?
     var listingError: URLError?
+    private var last = Receipt(error: URLError(.timedOut))
     private(set) var asked: [[String: String]] = []
 
     func answer(_ request: URLRequest) throws -> (Data, URLResponse) {
@@ -271,8 +306,8 @@ private final class StopServer: @unchecked Sendable {
         case "direct":
             let body = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(request.httpBody)) as? [String: String])
             asked.append(body)
-            onStop?()
-            let receipt = receipts.removeFirst()
+            let receipt = receipts.isEmpty ? last : receipts.removeFirst()
+            last = receipt
             if let error = receipt.error { throw error }
             return response(#"{"id":"\#(body["id"] ?? "")",\#(receipt.fields)}"#, receipt.status)
         default: throw URLError(.badURL)
