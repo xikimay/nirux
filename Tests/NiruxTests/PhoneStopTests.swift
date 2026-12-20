@@ -70,7 +70,7 @@ final class PhoneStopTests: XCTestCase {
 
     func testAStopTakenWithoutAnAnswerIsUnconfirmedUntilTheJournalSays() async throws {
         let list = try await list()
-        server.receipts = [.init(#""state":"claimed""#), .init(#""state":"claimed""#)]
+        server.receipts = Array(repeating: .init(#""state":"claimed""#), count: 6)
         try await stop(list)
         XCTAssertEqual(shown(list), .unconfirmed)
         XCTAssertEqual(shown(list)?.allowsAnother, false)
@@ -105,6 +105,23 @@ final class PhoneStopTests: XCTestCase {
         await list.load()
         XCTAssertNil(shown(list))
         XCTAssertNotNil(list.stopOffer("a", status: .working))
+    }
+
+    func testTheHomeOffersAStopOnlyWhereTheThreadDoes() async throws {
+        let list = try await list()
+        func offered() -> Bool { list.tasks.first.flatMap(list.stopOffer) != nil }
+        XCTAssertTrue(offered())
+        server.receipts = [.init(#""state":"interrupted""#)]
+        try await stop(list)
+        XCTAssertFalse(offered(), "a second Escape could reach something else")
+        XCTAssertEqual(list.tasks.first.flatMap(list.askedStop), .stopped)
+        server.turn = UUID()
+        await list.load()
+        XCTAssertTrue(offered())
+        XCTAssertNil(list.tasks.first.flatMap(list.askedStop))
+        server.turn = nil
+        await list.load()
+        XCTAssertFalse(offered())
     }
 
     func testAnOldReadingIsReadAgainAndAnotherTurnIsNeverStopped() async throws {

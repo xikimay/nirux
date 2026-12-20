@@ -13,6 +13,8 @@ struct TasksView: View {
     @State private var confirmingUnpair = false
     @State private var panel: Panel?
     @State private var renaming = false
+    @State private var showsStop = false
+    @State private var stopped: (agent: String, state: AgentStop.State)?
     @State private var name = ""
     @State private var path: [SessionRoute]
     /// The wait to show once its task opens, while that task is open.
@@ -213,6 +215,7 @@ struct TasksView: View {
             .onChange(of: list.tasks.map(\.id)) { _, ids in
                 if let reviewing, !ids.contains(reviewing.task.id) { self.reviewing = nil }
             }
+            .alert(stopped.map { "\($0.agent) · \($0.state.title)" } ?? "", isPresented: $showsStop, presenting: stopped) { _ in } message: { Text($0.state.detail($0.agent)) }
             .sheet(item: $reviewing) { reviewing in
                 PermissionSheet(request: reviewing, list: list) {
                     self.reviewing = nil
@@ -299,7 +302,7 @@ struct TasksView: View {
         let shelf = { form in
             AgentShelf(agents: home.portraits, list: list, showsSpace: space == nil, moves: moves, form: form, fold: { folds in
                 if folds { foldedAgents.insert(space) } else { foldedAgents.remove(space) }
-            }, open: open)
+            }, open: open, stop: stop)
         }
         // Why: no row is under 44 points, so more of them can't fit.
         if foldedAgents.contains(space) {
@@ -443,6 +446,21 @@ struct TasksView: View {
 
     private func read(_ request: TaskRequest) {
         if let route = SessionRoute(request, writes: false, in: list) { open(route) }
+    }
+
+    /// The portrait shows a Stop that worked; anything else needs its reason.
+    private func stop(_ agent: AgentRow, _ turn: NiruxCloud.DirectTurn) {
+        guard let task = agent.task else { return }
+        Task {
+            await list.stopTurn(turn, in: task.id)
+            guard path.isEmpty, let state = list.askedStop(task) else { return }
+            if state == .stopped {
+                AccessibilityNotification.Announcement("\(agent.title). \(state.title)").post()
+            } else {
+                stopped = (agent.title, state)
+                showsStop = true
+            }
+        }
     }
 
     private func agentRow(_ agent: AgentRow) -> some View {

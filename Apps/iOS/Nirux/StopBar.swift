@@ -13,7 +13,7 @@ struct StopBar: View {
         let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 10))
         layout {
             HStack(spacing: 10) {
-                mark.frame(width: 24).accessibilityHidden(true)
+                mark.frame(minWidth: 24).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).font(.subheadline.weight(.semibold))
                     if let detail {
@@ -29,8 +29,7 @@ struct StopBar: View {
                     Label("Stop", systemImage: "stop.fill").font(.subheadline.weight(.semibold))
                         .frame(maxWidth: size.isAccessibilitySize ? .infinity : nil, minHeight: 32)
                 }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
+                .buttonStyle(.glass)
                 .tint(.red)
                 .accessibilityLabel("Stop \(agent)")
                 .accessibilityHint("Stops the current turn. You can write again right after.")
@@ -63,9 +62,13 @@ struct StopBar: View {
         }
     }
 
-    private var title: String {
-        switch state {
-        case nil: String(localized: "\(agent) is working")
+    private var title: String { state?.title ?? String(localized: "\(agent) is working") }
+    private var detail: String? { state?.detail(agent) }
+}
+
+extension AgentStop.State {
+    var title: String {
+        switch self {
         case .requested: String(localized: "Stop requested…")
         case .stopped, .resumed, .returned: String(localized: "Stopped")
         case .refused, .expired, .failed: String(localized: "Not stopped")
@@ -73,9 +76,8 @@ struct StopBar: View {
         }
     }
 
-    private var detail: String? {
-        switch state {
-        case nil: nil
+    func detail(_ agent: String) -> String {
+        switch self {
         case .requested: String(localized: "Waiting for your Mac")
         case .stopped: String(localized: "Write to pick up from here.")
         case .resumed: String(localized: "\(agent) went on with your message.")
@@ -88,5 +90,17 @@ struct StopBar: View {
         case .unconfirmed: String(localized: "Check on your Mac.")
         case .failed(let why): why
         }
+    }
+}
+
+/// Moves the bar and what it pushes together, so the message field stays where it is.
+struct StopMotion: ViewModifier {
+    let bar: StopBar?
+    @AppStorage("animatesInterface") private var animates = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        let motion: Animation? = animates && !reduceMotion ? .smooth(duration: 0.25) : nil
+        content.animation(motion, value: bar == nil).animation(motion, value: bar?.state)
     }
 }

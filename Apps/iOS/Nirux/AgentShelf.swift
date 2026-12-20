@@ -30,6 +30,7 @@ struct AgentShelf: View {
     let form: Form
     let fold: (Bool) -> Void
     let open: (AgentRow) -> Void
+    let stop: (AgentRow, NiruxCloud.DirectTurn) -> Void
     @Environment(\.dynamicTypeSize) private var size
     /// The width of a letter of a name, once shrunk.
     @ScaledMetric(relativeTo: .subheadline) private var letter: CGFloat = 5.6
@@ -175,17 +176,30 @@ struct AgentShelf: View {
     private func member(_ agent: AgentRow, horizontal: Bool, side: CGFloat) -> some View {
         let activity = list.activity(agent)
         let readOnly = agent.isLead && agent.task.flatMap { list.destination($0.id) } == nil
+        let stopping = agent.task.flatMap(list.askedStop).flatMap { [.requested, .stopped].contains($0) ? $0 : nil }
         let layout = horizontal ? AnyLayout(HStackLayout(spacing: 13)) : AnyLayout(VStackLayout(spacing: 6))
-        return Button { open(agent) } label: {
+        // Why: in the single List row that holds the agents, a contextMenu never opens.
+        return Menu {
+            if let task = agent.task {
+                // Why: the menu opens over the agent it is for.
+                Section(agent.title) {
+                    FollowButton(list: list, task: task)
+                    if let turn = list.stopOffer(task) {
+                        Button("Stop", systemImage: "stop.fill", role: .destructive) { stop(agent, turn) }.tint(.red)
+                    }
+                }
+            }
+        } label: {
             layout {
                 AgentBadge(character: agent.character, state: activity.pose, side: side,
                            moves: moves && activity != .stopped, isLead: agent.isLead)
                     .accessibilityHidden(true)
                     .overlay(alignment: .bottomTrailing) {
-                        if activity == .asking { mark("bubble.left.fill", "Needs you", .orange) }
-                        else if agent.task == nil { mark("lock.fill", "Profile only", .white) }
-                        else if readOnly { mark("book.closed.fill", "Read-only", .white) }
-                        else if activity == .working { mark("waveform", "Working", .mint) }
+                        if activity == .asking { mark("bubble.left.fill", Text("Needs you"), .orange) }
+                        else if let stopping { mark(stopping == .requested ? "hourglass" : "stop.fill", Text(stopping.title), .white) }
+                        else if agent.task == nil { mark("lock.fill", Text("Profile only"), .white) }
+                        else if readOnly { mark("book.closed.fill", Text("Read-only"), .white) }
+                        else if activity == .working { mark("waveform", Text("Working"), .mint) }
                     }
                     .overlay(alignment: .topTrailing) {
                         if let task = agent.task { SessionMarks(list: list, task: task).tint(.white).shadow(radius: 2) }
@@ -199,7 +213,7 @@ struct AgentShelf: View {
                             .lineLimit(form == .compact ? 1 : nil).minimumScaleFactor(form == .compact ? 0.6 : 1)
                     }
                     if horizontal {
-                        Text(activity == .asking ? activity.title : agent.task == nil ? String(localized: "Profile only") : readOnly ? String(localized: "Read-only") : activity.title)
+                        Text(activity == .asking ? activity.title : stopping?.title ?? (agent.task == nil ? String(localized: "Profile only") : readOnly ? String(localized: "Read-only") : activity.title))
                             .font(.subheadline).opacity(0.78)
                     }
                 }
@@ -210,14 +224,13 @@ struct AgentShelf: View {
             }
             .frame(maxWidth: .infinity, minHeight: 44)
             .contentShape(.rect)
+        } primaryAction: {
+            open(agent)
         }
         .accessibilityHint(agent.task == nil ? "Open profile" : "Open session")
-        .contextMenu {
-            if let task = agent.task { FollowButton(list: list, task: task) }
-        }
     }
 
-    private func mark(_ symbol: String, _ label: LocalizedStringKey, _ color: Color) -> some View {
+    private func mark(_ symbol: String, _ label: Text, _ color: Color) -> some View {
         Image(systemName: symbol).font(.system(size: 10, weight: .semibold)).foregroundStyle(color)
             .frame(width: 18, height: 18).background(HomeBackground.night, in: .circle)
             .accessibilityLabel(label)

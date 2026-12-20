@@ -83,6 +83,18 @@ extension TaskList {
         return offer
     }
 
+    /// The turn the agents of the home offer to stop, under the rules of the thread.
+    func stopOffer(_ task: NiruxCloud.TaskSummary) -> NiruxCloud.DirectTurn? {
+        guard let offer = stopOffer(task.id, status: Self.status(task)),
+              stopState(in: task.id, history: ThreadHistory(journal(of: task)))?.allowsAnother != false else { return nil }
+        return offer
+    }
+
+    /// What became of the Stop asked from this iPhone.
+    func askedStop(_ task: NiruxCloud.TaskSummary) -> AgentStop.State? {
+        stops[task.id] == nil ? nil : stopState(in: task.id, history: ThreadHistory(journal(of: task)))
+    }
+
     private func isFresh(_ offer: NiruxCloud.DirectTurn) -> Bool {
         guard let seen = try? Date(offer.seenAt, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) else { return false }
         return (readAt ?? .now).timeIntervalSince(seen) < 30
@@ -126,28 +138,26 @@ extension TaskList {
             }
             offer = current
         }
-        var claimed = false
-        for attempt in 0..<6 {
+        let deadline = Date.now.addingTimeInterval(40)
+        var claims = 0
+        for attempt in 0..<20 where Date.now < deadline {
             do {
                 let receipt = try await withJournal(task, activation: activation, visit: visit) { [offer] in
                     try await $0.interrupt(offer, id: id, in: task)
                 }
                 settle(.init(receipt))
-                if receipt.isFinal {
-                    if receipt.reason == .turnOver { await load() }
-                    return
-                }
-                if claimed { return settle(.unconfirmed) }
-                claimed = receipt.state == .claimed
-                try await stopPause(.seconds(10))
+                if receipt.isFinal { return await load() }
+                if receipt.state == .claimed { claims += 1 }
+                // Why: the Mac answers about 5 s after it took a Stop.
+                if claims > 5 { return settle(.unconfirmed) }
             } catch is CancellationError {
                 return settle(.unconfirmed)
             } catch {
                 let offline = (error as? URLError)?.code == .notConnectedToInternet
                 let why = reading(error)
                 if !Self.deliveryUnconfirmed(error) || offline && attempt == 0 { return settle(.failed(why)) }
-                try? await stopPause(.seconds(2))
             }
+            try? await stopPause(.seconds(2))
             guard notes.isActive(activation), stops[task]?.id == id else { return }
             if ThreadHistory(journals[task] ?? []).interrupts[id]?.isFinal == true { return }
         }

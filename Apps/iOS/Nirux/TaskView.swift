@@ -92,6 +92,7 @@ struct TaskView: View {
             }
         }
         .onChange(of: selection, initial: true) { list.remember(selection, in: task.id) }
+        .modifier(StopMotion(bar: stopBar))
         .task(id: live.workSequence) { await readTurn() }
         .navigationTitle(task.space?.name ?? task.title)
         .navigationBarTitleDisplayMode(.inline)

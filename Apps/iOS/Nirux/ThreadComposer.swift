@@ -31,7 +31,7 @@ struct ThreadComposer<Picker: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            stop
+            stop.transition(.opacity)
             feedback
             if state.input == .readOnly || state.dialogOnMac {
                 HStack {
