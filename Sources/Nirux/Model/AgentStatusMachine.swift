@@ -180,8 +180,8 @@ struct AgentStatusMachine {
     /// Enter at the box), and the last one Nirux typed (its Enter one of
     /// `niruxSubmitKeys`).
     private(set) var lastPromptByUserAt: TimeInterval?
-    /// When Claude read its last prompts, and whether the user typed them: one
-    /// sent during a turn's last answer is read once the next turn begins.
+    /// When Claude read the prompts that opened its last turns, and those the
+    /// user sent into them. One sent during a turn's last answer opens the next.
     private var promptsRead: [(at: TimeInterval, isByUser: Bool)] = []
     private(set) var lastPromptByNiruxAt: TimeInterval?
     /// The Enters Nirux pressed after a message it typed, newest last (a
@@ -645,7 +645,7 @@ struct AgentStatusMachine {
     /// nothing tells which). The requests whose dialogs a typed
     /// one closed, for their receivers to be released.
     mutating func noteTranscriptPrompt(_ prompt: TranscriptPrompt) -> [AgentPermissionRequest] {
-        noteRead(at: prompt.at, isByUser: false)
+        if prompt.promptID != nil { noteRead(at: prompt.at, isByUser: false) }
         if let submittedAt = prompt.submittedAt {
             let submitted = submittedAt + Self.transcriptTimeResolution
             // Its Enter came just before it was submitted: an older one sent something else.
@@ -712,7 +712,7 @@ struct AgentStatusMachine {
         promptsRead = Array((promptsRead + [(time, isByUser)]).suffix(Self.promptMemory))
     }
 
-    /// When Claude read the last prompt it read by `time`; nil if the user didn't type it.
+    /// When Claude read the user's last prompt in its turn at `time`; nil if it holds none.
     func userPromptRead(by time: TimeInterval) -> TimeInterval? {
         promptsRead.last { $0.at <= time }.flatMap { $0.isByUser ? $0.at : nil }
     }

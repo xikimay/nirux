@@ -285,6 +285,8 @@ extension NiruxShellView {
         let snapshot: ProcessSnapshot
         /// Its turn runs: the message goes into it.
         let isMidTurn: Bool
+        /// Where Codex then writes that it read the message.
+        let rollout: String?
     }
 
     private func directPrompt(
@@ -307,8 +309,11 @@ extension NiruxShellView {
             }
         }
         let now = Date().timeIntervalSince1970
-        let isMidTurn = answer == nil && !pty.hasPromptDraft && !sideEffects.sharesTerminalInput(snapshot, front.instance)
+        let takesMidTurn = answer == nil && !pty.hasPromptDraft && !sideEffects.sharesTerminalInput(snapshot, front.instance)
             && pty.worksAtPrompt(front, runningSince: now, snapshot: snapshot) && pty.promptShows(nil, of: front)
+        let rollout = takesMidTurn && front.interactiveAgent == .codex
+            ? Self.rollouts(heldBy: front.instance, in: snapshot).first { $0.hasSuffix("-\(binding.session).jsonl") } : nil
+        let isMidTurn = takesMidTurn && (front.interactiveAgent != .codex || rollout != nil)
         switch front.interactiveAgent {
         case .codex?:
             guard !missionWaits.codexQueuing.contains(column.id),
@@ -322,7 +327,7 @@ extension NiruxShellView {
             }
         default: return nil
         }
-        return DirectPrompt(column: column, pty: pty, foreground: front, snapshot: snapshot, isMidTurn: isMidTurn)
+        return DirectPrompt(column: column, pty: pty, foreground: front, snapshot: snapshot, isMidTurn: isMidTurn, rollout: rollout)
     }
 
     private func deliverDirect(
@@ -330,7 +335,7 @@ extension NiruxShellView {
         box: DirectMailbox, proof: LeadProof? = nil
     ) async {
         let since = Date().timeIntervalSince1970
-        let rollout = prompt.isMidTurn ? codexPromptReader(of: words, to: prompt) : nil
+        let rollout = prompt.rollout.flatMap { Self.codexPromptReader(of: words, in: $0) }
         let result = await handMessage(words, to: prompt, in: task, journal: journal, proof: proof)
         box.receipt = .init(id, result)
         if result == .delivered {
@@ -341,13 +346,10 @@ extension NiruxShellView {
         }
     }
 
-    /// Reads the rollout of its Codex from its end now.
-    private func codexPromptReader(of words: String, to prompt: DirectPrompt) -> CodexPromptReader? {
-        guard prompt.foreground.interactiveAgent == .codex, let text = TypedPromptSanitizer.sanitize(words),
-              let thread = conversation(of: prompt.column, foreground: prompt.foreground),
-              let path = Self.rollouts(heldBy: prompt.foreground.instance, in: prompt.snapshot).first(where: { $0.hasSuffix("-\(thread).jsonl") })
-        else { return nil }
-        var reader = CodexPromptReader(path: path, parser: CodexPromptParser(text: text), tailBytes: 1)
+    /// Reads `rollout` from its end now.
+    private static func codexPromptReader(of words: String, in rollout: String) -> CodexPromptReader? {
+        guard let text = TypedPromptSanitizer.sanitize(words) else { return nil }
+        var reader = CodexPromptReader(path: rollout, parser: CodexPromptParser(text: text), tailBytes: 1)
         _ = reader.readAppended()
         return reader
     }

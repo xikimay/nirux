@@ -138,13 +138,15 @@ final class ClaudeProgramStatusTests: XCTestCase {
             }
             XCTAssertTrue(mayPressEnter(), "a claude that said nothing")
             let words = [
-                ("state=blocked:kind=permission:app=claude-code", false), ("state=working:app=claude-code", true),
-                ("state=blocked:kind=question:app=claude-code", false), ("state=clear", true),
+                ("state=blocked:kind=permission:app=claude-code", false), ("state=working:app=codex", false),
+                ("state=working:app=claude-code", true), ("state=blocked:kind=question:app=claude-code", false), ("state=clear", true),
                 ("state=blocked:kind=permission:app=claude-code", false), ("?", true)
             ]
             for (word, allows) in words {
                 try claude.printer.say(AgentPrinter.status(word))
-                harness.waitUntil("Enter \(allows ? "let through" : "held") after \(word)") { mayPressEnter() == allows }
+                harness.waitUntil("\(word) written") { claude.printer.hasSaidAll }
+                XCTAssertTrue(claude.pty.readWritten())
+                XCTAssertEqual(mayPressEnter(), allows, word)
             }
         }
     }

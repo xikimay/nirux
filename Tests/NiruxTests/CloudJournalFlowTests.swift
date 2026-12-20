@@ -696,7 +696,8 @@ final class CloudJournalFlowTests: XCTestCase {
     }
 
     private func withSharedLead(
-        _ agent: CodingAgent = .claude, command: String? = nil, _ body: (UIFlowHarness, WorkspaceState, ColumnState, JournalCloud, AgentStandIn) throws -> Void
+        _ agent: CodingAgent = .claude, command: String? = nil, thread: String = UUID().uuidString.lowercased(),
+        _ body: (UIFlowHarness, WorkspaceState, ColumnState, JournalCloud, AgentStandIn) throws -> Void
     ) throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -721,7 +722,7 @@ final class CloudJournalFlowTests: XCTestCase {
                 let pty = try XCTUnwrap(column.pty)
                 let front = try XCTUnwrap(pty.foregroundProcess(snapshot: harness.shownReading()))
                 let event = try XCTUnwrap(AgentHookEvent(kind: .codex, payload: [
-                    "type": "agent-turn-complete", "thread-id": UUID().uuidString.lowercased(),
+                    "type": "agent-turn-complete", "thread-id": thread,
                     "input-messages": ["Review"], "last-assistant-message": "Done"
                 ], env: ["NIRUX_AGENT_UUID": try XCTUnwrap(column.agentUUID)], now: Date().timeIntervalSince1970, emitterProcess: front.instance))
                 shell.applyAgentHookEvents([try XCTUnwrap(AgentHookCenter.shared.dispatch(event))])
@@ -827,6 +828,7 @@ final class CloudJournalFlowTests: XCTestCase {
             let enteredAt = pty.lastInputAt
             try hook(.userPromptSubmit, of: column, in: shell, transcript: claude.transcript.path, promptID: "turn")
             try claude.reads(enteredAt: enteredAt)
+            try claude.reads(enteredAt: enteredAt, from: "task-notification")
             try hook(.stop, of: column, in: shell, saying: "Checked.", transcript: claude.transcript.path)
             sync(harness, until: "its reply on the phone") { cloud.entries.contains { $0.fields["text"] as? String == "Checked." } }
         }
@@ -1043,7 +1045,9 @@ final class CloudJournalFlowTests: XCTestCase {
     func testLeadCodexTakesAMessageIntoItsTurnAndSharesItsReply() throws {
         let words = "CI failed on PR #12: why?"
         let printer = AgentPrinter(folder: try temporaryFolder("nirux-mid-turn"))
-        try withSharedLead(.codex, command: printer.command(named: "codex", arguments: "Review")) { harness, lead, column, cloud, _ in
+        let rollout = RolloutFile(in: try rolloutFolder(), startedAt: "12-00-00")
+        let command = try rollout.held() + "; " + printer.command(named: "codex", arguments: "Review")
+        try withSharedLead(.codex, command: command, thread: rollout.thread) { harness, lead, column, cloud, _ in
             let pty = try XCTUnwrap(column.pty)
             let front = try XCTUnwrap(pty.foregroundProcess(snapshot: harness.shownReading()))
             pty.codexPatience = 5
@@ -3539,10 +3543,10 @@ private struct WorkingClaude {
 
     static func busy(_ more: String = "") -> String { #"{"status":"busy","statusUpdatedAt":\#(Date().timeIntervalSince1970 * 1000)\#(more)}"# }
 
-    /// It reads a message queued with the Enter of `time`.
-    func reads(enteredAt time: TimeInterval) throws {
+    /// It reads, into its turn, a message queued with the Enter of `time`.
+    func reads(enteredAt time: TimeInterval, from origin: String = "human") throws {
         let at = Date(timeIntervalSince1970: time + 0.005).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
-        let line = #"{"type":"attachment","timestamp":"\#(at)","attachment":{"type":"queued_command","prompt":"x","origin":{"kind":"human"}}}"#
+        let line = #"{"type":"attachment","timestamp":"\#(at)","attachment":{"type":"queued_command","prompt":"x","origin":{"kind":"\#(origin)"}}}"#
         let handle = try FileHandle(forWritingTo: transcript)
         defer { try? handle.close() }
         try handle.seekToEnd()
@@ -3883,8 +3887,12 @@ final class DirectMidTurnFlowTests: XCTestCase {
     }
 
     func testAMessageWaitsWhileCodexShowsADialogOrADraft() throws {
-        try withCodexAtWork { turn, _ in
+        try withCodexAtWork { turn, rollout in
             turn.cloud.directText = Self.text
+            let moved = rollout.url.deletingLastPathComponent().appending(path: "moved.jsonl")
+            try FileManager.default.moveItem(at: rollout.url, to: moved)
+            pollOnce(turn, "nothing would say it read it")
+            try FileManager.default.moveItem(at: moved, to: rollout.url)
             try turn.printer.say(Self.codex("state=blocked:kind=permission"))
             turn.harness.waitUntil("its dialog") { !turn.pty.saysItWorks(turn.front) }
             pollOnce(turn, "a dialog")

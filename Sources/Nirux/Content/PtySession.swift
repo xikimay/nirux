@@ -882,7 +882,7 @@ final class PtySession: @unchecked Sendable {
     }
 
     private func lastSaid(by front: ForegroundProcess) -> AgentProgramStatus.State? {
-        guard let report = state.said.withLock({ $0.status }), report.status.agent == front.agent, report.isFrom(front.instance) else { return nil }
+        guard let agent = front.agent, let report = state.said.withLock({ $0.reports[agent] }), report.isFrom(front.instance) else { return nil }
         return report.status.state
     }
 
@@ -1504,8 +1504,8 @@ private final class PtyState: @unchecked Sendable {
     private static let oscStart: [UInt8] = [0x1b, 0x5d]
     /// Read-queue only.
     private var programStatusScanner = AgentProgramStatus.Scanner()
-    /// What its agent last said of itself, read as soon as it is written.
-    let said = OSAllocatedUnfairLock<(status: AgentStatusMachine.ReportedStatus?, changes: Int)>(initialState: (nil, 0))
+    /// What each agent last said of itself, read as soon as it is written.
+    let said = OSAllocatedUnfairLock<(reports: [CodingAgent: AgentStatusMachine.ReportedStatus], changes: Int)>(initialState: ([:], 0))
     var onLocalServerURL: ((LocalServerURL) -> Void)?
     var onProcessExit: (() -> Void)?
     var machine = AgentStatusMachine()
@@ -1800,8 +1800,12 @@ private final class PtyState: @unchecked Sendable {
         machine.noteInteraction(now: now)
     }
 
-    private func noteSaid(_ status: AgentStatusMachine.ReportedStatus?) {
-        said.withLock { $0 = (status, $0.changes + ($0.status?.status.state == status?.status.state ? 0 : 1)) }
+    private func noteSaid(_ report: AgentStatusMachine.ReportedStatus?) {
+        said.withLock {
+            guard let report else { return $0 = ([:], $0.changes + ($0.reports.isEmpty ? 0 : 1)) }
+            let last = $0.reports.updateValue(report, forKey: report.status.agent)
+            if last?.status.state != report.status.state { $0.changes += 1 }
+        }
     }
 
     func readWritten(into session: InMemoryTerminalSession) -> Bool {
