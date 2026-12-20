@@ -118,18 +118,44 @@ final class PhoneLeadTests: XCTestCase {
         XCTAssertTrue(cloud.headers.isEmpty)
     }
 
-    func testAStopOfTheLeadGoesThroughItsOwnRoute() async throws {
+    private func staleLeadStop(_ agent: String) async throws -> (LeadFixture, TaskList, NiruxCloud.DirectTurn) {
         let cloud = try LeadFixture()
         let turn = UUID(), seenAt = Date.now.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        cloud.leads[0]["agent"] = agent
         cloud.leads[0]["directInterruptV1"] = ["turn": turn.uuidString, "seenAt": seenAt]
         let list = try phone(cloud)
         await list.load()
-        list.readAt = .distantPast
         let offer = try XCTUnwrap(list.stopOffer(task, status: .working, history: ThreadHistory([])))
         XCTAssertEqual(offer.turn, turn)
+        XCTAssertEqual(cloud.leadQueries, ["agy=1"])
+        list.readAt = .distantPast
+        return (cloud, list, offer)
+    }
+
+    func testAStopOfTheLeadGoesThroughItsOwnRoute() async throws {
+        let (cloud, list, offer) = try await staleLeadStop("codex")
+        try cloud.removeAgyLeadSupport()
         await list.stopTurn(offer, in: task)
+        XCTAssertEqual(cloud.leadQueriesAtStop, ["agy=1", nil])
         XCTAssertEqual(cloud.writes, ["direct"])
         XCTAssertEqual(list.stops[task]?.state, .stopped)
+    }
+
+    func testAntigravityStopRefreshesTheLeadWithAgyOptIn() async throws {
+        let (cloud, list, offer) = try await staleLeadStop("agy")
+        await list.stopTurn(offer, in: task)
+        XCTAssertEqual(cloud.leadQueriesAtStop, ["agy=1", "agy=1"])
+        XCTAssertEqual(cloud.writes, ["direct"])
+        XCTAssertEqual(list.stops[task]?.state, .stopped)
+    }
+
+    func testAntigravityStopIsWithheldWhenTheServerLosesSupport() async throws {
+        let (cloud, list, offer) = try await staleLeadStop("agy")
+        try cloud.removeAgyLeadSupport()
+        let result = await list.stopTurn(offer, in: task)
+        XCTAssertEqual(cloud.leadQueries, ["agy=1", nil])
+        XCTAssertTrue(cloud.writes.isEmpty)
+        guard case .failed = result else { return XCTFail("The previous offer must no longer authorize Stop") }
     }
 
     func testOneStarUsesTheDedicatedJournalForRepliesPhotosAndFreeMessages() async throws {
@@ -1106,8 +1132,9 @@ private final class LeadFixture {
     var card: [String: Any]
     var rows: [[String: Any]] = []
     var showCard = true
-    var leadReads = 0
+    var leadReads: Int { leadQueries.count }
     var leadQueries: [String?] = []
+    var leadQueriesAtStop: [String?] = []
     var writeGrants: [String] = []
     var headers: [String?] = []
     var writes: [String] = []
@@ -1134,6 +1161,11 @@ private final class LeadFixture {
         leads = try XCTUnwrap(fixture["listed"] as? [[String: Any]])
         let presence = try XCTUnwrap(fixture["presence"] as? [String: Any])
         card = try XCTUnwrap((presence["agents"] as? [[String: Any]])?.first)
+    }
+
+    func removeAgyLeadSupport() throws {
+        protocolBody = try XCTUnwrap(fixture["protocol"] as? [String: Any])
+        protocolBody?["agyLeadConversationV1"] = nil
     }
 
     func mac(_ request: URLRequest) throws -> (Data, URLResponse) {
@@ -1211,7 +1243,6 @@ private final class LeadFixture {
             if protocolBody == nil { XCTAssertEqual(url.query, "agy=1") }
             XCTAssertNil(request.httpBody)
             XCTAssertNil(request.value(forHTTPHeaderField: "X-Nirux-Lead"))
-            leadReads += 1
             return try json(leads)
         default: break
         }
@@ -1254,7 +1285,10 @@ private final class LeadFixture {
         if loseReceipt { throw URLError(.networkConnectionLost) }
         if refuseDirect { return (Data(), HTTPURLResponse(url: url, statusCode: 409, httpVersion: nil, headerFields: nil)!) }
         if url.lastPathComponent == "direct" {
-            if body["type"] as? String == "interrupt" { return try json(["id": try XCTUnwrap(body["id"]), "state": "interrupted"]) }
+            if body["type"] as? String == "interrupt" {
+                leadQueriesAtStop = leadQueries
+                return try json(["id": try XCTUnwrap(body["id"]), "state": "interrupted"])
+            }
             let message = try XCTUnwrap(body["message"] as? [String: Any])
             return try json(["id": try XCTUnwrap(message["id"]), "state": "queued"])
         }
