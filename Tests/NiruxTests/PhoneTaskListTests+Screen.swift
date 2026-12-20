@@ -197,6 +197,7 @@ extension PhoneTaskListTests {
         let list = try await screenList()
         for end in ["idle", "stopped"] {
             let probe = ScreenProbe()
+            defer { probe.live.screen.stop() }
             let scope = try await probe.open(in: list)
             let receive = probe.subscribers[0]
             let frame = LiveScreenPreview(turn: scope.turn, after: 0, text: "Previous turn")
@@ -210,6 +211,45 @@ extension PhoneTaskListTests {
             receive(.init(turn: scope.turn, after: 4, text: "Late"))
             XCTAssertNil(probe.text(scope))
             try await waitUntil("the previous turn to stop streaming") { probe.ended == 1 }
+        }
+    }
+
+    func testScreenResumesWhenTheNextTurnIsOfferedBeforeTheJournalCatchesUp() async throws {
+        let list = try await screenList()
+        let target = try XCTUnwrap(list.tasks.first?.directMessagesV1?.target)
+        for end in ["idle", "stopped"] {
+            let probe = ScreenProbe()
+            defer { probe.live.screen.stop() }
+            probe.live.take([.init(seq: 2, data: .status("working"))])
+            let first = try await probe.open(in: list)
+            let turn = UUID()
+            await server.list(.rows([screenRow(target: target, turn: turn)]))
+            await list.load()
+            let next = try await probe.open(in: list)
+            XCTAssertEqual(next.visit, first.visit)
+            XCTAssertEqual(next.turn, turn)
+            let early = probe.subscribers[1]
+            early(.init(turn: turn, after: 0, text: "Early"))
+            XCTAssertEqual(probe.text(next), "Early")
+
+            probe.live.take([.init(seq: 3, data: .status(end)), .init(seq: 4, data: .status("working"))])
+            XCTAssertNil(probe.text(next))
+            let task = try XCTUnwrap(list.tasks.first)
+            XCTAssertEqual(list.screenScope(for: task, visit: first.visit), next)
+            let resumed = try await waitUntil("a fresh watch after \(end)") {
+                probe.ended == 2 && probe.subscribers.count == 3
+            }
+            guard resumed else { continue }
+            probe.subscribers[2](.init(turn: turn, after: 0, text: "Continuing"))
+            early(.init(turn: turn, after: 0, text: "Late"))
+            early(nil)
+            probe.live.take([.init(seq: 5, data: .status("working"))])
+            XCTAssertEqual(probe.text(next), "Continuing")
+
+            probe.live.take([.init(seq: 6, data: .status(end))])
+            XCTAssertNil(probe.text(next))
+            try await waitUntil("the last watch to close") { probe.ended == 3 }
+            XCTAssertEqual(probe.subscribers.count, 3)
         }
     }
 

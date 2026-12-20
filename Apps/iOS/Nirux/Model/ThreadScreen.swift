@@ -92,15 +92,16 @@ final class ThreadScreen {
         }
     }
 
-    func applied(_ journal: [NiruxCloud.Entry], appended: ArraySlice<NiruxCloud.Entry>) {
-        guard active != nil else { return }
-        // A single journal page can both end this turn and start the next.
+    func applied(to live: LiveTask, appended: ArraySlice<NiruxCloud.Entry>) {
+        guard let active else { return }
+        // The row may already name the next turn before the journal ends the previous one.
         if appended.contains(where: { $0.data == .status("idle") || $0.data == .status("stopped") }) {
-            return stop()
+            guard live.status == .working, let list = active.list else { return stop() }
+            return watch(active.scope, task: active.task, list: list)
         }
         guard let frame else { return }
         // A frame ahead of the journal stays hidden until its exact boundary arrives.
-        if let boundary = LiveScreenPreview.boundary(in: journal), boundary <= frame.after { return }
+        if let boundary = LiveScreenPreview.boundary(in: live.journal), boundary <= frame.after { return }
         self.frame = nil
     }
 }

@@ -107,6 +107,26 @@ final class PhoneStopTests: XCTestCase {
         XCTAssertEqual(probe.text(next), "Next turn")
     }
 
+    func testNewWorkInTheJournalDoesNotReopenTheStoppedTurn() async throws {
+        server.target = UUID()
+        let list = try await list()
+        let probe = ScreenProbe()
+        let scope = try await probe.open(in: list)
+        defer { probe.live.screen.stop() }
+        let frame = LiveScreenPreview(turn: scope.turn, after: 0, text: "Before Stop")
+        probe.subscribers[0](frame)
+        XCTAssertEqual(probe.text(scope), frame.text)
+        server.receipts = [.init(#""state":"interrupted""#)]
+        try await stop(list)
+        XCTAssertEqual(shown(list), .stopped)
+        XCTAssertEqual(list.tasks.first?.directInterruptV1?.turn, scope.turn)
+        probe.live.take([.init(seq: 2, data: .status("stopped")), .init(seq: 3, data: .status("working"))])
+        try await waitUntil("the interrupted watch to finish") { probe.ended == 1 }
+        XCTAssertEqual(probe.subscribers.count, 1)
+        probe.subscribers[0](frame)
+        XCTAssertNil(probe.text(scope))
+    }
+
     func testRefusedStopKeepsLiveTextForTheRunningTurn() async throws {
         server.target = UUID()
         let list = try await list()

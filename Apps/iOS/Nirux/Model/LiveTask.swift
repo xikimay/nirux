@@ -96,7 +96,7 @@ final class LiveTask {
         let new = entries.drop { $0.seq <= journal.last?.seq ?? 0 }
         guard !new.isEmpty else { return }
         journal += new
-        screen.applied(journal, appended: new)
+        screen.applied(to: self, appended: new)
         moments = NiruxCloud.Moment.timeline(journal)
         digest = NiruxCloud.Digest(journal)
         history = ThreadHistory(journal)
