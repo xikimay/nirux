@@ -57,7 +57,7 @@ extension NiruxShellView {
                     foregroundProcess: foregroundProcess,
                     isUserFocused: isUserFocused,
                     processTableRead: processTableRead,
-                    claudeFiredHooks: foregroundProcess.map { col.claudeHooksFired(by: $0.instance) } ?? false
+                    claudeFiredHooks: foregroundProcess.map { col.claudeHooksFired(inFront: $0, snapshot: snapshot) } ?? false
                 ) ?? .idle
                 if let reason = col.pty?.takeLateSignInAlert(isUserFocused: isUserFocused && appIsActive) {
                     col.notifyAgentAttention(reason: reason)
@@ -95,7 +95,8 @@ extension NiruxShellView {
         // Kept: a relaunch doesn't bring its dot back.
         if readALast { saveState(snapshot: snapshot) }
         tickHiddenSpaceAgents(
-            visibleIndices: visibleIndices, foregroundProcesses: foregroundProcesses, processTableRead: processTableRead
+            visibleIndices: visibleIndices, foregroundProcesses: foregroundProcesses, processTableRead: processTableRead,
+            snapshot: snapshot
         )
         // What blocks each column on the user, read once for the terminal
         // headers and the other spaces' marks.
@@ -199,12 +200,14 @@ extension NiruxShellView {
         // say; behind a dialog, the dialog is what waits.
         let activity = col.pty?.taskActivity(foreground: foregroundProcess, status: agentStatus)
         let agentStatus = activity?.status ?? agentStatus
-        let dialog = agentStatus == .working ? nil : col.pty?.agentVisibleDialog(foreground: foregroundProcess)
-        let asked = dialog == nil ? col.pty?.agentQuestion(foreground: foregroundProcess) : nil
+        // What is typed or resumed still goes by the program in front.
+        let agentProcess = col.launchedClaude(under: foregroundProcess, snapshot: snapshot) ?? foregroundProcess
+        let dialog = agentStatus == .working ? nil : col.pty?.agentVisibleDialog(foreground: agentProcess)
+        let asked = dialog == nil ? col.pty?.agentQuestion(foreground: agentProcess) : nil
         return ColumnInfo(
             index: colIndex,
-            processName: foregroundProcess?.name,
-            agentLabel: col.taskAgentSelection(foreground: foregroundProcess)?.label,
+            processName: agentProcess?.name,
+            agentLabel: col.taskAgentSelection(foreground: agentProcess)?.label,
             abbreviatedCwd: col.pty?.childCwd?.abbreviatedPath(),
             isFocused: isUserFocused,
             isWebView: col.isWebView,
@@ -428,7 +431,8 @@ extension NiruxShellView {
     private func tickHiddenSpaceAgents(
         visibleIndices: [Int],
         foregroundProcesses: [ObjectIdentifier: ForegroundProcess],
-        processTableRead: Bool
+        processTableRead: Bool,
+        snapshot: ProcessSnapshot
     ) {
         let visible = Set(visibleIndices)
         for (index, workspace) in workspaces.enumerated() where !visible.contains(index) {
@@ -438,7 +442,7 @@ extension NiruxShellView {
                     foregroundProcess: foregroundProcess,
                     isUserFocused: false,
                     processTableRead: processTableRead,
-                    claudeFiredHooks: foregroundProcess.map { column.claudeHooksFired(by: $0.instance) } ?? false
+                    claudeFiredHooks: foregroundProcess.map { column.claudeHooksFired(inFront: $0, snapshot: snapshot) } ?? false
                 )
             }
         }
