@@ -161,7 +161,7 @@ extension NiruxCloud.LeadScope {
             case (3, .role(.some(let role))) where role == .init(.lead): continue
             case (4..., .speaks(.mac, 7)): continue
             case (5..., .direct(let message)) where message.target == access.target && message.mode == .send && message.valid: continue
-            case (5..., .receipt), (5..., .message(.agent, _, nil, _)), (5..., .message(.user, _, _, _)),
+            case (5..., .receipt), (5..., .interrupt), (5..., .message(.agent, _, nil, _)), (5..., .message(.user, _, _, _)),
                  (5..., .status), (5..., .waitOpened), (5..., .waitClosed), (5..., .permissionRequested), (5..., .permissionAnswered): continue
             default: throw invalid
             }
