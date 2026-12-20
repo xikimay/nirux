@@ -11,7 +11,9 @@ final class DirectMailbox {
         let since: TimeInterval
         /// Typed into a running turn, sent by the Enter of `since`: the turn
         /// reads it once its current tool is done, however long that takes.
-        let isMidTurn: Bool
+        /// When the turn before it ended.
+        let turnBefore: TimeInterval?
+        var isMidTurn: Bool { turnBefore != nil }
         /// Shows when Codex reads it.
         var rollout: CodexPromptReader?
         var until: TimeInterval
@@ -334,7 +336,7 @@ extension NiruxShellView {
         if result == .delivered {
             box.watch = .init(
                 id: id, process: prompt.foreground.instance, since: prompt.isMidTurn ? prompt.pty.lastInputAt : since,
-                isMidTurn: prompt.isMidTurn, rollout: rollout, until: since + CodexQueue.timeout
+                turnBefore: prompt.isMidTurn ? prompt.pty.agentLastTurnEndedAt : nil, rollout: rollout, until: since + CodexQueue.timeout
             )
         }
     }
@@ -432,12 +434,13 @@ extension NiruxShellView {
             }
         }
         guard result.written > 0 else { return .refused }
-        func leftUnsent() -> NiruxCloud.DirectReceipt.State {
-            let isThere = result.outcome != .agentLeft && readsProcesses().contains(process) && pty.lastUserSubmit ?? 0 <= typedAt
-            if isThere, !task.isClosing { showToast("The message from your iPhone stayed in the prompt of “\(task.title)”, unsent") }
+        func leftUnsent(_ what: String = "The message") -> NiruxCloud.DirectReceipt.State {
+            if result.outcome != .agentLeft, !task.isClosing, pty.keepsPaste(since: typedAt, of: process, snapshot: readsProcesses()) {
+                showToast("\(what) from your iPhone stayed in the prompt of “\(task.title)”, unsent")
+            }
             return .uncertain
         }
-        guard result.outcome == .pasted, result.written == paste.utf8.count else { return leftUnsent() }
+        guard result.outcome == .pasted, result.written == paste.utf8.count else { return leftUnsent("Part of the message") }
         let patience = agent == .codex ? pty.codexPatience : pty.midTurnPatience
         async let access = recheck()
         if prompt.isMidTurn { try? await Task.sleep(for: .seconds(pty.midTurnPause)) }
@@ -470,7 +473,8 @@ extension NiruxShellView {
     /// `watch` while its message may still be read: its time runs once the
     /// turn it went into is over.
     private static func stillWatched(_ watch: DirectMailbox.Watch, agent: CloudAgent, now: TimeInterval) -> DirectMailbox.Watch? {
-        guard watch.isMidTurn, case .foreground(_, let pty, let front) = agent, front.instance == watch.process, pty.saysItsTurnRuns(front)
+        guard case .foreground(_, let pty, let front) = agent, front.instance == watch.process,
+              pty.agentLastTurnEndedAt == watch.turnBefore, pty.saysItsTurnRuns(front)
         else { return now <= watch.until ? watch : nil }
         var watch = watch
         watch.until = now + CodexQueue.timeout

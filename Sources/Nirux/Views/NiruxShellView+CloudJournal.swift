@@ -1020,7 +1020,7 @@ extension NiruxShellView {
             cloudJournalCenter.pasting.remove(key)
             guard var journal = cloudJournal(key), journal.pendingPaste == answer.seq else { return }
             let isWhole = result.outcome == .pasted && result.written == paste.utf8.count
-            var isLeftUnsent = isWhole && clicked == nil
+            var isSent = false
             if isWhole && !pastedOnOffer {
                 journal.pendingPaste = nil
                 journal.line = journal.line.after(.agent(.gives(seq: answer.seq)))
@@ -1028,7 +1028,7 @@ extension NiruxShellView {
                     let reading = readsProcesses()
                     if canPaste(reading, clicked: true), pty.lastDraftInputAt <= typedAt,
                        pty.mayPressEnter(after: typedAt, for: foreground.instance, snapshot: reading) {
-                        isLeftUnsent = !pty.submitPastedPrompt(keepingInFront: owner.process)
+                        isSent = pty.submitPastedPrompt(keepingInFront: owner.process)
                     }
                 }
             } else if isWhole || result.written == 0 { journal.pendingPaste = held.pendingPaste }
@@ -1036,7 +1036,8 @@ extension NiruxShellView {
                 showToast("Claude’s offer in “\(workspace.title)” may have taken the answer from Nirux Cloud: answer the offer, then paste it again if the prompt is empty")
             } else if isWhole && pty.showsClaudeOffer(of: foreground) {
                 showToast("The answer from Nirux Cloud is in the prompt of “\(workspace.title)”, unsent: answer Claude’s offer there, then press Enter")
-            } else if isLeftUnsent, !workspace.isClosing {
+            } else if isWhole, clicked == nil, !isSent, !workspace.isClosing,
+                      pty.keepsPaste(since: typedAt, of: owner.process, snapshot: readsProcesses()) {
                 showToast("The answer from Nirux Cloud is in the prompt of “\(workspace.title)”, unsent: send it from there")
             }
             updateCloudJournal(journal)

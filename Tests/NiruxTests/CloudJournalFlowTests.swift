@@ -28,13 +28,13 @@ final class CloudJournalFlowTests: XCTestCase {
             var pastes: [String] = []
             shell.sideEffects.pasteCloudAnswer = { _, text, _, done in
                 pastes.append(text)
-                done(.init(outcome: .cancelled, written: 1), 0)
+                done(.init(outcome: .cancelled, written: 1), Date().timeIntervalSince1970)
             }
             try hook(.stop, of: column, in: shell, saying: "Finished")
             sync(harness, until: "interrupted paste recorded") { cloud.outcomes == ["uncertain"] }
             XCTAssertEqual(cloud.takes, 1)
             XCTAssertEqual(pastes, [TypedPromptSanitizer.bracketedPaste(for: "Please check again")!])
-            XCTAssertEqual(shell.toast?.message, "The message from your iPhone stayed in the prompt of “\(task.title)”, unsent")
+            XCTAssertEqual(shell.toast?.message, "Part of the message from your iPhone stayed in the prompt of “\(task.title)”, unsent")
             XCTAssertFalse(worker.input.contains("Please check again"))
             XCTAssertFalse(cloud.entries.contains { $0.type == "wait.closed" && $0.fields["wait"] as? String == wait && $0.fields["by"] != nil })
             XCTAssertEqual(task.cloudJournal?.line.key, key)
@@ -2372,23 +2372,23 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
     /// Something came between the paste and its Enter: the answer stays in the
     /// box, given, and the user is told.
     func testAnAnswerLeftUnsentInTheBoxIsSaid() throws {
-        for interrupted in [true, false] {
+        for key in ["x", "\r", nil] {
             try withClaudeTask { harness, task, cloud, worker in
                 let shell = harness.shell
                 let wait = try question(in: task, harness, cloud)
                 let writer = shell.sideEffects.pasteCloudAnswer
                 shell.sideEffects.pasteCloudAnswer = { pty, bytes, owner, done in
                     writer(pty, bytes, owner) { result, typedAt in
-                        if interrupted { pty.sendRaw("x") }
+                        if let key { pty.sendRaw(key) }
                         done(result, typedAt)
                     }
                 }
                 let answer = cloud.answer("Renew it", to: wait)
                 sync(harness, until: "given") { cloud.entries.contains { $0.type == "wait.closed" && $0.fields["by"] as? Int == answer } }
-                harness.waitUntil("all of it read") { worker.input.hasSuffix(interrupted ? "\u{1B}[201~x" : "\u{1B}[201~\n") }
+                harness.waitUntil("all of it read") { worker.input.hasSuffix(key == "x" ? "\u{1B}[201~x" : "\u{1B}[201~\n") }
                 XCTAssertEqual(
                     shell.toast?.message,
-                    interrupted ? "The answer from Nirux Cloud is in the prompt of “\(task.title)”, unsent: send it from there" : nil
+                    key == "x" ? "The answer from Nirux Cloud is in the prompt of “\(task.title)”, unsent: send it from there" : nil
                 )
             }
         }
@@ -3677,10 +3677,10 @@ final class DirectMidTurnFlowTests: XCTestCase {
             poll(turn, until: "read, then the next") { cloud.outcomes == ["delivered", "active", "delivered"] }
             XCTAssertEqual(turn.received.components(separatedBy: Self.text).count, 2, "typed once")
 
-            // The turn ends with the message unread, put back or dropped: nothing waits for it for ever.
-            try turn.printer.say(AgentPrinter.status("state=done:app=claude-code") + WorkingClaude.screen())
+            // The turn ends with the message unread, put back or dropped: the next turn doesn't wait for it.
             try hook(.stop, of: turn.column, in: turn.shell, saying: "Done.")
-            turn.harness.waitUntil("its end") { !turn.pty.saysItWorks(turn.front) }
+            try submit(turn)
+            XCTAssertTrue(turn.pty.saysItWorks(turn.front))
             turn.box?.watch?.until = 0
             poll(turn, until: "no longer watched") { turn.box?.watch == nil }
         }

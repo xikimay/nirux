@@ -937,6 +937,11 @@ final class PtySession: @unchecked Sendable {
         return state.machine.readEnters.contains(time)
     }
 
+    /// Whether what was pasted at `time` is still at the prompt of `process`.
+    func keepsPaste(since time: TimeInterval, of process: ProcessInstance, snapshot: ProcessSnapshot) -> Bool {
+        snapshot.contains(process) && state.machine.lastSubmitAt <= time
+    }
+
     /// Codex read the prompt sent with the Enter of `time`.
     func noteCodexRead(enteredAt time: TimeInterval) { state.machine.noteCodexRead(enteredAt: time) }
 

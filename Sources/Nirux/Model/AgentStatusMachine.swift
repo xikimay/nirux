@@ -204,6 +204,8 @@ struct AgentStatusMachine {
     private var submitKeys: [TimeInterval] = []
 
     var lastUserSubmit: TimeInterval? { submitKeys.last { !niruxSubmitKeys.contains($0) } }
+    /// The last Enter at the prompt box, read or not.
+    var lastSubmitAt: TimeInterval { max(boxEmptiedAt ?? 0, submitKeys.last ?? 0) }
     private(set) var codexInputDigest: String?
 
     /// The column reads the transcript of the `claude` in front
