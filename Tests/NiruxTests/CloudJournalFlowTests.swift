@@ -3790,6 +3790,7 @@ final class DirectMidTurnFlowTests: XCTestCase {
         try withClaudeAtWork { turn in
             let name = try XCTUnwrap(offeredTurn(turn, "its turn"))
             XCTAssertEqual(offeredTurn(turn, "the same turn"), name)
+            turn.cloud.losesStopOutcome = true
             try checkStop(turn, "at work", "interrupted") {
                 try turn.claude.stops()
                 try self.say(WorkingClaude.idle + WorkingClaude.screen(), turn)
@@ -4160,6 +4161,10 @@ final class DirectMidTurnFlowTests: XCTestCase {
             defer { turn.cloud.onStopTaken = nil }
             turn.cloud.onStopTaken = { try self.say(Self.codex("state=blocked:kind=permission"), turn) }
             try checkStop(turn, "a dialog", "refused question", atEsc: nil)
+            turn.cloud.onStopTaken = nil
+            try say(Self.codex("state=working"), turn)
+            try checkStop(turn, "Codex hangs", "uncertain") {}
+            XCTAssertNil(offeredTurn(turn, "a second Esc"))
             try say(Self.codex("state=idle"), turn)
             XCTAssertNil(offeredTurn(turn, "at rest"))
         }
@@ -4429,7 +4434,10 @@ private final class JournalCloud {
     /// The turn each poll offers.
     private(set) var turns: [String?] = []
     private(set) var asked: (id: String, turn: String)?
+    private var stopIsTaken = false
     var onStopTaken: (() throws -> Void)?
+    /// Its next outcome fails as a lost connection does.
+    var losesStopOutcome = false
     private(set) var stopOutcomes: [String] = []
 
     /// A phone asks to stop the turn offered last.
@@ -4460,7 +4468,7 @@ private final class JournalCloud {
     private func json(_ entry: Entry) -> [String: Any] { ["seq": entry.seq, "type": entry.type, "data": entry.fields] }
 
     private func settleStop(_ outcome: String) {
-        asked = nil
+        (asked, stopIsTaken) = (nil, false)
         stopOutcomes.append(outcome)
     }
 
@@ -4552,6 +4560,7 @@ private final class JournalCloud {
                 let turn = body["turn"] as? String
                 guard stops || turn == nil else { return try reply(["error": "invalid request"], status: 400) }
                 turns.append(turn)
+                XCTAssertFalse(stopIsTaken, "a poll records a Stop not finished as uncertain")
                 if let asked, asked.turn != turn { settleStop("refused turn-over") }
                 var mail = asked.map { ["interrupt": ["id": $0.id, "turn": $0.turn] as [String: Any]] } ?? [:]
                 if let mode, let offered, let directText {
@@ -4559,9 +4568,14 @@ private final class JournalCloud {
                 }
                 return try reply(mail)
             case "take-interrupt":
+                stopIsTaken = true
                 try onStopTaken?()
                 return try reply(["granted": true, "receipt": ["id": XCTUnwrap(body["id"] as? String), "state": "claimed"]])
             case "finish-interrupt":
+                if losesStopOutcome {
+                    losesStopOutcome = false
+                    throw URLError(.networkConnectionLost)
+                }
                 let receipt = body.filter { ["id", "state", "reason"].contains($0.key) }
                 XCTAssertEqual(receipt["id"] as? String, asked?.id)
                 settleStop([receipt["state"], receipt["reason"]].compactMap { $0 as? String }.joined(separator: " "))

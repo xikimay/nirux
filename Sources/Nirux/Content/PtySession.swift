@@ -155,7 +155,9 @@ final class PtySession: @unchecked Sendable {
 
     /// The same, in a turn whose prompt no hook told.
     func pressEsc(keepingInFront process: ProcessInstance) -> Bool {
+        let rests = saidRests
         guard press(0x1B, keepingInFront: process) else { return false }
+        escRests = rests
         state.machine.noteUserInput(now: state.now)
         state.machine.noteInterruptSent(now: state.now.timeIntervalSince1970)
         return true
@@ -936,6 +938,10 @@ final class PtySession: @unchecked Sendable {
     /// How often the state it says changed: a dialog may have come and gone.
     var saidChanges: Int { state.said.withLock { $0.changes } }
 
+    private var saidRests: Int { state.said.withLock { $0.rests } }
+    /// `saidRests` when Nirux last pressed Esc: the same in the turn it went into.
+    private var escRests: Int?
+
     /// A turn, told from the one before and the next: none of it moves while
     /// it runs.
     struct TurnMark: Equatable {
@@ -952,12 +958,10 @@ final class PtySession: @unchecked Sendable {
         case .claude:
             readTranscriptPrompts()
             guard [nil, .dialog].contains(state.machine.stopRefusal(foreground: front)) else { return nil }
-        case .codex: break
+        case .codex where escRests != saidRests: break
         default: return nil
         }
-        return TurnMark(
-            process: front.instance, rests: state.said.withLock { $0.rests }, endedAt: agentLastTurnEndedAt, interruptedAt: agentTurnInterruptedAt
-        )
+        return TurnMark(process: front.instance, rests: saidRests, endedAt: agentLastTurnEndedAt, interruptedAt: agentTurnInterruptedAt)
     }
 
     /// A dialog Esc would answer is open in `front`, as any of its signs tells.
