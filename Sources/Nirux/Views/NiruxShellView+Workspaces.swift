@@ -807,7 +807,7 @@ extension NiruxShellView {
     /// Displays woke: a hidden terminal whose shell runs without a surface
     /// (its build failed) gets its size again, which builds one.
     func retryTerminalSurfacesOffScreen() {
-        for workspace in workspaces where isOffScreen(workspace) {
+        for workspace in workspaces {
             for column in workspace.columns where column.isShellStartScheduled && !column.hasSurface {
                 sizeTerminalOffScreen(column, in: workspace)
             }

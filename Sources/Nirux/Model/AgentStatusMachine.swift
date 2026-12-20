@@ -171,6 +171,8 @@ struct AgentStatusMachine {
     /// notification, a wakeup) leaves it as it was: keys typed since are a
     /// draft.
     private(set) var boxEmptiedAt: TimeInterval?
+    /// The Enters of the last prompts its transcript shows Claude read.
+    private(set) var readEnters: [TimeInterval] = []
     /// When the last prompt typed at the box went in (its UserPromptSubmit).
     private(set) var lastUserPromptAt: TimeInterval?
     /// When the last prompt the user typed went in, at the box or elsewhere
@@ -178,6 +180,9 @@ struct AgentStatusMachine {
     /// Enter at the box), and the last one Nirux typed (its Enter one of
     /// `niruxSubmitKeys`).
     private(set) var lastPromptByUserAt: TimeInterval?
+    /// When Claude read the prompts that opened its last turns, and those the
+    /// user sent into them. One sent during a turn's last answer opens the next.
+    private var promptsRead: [(at: TimeInterval, sentByUserAt: TimeInterval?)] = []
     private(set) var lastPromptByNiruxAt: TimeInterval?
     /// The Enters Nirux pressed after a message it typed, newest last (a
     /// few).
@@ -199,7 +204,10 @@ struct AgentStatusMachine {
     private var submitKeys: [TimeInterval] = []
 
     var lastUserSubmit: TimeInterval? { submitKeys.last { !niruxSubmitKeys.contains($0) } }
-    private(set) var codexInputDigest: String?
+    /// The last Enter at the prompt box, read or not.
+    var lastSubmitAt: TimeInterval { max(boxEmptiedAt ?? 0, submitKeys.last ?? 0) }
+    /// The message Codex's last turn answered.
+    private(set) var codexInput: (digest: String, isByNirux: Bool)?
 
     /// The column reads the transcript of the `claude` in front
     /// (`PtySession`): the line of each prompt says who sent it
@@ -227,7 +235,7 @@ struct AgentStatusMachine {
     /// for it, and its idle reminder may never come), or a main-thread call
     /// that ended interrupted (a stop Nirux didn't type). Unlike
     /// `lastCancelKeyAt`, no dialog's reminder takes it back.
-    private var turnInterruptedAt: TimeInterval = 0
+    private(set) var turnInterruptedAt: TimeInterval = 0
     /// The last Esc or Ctrl-C that closed a dialog of the main thread's:
     /// its call ends with no hook. An Esc elsewhere (a menu, vim's mode)
     /// ends nothing.
@@ -564,7 +572,7 @@ struct AgentStatusMachine {
             // The notify payload only marks the end of a turn.
             endTurn()
             turnEndedAt = now
-            codexInputDigest = event.notePromptDigest == nil ? event.soleInputDigest : nil
+            codexInput = event.lastInputDigest.map { ($0, event.lastInputByNirux == true) }
             if let thread = event.sessionID { codexTurnEnds[thread] = now }
             outcome.attention = .turnFinished
             outcome.firedAttention = block(for: .turnFinished, isUserFocused: isUserFocused)
@@ -613,6 +621,7 @@ struct AgentStatusMachine {
     /// a `source` that doesn't say otherwise where Claude Code sends one.
     private mutating func notePromptHook(_ hook: PromptHook, source: String?) {
         guard readsTranscript else {
+            noteRead(at: hook.at)
             guard source == nil || source == "user", let enter = submitKeys.last(where: { $0 <= hook.at }),
                   hook.at - enter < Self.promptHookDelay
             else { return }
@@ -636,13 +645,14 @@ struct AgentStatusMachine {
     /// nothing tells which). The requests whose dialogs a typed
     /// one closed, for their receivers to be released.
     mutating func noteTranscriptPrompt(_ prompt: TranscriptPrompt) -> [AgentPermissionRequest] {
+        if prompt.promptID != nil { noteRead(at: prompt.at) }
         if let submittedAt = prompt.submittedAt {
             let submitted = submittedAt + Self.transcriptTimeResolution
             // Its Enter came just before it was submitted: an older one sent something else.
             guard prompt.typed, let enter = submitKeys.last(where: { $0 <= submitted }),
                   submitted - enter < Self.submitStampDelay
             else { return [] }
-            return noteTypedPromptLine(PromptHook(at: submitted, promptID: prompt.promptID, sessionID: prompt.sessionID))
+            return noteTypedPromptLine(PromptHook(at: submitted, promptID: prompt.promptID, sessionID: prompt.sessionID), readAt: prompt.at)
         }
         guard let id = prompt.promptID else { return [] }
         guard let index = unreadPrompts.firstIndex(where: { $0.promptID == id }) else {
@@ -662,9 +672,9 @@ struct AgentStatusMachine {
 
     /// `noteTypedPrompt` for a prompt its transcript line says was typed:
     /// the requests whose dialogs it closed.
-    private mutating func noteTypedPromptLine(_ hook: PromptHook) -> [AgentPermissionRequest] {
+    private mutating func noteTypedPromptLine(_ hook: PromptHook, readAt: TimeInterval? = nil) -> [AgentPermissionRequest] {
         let held = heldApprovals
-        noteTypedPrompt(hook, saidByTranscript: true)
+        noteTypedPrompt(hook, saidByTranscript: true, readAt: readAt)
         return held.filter { request in !pendingDialogs.contains { $0.approval?.requestID == request.approval?.requestID } }
     }
 
@@ -676,17 +686,36 @@ struct AgentStatusMachine {
     /// `saidByTranscript`: its transcript line says a person typed it, so
     /// with no Enter Nirux saw it was the user, elsewhere, unless it opened
     /// the conversation.
-    private mutating func noteTypedPrompt(_ hook: PromptHook, saidByTranscript: Bool = false) {
+    private mutating func noteTypedPrompt(_ hook: PromptHook, saidByTranscript: Bool = false, readAt: TimeInterval? = nil) {
         guard let enter = submitKeys.last(where: { $0 <= hook.at }), enter > (boxEmptiedAt ?? 0) else {
-            if saidByTranscript, !hook.opensConversation { lastPromptByUserAt = hook.at }
+            if saidByTranscript, !hook.opensConversation {
+                lastPromptByUserAt = hook.at
+                noteRead(at: readAt ?? hook.at, sentByUserAt: hook.at)
+            }
             return
         }
         boxEmptiedAt = enter
+        if saidByTranscript { readEnters = Array((readEnters + [enter]).suffix(Self.promptMemory)) }
         lastUserPromptAt = hook.at
-        if niruxSubmitKeys.contains(enter) { lastPromptByNiruxAt = hook.at } else { lastPromptByUserAt = hook.at }
+        if niruxSubmitKeys.contains(enter) {
+            lastPromptByNiruxAt = hook.at
+        } else {
+            lastPromptByUserAt = hook.at
+            noteRead(at: readAt ?? hook.at, sentByUserAt: hook.at)
+        }
         submitKeys.removeAll { $0 <= enter }
         niruxSubmitKeys.removeAll { $0 <= enter }
         closeDialogs { $0.sessionID == hook.sessionID && $0.requestedAt <= enter }
+    }
+
+    private mutating func noteRead(at time: TimeInterval, sentByUserAt: TimeInterval? = nil) {
+        promptsRead = Array((promptsRead + [(time, sentByUserAt)]).suffix(Self.promptMemory))
+    }
+
+    /// When Claude read the user's last prompt in its turn at `time`, and when
+    /// the user sent it; nil if the turn holds none.
+    func userPromptRead(by time: TimeInterval) -> (at: TimeInterval, sentAt: TimeInterval)? {
+        promptsRead.last { $0.at <= time }.flatMap { prompt in prompt.sentByUserAt.map { (prompt.at, $0) } }
     }
 
     /// Requests whose receiver waits for the sidebar's decision.
@@ -721,7 +750,7 @@ struct AgentStatusMachine {
         stopHooksKeepGoing = false
         usedCloudShortcutThisTurn = false
         conversationChangedAt = event.timestamp
-        if event.source == "clear" { lastPromptAt = event.timestamp }
+        if event.source == "clear" { (lastPromptAt, promptsRead) = (event.timestamp, []) }
         if event.source == "clear" || startedEmpty(event) { boxEmptiedAt = event.timestamp }
         closeDialogs { _ in true }
         lastAttentionReason = nil
@@ -1758,6 +1787,11 @@ struct AgentStatusMachine {
         }
     }
 
+    /// Its thread shows the prompt sent with the Enter of `time`: what was typed before went with it.
+    mutating func noteCodexRead(enteredAt time: TimeInterval) {
+        boxEmptiedAt = max(boxEmptiedAt ?? 0, time)
+    }
+
     /// A process starts with the keys its terminal holds for it: those since
     /// the last Enter before it began, which sent the line before them to the
     /// shell or an earlier program. Keys typed while its shell loads wait for it.
@@ -1986,11 +2020,13 @@ struct AgentStatusMachine {
         mainTurnMovedAt = nil
         boxEmptiedAt = nil
         lastUserPromptAt = nil
-        codexInputDigest = nil
+        codexInput = nil
         lastPromptByUserAt = nil
+        promptsRead = []
         lastPromptByNiruxAt = nil
         submitKeys = []
         niruxSubmitKeys = []
+        readEnters = []
         readsTranscript = false
         unreadPrompts = []
         readPrompts = []

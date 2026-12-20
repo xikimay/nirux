@@ -28,12 +28,13 @@ final class CloudJournalFlowTests: XCTestCase {
             var pastes: [String] = []
             shell.sideEffects.pasteCloudAnswer = { _, text, _, done in
                 pastes.append(text)
-                done(.init(outcome: .cancelled, written: 1), 0)
+                done(.init(outcome: .cancelled, written: 1), Date().timeIntervalSince1970)
             }
             try hook(.stop, of: column, in: shell, saying: "Finished")
             sync(harness, until: "interrupted paste recorded") { cloud.outcomes == ["uncertain"] }
             XCTAssertEqual(cloud.takes, 1)
             XCTAssertEqual(pastes, [TypedPromptSanitizer.bracketedPaste(for: "Please check again")!])
+            XCTAssertEqual(shell.toast?.message, "Part of the message from your iPhone stayed in the prompt of “\(task.title)”, unsent")
             XCTAssertFalse(worker.input.contains("Please check again"))
             XCTAssertFalse(cloud.entries.contains { $0.type == "wait.closed" && $0.fields["wait"] as? String == wait && $0.fields["by"] != nil })
             XCTAssertEqual(task.cloudJournal?.line.key, key)
@@ -198,6 +199,10 @@ final class CloudJournalFlowTests: XCTestCase {
             XCTAssertEqual(requests.map(\.thread), [thread])
             XCTAssertEqual(requests.map(\.message), ["Try once"])
             XCTAssertFalse(worker.input.contains("Try once"))
+            cloud.directText = "Then this"
+            let polls = cloud.polls
+            sync(harness, until: "a poll before its turn starts") { cloud.polls > polls + 1 }
+            XCTAssertEqual(cloud.takes, 1)
             pty.onProgramStatus?(.init(state: .working, kind: nil, message: nil, agent: .codex))
             sync(harness, until: "activity after delivery") { cloud.outcomes.last == "active" }
             XCTAssertEqual(cloud.takes, 1)
@@ -400,8 +405,7 @@ final class CloudJournalFlowTests: XCTestCase {
             sync(harness, until: "an answer another turn followed at once") { messages().count == 2 }
             XCTAssertEqual(messages().last, "The key:\n[withheld: it looks like a secret]\nKeep it safe.")
 
-            XCTAssertFalse(cloud.entries.contains { ["wait.opened", "side.speaks"].contains($0.type) }, "nothing to answer from a phone")
-            XCTAssertEqual(cloud.polls, 0, "no address to write to")
+            XCTAssertFalse(cloud.entries.contains { $0.type == "wait.opened" }, "a turn's end asks nothing")
             XCTAssertFalse(cloud.bodies.isEmpty)
             for secret in ["TYPED", "THOUGHT"] { XCTAssertFalse(cloud.bodies.contains { $0.contains(secret) }, secret) }
 
@@ -691,7 +695,9 @@ final class CloudJournalFlowTests: XCTestCase {
     }
 
     private func withSharedLead(
-        _ agent: CodingAgent = .claude, _ body: (UIFlowHarness, WorkspaceState, ColumnState, JournalCloud, AgentStandIn) throws -> Void
+        _ agent: CodingAgent = .claude, command: String? = nil, thread: String = UUID().uuidString.lowercased(),
+        beforeSharing: (UIFlowHarness, PtySession) throws -> Void = { _, _ in },
+        _ body: (UIFlowHarness, WorkspaceState, ColumnState, JournalCloud, AgentStandIn) throws -> Void
     ) throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -704,7 +710,7 @@ final class CloudJournalFlowTests: XCTestCase {
                 AgentHookCenter.shared.onTurnSaid = nil
                 AgentHookCenter.shared.journalsFinalMessages = false
             }
-            let command = worker.command(named: agent.rawValue, launchPrompt: agent == .codex ? "Review" : nil)
+            let command = command ?? worker.command(named: agent.rawValue, launchPrompt: agent == .codex ? "Review" : nil)
             column.launch("exec /bin/zsh -fic " + "(\(command)); source /dev/stdin".shellQuoted, agent: agent)
             harness.waitUntil("Lead prompt") { column.pty?.foregroundProcess(snapshot: harness.shownReading())?.name == agent.rawValue }
             AgentHookCenter.shared.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
@@ -716,7 +722,7 @@ final class CloudJournalFlowTests: XCTestCase {
                 let pty = try XCTUnwrap(column.pty)
                 let front = try XCTUnwrap(pty.foregroundProcess(snapshot: harness.shownReading()))
                 let event = try XCTUnwrap(AgentHookEvent(kind: .codex, payload: [
-                    "type": "agent-turn-complete", "thread-id": UUID().uuidString.lowercased(),
+                    "type": "agent-turn-complete", "thread-id": thread,
                     "input-messages": ["Review"], "last-assistant-message": "Done"
                 ], env: ["NIRUX_AGENT_UUID": try XCTUnwrap(column.agentUUID)], now: Date().timeIntervalSince1970, emitterProcess: front.instance))
                 shell.applyAgentHookEvents([try XCTUnwrap(AgentHookCenter.shared.dispatch(event))])
@@ -728,6 +734,7 @@ final class CloudJournalFlowTests: XCTestCase {
             } else {
                 try hook(.sessionStart, of: column, in: shell)
             }
+            try beforeSharing(harness, XCTUnwrap(column.pty))
             let cloud = JournalCloud()
             cloud.version = 7
             cloud.supportsPresence = true
@@ -786,6 +793,72 @@ final class CloudJournalFlowTests: XCTestCase {
             XCTAssertFalse(try share.recordAttempt(attempt))
             XCTAssertFalse(cloud.entries.contains { ["agent.session", "steps", "wait.opened"].contains($0.type) })
             XCTAssertNil(shell.cloudAnswerWait(lead, snapshot: harness.shownReading()))
+        }
+    }
+
+    /// Its access is checked again between the paste and its Enter.
+    func testLeadTakesAMessageIntoItsTurnAndSharesItsReply() throws {
+        let words = "Check my notebook"
+        let folder = try temporaryFolder("nirux-mid-turn")
+        let claude = WorkingClaude(printer: AgentPrinter(folder: folder))
+        try withSharedLead(command: claude.command()) { harness, _, column, cloud, _ in
+            setenv("CLAUDE_CONFIG_DIR", folder.path, 1)
+            defer { unsetenv("CLAUDE_CONFIG_DIR") }
+            let shell = harness.shell
+            let pty = try XCTUnwrap(column.pty)
+            let front = try XCTUnwrap(pty.foregroundProcess(snapshot: harness.shownReading()))
+            try claude.record(WorkingClaude.busy(), of: front.instance)
+            try hook(.userPromptSubmit, of: column, in: shell, transcript: claude.transcript.path, promptID: "turn")
+            for expires in [true, false] {
+                harness.waitUntil("its empty prompt") { pty.saysItWorks(front) && pty.promptShows(nil, of: front) }
+                cloud.expiresOnceChecked = expires
+                try claude.printer.answer(paste: WorkingClaude.screen(words), enter: WorkingClaude.screen())
+                let outcomes = cloud.outcomes
+                cloud.directText = words
+                sync(harness, until: "typed in its turn") { cloud.outcomes == outcomes + [expires ? "uncertain" : "delivered"] }
+                if expires {
+                    XCTAssertFalse(claude.printer.received.contains("\n"))
+                    (cloud.directText, cloud.expireClaim) = (nil, false)
+                    pty.sendRaw("\r")
+                    try claude.reads(enteredAt: pty.lastInputAt)
+                }
+            }
+            XCTAssertEqual(cloud.takes, 2)
+            harness.waitUntil("its Enter") { claude.printer.received.hasSuffix("\(words)\u{1B}[201~\n") }
+
+            let enteredAt = pty.lastInputAt
+            try hook(.userPromptSubmit, of: column, in: shell, transcript: claude.transcript.path, promptID: "turn")
+            try claude.reads(enteredAt: enteredAt)
+            try claude.reads(enteredAt: enteredAt, from: "task-notification")
+            try hook(.stop, of: column, in: shell, saying: "Checked.", transcript: claude.transcript.path)
+            sync(harness, until: "its reply on the phone") { cloud.entries.contains { $0.fields["text"] as? String == "Checked." } }
+        }
+    }
+
+    func testLeadKeepsTheAnswerToAPromptQueuedBeforeSharing() throws {
+        let claude = WorkingClaude(printer: AgentPrinter(folder: try temporaryFolder("nirux-mid-turn")))
+        var queuedAt: TimeInterval = 0
+        let queues: (UIFlowHarness, PtySession) throws -> Void = { harness, pty in
+            let column = try XCTUnwrap(harness.shell.workspaces.compactMap(\.leadTerminal).first { $0.pty === pty })
+            try self.hook(.userPromptSubmit, of: column, in: harness.shell, transcript: claude.transcript.path, promptID: "first")
+            pty.sendRaw("Between us\r")
+            queuedAt = pty.lastInputAt
+            try self.hook(.userPromptSubmit, of: column, in: harness.shell, transcript: claude.transcript.path, promptID: "first")
+        }
+        try withSharedLead(command: claude.command(), beforeSharing: queues) { harness, _, column, cloud, _ in
+            let pty = try XCTUnwrap(column.pty)
+            @MainActor func stops(saying words: String) throws {
+                try hook(.stop, of: column, in: harness.shell, saying: words, transcript: claude.transcript.path)
+            }
+            try stops(saying: "Reviewed.")
+            try claude.opensTurn("queued", enteredAt: queuedAt, queued: true)
+            try stops(saying: "Private.")
+            pty.sendRaw("Go on\r")
+            try hook(.userPromptSubmit, of: column, in: harness.shell, transcript: claude.transcript.path, promptID: "next")
+            try claude.opensTurn("next", enteredAt: pty.lastInputAt, queued: false)
+            try stops(saying: "Going on.")
+            sync(harness, until: "the last reply on the phone") { cloud.entries.contains { $0.fields["text"] as? String == "Going on." } }
+            XCTAssertFalse(cloud.entries.contains { $0.fields["text"] as? String == "Private." })
         }
     }
 
@@ -989,11 +1062,90 @@ final class CloudJournalFlowTests: XCTestCase {
             XCTAssertFalse(worker.input.contains("Check that"))
             let front = try XCTUnwrap(column.pty?.foregroundProcess(snapshot: harness.shownReading()))
             let event = try XCTUnwrap(AgentHookEvent(kind: .codex, payload: [
-                "type": "agent-turn-complete", "thread-id": session, "input-messages": submitted, "last-assistant-message": "Checked."
+                "type": "agent-turn-complete", "thread-id": session, "input-messages": ["Review"] + submitted, "last-assistant-message": "Checked."
             ], env: ["NIRUX_AGENT_UUID": try XCTUnwrap(column.agentUUID)], now: Date().timeIntervalSince1970, emitterProcess: front.instance))
             shell.applyAgentHookEvents([try XCTUnwrap(AgentHookCenter.shared.dispatch(event))])
             sync(harness, until: "visible final reply") { cloud.entries.contains { $0.fields["text"] as? String == "Checked." } }
             XCTAssertEqual(cloud.checks, 2)
+        }
+    }
+
+    /// Sharing begins during a turn, and the phone's message comes during its last answer.
+    func testLeadCodexTakesAMessageIntoItsTurnAndSharesItsReply() throws {
+        let words = "CI failed on PR #12: why?"
+        try withSharedLeadCodexAtWork { harness, column, cloud, printer, ends in
+            let pty = try XCTUnwrap(column.pty)
+            pty.codexPatience = 5
+            cloud.directText = words
+            sync(harness, until: "typed in its turn") { cloud.outcomes == ["delivered"] }
+            harness.waitUntil("its Enter") { printer.received == "\u{1B}[200~\(words) \u{1B}[201~\n" }
+            XCTAssertEqual(cloud.checks, 2)
+            try ends("Typed before sharing", "Private.")
+            heartbeat(harness, cloud)
+            pty.sendRaw("\r")
+            try ends("Queued before sharing", "Private.")
+            try ends(words, "Checked.")
+            try idles(harness, pty, cloud, printer)
+            pty.sendRaw("\r")
+            try ends(MissionPromptText.prefix + " Done.", "Noted.")
+            pty.sendRaw("\r")
+            try ends("Typed on the Mac", "Typed.")
+            sync(harness, until: "the last reply on the phone") { cloud.entries.contains { $0.fields["text"] as? String == "Typed." } }
+            let shared = cloud.entries.compactMap { $0.fields["text"] as? String }
+            XCTAssertEqual(shared.filter { ["Private.", "Checked.", "Noted.", "Typed."].contains($0) }, ["Checked.", "Typed."])
+        }
+    }
+
+    /// It tells no end of a turn stopped with Esc, and is idle before it tells another's.
+    func testLeadCodexSharesOnlyWhatFollowsItsFirstIdle() throws {
+        try withSharedLeadCodexAtWork { harness, column, cloud, printer, ends in
+            let pty = try XCTUnwrap(column.pty)
+            pty.sendRaw("\r")
+            pty.sendRaw("\u{1B}")
+            try idles(harness, pty, cloud, printer)
+            try ends("Typed before sharing", "Private.")
+            pty.sendRaw("Go on\r")
+            try ends("Go on", "Going on.")
+            sync(harness, until: "its reply on the phone") { cloud.entries.contains { $0.fields["text"] as? String == "Going on." } }
+            XCTAssertFalse(cloud.entries.contains { $0.fields["text"] as? String == "Private." })
+        }
+    }
+
+    /// Codex says it is idle, and the phone's line sees it.
+    private func idles(_ harness: UIFlowHarness, _ pty: PtySession, _ cloud: JournalCloud, _ printer: AgentPrinter) throws {
+        try printer.say(AgentPrinter.status("state=idle:app=codex"))
+        harness.waitUntil("its turn over") { pty.foregroundProcess(snapshot: ProcessSnapshot()).map(pty.saysItsTurnRuns) == false }
+        heartbeat(harness, cloud)
+    }
+
+    private func heartbeat(_ harness: UIFlowHarness, _ cloud: JournalCloud) {
+        let polls = cloud.polls
+        sync(harness, until: "a heartbeat") { cloud.polls > polls }
+    }
+
+    /// A shared Codex Lead that worked when sharing began; `ends` ends a turn on an input with a reply.
+    private func withSharedLeadCodexAtWork(
+        _ body: (UIFlowHarness, ColumnState, JournalCloud, AgentPrinter, _ ends: @MainActor (_ input: String, _ reply: String) throws -> Void) throws -> Void
+    ) throws {
+        let printer = AgentPrinter(folder: try temporaryFolder("nirux-mid-turn"))
+        let rollout = RolloutFile(in: try rolloutFolder(), startedAt: "12-00-00")
+        let command = try rollout.held() + "; " + printer.command(named: "codex", arguments: "Review")
+        let works: (UIFlowHarness, PtySession) throws -> Void = { harness, pty in
+            try printer.say(AgentPrinter.status("state=working:app=codex"))
+            harness.waitUntil("its turn") {
+                let reading = ProcessSnapshot()
+                guard let front = pty.foregroundProcess(snapshot: reading) else { return false }
+                return pty.worksAtPrompt(front, runningSince: Date().timeIntervalSince1970, snapshot: reading)
+            }
+        }
+        try withSharedLead(.codex, command: command, thread: rollout.thread, beforeSharing: works) { harness, _, column, cloud, _ in
+            try body(harness, column, cloud, printer) { input, reply in
+                let front = try XCTUnwrap(column.pty?.foregroundProcess(snapshot: harness.shownReading()))
+                let event = try XCTUnwrap(AgentHookEvent(kind: .codex, payload: [
+                    "type": "agent-turn-complete", "thread-id": rollout.thread, "input-messages": ["Review", input], "last-assistant-message": reply
+                ], env: ["NIRUX_AGENT_UUID": try XCTUnwrap(column.agentUUID)], now: Date().timeIntervalSince1970, emitterProcess: front.instance))
+                harness.shell.applyAgentHookEvents([try XCTUnwrap(AgentHookCenter.shared.dispatch(event))])
+            }
         }
     }
 
@@ -2300,6 +2452,31 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
         }
     }
 
+    /// Something came between the paste and its Enter: the answer stays in the
+    /// box, given, and the user is told.
+    func testAnAnswerLeftUnsentInTheBoxIsSaid() throws {
+        for key in ["x", "\r", nil] {
+            try withClaudeTask { harness, task, cloud, worker in
+                let shell = harness.shell
+                let wait = try question(in: task, harness, cloud)
+                let writer = shell.sideEffects.pasteCloudAnswer
+                shell.sideEffects.pasteCloudAnswer = { pty, bytes, owner, done in
+                    writer(pty, bytes, owner) { result, typedAt in
+                        if let key { pty.sendRaw(key) }
+                        done(result, typedAt)
+                    }
+                }
+                let answer = cloud.answer("Renew it", to: wait)
+                sync(harness, until: "given") { cloud.entries.contains { $0.type == "wait.closed" && $0.fields["by"] as? Int == answer } }
+                harness.waitUntil("all of it read") { worker.input.hasSuffix(key == "x" ? "\u{1B}[201~x" : "\u{1B}[201~\n") }
+                XCTAssertEqual(
+                    shell.toast?.message,
+                    key == "x" ? "The answer from Nirux Cloud is in the prompt of “\(task.title)”, unsent: send it from there" : nil
+                )
+            }
+        }
+    }
+
     private func showClaudesOffer(in task: WorkspaceState, _ harness: UIFlowHarness) throws -> PtySession {
         let pty = try XCTUnwrap(task.columns.first?.pty)
         try RecordedClaudeScreen.named("offer narrow 28").show(on: pty)
@@ -2336,8 +2513,9 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             shell.pasteCloudAnswer(CloudAnswerLink(journal: journal, sequence: first))
             XCTAssertEqual(task.cloudJournal?.line.runner?.toGive.first?.seq, second)
             shell.pasteCloudAnswer(CloudAnswerLink(journal: journal, sequence: second))
-            harness.waitUntil("the clicked answer typed") { worker.input.contains("New answer") }
+            harness.waitUntil("the clicked answer typed") { worker.input.contains("New answer") && shell.cloudJournalCenter.pasting.isEmpty }
             XCTAssertFalse(worker.input.contains("Old answer"))
+            XCTAssertNil(shell.toast, "a click leaves Enter to the user")
         }
     }
 
@@ -3415,6 +3593,494 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
     }
 }
 
+/// A stand-in Claude Code in the middle of a turn: it says it works, as 2.1.353
+/// does, and draws its prompt box.
+@MainActor
+private struct WorkingClaude {
+    let printer: AgentPrinter
+    var transcript: URL { printer.folder.appending(path: "transcript.jsonl") }
+
+    nonisolated static let working = AgentPrinter.status("state=working:app=claude-code")
+    nonisolated static let blocked = AgentPrinter.status("state=blocked:kind=permission:app=claude-code")
+    static let rule = String(repeating: "─", count: 30) + "\r\n"
+    static func screen(_ box: String = "", above: String = "") -> String {
+        "\u{1B}[2J\u{1B}[H● Reading the notes\r\n\r\n\(above)\(rule)❯\u{A0}\(box)\r\n\(rule)  ⏸ manual mode on"
+    }
+
+    func command() throws -> String {
+        try Data().write(to: transcript)
+        try FileManager.default.createDirectory(at: printer.folder.appending(path: "sessions"), withIntermediateDirectories: true)
+        // Read there where the system lets one read its environment, else in Nirux's.
+        return "export CLAUDE_CONFIG_DIR=\(printer.folder.path.shellQuoted); "
+            + (try printer.command(named: "claude", printing: Self.working + Self.screen()))
+    }
+
+    /// Its session record; `json` nil: none.
+    func record(_ json: String?, of claude: ProcessInstance) throws {
+        let file = printer.folder.appending(path: "sessions/\(claude.pid).json")
+        try? FileManager.default.removeItem(at: file)
+        if let json { try Data(json.utf8).write(to: file) }
+    }
+
+    static func busy(_ more: String = "") -> String { #"{"status":"busy","statusUpdatedAt":\#(Date().timeIntervalSince1970 * 1000)\#(more)}"# }
+
+    /// It reads, into its turn, a message queued with the Enter of `time`.
+    func reads(enteredAt time: TimeInterval, from origin: String = "human") throws {
+        try write(#"{"type":"attachment","timestamp":"\#(Self.stamp(time + 0.005))","#
+            + #""attachment":{"type":"queued_command","prompt":"x","origin":{"kind":"\#(origin)"}}}"#)
+    }
+
+    /// It opens a turn with a prompt sent with the Enter of `time`, queued until then or not.
+    func opensTurn(_ id: String, enteredAt time: TimeInterval, queued: Bool) throws {
+        let now = Self.stamp(Date().timeIntervalSince1970)
+        if queued {
+            try write(#"{"type":"queue-operation","operation":"enqueue","timestamp":"\#(Self.stamp(time + 0.005))","content":"x"}"#)
+            try write(#"{"type":"queue-operation","operation":"dequeue","timestamp":"\#(now)"}"#)
+        }
+        try write(#"{"type":"user","origin":{"kind":"human"},"promptId":"\#(id)","promptSource":"\#(queued ? "queued" : "typed")","#
+            + #""timestamp":"\#(now)","message":{"role":"user","content":"x"}}"#)
+    }
+
+    private static func stamp(_ time: TimeInterval) -> String {
+        Date(timeIntervalSince1970: time).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+    }
+
+    private func write(_ line: String) throws {
+        let handle = try FileHandle(forWritingTo: transcript)
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data((line + "\n").utf8))
+    }
+}
+
+/// A message from the phone to an agent at work goes into its turn, if its
+/// empty prompt is all it shows; its Enter, if nothing happened since.
+@MainActor
+final class DirectMidTurnFlowTests: XCTestCase {
+    private static let text = "Check my notebook"
+
+    override func setUp() {
+        super.setUp()
+        continueAfterFailure = false
+    }
+
+    @MainActor
+    private struct Turn {
+        let harness: UIFlowHarness
+        let task: WorkspaceState
+        let column: ColumnState
+        let pty: PtySession
+        let front: ForegroundProcess
+        let cloud: JournalCloud
+        let printer: AgentPrinter
+        var claude: WorkingClaude { WorkingClaude(printer: printer) }
+        var shell: NiruxShellView { harness.shell }
+        var received: String { printer.received }
+        var box: DirectMailbox? { task.cloudJournal.flatMap { shell.cloudJournalCenter.mail[$0.line.key] } }
+
+        /// The message left in its box goes, sent from the Mac, then `read`: as before it came.
+        func clear(saying words: String, read: () throws -> Void) throws {
+            cloud.directText = nil
+            (pty.midTurnPause, pty.codexPatience) = (0.02, 5)
+            pty.sendRaw("\r")
+            try read()
+            try printer.say(words)
+            harness.waitUntil("its prompt again") {
+                printer.hasSaidAll && pty.saysItWorks(front) && pty.promptShows(nil, of: front) && !pty.hasPromptDraft
+            }
+            shell.presentToast("Cleared", tone: .info)
+        }
+    }
+
+    private func withClaudeAtWork(_ body: (Turn) throws -> Void) throws {
+        let folder = try temporaryFolder("nirux-mid-turn")
+        let printer = AgentPrinter(folder: folder)
+        let command = try WorkingClaude(printer: printer).command()
+        try withTask(.claude, workerCommand: { _ in command }) { harness, task, cloud, _ in
+            setenv("CLAUDE_CONFIG_DIR", folder.path, 1)
+            defer { unsetenv("CLAUDE_CONFIG_DIR") }
+            let column = try XCTUnwrap(task.columns.first)
+            let pty = try XCTUnwrap(column.pty)
+            pty.midTurnPause = 0.02
+            cloud.version = 7
+            cloud.direct = true
+            _ = try question(in: task, harness, cloud)
+            sync(harness, until: "the proven session") { cloud.offered != nil }
+            let front = try XCTUnwrap(pty.foregroundProcess(snapshot: harness.shownReading()))
+            let turn = Turn(harness: harness, task: task, column: column, pty: pty, front: front, cloud: cloud, printer: printer)
+            try start(turn)
+            try body(turn)
+        }
+    }
+
+    /// A turn of its begins, its prompt empty.
+    private func start(_ turn: Turn) throws {
+        try turn.claude.record(WorkingClaude.busy(), of: turn.front.instance)
+        try submit(turn)
+        turn.harness.waitUntil("its empty prompt") { turn.pty.saysItWorks(turn.front) && turn.pty.promptShows(nil, of: turn.front) }
+    }
+
+    private func submit(_ turn: Turn) throws {
+        try hook(.userPromptSubmit, of: turn.column, in: turn.shell, transcript: turn.claude.transcript.path, promptID: "turn")
+    }
+
+    /// Heartbeats, the next poll due at once, until `done`.
+    private func poll(_ turn: Turn, until what: String, _ done: @escaping @MainActor () -> Bool) {
+        sync(turn.harness, until: what) {
+            turn.box?.next = .distantPast
+            return done()
+        }
+    }
+
+    private func pollOnce(_ turn: Turn, _ why: String) {
+        let before = turn.cloud.polls
+        poll(turn, until: "a poll: \(why)") { turn.cloud.polls > before }
+        turn.harness.waitUntil("its end: \(why)") { turn.box?.busy == false }
+    }
+
+    /// Typed is not read: the phone hears "read" when Claude's transcript
+    /// shows it, and only then may the next message go.
+    func testAMessageGoesIntoTheTurnAndTheNextOnceClaudeReadIt() throws {
+        try withClaudeAtWork { turn in
+            let cloud = turn.cloud
+            try turn.printer.answer(paste: WorkingClaude.screen(Self.text), enter: WorkingClaude.screen("Press up to edit queued messages"))
+            turn.pty.midTurnPause = 0.2
+            let paste = turn.shell.sideEffects.pasteCloudAnswer
+            var pastedAt = TimeInterval.infinity
+            turn.shell.sideEffects.pasteCloudAnswer = { pty, text, process, done in
+                paste(pty, text, process) { result, at in
+                    pastedAt = Date().timeIntervalSince1970
+                    done(result, at)
+                }
+            }
+            cloud.directText = Self.text
+            poll(turn, until: "sent in the middle of the turn") { cloud.outcomes == ["delivered"] }
+            XCTAssertGreaterThanOrEqual(turn.pty.lastInputAt - pastedAt, 0.2, "a dialog open before the paste has said so")
+            XCTAssertGreaterThanOrEqual(PtySession().midTurnPause, 0.15)
+            XCTAssertLessThanOrEqual(PtySession().codexPatience, 0.8)
+            turn.harness.waitUntil("its Enter") { turn.received.hasSuffix("\u{1B}[200~\(Self.text)\u{1B}[201~\n") }
+            XCTAssertNil(turn.shell.toast)
+
+            let enteredAt = turn.pty.lastInputAt
+            try submit(turn)
+            cloud.directText = "And the second page"
+            turn.box?.watch?.until = 0
+            pollOnce(turn, "queued, not read")
+            XCTAssertEqual(cloud.outcomes, ["delivered"])
+            XCTAssertEqual(cloud.takes, 1)
+            try turn.printer.say(WorkingClaude.blocked)
+            turn.harness.waitUntil("a dialog") { !turn.pty.saysItWorks(turn.front) }
+            turn.box?.watch?.until = 0
+            pollOnce(turn, "a dialog that stays")
+            XCTAssertNotNil(turn.box?.watch, "its turn isn’t over")
+
+            try turn.printer.answer(paste: WorkingClaude.screen("And the second page"))
+            try turn.claude.reads(enteredAt: enteredAt)
+            try turn.printer.say(WorkingClaude.working + WorkingClaude.screen())
+            poll(turn, until: "read, then the next") { cloud.outcomes == ["delivered", "active", "delivered"] }
+            XCTAssertEqual(turn.received.components(separatedBy: Self.text).count, 2, "typed once")
+
+            // The turn is over with the message unread, put back or dropped: the next turn doesn't wait for it.
+            let ends: [() throws -> Void] = [
+                { turn.pty.sendRaw("\u{1B}") }, { try self.hook(.stop, of: turn.column, in: turn.shell, saying: "Done.") }
+            ]
+            for end in ends {
+                turn.box?.watch = .init(
+                    id: UUID(), process: turn.front.instance, since: Date().timeIntervalSince1970, turnBefore: turn.pty.agentLastTurnEndedAt, until: 0
+                )
+                try end()
+                try submit(turn)
+                XCTAssertTrue(turn.pty.saysItWorks(turn.front))
+                poll(turn, until: "no longer watched") { turn.box?.watch == nil }
+            }
+        }
+    }
+
+    /// Granted while its agent redraws, or ends its turn: it goes a moment later.
+    func testAMessageGrantedWhileThePromptIsHiddenStillGoes() throws {
+        try withClaudeAtWork { turn in
+            let cloud = turn.cloud
+            let shows: [(why: String, act: () throws -> Void)] = [
+                ("its prompt again", { try turn.printer.say(WorkingClaude.screen()) }),
+                ("the end of its turn", {
+                    try turn.printer.say(AgentPrinter.status("state=done:app=claude-code") + WorkingClaude.screen())
+                    try self.hook(.stop, of: turn.column, in: turn.shell, saying: "Done.")
+                })
+            ]
+            defer { cloud.onTake = nil }
+            for (index, (why, act)) in shows.enumerated() {
+                if index > 0 {
+                    try turn.claude.reads(enteredAt: turn.pty.lastInputAt)
+                    poll(turn, until: "the last one read") { turn.box?.watch == nil }
+                }
+                try turn.printer.answer(paste: WorkingClaude.screen(Self.text), enter: WorkingClaude.screen())
+                cloud.onTake = {
+                    try turn.printer.say("\u{1B}[2J")
+                    while !turn.printer.hasSaidAll || !turn.pty.readWritten() { usleep(500) }
+                }
+                cloud.directText = Self.text
+                poll(turn, until: "granted") { cloud.takes == index + 1 }
+                try act()
+                poll(turn, until: why) { cloud.outcomes.filter { $0 != "active" } == Array(repeating: "delivered", count: index + 1) }
+            }
+        }
+    }
+
+    /// Nothing is taken, nor typed, while one thing says no.
+    func testAMessageWaitsWhileAnythingElseThanTheEmptyPromptShows() throws {
+        try withClaudeAtWork { turn in
+            let claude = turn.claude
+            let process = turn.front.instance
+            let asksToAnswer = WorkingClaude.rule + " ❯ 1. Yes\r\n   2. No\r\n\r\n"
+            let holds: [(why: String, hold: () throws -> Void, release: () throws -> Void)] = [
+                ("it said nothing through its terminal", { try claude.printer.say(AgentPrinter.status("state=clear")) },
+                 { try claude.printer.say(WorkingClaude.working) }),
+                ("it says a dialog shows", { try claude.printer.say(WorkingClaude.blocked) }, { try claude.printer.say(WorkingClaude.working) }),
+                ("a menu above the box", { try claude.printer.say(WorkingClaude.screen(above: asksToAnswer)) },
+                 { try claude.printer.say(WorkingClaude.screen()) }),
+                ("words in the box", { try claude.printer.say(WorkingClaude.screen("draft")) }, { try claude.printer.say(WorkingClaude.screen()) }),
+                ("a screen without the box", { try claude.printer.say("\u{1B}[2J\u{1B}[Hvim") }, { try claude.printer.say(WorkingClaude.screen()) }),
+                ("no session record", { try claude.record(nil, of: process) }, { try claude.record(WorkingClaude.busy(), of: process) }),
+                ("an unreadable one", { try claude.record("{", of: process) }, { try claude.record(WorkingClaude.busy(), of: process) }),
+                ("one that waits", { try claude.record(WorkingClaude.busy(#","waitingFor":"dialog open""#), of: process) },
+                 { try claude.record(WorkingClaude.busy(), of: process) }),
+                ("a dialog its hook tells of", { try self.hook(.permissionRequest, of: turn.column, in: turn.shell) },
+                 {
+                     try self.hook(.stop, of: turn.column, in: turn.shell)
+                     try self.submit(turn)
+                 }),
+                ("a turn a wake began", { turn.column.wakeWent(at: Date().timeIntervalSince1970) }, { turn.column.wakeTurn = nil })
+            ] + ["/clear", "！ls", "& later", "# note"].map { text in
+                ("the words \(text)", { turn.cloud.directText = text }, { turn.cloud.directText = Self.text })
+            }
+            @MainActor func mayType() -> Bool {
+                turn.cloud.directText ?? Self.text == Self.text && turn.column.wakeTurn == nil
+                    && turn.pty.worksAtPrompt(turn.front, runningSince: Date().timeIntervalSince1970, snapshot: ProcessSnapshot())
+                    && turn.pty.promptShows(nil, of: turn.front) && !turn.pty.dialogWaitsForKeys && !turn.pty.hasPromptDraft
+            }
+            @MainActor func check(_ why: String, _ hold: () throws -> Void) rethrows {
+                XCTAssertTrue(mayType(), "before \(why)")
+                try hold()
+                turn.harness.waitUntil(why) { !mayType() }
+                if turn.cloud.directText == nil { turn.cloud.directText = Self.text }
+                pollOnce(turn, why)
+                XCTAssertEqual(turn.cloud.takes, 0, why)
+                XCTAssertFalse(turn.received.contains("\u{1B}[200~"), why)
+            }
+            for (why, hold, release) in holds {
+                try check(why, hold)
+                try release()
+                turn.harness.waitUntil("over: \(why)") { mayType() }
+            }
+            check("a key typed on the Mac") { turn.pty.sendRaw("d") }
+            turn.harness.waitUntil("the Mac's draft as it was") { turn.received.hasSuffix("d") }
+
+            try hook(.stop, of: turn.column, in: turn.shell)
+            XCTAssertTrue(turn.pty.saysItWorks(turn.front))
+            XCTAssertFalse(
+                turn.pty.worksAtPrompt(turn.front, runningSince: Date().timeIntervalSince1970, snapshot: ProcessSnapshot()), "its hooks say it is over"
+            )
+        }
+    }
+
+    /// Between the paste and its Enter, anything new leaves the message in the
+    /// box, unsent: the phone knows, the Mac says it, and it is never typed again.
+    func testAnythingNewSinceThePasteHoldsItsEnter() throws {
+        let pasted = WorkingClaude.screen(Self.text)
+        let holds: [(why: String, answer: String, act: @MainActor (Turn) throws -> Void)] = [
+            ("it says a dialog shows", pasted + WorkingClaude.blocked, { _ in }),
+            ("it no longer says anything", pasted + AgentPrinter.status("state=clear"), { _ in }),
+            ("it says its turn is over", pasted + AgentPrinter.status("state=done:app=claude-code"), { _ in }),
+            ("other words in the box", WorkingClaude.screen(Self.text + " again"), { _ in }),
+            ("a dialog drawn over the box", "\u{1B}[2J\u{1B}[H" + WorkingClaude.rule + " ❯ 1. Yes\r\n   2. No", { _ in }),
+            ("a dialog its hook tells of", pasted, { try self.hook(.permissionRequest, of: $0.column, in: $0.shell) }),
+            ("the end of its turn", pasted, { try self.hook(.stop, of: $0.column, in: $0.shell, saying: "Done.") }),
+            ("a dialog written, not read yet", pasted, { turn in
+                turn.harness.waitUntil("the message in its box") { turn.pty.promptShows(Self.text, of: turn.front) }
+                let printer = turn.printer
+                turn.pty.midTurnPause = 0
+                turn.pty.readQueue.async {
+                    for text in [" ", " ", " ", " ", WorkingClaude.blocked] {
+                        try? printer.say(text)
+                        while !printer.hasSaidAll { usleep(500) }
+                    }
+                }
+            }),
+            ("the next turn", pasted, {
+                try self.hook(.stop, of: $0.column, in: $0.shell)
+                try self.submit($0)
+            }),
+            ("a record that waits", pasted, {
+                try $0.claude.record(WorkingClaude.busy(#","waitingFor":"dialog open""#), of: $0.front.instance)
+            }),
+            ("no record", pasted, { try $0.claude.record(nil, of: $0.front.instance) }),
+            ("a key typed on the Mac", pasted, { $0.pty.sendRaw("d") }),
+            ("another program in front", pasted, { turn in
+                XCTAssertEqual(kill(turn.front.instance.pid, SIGSTOP), 0)
+                turn.harness.waitUntil("its shell in front") { turn.pty.foregroundProcess(snapshot: turn.harness.shownReading())?.name != "claude" }
+            })
+        ]
+        let last: [(why: String, answer: String, act: @MainActor (Turn) throws -> Void)] = [
+            ("the task no longer shared", pasted, { try self.show($0.task, false) })
+        ]
+        for holds in [holds, last] {
+            try withClaudeAtWork { turn in
+                turn.pty.midTurnPatience = 0.3
+                for (index, (why, answer, act)) in holds.enumerated() {
+                    if index > 0 {
+                        try turn.claude.record(WorkingClaude.busy(), of: turn.front.instance)
+                        try hook(.stop, of: turn.column, in: turn.shell)
+                        try turn.clear(saying: WorkingClaude.working + WorkingClaude.screen()) {
+                            try turn.claude.reads(enteredAt: turn.pty.lastInputAt)
+                            try submit(turn)
+                        }
+                    }
+                    try turn.printer.answer(paste: answer)
+                    checkUnsent(turn, why, since: act)
+                    let takes = turn.cloud.takes
+                    turn.cloud.directText = Self.text
+                    turn.box?.next = .distantPast
+                    turn.shell.syncCloudJournals(snapshot: turn.harness.shownReading())
+                    turn.harness.waitUntil("the next heartbeat’s work: \(why)") { turn.box?.busy != true }
+                    XCTAssertEqual(turn.cloud.takes, takes, "behind a draft: \(why)")
+                }
+            }
+        }
+    }
+
+    /// Its Enter never comes once `act` ran, after the paste.
+    private func checkUnsent(_ turn: Turn, _ why: String, staysThere: Bool = true, since act: @escaping @MainActor (Turn) throws -> Void) {
+        let (outcomes, takes, received) = (turn.cloud.outcomes, turn.cloud.takes, turn.received)
+        let paste = turn.shell.sideEffects.pasteCloudAnswer
+        defer { turn.shell.sideEffects.pasteCloudAnswer = paste }
+        turn.shell.sideEffects.pasteCloudAnswer = { pty, text, process, done in
+            paste(pty, text, process) { result, at in
+                turn.harness.waitUntil("the paste read: \(why)") { turn.received.dropFirst(received.count).contains("\u{1B}[201~") }
+                do { try act(turn) } catch { XCTFail("\(why): \(error)") }
+                done(result, at)
+            }
+        }
+        turn.cloud.directText = Self.text
+        poll(turn, until: why) { turn.cloud.outcomes == outcomes + ["uncertain"] }
+        let notice = "The message from your iPhone stayed in the prompt of “\(turn.task.title)”, unsent"
+        XCTAssertEqual(turn.shell.toast?.message == notice, staysThere, why)
+        XCTAssertEqual(turn.cloud.takes, takes + 1, why)
+        let typed = turn.received.dropFirst(received.count)
+        XCTAssertEqual(typed.components(separatedBy: "\u{1B}[200~").count, 2, why)
+        if staysThere { XCTAssertFalse(typed.contains("\n") || typed.contains("\r"), why) }
+    }
+
+    private static func codex(_ words: String) -> String { AgentPrinter.status(words + ":app=codex") }
+
+    /// A Codex that proved its thread, then works again.
+    private func withCodexAtWork(_ body: (Turn, RolloutFile) throws -> Void) throws {
+        let rollout = RolloutFile(in: try rolloutFolder(), startedAt: "12-00-00")
+        let printer = AgentPrinter(folder: try temporaryFolder("nirux-mid-turn"))
+        let command = try printer.command(named: "codex", arguments: "Review")
+        try withTask(.codex, beforeWorker: rollout.held(), workerCommand: { _ in command }) { harness, task, cloud, _ in
+            let shell = harness.shell
+            let column = try XCTUnwrap(task.columns.first)
+            let pty = try XCTUnwrap(column.pty)
+            (pty.midTurnPause, pty.codexPatience) = (0.02, 5)
+            cloud.version = 7
+            cloud.direct = true
+            shell.sideEffects.queueCodexMessage = { _, done in
+                XCTFail("queued for the end of its turn")
+                done(.refused("Test"))
+            }
+            try show(task, true)
+            AgentHookCenter.shared.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
+            let front = try XCTUnwrap(pty.foregroundProcess(snapshot: harness.shownReading()))
+            let event = try XCTUnwrap(AgentHookEvent(kind: .codex, payload: [
+                "type": "agent-turn-complete", "thread-id": rollout.thread, "input-messages": ["Review"], "last-assistant-message": "Done"
+            ], env: ["NIRUX_AGENT_UUID": try XCTUnwrap(column.agentUUID)], now: Date().timeIntervalSince1970, emitterProcess: front.instance))
+            shell.applyAgentHookEvents([try XCTUnwrap(AgentHookCenter.shared.dispatch(event))])
+            sync(harness, until: "the proven thread") { cloud.offered != nil }
+            try printer.say(Self.codex("state=working"))
+            harness.waitUntil("its next turn") {
+                pty.worksAtPrompt(front, runningSince: Date().timeIntervalSince1970, snapshot: ProcessSnapshot())
+            }
+            try body(Turn(harness: harness, task: task, column: column, pty: pty, front: front, cloud: cloud, printer: printer), rollout)
+        }
+    }
+
+    /// A space ends the paste: at a last `@` word, Enter would pick from a menu.
+    /// The next message goes once the thread's rollout shows this one.
+    func testACodexTurnTakesAMessageAndTheNextOnceItReadIt() throws {
+        try withCodexAtWork { turn, rollout in
+            let cloud = turn.cloud
+            try rollout.append([CodexRollout.user("Look at @READ")])
+            cloud.directText = "Look at @READ"
+            poll(turn, until: "sent in the middle of the turn") { cloud.outcomes == ["delivered"] }
+            turn.harness.waitUntil("its Enter") { turn.received == "\u{1B}[200~Look at @READ \u{1B}[201~\n" }
+            cloud.directText = "And the second page"
+            try rollout.append([CodexRollout.ran("make"), CodexRollout.user("Look at README.md"), CodexRollout.said("Look at @READ")])
+            turn.box?.watch?.until = 0
+            pollOnce(turn, "queued, not read")
+            XCTAssertEqual(cloud.outcomes, ["delivered"])
+            XCTAssertEqual(cloud.takes, 1)
+
+            try rollout.append([CodexRollout.user("Look at @READ")])
+            poll(turn, until: "read, then the next") { cloud.outcomes == ["delivered", "active", "delivered"] }
+            turn.harness.waitUntil("its Enter") { turn.received.hasSuffix("\u{1B}[200~And the second page \u{1B}[201~\n") }
+        }
+    }
+
+    func testAMessageWaitsWhileCodexShowsADialogOrADraft() throws {
+        try withCodexAtWork { turn, rollout in
+            turn.cloud.directText = Self.text
+            let moved = rollout.url.deletingLastPathComponent().appending(path: "moved.jsonl")
+            try FileManager.default.moveItem(at: rollout.url, to: moved)
+            pollOnce(turn, "nothing would say it read it")
+            try FileManager.default.moveItem(at: moved, to: rollout.url)
+            try turn.printer.say(Self.codex("state=blocked:kind=permission"))
+            turn.harness.waitUntil("its dialog") { !turn.pty.saysItWorks(turn.front) }
+            pollOnce(turn, "a dialog")
+            try turn.printer.say(Self.codex("state=working"))
+            turn.pty.sendRaw("d")
+            turn.harness.waitUntil("it works again") {
+                turn.pty.worksAtPrompt(turn.front, runningSince: Date().timeIntervalSince1970, snapshot: ProcessSnapshot())
+            }
+            pollOnce(turn, "a draft")
+            XCTAssertEqual(turn.cloud.takes, 0)
+            turn.harness.waitUntil("the Mac's draft as it was") { turn.received == "d" }
+        }
+    }
+
+    func testAnythingNewSinceThePasteHoldsCodexsEnter() throws {
+        @MainActor func says(_ words: [String]) -> @MainActor (Turn) throws -> Void {
+            { turn in
+                let before = turn.pty.saidChanges
+                for word in words { try turn.printer.say(Self.codex(word)) }
+                turn.harness.waitUntil("\(words) read") { turn.pty.saidChanges == before + words.count }
+            }
+        }
+        let cases: [(why: String, act: @MainActor (Turn) throws -> Void)] = [
+            ("a dialog", says(["state=blocked:kind=permission"])), ("the end of its turn", says(["state=done"])),
+            ("a dialog already closed", says(["state=blocked:kind=permission", "state=working"])),
+            ("a key typed on the Mac", { $0.pty.sendRaw("d") }),
+            ("a dialog may hide by now", { $0.pty.codexPatience = 0 })
+        ]
+        let gone: [(why: String, act: @MainActor (Turn) throws -> Void)] = [
+            ("sent with a key on the Mac", { $0.pty.sendRaw("\r") }),
+            ("gone with its Codex", { turn in
+                kill(turn.front.instance.pid, SIGKILL)
+                turn.harness.waitUntil("its end") { !ProcessSnapshot().contains(turn.front.instance) }
+            })
+        ]
+        try withCodexAtWork { turn, _ in
+            for (index, (why, act)) in cases.enumerated() {
+                if index > 0 { try turn.clear(saying: Self.codex("state=working")) { turn.pty.noteCodexRead(enteredAt: turn.pty.lastInputAt) } }
+                checkUnsent(turn, why, since: act)
+            }
+            for (why, act) in gone {
+                try turn.clear(saying: Self.codex("state=working")) { turn.pty.noteCodexRead(enteredAt: turn.pty.lastInputAt) }
+                checkUnsent(turn, why, staysThere: false, since: act)
+            }
+        }
+    }
+}
+
 @MainActor
 private extension XCTestCase {
     nonisolated static let server = URL(string: "https://nirux.example.com")!
@@ -3484,13 +4150,13 @@ private extension XCTestCase {
     func hook(
         _ name: AgentHookEvent.Name, of column: ColumnState, in shell: NiruxShellView, saying message: String? = nil,
         at timestamp: TimeInterval = Date().timeIntervalSince1970, continued: Bool = false, emitter: ProcessInstance? = nil,
-        transcript: String? = nil
+        transcript: String? = nil, promptID: String? = nil
     ) throws {
         let agentUUID = try XCTUnwrap(column.agentUUID)
         let claude = try XCTUnwrap(column.pty?.foregroundProcess(snapshot: ProcessSnapshot()))
         var event = AgentHookEvent(
             kind: .claude, name: name, agentUUID: agentUUID, sessionID: agentUUID, emitterProcess: emitter ?? claude.instance,
-            source: name == .sessionStart ? "startup" : nil, transcriptPath: transcript,
+            source: name == .sessionStart ? "startup" : nil, promptID: promptID, transcriptPath: transcript,
             finalMessage: message.flatMap { TurnEndText.excerpt($0) }, stopHookActive: continued, timestamp: timestamp
         )
         event.withheldMessage = message.flatMap(TurnEndText.withheldExcerpt)
@@ -3574,6 +4240,246 @@ private struct RolloutFile {
 
 /// nirux-cloud's API for tasks a Mac runs, in memory: one key writes one
 /// entry.
+/// A message from the phone to an Antigravity: at rest it is typed; at work,
+/// its own hook takes it before the next model call.
+@MainActor
+final class DirectAntigravityFlowTests: XCTestCase {
+    private nonisolated static let text = "Check my notebook"
+
+    override func setUp() {
+        super.setUp()
+        continueAfterFailure = false
+    }
+
+    @MainActor
+    private struct Agy {
+        let harness: UIFlowHarness
+        let task: WorkspaceState
+        let column: ColumnState
+        let pty: PtySession
+        let front: ForegroundProcess
+        let cloud: JournalCloud
+        let printer: AgentPrinter
+        let conversation: String
+        let transcript: URL
+        var shell: NiruxShellView { harness.shell }
+        var box: DirectMailbox? { task.cloudJournal.flatMap { shell.cloudJournalCenter.mail[$0.line.key] } }
+        var isPasted: Bool { printer.received.contains("\u{1B}[200~") }
+
+        static func status(_ state: String) -> String { AgentPrinter.status("state=\(state):app=antigravity") }
+
+        func says(_ state: String) throws {
+            try printer.say(Self.status(state))
+            harness.waitUntil("it says \(state)") { printer.hasSaidAll && pty.programStatus(of: front)?.state.rawValue == state.components(separatedBy: ":")[0] }
+        }
+
+        /// What its PreInvocation hook tells the model.
+        func asksHook(_ conversation: String? = nil, of process: ProcessInstance? = nil) throws -> [String] {
+            let payload = ["hookEventName": "PreInvocation", "conversationId": conversation ?? self.conversation, "rootConversationId": self.conversation]
+            let answer = AgyMessageHook.output(payload: payload, from: process ?? front.instance, after: nil, now: Date().timeIntervalSince1970)
+            let steps = try answer.map { try JSONSerialization.jsonObject(with: $0) as? [String: [[String: String]]] }
+            return (steps??["injectSteps"] ?? []).compactMap { $0["userMessage"] }
+        }
+
+        func shows(_ steps: [[String: Any]]) throws { try AgyTranscript.file(steps).write(to: transcript) }
+    }
+
+    private func withAgy(_ body: (Agy) throws -> Void) throws {
+        let home = try rolloutFolder()
+        let conversation = UUID().uuidString.lowercased()
+        let logs = home.appendingPathComponent(".gemini/antigravity-cli/brain/\(conversation)/.system_generated/logs")
+        try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
+        let printer = AgentPrinter(folder: try temporaryFolder("nirux-agy"))
+        let command = try printer.command(named: "agy", printing: Agy.status("idle"))
+        try withTask(.agy, workerCommand: { _ in command }) { harness, task, cloud, _ in
+            let shell = harness.shell
+            shell.sideEffects.homeDirectory = { home.path }
+            (cloud.version, cloud.keepsAgyThreads, cloud.direct) = (7, true, true)
+            AgentHookCenter.shared.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
+            let column = try XCTUnwrap(task.columns.first)
+            let pty = try XCTUnwrap(column.pty)
+            (pty.midTurnPause, pty.midTurnPatience) = (0.02, 0.3)
+            let front = try XCTUnwrap(pty.foregroundProcess(snapshot: harness.shownReading()))
+            let start = try XCTUnwrap(AgentHookEvent(
+                kind: .agy, payload: ["hookEventName": "SessionStart", "conversationId": conversation, "cwd": task.cwd],
+                env: ["NIRUX_AGENT_UUID": try XCTUnwrap(column.agentUUID)], now: Date().timeIntervalSince1970, emitterProcess: front.instance
+            ))
+            shell.applyAgentHookEvents([try XCTUnwrap(AgentHookCenter.shared.dispatch(start))])
+            let agy = Agy(
+                harness: harness, task: task, column: column, pty: pty, front: front, cloud: cloud, printer: printer,
+                conversation: conversation, transcript: logs.appendingPathComponent("transcript_full.jsonl")
+            )
+            try show(task, true)
+            sync(harness, until: "its conversation offered") { cloud.offered != nil }
+            try body(agy)
+        }
+    }
+
+    /// Heartbeats, the next poll due at once, until `done`.
+    private func poll(_ agy: Agy, until what: String, _ done: @escaping @MainActor () -> Bool) {
+        sync(agy.harness, until: what) {
+            agy.box?.next = .distantPast
+            return done()
+        }
+    }
+
+    /// A message its hook may take.
+    private func hand(_ agy: Agy) throws {
+        try agy.says("working")
+        agy.cloud.directText = Self.text
+        poll(agy, until: "left for its hook") { agy.box?.handed != nil }
+    }
+
+    func testAMessageGoesIntoTheTurnThroughItsHookOnceAndTheNextOnceItWasRead() throws {
+        try withAgy { agy in
+            let prompt = AgyTranscript.typed("TYPED")
+            try agy.shows([prompt])
+            try hand(agy)
+            XCTAssertTrue(agy.cloud.entries.contains { $0.type == "side.speaks" }, "the server takes a message for a Mac that speaks its protocol")
+            XCTAssertEqual(try agy.asksHook(UUID().uuidString), [], "a subagent's hook")
+            XCTAssertEqual(try agy.asksHook(of: .init(pid: 1, startedAt: 0)), [], "the same conversation in another process")
+            XCTAssertEqual(try agy.asksHook(), [Self.text])
+            XCTAssertEqual(try agy.asksHook(), [], "once")
+
+            agy.cloud.directText = "And the second page"
+            let same = AgyTranscript.typed("<USER_REQUEST>\n\(Self.text)\n</USER_REQUEST>")
+            try agy.shows([prompt, same])
+            agy.box?.next = .distantPast
+            sync(agy.harness, until: "a heartbeat") { agy.box?.next != .distantPast && agy.box?.busy == false }
+            XCTAssertEqual(agy.cloud.outcomes, [], "taken, not read")
+            try agy.shows([prompt, same, AgyTranscript.given(Self.text)])
+            poll(agy, until: "read, then the next") { agy.cloud.outcomes == ["active"] && agy.box?.handed != nil }
+            XCTAssertEqual(try agy.asksHook(), ["And the second page"])
+            XCTAssertFalse(agy.isPasted)
+        }
+    }
+
+    func testAMessageItsTurnLeavesIsTypedAtItsEnd() throws {
+        try withAgy { agy in
+            try hand(agy)
+            try agy.says("done")
+            poll(agy, until: "typed") { agy.cloud.outcomes == ["delivered"] }
+            XCTAssertEqual(try agy.asksHook(), [], "no longer its hook's")
+            agy.harness.waitUntil("its Enter") { agy.printer.received.hasSuffix("\u{1B}[200~\(Self.text)\u{1B}[201~\n") }
+            try agy.says("working")
+            poll(agy, until: "its next turn") { agy.cloud.outcomes == ["delivered", "active"] }
+
+            try hand(agy)
+            try show(agy.task, false)
+            sync(agy.harness, until: "no longer shared") { agy.task.cloudJournal == nil }
+            XCTAssertEqual(try agy.asksHook(), [])
+        }
+    }
+
+    func testAMessageWaitsWhileItsTurnCannotBeRead() throws {
+        try withAgy { agy in
+            try hand(agy)
+            agy.harness.waitUntil("the last heartbeat over") { agy.box?.busy == false }
+            let read = agy.shell.readsProcesses
+            let processes = agy.harness.shownReading()
+            agy.shell.readsProcesses = { ProcessSnapshot(entries: []) }
+            agy.box?.next = .distantPast
+            agy.shell.syncCloudJournals(snapshot: processes)
+            XCTAssertEqual(agy.box?.busy, true)
+            agy.harness.waitUntil("its turn looked at") { agy.box?.busy == false }
+            agy.shell.readsProcesses = read
+            XCTAssertEqual(agy.cloud.outcomes, [])
+            XCTAssertEqual(try agy.asksHook(), [Self.text])
+        }
+    }
+
+    func testAMessageIsWithdrawnOnceTheServerClosedItsTask() throws {
+        try withAgy { agy in
+            try hand(agy)
+            agy.cloud.taskDeleted = true
+            try agy.says("blocked:kind=permission")
+            sync(agy.harness, until: "its journal lost") { agy.task.cloudJournal?.line.isLost == true }
+            sync(agy.harness, until: "withdrawn") { agy.box?.handed == nil }
+            XCTAssertEqual(try agy.asksHook(), [])
+        }
+    }
+
+    /// Nothing takes a message its user no longer waits for.
+    func testAMessageIsWithdrawnOnAStopOrAnExit() throws {
+        let ends: [(why: String, taken: Bool, outcome: String, act: (Agy) throws -> Void)] = [
+            ("a Stop", false, "refused", { try $0.says("idle") }),
+            ("a Stop once its hook took it", true, "uncertain", { try $0.says("idle") }),
+            ("an error", false, "refused", { try $0.says("error") }),
+            ("its exit", false, "refused", { agy in
+                kill(agy.front.instance.pid, SIGKILL)
+                agy.harness.waitUntil("its shell") { agy.pty.foregroundProcess(snapshot: agy.harness.shownReading())?.name != "agy" }
+            })
+        ]
+        try withAgy { agy in
+            for (why, taken, outcome, act) in ends {
+                agy.cloud.outcomes = []
+                try hand(agy)
+                if taken { XCTAssertEqual(try agy.asksHook(), [Self.text]) }
+                try act(agy)
+                if why == "a Stop" { XCTAssertEqual(try agy.asksHook(), [], "at once") }
+                poll(agy, until: why) { agy.cloud.outcomes == [outcome] }
+                XCTAssertEqual(try agy.asksHook(), [], why)
+                XCTAssertFalse(agy.isPasted, why)
+            }
+        }
+    }
+
+    /// At rest too, its Enter follows the paste only if nothing came between.
+    func testAnythingAnAntigravitySaysSinceThePasteHoldsItsEnter() throws {
+        let holds: [(why: String, answer: String, act: (Agy) -> Void)] = [
+            ("a dialog", Agy.status("blocked:kind=permission"), { _ in }),
+            ("a dialog already answered", Agy.status("blocked:kind=permission") + Agy.status("idle"), { _ in }),
+            ("a turn", Agy.status("working"), { _ in }),
+            ("a key typed on the Mac", "", { $0.pty.sendRaw("d") })
+        ]
+        try withAgy { agy in
+            let paste = agy.shell.sideEffects.pasteCloudAnswer
+            defer { agy.shell.sideEffects.pasteCloudAnswer = paste }
+            for (why, answer, act) in holds {
+                agy.cloud.outcomes = []
+                agy.shell.presentToast("Cleared", tone: .info)
+                try agy.printer.answer(paste: answer)
+                agy.shell.sideEffects.pasteCloudAnswer = { pty, text, process, done in
+                    paste(pty, text, process) { result, at in
+                        agy.harness.waitUntil("the paste read: \(why)") { !agy.printer.awaitsPaste }
+                        act(agy)
+                        done(result, at)
+                    }
+                }
+                let enters = agy.printer.received.filter { $0 == "\n" }.count
+                agy.cloud.directText = Self.text
+                poll(agy, until: why) { agy.cloud.outcomes == ["uncertain"] }
+                XCTAssertEqual(agy.printer.received.filter { $0 == "\n" }.count, enters, why)
+                XCTAssertEqual(agy.shell.toast?.message, "The message from your iPhone stayed in the prompt of “\(agy.task.title)”, unsent", why)
+                try agy.says("done")
+                agy.pty.sendRaw("\r")
+                agy.harness.waitUntil("its prompt sent") { agy.printer.received.filter { $0 == "\n" }.count == enters + 1 }
+                try agy.says("working")
+                try agy.says("done")
+            }
+        }
+    }
+
+    func testAMessageWaitsBehindADialogOrADraft() throws {
+        let holds: [(why: String, hold: (Agy) throws -> Void)] = [
+            ("a dialog", { try $0.says("working"); try $0.says("blocked:kind=permission") }),
+            ("a draft", { try $0.says("done"); $0.pty.sendRaw("d") })
+        ]
+        try withAgy { agy in
+            for (why, hold) in holds {
+                agy.cloud.directText = nil
+                try hold(agy)
+                agy.cloud.directText = Self.text
+                let before = agy.cloud.polls
+                poll(agy, until: "polls behind \(why)") { agy.cloud.polls > before + 1 }
+                XCTAssertEqual(agy.cloud.takes, 0, why)
+                XCTAssertNil(agy.box?.handed, why)
+                XCTAssertFalse(agy.isPasted, why)
+            }
+        }
+    }
+}
+
 @MainActor
 private final class HeldPaste {
     var end: (() -> Void)?
@@ -3603,20 +4509,21 @@ private final class JournalCloud {
     var deletes = 0
     var checks = 0
     var expireClaim = false
+    var expiresOnceChecked = false
     var checkedAnswers: [Int] = []
     var onCheckAnswer: (() throws -> Void)?
     var leadTask = "task_fiction00001"
     var direct = false
     var mode: String?
     var offered: String?
-    var directText: String?
+    var directText: String? { didSet { if directText != nil { directID = UUID().uuidString } } }
     var queuedTarget: String?
     var polls = 0
     var onTake: (() throws -> Void)?
     var onFinish: (([String: String]) throws -> Void)?
     var takes = 0
     var outcomes: [String] = []
-    private let directID = UUID().uuidString
+    private var directID = UUID().uuidString
     var pictures: [String: Data] = [:]
     /// Out: each request fails as a lost connection does.
     var isDown = false
@@ -3727,6 +4634,7 @@ private final class JournalCloud {
             case "check":
                 checks += 1
                 if expireClaim { return try reply(["error": "conversation unavailable"], status: 409) }
+                expireClaim = expiresOnceChecked
                 return try reply(["current": true])
             case "take":
                 takes += 1
@@ -3737,7 +4645,7 @@ private final class JournalCloud {
                 try onFinish?(XCTUnwrap(body as? [String: String]))
                 let state = try XCTUnwrap(body["state"] as? String)
                 outcomes.append(state)
-                return try reply(["receipt": ["id": directID, "state": state]])
+                return try reply(["receipt": ["id": XCTUnwrap(body["id"] as? String), "state": state]])
             default: throw URLError(.badURL)
             }
         }
@@ -3763,6 +4671,7 @@ private final class JournalCloud {
             if losesStartAnswers { throw URLError(.timedOut) }
             return try reply(["task": ["id": id]], status: 201)
         case ("POST", ["tasks", "task_1", "journal"]):
+            if taskDeleted { return try reply(["error": "task not found"], status: 404) }
             let data = try XCTUnwrap(body?["data"] as? [String: Any])
             if losesWaitCloses, data["type"] as? String == "wait.closed" { throw URLError(.networkConnectionLost) }
             let key = try XCTUnwrap(body?["key"] as? String)
