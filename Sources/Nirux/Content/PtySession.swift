@@ -990,9 +990,10 @@ final class PtySession: @unchecked Sendable {
     }
 
     /// Whether the prompt of `front` shows `text` and nothing else, nil for an
-    /// empty one. Codex's isn't read: what it says of itself tells its dialogs.
+    /// empty one. Only Claude's is read: what the others say of themselves
+    /// tells their dialogs.
     func promptShows(_ text: String?, of front: ForegroundProcess) -> Bool {
-        if front.interactiveAgent == .codex { return true }
+        if [.codex, .agy].contains(front.interactiveAgent) { return true }
         guard front.interactiveAgent == .claude, terminalSession.pendingOutputByteCount == 0, let box = claudePromptBox else { return false }
         return text.map(box.holds) ?? box.isEmpty
     }

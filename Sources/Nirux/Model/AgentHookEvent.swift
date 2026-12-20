@@ -605,7 +605,8 @@ enum AgentHookCLI {
         let emitterProcess = ProcessInstance.hookEmitter(for: kind)
         // The space's bricks about a file the agent just opened, for it to
         // read (see KnowledgeHook): never on a PermissionRequest.
-        let knowledge = SpaceKnowledge.hookOutput(kind: kind, payload: raw, environment: env, now: now)
+        var knowledge = SpaceKnowledge.hookOutput(kind: kind, payload: raw, environment: env, now: now)
+        if kind == .agy { knowledge = AgyMessageHook.output(payload: raw, from: emitterProcess, after: knowledge, now: now) }
         guard var event = AgentHookEvent(
             kind: kind,
             payload: raw,
