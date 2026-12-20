@@ -13,13 +13,16 @@ final class PhoneTaskListTests: XCTestCase {
         NoteFiles(root: root, defaults: UserDefaults(suiteName: root.lastPathComponent)!, protection: [])
     }
 
-    func list(device: String = "one", host: String = "example.invalid", storage: NoteFiles? = nil, gone: @escaping (String?) -> Void = { _ in }) throws -> TaskList {
+    func list(
+        device: String = "one", host: String = "example.invalid", storage: NoteFiles? = nil,
+        key: P256.Signing.PrivateKey = .init(), gone: @escaping (String?) -> Void = { _ in }
+    ) throws -> TaskList {
         let phone = NiruxCloud.PairedPhone(.init(
             server: URL(string: "https://\(host)")!, device: device, secret: "unused",
             token: .init(clientID: "test", clientSecret: "test")
         ))
         let token = try JSONDecoder().decode(NiruxCloud.DeviceToken.self, from: Data(#"{"token":"test","expiresAt":"2099-12-10T11:00:00.000Z"}"#.utf8))
-        let link = PhoneLink(phone, key: P256.Signing.PrivateKey(), token: token, transport: { [server] in try await server.answer($0) })
+        let link = PhoneLink(phone, key: key, token: token, transport: { [server] in try await server.answer($0) })
         let list = TaskList(link: link, gone: gone)
         list.notes.restore(phone, in: storage ?? files())
         return list

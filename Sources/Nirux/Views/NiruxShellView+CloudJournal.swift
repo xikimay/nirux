@@ -45,6 +45,7 @@ final class CloudJournalCenter {
     var directServers: Set<URL> = []
     /// Those where a phone can stop a turn (`directInterruptV1`).
     var stopServers: Set<URL> = []
+    var screenServers: Set<URL> = []
     /// A poll can keep a message claimed while Antigravity's hook waits.
     var holdingServers: Set<URL> = []
     /// Those that show Antigravity's threads (`agyThreadsV1`).
@@ -89,6 +90,7 @@ final class CloudJournalCenter {
         presence[server]?.supported = false
         directServers.remove(server)
         stopServers.remove(server)
+        screenServers.remove(server)
         holdingServers.remove(server)
         agyServers.remove(server)
         leads.capabilities[server] = nil
@@ -98,6 +100,7 @@ final class CloudJournalCenter {
 
     /// What `server` does with a task's thread.
     func noteThreads(_ capabilities: NiruxCloudClient.Capabilities, of server: URL) {
+        if capabilities.offersLiveScreen { screenServers.insert(server) } else { screenServers.remove(server) }
         if capabilities.directMessagesV1 == true { directServers.insert(server) } else { directServers.remove(server) }
         if capabilities.directInterruptV1 == true { stopServers.insert(server) } else { stopServers.remove(server) }
         if capabilities.directHoldingV1 == true { holdingServers.insert(server) } else { holdingServers.remove(server) }
@@ -182,6 +185,9 @@ extension NiruxShellView {
         }
         settleRetiringCloudJournals(now: now)
         let client = server.flatMap { cloudJournalClient(for: $0, now: now) }
+        if shown.isEmpty || server.flatMap({ cloudJournalCenter.tokenReads[$0] }) == nil {
+            reconcileScreenLinks(shown.isEmpty ? nil : client)
+        }
         let speaks = server.flatMap { server in client.map { speaksMacTasks(server, client: $0, now: now) } } ?? false
         journalFinalMessages((!shown.isEmpty || !shares.active.isEmpty) && (server.map {
             cloudJournalCenter.turnedDown[$0] == nil && cloudJournalCenter.protocols[$0].map { $0 >= 2 } ?? true
@@ -1184,8 +1190,8 @@ extension NiruxShellView {
             let workspace = try await Self.detached { cwd.map(CloudSnapshot.workspace(in:)) ?? .folder }
             return .started(taskID: try await client.startOnMac(title: NiruxCloud.taskTitle(journal.title), agent: journal.agent, workspace: workspace, key: key))
         case .write(let kept):
-            _ = try await client.append(kept.data, to: taskID, key: kept.key)
-            return .wrote(kept.key)
+            let seq = try await client.append(kept.data, to: taskID, key: kept.key)
+            return .wrote(kept.key, seq: seq)
         case .read(let after):
             let page = try await client.journal(taskID, after: after)
             if let generation = cloudJournal(key)?.leadGeneration {
