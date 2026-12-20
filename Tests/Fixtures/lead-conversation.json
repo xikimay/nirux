@@ -4,7 +4,12 @@
     "phones": true,
     "agentPresence": 1,
     "directMessagesV1": true,
-    "leadConversationV1": true
+    "directInterruptV1": true,
+    "directHoldingV1": true,
+    "agyThreadsV1": true,
+    "leadConversationV1": true,
+    "agyLeadConversationV1": true,
+    "macStartsV1": true
   },
   "legacyProtocol": {
     "version": 7,

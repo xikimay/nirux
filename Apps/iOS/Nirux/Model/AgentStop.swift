@@ -149,7 +149,7 @@ extension TaskList {
         let rows = if visits[task] == nil {
             try await link.call { try await $0.phoneListing() }.tasks
         } else {
-            try await link.call { try await $0.leads() }
+            try await fetchLeads()?.filter(currentLead) ?? []
         }
         return rows.first { $0.id == task }
     }

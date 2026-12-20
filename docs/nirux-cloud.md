@@ -109,7 +109,15 @@ On protocol 7 with `agentPresence: 1`, [iPhone build 7](images/iphone-lead-build
 
 ### Talk to the Lead from one iPhone
 
-Start Claude or Codex in the space’s Lead. On the Mac, open **Space Settings › Defaults › Share Lead thread…**. Check the space and server, select the approved pairing by name and device ID, then choose **Share Thread**. This requires a protocol 7 server with `phones`, `directMessagesV1` and `leadConversationV1` enabled. Each space needs its own approval. The card, task sharing and **Show all my spaces** leave this switch off.
+Start Claude, Codex or Antigravity in the space’s Lead. On the Mac, open **Space Settings › Defaults › Share Lead thread…**. Check the space and server, select the approved pairing by name and device ID, then choose **Share Thread**. This requires a protocol 7 server with `phones`, `directMessagesV1` and `leadConversationV1` enabled. Each space needs its own approval. The card, task sharing and **Show all my spaces** leave this switch off.
+
+You can share Leads from several spaces with the same iPhone, including a space without a repository. For example, sharing a Personal Antigravity Lead leaves a Nirux Codex Lead on that phone.
+
+Antigravity needs a server that also advertises `agyLeadConversationV1` and an updated iPhone app. The updated app requests `GET /leads?agy=1` when the server supports it. Older iPhones, including build 13, keep their Claude and Codex threads through `GET /leads`. Update the iPhone app to open an Antigravity Lead. The `agyThreadsV1` setting for ordinary tasks is independent.
+
+If the Mac hasn’t identified the Antigravity conversation yet, finish a turn on the Mac and try again. A turn in progress when sharing starts stays private. The Mac shares only a completed final reply it can match to a new user submission. If it can’t verify a reply or the privacy filter blocks it, the reason appears under **Share Lead thread…**. You can answer questions in final replies from your iPhone. Antigravity’s interactive dialogs require the Mac.
+
+While Antigravity works, messages for the Lead wait on the server. The Mac checks access before pasting and again before pressing Enter.
 
 The selected pairing sees one starred **Lead** in the space, even with the card enabled. Other pairings can still see the card if you enabled it. The server stores the space, the Lead’s CLI and status, new final replies to user prompts, questions and the phone’s messages, answers and photos. Review what the Lead can access before sharing. A reply can include sensitive information. Mac prompts, earlier turns, terminal history, tool activity and internal notices stay on the Mac.
 

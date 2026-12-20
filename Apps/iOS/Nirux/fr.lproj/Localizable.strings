@@ -13,7 +13,7 @@
 "Status unknown" = "État inconnu";
 "Agent Unavailable" = "Agent indisponible";
 "See shared agents in Sessions." = "Les agents partagés sont dans Sessions.";
-"Requires Claude or Codex. Antigravity (agy) only shows cards.\nChoose one iPhone in Space Settings › Defaults on Mac." = "Claude ou Codex requis. Antigravity (agy) n’affiche que des fiches.\nChoisis un iPhone sur le Mac dans Space Settings › Defaults.";
+"On your Mac, open Space Settings › Defaults and choose Share Lead thread…\nSelect this paired iPhone for this space." = "Sur ton Mac, ouvre Space Settings › Defaults et choisis Share Lead thread…\nSélectionne cet iPhone jumelé pour cet espace.";
 "Stopped. Resume on your Mac." = "Arrêté. Relance-le sur le Mac.";
 "Thread unconfirmed. Check the agent’s terminal on your Mac." = "Fil non confirmé. Vérifie le terminal de l’agent sur le Mac.";
 "%@ threads aren’t available on iPhone. Use the terminal on your Mac." = "Les fils %@ ne sont pas disponibles sur iPhone. Utilise le terminal du Mac.";

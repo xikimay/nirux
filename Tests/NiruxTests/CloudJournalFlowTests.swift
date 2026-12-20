@@ -687,14 +687,17 @@ final class CloudJournalFlowTests: XCTestCase {
             XCTAssertEqual(cloud.started.count, 1)
         }
     }
+}
 
-    private func set(_ control: NSSwitch, _ on: Bool) {
+@MainActor
+private extension XCTestCase {
+    func set(_ control: NSSwitch, _ on: Bool) {
         XCTAssertTrue(control.isEnabled)
         control.state = on ? .on : .off
         control.sendAction(control.action, to: control.target)
     }
 
-    private func withSharedLead(
+    func withSharedLead(
         _ agent: CodingAgent = .claude, command: String? = nil, thread: String = UUID().uuidString.lowercased(),
         beforeSharing: (UIFlowHarness, PtySession) throws -> Void = { _, _ in },
         _ body: (UIFlowHarness, WorkspaceState, ColumnState, JournalCloud, AgentStandIn) throws -> Void
@@ -769,7 +772,9 @@ final class CloudJournalFlowTests: XCTestCase {
             try body(harness, lead, column, cloud, worker)
         }
     }
+}
 
+extension CloudJournalFlowTests {
     func testLeadWaitsForIdleAndRechecksTheClaimBeforeSubmission() throws {
         try withSharedLead { harness, lead, column, cloud, worker in
             let shell = harness.shell
@@ -1186,7 +1191,8 @@ final class CloudJournalFlowTests: XCTestCase {
     }
 
     func testLeadPrivateMessagesAreWithheld() {
-        for text in ["[Nirux] Restart", "NIRUX_LEAD=1", "/Users/test/work", "-----BEGIN PRIVATE KEY-----", "token=abc123456789xyz"] {
+        for text in ["[Nirux] Restart", "[Nirux Mission] A question", "<USER_REQUEST>private", "<ADDITIONAL_METADATA>",
+                     "NIRUX_LEAD=1", "/Users/test/work", "-----BEGIN PRIVATE KEY-----", "token=abc123456789xyz"] {
             XCTAssertNil(NiruxShellView.sharedLeadMessage(text))
         }
         XCTAssertEqual(NiruxShellView.sharedLeadMessage("Ready."), "Ready.")
@@ -4515,7 +4521,353 @@ final class DirectAntigravityFlowTests: XCTestCase {
             return (steps??["injectSteps"] ?? []).compactMap { $0["userMessage"] }
         }
 
+        func bind(_ session: String) throws {
+            let start = try XCTUnwrap(AgentHookEvent(
+                kind: .agy, payload: ["hookEventName": "SessionStart", "conversationId": session, "rootConversationId": session, "cwd": task.cwd],
+                env: ["NIRUX_AGENT_UUID": try XCTUnwrap(column.agentUUID)], now: Date().timeIntervalSince1970, emitterProcess: front.instance
+            ))
+            shell.applyAgentHookEvents([try XCTUnwrap(AgentHookCenter.shared.dispatch(start))])
+        }
+
+        func append(_ steps: [[String: Any]]) throws {
+            let file = try FileHandle(forWritingTo: transcript)
+            defer { try? file.close() }
+            try file.seekToEnd()
+            try file.write(contentsOf: AgyTranscript.file(steps))
+        }
+
         func shows(_ steps: [[String: Any]]) throws { try AgyTranscript.file(steps).write(to: transcript) }
+    }
+
+    private func withPersonalLead(
+        beforeSharing: (Agy, SpaceSettingsDefaultsPane) throws -> Void = { _, _ in },
+        _ body: (Agy, WorkspaceState, JournalCloud) throws -> Void
+    ) throws {
+        try withSharedLead(.codex, beforeSharing: { harness, _ in
+            let store = harness.shell.workspaceStore
+            XCTAssertTrue(store.renameProfile(id: store.activeProfileID, to: "Nirux"))
+        }) { harness, codex, _, other, _ in
+            let shell = harness.shell
+            let space = shell.workspaceStore.createProfile(named: "Personal")
+            shell.changeSpaceDefaults(spaceID: space.id) { $0.leadAgent = .agy }
+            shell.startLead(spaceID: space.id)
+            let lead = try XCTUnwrap(shell.leadWorkspace(inSpace: space.id))
+            XCTAssertTrue(space.anchors.isEmpty)
+            XCTAssertEqual(lead.cwd, harness.home)
+            let column = try XCTUnwrap(lead.leadTerminal)
+            let printer = AgentPrinter(folder: try temporaryFolder("nirux-agy"))
+            let command = try printer.command(named: "agy", printing: Agy.status("idle"))
+            column.launch("exec /bin/zsh -fic " + "(\(command)); source /dev/stdin".shellQuoted, agent: .agy)
+            let pty = try XCTUnwrap(column.pty)
+            harness.waitUntil("Antigravity prompt") {
+                guard let front = pty.foregroundProcess(snapshot: harness.shownReading()), front.name == "agy" else { return false }
+                return pty.programStatus(of: front)?.state == .idle
+            }
+            let front = try XCTUnwrap(pty.foregroundProcess(snapshot: harness.shownReading()))
+            let conversation = UUID().uuidString.lowercased()
+            let transcript = URL(fileURLWithPath: shell.agyTranscript(of: conversation))
+            try FileManager.default.createDirectory(at: transcript.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let cloud = JournalCloud()
+            cloud.version = 7
+            cloud.leads = true
+            cloud.direct = true
+            cloud.supportsPresence = true
+            cloud.leadTask = "task_fiction00002"
+            shell.sideEffects.cloudTransport = { request in
+                try await MainActor.run {
+                    let path = try XCTUnwrap(request.url?.path)
+                    let isCodex = path.hasPrefix("/tasks/\(other.leadTask)/") || path == "/leads/\(other.generation)"
+                    return try (isCodex ? other : cloud).answer(request)
+                }
+            }
+            let agy = Agy(harness: harness, task: lead, column: column, pty: pty, front: front, cloud: cloud, printer: printer,
+                          conversation: conversation, transcript: transcript)
+            shell.showSpaceSettings(profileID: space.id, tab: .defaults)
+            let pane = try XCTUnwrap(shell.spaceSettings).defaults
+            try beforeSharing(agy, pane)
+            try agy.bind(conversation)
+            cloud.agyLeads = true
+            cloud.keepsAgyThreads = false
+            harness.alertMenuChoices = [2]
+            harness.alertResponses = [.alertSecondButtonReturn]
+            set(pane.conversationSwitch, true)
+            harness.waitUntil("Personal Lead approved") { pane.conversationSwitch.state == .on }
+            XCTAssertEqual(harness.alerts.last, "Share the Lead thread in “Personal”?")
+            XCTAssertEqual(harness.alertMenuTitles.last?.count, 3)
+            XCTAssertEqual(cloud.chosen, other.chosen)
+            XCTAssertNotEqual(cloud.generation, other.generation)
+            sync(harness, until: "both Leads offered") { cloud.offered != nil && other.offered != nil }
+            XCTAssertNotEqual(cloud.offered, other.offered)
+            XCTAssertEqual(shell.cloudJournalCenter.leads.active.count, 2)
+            XCTAssertEqual(lead.cloudJournal?.agent, .agy)
+            XCTAssertTrue(cloud.started.isEmpty)
+            XCTAssertNil(shell.persistedState().workspaces.first { $0.id == lead.id }?.cloudJournal)
+            try body(agy, codex, other)
+        }
+    }
+
+    func testPersonalLeadChecksReadinessAndServerBeforeChoosingAPhone() throws {
+        try withPersonalLead(beforeSharing: { agy, pane in
+            let toggle = pane.conversationSwitch
+            self.set(pane.cloudSwitch, true)
+            self.set(pane.profilesSwitch, true)
+            self.set(pane.leadProfileSwitch, true)
+            self.sync(agy.harness, until: "only a card") { agy.cloud.snapshots.last?.count == 1 }
+            XCTAssertNil(agy.task.cloudJournal)
+            XCTAssertEqual(toggle.state, .off)
+            self.set(toggle, true)
+            agy.harness.waitUntil("unidentified conversation") { pane.conversationScope.stringValue.contains("hasn’t identified") }
+            try agy.bind(agy.conversation)
+            agy.cloud.keepsAgyThreads = true
+            self.set(toggle, true)
+            agy.harness.waitUntil("legacy server refusal") { pane.conversationScope.stringValue.contains("Update Nirux Cloud") }
+            let reason = pane.conversationScope.stringValue
+            pane.refreshCloudSwitch()
+            pane.view.layoutSubtreeIfNeeded()
+            XCTAssertEqual(pane.conversationScope.stringValue, reason)
+            XCTAssertGreaterThan(pane.conversationScope.frame.width, 0)
+            XCTAssertGreaterThanOrEqual(pane.conversationScope.frame.height, pane.conversationScope.intrinsicContentSize.height)
+            XCTAssertFalse(agy.cloud.requests.contains("GET /devices"))
+            XCTAssertTrue(agy.harness.alerts.isEmpty)
+            agy.cloud.agyLeads = true
+            agy.harness.alertResponses = [.alertSecondButtonReturn]
+            self.set(toggle, true)
+            agy.harness.waitUntil("no phone selected") { toggle.isEnabled && !agy.harness.alerts.isEmpty }
+            XCTAssertEqual(toggle.state, .off)
+            XCTAssertFalse(agy.cloud.requests.contains("POST /leads"))
+        }) { agy, codex, other in
+            let pane = try XCTUnwrap(agy.shell.spaceSettings).defaults
+            XCTAssertFalse(pane.conversationScope.stringValue.contains("Update Nirux Cloud"))
+            let old = try XCTUnwrap(agy.task.cloudJournal)
+            self.set(pane.conversationSwitch, false)
+            self.sync(agy.harness, until: "Personal withdrawn") { agy.cloud.deletes == 1 && pane.conversationSwitch.isEnabled }
+            XCTAssertNil(agy.shell.leadShare(agy.task, journal: old))
+            XCTAssertEqual(pane.leadProfileSwitch.state, .on)
+            XCTAssertEqual(other.deletes, 0)
+            XCTAssertNotNil(agy.shell.leadShare(codex, journal: try XCTUnwrap(codex.cloudJournal)))
+        }
+    }
+
+    func testPersonalLeadAcceptsPhoneMessagesAndPhotoAnswersOnlyAtRest() throws {
+        try withPersonalLead(beforeSharing: { agy, _ in
+            agy.pty.typePromptFromUser("old prompt\r")
+            try agy.says("working")
+            try agy.shows([AgyTranscript.typed("old prompt"), AgyTranscript.said("old answer")])
+        }) { agy, codex, other in
+            let cloud = agy.cloud
+            cloud.directText = Self.text
+            let polls = cloud.polls
+            poll(agy, until: "still on server") { cloud.polls > polls + 1 }
+            XCTAssertEqual(cloud.takes, 0)
+            XCTAssertEqual(try agy.asksHook(), [])
+            try agy.append([AgyTranscript.said("old turn finished?")])
+            try agy.says("done")
+            poll(agy, until: "delivered to Personal") { cloud.outcomes == ["delivered"] }
+            XCTAssertEqual(cloud.checks, 2)
+            XCTAssertEqual(agy.printer.received.components(separatedBy: Self.text).count, 2)
+            try agy.says("working")
+            poll(agy, until: "agent read it") { cloud.outcomes.last == "active" }
+            try agy.append([
+                AgyTranscript.typed(Self.text), AgyTranscript.said("private update", calling: "run_command", ["CommandLine": "secret"]),
+                AgyTranscript.said("Which notebook should I open?")
+            ])
+            try agy.says("done")
+            poll(agy, until: "question") { cloud.entries.contains { $0.type == "wait.opened" } }
+            let wait = try XCTUnwrap(cloud.digest().question)
+            let image = UUID()
+            let path = "/tasks/\(cloud.leadTask)/images/\(image.uuidString.lowercased())"
+            cloud.pictures[path] = Data([137, 80, 78, 71])
+            let seq = cloud.answer("The blue one", to: wait.id, images: [image])
+            poll(agy, until: "question answered once") { cloud.entries.contains { $0.fields["by"] as? Int == seq } }
+            XCTAssertEqual(cloud.checkedAnswers, [seq, seq])
+            XCTAssertEqual(cloud.requests.filter { $0 == "GET \(path)" }.count, 1)
+            XCTAssertEqual(agy.printer.received.components(separatedBy: "The blue one").count, 2)
+            XCTAssertTrue(agy.printer.received.contains(image.uuidString))
+            try agy.says("working")
+            try agy.append([AgyTranscript.typed("The blue one"), AgyTranscript.said("Opened the blue notebook.")])
+            try agy.says("done")
+            poll(agy, until: "reply") { cloud.entries.contains { $0.fields["text"] as? String == "Opened the blue notebook." } }
+            XCTAssertTrue(cloud.steps.isEmpty)
+            XCTAssertEqual(cloud.entries.compactMap { $0.fields["text"] as? String },
+                           ["Which notebook should I open?", "The blue one", "Opened the blue notebook."])
+            let sent = cloud.bodies.joined()
+            for word in ["old", "private update", "run_command", Self.text, "THOUGHT", "nirux-reply-", agy.conversation] {
+                XCTAssertFalse(sent.contains(word), word)
+            }
+            XCTAssertFalse(other.bodies.joined().contains("notebook"))
+            agy.shell.stopSharingLead(in: codex.profileID)
+            poll(agy, until: "only Codex withdrawn") { other.deletes == 1 }
+            XCTAssertNotNil(agy.shell.leadShare(agy.task, journal: try XCTUnwrap(agy.task.cloudJournal)))
+        }
+    }
+
+    func testPersonalLeadKeepsInternalAndUnfinishedTurnsPrivate() throws {
+        try withPersonalLead { agy, _, _ in
+            let pane = try XCTUnwrap(agy.shell.spaceSettings).defaults
+            agy.pty.typePromptFromUser("Missing reply\r")
+            try agy.says("working")
+            try agy.says("done")
+            poll(agy, until: "unverified reply") { pane.conversationScope.stringValue.contains("couldn’t verify") }
+            pane.refreshCloudSwitch()
+            XCTAssertTrue(pane.conversationScope.stringValue.contains("couldn’t verify"))
+            XCTAssertEqual(pane.conversationSwitch.state, .on)
+            try agy.shows([])
+            let privateTurns: [(input: [String: Any], answer: [String: Any], end: String, internalPrompt: Bool)] = [
+                (AgyTranscript.typed("notice"), AgyTranscript.said("Internal reply?"), "done", true),
+                (AgyTranscript.given("instructions"), AgyTranscript.said("Hook reply?"), "done", false),
+                (AgyTranscript.typed("question"), AgyTranscript.said("Interrupted?"), "idle", false),
+                (AgyTranscript.typed("question"), AgyTranscript.said("Failed?"), "error", false),
+                (AgyTranscript.typed("question"), AgyTranscript.said("Call?", calling: "run_command", ["CommandLine": "ls"]), "done", false),
+                (AgyTranscript.typed("question"), AgyTranscript.said("AKIAIOSFODNN7EXAMPLE\nQuestion?"), "done", false),
+                (AgyTranscript.typed("question"), AgyTranscript.said("<INSTRUCTIONS> Private?"), "done", false)
+            ]
+            for step in privateTurns {
+                agy.pty.sendRaw("question\r", typedByNirux: step.internalPrompt)
+                try agy.says("working")
+                var input = step.input
+                input["created_at"] = Date().formatted(.iso8601)
+                try agy.append([input, step.answer])
+                try agy.says(step.end)
+                agy.shell.syncCloudJournals(snapshot: agy.harness.shownReading())
+            }
+            XCTAssertTrue(pane.conversationScope.stringValue.contains("privacy filter"))
+            agy.pty.typePromptFromUser("local question\r")
+            try agy.says("working")
+            try agy.append([AgyTranscript.typed("local question"), AgyTranscript.said("A new reply.")])
+            try agy.says("done")
+            poll(agy, until: "local question answered") { agy.cloud.entries.contains { $0.fields["text"] as? String == "A new reply." } }
+            XCTAssertFalse(pane.conversationScope.stringValue.contains("privacy filter"))
+            XCTAssertEqual(agy.cloud.entries.compactMap { $0.fields["text"] as? String }, ["A new reply."])
+            XCTAssertTrue(agy.cloud.steps.isEmpty)
+            XCTAssertFalse(agy.cloud.entries.contains { $0.type == "wait.opened" })
+            XCTAssertFalse(agy.cloud.bodies.joined().contains("local question"))
+        }
+    }
+
+    func testPersonalLeadSwitchAndReturnDuringClaimCannotReviveTheGrant() throws {
+        try withPersonalLead { agy, codex, other in
+            let journal = try XCTUnwrap(agy.task.cloudJournal)
+            defer { agy.cloud.onTake = nil }
+            agy.cloud.onTake = {
+                try agy.bind(UUID().uuidString.lowercased())
+                try agy.bind(agy.conversation)
+            }
+            agy.cloud.directText = Self.text
+            poll(agy, until: "the replaced generation revoked") { agy.cloud.deletes == 1 }
+            XCTAssertEqual(agy.cloud.takes, 1)
+            XCTAssertNil(agy.shell.leadShare(agy.task, journal: journal))
+            XCTAssertNil(agy.task.cloudJournal)
+            XCTAssertFalse(agy.isPasted)
+            XCTAssertEqual(try agy.asksHook(), [])
+            XCTAssertNotNil(agy.shell.leadShare(codex, journal: try XCTUnwrap(codex.cloudJournal)))
+            XCTAssertEqual(other.deletes, 0)
+        }
+    }
+
+    func testPersonalLeadRevocationDuringQuestionProofBlocksTheAnswer() throws {
+        try withPersonalLead { agy, _, _ in
+            agy.pty.typePromptFromUser("Review\r")
+            try agy.says("working")
+            try agy.shows([AgyTranscript.typed("Review"), AgyTranscript.said("Which notebook?")])
+            try agy.says("done")
+            poll(agy, until: "question") { agy.cloud.entries.contains { $0.type == "wait.opened" } }
+            let wait = try XCTUnwrap(agy.cloud.digest().question)
+            let space = agy.task.profileID
+            let shell = agy.shell
+            agy.cloud.onCheckAnswer = { [weak shell] in shell?.stopSharingLead(in: space) }
+            let seq = agy.cloud.answer("Never paste", to: wait.id)
+            poll(agy, until: "grant withdrawn") { agy.cloud.deletes == 1 }
+            XCTAssertEqual(agy.cloud.checkedAnswers, [seq])
+            XCTAssertFalse(agy.isPasted)
+            XCTAssertEqual(try agy.asksHook(), [])
+        }
+    }
+
+    func testPersonalLeadCancellationKeepsRemovalBehindCreation() throws {
+        try withPersonalLead { agy, _, _ in
+            let shell = agy.shell
+            let space = agy.task.profileID
+            let pane = try XCTUnwrap(shell.spaceSettings).defaults
+            set(pane.conversationSwitch, false)
+            poll(agy, until: "first withdrawal complete") { pane.conversationSwitch.isEnabled && agy.cloud.deletes == 1 }
+            agy.cloud.leadTask = "task_fiction00003"
+            agy.cloud.onCreate = { [weak shell] in
+                let shell = try XCTUnwrap(shell)
+                shell.stopSharingLead(in: space)
+                shell.settleLeadWithdrawals(now: Date())
+                XCTAssertTrue(shell.cloudJournalCenter.leads.removing.isEmpty)
+            }
+            agy.harness.alertMenuChoices = [1]
+            agy.harness.alertResponses = [.alertSecondButtonReturn]
+            set(pane.conversationSwitch, true)
+            poll(agy, until: "second generation withdrawn") { pane.conversationSwitch.isEnabled && agy.cloud.deletes == 2 }
+            XCTAssertEqual(pane.conversationSwitch.state, .off)
+            XCTAssertTrue(pane.conversationScope.stringValue.contains("Choose the iPhone again"))
+            XCTAssertNil(agy.task.cloudJournal)
+        }
+    }
+
+    func testPersonalLeadExpiredClaimWithholdsEnterAndReportsUncertainty() throws {
+        try withPersonalLead { agy, _, _ in
+            agy.cloud.expiresOnceChecked = true
+            agy.cloud.directText = Self.text
+            poll(agy, until: "claim expired after paste") { agy.cloud.outcomes == ["uncertain"] }
+            XCTAssertEqual(agy.cloud.checks, 2)
+            XCTAssertEqual(agy.cloud.takes, 1)
+            agy.harness.waitUntil("unsent paste") { agy.printer.received.contains(Self.text) }
+            XCTAssertFalse(agy.printer.received.contains("\n"))
+            XCTAssertEqual(try agy.asksHook(), [])
+        }
+    }
+
+    func testPersonalLeadChangingAgentRevokesOnlyThatSpace() throws {
+        try withPersonalLead { agy, codex, other in
+            try agy.says("working")
+            try agy.says("blocked:kind=permission")
+            agy.cloud.directText = Self.text
+            poll(agy, until: "dialog on Mac") { agy.cloud.entries.contains { $0.fields["status"] as? String == "needs-you" } }
+            XCTAssertFalse(agy.cloud.entries.contains { $0.type == "wait.opened" })
+            agy.shell.changeSpaceDefaults(spaceID: agy.task.profileID) { $0.leadAgent = .codex }
+            XCTAssertNil(agy.task.cloudJournal)
+            poll(agy, until: "agent changed") { agy.cloud.deletes == 1 }
+            XCTAssertEqual(agy.cloud.takes, 0)
+            XCTAssertFalse(agy.isPasted)
+            XCTAssertEqual(other.deletes, 0)
+            XCTAssertNotNil(agy.shell.leadShare(codex, journal: try XCTUnwrap(codex.cloudJournal)))
+        }
+    }
+
+    func testPersonalLeadServerDowngradeLeavesCodexActive() throws {
+        try withPersonalLead { agy, codex, other in
+            agy.cloud.agyLeads = false
+            agy.cloud.keepsAgyThreads = true
+            agy.shell.cloudJournalCenter.recheck(Self.server)
+            agy.cloud.directText = Self.text
+            poll(agy, until: "only Antigravity revoked") { agy.cloud.deletes == 1 }
+            let pane = try XCTUnwrap(agy.shell.spaceSettings).defaults
+            pane.refreshConversation()
+            XCTAssertTrue(pane.conversationScope.stringValue.contains("no longer supports Antigravity"))
+            XCTAssertEqual(agy.cloud.takes, 0)
+            XCTAssertFalse(agy.isPasted)
+            XCTAssertEqual(other.deletes, 0)
+            XCTAssertNotNil(agy.shell.leadShare(codex, journal: try XCTUnwrap(codex.cloudJournal)))
+        }
+    }
+
+    func testPersonalLeadExitWithQueuedMessageLeavesNothingForTheHook() throws {
+        try withPersonalLead { agy, codex, _ in
+            try agy.says("working")
+            let polls = agy.cloud.polls
+            agy.cloud.directText = Self.text
+            poll(agy, until: "message still waiting") { agy.cloud.polls > polls + 1 }
+            XCTAssertEqual(kill(agy.front.instance.pid, SIGTERM), 0)
+            agy.harness.waitUntil("Antigravity exited") { !ProcessSnapshot().contains(agy.front.instance) }
+            poll(agy, until: "Personal revoked") { agy.cloud.deletes == 1 }
+            XCTAssertEqual(agy.cloud.takes, 0)
+            XCTAssertEqual(try agy.asksHook(), [])
+            XCTAssertNil(agy.task.cloudJournal)
+            XCTAssertNotNil(agy.shell.leadShare(codex, journal: try XCTUnwrap(codex.cloudJournal)))
+        }
     }
 
     private func withAgy(stops: Bool = false, holding: Bool = false, _ body: (Agy) throws -> Void) throws {
@@ -4871,6 +5223,7 @@ private final class JournalCloud {
     var version = 2
     var supportsPresence = false
     var keepsAgyThreads = false
+    var agyLeads = false
     private(set) var bodies: [String] = []
     private(set) var snapshots: [[NSDictionary]] = []
     private(set) var journalOnly: [String] = []
@@ -4887,6 +5240,7 @@ private final class JournalCloud {
     var expiresOnceChecked = false
     var checkedAnswers: [Int] = []
     var onCheckAnswer: (() throws -> Void)?
+    var onCreate: (() throws -> Void)?
     var leadTask = "task_fiction00001"
     var direct = false
     var mode: String?
@@ -4993,6 +5347,7 @@ private final class JournalCloud {
                     Entry(seq: 3, type: "task.role", fields: ["role": ["kind": "lead"]]),
                     Entry(seq: 4, type: "side.speaks", fields: ["side": "mac", "protocol": 7])
                 ]
+                try onCreate?()
                 return try reply(["id": leadTask, "title": "Lead", "owner": "mac", "wanted": "mac",
                                   "status": "idle", "space": space, "agent": try XCTUnwrap(body["agent"]), "role": ["kind": "lead"], "leadConversationV1": scope], status: 201)
             case ("DELETE", _) where parts.first == "leads":
@@ -5075,7 +5430,8 @@ private final class JournalCloud {
         case ("GET", ["protocol"]):
             let agy = keepsAgyThreads ? ["agyThreadsV1": true] : [:]
             return try reply(["version": version, "phones": leads, "agentPresence": supportsPresence ? 1 : 0, "directMessagesV1": direct,
-                              "directInterruptV1": stops, "directHoldingV1": supportsHolding, "leadConversationV1": leads].merging(agy) { $1 })
+                              "directInterruptV1": stops, "directHoldingV1": supportsHolding, "leadConversationV1": leads,
+                              "agyLeadConversationV1": agyLeads].merging(agy) { $1 })
         case ("PUT", _) where parts.first == "agents":
             let secret = try XCTUnwrap(body?["secret"] as? String)
             let source = try XCTUnwrap(parts.last)

@@ -406,8 +406,8 @@ extension NiruxShellView {
             guard let share = leadShare(task, journal: journal), !sideEffects.sharesTerminalInput(snapshot, front.instance) else { return nil }
             if let answer {
                 guard share.question == answer.stop,
-                      let turn = cloudTurnEnd(of: column, pty: pty, foreground: front, snapshot: snapshot),
-                      Self.cloudTurnStop(turn.at) == answer.stop else { return nil }
+                      let turn = leadTurnEnd(of: column, pty: pty, foreground: front, snapshot: snapshot),
+                      Self.cloudTurnStop(turn) == answer.stop else { return nil }
             }
         }
         let now = Date().timeIntervalSince1970
@@ -432,7 +432,9 @@ extension NiruxShellView {
             }
         case .agy?:
             let refusal = pty.missionPromptRefusal(runningSince: now, snapshot: snapshot, agent: .agy)
-            guard refusal == .working || refusal == nil && !sideEffects.sharesTerminalInput(snapshot, front.instance) else { return nil }
+            // The hook can claim a letter later without rechecking the Lead grant. Keep it on the server until idle.
+            let takesHook = refusal == .working && journal.leadGeneration == nil && !task.isLead
+            guard takesHook || refusal == nil && !sideEffects.sharesTerminalInput(snapshot, front.instance) else { return nil }
             return DirectPrompt(
                 column: column, pty: pty, foreground: front, snapshot: snapshot, isMidTurn: refusal != nil, isStopped: false, rollout: nil
             )
@@ -565,8 +567,8 @@ extension NiruxShellView {
             case .answer(_, _, let answer):
                 guard share.withdrawal.lastAnswer == answer.seq, share.question == answer.stop,
                       task.cloudJournal?.line.runner?.toGive.first == answer,
-                      let end = cloudTurnEnd(of: column, pty: pty, foreground: front, snapshot: snapshot),
-                      Self.cloudTurnStop(end.at) == answer.stop else { return false }
+                      let end = leadTurnEnd(of: column, pty: pty, foreground: front, snapshot: snapshot),
+                      Self.cloudTurnStop(end) == answer.stop else { return false }
             }
             return true
         }

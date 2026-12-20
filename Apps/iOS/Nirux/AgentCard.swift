@@ -49,8 +49,8 @@ struct AgentCard: View {
     private var reason: LocalizedStringKey {
         if card.isLead {
             return """
-                Requires Claude or Codex. Antigravity (agy) only shows cards.
-                Choose one iPhone in Space Settings › Defaults on Mac.
+                On your Mac, open Space Settings › Defaults and choose Share Lead thread…
+                Select this paired iPhone for this space.
                 """
         }
         if activity == .stopped { return "Stopped. Resume on your Mac." }
