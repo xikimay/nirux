@@ -318,7 +318,7 @@ extension NiruxShellView {
 
     /// Nirux's Esc of `sentAt` ended the turn in `column`, with no Stop: a
     /// wake's turn is over with it, and the Mission messages waiting go in.
-    private func turnInterrupted(in column: ColumnState, at sentAt: Date) {
+    func turnInterrupted(in column: ColumnState, at sentAt: Date) {
         wakeTurnStopped(in: column, at: sentAt.timeIntervalSince1970)
         typeMissionMessages()
     }

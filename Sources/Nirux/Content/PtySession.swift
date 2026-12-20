@@ -155,9 +155,9 @@ final class PtySession: @unchecked Sendable {
 
     /// The same, in a turn whose prompt no hook told.
     func pressEsc(keepingInFront process: ProcessInstance) -> Bool {
-        let rests = saidRests
+        let turn = (rests: saidRests, endedAt: agentLastTurnEndedAt)
         guard press(0x1B, keepingInFront: process) else { return false }
-        escRests = rests
+        escTurn = turn
         state.machine.noteUserInput(now: state.now)
         state.machine.noteInterruptSent(now: state.now.timeIntervalSince1970)
         return true
@@ -176,8 +176,11 @@ final class PtySession: @unchecked Sendable {
         state.machine.noteInterrupted(promptAt: promptAt, now: state.now.timeIntervalSince1970)
     }
 
-    /// See `AgentStatusMachine.noteCodexStopped`.
-    func noteCodexStopped() { state.machine.noteCodexStopped(now: state.now.timeIntervalSince1970) }
+    /// Codex stopped at Nirux's Esc, and `goesOn` with a message it held:
+    /// that turn may be stopped too.
+    func noteCodexStopped(goesOn: Bool) {
+        if goesOn { escTurn = nil } else { state.machine.noteCodexStopped(now: state.now.timeIntervalSince1970) }
+    }
 
     var agentLastPromptAt: TimeInterval? { state.machine.lastPromptAt }
     /// When a key or paste last reached the terminal.
@@ -950,8 +953,8 @@ final class PtySession: @unchecked Sendable {
     }
 
     private var saidRests: Int { state.said.withLock { $0.rests } }
-    /// `saidRests` when Nirux last pressed Esc: the same in the turn it went into.
-    private var escRests: Int?
+    /// What Nirux's last Esc found: the same in the turn it went into.
+    private var escTurn: (rests: Int, endedAt: TimeInterval)?
 
     /// A turn, told from the one before and the next: none of it moves while
     /// it runs.
@@ -969,7 +972,7 @@ final class PtySession: @unchecked Sendable {
         case .claude:
             readTranscriptPrompts()
             guard [nil, .dialog].contains(state.machine.stopRefusal(foreground: front)) else { return nil }
-        case .codex where escRests != saidRests: break
+        case .codex where escTurn?.rests != saidRests: break
         default: return nil
         }
         return TurnMark(process: front.instance, rests: saidRests, endedAt: agentLastTurnEndedAt, interruptedAt: agentTurnInterruptedAt)
@@ -985,7 +988,7 @@ final class PtySession: @unchecked Sendable {
     /// ended: the Esc of `time` came before its first word.
     func gavePromptBack(since time: TimeInterval) -> Bool {
         let report = state.said.withLock { $0.reports[.claude] }
-        return report?.status.state == .idle && (report?.at ?? 0) >= time && agentLastTurnEndedAt < time
+        return report?.status.state == .idle && (report?.at ?? 0) >= time && agentLastTurnEndedAt == escTurn?.endedAt
             && claudePromptBox?.isEmpty == false
     }
 

@@ -32,10 +32,11 @@ extension NiruxShellView {
                     guard pty.stoppableTurn(of: front) == turn else { return (.refused, .turnOver) }
                     guard !sideEffects.sharesTerminalInput(snapshot, front.instance) else { return (.refused, nil) }
                     return await pressStop(column, pty, front, snapshot: snapshot, binding: binding)
+                        ?? (.refused, away(turn.process, from: task, snapshot: readsProcesses()))
                 }
                 refusal = nil
             } else {
-                refusal = .agentGone
+                refusal = away(turn.process, from: task, snapshot: snapshot)
             }
             guard Date() < until else { break }
             try? await Task.sleep(for: .milliseconds(20))
@@ -43,24 +44,34 @@ extension NiruxShellView {
         return (.refused, refusal)
     }
 
+    /// `.agentGone` unless `agent` is still in front: then its terminal was only busy.
+    private func away(_ agent: ProcessInstance, from task: WorkspaceState, snapshot: ProcessSnapshot) -> NiruxCloud.DirectReason? {
+        guard case .foreground(_, _, let front)? = cloudAgent(in: task, snapshot: snapshot), front.instance == agent else { return .agentGone }
+        return nil
+    }
+
+    /// nil when the Esc didn't go in.
     private func pressStop(
         _ column: ColumnState, _ pty: PtySession, _ front: ForegroundProcess, snapshot: ProcessSnapshot, binding: CloudJournal.Conversation
-    ) async -> StopOutcome {
+    ) async -> StopOutcome? {
         let endedAt = pty.agentLastTurnEndedAt
         let sentAt = Date()
         let outcome: StopOutcome
         if front.interactiveAgent == .codex {
             var reader = codexRollout(of: binding, heldBy: front.instance, in: snapshot).map { CodexTurnReader(path: $0, tailBytes: 1) }
             _ = reader?.readAppended()
-            guard pty.pressEsc(keepingInFront: front.instance) else { return (.refused, .agentGone) }
+            guard pty.pressEsc(keepingInFront: front.instance) else { return nil }
             guard let reader else { return (.uncertain, nil) }
             outcome = await codexStopped(reader)
-            if outcome == (.interrupted, nil) { pty.noteCodexStopped() }
+            if outcome.state == .interrupted {
+                pty.noteCodexStopped(goesOn: outcome.reason == .resumed)
+                turnInterrupted(in: column, at: sentAt)
+            }
         } else {
             let transcript = column.claudeTranscript.flatMap { $0.process == front.instance ? $0.follower.path : nil }
             let offset = transcript.map(TranscriptLastMessage.size(of:)) ?? 0
             let promptAt = pty.agentLastPromptAt
-            guard pty.pressEsc(keepingInFront: front.instance) else { return (.refused, .agentGone) }
+            guard pty.pressEsc(keepingInFront: front.instance) else { return nil }
             guard let transcript, let promptAt else { return (.uncertain, nil) }
             outcome = await claudeStopped(
                 SentInterrupt(column: column, pty: pty, transcript: transcript, offset: offset, sentAt: sentAt, promptAt: promptAt)

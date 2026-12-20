@@ -46,9 +46,11 @@ final class DirectMailbox {
     var resuming: Resume?
     private var turn: (id: UUID, mark: PtySession.TurnMark)?
 
-    /// The name a phone knows the turn of `mark` by: another turn, another name.
+    /// The name a phone knows the turn of `mark` by: another turn, another
+    /// name. One look may not find it: it keeps its name.
     func name(of mark: PtySession.TurnMark?) -> UUID? {
-        if mark != turn?.mark { turn = mark.map { (UUID(), $0) } }
+        guard let mark else { return nil }
+        if mark != turn?.mark { turn = (UUID(), mark) }
         return turn?.id
     }
 

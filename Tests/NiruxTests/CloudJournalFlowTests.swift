@@ -3789,6 +3789,10 @@ final class DirectMidTurnFlowTests: XCTestCase {
     func testAStopEndsTheTurnItNames() throws {
         try withClaudeAtWork { turn in
             let name = try XCTUnwrap(offeredTurn(turn, "its turn"))
+            let shares = turn.shell.sideEffects.sharesTerminalInput
+            turn.shell.sideEffects.sharesTerminalInput = { _, _ in true }
+            XCTAssertNil(offeredTurn(turn, "a tool reads the terminal"))
+            turn.shell.sideEffects.sharesTerminalInput = shares
             XCTAssertEqual(offeredTurn(turn, "the same turn"), name)
             turn.cloud.losesStopOutcome = true
             try checkStop(turn, "at work", "interrupted") {
@@ -3861,6 +3865,12 @@ final class DirectMidTurnFlowTests: XCTestCase {
             }
             try say(WorkingClaude.working, turn)
             try start(turn)
+            try checkStop(turn, "the same, a draft in its box", "refused turn-over") {
+                try self.say(WorkingClaude.idle + WorkingClaude.screen("my draft"), turn)
+                try self.hook(.stop, of: turn.column, in: turn.shell, at: turn.pty.agentTurnInterruptedAt - 0.01)
+            }
+            try say(WorkingClaude.working + WorkingClaude.screen(), turn)
+            try start(turn)
             try checkStop(turn, "before its first word", "interrupted returned") {
                 try self.say(WorkingClaude.idle + WorkingClaude.screen("Clean up"), turn)
             }
@@ -3883,8 +3893,12 @@ final class DirectMidTurnFlowTests: XCTestCase {
             cloud.onStopTaken = { try self.say(WorkingClaude.blocked, turn) }
             try checkStop(turn, "a dialog", "refused question", atEsc: nil)
             try checkStop(turn, "still that dialog", "refused question", atEsc: nil)
-            cloud.onStopTaken = { try self.hook(.stop, of: turn.column, in: turn.shell) }
+            let line = try XCTUnwrap(turn.task.cloudJournal?.line.key)
+            cloud.onStopTaken = { turn.shell.cloudJournalCenter.pasting.insert(line) }
             try say(WorkingClaude.working, turn)
+            try checkStop(turn, "a paste on its way", "refused", atEsc: nil)
+            turn.shell.cloudJournalCenter.pasting.remove(line)
+            cloud.onStopTaken = { try self.hook(.stop, of: turn.column, in: turn.shell) }
             try checkStop(turn, "its turn over", "refused turn-over", atEsc: nil)
             cloud.onStopTaken = { XCTAssertEqual(kill(turn.front.instance.pid, SIGSTOP), 0) }
             try start(turn)
@@ -4186,7 +4200,8 @@ final class DirectMidTurnFlowTests: XCTestCase {
                                       (["task_complete"], "refused turn-over")] {
                 try checkStop(turn, events.joined(separator: ", "), outcome) {
                     for event in events { try rollout.append(events: event) }
-                    try self.say(Self.codex("state=idle") + Self.codex("state=working"), turn)
+                    // Gone on at once, it may never say that it rested.
+                    if !outcome.hasSuffix("resumed") { try self.say(Self.codex("state=idle") + Self.codex("state=working"), turn) }
                 }
             }
             defer { turn.cloud.onStopTaken = nil }
@@ -4210,7 +4225,9 @@ final class DirectMidTurnFlowTests: XCTestCase {
                 try rollout.append(events: "turn_aborted")
                 try self.say(idle, turn)
             }
+            turn.column.wakeWent(at: Date().timeIntervalSince1970)
             try checkStop(turn, "at work", "interrupted", atEsc: stops)
+            XCTAssertNil(turn.column.wakeTurn, "a wake’s turn is over")
             cloud.directText = Self.text
             poll(turn, until: "typed") { cloud.outcomes.last == "delivered" }
             turn.harness.waitUntil("its Enter") { turn.received.hasSuffix("\u{1B}[200~\(Self.text) \u{1B}[201~\n") }
