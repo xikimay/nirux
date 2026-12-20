@@ -66,11 +66,15 @@ final class ClaudeProgramStatusTests: XCTestCase {
             var seen: [String] = []
             try UIFlowHarness.run { harness in
                 let claude = try start("claude", in: harness)
+                // A refresh of the sidebar takes an alert in the focused column as seen.
+                try XCTUnwrap(harness.shell.activeWorkspace).focusedIndex = 0
                 var alerts: [AgentAttentionReason?] = []
                 claude.column.onAgentAttention = { alerts.append($0) }
                 let uuid = try XCTUnwrap(claude.column.agentUUID)
                 let resolution = try XCTUnwrap(harness.shell.resolveAgentColumn(uuid: uuid))
                 @MainActor func note(_ moment: String) {
+                    // The harness's own refreshes come whenever its git reads end.
+                    harness.shell.updateSidebar()
                     let refusal = claude.pty.missionPromptRefusal(runningSince: Date().timeIntervalSince1970, snapshot: ProcessSnapshot())
                     seen.append("\(moment): \(claude.pty.cachedAgentState) \(String(describing: claude.pty.pendingAgentDialog?.reason)) "
                         + "\(String(describing: refusal)) \(String(describing: claude.pty.programStatus(of: claude.front))) \(alerts)")
