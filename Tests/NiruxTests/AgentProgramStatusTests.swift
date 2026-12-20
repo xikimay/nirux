@@ -1,6 +1,12 @@
 import XCTest
 @testable import Nirux
 
+extension AgentProgramStatus.Scanner {
+    mutating func statuses(in chunk: String) -> [AgentProgramStatus] {
+        payloads(in: chunk).compactMap(AgentProgramStatus.parse)
+    }
+}
+
 /// Antigravity's and Codex's status through OSC 7501, as agy 1.5.12 and
 /// codex 0.167 sent it when probed.
 final class AgentProgramStatusTests: XCTestCase {
@@ -14,18 +20,20 @@ final class AgentProgramStatusTests: XCTestCase {
 
     // MARK: - Reading
 
-    func testSequencesAreReadForAntigravityAndCodexOnly() {
+    func testSequencesAreReadForTheAgentsThatSendThem() {
         var scanner = AgentProgramStatus.Scanner()
         let output = "text\u{1b}]7501;state=blocked:kind=permission:app=antigravity:msg=QXBwcm92ZSBCYXNoOiBlY2hvIG5pcnV4LXByb2Jl\u{07}more"
             + "\u{1b}]7501;state=done:app=antigravity:msg=b2s=\u{1b}\\"
-            + "\u{1b}]7501;state=working:app=claude-code\u{07}\u{1b}]7501;?\u{07}\u{1b}]7501;state=thinking:app=antigravity\u{07}"
+            + "\u{1b}]7501;state=working:app=claude-code\u{07}\u{1b}]7501;state=working:id=a1:title=Explore\u{07}\u{1b}]7501;state=working:app=other\u{07}\u{1b}]7501;state=thinking:app=antigravity\u{07}"
             + "\u{1b}]7501;state=done:app=codex\u{1b}\\"
         XCTAssertEqual(scanner.statuses(in: output), [
             status(.blocked, kind: "permission", "Approve Bash: echo nirux-probe"),
             status(.done, "ok"),
+            status(.working, agent: .claude),
             status(.done, agent: .codex)
         ])
         XCTAssertFalse(scanner.isWaiting)
+        XCTAssertEqual(scanner.payloads(in: "\u{1b}]7501;?\u{07}\u{1b}[c"), [AgentProgramStatus.query])
     }
 
     func testASequenceCutBetweenTwoReadsIsReadWhole() {
