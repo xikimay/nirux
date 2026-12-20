@@ -2300,6 +2300,31 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
         }
     }
 
+    /// Something came between the paste and its Enter: the answer stays in the
+    /// box, given, and the user is told.
+    func testAnAnswerLeftUnsentInTheBoxIsSaid() throws {
+        for interrupted in [true, false] {
+            try withClaudeTask { harness, task, cloud, worker in
+                let shell = harness.shell
+                let wait = try question(in: task, harness, cloud)
+                let writer = shell.sideEffects.pasteCloudAnswer
+                shell.sideEffects.pasteCloudAnswer = { pty, bytes, owner, done in
+                    writer(pty, bytes, owner) { result, typedAt in
+                        if interrupted { pty.sendRaw("x") }
+                        done(result, typedAt)
+                    }
+                }
+                let answer = cloud.answer("Renew it", to: wait)
+                sync(harness, until: "given") { cloud.entries.contains { $0.type == "wait.closed" && $0.fields["by"] as? Int == answer } }
+                harness.waitUntil("all of it read") { worker.input.hasSuffix(interrupted ? "\u{1B}[201~x" : "\u{1B}[201~\n") }
+                XCTAssertEqual(
+                    shell.toast?.message,
+                    interrupted ? "The answer from Nirux Cloud is in the prompt of “\(task.title)”, unsent: send it from there" : nil
+                )
+            }
+        }
+    }
+
     private func showClaudesOffer(in task: WorkspaceState, _ harness: UIFlowHarness) throws -> PtySession {
         let pty = try XCTUnwrap(task.columns.first?.pty)
         try RecordedClaudeScreen.named("offer narrow 28").show(on: pty)
@@ -2336,8 +2361,9 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             shell.pasteCloudAnswer(CloudAnswerLink(journal: journal, sequence: first))
             XCTAssertEqual(task.cloudJournal?.line.runner?.toGive.first?.seq, second)
             shell.pasteCloudAnswer(CloudAnswerLink(journal: journal, sequence: second))
-            harness.waitUntil("the clicked answer typed") { worker.input.contains("New answer") }
+            harness.waitUntil("the clicked answer typed") { worker.input.contains("New answer") && shell.cloudJournalCenter.pasting.isEmpty }
             XCTAssertFalse(worker.input.contains("Old answer"))
+            XCTAssertNil(shell.toast, "a click leaves Enter to the user")
         }
     }
 
