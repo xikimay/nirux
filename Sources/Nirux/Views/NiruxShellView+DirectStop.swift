@@ -1,0 +1,100 @@
+import Foundation
+import NiruxCore
+
+/// A Stop asked from a phone: one Esc, into the turn it names and no other.
+extension NiruxShellView {
+    typealias StopOutcome = (state: NiruxCloud.DirectInterrupt.State, reason: NiruxCloud.DirectReason?)
+
+    /// How long what the agent wrote and its hooks may take to be read before the Esc.
+    private static let stopPatience: TimeInterval = 1
+    /// How long Codex may take to write that its turn is over.
+    private static let codexStopPatience: TimeInterval = 4
+    /// Codex starts on a message it held 4 ms after it stops (0.178).
+    private static let codexResumeDelay: TimeInterval = 0.2
+
+    /// Presses Esc in `turn` if it still runs, with no dialog for the Esc to
+    /// answer, and reads from the agent itself what that did.
+    func stopTurn(
+        _ turn: PtySession.TurnMark, in task: WorkspaceState, journal: CloudJournal, binding: CloudJournal.Conversation
+    ) async -> StopOutcome {
+        let until = Date().addingTimeInterval(Self.stopPatience)
+        var refusal: NiruxCloud.DirectReason?
+        while directAllowed(task, journal: journal) {
+            let hooksRead = hooksReadBeforeTyping()
+            let snapshot = readsProcesses()
+            if let (column, pty, front) = directAgent(task, binding: binding, process: turn.process, snapshot: snapshot) {
+                // Nothing runs between this look and the Esc.
+                if hooksRead, pty.readWritten() {
+                    if pty.showsDialog(front) { return (.refused, .question) }
+                    guard pty.stoppableTurn(of: front) == turn else { return (.refused, .turnOver) }
+                    guard !sideEffects.sharesTerminalInput(snapshot, front.instance) else { return (.refused, nil) }
+                    return await pressStop(column, pty, front, snapshot: snapshot, binding: binding)
+                }
+                refusal = nil
+            } else {
+                refusal = .agentGone
+            }
+            guard Date() < until else { break }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return (.refused, refusal)
+    }
+
+    private func pressStop(
+        _ column: ColumnState, _ pty: PtySession, _ front: ForegroundProcess, snapshot: ProcessSnapshot, binding: CloudJournal.Conversation
+    ) async -> StopOutcome {
+        let endedAt = pty.agentLastTurnEndedAt
+        let sentAt = Date()
+        let outcome: StopOutcome
+        if front.interactiveAgent == .codex {
+            var reader = codexRollout(of: binding, heldBy: front.instance, in: snapshot).map { CodexTurnReader(path: $0, tailBytes: 1) }
+            _ = reader?.readAppended()
+            guard pty.pressEsc(keepingInFront: front.instance) else { return (.refused, .agentGone) }
+            guard let reader else { return (.uncertain, nil) }
+            outcome = await codexStopped(reader)
+        } else {
+            let transcript = column.claudeTranscript.flatMap { $0.process == front.instance ? $0.follower.path : nil }
+            let offset = transcript.map(TranscriptLastMessage.size(of:)) ?? 0
+            let promptAt = pty.agentLastPromptAt
+            guard pty.pressEsc(keepingInFront: front.instance) else { return (.refused, .agentGone) }
+            guard let transcript, let promptAt else { return (.uncertain, nil) }
+            outcome = await claudeStopped(
+                SentInterrupt(column: column, pty: pty, transcript: transcript, offset: offset, sentAt: sentAt, promptAt: promptAt)
+            )
+        }
+        // Its end crossed the Esc, which then found an empty prompt.
+        if outcome.state == .uncertain, pty.agentLastTurnEndedAt != endedAt { return (.refused, .turnOver) }
+        return outcome
+    }
+
+    private func claudeStopped(_ esc: SentInterrupt) async -> StopOutcome {
+        let (progress, report) = AsyncStream.makeStream(of: InterruptProgress.self)
+        followInterrupt(esc) { step, _ in report.yield(step) }
+        for await step in progress {
+            switch step {
+            case .interrupted: return (.interrupted, nil)
+            case .superseded: return (.interrupted, .resumed)
+            case .promptGivenBack: return (.interrupted, .returned)
+            case .notShownYet, .ignored, .columnClosed, .terminalRestarted: return (.uncertain, nil)
+            }
+        }
+        return (.uncertain, nil)
+    }
+
+    private func codexStopped(_ reader: CodexTurnReader) async -> StopOutcome {
+        var reader = reader
+        var until = Date().addingTimeInterval(Self.codexStopPatience)
+        var stopped = false
+        while Date() < until {
+            try? await Task.sleep(for: .milliseconds(50))
+            _ = reader.readAppended(budget: Self.cloudStepBudget)
+            if reader.parser.wasStopped == false { return (.refused, .turnOver) }
+            if reader.parser.wasStopped == true, reader.parser.startedAgain { return (.interrupted, .resumed) }
+            if reader.parser.wasStopped == true, !stopped {
+                stopped = true
+                until = Date().addingTimeInterval(Self.codexResumeDelay)
+            }
+        }
+        return stopped ? (.interrupted, nil) : (.uncertain, nil)
+    }
+}

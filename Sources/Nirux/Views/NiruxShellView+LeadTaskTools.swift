@@ -805,6 +805,9 @@ extension NiruxShellView {
                 answer("Esc went to “\(title)”, but its conversation shows no interrupt yet: call list_tasks before telling it more.", true)
             case .superseded:
                 answer("Esc stopped “\(title)”'s turn, but a new prompt went in since: it works on that one now.", false)
+            case .promptGivenBack:
+                answer("Esc stopped “\(title)”'s turn before its first word: its prompt is back in its box, and your next message "
+                    + "would join it. Ask the user.", true)
             case .interrupted:
                 let waiting = MissionStore.shared.pendingPromptDeliveries().contains { delivery in
                     delivery.mission.childWorkspaceID == taskID && !Self.goesToParent(delivery.event)

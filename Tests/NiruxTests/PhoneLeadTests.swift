@@ -60,7 +60,7 @@ final class PhoneLeadTests: XCTestCase {
         cloud.wrongSource = nil
         let scope = try XCTUnwrap(NiruxCloud.LeadScope(row, device: device))
         let bound = mac.forLead(scope, secret: secret) {}
-        let head = try await bound.directHead(task, line: line, offering: .init(target: target, mode: .send))
+        let head = try await bound.directMail(task, line: line, offering: .init(target: target, mode: .send)).head
         let message = try XCTUnwrap(head)
         let granted = try await bound.takeDirect(message, in: task, line: line)
         XCTAssertTrue(granted)

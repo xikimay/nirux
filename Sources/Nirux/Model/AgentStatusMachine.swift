@@ -102,7 +102,7 @@ struct AgentStatusMachine {
     /// turn that fails lists nothing, so after one it may be over.
     private(set) var hasBackgroundWork = false
     /// Claude's last main-thread turn end (Stop, StopFailure).
-    private var mainTurnEndedAt: TimeInterval = 0
+    private(set) var mainTurnEndedAt: TimeInterval = 0
     /// A Stop hook kept a turn of this conversation going after its Stop
     /// (a review gate). Nothing tells a Stop that such a hook is about to
     /// block from one that ends the turn: Claude only moves again seconds
@@ -182,7 +182,7 @@ struct AgentStatusMachine {
     private(set) var lastPromptByUserAt: TimeInterval?
     /// When Claude read the prompts that opened its last turns, and those the
     /// user sent into them. One sent during a turn's last answer opens the next.
-    private var promptsRead: [(at: TimeInterval, sentByUserAt: TimeInterval?)] = []
+    private(set) var promptsRead: [(at: TimeInterval, sentByUserAt: TimeInterval?)] = []
     private(set) var lastPromptByNiruxAt: TimeInterval?
     /// The Enters Nirux pressed after a message it typed, newest last (a
     /// few).

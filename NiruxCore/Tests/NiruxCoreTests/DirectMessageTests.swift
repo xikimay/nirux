@@ -151,12 +151,42 @@ struct DirectMessageTests {
             }
             return (Data(#"{"receipt":{"id":"\#(id)","state":"claimed"}}"#.utf8), response)
         }
-        #expect(try await client.directHead(task, line: line, offering: nil) == nil)
-        #expect(try await client.directHead(task, line: line, offering: target) == message)
+        #expect(try await client.directMail(task, line: line, offering: nil) == .init(head: nil, stop: nil))
+        #expect(try await client.directMail(task, line: line, offering: target).head == message)
         await #expect(throws: NiruxCloudClient.Failure.self) {
-            _ = try await client.directHead(task, line: line, offering: .init(target: UUID(), mode: .send))
+            _ = try await client.directMail(task, line: line, offering: .init(target: UUID(), mode: .send))
         }
         #expect(try await !client.takeDirect(message, in: task, line: line))
+    }
+
+    @Test func theMacTakesAStopOnlyForTheTurnItOffers() async throws {
+        let (stop, turn, line) = (UUID(), UUID(), UUID())
+        let target = NiruxCloud.DirectTarget(target: UUID(), mode: .send)
+        var granted = true
+        func mac() -> NiruxCloudClient {
+            let granted = granted
+            return NiruxCloudClient(server: URL(string: "https://example.invalid")!, token: .init(clientID: "", clientSecret: "")) { request in
+                let body = try #require(JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any])
+                let answer = switch body["type"] as? String {
+                case "poll": #"{"interrupt":{"id":"\#(stop)","turn":"\#(turn)"}}"#
+                case "take-interrupt" where granted: #"{"granted":true,"receipt":{"id":"\#(stop)","state":"claimed"}}"#
+                case "take-interrupt": #"{"receipt":{"id":"\#(stop)","state":"expired"}}"#
+                default: #"{"receipt":{"id":"\#(stop)","state":"\#(body["state"] ?? "")","reason":"\#(body["reason"] ?? "")"}}"#
+                }
+                #expect(body["type"] as? String != "poll" || body["turn"] as? String == turn.uuidString)
+                let url = try #require(request.url)
+                return (Data(answer.utf8), try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)))
+            }
+        }
+        let mail = try await mac().directMail("task_0123456789", line: line, offering: target, turn: turn)
+        let asked = try #require(mail.stop)
+        #expect(asked.id == stop && mail.head == nil)
+        #expect(try await mac().takeInterrupt(asked, in: "task_0123456789", line: line))
+        try await mac().finishInterrupt(.init(stop, .interrupted, .resumed), in: "task_0123456789", line: line)
+        granted = false
+        #expect(try await !mac().takeInterrupt(asked, in: "task_0123456789", line: line))
+        let features = #"{"version":7,"directInterruptV1":true}"#
+        #expect(try JSONDecoder().decode(NiruxCloudClient.Capabilities.self, from: Data(features.utf8)).directInterruptV1 == true)
     }
 
     @Test func aStopNamesTheTurnTheTaskShowsAndReadsNewerAnswers() async throws {
