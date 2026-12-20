@@ -19,9 +19,7 @@ struct ClaudePromptScreen: Equatable {
     /// prompt box nor an offer. Only Claude Code draws from the first column:
     /// what it and the user write, rules included, is indented.
     init?(_ screen: String) {
-        // By bytes: several times faster than by characters, on the main thread.
-        let rows = screen.utf8.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false).map(Substring.init)
-        let rules = rows.indices.filter { Self.isRule(rows[$0]) }
+        let (rows, rules) = Self.rows(of: screen)
         let boxTops = rules.filter { rows[safe: $0 + 1]?.hasPrefix("❯") == true }
         // The status line lies under these.
         let boxBottoms = boxTops.compactMap { top in rules.first { $0 > top } }
@@ -29,6 +27,13 @@ struct ClaudePromptScreen: Equatable {
             !boxBottoms.contains(rule) && rows[(rule + 1)...].prefix(while: Self.isIndented).contains(where: Self.isPickedOption)
         }
         guard showsOffer || !boxTops.isEmpty else { return nil }
+    }
+
+    /// Its rows, and which are Claude Code's own rules.
+    fileprivate static func rows(of screen: String) -> (rows: [Substring], rules: [Int]) {
+        // By bytes: several times faster than by characters, on the main thread.
+        let rows = screen.utf8.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false).map(Substring.init)
+        return (rows, rows.indices.filter { isRule(rows[$0]) })
     }
 
     /// Across the screen, the session's name near its end if it has one.
@@ -43,4 +48,40 @@ struct ClaudePromptScreen: Equatable {
     private static func isPickedOption(_ row: Substring) -> Bool {
         row.prefixMatch(of: #/ +❯ \d+\. /#) != nil
     }
+}
+
+/// What Claude Code's prompt box holds, on a screen with no other full-width
+/// rule than the box's two: a menu, a dialog or a status line's own rule
+/// would hide or take what is typed there.
+struct ClaudePromptBox {
+    private let rows: ArraySlice<Substring>
+
+    init?(_ screen: String) {
+        let (rows, rules) = ClaudePromptScreen.rows(of: screen)
+        guard rules.count == 2 else { return nil }
+        self.rows = rows[(rules[0] + 1)..<rules[1]]
+    }
+
+    var isEmpty: Bool { rows.count == 1 && Self.unspaced(rows.joined()) == "❯" }
+
+    /// Whether it holds `text`, pasted there, and nothing else, as Claude Code
+    /// shows it: wrapped anywhere, its last rows only when too tall, a mark in
+    /// place of a long one or of each picture whose path is a line of its own.
+    func holds(_ text: String) -> Bool {
+        let shown = Self.unspaced(rows.joined())
+        guard shown.first == "❯" else { return !shown.isEmpty && Self.unspaced(text).hasSuffix(shown) }
+        let held = shown.dropFirst()
+        if held == Self.unspaced(text) { return true }
+        let pictureMark = #/\[Image#\d+\]/#
+        var pictures = held.matches(of: pictureMark).count
+        let words = held.replacing(pictureMark, with: "")
+        let lines = text.split(separator: "\n").filter { line in
+            guard pictures > 0, line.first == "/" else { return true }
+            pictures -= 1
+            return false
+        }
+        return words == Self.unspaced(lines.joined()) || words.wholeMatch(of: #/\[Pastedtext#\d+(\+\d+lines?)?\]/#) != nil
+    }
+
+    private static func unspaced(_ text: String) -> String { text.filter { !$0.isWhitespace } }
 }

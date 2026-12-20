@@ -10,6 +10,8 @@ final class PtySession: @unchecked Sendable {
     let terminalSession: InMemoryTerminalSession
     // Store fd in a sendable wrapper so closures can capture it
     private let state = PtyState()
+    /// One read of the PTY at a time: a turn of it, and all that was written is in.
+    let readQueue = DispatchQueue(label: "com.xikimay.nirux.pty-read", qos: .userInteractive)
     /// Called when the shell reports a new working directory (via OSC 7)
     var onCwdChanged: ((String) -> Void)? {
         get { state.onCwdChanged }
@@ -307,6 +309,11 @@ final class PtySession: @unchecked Sendable {
     /// offer (`ClaudePromptScreen`).
     func showsClaudeOffer(of front: ForegroundProcess?) -> Bool {
         front?.interactiveAgent == .claude && claudePromptScreen?.showsOffer == true
+    }
+
+    /// Nil like `claudePromptScreen`, and on a screen that shows more than the box.
+    private var claudePromptBox: ClaudePromptBox? {
+        TerminalScreenText.activeScreen(terminalSession).flatMap(ClaudePromptBox.init)
     }
 
     /// What its `claude` in front draws: nil when its terminal has no surface
@@ -869,8 +876,54 @@ final class PtySession: @unchecked Sendable {
     /// Whether `front`, if a `claude`, last reported itself blocked: one that
     /// died before it took that back says nothing for the next.
     private func saysItShowsADialog(_ front: ForegroundProcess?) -> Bool {
-        guard let front, front.agent == .claude, let report = state.claudeStatus.withLock({ $0 }) else { return false }
-        return report.status.state == .blocked && report.isFrom(front.instance)
+        guard let front, front.agent == .claude else { return false }
+        return lastSaid(by: front) == .blocked
+    }
+
+    private func lastSaid(by front: ForegroundProcess) -> AgentProgramStatus.State? {
+        guard let report = state.saidStatus.withLock({ $0 }), report.status.agent == front.agent, report.isFrom(front.instance) else { return nil }
+        return report.status.state
+    }
+
+    func saysItWorks(_ front: ForegroundProcess) -> Bool { lastSaid(by: front) == .working }
+
+    /// How long a text typed to an agent at work waits for its Enter: a dialog
+    /// that opened before the paste has said so by then. A test shortens it.
+    var midTurnPause: TimeInterval = 0.15
+    /// How long its prompt may take to show that text.
+    var midTurnPatience: Duration = .seconds(5)
+
+    /// Whether `front`, an agent in the middle of a turn, may be typed to: it
+    /// says so through its terminal as by its hooks, and shows no dialog. Not
+    /// Antigravity: its dialogs take an Enter before anything tells of them.
+    func worksAtPrompt(_ front: ForegroundProcess, runningSince: TimeInterval, snapshot: ProcessSnapshot) -> Bool {
+        guard saysItWorks(front) else { return false }
+        switch front.interactiveAgent {
+        case .claude:
+            return missionPromptRefusal(runningSince: runningSince, snapshot: snapshot) == .working
+                && Self.sessionRecord(of: front.instance).showsTurn(of: front.instance)
+        default: return false
+        }
+    }
+
+    /// Whether the prompt of `front` shows `text` and nothing else, nil for an
+    /// empty one.
+    func promptShows(_ text: String?, of front: ForegroundProcess) -> Bool {
+        guard front.interactiveAgent == .claude, terminalSession.pendingOutputByteCount == 0, let box = claudePromptBox else { return false }
+        return text.map(box.holds) ?? box.isEmpty
+    }
+
+    /// Takes in what the agent already wrote, before its Enter: false while
+    /// it goes on writing.
+    func readWritten() -> Bool {
+        readQueue.sync { state.readWritten(into: terminalSession) }
+    }
+
+    /// Its `claude` read the prompt sent with the Enter of `time`, as its
+    /// transcript tells.
+    func readPrompt(enteredAt time: TimeInterval) -> Bool {
+        readTranscriptPrompts()
+        return state.machine.readEnters.contains(time)
     }
 
     /// The session record of `process`, a `claude`, in the config folder
@@ -1355,7 +1408,7 @@ final class PtySession: @unchecked Sendable {
 
         // Read PTY output → feed to terminal for rendering
         let session = terminalSession
-        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .global(qos: .userInteractive))
+        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: readQueue)
         source.setEventHandler { [state] in
             state.readFromPty(into: session)
         }
@@ -1431,8 +1484,8 @@ private final class PtyState: @unchecked Sendable {
     private static let oscStart: [UInt8] = [0x1b, 0x5d]
     /// Read-queue only.
     private var programStatusScanner = AgentProgramStatus.Scanner()
-    /// What its `claude` last said of itself, read as soon as it is written.
-    let claudeStatus = OSAllocatedUnfairLock<AgentStatusMachine.ReportedStatus?>(initialState: nil)
+    /// What its agent last said of itself, read as soon as it is written.
+    let saidStatus = OSAllocatedUnfairLock<AgentStatusMachine.ReportedStatus?>(initialState: nil)
     var onLocalServerURL: ((LocalServerURL) -> Void)?
     var onProcessExit: (() -> Void)?
     var machine = AgentStatusMachine()
@@ -1547,7 +1600,7 @@ private final class PtyState: @unchecked Sendable {
 
     func markPtyStarted() {
         machine.reset()
-        claudeStatus.withLock { $0 = nil }
+        saidStatus.withLock { $0 = nil }
         lifeSigns = AgentLifeSigns()
         transcriptPrompts = nil
         expirePromptWatchers()
@@ -1727,6 +1780,19 @@ private final class PtyState: @unchecked Sendable {
         machine.noteInteraction(now: now)
     }
 
+    func readWritten(into session: InMemoryTerminalSession) -> Bool {
+        for _ in 0..<32 {
+            guard isReadable else { return true }
+            readFromPty(into: session)
+        }
+        return !isReadable
+    }
+
+    private var isReadable: Bool {
+        var ready = pollfd(fd: ptyFd, events: Int16(POLLIN), revents: 0)
+        return ptyFd >= 0 && poll(&ready, 1, 0) > 0 && ready.revents & Int16(POLLIN) != 0
+    }
+
     func readFromPty(into session: InMemoryTerminalSession) {
         guard ptyFd >= 0 else { return }
         withUnsafeTemporaryAllocation(byteCount: 8192, alignment: 1) { buffer in
@@ -1769,14 +1835,14 @@ private final class PtyState: @unchecked Sendable {
         for payload in payloads {
             if payload == AgentProgramStatus.query {
                 guard claudeIsInFront else { continue }
-                claudeStatus.withLock { $0 = nil }
+                saidStatus.withLock { $0 = nil }
                 writeToPty(Data(AgentProgramStatus.support.utf8))
             } else if payload == AgentProgramStatus.clear {
-                claudeStatus.withLock { $0 = nil }
+                saidStatus.withLock { $0 = nil }
             } else if let status = AgentProgramStatus.parse(payload) {
-                guard status.agent == .claude else { statuses.append(status); continue }
                 let report = AgentStatusMachine.ReportedStatus(status: status, at: now.timeIntervalSince1970, process: nil)
-                claudeStatus.withLock { $0 = report }
+                saidStatus.withLock { $0 = report }
+                if status.agent != .claude { statuses.append(status) }
             }
         }
         guard !statuses.isEmpty, let callback = onProgramStatus else { return }

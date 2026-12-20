@@ -6,44 +6,11 @@ import XCTest
 /// nothing else: its hooks drive its status.
 @MainActor
 final class ClaudeProgramStatusTests: XCTestCase {
-    /// An agent that prints each text it is given, and keeps what it is sent.
-    private struct Printer {
-        let folder: URL
-        var received: String { (try? String(contentsOf: folder.appending(path: "received"), encoding: .utf8)) ?? "" }
-
-        /// Its `first` text printed by `/bin/cat`, before it starts, if `afterCat`.
-        func command(named name: String, arguments: String = "", printing first: String = "", afterCat: Bool = false) throws -> String {
-            let text = folder.appending(path: afterCat ? "shown" : "0")
-            try Data(first.utf8).write(to: text)
-            let program = folder.appending(path: "printer.pl")
-            try Data(#"""
-                STDOUT->autoflush(1);
-                open(my $log, ">", "$ARGV[0]/received") or die $!;
-                $log->autoflush(1);
-                my ($next, $input) = (0, "");
-                vec($input, fileno(STDIN), 1) = 1;
-                while (1) {
-                    if (open(my $text, "<", "$ARGV[0]/$next")) { local $/; print scalar <$text>; $next++; }
-                    if (select(my $ready = $input, undef, undef, 0.01) > 0) { sysread(STDIN, my $keys, 256) or last; print $log $keys; }
-                }
-                """#.utf8).write(to: program)
-            let cat = afterCat ? "/bin/cat \(text.path.shellQuoted); " : ""
-            return "set +m; stty -icanon -echo min 1 time 0; \(cat)"
-                + "exec -a \(name) /usr/bin/perl \(program.path.shellQuoted) \(folder.path.shellQuoted) \(arguments)"
-        }
-
-        func say(_ text: String, step: Int) throws {
-            try Data(text.utf8).write(to: folder.appending(path: String(step)), options: .atomic)
-        }
-    }
-
-    private static func said(_ payload: String) -> String { AgentProgramStatus.prefix + payload + "\u{07}" }
-
     /// `next`: what runs in the same shell once it ends.
     private func start(
         _ name: String, arguments: String = "", printing text: String = "", afterCat: Bool = false, then next: String = "true", in harness: UIFlowHarness
-    ) throws -> (printer: Printer, column: ColumnState, pty: PtySession, front: ForegroundProcess) {
-        let printer = Printer(folder: try temporaryFolder("nirux-program-status"))
+    ) throws -> (printer: AgentPrinter, column: ColumnState, pty: PtySession, front: ForegroundProcess) {
+        let printer = AgentPrinter(folder: try temporaryFolder("nirux-program-status"))
         let workspace = try XCTUnwrap(harness.shell.activeWorkspace)
         let command = try printer.command(named: name, arguments: arguments, printing: text, afterCat: afterCat)
         workspace.addColumn(command: "(\(command)); \(next)", agentUUID: UUID().uuidString, cwd: harness.repo)
@@ -66,7 +33,7 @@ final class ClaudeProgramStatusTests: XCTestCase {
         ]
         try UIFlowHarness.run { harness in
             for program in cases {
-                let query = "\u{1b}[>0q" + Self.said(program.asks) + "\u{1b}[c"
+                let query = "\u{1b}[>0q" + AgentPrinter.status(program.asks) + "\u{1b}[c"
                 let agent = try start(program.name, arguments: program.arguments, printing: query, afterCat: program.afterCat, in: harness)
                 harness.waitUntil("Ghostty's answer to \(program)") {
                     agent.printer.received.contains(#/\x1b\[\?[0-9;]+c/#)
@@ -109,7 +76,7 @@ final class ClaudeProgramStatusTests: XCTestCase {
                 }
                 for (index, turn) in turns.enumerated() {
                     let step = index + 1
-                    try claude.printer.say((speaking ? turn.says.map(Self.said).joined() : "") + "\u{1b}]2;step \(step)\u{07}", step: step)
+                    try claude.printer.say((speaking ? turn.says.map(AgentPrinter.status).joined() : "") + "\u{1b}]2;step \(step)\u{07}", step: step)
                     harness.waitUntil("step \(step) read") { claude.column.terminalTitle == "step \(step)" }
                     note("\(step), before \(turn.hook)")
                     _ = AgentHookCenter.shared.apply(AgentHookEvent(
@@ -127,6 +94,22 @@ final class ClaudeProgramStatusTests: XCTestCase {
         XCTAssertGreaterThan(Set(silent.map { $0.drop { $0 != ":" } }).count, 4, "the hooks did move it: \(silent)")
     }
 
+    /// Before an Enter into its turn, what it wrote that no one read yet counts.
+    func testWhatClaudeAlreadyWroteIsReadBeforeAnEnter() throws {
+        try UIFlowHarness.run { harness in
+            let claude = try start("claude", printing: AgentPrinter.status("state=working:app=claude-code"), in: harness)
+            harness.waitUntil("it says it works") { claude.pty.saysItWorks(claude.front) }
+            let held = DispatchSemaphore(value: 0)
+            claude.pty.readQueue.async { held.wait() }
+            try claude.printer.say(AgentPrinter.status("state=blocked:kind=permission:app=claude-code"), step: 1)
+            harness.waitUntil("its dialog written") { claude.printer.said(step: 1) }
+            XCTAssertTrue(claude.pty.saysItWorks(claude.front), "as far as Nirux read")
+            held.signal()
+            XCTAssertTrue(claude.pty.readWritten())
+            XCTAssertFalse(claude.pty.saysItWorks(claude.front))
+        }
+    }
+
     func testADialogClaudeSaysItShowsHoldsEnter() throws {
         try UIFlowHarness.run { harness in
             let claude = try start("claude", in: harness)
@@ -140,7 +123,7 @@ final class ClaudeProgramStatusTests: XCTestCase {
                 ("state=blocked:kind=permission:app=claude-code", false), ("?", true)
             ]
             for (index, (word, allows)) in words.enumerated() {
-                try claude.printer.say(Self.said(word), step: index + 1)
+                try claude.printer.say(AgentPrinter.status(word), step: index + 1)
                 harness.waitUntil("Enter \(allows ? "let through" : "held") after \(word)") { mayPressEnter() == allows }
             }
         }
@@ -148,12 +131,12 @@ final class ClaudeProgramStatusTests: XCTestCase {
 
     func testADialogLeftByAClaudeThatDiedHoldsNothing() throws {
         try UIFlowHarness.run { harness in
-            let next = try Printer(folder: temporaryFolder("nirux-program-status")).command(named: "claude")
+            let next = try AgentPrinter(folder: temporaryFolder("nirux-program-status")).command(named: "claude")
             let claude = try start("claude", then: "(\(next))", in: harness)
             @MainActor func mayPressEnter(for process: ProcessInstance) -> Bool {
                 claude.pty.mayPressEnter(after: claude.pty.lastInputAt, for: process, snapshot: ProcessSnapshot())
             }
-            try claude.printer.say(Self.said("state=blocked:kind=permission:app=claude-code"), step: 1)
+            try claude.printer.say(AgentPrinter.status("state=blocked:kind=permission:app=claude-code"), step: 1)
             harness.waitUntil("Enter held") { !mayPressEnter(for: claude.front.instance) }
             kill(claude.front.instance.pid, SIGKILL)
             var second: ProcessInstance?

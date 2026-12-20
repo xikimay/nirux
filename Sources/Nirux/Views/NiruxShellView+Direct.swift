@@ -1,12 +1,18 @@
 import Foundation
 import NiruxCore
+import os
 
 @MainActor
 final class DirectMailbox {
+    /// A message given to the agent, until it goes on with it.
     struct Watch {
         let id: UUID
         let process: ProcessInstance
         let since: TimeInterval
+        /// Typed into a running turn, sent by the Enter of `since`: the turn
+        /// reads it once its current tool is done, however long that takes.
+        let isMidTurn: Bool
+        var until: TimeInterval
     }
 
     struct Resume {
@@ -87,14 +93,11 @@ extension NiruxShellView {
                     try await deliverLeadAnswer(answer, in: task, journal: journal, binding: binding, client: client, id: id)
                 } else if let resume = box.resuming {
                     await finishResume(resume, in: task, journal: journal, binding: binding, box: box, now: now)
-                } else if let watch = box.watch {
-                    if directActivity(watch, in: task, binding: binding) {
-                        box.receipt = .init(watch.id, .active)
-                        box.watch = nil
-                    } else if now.timeIntervalSince1970 - watch.since > CodexQueue.timeout {
-                        box.watch = nil
-                    }
+                } else if let watch = box.watch, directActivity(watch, in: task, binding: binding) {
+                    box.receipt = .init(watch.id, .active)
+                    box.watch = nil
                 } else {
+                    box.watch = box.watch.flatMap { Self.stillWatched($0, agent: agent, now: now.timeIntervalSince1970) }
                     try await readDirect(in: task, journal: journal, binding: binding, box: box, client: client, id: id)
                 }
                 if let receipt = box.receipt {
@@ -175,7 +178,8 @@ extension NiruxShellView {
             return
         }
         func readyToTake() -> Bool {
-            guard directAllowed(task, journal: journal), hooksReadBeforeTyping(), task.cloudJournal?.conversation == binding else { return false }
+            guard box.watch == nil, directAllowed(task, journal: journal), hooksReadBeforeTyping(),
+                  task.cloudJournal?.conversation == binding else { return false }
             let snapshot = readsProcesses()
             switch message.mode {
             case .resume: return stoppedWorker(task, binding: binding, journal: journal, snapshot: snapshot) != nil
@@ -275,6 +279,8 @@ extension NiruxShellView {
         let pty: PtySession
         let foreground: ForegroundProcess
         let snapshot: ProcessSnapshot
+        /// Its turn runs: the message goes into it.
+        let isMidTurn: Bool
     }
 
     private func directPrompt(
@@ -297,19 +303,21 @@ extension NiruxShellView {
             }
         }
         let now = Date().timeIntervalSince1970
+        let isMidTurn = answer == nil && !sideEffects.sharesTerminalInput(snapshot, front.instance)
+            && pty.worksAtPrompt(front, runningSince: now, snapshot: snapshot) && pty.promptShows(nil, of: front)
         switch front.interactiveAgent {
         case .codex?:
             guard !missionWaits.codexQueuing.contains(column.id), column.codexMissionRefusal(runningSince: now, snapshot: snapshot) == nil else { return nil }
         case .claude?:
             guard !pty.cloudAnswerNeedsClick(at: front), !sideEffects.sharesTerminalInput(snapshot, front.instance),
-                  pty.missionPromptRefusal(runningSince: now, snapshot: snapshot) == nil,
+                  isMidTurn || pty.missionPromptRefusal(runningSince: now, snapshot: snapshot) == nil,
                   !PtySession.sessionRecord(of: front.instance).showsWait(of: front.instance) else { return nil }
-            if pty.agentLastTurnEndedAt > 0 {
+            if !isMidTurn, pty.agentLastTurnEndedAt > 0 {
                 guard pty.acceptsCloudAnswer(to: pty.agentLastTurnEndedAt, foreground: front, clicked: false) else { return nil }
             }
         default: return nil
         }
-        return DirectPrompt(column: column, pty: pty, foreground: front, snapshot: snapshot)
+        return DirectPrompt(column: column, pty: pty, foreground: front, snapshot: snapshot, isMidTurn: isMidTurn)
     }
 
     private func deliverDirect(
@@ -319,7 +327,12 @@ extension NiruxShellView {
         let since = Date().timeIntervalSince1970
         let result = await handMessage(words, to: prompt, in: task, journal: journal, proof: proof)
         box.receipt = .init(id, result)
-        if result == .delivered { box.watch = .init(id: id, process: prompt.foreground.instance, since: since) }
+        if result == .delivered {
+            box.watch = .init(
+                id: id, process: prompt.foreground.instance, since: prompt.isMidTurn ? prompt.pty.lastInputAt : since,
+                isMidTurn: prompt.isMidTurn, until: since + CodexQueue.timeout
+            )
+        }
     }
 
     private func handMessage(
@@ -373,40 +386,77 @@ extension NiruxShellView {
                 if !sent { done.resume(returning: .refused) }
             }
         case .claude?:
-            guard let paste = TypedPromptSanitizer.bracketedPaste(for: words) else { return .refused }
-            let pty = prompt.pty
-            let turn = pty.agentLastTurnEndedAt
-            let (result, typedAt): (PtySession.PasteResult, TimeInterval) = await withCheckedContinuation { done in
-                if let cancelled = share?.cancelled {
-                    pty.pasteInBackground(paste, keepingInFront: process, cancelled: { cancelled.withLock { $0 } }) {
-                        done.resume(returning: ($0, $1))
-                    }
-                } else {
-                    sideEffects.pasteCloudAnswer(pty, paste, process) { done.resume(returning: ($0, $1)) }
+            return await typeMessage(words, to: prompt, in: task, journal: journal, cancelled: share?.cancelled, recheck: recheck)
+        default: return .refused
+        }
+    }
+
+    /// Pastes `words` at the prompt, then sends them if nothing changed there.
+    private func typeMessage(
+        _ words: String, to prompt: DirectPrompt, in task: WorkspaceState, journal: CloudJournal,
+        cancelled: OSAllocatedUnfairLock<Bool>?, recheck: @MainActor @Sendable () async -> Bool
+    ) async -> NiruxCloud.DirectReceipt.State {
+        guard let text = TypedPromptSanitizer.sanitize(words), let paste = TypedPromptSanitizer.bracketedPaste(for: text) else { return .refused }
+        let now = Date().timeIntervalSince1970
+        let pty = prompt.pty
+        let process = prompt.foreground.instance
+        let turn = pty.agentLastTurnEndedAt
+        let (result, typedAt): (PtySession.PasteResult, TimeInterval) = await withCheckedContinuation { done in
+            if let cancelled {
+                pty.pasteInBackground(paste, keepingInFront: process, cancelled: { cancelled.withLock { $0 } }) {
+                    done.resume(returning: ($0, $1))
                 }
+            } else {
+                sideEffects.pasteCloudAnswer(pty, paste, process) { done.resume(returning: ($0, $1)) }
             }
-            guard result.written > 0 else { return .refused }
-            guard result.outcome == .pasted, result.written == paste.utf8.count, await recheck() else { return .uncertain }
+        }
+        guard result.written > 0 else { return .refused }
+        func leftUnsent() -> NiruxCloud.DirectReceipt.State {
+            showToast("The message from your iPhone stayed in the prompt of “\(task.title)”, unsent")
+            return .uncertain
+        }
+        guard result.outcome == .pasted, result.written == paste.utf8.count else { return leftUnsent() }
+        let pastedAt = ContinuousClock.now
+        if prompt.isMidTurn { try? await Task.sleep(for: .seconds(pty.midTurnPause)) }
+        let isAllowed = await recheck()
+        // What the agent wrote and its hooks are read first, and nothing runs between a look and its Enter.
+        while isAllowed, !prompt.isMidTurn || pastedAt.duration(to: .now) < pty.midTurnPatience {
+            let isRead = hooksReadBeforeTyping() && (!prompt.isMidTurn || pty.readWritten())
             let snapshot = readsProcesses()
-            guard hooksReadBeforeTyping(), directAllowed(task, journal: journal),
+            guard isRead || prompt.isMidTurn, directAllowed(task, journal: journal),
                   (task.isLead ? task.leadTerminal : taskWorker(task, snapshot: snapshot)) === prompt.column,
                   case .foreground(_, let current, let front)? = cloudAgent(in: task, snapshot: snapshot),
                   current === pty, front == prompt.foreground, let binding = task.cloudJournal?.conversation,
                   binding.worker == prompt.column.agentUUID, conversation(of: prompt.column, foreground: front) == binding.session,
                   !task.isClosing, pty.agentVisibleDialog(foreground: front) == nil,
-                  turn == 0 ? pty.agentLastTurnEndedAt == 0 : pty.acceptsCloudAnswer(to: turn, foreground: front, clicked: true),
+                  prompt.isMidTurn ? pty.agentLastTurnEndedAt == turn && pty.worksAtPrompt(front, runningSince: now, snapshot: snapshot)
+                      : turn == 0 ? pty.agentLastTurnEndedAt == 0 : pty.acceptsCloudAnswer(to: turn, foreground: front, clicked: true),
                   !sideEffects.sharesTerminalInput(snapshot, process), !PtySession.sessionRecord(of: process).showsWait(of: process),
-                  pty.lastDraftInputAt <= typedAt, pty.mayPressEnter(after: typedAt, for: process, snapshot: snapshot),
-                  pty.submitPastedPrompt(keepingInFront: process) else { return .uncertain }
-            missionWaits.noteTyped(into: prompt.column, at: now)
-            return .delivered
-        default: return .refused
+                  pty.lastDraftInputAt <= typedAt, pty.mayPressEnter(after: typedAt, for: process, snapshot: snapshot) else { break }
+            if isRead, !prompt.isMidTurn || pty.promptShows(text, of: front) {
+                guard pty.submitPastedPrompt(keepingInFront: process) else { break }
+                missionWaits.noteTyped(into: prompt.column, at: now)
+                return .delivered
+            }
+            try? await Task.sleep(for: .milliseconds(20))
         }
+        return leftUnsent()
+    }
+
+    /// `watch` while its message may still be read: its time runs once the
+    /// turn it went into is over.
+    private static func stillWatched(_ watch: DirectMailbox.Watch, agent: CloudAgent, now: TimeInterval) -> DirectMailbox.Watch? {
+        guard watch.isMidTurn, case .foreground(_, let pty, let front) = agent, front.instance == watch.process, pty.saysItWorks(front)
+        else { return now <= watch.until ? watch : nil }
+        var watch = watch
+        watch.until = now + CodexQueue.timeout
+        return watch
     }
 
     private func directActivity(_ watch: DirectMailbox.Watch, in task: WorkspaceState, binding: CloudJournal.Conversation) -> Bool {
         guard case .foreground(let column, let pty, let front)? = cloudAgent(in: task, snapshot: readsProcesses()),
               front.instance == watch.process, column.agentUUID == binding.worker, conversation(of: column, foreground: front) == binding.session else { return false }
+        if watch.isMidTurn { return pty.readPrompt(enteredAt: watch.since) }
         if front.interactiveAgent == .codex { return pty.startedTurn(since: watch.since, by: watch.process) }
         return pty.agentTurnEmitter == watch.process && (pty.agentTurnStartedAt?.timeIntervalSince1970 ?? 0) > watch.since
     }

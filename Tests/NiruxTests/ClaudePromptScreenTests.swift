@@ -47,4 +47,50 @@ final class ClaudePromptScreenTests: XCTestCase {
             }
         }
     }
+
+    /// Typing into a running turn asks more: the box alone on screen, and empty.
+    func testTheBoxIsEmptyOnlyWithNothingElseOnScreen() throws {
+        let others: Set = ["draft", "slash menu", "shortcuts turn", "status line unindented"]
+        for screen in try RecordedClaudeScreen.all() {
+            let isAlone = screen.kind == .prompt && !others.contains(screen.name)
+            XCTAssertEqual(ClaudePromptBox(screen.text)?.isEmpty ?? false, isAlone, screen.name)
+        }
+        XCTAssertEqual(ClaudePromptBox(box("❯ Press up to edit queued messages"))?.isEmpty, false)
+        XCTAssertEqual(ClaudePromptBox(box("❯ ", "  "))?.isEmpty, false, "a draft of one line break")
+    }
+
+    private func box(_ rows: String...) -> String {
+        let rule = String(repeating: "─", count: 30)
+        return (["● Reading", "", rule] + rows + ["─────── invoices ───", "  ⏸ manual mode on"]).joined(separator: "\n")
+    }
+
+    /// The forms Claude Code 2.1.353 gives a text pasted in its box.
+    func testTheBoxHoldsATextAsClaudeShowsIt() {
+        let long = "the river runs past the old mill and over the stones"
+        let held: [(text: String, rows: [String])] = [
+            ("MSG vérifié, ça marche — « oui »", ["❯ MSG vérifié, ça marche —", "  « oui »"]),
+            ("cafe\u{301} noir", ["❯ café noir"]), ("one\ttwo", ["❯ one    two"]), ("one\n\nthree", ["❯ one", "", "  three"]),
+            (long, ["❯ the river runs past the old", "  mill and over the stones"]), (long, ["  the old mill and over", "  the stones"]),
+            ("a\nb\nc\nd\ne", ["❯ [Pasted text #1 +4 lines]"]), (long, ["❯ [Pasted text #12]"]), (long, ["❯ [Pasted text #2 +1 line]"]),
+            ("── ❯ ──", ["❯ ── ❯ ──"]), ("───────────", ["❯ ───────────"]),
+            ("Look\n\n/tmp/a/1.png\n/tmp/a/2.jpg", ["❯ [Image #1] [Image #2] Look"]), ("/tmp/a/1.png", ["❯ [Image #3]"]),
+            (long + "\n\n/tmp/a/1.png", ["❯ [Image #1] [Pasted text #2 +1 line]"])
+        ]
+        for (text, rows) in held {
+            let shown = ClaudePromptBox(box(rows.joined(separator: "\n")))
+            XCTAssertEqual(shown?.holds(text), true, "\(text.debugDescription) as \(rows)")
+            XCTAssertEqual(shown?.isEmpty, false, text)
+        }
+        let others: [(text: String, rows: [String])] = [
+            (long, ["❯"]), (long, [""]), (long, ["❯ the river runs past the old mill"]), (long, ["❯ " + long + " again"]), (long, ["❯ x" + long]),
+            (long, ["  over the old mill"]), (long, ["❯ [Pasted text #1] again"]), (long, ["❯ Press up to edit queued messages"]),
+            ("Look\n\n/tmp/a/1.png", ["❯ Look"]), ("Look\n\n/tmp/a/1.png", ["❯ [Image #1] Look again"]),
+            ("Look\n/tmp/a/1.png\n/tmp/a/2.png", ["❯ [Image #1] Look"])
+        ]
+        for (text, rows) in others {
+            XCTAssertEqual(ClaudePromptBox(box(rows.joined(separator: "\n")))?.holds(text), false, "\(text.debugDescription) as \(rows)")
+        }
+        XCTAssertNil(ClaudePromptBox(box("❯ " + long, String(repeating: "─", count: 30), " ❯ 1. Yes")), "a menu under it")
+        XCTAssertNil(ClaudePromptBox("❯ " + long), "no box")
+    }
 }

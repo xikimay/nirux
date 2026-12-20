@@ -904,10 +904,25 @@ final class MissionTellTests: XCTestCase {
         hook(.userPromptSubmit, promptID: "turn")
         hook(.stop, promptID: "turn")
         XCTAssertTrue(pty.hasPromptDraft, "read while its line isn't written yet")
+        let enter = pty.lastInputAt
+        XCTAssertFalse(pty.readPrompt(enteredAt: enter))
         try record(#"{"type":"queue-operation","operation":"dequeue","timestamp":""# + now() + #"","sessionId":"lead"}"#)
         try record(#"{"type":"user","origin":{"kind":"human"},"promptId":"next","promptSource":"queued","sessionId":"lead","timestamp":""#
             + now() + #"","message":{"role":"user","content":"then this"}}"#)
         XCTAssertFalse(pty.hasPromptDraft)
+        XCTAssertTrue(pty.readPrompt(enteredAt: enter))
+    }
+
+    /// A hook says a prompt went in, only the transcript that Claude read it.
+    func testAHookAloneSaysNotThatAPromptWasRead() {
+        let pty = PtySession()
+        pty.sendRaw("fix it")
+        pty.sendRaw("\r")
+        _ = pty.applyAgentHook(AgentHookEvent(
+            kind: .claude, name: .userPromptSubmit, sessionID: "s", timestamp: Date().timeIntervalSince1970
+        ), isUserFocused: false)
+        XCTAssertFalse(pty.hasPromptDraft)
+        XCTAssertFalse(pty.readPrompt(enteredAt: pty.lastInputAt))
     }
 
     /// A column says when the user typed a prompt to its agent, with that

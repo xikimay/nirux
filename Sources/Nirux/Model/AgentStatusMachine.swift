@@ -171,6 +171,8 @@ struct AgentStatusMachine {
     /// notification, a wakeup) leaves it as it was: keys typed since are a
     /// draft.
     private(set) var boxEmptiedAt: TimeInterval?
+    /// The Enters of the last prompts its transcript shows Claude read.
+    private(set) var readEnters: [TimeInterval] = []
     /// When the last prompt typed at the box went in (its UserPromptSubmit).
     private(set) var lastUserPromptAt: TimeInterval?
     /// When the last prompt the user typed went in, at the box or elsewhere
@@ -642,7 +644,9 @@ struct AgentStatusMachine {
             guard prompt.typed, let enter = submitKeys.last(where: { $0 <= submitted }),
                   submitted - enter < Self.submitStampDelay
             else { return [] }
-            return noteTypedPromptLine(PromptHook(at: submitted, promptID: prompt.promptID, sessionID: prompt.sessionID))
+            // Its hook, if any, dates it as `lastPromptAt` does.
+            let hook = unreadPrompts.firstIndex { $0.at >= enter && $0.at - submitted < Self.submitStampDelay }.map { unreadPrompts.remove(at: $0) }
+            return noteTypedPromptLine(PromptHook(at: hook?.at ?? submitted, promptID: prompt.promptID, sessionID: prompt.sessionID))
         }
         guard let id = prompt.promptID else { return [] }
         guard let index = unreadPrompts.firstIndex(where: { $0.promptID == id }) else {
@@ -682,6 +686,7 @@ struct AgentStatusMachine {
             return
         }
         boxEmptiedAt = enter
+        if saidByTranscript { readEnters = Array((readEnters + [enter]).suffix(Self.promptMemory)) }
         lastUserPromptAt = hook.at
         if niruxSubmitKeys.contains(enter) { lastPromptByNiruxAt = hook.at } else { lastPromptByUserAt = hook.at }
         submitKeys.removeAll { $0 <= enter }
@@ -1991,6 +1996,7 @@ struct AgentStatusMachine {
         lastPromptByNiruxAt = nil
         submitKeys = []
         niruxSubmitKeys = []
+        readEnters = []
         readsTranscript = false
         unreadPrompts = []
         readPrompts = []
