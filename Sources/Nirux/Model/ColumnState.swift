@@ -988,18 +988,19 @@ final class ColumnState {
 
     private func noteLaunchedClaude(_ emitter: ProcessInstance, under launcher: ForegroundProcess?, snapshot: ProcessSnapshot) {
         guard launcher?.agent == nil, pty?.isProcessInForegroundJob(emitter, snapshot: snapshot) == true else { return }
-        let claude = ForegroundProcess(
+        launchedClaude = ForegroundProcess(
             instance: emitter, name: CodingAgent.claude.rawValue, arguments: snapshot.resolvedArguments(of: emitter.pid, maxArgs: 32)
         )
-        if claude.interactiveAgent != nil { launchedClaude = claude }
     }
 
     /// The `claude` whose hooks reached this column, while `launcher`
-    /// (npx's `node`) runs it in front: not one another agent there runs.
+    /// (npx's `node`) runs it in front: not one another agent there, or a
+    /// script's `claude -p`, runs.
     func launchedClaude(under launcher: ForegroundProcess?, snapshot: ProcessSnapshot) -> ForegroundProcess? {
         guard let launcher, launcher.agent == nil, let pty, let launchedClaude,
               pty.isProcessInForegroundJob(launchedClaude.instance, snapshot: snapshot),
-              snapshot.firstDescendantName(of: launcher.instance.pid, where: { CodingAgent(rawValue: $0) != nil }) == launchedClaude.name
+              let agent = snapshot.descendantArguments(of: launcher.instance.pid, named: Set(CodingAgent.allCases.map(\.rawValue))).first,
+              ProcessSnapshot.execName(from: agent) == launchedClaude.name, !CodingAgent.claude.isHeadless(agent)
         else { return nil }
         return launchedClaude
     }

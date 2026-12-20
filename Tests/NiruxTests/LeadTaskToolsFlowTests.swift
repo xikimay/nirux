@@ -147,7 +147,8 @@ final class LeadTaskToolsFlowTests: XCTestCase {
                 XCTAssertNil(pty.hookAgent)
                 let behind = table(["node", "codex", "claude"], suspended: "claude")
                 for (name, table, claude) in [
-                    ("Codex’s own claude", codex, 90_002), ("the same, a claude suspended behind", behind, 90_002), ("a script’s claude -p", headless, 90_001)
+                    ("Codex’s own claude", codex, 90_002), ("the same, a claude suspended behind", behind, 90_002), ("a script’s claude -p", headless, 90_001),
+                    ("the claude it runs", table(["node", "claude -p", "claude"]), 90_002)
                 ] as [(String, ProcessSnapshot, pid_t)] {
                     hook(from: claude, in: table)
                     XCTAssertEqual(state(table), .idle, name)
