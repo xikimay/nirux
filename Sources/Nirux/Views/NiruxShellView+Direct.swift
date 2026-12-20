@@ -483,7 +483,7 @@ extension NiruxShellView {
         guard var handed = box.handed else { return false }
         box.handed = nil
         let isBack = AgyMessageHook.takeBack(handed.id.uuidString, from: handed.address)
-        if !isBack { _ = handed.transcript.readAppended(budget: Self.cloudStepBudget) }
+        if !isBack { while !handed.transcript.readAppended(budget: Self.cloudStepBudget) {} }
         box.receipt = .init(handed.id, isBack ? .refused : handed.transcript.parser.isRead ? .active : .uncertain)
         return isBack
     }

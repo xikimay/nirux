@@ -4658,6 +4658,18 @@ final class DirectAntigravityFlowTests: XCTestCase {
         }
     }
 
+    func testAMessageReadBehindMuchOutputIsSaidReadOnAStop() throws {
+        try withAgy { agy in
+            try hand(agy)
+            XCTAssertEqual(try agy.asksHook(), [Self.text])
+            let output = String(repeating: "x", count: NiruxShellView.cloudStepBudget)
+            try agy.shows([AgyTranscript.said(output), AgyTranscript.said(output), AgyTranscript.given(Self.text)])
+            try agy.says("idle")
+            poll(agy, until: "read") { !agy.cloud.outcomes.isEmpty }
+            XCTAssertEqual(agy.cloud.outcomes, ["active"])
+        }
+    }
+
     /// At rest too, its Enter follows the paste only if nothing came between.
     func testAnythingAnAntigravitySaysSinceThePasteHoldsItsEnter() throws {
         let holds: [(why: String, answer: String, act: (Agy) -> Void)] = [
@@ -4691,6 +4703,20 @@ final class DirectAntigravityFlowTests: XCTestCase {
                 try agy.says("working")
                 try agy.says("done")
             }
+        }
+    }
+
+    func testAMessageAntigravityWouldRunIsNeverTyped() throws {
+        try withAgy { agy in
+            for text in ["/clear", "!ls", "& later", "# note", "！ls"] {
+                agy.cloud.directText = text
+                let before = agy.cloud.polls
+                poll(agy, until: "polls behind \(text)") { agy.cloud.polls > before + 1 }
+                XCTAssertEqual(agy.cloud.takes, 0, text)
+                XCTAssertFalse(agy.isPasted, text)
+            }
+            agy.cloud.directText = Self.text
+            poll(agy, until: "an ordinary message") { agy.cloud.outcomes == ["delivered"] }
         }
     }
 
