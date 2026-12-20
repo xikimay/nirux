@@ -166,9 +166,12 @@ final class ProcessSnapshot {
     }
 
     func foregroundProcess(shellPID: pid_t) -> ForegroundProcess? {
-        let pid = foregroundPID(shellPID: shellPID)
+        process(foregroundPID(shellPID: shellPID), maxArgs: 32)
+    }
+
+    private func process(_ pid: pid_t, maxArgs: Int) -> ForegroundProcess? {
         guard let instance = instanceMap[pid] else { return nil }
-        let arguments = resolvedArguments(of: pid, maxArgs: 32)
+        let arguments = resolvedArguments(of: pid, maxArgs: maxArgs)
         guard let name = Self.execName(from: arguments) ?? commMap[pid] else { return nil }
         return ForegroundProcess(instance: instance, name: name, arguments: arguments)
     }
@@ -261,6 +264,13 @@ final class ProcessSnapshot {
     /// Breadth-first, so the shell's own jobs are checked before a big
     /// foreground build (make -j) can use up the `limit`.
     func firstDescendantName(of rootPID: pid_t, excludingSubtree: pid_t? = nil, limit: Int = 256, where matches: (String) -> Bool) -> String? {
+        firstDescendant(of: rootPID, excludingSubtree: excludingSubtree, limit: limit, maxArgs: 8) { matches($0.name) }?.name
+    }
+
+    func firstDescendant(
+        of rootPID: pid_t, excludingSubtree: pid_t? = nil, limit: Int = 256, maxArgs: Int = 32,
+        where matches: (ForegroundProcess) -> Bool
+    ) -> ForegroundProcess? {
         var pending = childrenMap[rootPID] ?? []
         var visited = Set<pid_t>()
         var next = 0
@@ -268,8 +278,7 @@ final class ProcessSnapshot {
             let pid = pending[next]
             next += 1
             guard pid != excludingSubtree, visited.insert(pid).inserted else { continue }
-            let arguments = resolvedArguments(of: pid, maxArgs: 8)
-            if let name = Self.execName(from: arguments) ?? commMap[pid], matches(name) { return name }
+            if let process = process(pid, maxArgs: maxArgs), matches(process) { return process }
             pending.append(contentsOf: childrenMap[pid] ?? [])
         }
         return nil

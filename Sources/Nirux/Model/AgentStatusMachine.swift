@@ -1619,7 +1619,7 @@ struct AgentStatusMachine {
     mutating func tick(fgName: String?, claudeFiredHooks: Bool = false, isUserFocused: Bool, now: Date) -> AgentStatus {
         guard let fgName else { return state }
         let agent = CodingAgent(rawValue: fgName) ?? (claudeFiredHooks ? .claude : nil)
-        if fgName != lastForegroundName { foregroundChanged(to: fgName, agent: agent, now: now) }
+        if fgName != lastForegroundName { foregroundChanged(to: fgName, agent: agent, claudeFiredHooks: claudeFiredHooks, now: now) }
 
         guard let agent else {
             hookWorking = false
@@ -1703,10 +1703,11 @@ struct AgentStatusMachine {
     /// arrive BEFORE the next process-table snapshot notices the change,
     /// and clearing it here would knock the session back into the flaky
     /// fallback for no reason.
-    private mutating func foregroundChanged(to fgName: String, agent: CodingAgent?, now: Date) {
+    private mutating func foregroundChanged(to fgName: String, agent: CodingAgent?, claudeFiredHooks: Bool, now: Date) {
         lastForegroundName = fgName
         foregroundSince = now
-        hookWorking = false
+        // Kept when this `claude`'s own prompt came first.
+        if !claudeFiredHooks || hookAgent != .claude { hookWorking = false }
         lastReadAt = 0 // the old command's dying output is not this one's work
         // Nor its reason to wait — unless the new `claude`'s own hooks gave
         // it, which can come first too: a Stop while the heartbeat waited

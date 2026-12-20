@@ -104,7 +104,8 @@ extension NiruxShellView {
         for workspace in workspaces {
             for column in workspace.columns {
                 if let wait = column.pty?.agentBlockedWait(
-                    now: now, waitThreshold: stuckAgentWaitThreshold, foreground: foregroundProcesses[ObjectIdentifier(column)]
+                    now: now, waitThreshold: stuckAgentWaitThreshold,
+                    foreground: column.shownProcess(inFront: foregroundProcesses[ObjectIdentifier(column)], snapshot: snapshot)
                 ) {
                     blockedWaits[ObjectIdentifier(column)] = wait
                 }
@@ -200,8 +201,7 @@ extension NiruxShellView {
         // say; behind a dialog, the dialog is what waits.
         let activity = col.pty?.taskActivity(foreground: foregroundProcess, status: agentStatus)
         let agentStatus = activity?.status ?? agentStatus
-        // What is typed or resumed still goes by the program in front.
-        let agentProcess = col.launchedClaude(under: foregroundProcess, snapshot: snapshot) ?? foregroundProcess
+        let agentProcess = col.shownProcess(inFront: foregroundProcess, snapshot: snapshot)
         let dialog = agentStatus == .working ? nil : col.pty?.agentVisibleDialog(foreground: agentProcess)
         let asked = dialog == nil ? col.pty?.agentQuestion(foreground: agentProcess) : nil
         return ColumnInfo(

@@ -627,8 +627,9 @@ extension NiruxShellView {
     ) -> [AgentReading] {
         workspace.columns.compactMap { column in
             guard let pty = column.pty else { return nil }
-            let foreground = pty.foregroundProcess(snapshot: snapshot)
-            let stuck = sidebarStuckState(of: column, foregroundProcess: foreground, snapshot: snapshot, now: now)
+            let inFront = pty.foregroundProcess(snapshot: snapshot)
+            let stuck = sidebarStuckState(of: column, foregroundProcess: inFront, snapshot: snapshot, now: now)
+            let foreground = column.shownProcess(inFront: inFront, snapshot: snapshot)
             let failure = stuck.flatMap(Self.leadFailure)
             let wait = pty.agentBlockedWait(now: now, waitThreshold: nil, foreground: foreground)
             // The agent that died, not the shell that took its place in front.
