@@ -1241,7 +1241,7 @@ final class PtySession: @unchecked Sendable {
             write: { data in
                 guard !st.dropsDuringPaste(data) else { return }
                 st.noteTerminalWrite(data)
-                st.writeToPty(data)
+                st.writeToPty(data, isReply: !PtySession.isUserText(data))
             },
             resize: { viewport in
                 st.resize(cols: Int(viewport.columns), rows: Int(viewport.rows))
@@ -1719,9 +1719,11 @@ private final class PtyState: @unchecked Sendable {
         return fd
     }
 
-    func writeToPty(_ data: Data) {
+    /// `isReply`: to what the terminal's program wrote. It is lost if that
+    /// program takes no input: the main thread may wait for the read queue.
+    func writeToPty(_ data: Data, isReply: Bool = false) {
         machine.noteUserInput(now: now)
-        guard ptyFd >= 0 else { return }
+        guard ptyFd >= 0, !isReply || isReady(to: POLLOUT) else { return }
         data.withUnsafeBytes { buf in
             guard let ptr = buf.baseAddress else { return }
             _ = write(ptyFd, ptr, buf.count)
@@ -1813,21 +1815,21 @@ private final class PtyState: @unchecked Sendable {
 
     func readWritten(into session: InMemoryTerminalSession) -> Bool {
         for _ in 0..<32 {
-            guard isReadable else { return true }
+            guard isReady(to: POLLIN) else { return true }
             readFromPty(into: session)
         }
-        return !isReadable
+        return !isReady(to: POLLIN)
     }
 
-    /// Output waits, or the end of it.
-    private var isReadable: Bool {
-        var ready = pollfd(fd: ptyFd, events: Int16(POLLIN), revents: 0)
+    /// The terminal gives (`POLLIN`) or takes (`POLLOUT`) at once, its end included.
+    private func isReady(to event: Int32) -> Bool {
+        var ready = pollfd(fd: ptyFd, events: Int16(event), revents: 0)
         return ptyFd >= 0 && poll(&ready, 1, 0) > 0
     }
 
     func readFromPty(into session: InMemoryTerminalSession) {
         // The read source's turn may come once `readWritten` took it all: `read` would block.
-        guard isReadable else { return }
+        guard isReady(to: POLLIN) else { return }
         withUnsafeTemporaryAllocation(byteCount: 8192, alignment: 1) { buffer in
             let bytesRead = read(ptyFd, buffer.baseAddress, buffer.count)
             if bytesRead < 0, errno == EAGAIN || errno == EINTR { return }
@@ -1869,7 +1871,7 @@ private final class PtyState: @unchecked Sendable {
             if payload == AgentProgramStatus.query {
                 guard claudeIsInFront else { continue }
                 noteSaid(nil)
-                writeToPty(Data(AgentProgramStatus.support.utf8))
+                writeToPty(Data(AgentProgramStatus.support.utf8), isReply: true)
             } else if payload == AgentProgramStatus.clear {
                 noteSaid(nil)
             } else if let status = AgentProgramStatus.parse(payload) {

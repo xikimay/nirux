@@ -201,9 +201,10 @@ extension NiruxShellView {
             if !keepFiles, let first = paths.first { try? FileManager.default.removeItem(at: first.deletingLastPathComponent()) }
         }
         let reply = NiruxCloud.Runner.Reply.text(message.text, images: message.images)
-        guard let words = CloudReplyPictures.prompt(reply, seq: 0, pictures: .ready(0, paths)), paths.isEmpty || readyToTake() else { return }
-        let midTurn = message.mode == .send ? freePrompt().flatMap { $0.isMidTurn ? $0.pty : nil } : nil
-        guard try await client.takeDirect(message, in: id, line: line) else { return }
+        guard let words = CloudReplyPictures.prompt(reply, seq: 0, pictures: .ready(0, paths)) else { return }
+        let prompt = freePrompt()
+        guard message.mode == .send ? prompt != nil : readyToTake(),
+              try await client.takeDirect(message, in: id, line: line) else { return }
         // The server grants one attempt. A crash or a lost grant can never cause another paste.
         box.receipt = .init(message.id, .refused)
         guard directAllowed(task, journal: journal), hooksReadBeforeTyping() else { return }
@@ -223,7 +224,7 @@ extension NiruxShellView {
                 guard try await proof.current(line: line, target: binding.target) else { return }
             }
             // An agent at work may be redrawing its prompt, or have just ended its turn.
-            let until = Date().addingTimeInterval(midTurn?.midTurnPatience ?? 0)
+            let until = Date().addingTimeInterval(prompt.map { $0.isMidTurn ? $0.pty.midTurnPatience : 0 } ?? 0)
             var ready = freePrompt()
             while ready == nil, isOpen(), Date() < until {
                 try await Task.sleep(for: .milliseconds(20))

@@ -1,3 +1,4 @@
+import os
 import XCTest
 @testable import Nirux
 
@@ -127,6 +128,40 @@ final class ClaudeProgramStatusTests: XCTestCase {
             let isFree = expectation(description: "its terminal free to read")
             pty.readQueue.async { isFree.fulfill() }
             wait(for: [isFree], timeout: 10)
+        }
+    }
+
+    /// Its reply is dropped, and the main thread waits for nothing.
+    func testAReplyWaitsForNoClaudeThatTakesNoInput() throws {
+        try UIFlowHarness.run { harness in
+            let claude = try start("claude", in: harness)
+            let (printer, pty) = (claude.printer, claude.pty)
+            let isFull = expectation(description: "its input full")
+            isFull.assertForOverFulfill = false
+            let lastLook = OSAllocatedUnfairLock(initialState: Date()), isOver = OSAllocatedUnfairLock(initialState: false)
+            printer.readsInput(false)
+            pty.pasteInBackground(String(repeating: "x", count: 8_192), keepingInFront: nil, cancelled: {
+                let wait = lastLook.withLock { last in
+                    defer { last = Date() }
+                    return Date().timeIntervalSince(last)
+                }
+                if wait > 0.09 { isFull.fulfill() }
+                return isOver.withLock { $0 }
+            }, done: { _, _ in })
+            wait(for: [isFull], timeout: 20)
+
+            try printer.say(AgentPrinter.status("?"))
+            harness.waitUntil("its question written") { printer.hasSaidAll }
+            let wasStuck = OSAllocatedUnfairLock(initialState: false)
+            DispatchQueue.global().asyncAfter(deadline: .now() + 5) {
+                guard !isOver.withLock({ $0 }) else { return }
+                wasStuck.withLock { $0 = true }
+                printer.readsInput(true)
+            }
+            _ = pty.readWritten()
+            isOver.withLock { $0 = true }
+            printer.readsInput(true)
+            XCTAssertFalse(wasStuck.withLock { $0 })
         }
     }
 

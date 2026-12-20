@@ -86,6 +86,7 @@ final class AgentPrinter: @unchecked Sendable {
             vec($input, fileno(STDIN), 1) = 1;
             while (1) {
                 $next++ if show($next);
+                if (-e "$ARGV[0]/deaf") { select(undef, undef, undef, 0.01); next; }
                 if (select(my $ready = $input, undef, undef, 0.01) > 0) {
                     sysread(STDIN, my $keys, 256) or last;
                     print $log $keys;
@@ -106,6 +107,11 @@ final class AgentPrinter: @unchecked Sendable {
     }
 
     var hasSaidAll: Bool { !FileManager.default.fileExists(atPath: folder.appending(path: String(last)).path) }
+
+    func readsInput(_ reads: Bool) {
+        let deaf = folder.appending(path: "deaf").path
+        if reads { try? FileManager.default.removeItem(atPath: deaf) } else { FileManager.default.createFile(atPath: deaf, contents: nil) }
+    }
 
     /// What it prints once a paste reaches it, and once the Enter after it does.
     func answer(paste: String? = nil, enter: String? = nil) throws {
