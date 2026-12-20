@@ -166,6 +166,7 @@ extension NiruxShellView {
                 workspace.cloudJournal?.pendingPaste = nil
             }
             guard let isShown = showsInCloud(workspace) else { continue }
+            withdrawHanded(in: workspace, journal: journal)
             let isLeftOut = journal.agent == .agy && (cloudJournalCenter.protocols[journal.server] != nil
                 && !cloudJournalCenter.agyServers.contains(journal.server) || hasLeftAgy(workspace, snapshot: snapshot))
             guard !isShown || journal.server != server || isLeftOut else { continue }

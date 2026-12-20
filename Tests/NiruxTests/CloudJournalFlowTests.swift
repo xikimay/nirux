@@ -4370,6 +4370,34 @@ final class DirectAntigravityFlowTests: XCTestCase {
         }
     }
 
+    func testAMessageWaitsWhileItsTurnCannotBeRead() throws {
+        try withAgy { agy in
+            try hand(agy)
+            agy.harness.waitUntil("the last heartbeat over") { agy.box?.busy == false }
+            let read = agy.shell.readsProcesses
+            let processes = agy.harness.shownReading()
+            agy.shell.readsProcesses = { ProcessSnapshot(entries: []) }
+            agy.box?.next = .distantPast
+            agy.shell.syncCloudJournals(snapshot: processes)
+            XCTAssertEqual(agy.box?.busy, true)
+            agy.harness.waitUntil("its turn looked at") { agy.box?.busy == false }
+            agy.shell.readsProcesses = read
+            XCTAssertEqual(agy.cloud.outcomes, [])
+            XCTAssertEqual(try agy.asksHook(), [Self.text])
+        }
+    }
+
+    func testAMessageIsWithdrawnOnceTheServerClosedItsTask() throws {
+        try withAgy { agy in
+            try hand(agy)
+            agy.cloud.taskDeleted = true
+            try agy.says("blocked:kind=permission")
+            sync(agy.harness, until: "its journal lost") { agy.task.cloudJournal?.line.isLost == true }
+            sync(agy.harness, until: "withdrawn") { agy.box?.handed == nil }
+            XCTAssertEqual(try agy.asksHook(), [])
+        }
+    }
+
     /// Nothing takes a message its user no longer waits for.
     func testAMessageIsWithdrawnOnAStopOrAnExit() throws {
         let ends: [(why: String, taken: Bool, outcome: String, act: (Agy) throws -> Void)] = [
@@ -4640,6 +4668,7 @@ private final class JournalCloud {
             if losesStartAnswers { throw URLError(.timedOut) }
             return try reply(["task": ["id": id]], status: 201)
         case ("POST", ["tasks", "task_1", "journal"]):
+            if taskDeleted { return try reply(["error": "task not found"], status: 404) }
             let data = try XCTUnwrap(body?["data"] as? [String: Any])
             if losesWaitCloses, data["type"] as? String == "wait.closed" { throw URLError(.networkConnectionLost) }
             let key = try XCTUnwrap(body?["key"] as? String)

@@ -94,7 +94,6 @@ extension NiruxShellView {
             }
             guard let self else { return }
             do {
-                if !directAllowed(task, journal: journal) { takeBack(in: box) }
                 if let receipt = box.receipt {
                     try await client.finishDirect(receipt, in: id, line: line)
                     box.receipt = nil
@@ -410,8 +409,9 @@ extension NiruxShellView {
         _ = box.handed?.transcript.readAppended(budget: Self.cloudStepBudget)
         func runsItsTurn() -> Bool {
             let snapshot = readsProcesses()
-            guard binding == handed.binding, case .foreground(_, let pty, let front)? = cloudAgent(in: task, snapshot: snapshot),
-                  front.instance == binding.process else { return false }
+            guard binding == handed.binding, let process = binding.process, snapshot.isEmpty || snapshot.contains(process) else { return false }
+            // Unread, or behind its shell, its turn isn't over.
+            guard case .foreground(_, let pty, let front)? = cloudAgent(in: task, snapshot: snapshot), front.instance == process else { return true }
             let refusal = pty.missionPromptRefusal(runningSince: Date().timeIntervalSince1970, snapshot: snapshot, agent: .agy)
             return refusal == .working || refusal == .dialog
         }
@@ -435,6 +435,12 @@ extension NiruxShellView {
         if !isBack { _ = handed.transcript.readAppended(budget: Self.cloudStepBudget) }
         box.receipt = .init(handed.id, isBack ? .refused : handed.transcript.parser.isRead ? .active : .uncertain)
         return isBack
+    }
+
+    /// Its conversation closed, agy's hook gets nothing more.
+    func withdrawHanded(in task: WorkspaceState, journal: CloudJournal) {
+        guard let box = cloudJournalCenter.mail[journal.line.key], box.handed != nil, !directAllowed(task, journal: journal) else { return }
+        takeBack(in: box)
     }
 
     /// Stopped, agy takes nothing more: what the user said for that turn
