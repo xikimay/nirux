@@ -172,7 +172,7 @@ extension TaskList {
             if state.isBrief { noteOutcome(of: id, turn: stops[task]?.offer.turn) }
             return state
         }
-        let moved = AgentStop.State.failed(String(localized: "The conversation changed. Check the Mac before sending."))
+        let moved = AgentStop.State.failed(String(localized: "The conversation changed. Check on your Mac."))
         var offer = offer
         let isOld = readAt.map { Date.now.timeIntervalSince($0) > 10 } ?? true
         do {
