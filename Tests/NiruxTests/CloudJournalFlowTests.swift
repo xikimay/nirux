@@ -3840,6 +3840,62 @@ final class DirectMidTurnFlowTests: XCTestCase {
         }
     }
 
+    func testLiveScreenStartsPrivateAfterDurableOutputLockAndDisable() throws {
+        try withClaudeAtWork { turn in
+            let shell = turn.shell
+            let pull = try livePull(shell, turn.task, turn.pty, turn.front)
+            var reader = LiveScreenReader()
+            XCTAssertNil(pull(reader))
+            try say(WorkingClaude.screen(above: "The sea moves\r\n"), turn)
+            XCTAssertEqual(pull(reader), "The sea")
+
+            // Link replaces the reader when the journal commits agent text.
+            reader = LiveScreenReader()
+            XCTAssertNil(pull(reader))
+            try say(WorkingClaude.screen(above: "The sea moves toward us\r\n"), turn)
+            XCTAssertEqual(pull(reader), "toward")
+
+            shell.noteAway(missing: [.screenUnlocked])
+            XCTAssertNil(pull(reader))
+            try say(WorkingClaude.screen(above: "The sea moves toward us beyond shore\r\n"), turn)
+            shell.noteAway(missing: [])
+            XCTAssertNil(pull(reader))
+            try say(WorkingClaude.screen(above: "The sea moves toward us beyond shore in waves\r\n"), turn)
+            XCTAssertEqual(pull(reader), "in")
+
+            let app = NiruxApp()
+            app.shell = shell
+            defer { app.shell = nil }
+            XCTAssertTrue(app.writeCloudLiveScreens(false))
+            try say(WorkingClaude.screen(above: "The sea moves toward us beyond shore in waves at noon\r\n"), turn)
+            XCTAssertTrue(app.writeCloudLiveScreens(true))
+            XCTAssertNil(pull(reader), "even if no pull observed the disabled state")
+            reader = LiveScreenReader()
+            XCTAssertNil(pull(reader))
+            try say(WorkingClaude.screen(above: "The sea moves toward us beyond shore in waves at noon and dusk\r\n"), turn)
+            XCTAssertEqual(pull(reader), "and")
+        }
+    }
+
+    func testLiveScreenResetsAfterExceedingTheUTF8Limit() throws {
+        try withCodexAtWork { turn, _ in
+            var body = "• Ready"
+            let reader = LiveScreenReader { _, _ in body + "\n›\nesc to interrupt" }
+            let read = try liveReader(turn.shell, turn.task, turn.pty, turn.front, reader: reader)
+            @MainActor func append(_ words: String) throws -> String? {
+                body += words
+                try say(".", turn)
+                return read()
+            }
+            XCTAssertNil(read())
+            let limit = String(repeating: "é ", count: 5458) + "é"
+            XCTAssertEqual(try append(" " + limit + " x")?.utf8.count, 16_376)
+            XCTAssertNil(try append(" y"))
+            XCTAssertNil(try append(" z"))
+            XCTAssertEqual(try append(" new words"), "new")
+        }
+    }
+
     func testLiveScreenRequiresDirectInterruptAndTheSameTurnOnEveryPull() throws {
         try withClaudeAtWork { turn in
             let center = turn.shell.cloudJournalCenter

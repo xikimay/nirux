@@ -73,7 +73,7 @@ final class LiveScreenReader {
             guard session.pendingOutputByteCount == 0,
                   let screen = capture(pty, current.surface),
                   let frame = LiveScreenText(screen, agent: current.agent, after: previous, onSecret: { withheld = true }),
-                  stillCurrent() else {
+                  frame.text.utf8.count <= 16_376, stillCurrent() else {
                 reset()
                 return nil
             }
@@ -82,7 +82,7 @@ final class LiveScreenReader {
             previous = frame
             revision = next
         }
-        guard let text = previous?.text, !text.isEmpty, text.utf8.count <= 16_376 else { return nil }
+        guard let text = previous?.text, !text.isEmpty else { return nil }
         return text
     }
 }
