@@ -881,7 +881,7 @@ final class PtySession: @unchecked Sendable {
     }
 
     private func lastSaid(by front: ForegroundProcess) -> AgentProgramStatus.State? {
-        guard let report = state.saidStatus.withLock({ $0 }), report.status.agent == front.agent, report.isFrom(front.instance) else { return nil }
+        guard let report = state.said.withLock({ $0.status }), report.status.agent == front.agent, report.isFrom(front.instance) else { return nil }
         return report.status.state
     }
 
@@ -890,8 +890,10 @@ final class PtySession: @unchecked Sendable {
     /// How long a text typed to an agent at work waits for its Enter: a dialog
     /// that opened before the paste has said so by then. A test shortens it.
     var midTurnPause: TimeInterval = 0.15
-    /// How long its prompt may take to show that text.
-    var midTurnPatience: Duration = .seconds(5)
+    /// How long Enter may still follow that text, its prompt slow to show it.
+    var midTurnPatience: TimeInterval = 5
+    /// Codex shows a dialog that opens behind its prompt only 1 s after the last key.
+    static let codexPatience: TimeInterval = 0.8
 
     /// Whether `front`, an agent in the middle of a turn, may be typed to: it
     /// says so through its terminal as by its hooks, and shows no dialog. Not
@@ -902,13 +904,18 @@ final class PtySession: @unchecked Sendable {
         case .claude:
             return missionPromptRefusal(runningSince: runningSince, snapshot: snapshot) == .working
                 && Self.sessionRecord(of: front.instance).showsTurn(of: front.instance)
+        case .codex: return codexQueueRefusal(runningSince: runningSince, snapshot: snapshot) == .working
         default: return false
         }
     }
 
+    /// How often the state it says changed: a dialog may have come and gone.
+    var saidChanges: Int { state.said.withLock { $0.changes } }
+
     /// Whether the prompt of `front` shows `text` and nothing else, nil for an
-    /// empty one.
+    /// empty one. Codex's isn't read: what it says of itself tells its dialogs.
     func promptShows(_ text: String?, of front: ForegroundProcess) -> Bool {
+        if front.interactiveAgent == .codex { return true }
         guard front.interactiveAgent == .claude, terminalSession.pendingOutputByteCount == 0, let box = claudePromptBox else { return false }
         return text.map(box.holds) ?? box.isEmpty
     }
@@ -925,6 +932,9 @@ final class PtySession: @unchecked Sendable {
         readTranscriptPrompts()
         return state.machine.readEnters.contains(time)
     }
+
+    /// Codex read the prompt sent with the Enter of `time`.
+    func noteCodexRead(enteredAt time: TimeInterval) { state.machine.noteCodexRead(enteredAt: time) }
 
     /// The session record of `process`, a `claude`, in the config folder
     /// its own environment names, else Nirux's, which its terminal inherits
@@ -1485,7 +1495,7 @@ private final class PtyState: @unchecked Sendable {
     /// Read-queue only.
     private var programStatusScanner = AgentProgramStatus.Scanner()
     /// What its agent last said of itself, read as soon as it is written.
-    let saidStatus = OSAllocatedUnfairLock<AgentStatusMachine.ReportedStatus?>(initialState: nil)
+    let said = OSAllocatedUnfairLock<(status: AgentStatusMachine.ReportedStatus?, changes: Int)>(initialState: (nil, 0))
     var onLocalServerURL: ((LocalServerURL) -> Void)?
     var onProcessExit: (() -> Void)?
     var machine = AgentStatusMachine()
@@ -1600,7 +1610,7 @@ private final class PtyState: @unchecked Sendable {
 
     func markPtyStarted() {
         machine.reset()
-        saidStatus.withLock { $0 = nil }
+        noteSaid(nil)
         lifeSigns = AgentLifeSigns()
         transcriptPrompts = nil
         expirePromptWatchers()
@@ -1780,6 +1790,10 @@ private final class PtyState: @unchecked Sendable {
         machine.noteInteraction(now: now)
     }
 
+    private func noteSaid(_ status: AgentStatusMachine.ReportedStatus?) {
+        said.withLock { $0 = (status, $0.changes + ($0.status?.status.state == status?.status.state ? 0 : 1)) }
+    }
+
     func readWritten(into session: InMemoryTerminalSession) -> Bool {
         for _ in 0..<32 {
             guard isReadable else { return true }
@@ -1835,13 +1849,12 @@ private final class PtyState: @unchecked Sendable {
         for payload in payloads {
             if payload == AgentProgramStatus.query {
                 guard claudeIsInFront else { continue }
-                saidStatus.withLock { $0 = nil }
+                noteSaid(nil)
                 writeToPty(Data(AgentProgramStatus.support.utf8))
             } else if payload == AgentProgramStatus.clear {
-                saidStatus.withLock { $0 = nil }
+                noteSaid(nil)
             } else if let status = AgentProgramStatus.parse(payload) {
-                let report = AgentStatusMachine.ReportedStatus(status: status, at: now.timeIntervalSince1970, process: nil)
-                saidStatus.withLock { $0 = report }
+                noteSaid(.init(status: status, at: now.timeIntervalSince1970, process: nil))
                 if status.agent != .claude { statuses.append(status) }
             }
         }

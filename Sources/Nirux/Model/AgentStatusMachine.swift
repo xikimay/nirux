@@ -1763,6 +1763,11 @@ struct AgentStatusMachine {
         }
     }
 
+    /// Its thread shows the prompt sent with the Enter of `time`: what was typed before went with it.
+    mutating func noteCodexRead(enteredAt time: TimeInterval) {
+        boxEmptiedAt = max(boxEmptiedAt ?? 0, time)
+    }
+
     /// A process starts with the keys its terminal holds for it: those since
     /// the last Enter before it began, which sent the line before them to the
     /// shell or an earlier program. Keys typed while its shell loads wait for it.

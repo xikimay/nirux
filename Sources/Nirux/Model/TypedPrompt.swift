@@ -74,8 +74,10 @@ enum TypedPromptSanitizer {
         bracketedPaste(for: text).map { $0 + "\r" }
     }
 
-    /// `text`, sanitized, as a bracketed paste, without the Enter.
-    static func bracketedPaste(for text: String) -> String? {
-        sanitize(text).map { "\u{1B}[200~\($0)\u{1B}[201~" }
+    /// `text`, sanitized, as a bracketed paste, without the Enter. `agent`
+    /// Codex: a space ends it, or Enter would complete a last `@` or `$` word
+    /// from its menu and send nothing.
+    static func bracketedPaste(for text: String, to agent: CodingAgent? = nil) -> String? {
+        sanitize(text).map { "\u{1B}[200~\($0)\(agent == .codex ? " " : "")\u{1B}[201~" }
     }
 }

@@ -979,7 +979,7 @@ extension NiruxShellView {
     }
 
     private func cloudPaste(for answer: NiruxCloud.Runner.Answer, on key: UUID) -> String? {
-        CloudReplyPictures.prompt(answer, pictures: cloudJournalCenter.pictures[key]).flatMap(TypedPromptSanitizer.bracketedPaste(for:))
+        CloudReplyPictures.prompt(answer, pictures: cloudJournalCenter.pictures[key]).flatMap { TypedPromptSanitizer.bracketedPaste(for: $0) }
     }
 
     private func giveCloudAnswer(in workspace: WorkspaceState, pty: PtySession, foreground: ForegroundProcess, heartbeat: ProcessSnapshot, clicked: CloudAnswerLink? = nil) {
