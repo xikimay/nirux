@@ -27,9 +27,13 @@ enum TerminalScreenText {
     /// Nil when there is no surface yet, or when reflection finds no
     /// surface access shaped as expected.
     static func wholeScreen(_ session: InMemoryTerminalSession) -> String? {
-        withSurface(session) { surface -> String? in
-            readWholeScreen(surface)
-        } ?? nil
+        withSurface(session) { read($0, from: GHOSTTY_POINT_SCREEN) } ?? nil
+    }
+
+    /// The rows the program draws on, wherever the user scrolled, as `read`
+    /// falls back. Short enough to read on the main thread.
+    static func activeScreen(_ session: InMemoryTerminalSession) -> String? {
+        (withSurface(session) { read($0, from: GHOSTTY_POINT_ACTIVE) } ?? nil) ?? session.readViewportText()
     }
 
     /// `body` on the session's surface, under the lock that guards every
@@ -55,10 +59,10 @@ enum TerminalScreenText {
         withSurface(session) { $0 }
     }
 
-    private static func readWholeScreen(_ surface: ghostty_surface_t) -> String? {
+    private static func read(_ surface: ghostty_surface_t, from area: ghostty_point_tag_e) -> String? {
         let selection = ghostty_selection_s(
-            top_left: ghostty_point_s(tag: GHOSTTY_POINT_SCREEN, coord: GHOSTTY_POINT_COORD_TOP_LEFT, x: 0, y: 0),
-            bottom_right: ghostty_point_s(tag: GHOSTTY_POINT_SCREEN, coord: GHOSTTY_POINT_COORD_BOTTOM_RIGHT, x: 0, y: 0),
+            top_left: ghostty_point_s(tag: area, coord: GHOSTTY_POINT_COORD_TOP_LEFT, x: 0, y: 0),
+            bottom_right: ghostty_point_s(tag: area, coord: GHOSTTY_POINT_COORD_BOTTOM_RIGHT, x: 0, y: 0),
             rectangle: false
         )
         var text = ghostty_text_s()

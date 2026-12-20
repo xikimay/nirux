@@ -84,6 +84,10 @@ struct SidebarWaitingMessages: Hashable {
             "held by a draft until its next prompt",
             "keys reached its prompt since its last prompt, so it may hold a draft; they go in after its next prompt"
         )
+        case .offer?: (
+            "held by an offer of Claude Code's",
+            "its Claude Code makes an offer beside its prompt, which would take them; once you answer it there, they go in after its next prompt"
+        )
         case .working?, .verdict?: ("its turn isn't over", "its turn isn't over yet")
         case nil where untypable && codex: (
             "Codex didn't take them",
@@ -132,6 +136,8 @@ struct MissionWaitState {
     var recordReadings: [ProcessInstance: ClaudeSessionRecord.Reading] = [:]
     /// A typing pass waits for a queue a writer held (`hooksReadBeforeTyping`).
     var typingPassSoon = false
+    /// A pass waits for the offers of turns just ended (`typeAgainOnceOffersDrew`).
+    var offerPassSoon = false
     /// How long Codex or Antigravity may take to start a message Nirux
     /// handed it at a free prompt before its sender hears it hasn't
     /// (`checkStarted`).
@@ -332,11 +338,11 @@ extension NiruxShellView {
                 guard refusal != .draft || missionWaits.typedAt[id] == nil else { return nil }
                 return (message, refusal)
             }
-            // A draft or a free prompt, which nothing on screen explains, says
-            // so within seconds; anything else, a long turn too, after a
+            // A draft, an offer or a free prompt, which the row doesn't show,
+            // says so within seconds; anything else, a long turn too, after a
             // stall's length.
             let overdue = refused.filter { message, refusal in
-                now - message.sentAt >= (refusal == nil || refusal == .draft ? Self.missionWaitLogAge : Self.missionMessageStallAge)
+                now - message.sentAt >= ([nil, .draft, .offer].contains(refusal) ? Self.missionWaitLogAge : Self.missionMessageStallAge)
             }
             func free(_ messages: [(message: WaitingMessage, refusal: AgentPromptRefusal?)]) -> [String] {
                 messages.filter {
@@ -429,13 +435,20 @@ extension NiruxShellView {
               let waiting = missionWaits.shown[column.id], waiting.offersTypeNow, waiting.since == since,
               waiting.heldBy == pty.foregroundProcess(snapshot: snapshot)?.instance
         else { return showToast("Those messages changed: see the row again") }
-        guard activeWSIndex == workspaceIndex, workspaces[workspaceIndex].showsColumn(at: columnIndex) else {
-            switchToWorkspace(workspaceIndex, column: columnIndex)
+        if bringIntoView(workspaceIndex: workspaceIndex, columnIndex: columnIndex) {
             return showToast("Check that its prompt is empty, then Type it now again")
         }
         let outcome = typeMissionMessages(seenAtPrompt: column.id)
         updateSidebar(snapshot: snapshot)
         showToast(Self.typedOnSightText(outcome))
+    }
+
+    /// Shows that terminal, for the user to look before Nirux types there on
+    /// their word; false when it already is on screen.
+    func bringIntoView(workspaceIndex: Int, columnIndex: Int) -> Bool {
+        guard activeWSIndex != workspaceIndex || !workspaces[workspaceIndex].showsColumn(at: columnIndex) else { return false }
+        switchToWorkspace(workspaceIndex, column: columnIndex)
+        return true
     }
 
     /// The toast after Type it now.

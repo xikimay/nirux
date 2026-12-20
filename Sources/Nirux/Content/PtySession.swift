@@ -44,6 +44,9 @@ final class PtySession: @unchecked Sendable {
         set { state.clock = newValue }
     }
 
+    /// A test shortens it.
+    var offerSettleTime = ClaudePromptScreen.settleTime
+
     /// Takes in Antigravity's status: the reason to alert with, if any (see
     /// `AgentStatusMachine.noteProgramStatus`).
     func applyProgramStatus(
@@ -296,8 +299,20 @@ final class PtySession: @unchecked Sendable {
         return !hasExited && state.machine.acceptsQuickAnswer(to: turnEndedAt, foreground: foreground, now: state.now.timeIntervalSince1970)
     }
 
-    var cloudAnswerNeedsClick: Bool {
-        hasPromptDraft || state.machine.usedCloudShortcutThisTurn
+    func cloudAnswerNeedsClick(at front: ForegroundProcess?) -> Bool {
+        hasPromptDraft || state.machine.usedCloudShortcutThisTurn || showsClaudeOffer(of: front)
+    }
+
+    /// Whether `front`, the program in front, is a `claude` that makes an
+    /// offer (`ClaudePromptScreen`).
+    func showsClaudeOffer(of front: ForegroundProcess?) -> Bool {
+        front?.interactiveAgent == .claude && claudePromptScreen?.showsOffer == true
+    }
+
+    /// What its `claude` in front draws: nil when its terminal has no surface
+    /// yet, or shows no prompt box of Claude Code's that Nirux knows.
+    private var claudePromptScreen: ClaudePromptScreen? {
+        TerminalScreenText.activeScreen(terminalSession).flatMap(ClaudePromptScreen.init)
     }
 
     func acceptsCloudAnswer(to turn: TimeInterval, foreground: ForegroundProcess, clicked: Bool) -> Bool {
@@ -307,7 +322,7 @@ final class PtySession: @unchecked Sendable {
         if clicked { return state.machine.canAnswerTurn(turn, foreground: foreground) }
         return !state.machine.usedCloudShortcutThisTurn && state.machine.acceptsQuickAnswer(
             to: turn, foreground: foreground, now: state.now.timeIntervalSince1970
-        )
+        ) && !showsClaudeOffer(of: foreground)
     }
 
     /// Types a prompt the user's click sends into this agent (see
@@ -804,6 +819,8 @@ final class PtySession: @unchecked Sendable {
     /// its prompt (see `ClaudeSessionRecord.Reading.allowsTypingOnSight`).
     /// `record`: how to read the session record of a `claude` with no
     /// prompt yet (a check's own reading, between checks).
+    /// The prompt its hooks call free is then looked at on its screen
+    /// (`ClaudePromptScreen`), unless the user did (`seenByUser`).
     func missionPromptRefusal(
         runningSince: TimeInterval, snapshot: ProcessSnapshot, seenByUser: Bool = false,
         agent: CodingAgent = .claude, now: TimeInterval = Date().timeIntervalSince1970,
@@ -811,11 +828,21 @@ final class PtySession: @unchecked Sendable {
     ) -> AgentPromptRefusal? {
         guard !hasExited else { return .noClaude }
         readTranscriptPrompts()
-        return state.machine.promptRefusal(
+        let refusal = state.machine.promptRefusal(
             foreground: foregroundProcess(snapshot: snapshot), runningSince: runningSince, seenByUser: seenByUser, agent: agent
         ) {
             seenByUser ? record($0).allowsTypingOnSight(of: $0, now: now) : record($0).showsIdlePrompt(of: $0, now: now)
         }
+        guard refusal == nil, agent == .claude, !seenByUser, let screen = claudePromptScreen else { return refusal }
+        if screen.showsOffer { return .offer }
+        return offerMayDraw(for: now) > 0 ? .verdict : nil
+    }
+
+    /// How much longer at `now` Claude Code may still draw the offer it
+    /// makes at its turn's end (`ClaudePromptScreen`): 0 once settled.
+    func offerMayDraw(for now: TimeInterval) -> TimeInterval {
+        let sinceTurnEnd = now - state.machine.lastTurnEndedAt
+        return (0..<offerSettleTime).contains(sinceTurnEnd) ? offerSettleTime - sinceTurnEnd : 0
     }
 
     /// Whether `foreground`, the column's `claude`, that took no prompt since
@@ -831,11 +858,11 @@ final class PtySession: @unchecked Sendable {
 
     /// Whether Enter may follow a paste whose keys went in at `typedAt`, into
     /// the prompt of `process`: no key since, no dialog its hooks listed or,
-    /// sooner, its `claude` said it shows, still in front. (Its session
-    /// record is read apart: it may lag.)
+    /// sooner, its `claude` said it shows, no offer of that `claude` on its
+    /// screen, still in front. (Its session record is read apart: it may lag.)
     func mayPressEnter(after typedAt: TimeInterval, for process: ProcessInstance?, snapshot: ProcessSnapshot) -> Bool {
         let front = foregroundProcess(snapshot: snapshot)
-        return lastInputAt == typedAt && !dialogWaitsForKeys && front?.instance == process
+        return lastInputAt == typedAt && !dialogWaitsForKeys && front?.instance == process && !showsClaudeOffer(of: front)
             && (front?.agent != .claude || state.claudeStatus.withLock { $0?.state } != .blocked)
     }
 

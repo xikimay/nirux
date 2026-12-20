@@ -460,6 +460,47 @@ final class CloudJournalFlowTests: XCTestCase {
         }
     }
 
+    func testANewConversationInARunningAntigravityGoesOnInItsThreadAndResumes() throws {
+        let home = try rolloutFolder()
+        let (first, second) = (UUID().uuidString.lowercased(), UUID().uuidString.lowercased())
+        try withTask(.agy, workerCommand: { $0.command(named: "agy") }) { harness, task, cloud, _ in
+            let shell = harness.shell
+            shell.sideEffects.homeDirectory = { home.path }
+            cloud.version = 7
+            cloud.keepsAgyThreads = true
+            AgentHookCenter.shared.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
+            let column = try XCTUnwrap(task.columns.first)
+            column.onAgentAttention = { _ in }
+            let pty = try XCTUnwrap(column.pty)
+            let agy = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot()))
+            @MainActor func messages() -> [String] { cloud.entries.filter { $0.type == "message" }.compactMap { $0.fields["text"] as? String } }
+            @MainActor func hears(_ name: String, _ conversation: String) throws {
+                let event = try XCTUnwrap(AgentHookEvent(
+                    kind: .agy,
+                    payload: ["hookEventName": name, "conversationId": conversation, "rootConversationId": conversation, "cwd": task.cwd], env: ["NIRUX_AGENT_UUID": try XCTUnwrap(column.agentUUID)],
+                    now: Date().timeIntervalSince1970, emitterProcess: agy.instance
+                ))
+                shell.applyAgentHookEvents([try XCTUnwrap(AgentHookCenter.shared.dispatch(event))])
+            }
+            @MainActor func runs(_ conversation: String, answering text: String) throws {
+                let logs = home.appendingPathComponent(".gemini/antigravity-cli/brain/\(conversation)/.system_generated/logs")
+                try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
+                try AgyTranscript.file([AgyTranscript.typed("TYPED"), AgyTranscript.said(text)]).write(to: logs.appendingPathComponent("transcript_full.jsonl"))
+                try hears("SessionStart", conversation)
+                for state in [AgentProgramStatus.State.working, .done] { pty.onProgramStatus?(.init(state: state, kind: nil, message: nil, agent: .agy)) }
+            }
+            try show(task, true)
+            try runs(first, answering: "One.")
+            sync(harness, until: "the first conversation's answer") { messages() == ["One."] }
+            try runs(second, answering: "Two.")
+            try hears("Stop", first)
+            sync(harness, until: "the new conversation's answer") { messages() == ["One.", "Two."] }
+            XCTAssertEqual(cloud.started.count, 1)
+            let saved = try XCTUnwrap(shell.persistedState().workspaces.first { $0.id == task.id }?.columns.first)
+            XCTAssertEqual(saved.agySessionID, second, "a relaunch resumes the conversation in the terminal")
+        }
+    }
+
     func testClaudeTakingOverFromAntigravityGetsItsOwnThread() throws {
         try withClaudeTask { harness, task, cloud, _ in
             cloud.version = 7
@@ -978,6 +1019,20 @@ final class CloudJournalFlowTests: XCTestCase {
         }
     }
 
+    /// The cut leaves the secret out of the message, not the message's right to go.
+    func testLeadMessageThatHeldASecretStaysOnTheMac() throws {
+        try withSharedLead { harness, _, column, cloud, _ in
+            let filler = String(repeating: "Checked. ", count: 200)
+            for words in [filler + "\nAPI_TOKEN=abcd1234efgh5678\n" + filler + "\nShall I keep it?", "Ready."] {
+                column.pty?.typePromptFromUser("Report\r")
+                try hook(.userPromptSubmit, of: column, in: harness.shell)
+                try hook(.stop, of: column, in: harness.shell, saying: words)
+            }
+            sync(harness, until: "the next message") { cloud.entries.contains { $0.fields["text"] as? String == "Ready." } }
+            XCTAssertEqual(cloud.entries.filter { $0.type == "message" }.count, 1)
+        }
+    }
+
     func testLeadPrivateMessagesAreWithheld() {
         for text in ["[Nirux] Restart", "NIRUX_LEAD=1", "/Users/test/work", "-----BEGIN PRIVATE KEY-----", "token=abc123456789xyz"] {
             XCTAssertNil(NiruxShellView.sharedLeadMessage(text))
@@ -1427,12 +1482,12 @@ final class CloudJournalFlowTests: XCTestCase {
             center.reads[key] = (endedAt, Date().addingTimeInterval(20))
             goAway()
             XCTAssertNotNil(center.awayTick?.activity, "its next read in 20 seconds, App Nap held off")
-            shell.cloudJournalSaid("One more thing", of: nil, by: column, in: task)
+            shell.cloudJournalSaid(.init(text: "One more thing"), of: nil, by: column, in: task)
             shell.syncCloudJournalsAway(snapshot: harness.shownReading())
             harness.waitUntil("the away watch's pass written, before that read", timeout: 10) { task.cloudJournal?.line.kept.isEmpty == true }
             inFront()
             center.recheck(Self.server)
-            shell.cloudJournalSaid("Back again", of: nil, by: column, in: task)
+            shell.cloudJournalSaid(.init(text: "Back again"), of: nil, by: column, in: task)
             goAway()
             harness.waitUntil("written once its server's protocol is known, before the away watch", timeout: 15) {
                 task.cloudJournal?.line.kept.isEmpty == true
@@ -1445,7 +1500,7 @@ final class CloudJournalFlowTests: XCTestCase {
             inFront()
             center.retryDelay = 3
             cloud.isDown = true
-            shell.cloudJournalSaid("Still there?", of: nil, by: column, in: task)
+            shell.cloudJournalSaid(.init(text: "Still there?"), of: nil, by: column, in: task)
             goAway()
             harness.waitUntil("a write while the server is out") { cloud.missed > 0 }
             cloud.isDown = false
@@ -1699,6 +1754,37 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
         let read = try JSONDecoder().decode(CloudJournal.self, from: JSONSerialization.data(withJSONObject: saved))
         XCTAssertEqual(read.agent, .claude)
         XCTAssertEqual(read.questionOwner, owner)
+    }
+
+    func testAFinalMessagesSecretsAreWithheld() throws {
+        let words = "The key:\nAKIAIOSFODNN7EXAMPLE\nShall I keep it?"
+        let shown = ["The key:\n[withheld: it looks like a secret]\nShall I keep it?"]
+        @MainActor func messages(_ cloud: JournalCloud) -> [String] {
+            cloud.entries.filter { $0.type == "message" }.compactMap { $0.fields["text"] as? String }
+        }
+        try withClaudeTask { harness, task, cloud, _ in
+            _ = try question(in: task, harness, cloud, saying: words)
+            XCTAssertEqual(messages(cloud), shown, "Claude")
+        }
+        let thread = UUID().uuidString
+        try withCodexTask(prompt: "Ship it") { harness, task, cloud, _ in
+            let shell = harness.shell
+            try show(task, true)
+            AgentHookCenter.shared.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
+            AgentHookCenter.shared.onTurnSaid = { [weak shell] resolution, words, conversation in
+                shell?.cloudJournalSaid(words, of: conversation, by: resolution.column, in: resolution.workspace)
+            }
+            let column = try XCTUnwrap(task.columns.first)
+            column.onAgentAttention = { _ in }
+            let codex = try XCTUnwrap(column.pty?.foregroundProcess(snapshot: ProcessSnapshot()))
+            sync(harness, until: "the task on the server") { cloud.entries.contains { $0.type == "task.status" } }
+            let event = try XCTUnwrap(AgentHookEvent(kind: .codex, payload: [
+                "type": "agent-turn-complete", "thread-id": thread, "input-messages": ["Ship it"], "last-assistant-message": words
+            ], env: ["NIRUX_AGENT_UUID": try XCTUnwrap(column.agentUUID)], now: Date().timeIntervalSince1970, emitterProcess: codex.instance))
+            shell.applyAgentHookEvents([try XCTUnwrap(AgentHookCenter.shared.dispatch(event))])
+            sync(harness, until: "its message on the server") { !messages(cloud).isEmpty }
+            XCTAssertEqual(messages(cloud), shown, "Codex")
+        }
     }
 
     /// A Codex task shows as a Claude one does, its turn ends those of the
@@ -2104,6 +2190,120 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             XCTAssertEqual(center.turnedDown[server]?.token, old)
             sync(harness, until: "the task shown with the replacement token") { cloud.entries.contains { $0.type == "task.status" } }
         }
+    }
+
+    /// Claude Code's offer beside its prompt would take an answer or a
+    /// message from the phone: neither goes in while it is there, and the
+    /// answer's row keeps Paste it, which shows the terminal first.
+    func testClaudesOfferHoldsWhatThePhoneSends() throws {
+        try withClaudeTask { harness, task, cloud, worker in
+            cloud.version = 7
+            cloud.direct = true
+            let shell = harness.shell
+            let pty = try showClaudesOffer(in: task, harness)
+            let wait = try question(in: task, harness, cloud)
+            cloud.directText = "Check my notebook"
+            let polls = cloud.polls
+            harness.waitUntil("its terminal quiet, its turn still the last") {
+                pty.acceptsQuickAnswer(to: pty.agentLastTurnEndedAt, foreground: pty.foregroundProcess(snapshot: harness.shownReading()))
+            }
+            let box = try XCTUnwrap(shell.cloudJournalCenter.mail[try XCTUnwrap(task.cloudJournal).line.key])
+            sync(harness, until: "the inbox read") {
+                box.next = .distantPast
+                return cloud.polls > polls + 1
+            }
+            XCTAssertEqual(cloud.takes, 0, "the message stays on the server")
+
+            cloud.directText = nil
+            let answer = cloud.answer("Renew it", to: wait)
+            waitForAnswer(answer, in: task, harness)
+            shell.syncCloudJournals(snapshot: harness.shownReading())
+            let row = try XCTUnwrap(shell.cloudAnswerWait(task, snapshot: harness.shownReading()))
+            XCTAssertEqual(row.text, "Claude’s offer holds an answer from Nirux Cloud · Paste it")
+            let link = try XCTUnwrap(row.answer)
+            shell.switchToWorkspace(try XCTUnwrap(shell.workspaces.firstIndex { $0 !== task }))
+            shell.pasteCloudAnswer(link)
+            XCTAssertTrue(shell.activeWorkspace === task, "the click shows the offer first")
+            XCTAssertEqual(task.cloudJournal?.line.runner?.toGive.first?.seq, answer)
+            XCTAssertEqual(worker.input, "")
+
+            try RecordedClaudeScreen.named("narrow 28").show(on: pty)
+            sync(harness, until: "the offer gone, the answer goes in") { worker.input.contains("Renew it") }
+        }
+    }
+
+    /// Pasted on the offer, or on a screen Nirux takes for it, an answer
+    /// stays, to paste again; the next turn closes its question as ever.
+    func testAnAnswerPastedOnClaudesOfferIsKept() throws {
+        for goesOn in [false, true] {
+            try withClaudeTask { harness, task, cloud, worker in
+                let shell = harness.shell
+                let pty = try showClaudesOffer(in: task, harness)
+                let wait = try question(in: task, harness, cloud)
+                let answer = cloud.answer("Renew it", to: wait)
+                waitForAnswer(answer, in: task, harness)
+                // On screen already, the click pastes.
+                shell.switchToWorkspace(try XCTUnwrap(shell.workspaces.firstIndex { $0 === task }))
+                // The offer may be gone by the end of the paste it took.
+                let writer = shell.sideEffects.pasteCloudAnswer
+                let box = try RecordedClaudeScreen.named("narrow 28")
+                shell.sideEffects.pasteCloudAnswer = { pty, bytes, owner, done in
+                    writer(pty, bytes, owner) { result, typedAt in
+                        if !goesOn { box.show(on: pty) }
+                        done(result, typedAt)
+                    }
+                }
+                @MainActor func row() throws -> SidebarCloudLine { try XCTUnwrap(shell.cloudAnswerWait(task, snapshot: harness.shownReading())) }
+                shell.pasteCloudAnswer(try XCTUnwrap(row().answer))
+                harness.waitUntil("the paste over") { worker.input.contains("Renew it") && shell.cloudJournalCenter.pasting.isEmpty }
+                XCTAssertEqual(try row().text, goesOn ? "Claude’s offer holds an answer from Nirux Cloud · Paste it" : "Answer from Nirux Cloud waits · Paste it")
+                XCTAssertEqual(task.cloudJournal?.line.runner?.toGive.first?.seq, answer)
+
+                box.show(on: pty)
+                if goesOn {
+                    let next = try question(in: task, harness, cloud, saying: "And the other one?")
+                    XCTAssertNotEqual(next, wait)
+                    XCTAssertEqual(task.cloudJournal?.line.runner?.waits, [next])
+                } else {
+                    shell.pasteCloudAnswer(try XCTUnwrap(row().answer))
+                    sync(harness, until: "the answer given") {
+                        cloud.entries.contains { $0.type == "wait.closed" && $0.fields["by"] as? Int == answer }
+                    }
+                    harness.waitUntil("pasted again") { worker.input.components(separatedBy: "Renew it").count == 3 }
+                }
+            }
+        }
+    }
+
+    /// An answer already in the box when the offer draws stays there: given,
+    /// and no Enter, which would accept the offer.
+    func testAnAnswerInTheBoxWhenClaudesOfferDrawsIsGiven() throws {
+        try withClaudeTask { harness, task, cloud, worker in
+            let shell = harness.shell
+            let offer = try RecordedClaudeScreen.named("offer narrow 28")
+            let wait = try question(in: task, harness, cloud)
+            let writer = shell.sideEffects.pasteCloudAnswer
+            shell.sideEffects.pasteCloudAnswer = { pty, bytes, owner, done in
+                writer(pty, bytes, owner) { result, typedAt in
+                    offer.show(on: pty)
+                    done(result, typedAt)
+                }
+            }
+            let answer = cloud.answer("Renew it", to: wait)
+            sync(harness, until: "pasted by itself, the offer drawn") {
+                worker.input.contains("\u{1B}[201~") && shell.cloudJournalCenter.pasting.isEmpty
+            }
+            XCTAssertTrue(worker.input.hasSuffix("\u{1B}[201~"), "no Enter")
+            XCTAssertTrue(shell.toast?.message.contains("unsent: answer Claude’s offer there, then press Enter") == true, shell.toast?.message ?? "no toast")
+            XCTAssertNil(shell.cloudAnswerWait(task, snapshot: harness.shownReading()))
+            sync(harness, until: "given") { cloud.entries.contains { $0.type == "wait.closed" && $0.fields["by"] as? Int == answer } }
+        }
+    }
+
+    private func showClaudesOffer(in task: WorkspaceState, _ harness: UIFlowHarness) throws -> PtySession {
+        let pty = try XCTUnwrap(task.columns.first?.pty)
+        try RecordedClaudeScreen.named("offer narrow 28").show(on: pty)
+        return pty
     }
 
     func testAPasteItLinkOnlyGivesTheAnswerShownOnThatTurn() throws {
@@ -3288,12 +3488,13 @@ private extension XCTestCase {
     ) throws {
         let agentUUID = try XCTUnwrap(column.agentUUID)
         let claude = try XCTUnwrap(column.pty?.foregroundProcess(snapshot: ProcessSnapshot()))
-        let applied = AgentHookCenter.shared.dispatch(AgentHookEvent(
+        var event = AgentHookEvent(
             kind: .claude, name: name, agentUUID: agentUUID, sessionID: agentUUID, emitterProcess: emitter ?? claude.instance,
-            source: name == .sessionStart ? "startup" : nil, transcriptPath: transcript, finalMessage: message, stopHookActive: continued,
-            timestamp: timestamp
-        ))
-        shell.applyAgentHookEvents([try XCTUnwrap(applied)])
+            source: name == .sessionStart ? "startup" : nil, transcriptPath: transcript,
+            finalMessage: message.flatMap { TurnEndText.excerpt($0) }, stopHookActive: continued, timestamp: timestamp
+        )
+        event.withheldMessage = message.flatMap(TurnEndText.withheldExcerpt)
+        shell.applyAgentHookEvents([try XCTUnwrap(AgentHookCenter.shared.dispatch(event))])
     }
 
     /// A task whose worker is a stand-in Claude, on a state where

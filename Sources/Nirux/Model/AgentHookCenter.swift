@@ -68,7 +68,7 @@ final class AgentHookCenter {
     /// A main-thread turn end the column took, with its final message and
     /// its conversation (Claude's session, Codex's thread), while
     /// `journalsFinalMessages`.
-    var onTurnSaid: ((Resolution, String, String?) -> Void)?
+    var onTurnSaid: ((Resolution, TurnEndText.FinalWords, String?) -> Void)?
     /// A turn end's status line settled on its task
     /// (`WorkspaceState.settleTurnStatus`): its row and the state file
     /// should learn it.
@@ -285,7 +285,7 @@ final class AgentHookCenter {
         // The status line reads the message whether or not the classifier
         // does; the column reads it for the verdict only.
         let statusMessage = turnStatusWriter == nil ? nil : event.finalMessage
-        let said = journalsFinalMessages ? event.finalMessage : nil
+        let said = journalsFinalMessages ? event.finalWords : nil
         if turnEndClassifier == nil { event.finalMessage = nil }
         // Codex's turn ends are read again each heartbeat, and its answers wait in its queue.
         if event.kind == .claude, let owner = resolution.workspace.cloudJournal?.questionOwner, owner.shellPID == pty.shellPID,

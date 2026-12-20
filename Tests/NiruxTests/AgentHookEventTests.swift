@@ -18,15 +18,42 @@ final class AgentHookEventTests: XCTestCase {
         XCTAssertFalse(String(decoding: try JSONEncoder().encode(event), as: UTF8.self).contains("the user's prompt"))
         let stop = try XCTUnwrap(AgentHookEvent(
             kind: .agy,
-            payload: ["hookEventName": "Stop", "conversationId": "c2", "cwd": "/w", "lastUserInput": "secret"],
+            payload: [
+                "hookEventName": "Stop", "conversationId": "c2", "rootConversationId": "c1", "cwd": "/w",
+                "lastUserInput": "secret"
+            ],
             env: ["NIRUX_AGENT_UUID": "u"],
             now: 2
         ))
         XCTAssertEqual(stop.name, .stop)
         XCTAssertEqual(stop.sessionID, "c2")
+        XCTAssertEqual(stop.rootSessionID, "c1")
+        XCTAssertNil(event.rootSessionID, "before agy 1.6.0")
         XCTAssertEqual(stop.cwd, "/w")
         XCTAssertFalse(String(decoding: try JSONEncoder().encode(stop), as: UTF8.self).contains("secret"))
         XCTAssertNil(AgentHookEvent(kind: .agy, payload: ["hookEventName": "PreToolUse", "conversationId": "c3"], env: [:], now: 3))
+    }
+
+    /// Cut first, the key would lose its first line and go as plain text.
+    /// The Mac's own reading of the turn's end keeps the agent's words.
+    func testALongFinalMessageIsCutForNiruxCloudOnceItsSecretsAreWithheld() throws {
+        let key = ["-----BEGIN RSA PRIVATE KEY-----"] + Array(repeating: String(repeating: "MIIE", count: 16), count: 50) + ["-----END RSA PRIVATE KEY-----"]
+        let words = ([String(repeating: "Checked. ", count: 80)] + key + ["Shall I keep it?"]).joined(separator: "\n")
+        for (kind, payload) in [
+            (CodingAgent.claude, ["hook_event_name": "Stop", "session_id": "s", "last_assistant_message": words]),
+            (.codex, ["type": "agent-turn-complete", "thread-id": "t", "last-assistant-message": words])
+        ] {
+            var event = try XCTUnwrap(AgentHookEvent(kind: kind, payload: payload, env: env, now: 1))
+            let said = try XCTUnwrap(event.finalWords)
+            XCTAssertTrue(said.heldSecret)
+            XCTAssertFalse(said.text.contains("MIIE"), said.text)
+            XCTAssertTrue(said.text.hasSuffix("Shall I keep it?"), said.text)
+            XCTAssertEqual(event.finalMessage, TurnEndText.excerpt(words))
+            let older = AgentHookEvent(kind: kind, name: event.name, finalMessage: "The key:\nAKIAIOSFODNN7EXAMPLE")
+            XCTAssertEqual(older.finalWords, .init(text: "The key:\n[withheld: it looks like a secret]", heldSecret: true), "an older receiver's")
+            event.applyAccount(environment: [:], markers: URL(fileURLWithPath: "/nonexistent"), running: { _ in nil }, read: { _ in nil })
+            XCTAssertNil(event.withheldMessage, "dropped with the message")
+        }
     }
 
     func testClaudePreToolUse() {
