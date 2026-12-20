@@ -181,14 +181,16 @@ extension NiruxShellView {
             if mode != .send { box.next = Date().addingTimeInterval(10) }
             return
         }
+        func isOpen() -> Bool {
+            box.watch == nil && directAllowed(task, journal: journal) && task.cloudJournal?.conversation == binding
+        }
+        func freePrompt() -> DirectPrompt? {
+            guard isOpen(), hooksReadBeforeTyping() else { return nil }
+            return directPrompt(task, binding: binding, process: binding.process, snapshot: readsProcesses())
+        }
         func readyToTake() -> Bool {
-            guard box.watch == nil, directAllowed(task, journal: journal), hooksReadBeforeTyping(),
-                  task.cloudJournal?.conversation == binding else { return false }
-            let snapshot = readsProcesses()
-            switch message.mode {
-            case .resume: return stoppedWorker(task, binding: binding, journal: journal, snapshot: snapshot) != nil
-            case .send: return directPrompt(task, binding: binding, process: binding.process, snapshot: snapshot) != nil
-            }
+            guard message.mode == .resume else { return freePrompt() != nil }
+            return isOpen() && hooksReadBeforeTyping() && stoppedWorker(task, binding: binding, journal: journal, snapshot: readsProcesses()) != nil
         }
         guard readyToTake() else { return }
         let paths = message.images.isEmpty ? [] : try await CloudReplyPictures.fetch(
@@ -199,9 +201,9 @@ extension NiruxShellView {
             if !keepFiles, let first = paths.first { try? FileManager.default.removeItem(at: first.deletingLastPathComponent()) }
         }
         let reply = NiruxCloud.Runner.Reply.text(message.text, images: message.images)
-        guard let words = CloudReplyPictures.prompt(reply, seq: 0, pictures: .ready(0, paths)),
-              paths.isEmpty || readyToTake(),
-              try await client.takeDirect(message, in: id, line: line) else { return }
+        guard let words = CloudReplyPictures.prompt(reply, seq: 0, pictures: .ready(0, paths)), paths.isEmpty || readyToTake() else { return }
+        let midTurn = message.mode == .send ? freePrompt().flatMap { $0.isMidTurn ? $0.pty : nil } : nil
+        guard try await client.takeDirect(message, in: id, line: line) else { return }
         // The server grants one attempt. A crash or a lost grant can never cause another paste.
         box.receipt = .init(message.id, .refused)
         guard directAllowed(task, journal: journal), hooksReadBeforeTyping() else { return }
@@ -220,7 +222,14 @@ extension NiruxShellView {
                 }
                 guard try await proof.current(line: line, target: binding.target) else { return }
             }
-            guard readyToTake(), let ready = directPrompt(task, binding: binding, process: binding.process, snapshot: readsProcesses()) else { return }
+            // An agent at work may be redrawing its prompt, or have just ended its turn.
+            let until = Date().addingTimeInterval(midTurn?.midTurnPatience ?? 0)
+            var ready = freePrompt()
+            while ready == nil, isOpen(), Date() < until {
+                try await Task.sleep(for: .milliseconds(20))
+                ready = freePrompt()
+            }
+            guard let ready else { return }
             await deliverDirect(message.id, words: words, to: ready, in: task, journal: journal, box: box, proof: proof)
         }
         keepFiles = true
@@ -309,7 +318,8 @@ extension NiruxShellView {
             }
         }
         let now = Date().timeIntervalSince1970
-        let takesMidTurn = answer == nil && !pty.hasPromptDraft && !sideEffects.sharesTerminalInput(snapshot, front.instance)
+        // A wake's turn ends as the wake's only with no message typed into it.
+        let takesMidTurn = answer == nil && column.wakeTurn == nil && !pty.hasPromptDraft && !sideEffects.sharesTerminalInput(snapshot, front.instance)
             && pty.worksAtPrompt(front, runningSince: now, snapshot: snapshot) && pty.promptShows(nil, of: front)
         let rollout = takesMidTurn && front.interactiveAgent == .codex
             ? Self.rollouts(heldBy: front.instance, in: snapshot).first { $0.hasSuffix("-\(binding.session).jsonl") } : nil

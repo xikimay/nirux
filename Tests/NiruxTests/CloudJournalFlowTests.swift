@@ -3690,6 +3690,37 @@ final class DirectMidTurnFlowTests: XCTestCase {
         }
     }
 
+    /// Granted while its agent redraws, or ends its turn: it goes a moment later.
+    func testAMessageGrantedWhileThePromptIsHiddenStillGoes() throws {
+        try withClaudeAtWork { turn in
+            let cloud = turn.cloud
+            let shows: [(why: String, act: () throws -> Void)] = [
+                ("its prompt again", { try turn.printer.say(WorkingClaude.screen()) }),
+                ("the end of its turn", {
+                    try turn.printer.say(AgentPrinter.status("state=done:app=claude-code") + WorkingClaude.screen())
+                    try self.hook(.stop, of: turn.column, in: turn.shell, saying: "Done.")
+                })
+            ]
+            defer { cloud.onTake = nil }
+            for (index, (why, act)) in shows.enumerated() {
+                if index > 0 {
+                    try turn.claude.reads(enteredAt: turn.pty.lastInputAt)
+                    poll(turn, until: "the last one read") { turn.box?.watch == nil }
+                }
+                try turn.printer.answer(paste: WorkingClaude.screen(Self.text), enter: WorkingClaude.screen())
+                cloud.onTake = {
+                    try turn.printer.say("\u{1B}[2J")
+                    while !turn.printer.hasSaidAll { usleep(500) }
+                    XCTAssertTrue(turn.pty.readWritten())
+                }
+                cloud.directText = Self.text
+                poll(turn, until: "granted") { cloud.takes == index + 1 }
+                try act()
+                poll(turn, until: why) { cloud.outcomes.filter { $0 != "active" } == Array(repeating: "delivered", count: index + 1) }
+            }
+        }
+    }
+
     /// Nothing is taken, nor typed, while one thing says no.
     func testAMessageWaitsWhileAnythingElseThanTheEmptyPromptShows() throws {
         try withClaudeAtWork { turn in
@@ -3710,12 +3741,13 @@ final class DirectMidTurnFlowTests: XCTestCase {
                  {
                      try self.hook(.stop, of: turn.column, in: turn.shell)
                      try self.submit(turn)
-                 })
+                 }),
+                ("a turn a wake began", { turn.column.wakeWent(at: Date().timeIntervalSince1970) }, { turn.column.wakeTurn = nil })
             ] + ["/clear", "！ls", "& later", "# note"].map { text in
                 ("the words \(text)", { turn.cloud.directText = text }, { turn.cloud.directText = Self.text })
             }
             @MainActor func mayType() -> Bool {
-                turn.cloud.directText ?? Self.text == Self.text
+                turn.cloud.directText ?? Self.text == Self.text && turn.column.wakeTurn == nil
                     && turn.pty.worksAtPrompt(turn.front, runningSince: Date().timeIntervalSince1970, snapshot: ProcessSnapshot())
                     && turn.pty.promptShows(nil, of: turn.front) && !turn.pty.dialogWaitsForKeys && !turn.pty.hasPromptDraft
             }
