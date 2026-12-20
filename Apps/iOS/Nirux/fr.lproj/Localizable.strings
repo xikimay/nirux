@@ -376,3 +376,11 @@
 "The answer isn’t one of a nirux-cloud server (%@)." = "La réponse ne vient pas d’un serveur nirux-cloud (%@).";
 "Nirux got no HTTP answer from the server." = "Nirux n’a reçu aucune réponse HTTP du serveur.";
 "The server holds another entry under this key." = "Le serveur a déjà une autre entrée sous cette clé.";
+
+"Link Live Text?" = "Associer le texte en direct ?";
+"Only continue if you scanned the code on your Mac. Live text can include secrets. This replaces any previous live text link for this pairing." = "Continue uniquement si tu as scanné le code sur ton Mac. Le texte en direct peut contenir des secrets. Ce lien remplace le précédent pour cette association.";
+"Link This Mac" = "Associer ce Mac";
+"Remove Live Text Link" = "Supprimer le lien du direct";
+"This live text code expired or belongs to another pairing." = "Ce code a expiré ou appartient à une autre association.";
+"Couldn’t save the live text link." = "Impossible d’enregistrer le lien du direct.";
+"Couldn’t remove the live text link." = "Impossible de supprimer le lien du direct.";

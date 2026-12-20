@@ -681,6 +681,12 @@ struct TasksView: View {
                         panel = nil
                         phone.scan()
                     }
+                    if list.screenGrant != nil {
+                        Button("Remove Live Text Link", systemImage: "link.badge.minus") {
+                            panel = nil
+                            phone.removeLiveScreen()
+                        }
+                    }
                     Button("Rename This Nirux", systemImage: "pencil") {
                         name = pairing.name
                         renaming = true

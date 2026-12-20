@@ -1,4 +1,5 @@
 import AppKit
+import NiruxCore
 
 /// Settings › Nirux Cloud › Devices: the phones' service token, Pair
 /// iPhone…, and the phones paired with the server, each with Remove…. A
@@ -31,6 +32,11 @@ final class CloudDevicesSection: NSObject {
         return true
     }
     private(set) var sheet: DevicePairingSheet?
+    var screens: LiveScreenAccess?
+    var canShareScreen: () -> Bool = { false }
+    var screenServer: (URL) -> Void = { _ in }
+    private var screenCode: NSAlert?
+    private var expiration: Task<Void, Never>?
     private struct Pairings {
         let server: URL
         let devices: [NiruxCloud.Device]
@@ -77,6 +83,7 @@ final class CloudDevicesSection: NSObject {
 
     /// Connect or Disconnect above changed the server: its controls and phones.
     func serverChanged() {
+        closeScreenCode()
         render(nil, status: "")
         showControls()
         refresh()
@@ -166,6 +173,7 @@ final class CloudDevicesSection: NSObject {
                 found = ([], "Nirux couldn’t list the phones. " + NiruxCloud.diagnosis(of: error, server: client.server))
             }
             guard !Task.isCancelled, let self, readServer() == client.server else { return }
+            if found.paired.contains(where: { $0.screenKey != nil }) { screenServer(client.server) }
             render(Pairings(server: client.server, devices: found.paired), status: said.isEmpty ? found.status : said)
         }
     }
@@ -187,10 +195,80 @@ final class CloudDevicesSection: NSObject {
             } catch {
                 return self.show(error.localizedDescription)
             }
+            self.closeScreenCode()
+            try? self.screens?.remove(device.id, on: server)
             self.ask {
                 _ = try await client.removeDevice(device.id)
                 return ""
             } failure: { "\(name) wasn’t removed. " + $0 }
+        }
+    }
+
+    func closeScreenCode() {
+        expiration?.cancel()
+        expiration = nil
+        guard let alert = screenCode else { return }
+        screenCode = nil
+        alert.accessoryView = nil
+        alert.window.sheetParent?.endSheet(alert.window, returnCode: .cancel)
+    }
+
+    @objc private func screenAction(_ sender: NSButton) {
+        guard let window = list.window, screenCode == nil, let screens,
+              let server = displayed?.server, server == readServer(), screens.server == server,
+              let device = paired.first(where: { $0.id == sender.identifier?.rawValue }) else { return }
+        let existing = screens.grants[device.id]
+        let alert = NSAlert()
+        alert.messageText = "Live text for “\(label(for: device))”"
+        alert.informativeText = "Only link an iPhone you control. Live text may contain secrets. A new code replaces this iPhone’s previous link."
+        let allow = alert.addButton(withTitle: "Show Code")
+        allow.isEnabled = canShareScreen()
+        if !allow.isEnabled { alert.informativeText += " Turn on live text sharing first." }
+        alert.addButton(withTitle: "Cancel")
+        if existing != nil { alert.addButton(withTitle: "Remove Live Access") }
+        alert.beginSheetModal(for: window) { [weak self] answer in
+            guard let self, server == readServer(), screens.server == server, paired.contains(device),
+                  screens.grants[device.id]?.channel == existing?.channel else { return }
+            if answer == .alertThirdButtonReturn {
+                do {
+                    try screens.remove(device.id, on: server)
+                    refresh(saying: "Live access removed. This iPhone is still paired.")
+                } catch { show("Live access stopped here. The Keychain couldn’t remove the link. Try again before restarting.") }
+            } else if answer == .alertFirstButtonReturn, canShareScreen(), let grant = screens.offer(device, now: Date()) {
+                showCode(grant, for: device, in: window)
+            }
+        }
+    }
+
+    private func showCode(_ grant: LiveScreenGrant, for device: NiruxCloud.Device, in window: NSWindow) {
+        guard let text = try? grant.code(), let image = DevicePairingSheet.qrImage(text) else { return show("Couldn’t create a live text code.") }
+        let alert = NSAlert()
+        alert.messageText = "Scan with “\(label(for: device))”"
+        alert.informativeText = "On this iPhone, choose Add a Nirux, scan this code and confirm the link. Then choose Allow here within two minutes."
+        let qr = NSImageView(image: image)
+        qr.imageScaling = .scaleProportionallyUpOrDown
+        qr.frame = NSRect(x: 0, y: 0, width: 300, height: 300)
+        qr.setAccessibilityLabel("Live text QR code")
+        alert.accessoryView = qr
+        alert.addButton(withTitle: "Allow")
+        alert.addButton(withTitle: "Cancel")
+        screenCode = alert
+        let expires = ContinuousClock.now + .seconds(120)
+        expiration = Task { [weak self, weak alert] in
+            try? await Task.sleep(until: expires, clock: .continuous)
+            if !Task.isCancelled, self?.screenCode === alert { self?.closeScreenCode() }
+        }
+        alert.beginSheetModal(for: window) { [weak self, weak alert] answer in
+            guard let self, let alert, screenCode === alert else { return }
+            expiration?.cancel()
+            screenCode = nil
+            alert.accessoryView = nil
+            guard answer == .alertFirstButtonReturn, canShareScreen(), .now < expires,
+                  grant.server == readServer(), paired.contains(device), let screens else { return }
+            do {
+                try screens.confirm(grant, for: device)
+                refresh(saying: "Live text linked.")
+            } catch { show("The Keychain couldn’t save this link. Scan a new code.") }
         }
     }
 
@@ -239,6 +317,15 @@ final class CloudDevicesSection: NSObject {
             let title = NSTextField(wrappingLabelWithString: name + since)
             title.preferredMaxLayoutWidth = 390
             let row = NSStackView(views: [title, remove])
+            if device.screenKey != nil, let screens, screens.installation != nil, screens.server == pairings?.server {
+                let button = NSButton(title: "Live Text…", target: self, action: #selector(screenAction(_:)))
+                button.identifier = remove.identifier
+                button.bezelStyle = .rounded
+                button.controlSize = .small
+                button.setAccessibilityLabel("Live text for \(name)")
+                row.insertArrangedSubview(button, at: 1)
+                title.preferredMaxLayoutWidth = 270
+            }
             row.spacing = 8
             list.addArrangedSubview(row)
         }

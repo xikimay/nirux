@@ -26,6 +26,15 @@ struct RootView: View {
                     Button("Try Again", action: phone.reread)
                 }
             case .scanning: ScanView(phone: phone)
+            case .verifyScreen(let server):
+                PairingPage {
+                    Text("Link Live Text?").font(.title.bold())
+                    Text(server).font(.headline)
+                    Text("Only continue if you scanned the code on your Mac. Live text can include secrets. This replaces any previous live text link for this pairing.")
+                } action: {
+                    Button("Link This Mac", action: phone.confirmLiveScreen).buttonStyle(.glassProminent)
+                    Button("Cancel", role: .cancel, action: phone.cancel)
+                }
             case .claiming: WaitView(title: "Pairing…", code: nil, cancel: phone.cancel)
             case .waiting(let code): WaitView(title: "Compare codes", code: code, cancel: phone.cancel)
             }
@@ -54,6 +63,7 @@ struct RootView: View {
         }
         .onChange(of: phase) {
             if phase == .active { phone.reread() }
+            else if case .verifyScreen = phone.stage { phone.cancel() }
             if phase == .background { for list in phone.lists.values { list.notes.finishSaving() } }
         }
         .onChange(of: phone.stage == .ready ? ringer.tapped : nil, initial: true) { _, tap in

@@ -9,12 +9,15 @@ final class Phone {
         var save: (PhonePairings) throws -> Void
         var make: () throws -> (signer: any DeviceKey, data: Data)
         var restore: (Data) throws -> any DeviceKey
+        var liveGrant: (String) throws -> LiveScreenGrant? = { _ in nil }
+        var saveGrant: (String, LiveScreenGrant?) throws -> Void = { _, _ in throw CocoaError(.fileWriteNoPermission) }
     }
 
     enum Stage: Equatable {
         case ready
         case unread(String)
         case scanning
+        case verifyScreen(String)
         case claiming
         case waiting(code: String)
     }
@@ -29,6 +32,7 @@ final class Phone {
     private let deviceName: String
     private let transport: NiruxCloudClient.Transport
     private let checkOwner: @MainActor (String) async -> OwnerCheck
+    private var pendingScreen: LiveScreenGrant?
     private var pairing: Task<Void, Never>?
     private var retryRemoval = false
 
@@ -47,6 +51,7 @@ final class Phone {
 
     func reread() {
         noteFiles.retry()
+        for list in lists.values where list.screenGrant == nil { restoreGrant(for: list) }
         if case .unread = stage { read() }
         if retryRemoval { _ = commit(pairings) }
     }
@@ -67,7 +72,7 @@ final class Phone {
     }
 
     private func makeList(_ link: PhoneLink, hidden: [String: PhonePairings.HiddenReply] = [:]) -> TaskList {
-        TaskList(link: link, checkOwner: checkOwner, hidden: hidden, saveHidden: { [weak self] changes in
+        let list = TaskList(link: link, checkOwner: checkOwner, hidden: hidden, saveHidden: { [weak self] changes in
             guard let self, active?.link === link else { return false }
             var updated = pairings
             updated.setHidden(changes, for: link.pairingID)
@@ -75,6 +80,45 @@ final class Phone {
         }) { [weak self] note in
             self?.revoked(link, note: note)
         }
+        restoreGrant(for: list)
+        return list
+    }
+
+    private func restoreGrant(for list: TaskList) {
+        let link = list.link
+        if let grant = try? store.liveGrant(link.pairingID), grant.matches(link.phone, pairingID: link.pairingID) {
+            list.screenGrant = grant
+        }
+    }
+
+    private func forgetGrant(for list: TaskList) {
+        list.screenGrant = nil
+        try? store.saveGrant(list.link.pairingID, nil)
+    }
+
+    func removeLiveScreen() {
+        guard let list = active else { return }
+        do {
+            try store.saveGrant(list.link.pairingID, nil)
+            list.screenGrant = nil
+        } catch { notice = String(localized: "Couldn’t remove the live text link.") }
+    }
+
+    func confirmLiveScreen() {
+        guard case .verifyScreen = stage, let grant = pendingScreen else { return }
+        defer {
+            pendingScreen = nil
+            stage = .ready
+        }
+        guard let list = active, let code = try? grant.code(),
+              LiveScreenGrant(scanning: code, for: list.link.phone, pairingID: list.link.pairingID, now: Date()) != nil else {
+            notice = String(localized: "This live text code expired or belongs to another pairing.")
+            return
+        }
+        do {
+            try store.saveGrant(list.link.pairingID, grant)
+            list.screenGrant = grant
+        } catch { notice = String(localized: "Couldn’t save the live text link.") }
     }
 
     private func apply(_ updated: PhonePairings, lists next: [String: TaskList]) {
@@ -135,7 +179,19 @@ final class Phone {
 
     @discardableResult
     func scanned(_ text: String) -> Bool {
-        guard stage == .scanning, let url = URL(string: text), let code = NiruxCloud.PairingCode(url: url) else { return false }
+        guard stage == .scanning else { return false }
+        if text.hasPrefix("nirux.screen.") {
+            guard let link = active?.link,
+                  let grant = LiveScreenGrant(scanning: text, for: link.phone, pairingID: link.pairingID, now: Date()) else {
+                stage = .ready
+                notice = String(localized: "This live text code expired or belongs to another pairing.")
+                return true
+            }
+            pendingScreen = grant
+            stage = .verifyScreen(NiruxCloud.name(grant.server))
+            return true
+        }
+        guard let url = URL(string: text), let code = NiruxCloud.PairingCode(url: url) else { return false }
         if let existing = pairings.existing(code.server) {
             stage = .ready
             notice = String(localized: "\(existing.address) is already paired. Computers on this server share one list.")
@@ -147,7 +203,7 @@ final class Phone {
 
     func cancel() {
         switch stage {
-        case .scanning: break
+        case .scanning, .verifyScreen: pendingScreen = nil
         case .claiming, .waiting: notice = String(localized: "Stopped here. \(Self.deny)")
         case .ready, .unread: return
         }
@@ -162,6 +218,7 @@ final class Phone {
         var updated = pairings
         updated.remove(item.id)
         guard commit(updated, lists: lists.filter { $0.key != item.id }) else { return }
+        forgetGrant(for: list)
         list.forget()
         noteFiles.retire(noteFiles.file(for: item.phone))
         do {
@@ -177,7 +234,8 @@ final class Phone {
 
     private func revoked(_ link: PhoneLink, note: String?) {
         let id = link.pairingID
-        guard lists[id]?.link === link else { return }
+        guard let list = lists[id], list.link === link else { return }
+        forgetGrant(for: list)
         var updated = pairings
         updated.remove(id)
         let remaining = lists.filter { $0.key != id }
