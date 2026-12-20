@@ -158,4 +158,63 @@ struct DirectMessageTests {
         }
         #expect(try await !client.takeDirect(message, in: task, line: line))
     }
+
+    @Test func aReasonChangesNoReceiptOfTheMac() async throws {
+        let message = NiruxCloud.DirectMessage(id: UUID(), to: target, text: "continue", images: [])
+        let client = NiruxCloudClient(server: URL(string: "https://example.invalid")!, token: .init(clientID: "", clientSecret: "")) { request in
+            let body = try #require(JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any])
+            let state = body["type"] as? String == "take" ? "claimed" : "refused"
+            let url = try #require(request.url)
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            return (Data(#"{"granted":true,"receipt":{"id":"\#(message.id)","state":"\#(state)","reason":"question"}}"#.utf8), response)
+        }
+        #expect(try await client.takeDirect(message, in: task, line: UUID()))
+        try await client.finishDirect(.init(message.id, .refused), in: task, line: UUID())
+        await #expect(throws: NiruxCloudClient.Failure.self) {
+            try await client.finishDirect(.init(message.id, .delivered), in: task, line: UUID())
+        }
+    }
+
+    @Test func aStopNamesTheTurnTheTaskShowsAndReadsNewerAnswers() async throws {
+        let id = UUID()
+        let turn = NiruxCloud.DirectTurn(turn: UUID(), seenAt: "2026-12-01T10:00:00.000Z")
+        func row(_ offer: String) throws -> NiruxCloud.TaskSummary {
+            let json = #"{"id":"task_0123456789","title":"T","owner":"mac","wanted":"mac","directInterruptV1":\#(offer)}"#
+            return try JSONDecoder().decode(NiruxCloud.TaskSummary.self, from: Data(json.utf8))
+        }
+        #expect(try row(#"{"turn":"\#(turn.turn)","seenAt":"\#(turn.seenAt)"}"#).directInterruptV1 == turn)
+        #expect(try row(#"{"turn":7}"#).directInterruptV1 == nil)
+
+        func ask(_ answer: String) async throws -> NiruxCloud.DirectInterrupt {
+            let client = NiruxCloudClient(server: URL(string: "https://example.invalid")!, token: .init(clientID: "", clientSecret: "")) { request in
+                let body = try JSONDecoder().decode([String: String].self, from: request.httpBody ?? Data())
+                #expect(body == ["type": "interrupt", "id": id.uuidString, "turn": turn.turn.uuidString, "seenAt": turn.seenAt])
+                #expect(request.url?.path == "/tasks/task_0123456789/direct")
+                let url = try #require(request.url)
+                return (Data(answer.utf8), try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)))
+            }
+            return try await client.interrupt(turn, id: id, in: task)
+        }
+        #expect(try await ask(#"{"id":"\#(id)","state":"refused","reason":"turn-over"}"#) == .init(id, .refused, .turnOver))
+        #expect(try await ask(#"{"id":"\#(id)","state":"newer","reason":"newer"}"#) == .init(id, .uncertain))
+        await #expect(throws: NiruxCloudClient.Failure.self) { _ = try await ask(#"{"id":"\#(UUID())","state":"queued"}"#) }
+    }
+
+    @Test func aStopAndReasonsStayReadableInTheJournalOfALead() throws {
+        let id = UUID()
+        func entry(_ seq: Int, _ type: String, _ data: String) throws -> NiruxCloud.Entry {
+            try JSONDecoder().decode(NiruxCloud.Entry.self, from: Data(#"{"seq":\#(seq),"type":"\#(type)","data":\#(data)}"#.utf8))
+        }
+        let stopped = try entry(5, "direct.interrupt", #"{"id":"\#(id)","state":"interrupted","reason":"resumed"}"#)
+        let waiting = try entry(6, "direct.receipt", #"{"id":"\#(id)","state":"queued","reason":"unread-message"}"#)
+        let newer = try entry(7, "direct.receipt", #"{"id":"\#(id)","state":"queued","reason":"newer"}"#)
+        #expect([stopped, waiting, newer].map(\.data) == [
+            .interrupt(.init(id, .interrupted, .resumed)), .receipt(.init(id, .queued, .unreadMessage)), .receipt(.init(id, .queued))
+        ])
+        let access = #"{"source":"\#(String(repeating: "a", count: 64))","id":"lead-a","deviceId":"dev_0123456789","generation":"\#(UUID())","target":"\#(UUID())"}"#
+        let json = #"{"id":"task_0123456789","title":"Lead","owner":"mac","wanted":"mac","status":"working","agent":"claude","space":{"id":"s","name":"S","order":0},"role":{"kind":"lead"},"leadConversationV1":\#(access)}"#
+        let row = try JSONDecoder().decode(NiruxCloud.TaskSummary.self, from: Data(json.utf8))
+        let scope = try #require(NiruxCloud.LeadScope(row, device: "dev_0123456789"))
+        try scope.validate([stopped, waiting, newer], after: 4)
+    }
 }

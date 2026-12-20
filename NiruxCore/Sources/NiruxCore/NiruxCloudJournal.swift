@@ -63,6 +63,7 @@ extension NiruxCloud {
         case message(from: Author, text: String, answers: String?, images: [UUID] = [])
         case direct(DirectMessage)
         case receipt(DirectReceipt)
+        case interrupt(DirectInterrupt)
         case speaks(Side, version: Int)
         /// Opens the wait `wait`: the agent asks to use `tool`.
         case permissionRequested(wait: String, tool: String, summary: String)
@@ -185,6 +186,10 @@ extension NiruxCloud.EntryData: Codable {
             self = .receipt(receipt)
             return
         }
+        if type == "direct.interrupt", let stop = try? container.decode(NiruxCloud.DirectInterrupt.self, forKey: .data) {
+            self = .interrupt(stop)
+            return
+        }
         let fields = (try? container.decode(Fields.self, forKey: .data)) ?? Fields()
         self = Self.read(type, fields) ?? .unread(type)
     }
@@ -241,6 +246,7 @@ extension NiruxCloud.EntryData: Codable {
         case .waitClosed(let wait, let by): ("wait.closed", Fields(wait: wait, by: by))
         case .direct: ("direct.message", nil)
         case .receipt: ("direct.receipt", nil)
+        case .interrupt: ("direct.interrupt", nil)
         case .unread(let type): (type, nil)
         }
     }
