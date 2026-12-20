@@ -895,6 +895,12 @@ final class ColumnState {
             shellPID: pty?.shellPID ?? 0,
             snapshot: snapshot
         )
+        if let process = event.emitterProcess {
+            // Another `claude` the launched one runs (its Bash tool, an MCP server): not the column's.
+            if let launched = launchedClaude(under: foregroundProcess, snapshot: snapshot), launched.instance != process,
+               !snapshot.tree(of: process.pid).contains(where: { $0.process == launched.instance }) { return .rejected }
+            noteLaunchedClaude(process, under: foregroundProcess, snapshot: snapshot)
+        }
         let admission = claudeSessionTracker.admit(
             event.name,
             sessionID: event.sessionID,
@@ -975,6 +981,44 @@ final class ColumnState {
 
     func claudeHooksFired(by process: ProcessInstance) -> Bool {
         claudeSessionTracker.hasFiredHooks(process)
+    }
+
+    /// The last `claude` whose hooks came from under a launcher in front.
+    private var launchedClaude: ForegroundProcess?
+
+    private func noteLaunchedClaude(_ emitter: ProcessInstance, under launcher: ForegroundProcess?, snapshot: ProcessSnapshot) {
+        guard launcher?.agent == nil, pty?.isProcessInForegroundJob(emitter, snapshot: snapshot) == true else { return }
+        let arguments = snapshot.resolvedArguments(of: emitter.pid, maxArgs: 32)
+        if arguments.isEmpty, launchedClaude?.instance == emitter { return }
+        launchedClaude = ForegroundProcess(instance: emitter, name: CodingAgent.claude.rawValue, arguments: arguments)
+    }
+
+    /// The `claude` whose hooks reached this column, while `launcher`
+    /// (npx's `node`) runs it in front: not one another agent there, or a
+    /// script's `claude -p`, runs.
+    func launchedClaude(under launcher: ForegroundProcess?, snapshot: ProcessSnapshot) -> ForegroundProcess? {
+        guard let launcher, launcher.agent == nil, let pty, let launchedClaude,
+              pty.isProcessInForegroundJob(launchedClaude.instance, snapshot: snapshot),
+              let first = snapshot.firstDescendant(of: launcher.instance.pid, where: {
+                  $0.agent != nil || $0.instance == launchedClaude.instance
+              }), first.instance == launchedClaude.instance
+        else { return nil }
+        // A failed read cannot turn a known `claude -p` into an interactive one.
+        let process = first.arguments.isEmpty ? launchedClaude : first
+        return !process.arguments.isEmpty && process.interactiveAgent == .claude ? process : nil
+    }
+
+    /// The program whose state this column shows: the `claude` under the
+    /// launcher in front, else what is in front. What Nirux types goes by
+    /// the latter alone.
+    func shownProcess(inFront foreground: ForegroundProcess?, snapshot: ProcessSnapshot) -> ForegroundProcess? {
+        launchedClaude(under: foreground, snapshot: snapshot) ?? foreground
+    }
+
+    /// Whether the `claude` in front, or under the launcher in front, fired
+    /// hooks here.
+    func claudeHooksFired(inFront foreground: ForegroundProcess, snapshot: ProcessSnapshot) -> Bool {
+        claudeHooksFired(by: foreground.instance) || launchedClaude(under: foreground, snapshot: snapshot) != nil
     }
 
     func persistedClaudeRestore(foregroundProcess: ForegroundProcess?) -> ClaudeSessionTracker.Restore? {

@@ -75,11 +75,7 @@ struct CloudStepParser: TranscriptLineParser {
     /// changed, a web search or page, an MCP tool, an image viewed. Its
     /// final answer, its reasoning and the calls behind each item aren't.
     private mutating func consumeCodex(_ line: Data) {
-        guard line.range(of: Self.itemCompleted) != nil,
-              let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
-              let payload = object["payload"] as? [String: Any], payload["type"] as? String == "item_completed",
-              let item = payload["item"] as? [String: Any] else { return }
-        let texts = (item["content"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }
+        guard let (item, texts) = Self.codexItem(line) else { return }
         switch item["type"] as? String {
         case "UserMessage":
             if catchesUp { steps = [] }
@@ -153,6 +149,15 @@ struct CloudStepParser: TranscriptLineParser {
 
     private static let itemCompleted = Data(#""item_completed""#.utf8)
 
+    /// An item a Codex turn completed, and its texts.
+    static func codexItem(_ line: Data) -> (item: [String: Any], texts: [String])? {
+        guard line.range(of: itemCompleted) != nil,
+              let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
+              let payload = object["payload"] as? [String: Any], payload["type"] as? String == "item_completed",
+              let item = payload["item"] as? [String: Any] else { return nil }
+        return (item, (item["content"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String })
+    }
+
     /// The script a Codex command runs: its shell's `-lc` one, or the
     /// command as it reads.
     private static func script(of command: [String]) -> String {
@@ -200,3 +205,17 @@ struct CloudStepParser: TranscriptLineParser {
 }
 
 typealias CloudStepReader = TranscriptLineReader<CloudStepParser>
+
+/// Whether a Codex thread read `text`: its rollout records a prompt once the
+/// model gets it, one sent in the middle of a turn after the running tool.
+struct CodexPromptParser: TranscriptLineParser {
+    var text = ""
+    private(set) var isRead = false
+
+    mutating func consume(line: Data) {
+        guard !isRead, let (item, texts) = CloudStepParser.codexItem(line), item["type"] as? String == "UserMessage" else { return }
+        isRead = texts.joined() == text
+    }
+}
+
+typealias CodexPromptReader = TranscriptLineReader<CodexPromptParser>

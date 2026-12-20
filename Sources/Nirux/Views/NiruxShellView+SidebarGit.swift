@@ -57,7 +57,7 @@ extension NiruxShellView {
                     foregroundProcess: foregroundProcess,
                     isUserFocused: isUserFocused,
                     processTableRead: processTableRead,
-                    claudeFiredHooks: foregroundProcess.map { col.claudeHooksFired(by: $0.instance) } ?? false
+                    claudeFiredHooks: foregroundProcess.map { col.claudeHooksFired(inFront: $0, snapshot: snapshot) } ?? false
                 ) ?? .idle
                 if let reason = col.pty?.takeLateSignInAlert(isUserFocused: isUserFocused && appIsActive) {
                     col.notifyAgentAttention(reason: reason)
@@ -95,7 +95,8 @@ extension NiruxShellView {
         // Kept: a relaunch doesn't bring its dot back.
         if readALast { saveState(snapshot: snapshot) }
         tickHiddenSpaceAgents(
-            visibleIndices: visibleIndices, foregroundProcesses: foregroundProcesses, processTableRead: processTableRead
+            visibleIndices: visibleIndices, foregroundProcesses: foregroundProcesses, processTableRead: processTableRead,
+            snapshot: snapshot
         )
         // What blocks each column on the user, read once for the terminal
         // headers and the other spaces' marks.
@@ -103,7 +104,8 @@ extension NiruxShellView {
         for workspace in workspaces {
             for column in workspace.columns {
                 if let wait = column.pty?.agentBlockedWait(
-                    now: now, waitThreshold: stuckAgentWaitThreshold, foreground: foregroundProcesses[ObjectIdentifier(column)]
+                    now: now, waitThreshold: stuckAgentWaitThreshold,
+                    foreground: column.shownProcess(inFront: foregroundProcesses[ObjectIdentifier(column)], snapshot: snapshot)
                 ) {
                     blockedWaits[ObjectIdentifier(column)] = wait
                 }
@@ -199,12 +201,13 @@ extension NiruxShellView {
         // say; behind a dialog, the dialog is what waits.
         let activity = col.pty?.taskActivity(foreground: foregroundProcess, status: agentStatus)
         let agentStatus = activity?.status ?? agentStatus
-        let dialog = agentStatus == .working ? nil : col.pty?.agentVisibleDialog(foreground: foregroundProcess)
-        let asked = dialog == nil ? col.pty?.agentQuestion(foreground: foregroundProcess) : nil
+        let agentProcess = col.shownProcess(inFront: foregroundProcess, snapshot: snapshot)
+        let dialog = agentStatus == .working ? nil : col.pty?.agentVisibleDialog(foreground: agentProcess)
+        let asked = dialog == nil ? col.pty?.agentQuestion(foreground: agentProcess) : nil
         return ColumnInfo(
             index: colIndex,
-            processName: foregroundProcess?.name,
-            agentLabel: col.taskAgentSelection(foreground: foregroundProcess)?.label,
+            processName: agentProcess?.name,
+            agentLabel: col.taskAgentSelection(foreground: agentProcess)?.label,
             abbreviatedCwd: col.pty?.childCwd?.abbreviatedPath(),
             isFocused: isUserFocused,
             isWebView: col.isWebView,
@@ -428,7 +431,8 @@ extension NiruxShellView {
     private func tickHiddenSpaceAgents(
         visibleIndices: [Int],
         foregroundProcesses: [ObjectIdentifier: ForegroundProcess],
-        processTableRead: Bool
+        processTableRead: Bool,
+        snapshot: ProcessSnapshot
     ) {
         let visible = Set(visibleIndices)
         for (index, workspace) in workspaces.enumerated() where !visible.contains(index) {
@@ -438,7 +442,7 @@ extension NiruxShellView {
                     foregroundProcess: foregroundProcess,
                     isUserFocused: false,
                     processTableRead: processTableRead,
-                    claudeFiredHooks: foregroundProcess.map { column.claudeHooksFired(by: $0.instance) } ?? false
+                    claudeFiredHooks: foregroundProcess.map { column.claudeHooksFired(inFront: $0, snapshot: snapshot) } ?? false
                 )
             }
         }
@@ -719,7 +723,10 @@ extension NiruxShellView {
         wireThread(workspace)
         workspace.onProgramTurnOver = { [weak self, weak workspace] in
             // At once: the next turn can come in the same read of the terminal.
-            if let workspace { self?.journalAgyTurnEnd(in: workspace) }
+            if let workspace {
+                self?.journalAgyTurnEnd(in: workspace)
+                self?.settleHanded(in: workspace)
+            }
             DispatchQueue.main.async { [weak self, weak workspace] in
                 self?.typeMissionMessages()
                 if workspace?.isResident == true { self?.checkAgentWakes() }

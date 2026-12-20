@@ -391,13 +391,19 @@ enum AgentHookInstaller {
     /// The receiver of the hooks that hand agy the space's bricks
     /// (KnowledgeHook), guarded on the space serving some: agy runs
     /// PreInvocation before each model call, which must not start Nirux for
-    /// nothing.
+    /// nothing. `takesMessages`: a phone's message waiting starts it too
+    /// (AgyMessageHook).
     /// The state folder is the receiver's: NIRUX_STATE_DIR when the
     /// terminal has it, else `stateDirectory`.
-    static func agyKnowledgeHookCommand(executablePath: String, stateDirectory: URL = defaultStateDirectory) -> String {
+    static func agyKnowledgeHookCommand(
+        executablePath: String, takesMessages: Bool = false, stateDirectory: URL = defaultStateDirectory
+    ) -> String {
         let path = executablePath.shellQuoted
         let served = #""$d/projects/$NIRUX_PROFILE_ID/\#(KnowledgeStore.folderName)/\#(ServedKnowledge.fileName)""#
-        return #"d=${NIRUX_STATE_DIR:-\#(stateDirectory.path.shellQuoted)}; if [ -n "$NIRUX_AGENT_UUID" ] && [ -n "$NIRUX_PROFILE_ID" ] && [ -f \#(served) ] && [ -x \#(path) ]; then exec \#(path) --hook claude --agy; else /bin/cat >/dev/null; fi"#
+        let messages = takesMessages ? #"set -- "$d"/\#(AgyMessageHook.folderName)/*/waiting/*.json; "# : ""
+        let isDue = #"{ [ -n "$NIRUX_PROFILE_ID" ] && [ -f \#(served) ]; }"#
+        let starts = takesMessages ? #"{ \#(isDue) || [ -f "$1" ]; }"# : isDue
+        return #"d=${NIRUX_STATE_DIR:-\#(stateDirectory.path.shellQuoted)}; \#(messages)if [ -n "$NIRUX_AGENT_UUID" ] && \#(starts) && [ -x \#(path) ]; then exec \#(path) --hook claude --agy; else /bin/cat >/dev/null; fi"#
     }
 
     /// The real state's folder, whatever this build runs on.
@@ -409,17 +415,20 @@ enum AgentHookInstaller {
     /// continued with `--continue` or switched to with `/resume` (neither fires
     /// SessionStart). A file tool's PostToolUse sets the space's bricks about
     /// its file aside, and the next PreInvocation hands them to the model
-    /// (probed on agy 1.5.18). Never PreToolUse, whose hooks must decide on
+    /// (probed on agy 1.5.18), with a phone's messages (1.6.1). Never PreToolUse, whose hooks must decide on
     /// the tool call. agy's default timeout (30 s) covers a cold start of the
     /// receiver.
     static func agyHooks(executablePath: String, stateDirectory: URL = defaultStateDirectory) -> [String: Any] {
         let handler: [String: Any] = ["type": "command", "command": agyHookCommand(executablePath: executablePath)]
-        let knowledge: [String: Any] = [
-            "type": "command", "command": agyKnowledgeHookCommand(executablePath: executablePath, stateDirectory: stateDirectory)
-        ]
+        func knowledge(takesMessages: Bool) -> [String: Any] {
+            ["type": "command", "command": agyKnowledgeHookCommand(
+                executablePath: executablePath, takesMessages: takesMessages, stateDirectory: stateDirectory
+            )]
+        }
         return [
             "SessionStart": [handler], "Stop": [handler],
-            "PostToolUse": [["matcher": ".*file.*", "hooks": [knowledge]]], "PreInvocation": [knowledge]
+            "PostToolUse": [["matcher": ".*file.*", "hooks": [knowledge(takesMessages: false)]]],
+            "PreInvocation": [knowledge(takesMessages: true)]
         ]
     }
 

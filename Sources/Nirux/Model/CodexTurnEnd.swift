@@ -16,8 +16,7 @@ struct CodexTurnEnd: Equatable {
     static func last(inRolloutAt path: String) -> CodexTurnEnd? {
         guard let tail = TranscriptLastMessage.tail(of: path, bytes: tailBytes) else { return nil }
         for line in tail.data.split(separator: UInt8(ascii: "\n")).reversed() {
-            guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any], object["type"] as? String == "event_msg",
-                  let payload = object["payload"] as? [String: Any], let event = payload["type"] as? String else { continue }
+            guard let (object, payload, event) = Self.event(in: line) else { continue }
             if starts.contains(event) { return nil }
             guard ends.contains(event) else { continue }
             let cause = (payload["error"] as? [String: Any])?["codex_error_info"] as? String
@@ -26,4 +25,25 @@ struct CodexTurnEnd: Equatable {
         }
         return nil
     }
+
+    private static func event(in line: Data) -> (object: [String: Any], payload: [String: Any], name: String)? {
+        guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any], object["type"] as? String == "event_msg",
+              let payload = object["payload"] as? [String: Any], let name = payload["type"] as? String else { return nil }
+        return (object, payload, name)
+    }
+
+    /// What became of the turn that ran where the reads start.
+    struct Parser: TranscriptLineParser {
+        /// Nil while it runs.
+        private(set) var wasStopped: Bool?
+        private(set) var startedAgain = false
+
+        mutating func consume(line: Data) {
+            guard let name = CodexTurnEnd.event(in: line)?.name else { return }
+            if wasStopped == nil, CodexTurnEnd.ends.contains(name) { wasStopped = name == "turn_aborted" }
+            if wasStopped != nil, CodexTurnEnd.starts.contains(name) { startedAgain = true }
+        }
+    }
 }
+
+typealias CodexTurnReader = TranscriptLineReader<CodexTurnEnd.Parser>

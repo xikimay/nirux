@@ -61,6 +61,72 @@ struct AgentStandIn {
     }
 }
 
+/// An agent that prints each text it is given, in order, and keeps what it is sent.
+final class AgentPrinter: @unchecked Sendable {
+    static func status(_ payload: String) -> String { AgentProgramStatus.prefix + payload + "\u{07}" }
+
+    let folder: URL
+    /// Its texts' files, numbered: each goes once printed.
+    private var last = 0
+    init(folder: URL) { self.folder = folder }
+
+    var received: String { (try? String(contentsOf: folder.appending(path: "received"), encoding: .utf8)) ?? "" }
+
+    /// Its `first` text printed by `/bin/cat`, before it starts, if `afterCat`.
+    func command(named name: String, arguments: String = "", printing first: String = "", afterCat: Bool = false) throws -> String {
+        let text = folder.appending(path: afterCat ? "shown" : "0")
+        try Data(first.utf8).write(to: text)
+        let program = folder.appending(path: "printer.pl")
+        try Data(#"""
+            STDOUT->autoflush(1);
+            open(my $log, ">", "$ARGV[0]/received") or die $!;
+            $log->autoflush(1);
+            my ($next, $input, $typed) = (0, "", "");
+            sub show { open(my $text, "<", "$ARGV[0]/$_[0]") or return 0; local $/; print scalar <$text>; unlink "$ARGV[0]/$_[0]"; }
+            vec($input, fileno(STDIN), 1) = 1;
+            while (1) {
+                $next++ if show($next);
+                if (-e "$ARGV[0]/deaf") { select(undef, undef, undef, 0.01); next; }
+                if (select(my $ready = $input, undef, undef, 0.01) > 0) {
+                    sysread(STDIN, my $keys, 256) or last;
+                    print $log $keys;
+                    $typed .= $keys;
+                    show("pasted") if $typed =~ /\e\[201~/;
+                    if ($typed =~ /\e\[201~[^\r\n]*[\r\n]/) { show("sent"); $typed = ""; }
+                }
+            }
+            """#.utf8).write(to: program)
+        let cat = afterCat ? "/bin/cat \(text.path.shellQuoted); " : ""
+        return "set +m; stty -icanon -echo min 1 time 0; \(cat)"
+            + "exec -a \(name) /usr/bin/perl \(program.path.shellQuoted) \(folder.path.shellQuoted) \(arguments)"
+    }
+
+    func say(_ text: String) throws {
+        last += 1
+        try put(text, at: String(last))
+    }
+
+    var hasSaidAll: Bool { !FileManager.default.fileExists(atPath: folder.appending(path: String(last)).path) }
+
+    func readsInput(_ reads: Bool) {
+        let deaf = folder.appending(path: "deaf").path
+        if reads { try? FileManager.default.removeItem(atPath: deaf) } else { FileManager.default.createFile(atPath: deaf, contents: nil) }
+    }
+
+    /// Until it printed its answer to a paste.
+    var awaitsPaste: Bool { FileManager.default.fileExists(atPath: folder.appending(path: "pasted").path) }
+
+    /// What it prints once a paste reaches it, and once the Enter after it does.
+    func answer(paste: String? = nil, enter: String? = nil) throws {
+        if let paste { try put(paste, at: "pasted") }
+        if let enter { try put(enter, at: "sent") }
+    }
+
+    private func put(_ text: String, at name: String) throws {
+        try Data(text.utf8).write(to: folder.appending(path: name), options: .atomic)
+    }
+}
+
 struct GrokStandIn {
     let home: URL
 
