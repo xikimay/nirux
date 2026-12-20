@@ -34,7 +34,7 @@ struct AgentStop: Equatable {
         case .requested: true
         case .stopped, .returned: turn == nil || turn == offer.turn
         case .resumed: !ended
-        case .refused(.turnOver): turn == nil && !ended
+        case .refused(.turnOver): true
         case .refused, .expired, .unconfirmed, .failed: turn == offer.turn || turn == nil && !ended
         }
     }
@@ -44,7 +44,7 @@ struct AgentStop: Equatable {
 struct StopOutcome {
     /// The turn listed then.
     let turn: UUID?
-    /// The user had time to read that the agent went on.
+    /// The user had time to read it.
     var isRead = false
 }
 
@@ -63,6 +63,9 @@ extension AgentStop.State {
         case .uncertain: .unconfirmed
         }
     }
+
+    /// It speaks of a turn that is over, beside an agent that may be in the next.
+    var isBrief: Bool { self == .resumed || self == .refused(.turnOver) }
 
     /// Nothing reached the agent, whose turn still runs.
     // Why: a second Escape can do something else in the agent's terminal.
@@ -122,7 +125,7 @@ extension TaskList {
         let asked = stops[task]
         let own = asked.flatMap { asked -> AgentStop.State? in
             let state = asked.outcome(in: history)
-            if state == .resumed, outcomes[asked.id]?.isRead == true { return nil }
+            if state.isBrief, outcomes[asked.id]?.isRead == true { return nil }
             if state == .unconfirmed, turn?.turn == asked.offer.turn { return state }
             if history.interrupts[asked.id]?.isFinal == true, history.stop?.id != asked.id { return nil }
             return asked.stands(state, while: turn?.turn, ended: turn == nil && status != .working) ? state : nil
@@ -132,9 +135,10 @@ extension TaskList {
         guard last.isFinal else { return turn.map(isFresh) == true ? .requested : .unconfirmed }
         let state = AgentStop.State(last)
         // Why: the journal names no turn. One that can be stopped is another than the one that was.
-        if [.stopped, .resumed, .returned].contains(state), stopOffer(task, status: status, history: history) != nil { return nil }
+        let offers = stopOffer(task, status: status, history: history) != nil
+        if offers, [.stopped, .resumed, .returned].contains(state) { return nil }
         guard let seen = outcomes[last.id] else { return state }
-        return seen.isRead || turn.map { $0.turn != seen.turn } == true ? nil : state
+        return seen.isRead && (offers || state.isBrief) || turn.map { $0.turn != seen.turn } == true ? nil : state
     }
 
     /// The turn the server names now, without waiting for the journals a whole load reads.
@@ -162,7 +166,7 @@ extension TaskList {
             guard notes.isActive(activation), stops[task]?.id == id else { return nil }
             let state = said() ?? state
             stops[task]?.state = state
-            if state == .resumed { noteOutcome(state, of: id, turn: stops[task]?.offer.turn) }
+            if state.isBrief { noteOutcome(of: id, turn: stops[task]?.offer.turn) }
             return state
         }
         let moved = AgentStop.State.failed(String(localized: "The conversation changed. Check the Mac before sending."))
@@ -240,7 +244,7 @@ extension TaskList {
                 answer.isSettled = true
                 guard notes.isActive(activation), stops[task]?.id == stop.id else { return }
                 stops[task] = answer
-                if answer.state == .resumed { noteOutcome(answer.state, of: stop.id, turn: stop.offer.turn) }
+                if answer.state.isBrief { noteOutcome(of: stop.id, turn: stop.offer.turn) }
             }
         }
     }
@@ -248,18 +252,16 @@ extension TaskList {
     func noteOutcome(in journal: [NiruxCloud.Entry], of task: String) {
         for entry in journal.reversed() {
             guard case .interrupt(let stop) = entry.data else { continue }
-            if stop.isFinal { noteOutcome(.init(stop), of: stop.id, turn: tasks.first { $0.id == task }?.directInterruptV1?.turn) }
+            if stop.isFinal { noteOutcome(of: stop.id, turn: tasks.first { $0.id == task }?.directInterruptV1?.turn) }
             return
         }
     }
 
-    /// An agent that went on leaves the bar to its new turn after a while, whoever asked for the Stop.
-    private func noteOutcome(_ state: AgentStop.State, of stop: UUID, turn: UUID?) {
+    private func noteOutcome(of stop: UUID, turn: UUID?) {
         guard outcomes[stop] == nil else { return }
         outcomes[stop] = StopOutcome(turn: turn)
-        guard state == .resumed else { return }
         Task {
-            try? await Task.sleep(for: resumedStays)
+            try? await Task.sleep(for: outcomeStays)
             outcomes[stop]?.isRead = true
         }
     }

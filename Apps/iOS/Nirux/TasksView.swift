@@ -14,9 +14,11 @@ struct TasksView: View {
     @State private var panel: Panel?
     @State private var renaming = false
     @State private var showsStop = false
-    @State private var stopped: StopNotice?
-    /// What a Stop gave while something covered the home.
-    @State private var waitingStop: StopNotice?
+    @State private var stopped: [StopNotice] = []
+    /// Until the alert is closed for good.
+    @State private var holdsStops = false
+    /// What Stops gave while something covered the home, or another alert was up.
+    @State private var waitingStops: [StopNotice] = []
     @State private var name = ""
     @State private var path: [SessionRoute]
     /// The wait to show once its task opens, while that task is open.
@@ -207,7 +209,7 @@ struct TasksView: View {
             .onChange(of: opened, initial: true) { _, ring in openRing(ring) }
             .onChange(of: path) {
                 if let route = path.last { list.didOpen(route) }
-                if path.last?.id == waitingStop?.task { waitingStop = nil }
+                waitingStops.removeAll { $0.task == path.last?.id }
                 if let task = opening?.task, !path.contains(where: { $0.id == task }) { opening = nil }
             }
             .onChange(of: list.startedTask, initial: true) { _, task in
@@ -218,10 +220,15 @@ struct TasksView: View {
             .onChange(of: list.tasks.map(\.id)) { _, ids in
                 if let reviewing, !ids.contains(reviewing.task.id) { self.reviewing = nil }
             }
-            .onChange(of: isCovered) { _, covered in
-                if !covered { showWaitingStop() }
+            .onChange(of: isCovered || holdsStops) { showWaitingStops() }
+            .onChange(of: showsStop) {
+                guard !showsStop else { return }
+                Task {
+                    try? await Task.sleep(for: .seconds(1))
+                    holdsStops = false
+                }
             }
-            .alert(stopped?.title ?? "", isPresented: $showsStop, presenting: stopped) { _ in } message: { Text($0.detail) }
+            .alert(stopTitle, isPresented: $showsStop) {} message: { Text(stopDetail) }
             .sheet(item: $reviewing) { reviewing in
                 PermissionSheet(request: reviewing, list: list) {
                     self.reviewing = nil
@@ -465,18 +472,28 @@ struct TasksView: View {
     // Why: an alert doesn't open under a sheet, and another thread is no place for it.
     private var isCovered: Bool { !path.isEmpty || panel != nil || reviewing != nil }
 
-    private func show(_ notice: StopNotice) {
-        stopped = notice
-        showsStop = true
+    private var stopTitle: String {
+        stopped.count > 1 ? String(localized: "Stops to check") : stopped.first?.title ?? ""
     }
 
-    /// Unless the agent moved on from it since.
-    private func showWaitingStop() {
-        guard let notice = waitingStop else { return }
-        waitingStop = nil
-        guard let task = list.tasks.first(where: { $0.id == notice.task }), list.stops[task.id]?.id == notice.stop,
-              list.askedStop(task) == notice.state else { return }
-        show(notice)
+    private var stopDetail: String {
+        stopped.count > 1 ? stopped.map { "\($0.title)\n\($0.detail)" }.joined(separator: "\n\n") : stopped.first?.detail ?? ""
+    }
+
+    private func show(_ notices: [StopNotice]) {
+        guard !notices.isEmpty else { return }
+        stopped = notices
+        // Why: iOS neither updates an open alert nor opens one while another closes.
+        (showsStop, holdsStops) = (true, true)
+    }
+
+    /// Those whose agent didn't move on from them since.
+    private func showWaitingStops() {
+        guard !isCovered, !holdsStops else { return }
+        show(waitingStops.filter { notice in
+            list.stops[notice.task]?.id == notice.stop && list.tasks.first { $0.id == notice.task }.flatMap(list.askedStop) == notice.state
+        })
+        waitingStops = []
     }
 
     /// The portrait shows a Stop that worked; anything else needs its reason.
@@ -490,7 +507,7 @@ struct TasksView: View {
             } else {
                 let notice = StopNotice(task: task.id, stop: list.stops[task.id]?.id, state: state, title: "\(agent.title) · \(state.title)",
                                         detail: state.detail(agent.title, answersHere: list.asksPermission(task)))
-                if isCovered { waitingStop = notice } else { show(notice) }
+                if isCovered || holdsStops { waitingStops.append(notice) } else { show([notice]) }
             }
         }
     }

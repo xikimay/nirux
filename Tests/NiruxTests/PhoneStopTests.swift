@@ -287,7 +287,7 @@ final class PhoneStopTests: XCTestCase {
 
     func testTheBarGoesBackToTheTurnThatRunsOnceTheUserReadThatItWentOn() async throws {
         let list = try await list()
-        list.resumedStays = .milliseconds(1)
+        list.outcomeStays = .milliseconds(1)
         server.receipts = [.init(#""state":"interrupted","reason":"resumed""#)]
         let outcome = await list.stopTurn(try XCTUnwrap(offer(list)), in: "a")
         XCTAssertEqual(outcome, .resumed)
@@ -315,7 +315,7 @@ final class PhoneStopTests: XCTestCase {
         server.turn = nil
         let list = try await list()
         XCTAssertEqual(shown(list), .resumed)
-        list.resumedStays = .milliseconds(1)
+        list.outcomeStays = .milliseconds(1)
         server.journal.append(#"{"seq":2,"type":"direct.interrupt","data":{"id":"\#(UUID())","state":"interrupted","reason":"resumed"}}"#)
         await list.load()
         try await waitUntil("the bar to leave on its deadline") { shown(list) == nil }
@@ -330,6 +330,32 @@ final class PhoneStopTests: XCTestCase {
         try await reload(list)
         XCTAssertNil(shown(list), "no status came between the two turns")
         XCTAssertNotNil(offer(list))
+    }
+
+    func testAStopThatCameTooLateSaysSoThenLeaves() async throws {
+        let list = try await list()
+        server.receipts = [.init(#""state":"refused","reason":"turn-over""#)]
+        try await stop(list)
+        XCTAssertEqual(shown(list), .refused(.turnOver), "the list still names the turn that ended")
+        (server.turn, server.status) = (nil, "idle")
+        try await reload(list)
+        XCTAssertEqual(shown(list), .refused(.turnOver))
+        let id = try XCTUnwrap(list.stops["a"]?.id)
+        list.outcomes[id]?.isRead = true
+        XCTAssertNil(shown(list))
+    }
+
+    func testAnOldOutcomeFromAnotherPhoneDoesNotStayBesideTheButton() async throws {
+        let id = UUID()
+        server.journal = [#"{"seq":1,"type":"direct.interrupt","data":{"id":"\#(id)","state":"uncertain"}}"#]
+        let list = try await list()
+        XCTAssertEqual(shown(list), .unconfirmed)
+        list.outcomes[id]?.isRead = true
+        XCTAssertNil(shown(list))
+        XCTAssertNotNil(offer(list))
+        server.turn = nil
+        try await reload(list)
+        XCTAssertEqual(shown(list), .unconfirmed, "nothing can be stopped: the doubt stays said")
     }
 
     func testATurnTheMacNoLongerNamesIsNotSaidToBeOver() async throws {
