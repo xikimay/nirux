@@ -1095,7 +1095,7 @@ final class PtySession: @unchecked Sendable {
     /// are authoritative; agents without hooks fall back to output-activity
     /// detection. Called on the heartbeat with a shared process snapshot;
     /// `processTableRead` false when that snapshot came back empty;
-    /// `claudeFiredHooks` per `ColumnState.claudeHooksFired(by:)` (see
+    /// `claudeFiredHooks` per `ColumnState.claudeHooksFired(inFront:)` (see
     /// `AgentStatusMachine.tick`).
     func agentStatus(
         foregroundProcess: ForegroundProcess?,
