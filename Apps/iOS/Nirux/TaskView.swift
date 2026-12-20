@@ -92,6 +92,7 @@ struct TaskView: View {
             }
         }
         .onChange(of: selection, initial: true) { list.remember(selection, in: task.id) }
+        .task(id: live.status) { await readTurn() }
         .navigationTitle(task.space?.name ?? task.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.visible, for: .navigationBar)
@@ -348,12 +349,22 @@ struct TaskView: View {
         }
     }
 
+    /// The list is read every 10 s, and a turn can be stopped from its start.
+    private func readTurn() async {
+        guard live.status == .working, list.tasks.first(where: { $0.id == task.id })?.directInterruptV1 == nil else { return }
+        await list.load()
+        try? await Task.sleep(for: .seconds(2))
+        if !Task.isCancelled { await list.load() }
+    }
+
     private var stopBar: StopBar? {
-        let stop = list.stops.asked[task.id]
-        guard stop != nil || list.stops.turns[task.id] != nil && !state.dialogOnMac else { return nil }
-        let canStop = list.stops.canStop(task.id) && !state.dialogOnMac
-        return StopBar(agent: task.role == nil ? task.agentName : task.title, stop: stop,
-                       action: canStop ? { Task { await list.stopTurn(in: task.id) } } : nil)
+        let offer = list.stopOffer(task.id, status: live.status ?? TaskList.status(task))
+        let stop = list.stopState(in: task.id, history: live.history)
+        guard offer != nil || stop != nil else { return nil }
+        let action = offer.flatMap { offer in
+            stop?.allowsAnother == false ? nil : { _ = Task { await list.stopTurn(offer, in: task.id) } }
+        }
+        return StopBar(agent: task.role == nil ? task.agentName : task.title, state: stop, action: action)
     }
 
     private func send(_ input: ThreadState.Input, draft: Binding<String>, photos: Binding<ReplyPhotos>, activation: UUID?) {

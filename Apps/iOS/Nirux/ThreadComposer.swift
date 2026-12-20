@@ -35,7 +35,7 @@ struct ThreadComposer<Picker: View>: View {
             feedback
             if state.input == .readOnly || state.dialogOnMac {
                 HStack {
-                    if stop?.stop?.state != .refused(.permission) { availability }
+                    if stop?.state != .refused(.question) { availability }
                     Spacer(minLength: 0)
                     jumpToLatest
                 }

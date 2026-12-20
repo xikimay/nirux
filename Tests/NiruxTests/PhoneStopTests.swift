@@ -5,107 +5,178 @@ import XCTest
 
 @MainActor
 final class PhoneStopTests: XCTestCase {
-    private func asked(_ state: AgentStop.State? = nil) throws -> AgentStops {
-        var stops = AgentStops()
-        stops.runs("t1", in: "a")
-        let stop = try XCTUnwrap(stops.ask(in: "a", id: UUID()))
-        if let state { stops.hear(state, of: stop.id, in: "a") }
-        return stops
-    }
+    private let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    /// Lazy: XCTest makes every test before it runs the first, and a turn goes stale in 30 s.
+    private lazy var server = StopServer()
 
-    func testAStopNamesTheTurnOnScreenAndIsAskedOnce() throws {
-        var stops = try asked()
-        XCTAssertEqual(stops.asked["a"]?.turn, "t1")
-        XCTAssertNil(stops.ask(in: "a", id: UUID()))
-        stops.runs("t2", in: "a")
-        XCTAssertNil(stops.ask(in: "a", id: UUID()), "the first may still be on its way")
-        XCTAssertEqual(stops.asked["a"]?.turn, "t1")
-    }
-
-    func testNothingStopsWithoutARunningTurn() {
-        var stops = AgentStops()
-        XCTAssertNil(stops.ask(in: "a", id: UUID()))
-        stops.runs("t1", in: "a")
-        stops.runs(nil, in: "a")
-        XCTAssertFalse(stops.canStop("a"))
-    }
-
-    func testOnlyAStopThatPressedNothingCanBeAskedAgain() throws {
-        for state: AgentStop.State in [.refused(.permission), .refused(.expired), .failed("offline")] {
-            XCTAssertTrue(try asked(state).canStop("a"), "\(state)")
-        }
-        for state: AgentStop.State in [.requested, .stopped, .unconfirmed] {
-            XCTAssertFalse(try asked(state).canStop("a"), "\(state)")
-        }
-    }
-
-    func testWhatBecameOfAStopLeavesWithWhatItSpeaksOf() throws {
-        func after(_ state: AgentStop.State, then turn: String?) throws -> AgentStop.State? {
-            var stops = try asked(state)
-            stops.runs(turn, in: "a")
-            return stops.asked["a"]?.state
-        }
-        XCTAssertEqual(try after(.stopped, then: nil), .stopped)
-        XCTAssertNil(try after(.stopped, then: "t2"))
-        XCTAssertEqual(try after(.unconfirmed, then: nil), .unconfirmed)
-        XCTAssertNil(try after(.unconfirmed, then: "t2"))
-        XCTAssertNil(try after(.refused(.permission), then: nil))
-        XCTAssertEqual(try after(.resumed, then: "t2"), .resumed)
-        XCTAssertNil(try after(.resumed, then: nil))
-    }
-
-    func testTheTurnAMessageStartedCanBeStopped() throws {
-        var stops = try asked()
-        let id = try XCTUnwrap(stops.asked["a"]?.id)
-        stops.runs("t2", in: "a")
-        stops.hear(.resumed, of: id, in: "a")
-        XCTAssertEqual(stops.asked["a"]?.state, .resumed)
-        XCTAssertEqual(stops.ask(in: "a", id: UUID())?.turn, "t2")
-    }
-
-    func testALateAnswerToAnEarlierStopChangesNothing() throws {
-        var stops = try asked(.refused(.expired))
-        let earlier = try XCTUnwrap(stops.asked["a"]?.id)
-        XCTAssertNotNil(stops.ask(in: "a", id: UUID()))
-        stops.hear(.stopped, of: earlier, in: "a")
-        XCTAssertEqual(stops.asked["a"]?.state, .requested)
-    }
-
-    func testALostConnectionIsUnconfirmedAndARefusalIsNot() async throws {
-        let failures: [(any Error, Bool)] = [
-            (URLError(.networkConnectionLost), true), (URLError(.notConnectedToInternet), false),
-            (NiruxCloudClient.Failure.answered(status: 409, reason: "gone"), false)
-        ]
-        for (error, unconfirmed) in failures {
-            let list = try list()
-            list.stops.runs("t1", in: "a")
-            list.sendStop = { _, _ in throw error }
-            await list.stopTurn(in: "a")
-            let state = try XCTUnwrap(list.stops.asked["a"]?.state)
-            XCTAssertEqual(state == .unconfirmed, unconfirmed, "\(state)")
-        }
-    }
-
-    func testWithoutAServerThatStopsNothingIsAsked() async throws {
-        let list = try list()
-        list.stops.runs("t1", in: "a")
-        await list.stopTurn(in: "a")
-        XCTAssertNil(list.stops.asked["a"])
-    }
-
-    private func list() throws -> TaskList {
-        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        addTeardownBlock {
+    private func list() async throws -> TaskList {
+        let phone = NiruxCloud.PairedPhone(.init(
+            server: URL(string: "https://stop.example.invalid")!, device: "phone", secret: "unused", token: .init(clientID: "test", clientSecret: "test")
+        ))
+        let token = try JSONDecoder().decode(NiruxCloud.DeviceToken.self, from: Data(#"{"token":"test","expiresAt":"2099-12-10T11:00:00.000Z"}"#.utf8))
+        let link = PhoneLink(phone, key: P256.Signing.PrivateKey(), token: token, transport: { [server] in try server.answer($0) })
+        let list = TaskList(link: link, gone: { _ in XCTFail("Unexpected unpair") })
+        list.notes.restore(phone, in: NoteFiles(root: root, defaults: UserDefaults(suiteName: root.lastPathComponent)!, protection: []))
+        list.stopPause = { _ in }
+        addTeardownBlock { [root] in
             UserDefaults.standard.removePersistentDomain(forName: root.lastPathComponent)
             try? FileManager.default.removeItem(at: root)
         }
-        let phone = NiruxCloud.PairedPhone(.init(
-            server: URL(string: "https://stop.example")!, device: "phone", secret: "unused", token: .init(clientID: "test", clientSecret: "test")
-        ))
-        let token = try JSONDecoder().decode(NiruxCloud.DeviceToken.self, from: Data(#"{"token":"test","expiresAt":"2099-12-10T11:00:00.000Z"}"#.utf8))
-        let link = PhoneLink(phone, key: P256.Signing.PrivateKey(), token: token, transport: { _ in throw URLError(.badURL) })
-        let list = TaskList(link: link, gone: { _ in })
-        list.notes.restore(phone, in: NoteFiles(root: root, defaults: UserDefaults(suiteName: root.lastPathComponent)!, protection: []))
+        await list.load()
         return list
+    }
+
+    private func shown(_ list: TaskList) -> AgentStop.State? {
+        list.stopState(in: "a", history: ThreadHistory(list.journals["a"] ?? []))
+    }
+
+    private func stop(_ list: TaskList) async throws {
+        await list.stopTurn(try XCTUnwrap(list.stopOffer("a", status: .working)), in: "a")
+    }
+
+    func testAStopSendsBackTheTurnAndTheServersTimeAsTheyCame() async throws {
+        let list = try await list()
+        server.receipts = [.init(#""state":"interrupted""#)]
+        try await stop(list)
+        let sent = try XCTUnwrap(server.asked.first)
+        XCTAssertEqual(Set(sent.keys), ["type", "id", "turn", "seenAt"])
+        XCTAssertEqual(sent["type"], "interrupt")
+        XCTAssertEqual(sent["turn"].flatMap(UUID.init(uuidString:)), server.turn)
+        XCTAssertEqual(sent["seenAt"], server.seenAt)
+        XCTAssertEqual(shown(list), .stopped)
+    }
+
+    func testNoButtonWithoutARunningTurnTheMacStillNames() async throws {
+        let list = try await list()
+        XCTAssertNotNil(list.stopOffer("a", status: .working))
+        XCTAssertNil(list.stopOffer("a", status: .needsYou))
+        server.seenAt = StopServer.time(-31)
+        await list.load()
+        XCTAssertNil(list.stopOffer("a", status: .working))
+        server.turn = nil
+        await list.load()
+        XCTAssertNil(list.stopOffer("a", status: .working))
+    }
+
+    func testTheSameStopIsAskedAgainUntilItsOutcome() async throws {
+        let list = try await list()
+        server.receipts = [.init(error: URLError(.networkConnectionLost)), .init(#""state":"queued""#), .init(#""state":"claimed""#),
+                           .init(#""state":"interrupted","reason":"resumed""#)]
+        try await stop(list)
+        XCTAssertEqual(server.asked.count, 4)
+        XCTAssertEqual(Set(server.asked.map { $0["id"] }).count, 1)
+        XCTAssertEqual(shown(list), .resumed)
+    }
+
+    func testAStopTakenWithoutAnAnswerIsUnconfirmedUntilTheJournalSays() async throws {
+        let list = try await list()
+        server.receipts = [.init(#""state":"claimed""#), .init(#""state":"claimed""#)]
+        try await stop(list)
+        XCTAssertEqual(shown(list), .unconfirmed)
+        XCTAssertEqual(shown(list)?.allowsAnother, false)
+        let id = try XCTUnwrap(list.stops["a"]?.id)
+        server.journal = [#"{"seq":1,"type":"direct.interrupt","data":{"id":"\#(id)","state":"interrupted"}}"#]
+        await list.load()
+        XCTAssertEqual(shown(list), .stopped)
+    }
+
+    func testOfflineSaysSoAtOnceAndKeepsNothingToSend() async throws {
+        let list = try await list()
+        server.receipts = [.init(error: URLError(.notConnectedToInternet))]
+        try await stop(list)
+        XCTAssertEqual(server.asked.count, 1)
+        guard case .failed = shown(list) else { return XCTFail("\(String(describing: shown(list)))") }
+    }
+
+    func testARefusedRequestIsNotSentAgain() async throws {
+        let list = try await list()
+        server.receipts = [.init(#""error":"conversation unavailable""#, status: 409)]
+        try await stop(list)
+        XCTAssertEqual(server.asked.count, 1)
+        XCTAssertEqual(shown(list)?.allowsAnother, true)
+    }
+
+    func testAnOutcomeLeavesOnceAnotherTurnRuns() async throws {
+        let list = try await list()
+        server.receipts = [.init(#""state":"expired""#)]
+        try await stop(list)
+        XCTAssertEqual(shown(list), .expired)
+        server.turn = UUID()
+        await list.load()
+        XCTAssertNil(shown(list))
+        XCTAssertNotNil(list.stopOffer("a", status: .working))
+    }
+
+    func testATurnTakenBackByADialogIsNotSaidToBeOver() async throws {
+        let list = try await list()
+        server.receipts = [.init(#""state":"refused","reason":"turn-over""#)]
+        server.onStop = { [server] in
+            server.turn = nil
+            server.status = "needs-you"
+            server.journal = [#"{"seq":1,"type":"task.status","data":{"status":"needs-you"}}"#]
+        }
+        try await stop(list)
+        XCTAssertEqual(shown(list), .refused(.question))
+    }
+
+    func testTheJournalKeepsAnOutcomeUntilTheAgentMovesOn() throws {
+        func left(_ state: NiruxCloud.DirectInterrupt.State, _ reason: NiruxCloud.DirectReason? = nil, then next: NiruxCloud.EntryData) -> Bool {
+            ThreadHistory([.init(seq: 1, data: .interrupt(.init(UUID(), state, reason: reason))), .init(seq: 2, data: next)]).stop == nil
+        }
+        XCTAssertFalse(left(.interrupted, then: .waitOpened("w")))
+        XCTAssertFalse(left(.interrupted, then: .status("idle")))
+        XCTAssertTrue(left(.interrupted, then: .status("working")))
+        XCTAssertFalse(left(.interrupted, .resumed, then: .status("working")))
+        XCTAssertTrue(left(.interrupted, .resumed, then: .waitOpened("w")))
+        XCTAssertFalse(left(.refused, .question, then: .status("needs-you")))
+        XCTAssertTrue(left(.refused, .question, then: .status("working")))
+        XCTAssertTrue(left(.uncertain, then: .waitOpened("w")))
+        XCTAssertFalse(left(.claimed, then: .status("idle")))
+    }
+}
+
+private final class StopServer: @unchecked Sendable {
+    struct Receipt {
+        var fields = ""
+        var status = 200
+        var error: URLError?
+
+        init(_ fields: String, status: Int = 200) { (self.fields, self.status) = (fields, status) }
+        init(error: URLError) { self.error = error }
+    }
+
+    static func time(_ offset: TimeInterval) -> String {
+        Date.now.addingTimeInterval(offset).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+    }
+
+    var turn: UUID? = UUID()
+    var seenAt = time(0)
+    var status = "working"
+    var journal: [String] = []
+    var receipts: [Receipt] = []
+    var onStop: (() -> Void)?
+    private(set) var asked: [[String: String]] = []
+
+    func answer(_ request: URLRequest) throws -> (Data, URLResponse) {
+        let url = try XCTUnwrap(request.url)
+        func response(_ text: String, _ status: Int = 200) -> (Data, URLResponse) {
+            (Data(text.utf8), HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
+        }
+        switch url.lastPathComponent {
+        case "tasks":
+            let offer = turn.map { #","directInterruptV1":{"turn":"\#($0)","seenAt":"\#(seenAt)"}"# } ?? ""
+            return response(#"[{"id":"a","title":"Test","owner":"mac","wanted":"mac","agent":"claude","status":"\#(status)"\#(offer)}]"#)
+        case "journal":
+            let after = url.query().flatMap { Int($0.split(separator: "=").last ?? "") } ?? 0
+            return response("[" + journal.dropFirst(after).joined(separator: ",") + "]")
+        case "direct":
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(request.httpBody)) as? [String: String])
+            asked.append(body)
+            onStop?()
+            let receipt = receipts.removeFirst()
+            if let error = receipt.error { throw error }
+            return response(#"{"id":"\#(body["id"] ?? "")",\#(receipt.fields)}"#, receipt.status)
+        default: throw URLError(.badURL)
+        }
     }
 }

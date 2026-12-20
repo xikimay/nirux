@@ -66,6 +66,11 @@ struct ThreadHistory {
     private(set) var receipts: [Int: Receipt] = [:]
     private(set) var direct: [Int: UUID] = [:]
     private(set) var deliveries: [UUID: NiruxCloud.DirectReceipt.State] = [:]
+    /// Why a message waits or was declined, as last said.
+    private(set) var reasons: [UUID: NiruxCloud.DirectReason] = [:]
+    private(set) var interrupts: [UUID: NiruxCloud.DirectInterrupt] = [:]
+    /// The last Stop, until the agent moves on from it.
+    private(set) var stop: NiruxCloud.DirectInterrupt?
     private(set) var latestReply: Int?
     private(set) var questions: [String: Int] = [:]
     /// The questions whose wait a reply closed, by their message.
@@ -82,12 +87,17 @@ struct ThreadHistory {
         var lastMessage: Int?
         var replies: [String: [Int]] = [:]
         for entry in journal {
+            if stop?.isOver(at: entry.data) == true { stop = nil }
             switch entry.data {
+            case .interrupt(let interrupt):
+                stop = interrupt
+                interrupts[interrupt.id] = interrupt
             case .direct(let message):
                 direct[entry.seq] = message.id
                 deliveries[message.id] = .queued
             case .receipt(let receipt):
                 deliveries[receipt.id] = receipt.state
+                reasons[receipt.id] = receipt.reason
             case .message(.agent, _, _, _):
                 latestReply = entry.seq
                 lastMessage = entry.seq

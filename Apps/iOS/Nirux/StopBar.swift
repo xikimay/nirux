@@ -1,9 +1,10 @@
+import NiruxCore
 import SwiftUI
 
 /// The agent's turn, with its Stop, and what became of the last Stop asked.
 struct StopBar: View {
     let agent: String
-    let stop: AgentStop?
+    let state: AgentStop.State?
     /// Nil when nothing can be stopped from here.
     let action: (() -> Void)?
     @Environment(\.dynamicTypeSize) private var size
@@ -37,53 +38,54 @@ struct StopBar: View {
         }
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
         .frame(minHeight: 44)
-        .sensoryFeedback(trigger: stop?.state) { _, state in
+        .sensoryFeedback(trigger: state) { _, state in
             switch state {
             case .requested: .impact
-            case .stopped, .resumed: .success
-            case .refused, .unconfirmed, .failed: .warning
+            case .stopped, .resumed, .returned: .success
+            case .refused, .expired, .unconfirmed, .failed: .warning
             case nil: nil
             }
         }
-        .onChange(of: stop?.state) { _, state in
+        .onChange(of: state) { _, state in
             guard state != nil else { return }
             AccessibilityNotification.Announcement([title, detail].compactMap(\.self).joined(separator: ". ")).post()
         }
     }
 
     @ViewBuilder private var mark: some View {
-        switch stop?.state {
+        switch state {
         case nil: Image(systemName: "waveform").foregroundStyle(TaskList.Activity.working.tint)
         case .requested: ProgressView()
-        case .stopped: Image(systemName: "stop.circle.fill").foregroundStyle(.secondary)
+        case .stopped, .returned: Image(systemName: "stop.circle.fill").foregroundStyle(.secondary)
         case .resumed: Image(systemName: "arrow.clockwise.circle.fill").foregroundStyle(TaskList.Activity.working.tint)
-        case .refused, .failed: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
+        case .refused, .expired, .failed: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
         case .unconfirmed: Image(systemName: "questionmark.circle.fill").foregroundStyle(.orange)
         }
     }
 
     private var title: String {
-        switch stop?.state {
+        switch state {
         case nil: String(localized: "\(agent) is working")
         case .requested: String(localized: "Stop requested…")
-        case .stopped: String(localized: "Stopped")
+        case .stopped, .returned: String(localized: "Stopped")
         case .resumed: String(localized: "Stopped, then resumed")
-        case .refused, .failed: String(localized: "Not stopped")
+        case .refused, .expired, .failed: String(localized: "Not stopped")
         case .unconfirmed: String(localized: "Stop unconfirmed")
         }
     }
 
     private var detail: String? {
-        switch stop?.state {
+        switch state {
         case nil: nil
         case .requested: String(localized: "Waiting for your Mac")
         case .stopped: String(localized: "Write to pick up from here.")
         case .resumed: String(localized: "\(agent) went on with your message.")
-        case .refused(.permission): String(localized: "A permission is waiting. Answer it on your Mac.")
+        case .returned: String(localized: "Your message is back in the prompt on your Mac.")
+        case .refused(.question): String(localized: "The agent is waiting for your answer on your Mac.")
         case .refused(.turnOver): String(localized: "That turn was already over.")
-        case .refused(.agentAway): String(localized: "The agent isn’t at the front of its terminal.")
-        case .refused(.expired): String(localized: "Your Mac didn’t answer within 30 seconds.")
-        case .refused(.other): String(localized: "Your Mac couldn’t do it now.")
+        case .refused(.agentGone): String(localized: "The agent isn’t at the front of its terminal.")
+        case .refused: String(localized: "Nothing was sent to the agent. Check on your Mac.")
+        case .expired: String(localized: "Your Mac didn’t answer within 30 seconds.")
         case .unconfirmed: String(localized: "Check on your Mac.")
         case .failed(let why): why
         }
