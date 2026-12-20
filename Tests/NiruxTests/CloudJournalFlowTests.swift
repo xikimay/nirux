@@ -3987,15 +3987,30 @@ final class DirectMidTurnFlowTests: XCTestCase {
         }
     }
 
+    private func paintCodex(_ text: String, _ turn: Turn) throws {
+        try say("\u{1B}[2J\u{1B}[H\(text)\r\n› Ask Codex to do anything\r\nesc to interrupt", turn)
+    }
+
+    func testLiveScreenCodexRestartsPrivatelyAfterAnAmbiguousRedraw() throws {
+        try withCodexAtWork { turn, _ in
+            let read = try liveReader(turn.shell, turn.task, turn.pty, turn.front)
+            try paintCodex("I was already here\r\nI", turn)
+            XCTAssertNil(read())
+            try paintCodex("I was already here\r\nA new beginning", turn)
+            XCTAssertNil(read())
+            try paintCodex("I was already here\r\nA new beginning in private", turn)
+            XCTAssertNil(read())
+            try paintCodex("I was already here\r\nA new beginning in private then fresh words", turn)
+            XCTAssertEqual(read(), "then fresh")
+        }
+    }
+
     func testLiveScreenCodexRejectsNewTargetAndDraft() throws {
         try withCodexAtWork { turn, _ in
             let read = try liveReader(turn.shell, turn.task, turn.pty, turn.front)
-            @MainActor func paint(_ text: String) throws {
-                try say("\u{1B}[2J\u{1B}[H\(text)\r\n› Ask Codex to do anything\r\nesc to interrupt", turn)
-            }
-            try paint("• The river")
+            try paintCodex("• The river", turn)
             XCTAssertNil(read())
-            try paint("• The river flows past town")
+            try paintCodex("• The river flows past town", turn)
             XCTAssertEqual(read(), "flows past")
             let original = try XCTUnwrap(turn.task.cloudJournal?.conversation)
             turn.task.cloudJournal?.conversation = .init(worker: original.worker, session: original.session, target: UUID(), process: original.process)
@@ -4003,7 +4018,7 @@ final class DirectMidTurnFlowTests: XCTestCase {
             turn.task.cloudJournal?.conversation = original
             XCTAssertNil(read())
             turn.pty.sendRaw("private")
-            try paint("• The river flows past town to the sea")
+            try paintCodex("• The river flows past town to the sea", turn)
             XCTAssertNil(read())
         }
     }

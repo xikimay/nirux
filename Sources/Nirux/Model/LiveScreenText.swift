@@ -24,15 +24,7 @@ struct LiveScreenText: Sendable {
             return
         }
 
-        // A CLI can move the last word to the next row while finishing it.
-        let joined = rows.joined(separator: " ")
-        guard let shift = prior.rows.indices.first(where: { start in
-            let row = prior.rows[start]
-            guard rows[0].hasPrefix(row) || row.hasPrefix(rows[0]) else { return false }
-            return joined.utf8.starts(with: prior.rows[start...].joined(separator: " ").utf8)
-        }) else { return nil }
-
-        let removed = prior.rows.prefix(shift).reduce(0) { $0 + $1.utf8.count + 1 }
+        guard let removed = prior.scrolledBytes(to: rows) else { return nil }
         hidden = max(0, prior.hidden - removed)
         let added = body.utf8.dropFirst(hidden)
         // Neither the tail of a word already on screen nor a token the
@@ -44,6 +36,28 @@ struct LiveScreenText: Sendable {
             return
         }
         text = String(decoding: visible[..<end], as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func scrolledBytes(to next: [String]) -> Int? {
+        // A CLI can move the last word to the next row while finishing it.
+        let joined = next.joined(separator: " ")
+        if joined.utf8.starts(with: rows.joined(separator: " ").utf8) { return 0 }
+
+        // A redraw can break the full overlap while leaving a shorter suffix
+        // that also fits. Only a unique first row can prove a scroll.
+        func compatible(_ a: String, _ b: String) -> Bool { a.hasPrefix(b) || b.hasPrefix(a) }
+        let matches = rows.indices.filter { compatible(next[0], rows[$0]) }
+        guard matches.count == 1, let start = matches.first, start > 0 else { return nil }
+        let overlap = rows[start...]
+        let added = next.dropFirst(overlap.count)
+        guard next.starts(with: overlap.dropLast()),
+              joined.utf8.starts(with: overlap.joined(separator: " ").utf8),
+              Set(rows[...start]).isDisjoint(with: added),
+              !zip(rows.dropFirst(overlap.count), added).contains(where: { compatible($0, $1) }) else { return nil }
+        let removed = rows.prefix(start).reduce(0) { $0 + $1.utf8.count + 1 }
+        // A fragment of a private row is insufficient evidence of movement.
+        guard removed >= hidden || rows[start] == next[0] else { return nil }
+        return removed
     }
 
     private static func space(_ byte: UInt8) -> Bool { byte == 32 || byte == 10 }
