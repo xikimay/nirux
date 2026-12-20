@@ -70,6 +70,7 @@ final class TaskList {
     var localFailures: [UUID: String] = [:]
     var screenGrant: LiveScreenGrant?
     let link: PhoneLink
+    var screenFeed: ScreenFeed?
     private let checkOwner: @MainActor (String) async -> OwnerCheck
     private let gone: (String?) -> Void
     private(set) var journals: [String: [NiruxCloud.Entry]] = [:]
