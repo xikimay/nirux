@@ -204,8 +204,9 @@ extension HistorySearch {
         #"\beyJ[A-Za-z0-9_-]{8,200}\.eyJ[A-Za-z0-9_-]{8}"#,
         // A URL with a password.
         #"\b[A-Za-z][A-Za-z0-9+.-]{1,20}://[^\s/:@]{1,100}:[^\s/@]{1,200}@"#,
-        // A variable holding one, as a .env file writes it.
-        #"\b[A-Z0-9_]{0,40}(?:PASSWORD|PASSWD|SECRET|TOKEN|API_KEY|APIKEY|PRIVATE_KEY)[A-Z0-9_]{0,40}[ \t]{0,3}[=:][ \t]{0,3}["']?[^\s"'$]{8}"#,
+        // A variable holding one, as a .env file writes it, its value in a
+        // column or not: the blanks have the bound of a name's parts.
+        #"\b[A-Z0-9_]{0,40}(?:PASSWORD|PASSWD|SECRET|TOKEN|API_KEY|APIKEY|PRIVATE_KEY)[A-Z0-9_]{0,40}[ \t]{0,40}[=:][ \t]{0,40}["']?[^\s"'$]{8}"#,
         #"hooks\.slack\.com/services/T[A-Z0-9]{6}"#,
         #"\bhf_[A-Za-z0-9]{30}"#
     ].joined(separator: "|"))).map(Pattern.init)
@@ -215,7 +216,7 @@ extension HistorySearch {
     /// letter and a digit among them. `tokens: 400-970k` counts something.
     private static let assignedSecretPattern = (try? NSRegularExpression(
         pattern: #"\b[A-Z0-9_]{0,40}(?:PASSWORD|PASSWD|SECRET(?:(?:ACCESS)?KEY)?|TOKEN|API[ _-]?KEY|PRIVATE[ _-]?KEY)(?:[_-][A-Z0-9_-]{0,40})?"#
-            + #"["'`*\\]{0,3}[ \t]{0,3}(?::=|=>|[=:])["'`*]{0,3}[ \t]{0,3}["'`*\\]{0,3}"#
+            + #"["'`*\\]{0,3}[ \t]{0,40}(?::=|=>|[=:])["'`*]{0,3}[ \t]{0,40}["'`*\\]{0,3}"#
             + #"(?!\$)(?=[^\s"'`]{0,200}[0-9])(?=[^\s"'`]{0,200}[A-Z])[^\s"'`]{8}"#,
         options: .caseInsensitive
     )).map(Pattern.init)
