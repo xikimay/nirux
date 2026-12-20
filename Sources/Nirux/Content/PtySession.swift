@@ -857,12 +857,20 @@ final class PtySession: @unchecked Sendable {
     }
 
     /// Whether Enter may follow a paste whose keys went in at `typedAt`, into
-    /// the prompt of `process`: no key since, no dialog its hooks listed,
-    /// no offer of a `claude` on its screen, still in front. (Its session
-    /// record is read apart: it may lag.)
+    /// the prompt of `process`: no key since, no dialog its hooks listed or,
+    /// sooner, its `claude` said it shows, no offer of that `claude` on its
+    /// screen, still in front. (Its session record is read apart: it may lag.)
     func mayPressEnter(after typedAt: TimeInterval, for process: ProcessInstance?, snapshot: ProcessSnapshot) -> Bool {
         let front = foregroundProcess(snapshot: snapshot)
         return lastInputAt == typedAt && !dialogWaitsForKeys && front?.instance == process && !showsClaudeOffer(of: front)
+            && !saysItShowsADialog(front)
+    }
+
+    /// Whether `front`, if a `claude`, last reported itself blocked: one that
+    /// died before it took that back says nothing for the next.
+    private func saysItShowsADialog(_ front: ForegroundProcess?) -> Bool {
+        guard let front, front.agent == .claude, let report = state.claudeStatus.withLock({ $0 }) else { return false }
+        return report.status.state == .blocked && report.isFrom(front.instance)
     }
 
     /// The session record of `process`, a `claude`, in the config folder
@@ -1423,6 +1431,8 @@ private final class PtyState: @unchecked Sendable {
     private static let oscStart: [UInt8] = [0x1b, 0x5d]
     /// Read-queue only.
     private var programStatusScanner = AgentProgramStatus.Scanner()
+    /// What its `claude` last said of itself, read as soon as it is written.
+    let claudeStatus = OSAllocatedUnfairLock<AgentStatusMachine.ReportedStatus?>(initialState: nil)
     var onLocalServerURL: ((LocalServerURL) -> Void)?
     var onProcessExit: (() -> Void)?
     var machine = AgentStatusMachine()
@@ -1537,6 +1547,7 @@ private final class PtyState: @unchecked Sendable {
 
     func markPtyStarted() {
         machine.reset()
+        claudeStatus.withLock { $0 = nil }
         lifeSigns = AgentLifeSigns()
         transcriptPrompts = nil
         expirePromptWatchers()
@@ -1730,20 +1741,17 @@ private final class PtyState: @unchecked Sendable {
             let bytes = UnsafeRawBufferPointer(rebasing: buffer[..<bytesRead])
             let data = Data(bytes)
             machine.noteRead(now: now)
+            // Only a chunk with the sequence, or one that may end in its start;
+            // its payload is ASCII: a chunk that cuts a character keeps it.
+            if programStatusScanner.isWaiting || bytes.containsBytes(Self.programStatusPrefix)
+                || bytes.suffix(Self.programStatusPrefix.count).contains(0x1b) {
+                noteProgramStatuses(programStatusScanner.payloads(in: String(decoding: bytes, as: UTF8.self)))
+            }
             session.receive(data)
             // Plain output holds no OSC: its first two bytes are looked for
             // before the chunk is decoded.
             if bytes.containsBytes(Self.oscStart), let str = String(bytes: data, encoding: .utf8) {
                 parseOscSequences(str)
-            }
-            // Only a chunk with the sequence, or one that may end in its start;
-            // its payload is ASCII: a chunk that cuts a character keeps it.
-            if programStatusScanner.isWaiting || bytes.containsBytes(Self.programStatusPrefix)
-                || bytes.suffix(Self.programStatusPrefix.count).contains(0x1b) {
-                let statuses = programStatusScanner.statuses(in: String(decoding: bytes, as: UTF8.self))
-                if !statuses.isEmpty, let callback = onProgramStatus {
-                    DispatchQueue.main.async { statuses.forEach(callback) }
-                }
             }
             // Output before the first typed input is launch noise — notably
             // `claude --continue` replaying old transcripts.
@@ -1751,6 +1759,28 @@ private final class PtyState: @unchecked Sendable {
                 detectLocalServerURLs(in: bytes)
             }
         }
+    }
+
+    /// Claude Code asks beside a query Ghostty answers, and hears only an
+    /// answer that comes before that one: hence before `receive`.
+    private func noteProgramStatuses(_ payloads: [String]) {
+        var statuses: [AgentProgramStatus] = []
+        lazy var claudeIsInFront = foregroundProcess(snapshot: ProcessSnapshot())?.interactiveAgent == .claude
+        for payload in payloads {
+            if payload == AgentProgramStatus.query {
+                guard claudeIsInFront else { continue }
+                claudeStatus.withLock { $0 = nil }
+                writeToPty(Data(AgentProgramStatus.support.utf8))
+            } else if payload == AgentProgramStatus.clear {
+                claudeStatus.withLock { $0 = nil }
+            } else if let status = AgentProgramStatus.parse(payload) {
+                guard status.agent == .claude else { statuses.append(status); continue }
+                let report = AgentStatusMachine.ReportedStatus(status: status, at: now.timeIntervalSince1970, process: nil)
+                claudeStatus.withLock { $0 = report }
+            }
+        }
+        guard !statuses.isEmpty, let callback = onProgramStatus else { return }
+        DispatchQueue.main.async { statuses.forEach(callback) }
     }
 
     private func detectLocalServerURLs(in bytes: UnsafeRawBufferPointer) {

@@ -847,6 +847,9 @@ final class LazyRestoreTests: XCTestCase {
         let title = DeferredAgentLaunch.sessionTitle(fromTerminalTitle:)
         XCTAssertEqual(title("✳ Fix the login form"), "Fix the login form")
         XCTAssertEqual(title("⠂ Fix the login form"), "Fix the login form", "a spinner frame")
+        for glyph in ["✳", "◐", "◑"] {
+            XCTAssertEqual(title("\(glyph) Fix the login form"), title("Fix the login form"), "a Claude that reports its state shows none")
+        }
         XCTAssertEqual(title("· Fix\nthe   login form"), "Fix the login form")
         XCTAssertEqual(title("[WIP] login"), "[WIP] login")
         for generic in [nil, "", "✳ Claude Code", "zsh", "-fish", "dash", "nu", "codex", "command claude --resume 'x'", "claude --resume"] {

@@ -130,8 +130,9 @@ enum CodingAgent: String, CaseIterable, Codable, Sendable {
     var programStatusApp: String? {
         switch self {
         case .agy: "antigravity"
+        case .claude: "claude-code"
         case .codex: "codex"
-        case .claude, .grok, .gemini, .opencode: nil
+        case .grok, .gemini, .opencode: nil
         }
     }
 
