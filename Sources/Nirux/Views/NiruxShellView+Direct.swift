@@ -54,15 +54,28 @@ final class DirectMailbox {
         return turn?.id
     }
 
+    /// The server closed this delivery. Its turn may have ended during the poll.
+    func discardHold(_ id: UUID) {
+        if let handed, handed.id == id {
+            _ = AgyMessageHook.takeBack(id.uuidString, from: handed.address)
+            self.handed = nil
+        }
+        if receipt?.id == id { receipt = nil }
+    }
+
     /// Tells the server what became of the message and the Stop it granted.
     func tell(_ client: NiruxCloudClient, in task: String, line: UUID) async throws {
+        if let stopped {
+            do {
+                try await client.finishInterrupt(stopped, in: task, line: line)
+            } catch NiruxCloudClient.Failure.answered(409, _) where receipt != nil {
+                // Losing the Stop's claim doesn't settle the message.
+            }
+            self.stopped = nil
+        }
         if let receipt {
             try await client.finishDirect(receipt, in: task, line: line)
             self.receipt = nil
-        }
-        if let stopped {
-            try await client.finishInterrupt(stopped, in: task, line: line)
-            self.stopped = nil
         }
     }
 }
@@ -130,6 +143,9 @@ extension NiruxShellView {
                     await finishResume(resume, in: task, journal: journal, binding: binding, box: box, now: now)
                 } else if let handed = box.handed {
                     try await followHanded(handed, in: task, journal: journal, binding: binding, box: box)
+                    if let pending = box.handed, pending.binding == binding, center.holdingServers.contains(journal.server) {
+                        try await readDirect(in: task, journal: journal, binding: binding, box: box, client: client, id: id, holding: pending.id)
+                    }
                 } else if let id = directActivity(in: box, task: task, binding: binding) {
                     box.receipt = .init(id, .active)
                     box.watch = nil
@@ -190,7 +206,8 @@ extension NiruxShellView {
     }
 
     private func readDirect(
-        in task: WorkspaceState, journal: CloudJournal, binding: CloudJournal.Conversation, box: DirectMailbox, client: NiruxCloudClient, id: String
+        in task: WorkspaceState, journal: CloudJournal, binding: CloudJournal.Conversation,
+        box: DirectMailbox, client: NiruxCloudClient, id: String, holding: UUID? = nil
     ) async throws {
         let line = journal.line.key
         let snapshot = readsProcesses()
@@ -205,13 +222,23 @@ extension NiruxShellView {
                 turn = pty.stoppableTurn(of: front)
             }
         case .stopped:
+            guard holding == nil else { return }
             mode = await canResumeDirect(task, binding: binding, journal: journal) ? .resume : nil
         case .away, .returned: return
         }
         guard directAllowed(task, journal: journal), task.cloudJournal?.conversation == binding else { return }
-        guard !task.isLead || mode == .send else { return }
+        guard mode == .send || !task.isLead && holding == nil else { return }
         let capability = mode.map { NiruxCloud.DirectTarget(target: binding.target, mode: $0) }
-        let mail = try await client.directMail(id, line: line, offering: capability, turn: box.name(of: turn))
+        let mail: NiruxCloud.DirectMail
+        do {
+            mail = try await client.directMail(id, line: line, offering: capability, turn: box.name(of: turn), holding: holding)
+        } catch {
+            if let holding, case NiruxCloudClient.Failure.answered(let status, _) = error, [403, 404, 409].contains(status) {
+                box.discardHold(holding)
+            }
+            throw error
+        }
+        if let holding, mail.holdEnded { box.discardHold(holding) }
         if let stop = mail.stop, let turn {
             guard try await client.takeInterrupt(stop, in: id, line: line) else { return }
             // Granted once, as a message is.
@@ -220,7 +247,7 @@ extension NiruxShellView {
             box.stopped = .init(stop.id, state, reason)
             return
         }
-        guard let message = mail.head else {
+        guard holding == nil, let message = mail.head else {
             if mode != .send { box.next = Date().addingTimeInterval(10) }
             return
         }

@@ -149,6 +149,8 @@ The Mac checks the conversation, sharing, terminal reader and prompt again befor
 
 An Antigravity at work is never typed to: its dialogs take an Enter before they show. Nirux leaves the message for the hook Antigravity runs before each call to its model, and the phone hears that the agent went on with it once its conversation shows it. If the turn ends first, Nirux types the message at the prompt, with the same checks as above. A draft there, an error or a Stop gives **Message declined** instead. A Stop in the instant the hook took the message leaves the delivery unconfirmed. An Antigravity whose Nirux hooks are turned off gets its messages at the end of its turns.
 
+On servers with `directHoldingV1`, the Mac keeps the conversation address current while the message waits for Antigravity’s hook. It can still receive a **Stop** for that turn if the server supports `directInterruptV1`. The Mac checks for a dialog and verifies that the same turn is running before sending Esc once. Only an idle report from that turn confirms the interruption. On older servers, the Mac waits for the message to settle before checking again.
+
 A stopped Claude or Codex worker offers **Resume and Send** only when the Mac can identify the saved session and its file. Nirux requests that session explicitly, then verifies it again before giving it the message. An unavailable or different session cannot receive it. A change of owner closes the old queue.
 
 The Mac keeps its address across a network outage while the same process runs. If a replacement process opens the same session, the Mac saves a new address before offering delivery. This protects queued messages even when the server missed the stop.
