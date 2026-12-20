@@ -205,7 +205,7 @@ extension NiruxShellView {
             var line = workspace.cloudJournal?.line ?? NiruxCloud.Line(key: UUID())
             if line.step == .launch { line = line.after(.launched(keys: UUID())) }
             guard !cloudJournalCenter.pasting.contains(line.key) else { continue }
-            if (cloudJournalCenter.protocols[server] ?? 0) >= NiruxCloud.Picture.firstProtocol, started == .claude || started == .codex {
+            if (cloudJournalCenter.protocols[server] ?? 0) >= NiruxCloud.Picture.firstProtocol {
                 line = line.after(.agent(.speaks(Self.cloudProtocol)))
             }
             var owner = workspace.cloudJournal?.questionOwner
@@ -264,7 +264,7 @@ extension NiruxShellView {
                 default: break
                 }
             }
-            if started != .agy, cloudJournalCenter.directServers.contains(server) {
+            if cloudJournalCenter.directServers.contains(server) {
                 syncDirect(in: workspace, agent: agent, snapshot: snapshot, client: client, now: now)
             }
             performCloudStep(of: line.key, client: client, waitsSince: waitsSince, now: now)
@@ -416,12 +416,15 @@ extension NiruxShellView {
         of column: ColumnState, agy: ForegroundProcess, held: CloudStepReader?, in workspace: WorkspaceState
     ) -> CloudStepReader? {
         guard let id = conversation(of: column, foreground: agy), UUID(uuidString: id) != nil else { return nil }
-        let home = sideEffects.homeDirectory()
-        let path = home + "/.gemini/antigravity-cli/brain/\(id)/.system_generated/logs/transcript_full.jsonl"
-        let parser = CloudStepParser(agent: .agy, cwd: workspace.cwd, home: home, turnsSince: agy.instance.startedAt)
+        let path = agyTranscript(of: id)
+        let parser = CloudStepParser(agent: .agy, cwd: workspace.cwd, home: sideEffects.homeDirectory(), turnsSince: agy.instance.startedAt)
         // Another `agy` in its place: turns may have run elsewhere meanwhile.
         if let held, held.path == path, held.parser.turnsSince == parser.turnsSince { return held }
         return CloudStepReader(path: path, parser: parser, tailBytes: nil)
+    }
+
+    func agyTranscript(of conversation: String) -> String {
+        sideEffects.homeDirectory() + "/.gemini/antigravity-cli/brain/\(conversation)/.system_generated/logs/transcript_full.jsonl"
     }
 
     /// The reader of the rollout of `codex`'s thread, a file it holds open
@@ -470,6 +473,7 @@ extension NiruxShellView {
             return
         }
         workspace.cloudJournal = nil
+        if let box = cloudJournalCenter.mail[journal.line.key] { takeBack(in: box) }
         cloudJournalCenter.stepReaders[journal.line.key] = nil
         cloudJournalCenter.workers[journal.line.key] = nil
         cloudJournalCenter.pictures[journal.line.key] = nil
