@@ -48,24 +48,31 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             shell.sideEffects.appIsActive = { false }
             let agents = (AgentStandIn(), AgentStandIn())
             defer { agents.0.remove(); agents.1.remove() }
-            var read: [String: [[String?]]] = [:]
             for (title, command) in [("Direct", agents.0.command()), ("Wrapped", underLauncher(agents.1))] {
                 shell.addWorkspace(title: title, cwd: harness.worktree, profileID: lead.space)
                 let task = try XCTUnwrap(shell.workspaces.first { $0.title == title })
                 let agent = try startAgent(command, in: task, harness: harness)
                 let terminal = try XCTUnwrap(task.columns.first { $0.pty === agent.pty })
                 /// What the header, ⌘J, list_tasks and the Board say.
-                @MainActor func elsewhere() throws -> [String?] {
+                @MainActor func checkReadings(
+                    _ tone: ColumnHeaderView.Tone?, wait: AgentAttentionReason? = nil, busy: String? = nil
+                ) throws {
                     let snapshot = ProcessSnapshot(), now = Date().timeIntervalSince1970
-                    let listed = try XCTUnwrap(shell.agentReadings(of: task, snapshot: snapshot).first)
+                    XCTAssertEqual(try XCTUnwrap(terminal.terminalHeader).status?.tone, tone, title)
+                    let queued = shell.waitingQueue(snapshot: snapshot, now: now).first { $0.columnID == terminal.id }
+                    XCTAssertEqual(queued?.wait.reason.shortLabel, wait?.shortLabel, title)
+                    let listed = try XCTUnwrap(shell.agentReadings(of: task, snapshot: snapshot, now: now).first)
+                    XCTAssertEqual(listed.name, "claude", title)
+                    XCTAssertEqual(listed.status == .working, tone == .working, title)
+                    XCTAssertEqual(listed.dialog, tone == .waiting ? wait?.shortLabel : nil, title)
+                    XCTAssertEqual(listed.failure != nil, tone == .error, title)
                     let board = shell.projectBoardAgent(
                         of: terminal, in: task, foreground: agent.pty.foregroundProcess(snapshot: snapshot), snapshot: snapshot, now: now
                     )
-                    return [
-                        (terminal.terminalHeader?.status?.tone).map { "\($0)" },
-                        shell.waitingQueue(snapshot: snapshot, now: now).first { $0.columnID == terminal.id }?.wait.reason.headline,
-                        listed.name, "\(listed.status)", listed.dialog, listed.failure, MergeQueue.busyLabel(board.state)
-                    ]
+                    XCTAssertEqual(MergeQueue.busyLabel(board.state), busy, title)
+                    if tone == .error {
+                        XCTAssertEqual(board.state, .stoppedOnError(kind: nil, resume: title == "Direct" ? .offered : .underLauncher))
+                    }
                 }
                 /// The row with the task on screen, or not: its state and its chip.
                 @MainActor func row(onScreen: Bool) throws -> [String?] {
@@ -85,11 +92,11 @@ final class LeadTaskToolsFlowTests: XCTestCase {
                 _ = agent.pty.applyTurnEndVerdict(.asks(nil), for: try XCTUnwrap(asked), isUserFocused: false)
                 XCTAssertEqual(try row(onScreen: false), ["waiting", "asks"], title)
                 XCTAssertEqual(try row(onScreen: true), ["waiting", "asks"], "\(title), on screen")
-                read[title, default: []].append(try elsewhere())
+                try checkReadings(.waiting, wait: .askedInReply(nil))
                 agent.hook(.userPromptSubmit)
                 agent.hook(.stopFailure)
                 _ = try row(onScreen: false)
-                read[title, default: []].append(try elsewhere())
+                try checkReadings(.error, wait: .apiError(kind: nil, detail: nil))
                 let snapshot = ProcessSnapshot(), now = Date().timeIntervalSince1970
                 guard case .stoppedOnError(_, _, let failedAt, let resume)? = shell.sidebarStuckState(
                     of: terminal, foregroundProcess: agent.pty.foregroundProcess(snapshot: snapshot), snapshot: snapshot, now: now
@@ -108,8 +115,13 @@ final class LeadTaskToolsFlowTests: XCTestCase {
                     agent.hook(hook)
                     XCTAssertEqual(try row(onScreen: false), offScreen, "\(title) \(hook)")
                     XCTAssertEqual(try row(onScreen: true), onScreen, "\(title) \(hook), on screen")
-                    read[title, default: []].append(try elsewhere())
-                    guard hook == .permissionRequest else { continue }
+                    guard hook == .permissionRequest else {
+                        if hook == .stop { try checkReadings(nil) }
+                        else { try checkReadings(.working, busy: "working") }
+                        continue
+                    }
+                    let permission = AgentAttentionReason.permission(tool: "Bash", summary: nil)
+                    try checkReadings(.waiting, wait: permission, busy: "waiting (\(permission.shortLabel))")
                     var alerts: [AgentAttentionReason?] = []
                     let notify = terminal.onAgentAttention
                     terminal.onAgentAttention = { alerts.append($0); notify?($0) }
@@ -123,7 +135,6 @@ final class LeadTaskToolsFlowTests: XCTestCase {
                 let closed = try harness.callLeadTool(LeadTools.closeTask, ["task": title], lead: lead)
                 XCTAssertFalse(closed.isError, closed.text)
             }
-            XCTAssertEqual(read["Wrapped"], read["Direct"])
         }
     }
 
@@ -147,7 +158,8 @@ final class LeadTaskToolsFlowTests: XCTestCase {
                     func entry(_ name: String, _ pid: pid_t, parent: pid_t, group: pid_t) -> ProcessSnapshot.Entry {
                         .init(
                             pid: pid, parentPID: parent, processGroupID: group, terminalForegroundProcessGroupID: front,
-                            name: name, startedAt: start, arguments: readsArguments ? name.components(separatedBy: " ") : []
+                            name: String(name.prefix { $0 != " " }), startedAt: start,
+                            arguments: readsArguments ? name.components(separatedBy: " ") : []
                         )
                     }
                     let behind = suspended.map { entry($0, 80_000, parent: shellPID, group: 80_000) }
@@ -173,8 +185,11 @@ final class LeadTaskToolsFlowTests: XCTestCase {
                 let codex = table(["node", "codex", "claude"]), headless = table(["node", "claude -p"])
                 XCTAssertEqual(state(wrapped), .idle, "no hook came")
                 XCTAssertNil(pty.hookAgent)
-                hook(from: 90_001, in: wrapped)
-                XCTAssertEqual(state(wrapped), .working)
+                let serving = table(["node", "claude", "claude"])
+                hook(from: 90_002, in: serving)
+                XCTAssertEqual(state(serving), .idle, "the outer claude has not fired a hook")
+                hook(from: 90_001, in: serving)
+                XCTAssertEqual(state(wrapped), .working, "its MCP server’s claude ended")
                 hook(.stop, from: 95_000, in: wrapped)
                 XCTAssertEqual(state(wrapped), .working, "its Bash tool’s own claude ended")
                 for nested in ["claude -p", "claude"] {
@@ -195,12 +210,9 @@ final class LeadTaskToolsFlowTests: XCTestCase {
                     XCTAssertEqual(state(table), .idle, name)
                     XCTAssertNil(pty.hookAgent, name)
                 }
-                // Its MCP server spoke first: the one that runs it takes over.
-                let serving = table(["node", "claude", "claude"])
-                hook(from: 90_002, in: serving)
-                hook(from: 90_001, in: serving)
-                XCTAssertEqual(state(wrapped), .working, "its MCP server’s claude ended")
-                // A prompt, then one and what it ends on, before the first refresh that sees it.
+                hook(from: 90_001, in: headless)
+                XCTAssertEqual(state(table(["node", "claude -p"], readsArguments: false)), .idle, "still headless")
+                // Hooks can arrive before the first refresh that sees the launcher.
                 XCTAssertEqual(state(table([], inFront: false)), .idle)
                 hook(from: 90_001, in: wrapped)
                 XCTAssertEqual(state(wrapped), .working)
@@ -212,7 +224,10 @@ final class LeadTaskToolsFlowTests: XCTestCase {
                     XCTAssertEqual(state(wrapped), .needsAttention, "\(last)")
                 }
                 XCTAssertEqual(pty.agentAttentionReason, .turnFinished)
-                XCTAssertEqual(state(table(["node", "claude"], readsArguments: false)), .needsAttention, "its arguments not read")
+                let unread = table(["node", "claude"], readsArguments: false)
+                XCTAssertEqual(state(unread), .needsAttention, "its arguments not read")
+                hook(from: 90_001, in: unread)
+                XCTAssertEqual(state(unread), .working, "arguments still unread at the next prompt")
                 // The same for one started directly, last: its pid is the launcher's above.
                 XCTAssertEqual(state(table([], inFront: false)), .idle)
                 hook(from: 90_000, in: table(["claude"]))
