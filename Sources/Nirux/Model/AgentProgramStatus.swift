@@ -6,7 +6,8 @@ import Foundation
 /// in its terminals, and Codex's, which it always sends to a terminal.
 /// Claude Code speaks it only to a terminal that answers its query: Nirux
 /// does, to hold Enter back while a dialog is open
-/// (`PtySession.mayPressEnter`) and for nothing else, as its hooks say more.
+/// (`PtySession.mayPressEnter`) and to know a turn runs before it types into
+/// it (`PtySession.worksAtPrompt`); for the rest, its hooks say more.
 struct AgentProgramStatus: Equatable, Sendable {
     enum State: String, Sendable {
         case working, blocked, done, idle, error

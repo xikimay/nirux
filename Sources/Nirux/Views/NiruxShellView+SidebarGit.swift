@@ -723,7 +723,10 @@ extension NiruxShellView {
         wireThread(workspace)
         workspace.onProgramTurnOver = { [weak self, weak workspace] in
             // At once: the next turn can come in the same read of the terminal.
-            if let workspace { self?.journalAgyTurnEnd(in: workspace) }
+            if let workspace {
+                self?.journalAgyTurnEnd(in: workspace)
+                self?.settleHanded(in: workspace)
+            }
             DispatchQueue.main.async { [weak self, weak workspace] in
                 self?.typeMissionMessages()
                 if workspace?.isResident == true { self?.checkAgentWakes() }

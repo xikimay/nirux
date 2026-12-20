@@ -884,11 +884,11 @@ final class MissionTellTests: XCTestCase {
             try handle.seekToEnd()
             try handle.write(contentsOf: Data((line + "\n").utf8))
         }
-        func now() -> String { Date().formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)) }
-        func hook(_ name: AgentHookEvent.Name, promptID: String? = nil) {
+        func now(_ later: TimeInterval = 0) -> String { Date(timeIntervalSinceNow: later).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)) }
+        func hook(_ name: AgentHookEvent.Name, promptID: String? = nil, later: TimeInterval = 0) {
             pty.applyAgentHook(AgentHookEvent(
                 kind: .claude, name: name, sessionID: "lead", promptID: promptID, transcriptPath: transcript.path,
-                timestamp: Date().timeIntervalSince1970
+                timestamp: Date().timeIntervalSince1970 + later
             ), isUserFocused: false)
         }
         pty.sendRaw("fix it")
@@ -898,16 +898,41 @@ final class MissionTellTests: XCTestCase {
             + now() + #"","message":{"role":"user","content":"fix it"}}"#)
         XCTAssertFalse(pty.hasPromptDraft)
 
+        let first = try XCTUnwrap(pty.userPromptRead(by: .infinity)).at
         pty.sendRaw("then this")
         pty.sendRaw("\r")
         try record(#"{"type":"queue-operation","operation":"enqueue","timestamp":""# + now() + #"","sessionId":"lead","content":"then this"}"#)
         hook(.userPromptSubmit, promptID: "turn")
-        hook(.stop, promptID: "turn")
+        hook(.stop, promptID: "turn", later: 1)
         XCTAssertTrue(pty.hasPromptDraft, "read while its line isn't written yet")
+        let enter = pty.lastInputAt
+        XCTAssertFalse(pty.readPrompt(enteredAt: enter))
+        let end = pty.agentLastTurnEndedAt
+        XCTAssertEqual(pty.userPromptRead(by: .infinity)?.at, first, "the second one waits")
         try record(#"{"type":"queue-operation","operation":"dequeue","timestamp":""# + now() + #"","sessionId":"lead"}"#)
         try record(#"{"type":"user","origin":{"kind":"human"},"promptId":"next","promptSource":"queued","sessionId":"lead","timestamp":""#
-            + now() + #"","message":{"role":"user","content":"then this"}}"#)
+            + now(2) + #"","message":{"role":"user","content":"then this"}}"#)
         XCTAssertFalse(pty.hasPromptDraft)
+        XCTAssertTrue(pty.readPrompt(enteredAt: enter))
+        XCTAssertEqual(pty.userPromptRead(by: end)?.at, first, "the turn that ended answered the first")
+        let next = try XCTUnwrap(pty.userPromptRead(by: .infinity))
+        XCTAssertGreaterThan(next.at, end, "the next turn answers the second")
+        XCTAssertLessThan(next.sentAt, end, "sent during the first")
+        try record(#"{"type":"user","origin":{"kind":"peer"},"promptId":"peer","sessionId":"lead","timestamp":""# + now()
+            + #"","message":{"role":"user","content":"news"}}"#)
+        XCTAssertNil(pty.userPromptRead(by: .infinity), "not the user’s")
+    }
+
+    /// A hook says a prompt went in, only the transcript that Claude read it.
+    func testAHookAloneSaysNotThatAPromptWasRead() {
+        let pty = PtySession()
+        pty.sendRaw("fix it")
+        pty.sendRaw("\r")
+        _ = pty.applyAgentHook(AgentHookEvent(
+            kind: .claude, name: .userPromptSubmit, sessionID: "s", timestamp: Date().timeIntervalSince1970
+        ), isUserFocused: false)
+        XCTAssertFalse(pty.hasPromptDraft)
+        XCTAssertFalse(pty.readPrompt(enteredAt: pty.lastInputAt))
     }
 
     /// A column says when the user typed a prompt to its agent, with that

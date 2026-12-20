@@ -60,6 +60,27 @@ final class HiddenSpaceTerminalTests: XCTestCase {
         }
     }
 
+    /// Its surface failed to build (the display slept): the wake sizes it
+    /// again, in the space on screen as in another.
+    func testDisplaysWakingSizeAHiddenTerminalWithoutASurfaceInAnySpace() throws {
+        for elsewhere in [false, true] {
+            try UIFlowHarness.run { harness in
+                let shell = harness.shell
+                let space = elsewhere ? shell.workspaceStore.createProfile(named: "side", select: false).id : shell.activeProfileID
+                shell.addWorkspace(title: "task", cwd: harness.repo, profileID: space, activate: false)
+                let task = try XCTUnwrap(shell.workspaces.first { $0.title == "task" })
+                let column = try XCTUnwrap(task.columns.first)
+                harness.waitUntil("its shell started") { column.hasSurface }
+                column.surfaceChanged(attached: false)
+                column.view.frame = .zero
+
+                shell.retryTerminalSurfacesOffScreen()
+                XCTAssertFalse(column.view.frame.isEmpty, "its size builds the surface")
+                XCTAssertFalse(shell.activeWorkspace === task)
+            }
+        }
+    }
+
     /// A hidden terminal follows the window's size, as its PTY would on
     /// screen; the workspace's other columns aren't laid out off screen.
     func testOnlyHiddenTerminalsAreSizedAndTheyFollowTheWindow() throws {

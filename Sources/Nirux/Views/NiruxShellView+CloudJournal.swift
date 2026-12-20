@@ -166,6 +166,7 @@ extension NiruxShellView {
                 workspace.cloudJournal?.pendingPaste = nil
             }
             guard let isShown = showsInCloud(workspace) else { continue }
+            withdrawHanded(in: workspace, journal: journal)
             let isLeftOut = journal.agent == .agy && (cloudJournalCenter.protocols[journal.server] != nil
                 && !cloudJournalCenter.agyServers.contains(journal.server) || hasLeftAgy(workspace, snapshot: snapshot))
             guard !isShown || journal.server != server || isLeftOut else { continue }
@@ -205,7 +206,7 @@ extension NiruxShellView {
             var line = workspace.cloudJournal?.line ?? NiruxCloud.Line(key: UUID())
             if line.step == .launch { line = line.after(.launched(keys: UUID())) }
             guard !cloudJournalCenter.pasting.contains(line.key) else { continue }
-            if (cloudJournalCenter.protocols[server] ?? 0) >= NiruxCloud.Picture.firstProtocol, started == .claude || started == .codex {
+            if (cloudJournalCenter.protocols[server] ?? 0) >= NiruxCloud.Picture.firstProtocol {
                 line = line.after(.agent(.speaks(Self.cloudProtocol)))
             }
             var owner = workspace.cloudJournal?.questionOwner
@@ -264,7 +265,7 @@ extension NiruxShellView {
                 default: break
                 }
             }
-            if started != .agy, cloudJournalCenter.directServers.contains(server) {
+            if cloudJournalCenter.directServers.contains(server) {
                 syncDirect(in: workspace, agent: agent, snapshot: snapshot, client: client, now: now)
             }
             performCloudStep(of: line.key, client: client, waitsSince: waitsSince, now: now)
@@ -416,12 +417,15 @@ extension NiruxShellView {
         of column: ColumnState, agy: ForegroundProcess, held: CloudStepReader?, in workspace: WorkspaceState
     ) -> CloudStepReader? {
         guard let id = conversation(of: column, foreground: agy), UUID(uuidString: id) != nil else { return nil }
-        let home = sideEffects.homeDirectory()
-        let path = home + "/.gemini/antigravity-cli/brain/\(id)/.system_generated/logs/transcript_full.jsonl"
-        let parser = CloudStepParser(agent: .agy, cwd: workspace.cwd, home: home, turnsSince: agy.instance.startedAt)
+        let path = agyTranscript(of: id)
+        let parser = CloudStepParser(agent: .agy, cwd: workspace.cwd, home: sideEffects.homeDirectory(), turnsSince: agy.instance.startedAt)
         // Another `agy` in its place: turns may have run elsewhere meanwhile.
         if let held, held.path == path, held.parser.turnsSince == parser.turnsSince { return held }
         return CloudStepReader(path: path, parser: parser, tailBytes: nil)
+    }
+
+    func agyTranscript(of conversation: String) -> String {
+        sideEffects.homeDirectory() + "/.gemini/antigravity-cli/brain/\(conversation)/.system_generated/logs/transcript_full.jsonl"
     }
 
     /// The reader of the rollout of `codex`'s thread, a file it holds open
@@ -470,6 +474,7 @@ extension NiruxShellView {
             return
         }
         workspace.cloudJournal = nil
+        if let box = cloudJournalCenter.mail[journal.line.key] { takeBack(in: box) }
         cloudJournalCenter.stepReaders[journal.line.key] = nil
         cloudJournalCenter.workers[journal.line.key] = nil
         cloudJournalCenter.pictures[journal.line.key] = nil
@@ -979,7 +984,7 @@ extension NiruxShellView {
     }
 
     private func cloudPaste(for answer: NiruxCloud.Runner.Answer, on key: UUID) -> String? {
-        CloudReplyPictures.prompt(answer, pictures: cloudJournalCenter.pictures[key]).flatMap(TypedPromptSanitizer.bracketedPaste(for:))
+        CloudReplyPictures.prompt(answer, pictures: cloudJournalCenter.pictures[key]).flatMap { TypedPromptSanitizer.bracketedPaste(for: $0) }
     }
 
     private func giveCloudAnswer(in workspace: WorkspaceState, pty: PtySession, foreground: ForegroundProcess, heartbeat: ProcessSnapshot, clicked: CloudAnswerLink? = nil) {
@@ -1020,6 +1025,7 @@ extension NiruxShellView {
             cloudJournalCenter.pasting.remove(key)
             guard var journal = cloudJournal(key), journal.pendingPaste == answer.seq else { return }
             let isWhole = result.outcome == .pasted && result.written == paste.utf8.count
+            var isSent = false
             if isWhole && !pastedOnOffer {
                 journal.pendingPaste = nil
                 journal.line = journal.line.after(.agent(.gives(seq: answer.seq)))
@@ -1027,7 +1033,7 @@ extension NiruxShellView {
                     let reading = readsProcesses()
                     if canPaste(reading, clicked: true), pty.lastDraftInputAt <= typedAt,
                        pty.mayPressEnter(after: typedAt, for: foreground.instance, snapshot: reading) {
-                        pty.submitPastedPrompt(keepingInFront: owner.process)
+                        isSent = pty.submitPastedPrompt(keepingInFront: owner.process)
                     }
                 }
             } else if isWhole || result.written == 0 { journal.pendingPaste = held.pendingPaste }
@@ -1035,6 +1041,9 @@ extension NiruxShellView {
                 showToast("Claude’s offer in “\(workspace.title)” may have taken the answer from Nirux Cloud: answer the offer, then paste it again if the prompt is empty")
             } else if isWhole && pty.showsClaudeOffer(of: foreground) {
                 showToast("The answer from Nirux Cloud is in the prompt of “\(workspace.title)”, unsent: answer Claude’s offer there, then press Enter")
+            } else if isWhole, clicked == nil, !isSent, !workspace.isClosing,
+                      pty.keepsPaste(since: typedAt, of: owner.process, snapshot: readsProcesses()) {
+                showToast("The answer from Nirux Cloud is in the prompt of “\(workspace.title)”, unsent: send it from there")
             }
             updateCloudJournal(journal)
             saveState()

@@ -6,6 +6,7 @@ extension NiruxShellView {
     func restoreState() {
         // What the last run's agents left in the Mission mailbox.
         defer { settleMissionMailbox() }
+        AgyMessageHook.clear()
         defer { restoreProductStarts() }
         // The spaces' logs, whether or not anything ever reads them.
         defer {

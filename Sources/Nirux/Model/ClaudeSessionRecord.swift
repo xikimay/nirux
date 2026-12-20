@@ -120,6 +120,11 @@ extension ClaudeSessionRecord.Reading {
         return record.showsWait(of: process)
     }
 
+    func showsTurn(of process: ProcessInstance) -> Bool {
+        guard case .found(let record) = self else { return false }
+        return record.belongs(to: process) && record.status == "busy" && record.waitingFor == nil
+    }
+
     /// Whether the log should say so: missing, unreadable at a second read
     /// in a row (`unreadableBefore`), or without a status of `process`'s own.
     func isIssue(for process: ProcessInstance, unreadableBefore: Bool) -> Bool {

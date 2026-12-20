@@ -27,6 +27,11 @@ enum AgyTranscript {
         ["source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": date.formatted(.iso8601), "content": text]
     }
 
+    /// A message one of its hooks gave.
+    static func given(_ text: String) -> [String: Any] {
+        typed("<USER_REQUEST>\n\(text)\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\n</ADDITIONAL_METADATA>").merging(["source": "SYSTEM_SDK"]) { $1 }
+    }
+
     static func said(_ text: String) -> [String: Any] {
         ["source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "content": text, "thinking": "THOUGHT"]
     }
