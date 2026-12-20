@@ -9,6 +9,56 @@ import XCTest
 final class CloudStartsFlowTests: XCTestCase {
     private let server = URL(string: "https://nirux.example.com")!
 
+    func testLiveScreenConsentFollowsOnlyThisMacAndServer() throws {
+        try withShell { harness, _ in
+            let shell = harness.shell
+            let app = NiruxApp()
+            app.shell = shell
+            app.claudeStatusLineStateReader = { .none }
+            app.claudeStatusLineInstaller = { _ in }
+            defer {
+                app.settingsPanel?.close()
+                app.shell = nil
+            }
+            app.showSettings(nil)
+            app.settingsController?.select(.app("cloud"))
+            let pane = try XCTUnwrap(app.settingsCloudPane)
+            XCTAssertTrue(pane.liveBox.isHidden)
+            shell.liveScreens.sessionAvailable = { true }
+            let installation = UUID()
+            shell.setLiveScreenInstallation(installation, for: server)
+            XCTAssertFalse(pane.liveBox.isHidden)
+            XCTAssertFalse(shell.liveScreenEnabled)
+            XCTAssertEqual(pane.liveBox.state, .off)
+            let center = NotificationCenter.default
+            var enabled: [Bool] = []
+            let note: @MainActor @Sendable () -> Void = { enabled.append(shell.liveScreenEnabled) }
+            let observer = center.addObserver(forName: .liveScreenAvailabilityDidChange, object: shell, queue: .main) { _ in
+                MainActor.assumeIsolated { note() }
+            }
+            defer { center.removeObserver(observer) }
+            pane.liveBox.performClick(nil)
+            XCTAssertTrue(shell.liveScreenEnabled)
+            XCTAssertNil(Persistence.load()?.settings?.phonesStartOn)
+            shell.noteAway(missing: [.screenUnlocked])
+            XCTAssertEqual(enabled, [true, false])
+            shell.noteAway(missing: [.appActive])
+            XCTAssertEqual(enabled.last, true)
+            pane.liveBox.performClick(nil)
+            XCTAssertEqual(enabled.last, false)
+            XCTAssertNil(Persistence.load()?.settings?.liveScreenConsent)
+            pane.liveBox.performClick(nil)
+            shell.setLiveScreenInstallation(UUID(), for: server)
+            XCTAssertEqual(enabled.last, false)
+            XCTAssertEqual(pane.liveBox.state, .off)
+            pane.liveBox.performClick(nil)
+            XCTAssertTrue(app.writeCloudServer(URL(string: "https://other.example.com")))
+            XCTAssertEqual(enabled.last, false)
+            XCTAssertTrue(pane.liveBox.isHidden)
+            XCTAssertNil(Persistence.load()?.settings?.liveScreenConsent)
+        }
+    }
+
     func testTheSwitchOffSaysSoAndStartsNothing() throws {
         try withShell { harness, cloud in
             let space = try NewTaskFlowTests.anchoredSpace(harness)

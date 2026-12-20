@@ -19,6 +19,12 @@ final class CloudSettingsPane: NSObject {
     let disconnectButton = NSButton(title: "Disconnect…", target: nil, action: nil)
     private(set) lazy var allSpacesBox = SettingsForm.checkbox("Show all my spaces", target: self, action: #selector(allSpacesAction(_:)))
     private(set) lazy var startsBox = SettingsForm.checkbox("Let paired iPhones start sessions", target: self, action: #selector(startsAction(_:)))
+    private(set) lazy var liveBox = SettingsForm.checkbox("Share live agent text from this Mac", target: self, action: #selector(liveAction(_:)))
+    private lazy var liveHint = SettingsForm.hint(
+        "An authorized iPhone can read new text in shared tasks while it watches. Visible text may contain secrets. "
+            + "This end-to-end encrypted view gives no keyboard access.",
+        under: liveBox
+    )
     private(set) lazy var view = build()
     /// The status changed height: the window fits the pane again.
     var onResize: (() -> Void)? {
@@ -45,7 +51,9 @@ final class CloudSettingsPane: NSObject {
     /// it took.
     private let readAllSpaces: () -> Bool
     private let writeAllSpaces: (Bool) -> Bool
-    /// "Let paired iPhones start sessions", for the server in use.
+    private let observers = ObserverBag()
+    private let readLive: () -> Bool?
+    private let writeLive: (Bool) -> Bool
     private let readStarts: () -> Bool
     private let writeStarts: (Bool) -> Bool
     /// The check the last Connect started.
@@ -60,6 +68,7 @@ final class CloudSettingsPane: NSObject {
         lastCheck: @escaping () -> CloudCheck? = { nil }, noteCheck: @escaping (CloudCheck) -> Void = { _ in },
         readAllSpaces: @escaping () -> Bool = { false }, writeAllSpaces: @escaping (Bool) -> Bool = { _ in true },
         readStarts: @escaping () -> Bool = { false }, writeStarts: @escaping (Bool) -> Bool = { _ in true },
+        readLive: @escaping () -> Bool? = { nil }, writeLive: @escaping (Bool) -> Bool = { _ in false },
         devices: CloudDevicesSection? = nil
     ) {
         self.devices = devices
@@ -73,9 +82,18 @@ final class CloudSettingsPane: NSObject {
         self.noteCheck = noteCheck
         self.readAllSpaces = readAllSpaces
         self.writeAllSpaces = writeAllSpaces
+        self.readLive = readLive
+        self.writeLive = writeLive
         self.readStarts = readStarts
         self.writeStarts = writeStarts
         super.init()
+        let center = NotificationCenter.default
+        observers.add(center.addObserver(forName: .liveScreenAvailabilityDidChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.refreshLiveSharing()
+                self?.onResize?()
+            }
+        }, on: center)
     }
 
     /// "nirux.example.com": the address without its scheme.
@@ -193,6 +211,18 @@ final class CloudSettingsPane: NSObject {
         }
     }
 
+    @objc func liveAction(_ sender: NSButton) {
+        if !writeLive(sender.state == .on) { show(Self.settingsFailure) }
+        refreshLiveSharing()
+    }
+
+    func refreshLiveSharing() {
+        let enabled = readLive()
+        liveBox.state = enabled == true ? .on : .off
+        liveBox.isHidden = enabled == nil
+        liveHint.isHidden = liveBox.isHidden
+    }
+
     @objc func startsAction(_ sender: NSButton) {
         guard writeStarts(sender.state == .on) else {
             sender.state = readStarts() ? .on : .off
@@ -273,6 +303,7 @@ final class CloudSettingsPane: NSObject {
         disconnectButton.isEnabled = server != nil
         startsBox.isEnabled = server != nil
         startsBox.state = readStarts() ? .on : .off
+        refreshLiveSharing()
     }
 
     private func build() -> NSView {
@@ -341,7 +372,8 @@ final class CloudSettingsPane: NSObject {
                     "In the spaces shared here, with Claude or Codex and this Mac’s usual permissions. Nirux must be open and the Mac awake. "
                         + "Another server needs its own approval.",
                     under: startsBox
-                )
+                ),
+                liveBox, liveHint
             ],
             [
                 SettingsForm.hint(

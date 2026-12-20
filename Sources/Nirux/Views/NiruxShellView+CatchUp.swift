@@ -78,6 +78,11 @@ extension NiruxShellView {
     /// after the activation's own work (see `clearAllAgentAttention`),
     /// from the rows on screen; the next refresh brings the rest.
     func noteAway(missing: Set<AwayTracker.Condition>, now: TimeInterval = Date().timeIntervalSince1970) {
+        let suspended = !missing.isDisjoint(with: [.sessionActive, .screenAwake, .screenUnlocked])
+        if suspended != liveScreens.suspended {
+            liveScreens.suspended = suspended
+            liveScreenAvailabilityChanged()
+        }
         guard case .cameBack(let since)? = catchUpState.tracker.update(missing: missing, at: now),
               catchUpEnabled, now - since >= Self.catchUpAbsence
         else { return }

@@ -561,6 +561,8 @@ extension NiruxApp {
                 NiruxShellView.currentCloudServer().map { $0 == self?.shell?.cloudJournalCenter.startsServer } ?? false
             },
             writeStarts: { [weak self] in self?.writeCloudStarts($0) ?? false },
+            readLive: { [weak self] in self?.shell?.liveScreens.setting },
+            writeLive: { [weak self] in self?.writeCloudLiveScreens($0) ?? false },
             devices: CloudDevicesSection(
                 phones: phoneTokens, macs: cloudTokens, readServer: NiruxShellView.currentCloudServer, connect: connectCloud
             )
@@ -571,8 +573,13 @@ extension NiruxApp {
     }
 
     func writeCloudServer(_ server: URL?) -> Bool {
-        guard Persistence.updateSettings(liveLayout: shell?.persistedState(), { $0.cloudServer = server?.absoluteString }) else { return false }
+        guard Persistence.updateSettings(liveLayout: shell?.persistedState(), {
+            $0.cloudServer = server?.absoluteString
+            $0.liveScreenConsent = nil
+        }) else { return false }
         if let center = shell?.cloudJournalCenter {
+            shell?.liveScreens.installation = nil
+            shell?.liveScreenAvailabilityChanged()
             shell?.stopSharingLeads()
             center.server = (server, Date())
             shell?.keepCloudStartsClients()
@@ -593,6 +600,21 @@ extension NiruxApp {
         guard Persistence.updateSettings(liveLayout: shell?.persistedState(), { $0.showsAllSpacesInCloud = on }) else { return false }
         shell?.cloudJournalCenter.showsAllSpaces = on
         shell?.spaceSettings?.defaults.refreshCloudSwitch()
+        return true
+    }
+
+    func writeCloudLiveScreens(_ on: Bool) -> Bool {
+        guard let shell, let mac = shell.liveScreens.installation,
+              mac.server == NiruxShellView.currentCloudServer() else { return false }
+        let screens = shell.liveScreens
+        let consent = on ? mac : nil
+        if !on {
+            screens.revoked = true
+            shell.liveScreenAvailabilityChanged()
+        }
+        guard Persistence.updateSettings(liveLayout: shell.persistedState(), { $0.liveScreenConsent = consent }) else { return false }
+        screens.revoked = false
+        if on { shell.liveScreenAvailabilityChanged() }
         return true
     }
 
