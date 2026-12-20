@@ -264,13 +264,14 @@ final class PtySession: @unchecked Sendable {
     /// so every prompt). Nil before one.
     var agentLastUserPromptAt: TimeInterval? { state.machine.lastUserPromptAt }
 
-    var currentUserPrompt: TimeInterval? {
+    /// See `AgentStatusMachine.userPromptRead`.
+    func userPromptRead(by time: TimeInterval) -> TimeInterval? {
         readTranscriptPrompts()
-        return state.machine.readUserPromptAt
+        return state.machine.userPromptRead(by: time)
     }
 
     var lastUserSubmit: TimeInterval? { state.machine.lastUserSubmit }
-    var codexInputDigest: String? { state.machine.codexInputDigest }
+    var codexInput: (digest: String, isByNirux: Bool)? { state.machine.codexInput }
 
     /// See `AgentStatusMachine.lastPromptTyper`.
     var agentLastPromptTyper: AgentStatusMachine.PromptTyper { state.machine.lastPromptTyper }
@@ -1811,13 +1812,15 @@ private final class PtyState: @unchecked Sendable {
         return !isReadable
     }
 
+    /// Output waits, or the end of it.
     private var isReadable: Bool {
         var ready = pollfd(fd: ptyFd, events: Int16(POLLIN), revents: 0)
-        return ptyFd >= 0 && poll(&ready, 1, 0) > 0 && ready.revents & Int16(POLLIN) != 0
+        return ptyFd >= 0 && poll(&ready, 1, 0) > 0
     }
 
     func readFromPty(into session: InMemoryTerminalSession) {
-        guard ptyFd >= 0 else { return }
+        // The read source's turn may come once `readWritten` took it all: `read` would block.
+        guard isReadable else { return }
         withUnsafeTemporaryAllocation(byteCount: 8192, alignment: 1) { buffer in
             let bytesRead = read(ptyFd, buffer.baseAddress, buffer.count)
             if bytesRead < 0, errno == EAGAIN || errno == EINTR { return }

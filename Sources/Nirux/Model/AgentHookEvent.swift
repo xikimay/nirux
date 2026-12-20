@@ -153,9 +153,10 @@ struct AgentHookEvent: Codable, Equatable {
     /// older receivers.
     var soleInputDigest: String?
     /// The same digest of the last message Codex's thread holds, the one its
-    /// turn's end answers (Codex lists them all). Nil for one Nirux wrote, and
-    /// from older receivers.
+    /// turn's end answers (Codex lists them all), and whether Nirux may have
+    /// written it. Nil from older receivers.
     var lastInputDigest: String?
+    var lastInputByNirux: Bool?
     /// Sidebar approval (see `PermissionApproval`): on a PermissionRequest,
     /// the request ID and deadline (epoch seconds) the receiver waits
     /// under; on approvalResolved, the request and what became of it.
@@ -298,8 +299,9 @@ struct AgentHookEvent: Codable, Equatable {
             sessionID = payload["thread-id"] as? String
             let inputs = payload["input-messages"] as? [String]
             if let last = inputs?.last, last.hasPrefix("[Nirux] ") { notePromptDigest = CodexLaunch.promptDigest(last) }
-            lastInputDigest = inputs?.last.flatMap { SpaceKnowledge.isTypedByNirux($0) ? nil : CodexLaunch.promptDigest($0) }
-            soleInputDigest = inputs?.count == 1 ? inputs?.first.map(CodexLaunch.promptDigest) : nil
+            lastInputDigest = inputs?.last.map(CodexLaunch.promptDigest)
+            lastInputByNirux = inputs?.last.map(SpaceKnowledge.isTypedByNirux)
+            soleInputDigest = inputs?.count == 1 ? lastInputDigest : nil
             cwd = payload["cwd"] as? String
             source = nil
             let message = payload["last-assistant-message"] as? String

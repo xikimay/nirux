@@ -430,9 +430,7 @@ final class AgentHookEventTests: XCTestCase {
         XCTAssertEqual(event?.sessionID, "thread-9")
         XCTAssertNil(event?.soleInputDigest, "a later turn or a fork holds more than one message")
         XCTAssertEqual(event?.lastInputDigest, CodexLaunch.promptDigest("Go on."))
-        var told = payload
-        told["input-messages"] = ["Start the task.", MissionPromptText.prefix + " Done."]
-        XCTAssertNil(AgentHookEvent(kind: .codex, payload: told, env: env, now: 5)?.lastInputDigest, "Nirux wrote it")
+        XCTAssertEqual(event?.lastInputByNirux, false)
         var first = payload
         first["input-messages"] = ["Start the task."]
         XCTAssertEqual(AgentHookEvent(kind: .codex, payload: first, env: env, now: 5)?.soleInputDigest,

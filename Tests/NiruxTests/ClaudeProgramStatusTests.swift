@@ -110,6 +110,26 @@ final class ClaudeProgramStatusTests: XCTestCase {
         }
     }
 
+    /// The read its terminal had queued meanwhile finds nothing left, and waits for nothing.
+    func testReadingWhatClaudeWroteLeavesItsTerminalReading() throws {
+        try UIFlowHarness.run { harness in
+            let claude = try start("claude", in: harness)
+            let (printer, pty) = (claude.printer, claude.pty)
+            let held = DispatchSemaphore(value: 0)
+            pty.readQueue.async { held.wait() }
+            DispatchQueue.global().async {
+                try? printer.say("● Reading the notes")
+                while !printer.hasSaidAll { usleep(500) }
+                usleep(50_000)
+                held.signal()
+            }
+            XCTAssertTrue(pty.readWritten())
+            let isFree = expectation(description: "its terminal free to read")
+            pty.readQueue.async { isFree.fulfill() }
+            wait(for: [isFree], timeout: 10)
+        }
+    }
+
     func testADialogClaudeSaysItShowsHoldsEnter() throws {
         try UIFlowHarness.run { harness in
             let claude = try start("claude", in: harness)

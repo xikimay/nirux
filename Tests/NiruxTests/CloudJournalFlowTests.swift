@@ -1041,7 +1041,7 @@ final class CloudJournalFlowTests: XCTestCase {
     }
 
     func testLeadCodexTakesAMessageIntoItsTurnAndSharesItsReply() throws {
-        let words = "Check my notebook"
+        let words = "CI failed on PR #12: why?"
         let printer = AgentPrinter(folder: try temporaryFolder("nirux-mid-turn"))
         try withSharedLead(.codex, command: printer.command(named: "codex", arguments: "Review")) { harness, lead, column, cloud, _ in
             let pty = try XCTUnwrap(column.pty)

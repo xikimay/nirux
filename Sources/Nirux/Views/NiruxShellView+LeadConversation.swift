@@ -228,13 +228,13 @@ extension NiruxShellView {
         share.through = ended
         share.question = nil
         if journal.agent == .claude {
-            guard let prompt = pty.currentUserPrompt, prompt > since, prompt <= ended else { return }
+            guard let prompt = pty.userPromptRead(by: ended), prompt > since else { return }
         } else {
-            guard let digest = pty.codexInputDigest else { return }
-            if let index = share.codexInputs.firstIndex(of: digest) {
+            guard let input = pty.codexInput else { return }
+            if let index = share.codexInputs.firstIndex(of: input.digest) {
                 share.codexInputs.remove(at: index)
             } else {
-                guard let submit = pty.lastUserSubmit, submit > since, submit <= ended else { return }
+                guard !input.isByNirux, let submit = pty.lastUserSubmit, submit > since, submit <= ended else { return }
             }
         }
         guard !words.heldSecret, let text = Self.sharedLeadMessage(words.text) else { return }
