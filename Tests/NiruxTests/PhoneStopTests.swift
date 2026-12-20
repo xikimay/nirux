@@ -310,6 +310,42 @@ final class PhoneStopTests: XCTestCase {
         XCTAssertNotNil(offer(list))
     }
 
+    func testAStopFromAnotherPhoneTheAgentWentOnFromLeavesWithoutANewTurnToRead() async throws {
+        server.journal = [#"{"seq":1,"type":"direct.interrupt","data":{"id":"\#(UUID())","state":"interrupted","reason":"resumed"}}"#]
+        server.turn = nil
+        let list = try await list()
+        XCTAssertEqual(shown(list), .resumed)
+        list.resumedStays = .milliseconds(1)
+        server.journal.append(#"{"seq":2,"type":"direct.interrupt","data":{"id":"\#(UUID())","state":"interrupted","reason":"resumed"}}"#)
+        await list.load()
+        try await waitUntil("the bar to leave on its deadline") { shown(list) == nil }
+    }
+
+    func testAnOutcomeFromAnotherPhoneLeavesWithItsTurn() async throws {
+        let list = try await list()
+        server.journal = [#"{"seq":1,"type":"direct.interrupt","data":{"id":"\#(UUID())","state":"expired"}}"#]
+        try await reload(list)
+        XCTAssertEqual(shown(list), .expired)
+        server.turn = UUID()
+        try await reload(list)
+        XCTAssertNil(shown(list), "no status came between the two turns")
+        XCTAssertNotNil(offer(list))
+    }
+
+    func testATurnTheMacNoLongerNamesIsNotSaidToBeOver() async throws {
+        let list = try await list()
+        let seen = try XCTUnwrap(offer(list))
+        list.readAt = .now.addingTimeInterval(-11)
+        server.turn = nil
+        guard case .failed = await list.stopTurn(seen, in: "a") else { return XCTFail("\(String(describing: shown(list)))") }
+        XCTAssertTrue(server.asked.isEmpty)
+        try await reload(list)
+        guard case .failed = shown(list) else { return XCTFail("the agent still works") }
+        server.status = "idle"
+        try await reload(list)
+        XCTAssertNil(shown(list))
+    }
+
     func testAnUnconfirmedStopStaysSaidWhenAPermissionOfItsTurnIsAnswered() async throws {
         let list = try await list()
         server.receipts = [.init(#""state":"uncertain""#)]

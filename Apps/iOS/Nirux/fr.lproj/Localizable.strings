@@ -357,6 +357,7 @@
 "The agent is waiting for your answer on your Mac." = "L’agent attend ta réponse sur le Mac.";
 "Your message is back in the prompt on your Mac." = "Ton message est revenu au prompt du Mac.";
 "Nothing was sent to the agent. Check on your Mac." = "Rien n’a été envoyé à l’agent. Vérifie sur le Mac.";
+"Your Mac no longer offers to stop this turn. Check there." = "Ton Mac ne propose plus d’arrêter ce tour. Vérifie là-bas.";
 "A Stop already went out for this turn." = "Un Stop est déjà parti pour ce tour.";
 "That turn was already over." = "Ce tour était déjà fini.";
 "The agent isn’t at the front of its terminal." = "L’agent n’est pas au premier plan de son terminal.";

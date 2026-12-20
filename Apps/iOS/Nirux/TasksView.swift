@@ -14,7 +14,9 @@ struct TasksView: View {
     @State private var panel: Panel?
     @State private var renaming = false
     @State private var showsStop = false
-    @State private var stopped: (task: NiruxCloud.TaskSummary, title: String, detail: String, waited: Bool)?
+    @State private var stopped: StopNotice?
+    /// What a Stop gave while something covered the home.
+    @State private var waitingStop: StopNotice?
     @State private var name = ""
     @State private var path: [SessionRoute]
     /// The wait to show once its task opens, while that task is open.
@@ -205,6 +207,7 @@ struct TasksView: View {
             .onChange(of: opened, initial: true) { _, ring in openRing(ring) }
             .onChange(of: path) {
                 if let route = path.last { list.didOpen(route) }
+                if path.last?.id == waitingStop?.task { waitingStop = nil }
                 if let task = opening?.task, !path.contains(where: { $0.id == task }) { opening = nil }
             }
             .onChange(of: list.startedTask, initial: true) { _, task in
@@ -215,7 +218,10 @@ struct TasksView: View {
             .onChange(of: list.tasks.map(\.id)) { _, ids in
                 if let reviewing, !ids.contains(reviewing.task.id) { self.reviewing = nil }
             }
-            .alert(stopped?.title ?? "", isPresented: presentsStop, presenting: stopped) { _ in } message: { Text($0.detail) }
+            .onChange(of: isCovered) { _, covered in
+                if !covered { showWaitingStop() }
+            }
+            .alert(stopped?.title ?? "", isPresented: $showsStop, presenting: stopped) { _ in } message: { Text($0.detail) }
             .sheet(item: $reviewing) { reviewing in
                 PermissionSheet(request: reviewing, list: list) {
                     self.reviewing = nil
@@ -448,15 +454,30 @@ struct TasksView: View {
         if let route = SessionRoute(request, writes: false, in: list) { open(route) }
     }
 
-    // Why: an alert doesn't open under a sheet, and another thread is no place for it.
-    private var presentsStop: Binding<Bool> {
-        Binding {
-            // One that had to wait may speak of a turn that is over.
-            showsStop && !isCovered && stopped.map { !$0.waited || list.askedStop($0.task) != nil } == true
-        } set: { showsStop = $0 }
+    private struct StopNotice {
+        let task: String
+        let stop: UUID?
+        let state: AgentStop.State
+        let title: String
+        let detail: String
     }
 
+    // Why: an alert doesn't open under a sheet, and another thread is no place for it.
     private var isCovered: Bool { !path.isEmpty || panel != nil || reviewing != nil }
+
+    private func show(_ notice: StopNotice) {
+        stopped = notice
+        showsStop = true
+    }
+
+    /// Unless the agent moved on from it since.
+    private func showWaitingStop() {
+        guard let notice = waitingStop else { return }
+        waitingStop = nil
+        guard let task = list.tasks.first(where: { $0.id == notice.task }), list.stops[task.id]?.id == notice.stop,
+              list.askedStop(task) == notice.state else { return }
+        show(notice)
+    }
 
     /// The portrait shows a Stop that worked; anything else needs its reason.
     private func stop(_ agent: AgentRow, _ turn: NiruxCloud.DirectTurn) {
@@ -467,9 +488,9 @@ struct TasksView: View {
             if state == .stopped {
                 AccessibilityNotification.Announcement("\(agent.title). \(state.title)").post()
             } else {
-                let detail = state.detail(agent.title, answersHere: list.asksPermission(task))
-                stopped = (task, "\(agent.title) · \(state.title)", detail, waited: isCovered)
-                showsStop = true
+                let notice = StopNotice(task: task.id, stop: list.stops[task.id]?.id, state: state, title: "\(agent.title) · \(state.title)",
+                                        detail: state.detail(agent.title, answersHere: list.asksPermission(task)))
+                if isCovered { waitingStop = notice } else { show(notice) }
             }
         }
     }
