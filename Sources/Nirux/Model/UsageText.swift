@@ -148,7 +148,7 @@ struct SidebarTaskUsage: Hashable {
     /// worth writing again: a newer report flips it, so the row redraws.
     var isCold: Bool
 
-    /// From this many subagents in a session, the row warns: separate work
+    /// From this many subagents in a session, the tooltip warns: separate work
     /// goes to a task, which starts with a context of its own.
     static let subagentSoftCap = 5
 
@@ -180,9 +180,6 @@ struct SidebarTaskUsage: Hashable {
     /// Past its budget: its pull request's follow-ups wait.
     var isOverBudget: Bool { budget.map { weekTokens >= Double($0) } ?? false }
 
-    /// What the row says as a warning.
-    var isWarning: Bool { isContextHeavy || isFanningOut || isOverBudget }
-
     /// Why it spends, for the popover: "Each message rereads 612k · 6 subagents".
     func burnCause(compactsAtTurnEnd: Bool) -> String? {
         var parts: [String] = []
@@ -193,17 +190,6 @@ struct SidebarTaskUsage: Hashable {
         if parts.isEmpty, let contextTokens { parts.append("\(UsageText.tokens(contextTokens)) of context") }
         guard let text = parts.first.map({ ([$0] + parts.dropFirst()).joined(separator: " · ") }) else { return nil }
         return text.prefix(1).uppercased() + text.dropFirst()
-    }
-
-    /// What the row says, only once the task spends: why, in a word or a
-    /// number ("Budget", "612k", "6 subagents") as a warning, or "Cold";
-    /// nil otherwise. The numbers are in its tooltip.
-    var chip: (text: String, isWarning: Bool)? {
-        if isOverBudget { return ("Budget", true) }
-        if isContextHeavy, let contextTokens { return (UsageText.tokens(contextTokens), true) }
-        if isFanningOut { return ("\(subagents) subagents", true) }
-        if isCold { return ("Cold", false) }
-        return nil
     }
 
     /// The tooltip's line that reads the clock: its cache expired while it sat.

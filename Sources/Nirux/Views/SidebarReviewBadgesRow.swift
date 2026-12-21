@@ -25,13 +25,13 @@ enum SidebarReviewBadgesRow {
             let color: NSColor
             if badges.isFresh(pass) {
                 mark = "✓"
-                color = Theme.Color.success
+                color = Theme.SidebarColor.success
             } else if badges.runs[pass] != nil {
                 mark = "✓"
-                color = Theme.Color.textSecondary
+                color = Theme.SidebarColor.textSecondary
             } else {
                 mark = "·"
-                color = Theme.Color.textTertiary
+                color = Theme.SidebarColor.textTertiary
             }
             text.append(NSAttributedString(
                 string: "\(pass.badge) \(mark)",

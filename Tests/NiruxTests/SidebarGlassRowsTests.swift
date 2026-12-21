@@ -46,6 +46,34 @@ final class SidebarGlassRowsTests: XCTestCase {
         }
     }
 
+    func testExpandedSidebarContrastOverLightAndDarkDesktops() throws {
+        func luminance(_ color: NSColor) throws -> CGFloat {
+            let rgb = try XCTUnwrap(color.usingColorSpace(.sRGB))
+            func linear(_ value: CGFloat) -> CGFloat {
+                value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linear(rgb.redComponent) + 0.7152 * linear(rgb.greenComponent) + 0.0722 * linear(rgb.blueComponent)
+        }
+        typealias Ink = Theme.SidebarColor
+        let text = [Theme.Color.textPrimary, Ink.textSecondary, Ink.textTertiary, Ink.accent, Ink.success, Ink.waiting, Ink.error, Ink.done]
+        let marks = [StateIcon(.idle), StateIcon(.working), StateIcon(.error), StateIcon(.merged)].map(\.sidebarColor)
+        for level in InterfaceTransparency.allCases {
+            for desktop in [NSColor.white, .black] {
+                let window = Theme.Color.tint(Theme.Color.canvas, GlassView.tintAlpha(for: level, role: .chrome), over: desktop)
+                let background = SidebarView.background(drawn: level, railShown: false)
+                // The brightest stack is a selected agent under the pointer.
+                let layers = [background, Theme.Color.agentsPane, Theme.Color.selectionGlass, Theme.Color.fillHover]
+                let surface = layers.reduce(window) { Theme.Color.tint($1, $1.alphaComponent, over: $0) }
+                let base = try luminance(surface) + 0.05
+                for (colors, minimum) in [(text, 4.5), (marks + [Theme.Color.working, Theme.Color.textSecondary], 3.0)] {
+                    for color in colors {
+                        XCTAssertGreaterThanOrEqual((try luminance(color) + 0.05) / base, CGFloat(minimum), "\(level), \(desktop), \(color)")
+                    }
+                }
+            }
+        }
+    }
+
     // MARK: - State icons
 
     /// Each row's mark is the state icon the rail and the inbox show, where
@@ -287,7 +315,7 @@ final class SidebarGlassRowsTests: XCTestCase {
         XCTAssertEqual(try control(at: board).accessibilityLabel(), "Board, open", "the Board column on screen")
         XCTAssertNotEqual(try boardSymbol(), plainSymbol)
         XCTAssertEqual(
-            try boardSymbol(), SidebarRenderer.symbol(Theme.Symbol.projectBoard, color: Theme.Color.accent, pointSize: 12)?.tiffRepresentation,
+            try boardSymbol(), SidebarRenderer.symbol(Theme.Symbol.projectBoard, color: Theme.SidebarColor.accent, pointSize: 12)?.tiffRepresentation,
             "its symbol in the accent"
         )
         XCTAssertFalse(selected(board), "one selection: the task's")

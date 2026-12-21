@@ -180,6 +180,7 @@ final class CatchUpTests: XCTestCase {
             shell.catchUpState.tracker = AwayTracker(now: t0 - 1)
             shell.noteAway(missing: [.appActive], now: t0)
             shell.noteAway(missing: [], now: t0 + 1_800)
+            shell.handleCatchUpAction(.toggle)
             // On screen once the sidebar has widened.
             harness.waitUntil("the card's rows") { shell.sidebar.hitAreas.contains { area in
                 guard case .catchUp(.open) = area.region else { return false }
@@ -242,11 +243,11 @@ final class CatchUpTests: XCTestCase {
             waitFor("the card") { shell.sidebar.catchUp?.rows.count == 7 }
             let card = try XCTUnwrap(shell.sidebar.catchUp)
             XCTAssertEqual(card.rows.count, 7)
-            XCTAssertEqual(card.shownRows.count, 5)
-            XCTAssertEqual(card.hiddenRowCount, 2)
+            XCTAssertFalse(card.isExpanded)
+            XCTAssertEqual(card.count, 8)
             XCTAssertEqual(card.otherSpaces, [SidebarCatchUp.OtherSpace(profileID: client, name: "Client", count: 1)])
-            shell.handleCatchUpAction(.expand)
-            XCTAssertEqual(shell.sidebar.catchUp?.shownRows.count, 7)
+            shell.handleCatchUpAction(.toggle)
+            XCTAssertEqual(shell.sidebar.catchUp?.isExpanded, true)
             shell.handleCatchUpAction(.space(profileID: client))
             XCTAssertEqual(shell.activeProfileID, client)
             let there = try XCTUnwrap(shell.sidebar.catchUp)
@@ -346,29 +347,35 @@ final class CatchUpTests: XCTestCase {
         )
     }
 
-    /// The card's views: a group VoiceOver names, buttons it can press,
-    /// and nothing that takes the keyboard.
-    func testTheCardNeverTakesTheKeyboard() {
+    func testCompactCountOpensAllDetailsAndCollapsesWithoutDismissing() throws {
         var pressed: [SidebarCatchUpAction] = []
-        let catchUp = SidebarCatchUp(
+        var catchUp = SidebarCatchUp(
             since: "since 12:40",
             rows: [SidebarCatchUp.Row(workspaceID: "a", title: "feat/export", kind: .asks, text: "Needs you · Merge #41 now?")],
             otherSpaces: [SidebarCatchUp.OtherSpace(profileID: "p", name: "Client", count: 2)]
         )
-        let card = SidebarCatchUpCardRenderer(catchUp: catchUp, sidebarWidth: 260, top: 500) { pressed.append($0) }.render()
-        XCTAssertTrue(card.views.allSatisfy { !$0.acceptsFirstResponder })
+        let compact = SidebarCatchUpCardRenderer(catchUp: catchUp, sidebarWidth: 240, top: 500) { pressed.append($0) }.render()
+        XCTAssertEqual(compact.hitAreas.count, 2)
+        XCTAssertTrue(compact.views.compactMap { ($0 as? NSTextField)?.stringValue }.contains { $0.contains("While you were away · 3") })
+        let toggle = try XCTUnwrap(compact.views.first { $0.accessibilityLabel()?.hasPrefix("Show details") == true })
+        XCTAssertTrue(toggle.acceptsFirstResponder)
+        XCTAssertTrue(toggle.accessibilityPerformPress())
+        XCTAssertEqual(pressed, [.toggle])
+        pressed.removeAll()
+        catchUp.isExpanded = true
+        let card = SidebarCatchUpCardRenderer(catchUp: catchUp, sidebarWidth: 240, top: 500) { pressed.append($0) }.render()
         XCTAssertEqual(card.views.first?.accessibilityLabel(), "While you were away, since 12:40: 3 tasks")
         let buttons = card.views.filter { $0.accessibilityRole() == .button }
         XCTAssertEqual(buttons.compactMap { $0.accessibilityLabel() }, [
-            "Dismiss what happened while you were away", "feat/export: Needs you · Merge #41 now?", "Also in Client · 2"
+            "Hide details, While you were away, since 12:40: 3 tasks", "Dismiss what happened while you were away", "feat/export: Needs you · Merge #41 now?", "Also in Client · 2"
         ])
         for button in buttons { XCTAssertTrue(button.accessibilityPerformPress()) }
-        XCTAssertEqual(pressed, [.dismiss, .open(workspaceID: "a"), .space(profileID: "p")])
+        XCTAssertEqual(pressed, [.toggle, .dismiss, .open(workspaceID: "a"), .space(profileID: "p")])
         let actions = card.hitAreas.compactMap { area -> SidebarCatchUpAction? in
             guard case .catchUp(let action) = area.region else { return nil }
             return action
         }
-        XCTAssertEqual(actions, [.dismiss, .open(workspaceID: "a"), .space(profileID: "p")])
+        XCTAssertEqual(actions, [.toggle, .dismiss, .open(workspaceID: "a"), .space(profileID: "p")])
         let height = SidebarCatchUpCardRenderer.height(of: catchUp)
         XCTAssertEqual(card.views.first?.frame.minY, 500 - height)
         // Its × doesn't reach into the first row.

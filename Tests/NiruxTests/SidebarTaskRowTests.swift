@@ -248,7 +248,7 @@ final class SidebarTaskRowTests: XCTestCase {
         XCTAssertEqual(chip(task), "Ready #39", "a board reading for another PR cannot move this one")
         var boardOnly = workspace([column()])
         boardOnly.boardProgress = SidebarBoardProgress(station: .merge, number: 41, mergeStep: .merged)
-        XCTAssertEqual(chip(boardOnly), "Merged #41")
+        XCTAssertEqual(chip(boardOnly), "Merged")
     }
 
     func testChipAndStatusFollowTheCurrentPullRequestWhenBoardReadingsAge() throws {
@@ -270,7 +270,7 @@ final class SidebarTaskRowTests: XCTestCase {
         XCTAssertEqual(try shown(beforePR, nil), ["Code", ""])
         XCTAssertEqual(try shown(beforePR, pullRequest(ci: "SUCCESS")), ["Ready #39", "Checks passed"])
         XCTAssertEqual(try shown(.init(station: .reviews, number: 39), pullRequest(ci: "SUCCESS")), ["Review #39", "checks passed"])
-        XCTAssertEqual(try shown(ready, nil), ["Ready #39", ""])
+        XCTAssertEqual(try shown(ready, nil), ["Ready", ""])
     }
 
     func testCleanGitHubPullRequestShowsReadyBesideItsLocalReviewStage() throws {
@@ -426,9 +426,9 @@ final class SidebarTaskRowTests: XCTestCase {
 
         let waiting = render(workspace([column(0, .needsAttention, reason: .question("Which?"))]))
         let line = try XCTUnwrap(waiting.views.compactMap { $0 as? NSTextField }.first { $0.stringValue == "Needs you · Which?" })
-        XCTAssertEqual(line.attributedStringValue.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor, Theme.Color.waiting)
+        XCTAssertEqual(line.attributedStringValue.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor, Theme.SidebarColor.waiting)
         let working = render(other).views.compactMap { $0 as? NSTextField }.first { $0.stringValue == "Working" }
-        XCTAssertEqual(working?.attributedStringValue.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor, Theme.Color.textSecondary)
+        XCTAssertEqual(working?.attributedStringValue.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor, Theme.SidebarColor.textSecondary)
     }
 
     /// What stops a task is read whole: its line wraps, up to four lines,

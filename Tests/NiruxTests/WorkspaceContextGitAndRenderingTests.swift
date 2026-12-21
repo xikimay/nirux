@@ -597,7 +597,7 @@ extension WorkspaceContextTests {
         let status = try XCTUnwrap(labels.first { $0.stringValue == "Blocked · Waiting for API access" })
         XCTAssertEqual(
             status.attributedStringValue.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor,
-            Theme.Color.textSecondary
+            Theme.SidebarColor.textSecondary
         )
         XCTAssertTrue(labels.contains { $0.stringValue.hasPrefix("Next") && $0.stringValue.hasSuffix("Retry the deployment") })
         XCTAssertEqual(

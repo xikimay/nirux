@@ -99,6 +99,18 @@ enum Theme {
         }
     }
 
+    /// The expanded sidebar sits directly over the window frost, including at Clear.
+    enum SidebarColor {
+        static let backdrop = NSColor(hex: 0x101017).withAlphaComponent(0.90)
+        static let textSecondary = NSColor(hex: 0xD4D4DE)
+        static let textTertiary = NSColor(hex: 0xC6C7D2)
+        static let accent = NSColor(hex: 0xA8D0FF)
+        static let success = NSColor(hex: 0x83EFB8)
+        static let error = NSColor(hex: 0xFFB1B5)
+        static let waiting = NSColor(hex: 0xFFD480)
+        static let done = NSColor(hex: 0xD6BDFF)
+    }
+
     /// SF Pro in five sizes; SF Mono only for machine text (branches,
     /// paths, commands, SHAs, diffs). Computed: NSFont isn't Sendable.
     enum Font {

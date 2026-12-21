@@ -115,11 +115,13 @@ struct SessionPullRequests {
     }
 
     struct Task {
+        let reference: String
         let title: String
         let sessions: [String]
         let pulls: [Reading]
 
         init(_ task: ProductTask) {
+            reference = task.reference
             title = "\(task.reference) · \(task.brief.title)"
             sessions = task.sessions.map(\.id)
             var dates: [String: Date] = [:]
@@ -151,9 +153,8 @@ struct SessionPullRequests {
 
     struct Summary: Hashable {
         let count: Int
-        let repository: String
-        let number: Int
-        let status: Status
+        let references: [String]
+        let otherIssue: Status?
         let cached: Bool
     }
 
@@ -163,19 +164,16 @@ struct SessionPullRequests {
     }
 
     let groups: [Group]
+    let references: [String]
     let count: Int
     let current: Key?
     let linked: Set<Key>
     let observed: Set<Key>
 
     func summary(at date: Date) -> Summary? {
-        guard let first = groups.first?.pulls.first, count > 1 || current == nil else { return nil }
-        let repo = first.key.repository
-        let ambiguous = groups.contains { group in
-            group.pulls.contains { $0.key.repository.name == repo.name && $0.key.repository != repo }
-        }
-        return Summary(count: count, repository: ambiguous ? first.key.repositoryName : repo.name, number: first.key.number,
-                       status: first.status, cached: !first.status.isFinal && first.isCached(at: date))
+        guard !references.isEmpty || count > (current == nil ? 0 : 1) else { return nil }
+        let issue = groups.lazy.flatMap(\.pulls).first { $0.key != current && $0.status.needsAttention }
+        return Summary(count: count, references: references, otherIssue: issue?.status, cached: issue?.isCached(at: date) == true)
     }
 
     init(session: String, tasks: [Task], history: [String: [AgentSessionRecord.PullRequest]],
@@ -218,7 +216,9 @@ struct SessionPullRequests {
         observed = own
         var remaining = own
         var sections: [(String, Set<Key>)] = []
-        for task in tasks where task.sessions.contains(session) {
+        let attached = tasks.filter { $0.sessions.contains(session) }
+        references = attached.map(\.reference)
+        for task in attached {
             var keys = Set(task.pulls.map(\.key))
             task.pulls.forEach(include)
             for sibling in task.sessions where sibling != session { keys.formUnion(addSession(sibling)) }

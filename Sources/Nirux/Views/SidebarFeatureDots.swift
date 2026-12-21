@@ -23,10 +23,10 @@ enum SidebarFeatureDot: Hashable {
     var color: NSColor {
         switch self {
         case .working: Theme.Color.working
-        case .forUser: Theme.Color.waiting
-        case .failed: Theme.Color.error
-        case .done: Theme.Color.done
-        case .resting, .open: Theme.Color.textTertiary
+        case .forUser: Theme.SidebarColor.waiting
+        case .failed: Theme.SidebarColor.error
+        case .done: Theme.SidebarColor.done
+        case .resting, .open: Theme.SidebarColor.textTertiary
         }
     }
 

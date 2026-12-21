@@ -1676,7 +1676,7 @@ final class LeadToolsFlowTests: XCTestCase {
             XCTAssertTrue(listedOverBudget.contains("past its space's week budget"), listedOverBudget)
             let leadRow = try XCTUnwrap(shell.sidebar.lastInfos.first(where: \.isLead))
             XCTAssertNil(leadRow.usage?.budget, "a Lead spends past a task's budget by design")
-            XCTAssertEqual(leadRow.usage?.isWarning, false)
+            XCTAssertEqual(leadRow.usage?.isOverBudget, false)
             XCTAssertEqual(leadRow.usage?.spaceWeekShare, 1, "its space spent the whole week")
             XCTAssertNil(taskRow.usage?.spaceWeekShare)
 
@@ -1700,7 +1700,7 @@ final class LeadToolsFlowTests: XCTestCase {
             let listedAfterContinue = try call(LeadTools.listTasks, [:], lead: lead, in: harness).text
             XCTAssertFalse(listedAfterContinue.contains("week budget"), "the user let it go on")
             let continued = try XCTUnwrap(shell.sidebar.lastInfos.first { $0.id == task.id })
-            XCTAssertEqual(continued.usage?.isWarning, false)
+            XCTAssertEqual(continued.usage?.isOverBudget, false)
             XCTAssertNil(budgetOffer(of: task, in: shell))
             task.budgetPassedAt = passedAt - WorkspaceState.budgetPassLifetime
             XCTAssertTrue(shell.isOverBudget(task), "its 7 days rolled over")

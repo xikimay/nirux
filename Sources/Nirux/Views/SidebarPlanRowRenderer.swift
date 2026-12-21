@@ -67,7 +67,7 @@ struct SidebarPlanRowRenderer {
         var views: [NSView] = []
         let chevron = NSImageView(image: NSImage(systemSymbolName: isFolded ? "chevron.right" : "chevron.down", accessibilityDescription: nil) ?? NSImage())
         chevron.symbolConfiguration = .init(pointSize: 9, weight: .semibold)
-        chevron.contentTintColor = Theme.Color.textTertiary
+        chevron.contentTintColor = Theme.SidebarColor.textTertiary
         chevron.frame = NSRect(x: Metrics.markCenterX - 6, y: rowY + (Self.featureHeight - 12) / 2, width: 12, height: 12)
         views.append(chevron)
 
@@ -82,7 +82,7 @@ struct SidebarPlanRowRenderer {
             right = ring.frame.minX - Theme.Space.xs
         }
         for text in counts {
-            let label = Self.label(text, font: Theme.Font.captionDigits, color: Theme.Color.textTertiary)
+            let label = Self.label(text, font: Theme.Font.captionDigits, color: Theme.SidebarColor.textTertiary)
             let width = ceil(label.fittingSize.width)
             label.frame = NSRect(x: right - width, y: rowY + (Self.featureHeight - 14) / 2, width: width, height: 14)
             views.append(label)
@@ -95,7 +95,7 @@ struct SidebarPlanRowRenderer {
             views.append(dotsView)
             right = dotsView.frame.minX - Theme.Space.sm
         }
-        let plus = SidebarBadgeView(text: "", textColor: Theme.Color.textSecondary, fillColor: .clear, font: Theme.Font.caption)
+        let plus = SidebarBadgeView(text: "", textColor: Theme.SidebarColor.textSecondary, fillColor: .clear, font: Theme.Font.caption)
         plus.symbolName = Theme.Symbol.add
         plus.hoverTextColor = Theme.Color.textPrimary
         plus.hoverFillColor = Theme.Color.fillPressed
@@ -142,7 +142,7 @@ struct SidebarPlanRowRenderer {
         }
         var right = sidebarWidth - Metrics.workspaceInsetX - Metrics.cardPaddingX
         if namesLead, line.kind == .lead {
-            let chip = SidebarBadgeView(text: "Lead", textColor: Theme.Color.accent, fillColor: Theme.Color.tint(Theme.Color.accent, 0.16), font: Theme.Font.caption)
+            let chip = SidebarBadgeView(text: "Lead", textColor: Theme.SidebarColor.accent, fillColor: Theme.Color.tint(Theme.SidebarColor.accent, 0.16), font: Theme.Font.caption)
             chip.cornerRadius = Theme.Radius.card
             let width = ceil(chip.fittingWidth)
             chip.frame = NSRect(x: right - width, y: rowY + (Self.lineHeight - 16) / 2, width: width, height: 16)
@@ -167,7 +167,7 @@ struct SidebarPlanRowRenderer {
             let rowY = y - Self.stepHeight
             let mark = SidebarPlanMark(kind: .step, isChecked: step.isChecked)
             mark.frame = NSRect(x: x, y: rowY + (Self.stepHeight - 10) / 2, width: 10, height: 10)
-            let title = Self.title(step, color: Theme.Color.textSecondary)
+            let title = Self.title(step, color: Theme.SidebarColor.textSecondary)
             let titleX = mark.frame.maxX + Theme.Space.sm
             title.frame = NSRect(x: titleX, y: rowY + 2, width: max(0, sidebarWidth - Metrics.workspaceInsetX - Metrics.cardPaddingX - titleX), height: 15)
             views += [mark, title]
@@ -196,10 +196,10 @@ struct SidebarPlanRowRenderer {
 
     /// A line's title, struck once checked, with where it comes from as its tooltip.
     private static func title(_ line: Plan.Line, color: NSColor, text: String? = nil) -> NSTextField {
-        let title = label(line.title, font: Theme.Font.body, color: line.isChecked ? Theme.Color.textTertiary : color)
+        let title = label(line.title, font: Theme.Font.body, color: line.isChecked ? Theme.SidebarColor.textTertiary : color)
         if line.isChecked {
             title.attributedStringValue = NSAttributedString(string: text ?? line.title, attributes: [
-                .font: Theme.Font.body, .foregroundColor: Theme.Color.textTertiary,
+                .font: Theme.Font.body, .foregroundColor: Theme.SidebarColor.textTertiary,
                 .strikethroughStyle: NSUnderlineStyle.single.rawValue
             ])
         }
@@ -216,13 +216,13 @@ struct SidebarPlanRowRenderer {
         let x = Metrics.textX + indent
         let maxX = sidebarWidth - Metrics.workspaceInsetX - Metrics.cardPaddingX
         let waits = after.map { "After “\($0)”" }
-        let start = Self.label("Start", font: Theme.Font.body, color: Theme.Color.accent)
+        let start = Self.label("Start", font: Theme.Font.body, color: Theme.SidebarColor.accent)
         let startWidth = ceil(start.fittingSize.width)
         let mark = SidebarPlanMark(kind: .session, isChecked: false)
         let textY = rowY + (height - 15) / 2
         mark.frame = NSRect(x: Metrics.markCenterX - 6 + indent, y: rowY + (height - 12) / 2, width: 12, height: 12)
         start.frame = NSRect(x: maxX - startWidth, y: textY, width: startWidth, height: 15)
-        let title = Self.label(line.title, font: Theme.Font.bodyMedium, color: Theme.Color.textSecondary)
+        let title = Self.label(line.title, font: Theme.Font.bodyMedium, color: Theme.SidebarColor.textSecondary)
         title.frame = NSRect(x: x, y: textY, width: max(0, start.frame.minX - Theme.Space.sm - x), height: 15)
         if let waits { title.setAccessibilityLabel("\(line.title), \(waits)") }
         title.toolTip = ([Self.origin(of: line), waits].compactMap { $0 } + (line.detail.map { [$0] } ?? [])).joined(separator: "\n\n")
@@ -279,7 +279,7 @@ final class SidebarProgressRing: NSView {
         let rect = bounds.insetBy(dx: 1, dy: 1)
         let track = NSBezierPath(ovalIn: rect)
         track.lineWidth = 2
-        Theme.Color.lineStrong.setStroke()
+        Theme.Color.textSecondary.setStroke()
         track.stroke()
         guard total > 0, done > 0 else { return }
         let arc = NSBezierPath()
@@ -287,7 +287,7 @@ final class SidebarProgressRing: NSView {
         arc.appendArc(withCenter: center, radius: rect.width / 2, startAngle: 90, endAngle: 90 - 360 * CGFloat(done) / CGFloat(total), clockwise: true)
         arc.lineWidth = 2
         arc.lineCapStyle = .round
-        Theme.Color.done.setStroke()
+        Theme.SidebarColor.done.setStroke()
         arc.stroke()
     }
 }
@@ -313,33 +313,33 @@ final class SidebarPlanMark: NSView {
         let rect = bounds.insetBy(dx: 1.5, dy: 1.5)
         switch kind {
         case .lead:
-            let star = NSAttributedString(string: "✦", attributes: [.font: Theme.Font.caption, .foregroundColor: Theme.Color.accent])
+            let star = NSAttributedString(string: "✦", attributes: [.font: Theme.Font.caption, .foregroundColor: Theme.SidebarColor.accent])
             let size = star.size()
             star.draw(at: NSPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2))
         case .session:
             let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5))
             ring.lineWidth = 1.5
             ring.setLineDash([2, 2], count: 2, phase: 0)
-            Theme.Color.textTertiary.setStroke()
+            Theme.SidebarColor.textTertiary.setStroke()
             ring.stroke()
         case .step:
             let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 1.5, dy: 1.5))
             if isChecked {
-                Theme.Color.done.setFill()
+                Theme.SidebarColor.done.setFill()
                 ring.fill()
             } else {
                 ring.lineWidth = 1.5
-                Theme.Color.textTertiary.setStroke()
+                Theme.SidebarColor.textTertiary.setStroke()
                 ring.stroke()
             }
         default:
             let box = NSBezierPath(roundedRect: rect, xRadius: Theme.Radius.box, yRadius: Theme.Radius.box)
             if isChecked {
-                Theme.Color.done.setFill()
+                Theme.SidebarColor.done.setFill()
                 box.fill()
             } else {
                 box.lineWidth = 1.5
-                Theme.Color.textTertiary.setStroke()
+                Theme.SidebarColor.textTertiary.setStroke()
                 box.stroke()
             }
         }
@@ -361,7 +361,7 @@ extension SidebarPlanRowRenderer {
         var y = top
         let done = steps.filter(\.isDone).count
         if done > 0 {
-            let label = Self.label("✓ \(done) done", font: Theme.Font.caption, color: Theme.Color.textTertiary)
+            let label = Self.label("✓ \(done) done", font: Theme.Font.caption, color: Theme.SidebarColor.textTertiary)
             label.setAccessibilityLabel("\(done) steps done")
             label.frame = NSRect(x: x, y: y - stepHeight + 2, width: max(0, maxX - x), height: 14)
             views.append(label)
@@ -385,7 +385,7 @@ extension SidebarPlanRowRenderer {
             }
             var right = maxX
             if step.isForUser {
-                let chip = SidebarBadgeView(text: "you", textColor: Theme.Color.waiting, fillColor: Theme.Color.tint(Theme.Color.waiting, 0.16), font: Theme.Font.caption)
+                let chip = SidebarBadgeView(text: "you", textColor: Theme.SidebarColor.waiting, fillColor: Theme.Color.tint(Theme.SidebarColor.waiting, 0.16), font: Theme.Font.caption)
                 let height: CGFloat = 14
                 chip.cornerRadius = height / 2
                 let width = ceil(chip.fittingWidth)
@@ -394,7 +394,7 @@ extension SidebarPlanRowRenderer {
                 right = chip.frame.minX - Theme.Space.xs
             }
             let label = Self.label(step.title, font: isCurrent ? Theme.Font.bodyMedium : Theme.Font.body,
-                                   color: isCurrent ? Theme.Color.textPrimary : Theme.Color.textSecondary)
+                                   color: isCurrent ? Theme.Color.textPrimary : Theme.SidebarColor.textSecondary)
             let textX = x + 10 + Theme.Space.sm
             label.frame = NSRect(x: textX, y: y - stepHeight + 2, width: max(0, right - textX), height: 15)
             label.toolTip = step.title
@@ -451,9 +451,9 @@ final class SidebarSegmentBar: NSView {
         let current = steps.firstIndex { !$0.isDone }
         for (index, span) in Self.spans(count: steps.count, width: bounds.width).enumerated() {
             let step = steps[index]
-            let color: NSColor = step.isDone ? Theme.Color.done
-                : index == current ? (step.isForUser ? Theme.Color.waiting : agentWorks ? Theme.Color.working : Theme.Color.textSecondary)
-                : Theme.Color.lineStrong
+            let color: NSColor = step.isDone ? Theme.SidebarColor.done
+                : index == current ? (step.isForUser ? Theme.SidebarColor.waiting : agentWorks ? Theme.Color.working : Theme.SidebarColor.textSecondary)
+                : Theme.Color.textSecondary
             color.setFill()
             let radius = min(bounds.height, span.width) / 2
             NSBezierPath(roundedRect: NSRect(x: span.x, y: 0, width: span.width, height: bounds.height), xRadius: radius, yRadius: radius).fill()
@@ -481,7 +481,7 @@ final class SidebarStepMark: NSView {
         let rect = bounds.insetBy(dx: 1.5, dy: 1.5)
         let ring = NSBezierPath(ovalIn: rect)
         ring.lineWidth = 1.5
-        (state == .working ? Theme.Color.working : state == .forUser ? Theme.Color.waiting : Theme.Color.textTertiary).setStroke()
+        (state == .working ? Theme.Color.working : state == .forUser ? Theme.SidebarColor.waiting : Theme.SidebarColor.textTertiary).setStroke()
         ring.stroke()
         if state == .working {
             Theme.Color.working.setFill()
