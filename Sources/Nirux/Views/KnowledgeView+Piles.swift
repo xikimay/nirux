@@ -64,6 +64,15 @@ extension BrickStanding {
     }
 }
 
+extension BrickState {
+    /// How the last check left a proof: unknown when an earlier Nirux kept
+    /// that one failed, not which.
+    func mark(ofProof place: Int) -> (sign: String, word: String, color: NSColor) {
+        guard failedAt == nil || failedProofs != nil else { return ("–", "one of these broke", Theme.Color.textSecondary) }
+        return failedProofs?.contains(place) == true ? ("✕", "broke", Theme.Color.error) : ("✓", "holds", Theme.Color.success)
+    }
+}
+
 extension Proof {
     /// Where to look, without the text found there.
     var place: String { path.map { ($0 as NSString).lastPathComponent } ?? label }
@@ -232,9 +241,9 @@ extension KnowledgeView {
         list.page.fill(NSRect(x: point.x, y: point.y + 3, width: width, height: 2), Theme.Color.lineStrong)
         let text = NSMutableAttributedString()
         for (place, proof) in brick.proofs.enumerated() {
-            let fails = state.failedProofs?.contains(place) == true
-            text.append(NSAttributedString(string: fails ? "✕ " : "✓ ", attributes: [
-                .font: Theme.Font.captionEmphasized, .foregroundColor: fails ? Theme.Color.error : Theme.Color.success
+            let mark = state.mark(ofProof: place)
+            text.append(NSAttributedString(string: mark.sign + " ", attributes: [
+                .font: Theme.Font.captionEmphasized, .foregroundColor: mark.color
             ]))
             text.append(NSAttributedString(string: proof.place + "   ", attributes: [
                 .font: Theme.Font.caption, .foregroundColor: Theme.Color.textSecondary

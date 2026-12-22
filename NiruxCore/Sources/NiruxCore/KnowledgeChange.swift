@@ -13,13 +13,16 @@ public struct KnowledgeChange: Equatable, Sendable {
 
 extension KnowledgeStore.Loaded {
     /// Without what `change` changed, the rest as it is now; nil when any of
-    /// it moved on since or another brick rests on one it added.
+    /// it moved on since (a failure it cleared was checked again), or another
+    /// brick rests on one it added.
     public func undoing(_ change: KnowledgeChange) -> KnowledgeStore.Loaded? {
         let (before, after) = (change.before, change.after)
         var undone = self
         for (id, decided) in after.state.bricks where before.state.bricks[id] != decided {
             guard let current = state.bricks[id], current.checked(as: decided) == decided else { return nil }
-            undone.state.bricks[id] = before.state.bricks[id]?.checked(as: current)
+            let old = before.state.bricks[id]
+            guard old?.failedAt == nil || current.checkedAt == decided.checkedAt else { return nil }
+            undone.state.bricks[id] = old?.checked(as: current)
         }
         for id in after.bricks.keys where before.bricks[id] == nil {
             guard !bricks.values.contains(where: { $0.restsOn?.contains(id) == true }) else { return nil }

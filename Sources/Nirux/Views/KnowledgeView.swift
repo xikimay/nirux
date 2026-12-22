@@ -35,6 +35,8 @@ final class KnowledgeView: NSView, NSSearchFieldDelegate, ShellPlace {
     private var reading: Task<Void, Never>?
     private var lastSize: NSSize = .zero
     private var showsDetail = false
+    /// The selection the list was last scrolled to.
+    private var scrolledTo: String?
     let search = NSSearchField()
     let list = ProductScroll()
     let inspector = ProductScroll()
@@ -64,7 +66,7 @@ final class KnowledgeView: NSView, NSSearchFieldDelegate, ShellPlace {
 
     override func layout() {
         super.layout()
-        if bounds.size != lastSize { render(reveal: true) }
+        if bounds.size != lastSize { render() }
     }
 
     func takeFocus() {
@@ -72,22 +74,23 @@ final class KnowledgeView: NSView, NSSearchFieldDelegate, ShellPlace {
         window.makeFirstResponder(self)
     }
 
-    /// Reads the bricks again; a read under way is dropped for this one.
+    /// Reads the bricks again; a read under way is dropped for this one, what
+    /// it was to select kept.
     func read(selecting id: String? = nil) {
+        if let id { (selection.id, scrolledTo) = (id, nil) }
         reading?.cancel()
         let spaceID = space.id
         reading = Task { [weak self] in
             let bricks = await Task.detached(priority: .userInitiated) { SpaceKnowledge.bricks(spaceID: spaceID) }.value
             guard !Task.isCancelled else { return }
-            self?.show(bricks ?? .empty, selecting: id)
+            self?.show(bricks ?? .empty)
         }
     }
 
-    private func show(_ bricks: Bricks, selecting id: String?) {
+    private func show(_ bricks: Bricks) {
         self.bricks = bricks
-        if let id { selection.id = id }
         if !bricks.knows(selection.id) { selection.id = bricks.first }
-        render(reveal: id != nil || lastSize == .zero)
+        render()
     }
 
     /// As the user asks for it by name: found whatever was searched.
@@ -105,7 +108,7 @@ final class KnowledgeView: NSView, NSSearchFieldDelegate, ShellPlace {
         showsDetail = inDetail || showsDetail
         inspector.page.scroll(.zero)
         window?.makeFirstResponder(self)
-        render(reveal: true)
+        render()
     }
 
     func toggle(_ fold: Fold) {
@@ -113,33 +116,36 @@ final class KnowledgeView: NSView, NSSearchFieldDelegate, ShellPlace {
         render()
     }
 
-    func render(reveal: Bool = false) {
+    private var isCompact: Bool { bounds.width < 670 }
+    /// Narrow, a brick is read over the piles.
+    private var coversPiles: Bool { isCompact && showsDetail && selectedCard != nil }
+
+    func render() {
         guard bounds.width > 0, bounds.height > 0 else { return }
+        if bounds.size != lastSize { scrolledTo = nil }
         lastSize = bounds.size
         content.frame = bounds
         content.subviews = []
-        let isCompact = bounds.width < 670
         let card = selectedCard
-        let detail = card != nil && (!isCompact || showsDetail)
-        let split = detail && !isCompact ? floor(bounds.width - min(max(300, bounds.width * 0.36), 420)) : bounds.width
+        let split = card != nil && !isCompact ? floor(bounds.width - min(max(300, bounds.width * 0.36), 420)) : bounds.width
         let isShort = bounds.height < 500
         let bottom = bounds.height - (isShort ? 0 : 32)
-        content.header("Knowledge", back: isCompact && detail ? "Bricks" : "Close", search: search, right: bounds.width - 10) { [weak self] in
+        content.header("Knowledge", back: coversPiles ? "Bricks" : "Close", search: search, right: bounds.width - 10) { [weak self] in
             self?.cancelOperation(nil)
         }
         if !isShort {
-            content.footer(keys: ["↑ ↓ ← →   Browse"] + (isCompact && !detail ? ["↩   Read"] : [])
-                + ["V   Validate", "X   Dismiss", "⌘Z   Undo", "/   Search", "Esc   \(isCompact && detail ? "Back" : "Close")"])
+            content.footer(keys: ["↑ ↓ ← →   Browse"] + (isCompact && !coversPiles ? ["↩   Read"] : [])
+                + ["V   Validate", "X   Dismiss", "⌘Z   Undo", "/   Search", "Esc   \(coversPiles ? "Back" : "Close")"])
         }
-        list.isHidden = isCompact && detail
-        inspector.isHidden = !detail
-        if !list.isHidden, let bricks {
-            stops = drawList(bricks, width: split, bottom: bottom)
-            if reveal, let stop = stops.first(where: { $0.ids.contains(selection.id ?? "") }) {
-                list.page.scrollToVisible(stop.frame.insetBy(dx: 0, dy: -Theme.Space.lg))
-            }
-        }
-        if detail, let bricks, let card {
+        list.isHidden = coversPiles
+        inspector.isHidden = card == nil || isCompact && !coversPiles
+        guard let bricks else { return }
+        // Under a brick too: the arrows and the keys go by its stops.
+        stops = drawList(bricks, width: split, bottom: bottom)
+        let stop = stops.first { $0.ids.contains(selection.id ?? "") }
+        if let stop, scrolledTo != selection.id { list.page.scrollToVisible(stop.frame.insetBy(dx: 0, dy: -Theme.Space.lg)) }
+        scrolledTo = stop == nil ? nil : selection.id
+        if !inspector.isHidden, let card {
             let x = isCompact ? 0 : split
             drawInspector(card, in: bricks, x: x, width: bounds.width - x, bottom: bottom)
         }
@@ -165,7 +171,6 @@ final class KnowledgeView: NSView, NSSearchFieldDelegate, ShellPlace {
                 shell.presentUndo(done) { if undo.undoActionName == done { undo.undo() } }
             }
             self?.isDeciding = false
-            self?.read()
             self?.takeFocus()
         }
     }
@@ -195,9 +200,9 @@ final class KnowledgeView: NSView, NSSearchFieldDelegate, ShellPlace {
     }
 
     override func cancelOperation(_ sender: Any?) {
-        if bounds.width < 670, showsDetail {
-            showsDetail = false
-            render(reveal: true)
+        if coversPiles {
+            (showsDetail, scrolledTo) = (false, nil)
+            render()
         } else { shell?.dismissKnowledge() }
     }
 

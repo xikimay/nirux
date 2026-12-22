@@ -5,12 +5,12 @@ extension NiruxShellView {
         if let productRegister { return productRegister.takeFocus() }
         guard let space = profiles.first(where: { $0.id == activeProfileID }),
               let store = ProductRegister.Store(spaceID: space.id) else { return }
-        dismissKnowledge(restoreFocus: false)
         closeSpacePlan(going: nil, animated: false)
         do {
             let view = try ProductRegisterView(
                 shell: self, space: space, store: store, selection: productSelections[space.id] ?? .init()
             )
+            dismissKnowledge(restoreFocus: false)
             productRegister = view
             indexPullRequests(view.register, in: space.id)
             cover(with: view)

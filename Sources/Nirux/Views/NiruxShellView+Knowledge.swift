@@ -96,9 +96,7 @@ extension NiruxShellView {
                 throw ProjectMemory.WriteError.failed("It changed since: there is nothing to undo.")
             }
             return undone
-        }, completion: { [weak self] _ in
-            self?.readKnowledge(inSpace: spaceID, selecting: id)
-        })
+        }, selecting: id)
     }
 
     /// A proposal is validated only on proofs that still hold.
@@ -129,11 +127,11 @@ extension NiruxShellView {
     }
 
     /// Saves what `change` makes of the space's bricks, on the knowledge
-    /// queue, and serves it; a failure shows in a toast.
+    /// queue, serves it and shows it, `id` selected; a failure shows in a toast.
     private func changeKnowledge(
         inSpace spaceID: String,
         _ change: @escaping @Sendable (KnowledgeStore.Loaded, TimeInterval) throws -> KnowledgeStore.Loaded,
-        completion: @escaping @MainActor (Result<KnowledgeChange, any Error>) -> Void
+        selecting id: String? = nil, completion: @escaping @MainActor (Result<KnowledgeChange, any Error>) -> Void = { _ in }
     ) {
         let serves = SpaceDefaultsStore.defaults(forSpace: spaceID).servesKnowledge
         Self.knowledgeQueue.async {
@@ -153,6 +151,8 @@ extension NiruxShellView {
                 self?.showWaitingBricks(waiting, inSpace: spaceID)
                 if case .failure(let error) = result { self?.showToast(error.localizedDescription, tone: .error) }
                 completion(result)
+                // Closed and opened again meanwhile, the place is another view.
+                self?.readKnowledge(inSpace: spaceID, selecting: id)
                 self?.knowledgeChanged(inSpace: spaceID)
             }
         }

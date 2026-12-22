@@ -173,6 +173,72 @@ final class KnowledgePlaceTests: XCTestCase {
         }
     }
 
+    /// Review in a narrow window opens the brick at once: its keys work there,
+    /// and Close closes once nothing is left to read.
+    func testKeysDecideTheBrickANarrowPlaceOpensOn() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let proposals = [brick("dock", isValidated: false, in: harness), brick("swell", isValidated: false, in: harness)]
+            _ = try open(harness, bricks: [], proposals: proposals)
+            shell.dismissKnowledge()
+            shell.knowledgeSelections = [:]
+            harness.window.setContentSize(NSSize(width: 700, height: 620))
+            shell.layoutSubtreeIfNeeded()
+            shell.showKnowledge(selecting: proposals[1].id)
+            let view = try XCTUnwrap(shell.knowledgeView)
+            harness.waitUntil("the proposal") { view.selectedCard?.id == proposals[1].id }
+            XCTAssertTrue(view.list.isHidden)
+            for left in [[proposals[0].id], []] {
+                try key("x", in: harness)
+                harness.waitUntil("\(left) left", timeout: .gitWork) { !view.isDeciding && view.bricks?.loaded.pending.map(\.id) == left }
+            }
+            view.cancelOperation(nil)
+            XCTAssertNil(shell.knowledgeView)
+        }
+    }
+
+    /// The place closed and opened again while a decision is written shows it.
+    func testAPlaceOpenedDuringADecisionShowsIt() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let proposal = brick("dock", isValidated: false, in: harness)
+            let (view, _) = try open(harness, bricks: [], proposals: [proposal])
+            let written = DispatchSemaphore(value: 0)
+            NiruxShellView.knowledgeQueue.async { written.wait() }
+            defer { written.signal() }
+            try key("v", in: harness)
+            XCTAssertTrue(view.isDeciding)
+            shell.dismissKnowledge()
+            shell.showKnowledge()
+            harness.waitUntil("the proposal, still") { shell.knowledgeView?.selectedCard?.isProposal == true }
+            written.signal()
+            harness.waitUntil("the brick", timeout: .gitWork) { shell.knowledgeView?.selectedCard?.isProposal == false }
+        }
+    }
+
+    /// A recheck that ends as Review opens the place reads it again: still on
+    /// the brick asked for.
+    func testAReadMeanwhileKeepsTheBrickAskedFor() throws {
+        try UIFlowHarness.run { harness in
+            let bricks = [brick("tide", in: harness), brick("dock", in: harness)]
+            let (view, _) = try open(harness, bricks: bricks)
+            XCTAssertEqual(view.selectedCard?.id, bricks[0].id)
+            view.reveal(bricks[1].id)
+            view.read()
+            harness.waitUntil("the brick asked for") { view.selectedCard?.id == bricks[1].id }
+        }
+    }
+
+    /// An earlier Nirux kept that a proof failed, not which: none is said to hold.
+    func testNoProofHoldsWhileOneOfThemBrokeUnnamed() {
+        var state = BrickState()
+        XCTAssertEqual(state.mark(ofProof: 0).word, "holds")
+        state.failedAt = 1
+        XCTAssertEqual(state.mark(ofProof: 0).sign, "–")
+        state.failedProofs = [1]
+        XCTAssertEqual([0, 1].map { state.mark(ofProof: $0).word }, ["holds", "broke"])
+    }
+
     private func blocks(in view: NSView) -> [BrickBlock] {
         view.subviews.flatMap { ($0 as? BrickBlock).map { [$0] } ?? blocks(in: $0) }
     }
@@ -242,6 +308,13 @@ final class KnowledgePlaceTests: XCTestCase {
             let (view, _) = try open(harness, bricks: bricks)
             XCTAssertTrue(shell.columnIndicator.isHidden)
             view.select(bricks[1].id)
+
+            let product = try XCTUnwrap(ProductRegister.Store(spaceID: shell.activeProfileID)).fileURL
+            try Data("{".utf8).write(to: product)
+            shell.showProductRegister()
+            XCTAssertNil(shell.productRegister)
+            XCTAssertIdentical(shell.knowledgeView, view, "Product can’t open: the place stays")
+            try FileManager.default.removeItem(at: product)
 
             shell.showProductRegister()
             XCTAssertNil(shell.knowledgeView)

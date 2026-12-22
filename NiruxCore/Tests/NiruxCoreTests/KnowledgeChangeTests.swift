@@ -56,6 +56,35 @@ struct KnowledgeChangeTests {
         #expect(undone.checkedTip == "abc")
     }
 
+    /// Its file goes first: while it stays, the brick stands and the state says so.
+    @Test func aBrickWhoseFileStaysIsNotTakenBack() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = KnowledgeStore(spaceFolder: folder)
+        let bricks = store.folder.appendingPathComponent("bricks").path
+        defer {
+            chmod(bricks, 0o700)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let (start, _, new) = space()
+        try store.save(start, since: Loaded(), now: 2)
+        var loaded = start
+        let validation = change(&loaded) { $0.validate(new, now: 3) != nil }
+        try store.save(loaded, since: start, now: 3)
+        chmod(bricks, 0o500)
+        let undone = try #require(loaded.undoing(validation))
+        #expect(throws: (any Error).self) { try store.save(undone, since: loaded, now: 4) }
+        #expect(store.load() == loaded)
+    }
+
+    @Test func aFailureCheckedAgainSinceDoesNotComeBack() throws {
+        var (loaded, old, _) = space()
+        loaded.record([old: [.fails("gone")]], tip: "a", now: 3)
+        let change = change(&loaded) { $0.reconfirm(old, now: 4, macOS: 26) }
+        #expect(try #require(loaded.undoing(change)).state(of: old).failedAt == 3)
+        loaded.record([old: [.holds]], tip: "b", now: 5)
+        #expect(loaded.undoing(change) == nil)
+    }
+
     @Test func whatMovedOnSinceIsLeftAlone() {
         var (loaded, old, new) = space()
         let reconfirmed = change(&loaded) { $0.reconfirm(old, now: 3, macOS: 26) }
