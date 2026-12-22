@@ -346,7 +346,7 @@ final class AgentGlassTests: XCTestCase {
 
         open.last = SidebarLast(line: "Last: today 8:00 · nothing new", words: nil, isNew: false)
         let quiet = try XCTUnwrap(labels(open).first { $0.stringValue.hasSuffix("nothing new") })
-        XCTAssertEqual(color(quiet), Theme.Color.textSecondary)
+        XCTAssertEqual(color(quiet), Theme.SidebarColor.textSecondary)
         XCTAssertEqual(height(open), bare + lineHeight)
 
         let long = "Last: today 9:02 · Northside quoted 1480 for Dec 18 and Bell and Sons quoted 1650 for Dec 20 and the third mover never answered"
@@ -376,7 +376,7 @@ final class AgentGlassTests: XCTestCase {
         let line = try XCTUnwrap(labels(open).first { $0.stringValue == watch })
         let next = try XCTUnwrap(labels(open).first { $0.stringValue.hasPrefix("Next: ") })
         XCTAssertEqual(line.frame.minY, next.frame.maxY, "over its next look")
-        XCTAssertEqual(color(line), Theme.Color.textSecondary)
+        XCTAssertEqual(color(line), Theme.SidebarColor.textSecondary)
         XCTAssertEqual(height(open), bare + SidebarExpandedMetrics.statusRowHeight)
         open.last = SidebarLast(line: "Last: today 9:02 · Both quotes are in", words: "Both quotes are in", isNew: false)
         let last = try XCTUnwrap(labels(open).first { $0.stringValue.hasPrefix("Last: ") })

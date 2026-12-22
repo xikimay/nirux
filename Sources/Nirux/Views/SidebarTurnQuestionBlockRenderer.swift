@@ -64,7 +64,7 @@ enum SidebarQuestionText {
     static func choices(_ choices: [TurnEndChoice]) -> Items {
         items(choices.map { choice in
             (choice.marker ?? "•", NSAttributedString(string: AgentText.withoutMarks(choice.text), attributes: [
-                .font: Metrics.questionFont, .foregroundColor: Theme.Color.textSecondary,
+                .font: Metrics.questionFont, .foregroundColor: Theme.SidebarColor.textSecondary,
             ]))
         })
     }
@@ -83,7 +83,7 @@ enum SidebarQuestionText {
         let whole = items(numbered.map { option in
             let text = label(option.label)
             text.append(NSAttributedString(string: option.meaning, attributes: [
-                .font: Metrics.questionFont, .foregroundColor: Theme.Color.textSecondary,
+                .font: Metrics.questionFont, .foregroundColor: Theme.SidebarColor.textSecondary,
             ]))
             return (option.marker, text)
         })
@@ -92,7 +92,7 @@ enum SidebarQuestionText {
     }
 
     private static func items(_ items: [(marker: String, text: NSAttributedString)]) -> Items {
-        let marker: [NSAttributedString.Key: Any] = [.font: Metrics.questionFont, .foregroundColor: Theme.Color.textTertiary]
+        let marker: [NSAttributedString.Key: Any] = [.font: Metrics.questionFont, .foregroundColor: Theme.SidebarColor.textTertiary]
         let widest = items.map { ceil(($0.marker as NSString).size(withAttributes: marker).width) }.max() ?? 0
         let texts = items.map { item in
             let text = NSMutableAttributedString(string: item.marker + "\t", attributes: marker)
@@ -220,7 +220,7 @@ struct SidebarDialogBlockRenderer {
         }
         y -= metrics.actionRowGap
         let hint = NSTextField.sidebarLine(NSAttributedString(string: layout.hint, attributes: [
-            .font: Theme.Font.caption, .foregroundColor: Theme.Color.textTertiary,
+            .font: Theme.Font.caption, .foregroundColor: Theme.SidebarColor.textTertiary,
         ]))
         hint.frame = NSRect(x: x, y: y - metrics.actionLineHeight - 1, width: width, height: metrics.actionLineHeight + 2)
         views.append(hint)

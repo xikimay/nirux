@@ -65,9 +65,9 @@ struct SidebarApprovalBlockRenderer {
                 ))
             }
         case .sending:
-            views.append(status(RequestChoices.permissionStatus(approval.display) ?? "", y: buttonsY, color: Theme.Color.textTertiary))
+            views.append(status(RequestChoices.permissionStatus(approval.display) ?? "", y: buttonsY, color: Theme.SidebarColor.textTertiary))
         case .undelivered:
-            views.append(status(RequestChoices.permissionStatus(approval.display) ?? "", y: buttonsY, color: Theme.Color.textSecondary))
+            views.append(status(RequestChoices.permissionStatus(approval.display) ?? "", y: buttonsY, color: Theme.SidebarColor.textSecondary))
         }
         hitAreas.append(SidebarHitArea(frame: blockFrame, region: .actionBlock(workspaceIndex: workspaceIndex)))
         return Result(views: views, hitAreas: hitAreas, buttons: buttons)
@@ -78,14 +78,14 @@ struct SidebarApprovalBlockRenderer {
         let metrics = SidebarExpandedMetrics.self
         let font = Theme.Font.caption
         let text = NSMutableAttributedString()
-        if let icon = SidebarRenderer.symbol(Theme.Symbol.permission, color: Theme.Color.waiting) {
+        if let icon = SidebarRenderer.symbol(Theme.Symbol.permission, color: Theme.SidebarColor.waiting) {
             text.append(SidebarColumnChip.attachment(icon, side: 12, font: font))
             text.append(SidebarColumnChip.spacer(6))
         }
         // Short: the tool's name must survive a long agent name.
         let what = RequestChoices.permissionVerb(toolName: approval.toolName)
         text.append(NSAttributedString(string: "\(agent) \(what)", attributes: [
-            .font: font, .foregroundColor: Theme.Color.textSecondary
+            .font: font, .foregroundColor: Theme.SidebarColor.textSecondary
         ]))
         let label = NSTextField.sidebarLine(text)
         label.frame = NSRect(x: x, y: top - metrics.actionLineHeight - 1, width: width, height: metrics.actionLineHeight + 2)
@@ -147,7 +147,7 @@ struct SidebarApprovalBlockRenderer {
             .paragraphStyle: paragraph
         ]
         var mark = base
-        mark[.foregroundColor] = Theme.Color.textTertiary
+        mark[.foregroundColor] = Theme.SidebarColor.textTertiary
         let markSpace = NSAttributedString(string: "\u{2423}", attributes: mark)
         let newline = NSAttributedString(string: "\n", attributes: base)
         let result = NSMutableAttributedString()

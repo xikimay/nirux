@@ -48,12 +48,9 @@ extension SidebarView {
         }
     }
 
-    /// Above Opaque, nothing: the window's frost shows through, the rail's
-    /// as the cards'. At Opaque, the rail on the window's colour, where its
-    /// capsule reads as in the approved renders, and the cards on the
-    /// sidebar's.
+    /// The folded rail has its own glass. The expanded rows need a tint even over a white desktop.
     static func background(drawn: InterfaceTransparency, railShown: Bool) -> NSColor {
-        if drawn.usesGlass { return .clear }
+        if drawn.usesGlass { return railShown ? .clear : Theme.SidebarColor.backdrop }
         return railShown ? Theme.Color.canvas : Theme.Color.base
     }
 
