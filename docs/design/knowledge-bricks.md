@@ -172,8 +172,9 @@ field has the keyboard. "Still True" gives a brick on hold back to agents;
 "Retire Brick" closes one, and what rests on it goes on hold. Each decision
 offers Undo, and ⌘Z in the place takes back the last ones
 (`KnowledgeStore.Loaded.undoing`): what it changed goes back as it was, a
-check that held meanwhile kept. Nothing is undone once what it changed moved
-on, or once another brick rests on one it added.
+check that held meanwhile kept. A brick it reopens has its proofs checked
+again. Nothing is undone once what it changed moved on, or once another brick
+rests on one it added.
 
 ## Flags
 

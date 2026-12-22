@@ -190,8 +190,12 @@ final class KnowledgePlaceTests: XCTestCase {
             XCTAssertTrue(view.list.isHidden)
             for left in [[proposals[0].id], []] {
                 try key("x", in: harness)
-                harness.waitUntil("the decision", timeout: .gitWork) { !view.isDeciding }
-                XCTAssertEqual(view.bricks?.loaded.pending.map(\.id), left, "shown before the next key decides")
+                @MainActor func shows() -> Bool { view.bricks?.loaded.pending.map(\.id) == left }
+                // Right behind the write: a key pressed then finds the next proposal, or waits.
+                NiruxShellView.knowledgeQueue.async {
+                    DispatchQueue.main.async { @MainActor in XCTAssertTrue(view.isDeciding || shows()) }
+                }
+                harness.waitUntil("\(left) left", timeout: .gitWork) { !view.isDeciding && shows() }
             }
             view.cancelOperation(nil)
             XCTAssertNil(shell.knowledgeView)
