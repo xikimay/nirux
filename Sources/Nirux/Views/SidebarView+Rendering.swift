@@ -791,7 +791,7 @@ extension SidebarView {
         let wait = waiting == 0 ? nil : waiting == 1 ? "a brick waits for you" : "\(waiting) bricks wait for you"
         knowledgeRowHoverView = buildNavigatorRow(
             title: Self.knowledgeTitle, symbol: Theme.Symbol.knowledge, frame: frame, region: .knowledge,
-            color: navigation.knowledgeShown ? Theme.Color.accent : Theme.Color.textSecondary,
+            color: navigation.knowledgeShown ? Theme.SidebarColor.accent : Theme.SidebarColor.textSecondary,
             label: [Self.knowledgeTitle, navigation.knowledgeShown ? "open" : nil, wait].compactMap(\.self).joined(separator: ", "),
             tip: "What this space’s agents know (\(NiruxShortcuts.knowledge.chord.display))", trailing: waiting == 0 ? nil : "\(waiting)",
             press: { [weak self] in self?.onOpenKnowledge?() }
