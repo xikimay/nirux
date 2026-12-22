@@ -838,8 +838,8 @@ pull request.
   pull request it holds: `queue_merge` then queues them again, or others in
   their place, in any order. Adding one, taking one out, confirming another
   order or opening the sheet makes all of it the user's, which `queue_merge`
-  leaves alone without `replace`. A merge, a pull request closed on GitHub
-  or a stop changes no owner. What a relaunch proposes is the user's: the
+  leaves alone without `replace`. A merge, a pull request closed on GitHub,
+  one the sheet leaves out or a stop changes no owner. What a relaunch proposes is the user's: the
   saved queue doesn't say what they changed since.
 - **What the sheet reads**, off the main thread, four pull requests at a time
   (each next one starts as one ends), until the sheet closes:
@@ -1138,7 +1138,7 @@ start for two moved files.
 - **A Start instead of a Resume** closes nothing: the train left to resume
   stays open on GitHub. Its stop says so ("Close it if you start another
   queue instead"), the journal notes it at that Start, and the Lead's answer
-  names it.
+  names it. A Lead that starts queues itself needs `replace` for one.
 - **What stays as before.** A cancellation without that proof (someone
   cancelled it, a timeout, a job that can't be read) runs again once, then
   stops and closes the train. A failed test goes to the triage or splits.

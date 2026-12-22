@@ -178,11 +178,12 @@ final class MergeQueueController {
         onChange?()
     }
 
-    /// A Lead's proposal (`queue_merge`): this list, in this order.
+    /// A Lead's proposal (`queue_merge`): this list, in this order. The
+    /// user's own, proposed as it is, stays theirs.
     @discardableResult
     func proposeSelection(_ numbers: [Int], repository: GitHubRepository) -> Bool {
         guard !isRunning, !runsElsewhere, repository == queueRepository, !numbers.isEmpty else { return false }
-        nextList.set(numbers, by: .lead)
+        if numbers != selection { nextList.set(numbers, by: .lead) }
         onChange?()
         return true
     }

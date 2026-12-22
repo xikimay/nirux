@@ -13,10 +13,14 @@ extension MergeQueue {
         /// Whether a Lead may queue others in its place: all of it is the Lead's, or it is empty.
         var isLeads: Bool { leads.isSuperset(of: numbers) }
 
-        /// A whole list, in this order. The same list again stays whose it was.
+        /// A whole list, in this order.
         mutating func set(_ list: [Int], by author: Author) {
-            if list != numbers { leads = author == .lead ? Set(list) : [] }
+            switch author {
+            case .user: confirmByUser(list)
+            case .lead: leads = Set(list)
+            }
             numbers = list
+            leads.formIntersection(list)
             isReordered = list != list.sorted()
         }
 
@@ -30,11 +34,10 @@ extension MergeQueue {
         }
 
         /// `confirmed` for a running train, after the rest. What the Lead
-        /// confirms of the user's stays theirs; the user confirming the
-        /// Lead's as it was leaves it the Lead's.
+        /// confirms of the user's stays theirs.
         mutating func append(_ confirmed: [Int], by author: Author) {
             switch author {
-            case .user: if numbers.filter(confirmed.contains) != confirmed { claimForUser() }
+            case .user: confirmByUser(confirmed)
             case .lead: leads.formUnion(Set(confirmed).subtracting(numbers))
             }
             numbers = numbers.filter { !confirmed.contains($0) } + confirmed
@@ -48,5 +51,10 @@ extension MergeQueue {
         }
 
         mutating func claimForUser() { leads = [] }
+
+        /// Confirmed in the order it had, the list stays whose it was: only Nirux leaves some out of a sheet.
+        private mutating func confirmByUser(_ confirmed: [Int]) {
+            if numbers.filter(confirmed.contains) != confirmed { claimForUser() }
+        }
     }
 }

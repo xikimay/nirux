@@ -157,15 +157,13 @@ final class MergeQueueBoardTests: XCTestCase {
         XCTAssertEqual(list.numbers, before.numbers)
         XCTAssertNotEqual(list, before, "the same numbers, the user's now")
 
-        list.set([9, 11], by: .lead)
-        XCTAssertFalse(list.isLeads, "the user's own list, proposed again as it is")
         list.append([9, 4], by: .lead)
         list.remove { $0 == 11 }
         XCTAssertFalse(list.isLeads, "#9 stays the user's, whoever confirms it")
-        list.set([4], by: .lead)
-        XCTAssertTrue(list.isLeads)
+        list.set(list.numbers, by: .lead)
+        XCTAssertTrue(list.isLeads, "the user's own list, which they had the Lead start")
         list.set([4], by: .user)
-        XCTAssertTrue(list.isLeads, "the Lead's proposal, started as it was")
+        XCTAssertTrue(list.isLeads, "the Lead's proposal, started without what the sheet left out")
         list.set([4, 6], by: .user)
         XCTAssertFalse(list.isLeads)
         list.remove { _ in true }

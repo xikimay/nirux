@@ -362,6 +362,8 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             leaveLeads([12, 16])
             shell.removeFromMergeQueue(16, board: board, section: nil)
             try refused("#12")
+            queue.proposeSelection([12], repository: MQ.widgets)
+            XCTAssertFalse(queue.nextList.isLeads, "the user's own list, proposed as it is")
 
             leaveLeads([12])
             shell.requestMergeQueueStart(board: board, section: nil)
@@ -553,6 +555,37 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             waitUntil("the quit") { quits == [true] }
             XCTAssertEqual(queue.saved?.stopReason?.kind, .interrupted)
             XCTAssertEqual(queue.resumableTrain?.number, 900)
+        }
+    }
+
+    /// Even in a list of its own, a Lead's other queue would leave open the train that waits to be resumed.
+    @MainActor
+    func testALeadsOtherQueueDoesNotTakeThePlaceOfItsTrainLeftToResume() throws {
+        try withBoard(queueClient: FakeQueueClient()) { shell, board in
+            let queue = shell.mergeQueue(projectID: board.projectID, repository: MQ.widgets)
+            let settings = try XCTUnwrap(board.sections.first.flatMap { board.loaded(for: $0)?.queueSettings })
+            let engine = MergeQueue.Engine(settings: settings, entries: [MQ.entry(14, head: Self.b)], cadence: .train)
+            var paused = MergeQueue.SavedQueue(engine: engine, dryRun: false, savedAt: Date())
+            let reason = MergeQueue.StopReason(kind: .runner, message: "Train #900 waits.")
+            paused.status = .stopped
+            paused.stopReason = reason
+            paused.entries[0].step = .stopped(reason)
+            paused.train = MergeQueue.Train(branch: "nirux-train/paused", base: MQ.sha("0"), head: MQ.sha("9"),
+                                            parts: [.init(number: 14, commit: MQ.sha("9"))], number: 900,
+                                            commits: [MQ.sha("9"), Self.b], step: .waitingForChecks)
+            paused.save(to: try XCTUnwrap(queue.files?.state))
+            queue.proposeSelection([14], repository: MQ.widgets)
+            queue.reloadSaved()
+            XCTAssertEqual(queue.resumableTrain?.number, 900)
+            XCTAssertTrue(queue.nextList.isLeads)
+            shell.changeSpaceDefaults(spaceID: board.projectID) { $0.leadStartsMergeQueue = true }
+            for other in [#"{"prs":[12],"cadence":"train"}"#, #"{"prs":[14]}"#] {
+                let refused = try callQueueTool(other, shell: shell)
+                XCTAssertEqual(refused.text, "acme/widgets's train #900 waits to be resumed, and another queue would leave it open: first "
+                    + "queue #14 again with cadence train, then the others ride the train after.")
+                XCTAssertTrue(refused.isError)
+                XCTAssertFalse(queue.isRunning)
+            }
         }
     }
 

@@ -1135,6 +1135,12 @@ extension NiruxShellView {
             return answer("The user is preparing \(chosen.name)'s queue (" + current.map { "#\($0)" }.joined(separator: ", ")
                 + "): suggest yours to them in this conversation instead.", true)
         }
+        // Another queue takes a train's place: only when the user asks for it.
+        if automatic, !replace, let train = controller.resumableTrain(with: settings) {
+            return answer("\(chosen.name)'s \(train.name) waits to be resumed, and another queue would leave it open: first queue "
+                + train.parts.map { "#\($0.number)" }.joined(separator: ", ")
+                + " again with cadence train, then the others ride the train after.", true)
+        }
         if automatic {
             return readLeadQueueStart(controller, board: board, section: chosen.section, settings: settings,
                                       numbers: numbers, cadence: cadence, replace: replace, parent: parent, answer: answer)
