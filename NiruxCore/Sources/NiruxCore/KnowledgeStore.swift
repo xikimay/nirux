@@ -131,6 +131,16 @@ public struct KnowledgeStore: Sendable {
         try Self.writePrivately(try Self.encoded(state), to: stateURL)
     }
 
+    /// Writes what changed since `before`: a new brick's file ahead of the state
+    /// that names it, the file of one taken back after it.
+    public func save(_ loaded: Loaded, since before: Loaded, now: TimeInterval) throws {
+        for (id, brick) in loaded.bricks where before.bricks[id] == nil { try add(brick) }
+        try save(loaded.state, now: now)
+        for id in before.bricks.keys where loaded.bricks[id] == nil {
+            try FileManager.default.removeItem(at: bricksFolder.appendingPathComponent(id + ".json"))
+        }
+    }
+
     /// Writes `brick`'s file once; one already there with the same content
     /// is left as it is. Returns its id.
     @discardableResult
