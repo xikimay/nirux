@@ -496,8 +496,10 @@ final class MergeQueueController {
 
     /// Stops before the next command; a call already sent finishes. When
     /// Nirux quits, a train that only waits for its checks is left to resume.
+    /// What the user stops, a Lead doesn't start again: the list is theirs.
     func stop(byLead: Bool = false, quitting: Bool = false) {
         if quitting { driver?.send(.quit) } else { driver?.stop(byLead: byLead) }
+        if !byLead { nextList.claimForUser() }
     }
 
     /// `queueSettings` only makes valid settings; this checks them again

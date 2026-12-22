@@ -329,7 +329,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             let again = try callQueueTool(#"{"prs":[16,12],"cadence":"train"}"#, shell: shell)
             XCTAssertFalse(again.isError, again.text)
             XCTAssertEqual(queue.engine?.entries.map(\.number), [16, 12])
-            queue.stop()
+            queue.stop(byLead: true)
             waitUntil("the second queue stopped") { !queue.isRunning }
 
             // Auto-start off: its sheet opens, for one of them or both in another order.
@@ -343,7 +343,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
     }
 
     @MainActor
-    func testTheLeadsLeftoverIsTheUsersOnceTheyChangeItOrOpenItsSheet() throws {
+    func testTheLeadsLeftoverIsTheUsersOnceTheyTouchIt() throws {
         try withAdditionLeftByAFailedNightly { shell, board, queue, _ in
             @MainActor func refused(_ list: String) throws {
                 let reply = try callQueueTool(#"{"prs":[12],"cadence":"train"}"#, shell: shell)
@@ -369,6 +369,13 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             shell.requestMergeQueueStart(board: board, section: nil)
             try XCTUnwrap(shell.mergeQueueConfirmation).dismiss()
             try refused("#12")
+
+            leaveLeads([12])
+            let started = try callQueueTool(#"{"prs":[12],"cadence":"train"}"#, shell: shell)
+            XCTAssertFalse(started.isError, started.text)
+            shell.stopMergeQueue(board: board, section: nil)
+            waitUntil("the user's Stop") { !queue.isRunning }
+            try refused("#12")
         }
     }
 
@@ -377,8 +384,8 @@ final class MergeQueueBoardFlowTests: XCTestCase {
     func testTheLeadIsToldWhenTheListItsAdditionWaitsInBecameTheUsers() throws {
         try withAdditionLeftByAFailedNightly(whileItRuns: { $0.addToMergeQueue(16, board: $1, section: nil) }, { shell, _, queue, notice in
             XCTAssertEqual(queue.selection, [12, 16])
-            XCTAssertTrue(notice.hasSuffix(" #12 waited for the next train, in a list that is the user's now: suggest it in this "
-                + "conversation."), notice)
+            XCTAssertTrue(notice.hasSuffix(" The Board's list is the user's now, so queue_merge would be refused: suggest yours to them "
+                + "in this conversation."), notice)
             let refused = try callQueueTool(#"{"prs":[12],"cadence":"train"}"#, shell: shell)
             XCTAssertTrue(refused.text.hasPrefix("The user is preparing acme/widgets's queue (#12, #16)"), refused.text)
         })
@@ -573,19 +580,40 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             paused.train = MergeQueue.Train(branch: "nirux-train/paused", base: MQ.sha("0"), head: MQ.sha("9"),
                                             parts: [.init(number: 14, commit: MQ.sha("9"))], number: 900,
                                             commits: [MQ.sha("9"), Self.b], step: .waitingForChecks)
-            paused.save(to: try XCTUnwrap(queue.files?.state))
             queue.proposeSelection([14], repository: MQ.widgets)
-            queue.reloadSaved()
-            XCTAssertEqual(queue.resumableTrain?.number, 900)
-            XCTAssertTrue(queue.nextList.isLeads)
-            shell.changeSpaceDefaults(spaceID: board.projectID) { $0.leadStartsMergeQueue = true }
-            for other in [#"{"prs":[12],"cadence":"train"}"#, #"{"prs":[14]}"#] {
-                let refused = try callQueueTool(other, shell: shell)
-                XCTAssertEqual(refused.text, "acme/widgets's train #900 waits to be resumed, and another queue would leave it open: first "
-                    + "queue #14 again with cadence train, then the others ride the train after.")
-                XCTAssertTrue(refused.isError)
-                XCTAssertFalse(queue.isRunning)
+            @MainActor func leave(_ saved: MergeQueue.SavedQueue) throws {
+                MergeQueueController.waitForFiles()
+                saved.save(to: try XCTUnwrap(queue.files?.state))
+                queue.reloadSaved()
+                XCTAssertEqual(queue.resumableTrain?.number, 900)
+                XCTAssertTrue(queue.nextList.isLeads)
             }
+            let another = #"{"prs":[12],"cadence":"train"}"#
+            @MainActor func refused(_ arguments: String, _ next: String) throws {
+                let reply = try callQueueTool(arguments, shell: shell)
+                XCTAssertEqual(reply.text, "acme/widgets's train #900 waits to be resumed, and another queue would leave it open: " + next)
+                XCTAssertTrue(reply.isError)
+                XCTAssertEqual(queue.selection, [14], "Resume stays on the Board")
+            }
+            let usersResume = "tell the user, who presses Resume on the Board."
+            let leadsResume = "first queue #14 again with cadence train, then the others ride the train after."
+
+            try leave(paused)
+            try refused(another, usersResume)
+            shell.changeSpaceDefaults(spaceID: board.projectID) { $0.leadStartsMergeQueue = true }
+            try refused(another, leadsResume)
+            try refused(#"{"prs":[14]}"#, leadsResume)
+            var resumedOften = paused
+            resumedOften.train?.resumes = MergeQueue.Limits.leadResumes
+            try leave(resumedOften)
+            try refused(another, usersResume)
+            // Other Board Settings since: all its pull requests go through a Start, nothing less.
+            var otherSettings = paused
+            otherSettings.requiredChecks = ["another"]
+            try leave(otherSettings)
+            try refused(another, leadsResume)
+            let start = try callQueueTool(#"{"prs":[14,12],"cadence":"train"}"#, shell: shell)
+            XCTAssertTrue(start.text.hasPrefix("The Lead couldn’t start the queue."), start.text)
         }
     }
 

@@ -844,8 +844,9 @@ final class MergeQueueTrainTests: XCTestCase {
         XCTAssertEqual(MergeQueue.leadEndNotice(repository: "acme/widgets", phase: stopped, isLeads: true, merged: [12], waiting: [16, 18],
                                                 current: 14)?.hasSuffix(" #16, #18 waited for the next train: queue them again."), true)
         XCTAssertEqual(MergeQueue.leadEndNotice(repository: "acme/widgets", phase: stopped, isLeads: true, merged: [12], waiting: [16, 18],
-                                                listIsLeads: false, current: 14)?.hasSuffix(" #16, #18 waited for the next train, in a "
-            + "list that is the user's now: suggest them in this conversation."), true, "queue_merge would be refused")
+                                                listIsLeads: false, current: 14)?.hasSuffix(" #16, #18 waited for the next train: queue "
+            + "them again. The Board's list is the user's now, so queue_merge would be refused: suggest yours to them in this "
+            + "conversation."), true)
         // A stop that leaves its train to resume: the train stays, and those behind it with it.
         let resume = " its train stays open. Once that is over, queue_merge its pull requests again with cadence train: that resumes it."
         let notice = { (kind: MergeQueue.StopReason.Kind, resumes: Int?) in

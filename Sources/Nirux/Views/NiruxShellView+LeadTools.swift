@@ -1135,17 +1135,31 @@ extension NiruxShellView {
             return answer("The user is preparing \(chosen.name)'s queue (" + current.map { "#\($0)" }.joined(separator: ", ")
                 + "): suggest yours to them in this conversation instead.", true)
         }
-        // Another queue takes a train's place: only when the user asks for it.
-        if automatic, !replace, let train = controller.resumableTrain(with: settings) {
-            return answer("\(chosen.name)'s \(train.name) waits to be resumed, and another queue would leave it open: first queue "
-                + train.parts.map { "#\($0.number)" }.joined(separator: ", ")
-                + " again with cadence train, then the others ride the train after.", true)
+        if !replace, let refusal = leftTrainRefusal(controller, settings: settings, numbers: numbers, automatic: automatic) {
+            return answer("\(chosen.name)'s " + refusal, true)
         }
         if automatic {
             return readLeadQueueStart(controller, board: board, section: chosen.section, settings: settings,
                                       numbers: numbers, cadence: cadence, replace: replace, parent: parent, answer: answer)
         }
         presentLeadQueueProposal(controller, board: board, section: chosen.section, numbers: numbers, cadence: cadence, answer: answer)
+    }
+
+    /// Another queue would take the place of a train left to resume, and
+    /// leave it open: the user's to ask for. With other Board Settings, a
+    /// Start with all its pull requests is how it goes on.
+    private func leftTrainRefusal(
+        _ controller: MergeQueueController, settings: BoardConfig.QueueSettings, numbers: [Int], automatic: Bool
+    ) -> String? {
+        guard let train = controller.resumableTrain else { return nil }
+        let riding = train.parts.map(\.number)
+        let resumes = controller.resumableTrain(with: settings) != nil
+        guard resumes || !Set(riding).isSubset(of: numbers) else { return nil }
+        let isUsers = resumes && (!automatic || train.resumes >= MergeQueue.Limits.leadResumes)
+        return "\(train.name) waits to be resumed, and another queue would leave it open: "
+            + (isUsers ? "tell the user, who presses Resume on the Board."
+                : "first queue " + riding.map { "#\($0)" }.joined(separator: ", ")
+                    + " again with cadence train, then the others ride the train after.")
     }
 
     private func presentLeadQueueProposal(
