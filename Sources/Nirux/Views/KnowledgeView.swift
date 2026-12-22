@@ -127,7 +127,10 @@ final class KnowledgeView: NSView, NSSearchFieldDelegate, ShellPlace {
         content.header("Knowledge", back: isCompact && detail ? "Bricks" : "Close", search: search, right: bounds.width - 10) { [weak self] in
             self?.cancelOperation(nil)
         }
-        if !isShort { content.footer(keys: ["↑ ↓ ← →   Browse", "V   Validate", "X   Dismiss", "⌘Z   Undo", "/   Search", "Esc   Close"]) }
+        if !isShort {
+            content.footer(keys: ["↑ ↓ ← →   Browse"] + (isCompact && !detail ? ["↩   Read"] : [])
+                + ["V   Validate", "X   Dismiss", "⌘Z   Undo", "/   Search", "Esc   \(isCompact && detail ? "Back" : "Close")"])
+        }
         list.isHidden = isCompact && detail
         inspector.isHidden = !detail
         if !list.isHidden, let bricks {

@@ -157,10 +157,12 @@ bricks, or while some wait. Space Memory lists no brick.
   proposals and no brick yet shows them alone.
 - The bottom of a pile shows its sentence and proofs; the bricks above show
   their title, whole. Those without room are folded together behind a count,
-  red when a proof broke among them. A brick on hold is dashed.
+  red when a proof broke among them. A brick on hold is dashed. Every text
+  reads at 4.5 to 1 on its card, selected or not.
 - The inspector holds the rest of a brick: what broke, its proofs, what it
   rests on and what rests on it, when agents get it, how many tasks it
-  reached, its corrections and flags.
+  reached, its corrections and flags. In a narrow window it opens over the
+  piles, by a click or Return; Esc goes back to them.
 - Search reads titles, sentences, paths and ids, and lists what it finds.
 
 **Deciding is the user's alone**, by a click or a key in the place; no tool of

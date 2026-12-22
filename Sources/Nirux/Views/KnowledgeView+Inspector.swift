@@ -17,7 +17,7 @@ extension KnowledgeView {
             y += 8
             page.label(title, NSRect(x: 20, y: y, width: body, height: 17), font: Theme.Font.bodyEmphasized, color: Theme.Color.textSecondary)
             page.label(detail, NSRect(x: 20 + body * 0.35, y: y + 1, width: body * 0.65, height: 16), font: Theme.Font.caption,
-                       color: Theme.Color.textTertiary, alignment: .right)
+                       color: Theme.Color.textSecondary, alignment: .right)
             y += 24
         }
         func buttons(_ decisions: [(NiruxShellView.BrickDecision, NiruxButton.Kind)]) {
@@ -39,8 +39,10 @@ extension KnowledgeView {
                 let linked = bricks.loaded.bricks[id]
                 let name = row.text.label(linked?.title ?? id, NSRect(x: 8, y: 4, width: body, height: 16), font: Theme.Font.bodyMedium)
                 let start = min(ceil(name.intrinsicContentSize.width), body) + 16
-                let state = bricks.status(of: id)?.standing.map { $0 == .stands ? linked?.sentence ?? "" : $0.word } ?? "Retired"
-                row.text.label(state, NSRect(x: start, y: 4, width: max(0, body + 8 - start), height: 16), color: Theme.Color.textTertiary)
+                let standing = bricks.status(of: id)?.standing
+                let state = standing.map { $0 == .stands ? linked?.sentence ?? "" : $0.word } ?? "Retired"
+                row.text.label(state, NSRect(x: start, y: 4, width: max(0, body + 8 - start), height: 16),
+                               color: standing == .proofBroke ? Theme.Color.error : Theme.Color.textSecondary)
                 row.setAccessibilityLabel([linked?.title ?? id, state].joined(separator: ", "))
                 row.isEnabled = linked != nil
                 row.choose = { [weak self] in self?.select(id) }
@@ -52,7 +54,7 @@ extension KnowledgeView {
         let state = bricks.loaded.state(of: card.id)
         let (word, color): (String, NSColor) = switch card {
         case .proposal: ("To validate", Theme.Color.accent)
-        case .brick(_, _, let status): status.standing.map { ($0.word, $0.color) } ?? ("Retired", Theme.Color.textTertiary)
+        case .brick(_, _, let status): status.standing.map { ($0.word, $0.color) } ?? ("Retired", Theme.Color.textSecondary)
         case .flag(let flag): (flag.kind.word, Theme.Color.textSecondary)
         }
         page.label(card.title, NSRect(x: 20, y: y, width: body - 90, height: 17), font: Theme.Font.bodyEmphasized, color: Theme.Color.textSecondary)
@@ -107,7 +109,7 @@ extension KnowledgeView {
             switch card {
             case .brick(_, _, .open): paragraph("They " + opening)
             case .brick(_, _, .closed): paragraph("They no longer get it.")
-            case .brick: paragraph("None gets it until you say it is still true. Then they " + opening)
+            case .brick: paragraph("None gets it for now. Once it holds again, they " + opening)
             case .proposal, .flag: paragraph("Once validated, they " + opening)
             }
             if case .brick(let id, _, let status) = card {
@@ -122,7 +124,7 @@ extension KnowledgeView {
                     y += 24
                     buttons([(.retire, .secondary)])
                     let rests = bricks.loaded.resting(on: id).isEmpty ? "" : ", and what rests on it waits for you"
-                    paragraph("Agents stop getting it\(rests).", font: Theme.Font.caption, color: Theme.Color.textTertiary)
+                    paragraph("Agents stop getting it\(rests).", font: Theme.Font.caption, color: Theme.Color.textSecondary)
                 }
             }
         }

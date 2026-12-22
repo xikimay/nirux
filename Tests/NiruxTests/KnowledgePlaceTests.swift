@@ -150,6 +150,76 @@ final class KnowledgePlaceTests: XCTestCase {
         }
     }
 
+    /// Narrow, a click opens the brick over the piles, with its proofs and
+    /// its buttons; Esc goes back to the piles.
+    func testANarrowPlaceOpensABrickOverThePiles() throws {
+        try UIFlowHarness.run { harness in
+            let proposals = [brick("dock", isValidated: false, in: harness), brick("swell", isValidated: false, in: harness)]
+            let (view, store) = try open(harness, bricks: [brick("tide", in: harness)], proposals: proposals)
+            view.setFrameSize(NSSize(width: 600, height: 620))
+            view.layoutSubtreeIfNeeded()
+            XCTAssertTrue(view.inspector.isHidden)
+            let block = try XCTUnwrap(blocks(in: view.list).first { $0.toolTip?.hasPrefix("Swell") == true })
+            block.performClick(nil)
+            XCTAssertTrue(view.list.isHidden)
+            XCTAssertFalse(view.inspector.isHidden)
+            XCTAssertTrue(texts(in: view.inspector).contains { $0.field.stringValue == "docs/search-target.txt" }, "its proof")
+            view.cancelOperation(nil)
+            XCTAssertFalse(view.list.isHidden)
+            view.select(proposals[1].id)
+            try XCTUnwrap(UIFlowHarness.button(titled: "Validate", in: view.inspector)).performClick(nil)
+            harness.waitUntil("the validation", timeout: .gitWork) { !view.isDeciding && view.selectedCard?.isProposal == false }
+            XCTAssertNotNil(store.load().bricks[proposals[1].id])
+        }
+    }
+
+    private func blocks(in view: NSView) -> [BrickBlock] {
+        view.subviews.flatMap { ($0 as? BrickBlock).map { [$0] } ?? blocks(in: $0) }
+    }
+
+    /// Every text under `view`, with what it is drawn on.
+    private func texts(in view: NSView, on fill: NSColor = Theme.Color.base) -> [(field: NSTextField, fill: NSColor)] {
+        let fill = (view as? BrickBlock)?.fill ?? fill
+        return ((view as? NSTextField).map { [($0, fill)] } ?? []) + view.subviews.flatMap { texts(in: $0, on: fill) }
+    }
+
+    /// 4.5 to 1 at least, on a selected or a broken brick too.
+    func testEveryTextReads() throws {
+        func luminance(_ color: NSColor) throws -> CGFloat {
+            let rgb = try XCTUnwrap(color.usingColorSpace(.sRGB))
+            let parts = [rgb.redComponent, rgb.greenComponent, rgb.blueComponent].map { $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
+            return zip(parts, [0.2126, 0.7152, 0.0722]).reduce(0) { $0 + $1.0 * $1.1 }
+        }
+        try UIFlowHarness.run { harness in
+            let base = brick("tide", in: harness)
+            let bricks = [base, brick("hour", on: base, in: harness), brick("alarm", in: harness), brick("dock", in: harness)]
+            let (view, store) = try open(harness, bricks: bricks, proposals: [brick("swell", isValidated: false, in: harness)])
+            var loaded = store.load()
+            loaded.state.bricks[base.id]?.failedAt = 2
+            loaded.state.bricks[base.id]?.failedProofs = [0]
+            loaded.state.bricks[bricks[3].id]?.closedAt = 2
+            try store.save(loaded.state, now: 2)
+            view.read()
+            harness.waitUntil("the broken proof") { view.bricks?.loaded.state == loaded.state }
+            view.toggle(.retired)
+            let ids = view.stops.flatMap(\.ids)
+            XCTAssertEqual(Set(ids), Set(bricks.map(\.id) + loaded.pending.map(\.id)))
+            for id in ids {
+                view.select(id)
+                let shown = texts(in: view.list, on: Theme.Color.canvas) + texts(in: view.inspector)
+                for (field, fill) in shown {
+                    let text = field.attributedStringValue
+                    text.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: text.length)) { color, _, _ in
+                        guard let color = (color as? NSColor) ?? field.textColor, let ink = try? luminance(color), let ground = try? luminance(fill)
+                        else { return XCTFail("no colour: \(field.stringValue)") }
+                        let contrast = (max(ink, ground) + 0.05) / (min(ink, ground) + 0.05)
+                        XCTAssertGreaterThanOrEqual(contrast, 4.5, "“\(field.stringValue)” with \(id) selected")
+                    }
+                }
+            }
+        }
+    }
+
     private func clickKnowledgeRow(in harness: UIFlowHarness) throws {
         let sidebar = harness.shell.sidebar
         if !harness.shell.isSidebarExpanded { harness.shell.toggleSidebar() }

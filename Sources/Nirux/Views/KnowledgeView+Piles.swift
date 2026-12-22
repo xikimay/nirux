@@ -26,18 +26,21 @@ final class BrickBlock: ProductChoice {
         needsDisplay = true
     }
 
+    private var isBroken: Bool { look.standing == .proofBroke }
+    private var tint: NSColor { isBroken ? Theme.Color.error : Theme.Color.accent }
+
+    /// The pointer changes the edge, never this: its text reads on it.
+    var fill: NSColor {
+        selected ? Theme.Color.tint(tint, 0.34) : isBroken ? Theme.Color.tint(tint, 0.12)
+            : look.isLit ? Theme.Color.tint(tint, 0.2) : Theme.Color.raised
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: Theme.Radius.chip, yRadius: Theme.Radius.chip)
-        let isBroken = look.standing == .proofBroke
-        let tint = isBroken ? Theme.Color.error : Theme.Color.accent
-        (selected ? Theme.Color.tint(tint, 0.34) : look.isLit ? Theme.Color.tint(tint, 0.2)
-            : isBroken ? Theme.Color.tint(tint, 0.12) : Theme.Color.raised).setFill()
+        fill.setFill()
         path.fill()
-        if isHovered, !selected {
-            Theme.Color.fillHover.setFill()
-            path.fill()
-        }
-        (selected || isBroken ? tint : look.isLit ? tint.withAlphaComponent(0.5) : Theme.Color.lineStrong).setStroke()
+        (selected || isBroken ? tint : isHovered ? Theme.Color.textSecondary
+            : look.isLit ? tint.withAlphaComponent(0.5) : Theme.Color.lineStrong).setStroke()
         if look.standing == .onHold { path.setLineDash([4, 3], count: 2, phase: 0) }
         path.stroke()
     }
@@ -89,7 +92,7 @@ extension KnowledgeView {
         func heading(_ title: String, _ detail: String = "") {
             let field = page.label(title, NSRect(x: Self.margin, y: y, width: body, height: 18), font: Theme.Font.bodyEmphasized)
             let start = field.intrinsicContentSize.width + 10
-            page.label(detail, NSRect(x: Self.margin + start, y: y, width: max(0, body - start), height: 18), color: Theme.Color.textTertiary)
+            page.label(detail, NSRect(x: Self.margin + start, y: y, width: max(0, body - start), height: 18), color: Theme.Color.textSecondary)
             y += 28
         }
         func notice(_ text: String, color: NSColor = Theme.Color.textSecondary) {
@@ -116,7 +119,7 @@ extension KnowledgeView {
         let piles = bricks.piles
         if !bricks.serves, !piles.isEmpty { notice("Agents get none of these bricks: this space’s switch is off (Space Settings › Defaults).") }
         let pending = bricks.loaded.pending.map { Row($0.id, $0.brick, state: ("from \($0.brick.proposedBy ?? "an agent")", Theme.Color.textSecondary)) }
-        let retired = bricks.retired.map { Row($0.id, $0.brick, state: ("Retired", Theme.Color.textTertiary)) }
+        let retired = bricks.retired.map { Row($0.id, $0.brick, state: ("Retired", Theme.Color.textSecondary)) }
 
         guard selection.query.isEmpty else {
             let standing = piles.flatMap(\.flattened).compactMap { id, standing in
@@ -144,7 +147,7 @@ extension KnowledgeView {
         }
         if pending.isEmpty, piles.isEmpty { y = drawEmpty(width: w, top: y) }
         let flags = bricks.looseFlags.map { flag in
-            Row(id: flag.id, title: flag.title, text: flag.text, state: (flag.kind.word, Theme.Color.textTertiary), searchText: "")
+            Row(id: flag.id, title: flag.title, text: flag.text, state: (flag.kind.word, Theme.Color.textSecondary), searchText: "")
         }
         fold(.flags, "\(flags.count) thing\(flags.count == 1 ? "" : "s") agents ran into", flags)
         fold(.retired, "\(retired.count) retired", retired)
@@ -234,7 +237,7 @@ extension KnowledgeView {
                 .font: Theme.Font.captionEmphasized, .foregroundColor: fails ? Theme.Color.error : Theme.Color.success
             ]))
             text.append(NSAttributedString(string: proof.place + "   ", attributes: [
-                .font: Theme.Font.caption, .foregroundColor: Theme.Color.textTertiary
+                .font: Theme.Font.caption, .foregroundColor: Theme.Color.textSecondary
             ]))
         }
         let field = list.page.label("", NSRect(x: point.x + 2, y: point.y + 9, width: width - 4, height: 15))
@@ -266,7 +269,8 @@ extension KnowledgeView {
         let isSelected = selection.id == row.id
         let view = BrickBlock([row.title, row.state.word, row.text].filter { !$0.isEmpty }.joined(separator: ", "),
                               look: row.look, selected: isSelected, frame: frame)
-        let word = view.text.label(row.state.word, .zero, font: Theme.Font.caption, color: row.state.color, alignment: .right)
+        let word = view.text.label(row.state.word, .zero, font: Theme.Font.caption,
+                                   color: isSelected ? Theme.Color.textPrimary : row.state.color, alignment: .right)
         let wordWidth = min(ceil(word.fittingSize.width) + 2, width / 2)
         word.frame = NSRect(x: width - 12 - wordWidth, y: 10, width: wordWidth, height: 15)
         view.text.label(row.title, NSRect(x: 12, y: 9, width: width - 32 - wordWidth, height: 16), font: Theme.Font.bodyEmphasized,
