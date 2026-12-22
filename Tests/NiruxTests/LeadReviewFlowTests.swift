@@ -23,6 +23,7 @@ final class LeadReviewFlowTests: XCTestCase {
             ], lead: lead, timeout: 3 * SpaceKnowledge.gitTimeout)
             XCTAssertFalse(proposed.isError, proposed.text)
             XCTAssertEqual(review(shell), LeadReview(bricks: 1))
+            XCTAssertEqual(shell.sidebar.navigation.waitingBricks, 1)
 
             harness.perform(["Review Brick…"], in: try XCTUnwrap(shell.sidebar.leadReviewMenu?(lead.space)))
             harness.waitUntil("the brick selected") { shell.knowledgeView?.selectedCard?.title == "Search target" }

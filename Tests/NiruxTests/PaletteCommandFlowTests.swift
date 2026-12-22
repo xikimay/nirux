@@ -43,6 +43,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             "testWorktreeCommands": ["Open Worktree", "Clean Up Merged Worktrees…"],
             "testNewCommand": ["New…"],
             "testProductCommand": ["Open Product"],
+            "testKnowledgeCommand": ["Open Knowledge"],
             "testCheckpointCommands": ["Save Checkpoint…", "Checkpoints…"],
             "testSessionPullRequestsCommand": ["Session Pull Requests…"],
             "testReviewBranchCommand": ["Review Branch"],
@@ -1180,6 +1181,18 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             product.cancelOperation(nil)
             XCTAssertNil(shell.productRegister)
             XCTAssertIdentical(workspace, shell.activeWorkspace)
+        }
+    }
+
+    func testKnowledgeCommand() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            harness.runPaletteCommand("Open Knowledge")
+            let knowledge = try XCTUnwrap(shell.knowledgeView)
+            XCTAssertTrue(shell.isOverlayActive)
+            knowledge.cancelOperation(nil)
+            XCTAssertNil(shell.knowledgeView)
+            XCTAssertFalse(shell.isOverlayActive)
         }
     }
 

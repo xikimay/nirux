@@ -7,7 +7,7 @@ import XCTest
 /// (see UIFlowHarness): each must reach the command its title names.
 @MainActor
 final class MenuBarFlowTests: XCTestCase {
-    func testProductTogglesOverAnEmptySpace() throws {
+    func testProductAndKnowledgeToggleOverAnEmptySpace() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             let bar = MenuBar(shell: shell)
@@ -19,6 +19,12 @@ final class MenuBarFlowTests: XCTestCase {
             bar.run(["Space", "Product"])
             XCTAssertNil(shell.productRegister)
             XCTAssertFalse(shell.sidebar.navigation.productShown)
+            bar.run(["Space", "Knowledge"])
+            XCTAssertEqual(shell.knowledgeView?.space.id, shell.activeProfileID)
+            XCTAssertTrue(shell.sidebar.navigation.knowledgeShown)
+            bar.run(["Space", "Knowledge"])
+            XCTAssertNil(shell.knowledgeView)
+            XCTAssertFalse(shell.sidebar.navigation.knowledgeShown)
         }
     }
 
