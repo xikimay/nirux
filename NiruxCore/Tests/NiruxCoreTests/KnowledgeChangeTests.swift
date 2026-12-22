@@ -56,13 +56,13 @@ struct KnowledgeChangeTests {
         #expect(undone.checkedTip == "abc")
     }
 
-    /// Its file goes first: while it stays, the brick stands and the state says so.
-    @Test func aBrickWhoseFileStaysIsNotTakenBack() throws {
+    /// The brick's file or the state can't be written: it stands, and both say so.
+    @Test(arguments: ["bricks", ""]) func aBrickThatCannotBeTakenBackStands(locked: String) throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let store = KnowledgeStore(spaceFolder: folder)
-        let bricks = store.folder.appendingPathComponent("bricks").path
+        let lockedPath = store.folder.appendingPathComponent(locked).path
         defer {
-            chmod(bricks, 0o700)
+            chmod(lockedPath, 0o700)
             try? FileManager.default.removeItem(at: folder)
         }
         let (start, _, new) = space()
@@ -70,10 +70,19 @@ struct KnowledgeChangeTests {
         var loaded = start
         let validation = change(&loaded) { $0.validate(new, now: 3) != nil }
         try store.save(loaded, since: start, now: 3)
-        chmod(bricks, 0o500)
+        chmod(lockedPath, 0o500)
         let undone = try #require(loaded.undoing(validation))
         #expect(throws: (any Error).self) { try store.save(undone, since: loaded, now: 4) }
         #expect(store.load() == loaded)
+    }
+
+    /// Checks leave a closed brick out, and the branch may have moved meanwhile.
+    @Test func aBrickReopenedIsCheckedAgain() throws {
+        var (loaded, old, _) = space()
+        let anchor = try #require(loaded.bricks[old]).scope.anchor
+        let retired = change(&loaded) { $0.close(old, because: "Retired by you.", now: 3) }
+        loaded.state.checkedTips = [anchor: "b", "git:/other": "c"]
+        #expect(try #require(loaded.undoing(retired)).state.checkedTips == ["git:/other": "c"])
     }
 
     @Test func aFailureCheckedAgainSinceDoesNotComeBack() throws {

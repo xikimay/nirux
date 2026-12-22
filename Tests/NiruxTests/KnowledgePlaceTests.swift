@@ -190,7 +190,8 @@ final class KnowledgePlaceTests: XCTestCase {
             XCTAssertTrue(view.list.isHidden)
             for left in [[proposals[0].id], []] {
                 try key("x", in: harness)
-                harness.waitUntil("\(left) left", timeout: .gitWork) { !view.isDeciding && view.bricks?.loaded.pending.map(\.id) == left }
+                harness.waitUntil("the decision", timeout: .gitWork) { !view.isDeciding }
+                XCTAssertEqual(view.bricks?.loaded.pending.map(\.id), left, "shown before the next key decides")
             }
             view.cancelOperation(nil)
             XCTAssertNil(shell.knowledgeView)
@@ -213,6 +214,30 @@ final class KnowledgePlaceTests: XCTestCase {
             harness.waitUntil("the proposal, still") { shell.knowledgeView?.selectedCard?.isProposal == true }
             written.signal()
             harness.waitUntil("the brick", timeout: .gitWork) { shell.knowledgeView?.selectedCard?.isProposal == false }
+        }
+    }
+
+    func testADecisionWrittenLeavesTheKeyboardWhereItWent() throws {
+        try UIFlowHarness.run { harness in
+            let (view, _) = try open(harness, bricks: [], proposals: [brick("dock", isValidated: false, in: harness)])
+            try key("v", in: harness)
+            let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 80, height: 24))
+            harness.shell.addSubview(field)
+            harness.window.makeFirstResponder(field)
+            harness.waitUntil("the brick", timeout: .gitWork) { view.selectedCard?.isProposal == false }
+            XCTAssertNotNil(field.currentEditor())
+        }
+    }
+
+    func testABrickSaysWhenTheSpaceGivesNone() throws {
+        try UIFlowHarness.run { harness in
+            let (view, _) = try open(harness, bricks: [brick("tide", in: harness)])
+            @MainActor func says(_ words: String) -> Bool { texts(in: view.inspector).contains { $0.field.stringValue.hasPrefix(words) } }
+            XCTAssertTrue(says("They get it when"))
+            harness.shell.changeSpaceDefaults(spaceID: view.space.id) { $0.knowledgeBricks = false }
+            view.read()
+            harness.waitUntil("the switch off") { view.bricks?.serves == false }
+            XCTAssertTrue(says("They get none of this space’s bricks"))
         }
     }
 

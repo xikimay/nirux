@@ -107,6 +107,7 @@ extension KnowledgeView {
             heading("Agents")
             let opening = "get it when they open \(Self.list(brick.scope.paths))\(brick.macOS == nil ? "" : ", until the next macOS")."
             switch card {
+            case _ where !bricks.serves: paragraph("They get none of this space’s bricks: its switch is off (Space Settings › Defaults).")
             case .brick(_, _, .open): paragraph("They " + opening)
             case .brick(_, _, .closed): paragraph("They no longer get it.")
             case .brick: paragraph("None gets it for now. Once it holds again, they " + opening)

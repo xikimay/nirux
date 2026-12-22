@@ -76,7 +76,7 @@ extension NiruxShellView {
             switch self {
             case .validate: "Validated “\(title)”"
             case .dismiss, .dismissFlag: "Dismissed “\(title)”"
-            case .reconfirm: "Agents get “\(title)” again"
+            case .reconfirm: "Confirmed “\(title)”"
             case .retire: "Retired “\(title)”"
             }
         }
@@ -96,7 +96,7 @@ extension NiruxShellView {
                 throw ProjectMemory.WriteError.failed("It changed since: there is nothing to undo.")
             }
             return undone
-        }, selecting: id)
+        }, selecting: id) { [weak self] _ in self?.recheckKnowledge(spaceIDs: [spaceID]) }
     }
 
     /// A proposal is validated only on proofs that still hold.

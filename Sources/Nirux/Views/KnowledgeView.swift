@@ -17,6 +17,9 @@ final class KnowledgeView: NSView, NSSearchFieldDelegate, ShellPlace {
 
     enum Fold { case flags, retired }
 
+    /// Where the last decision stands: written, then read again.
+    private enum Deciding { case no, writing, reading }
+
     /// Where the arrows stop: a brick, or those folded behind a count.
     struct Stop {
         let ids: [String]
@@ -29,8 +32,7 @@ final class KnowledgeView: NSView, NSSearchFieldDelegate, ShellPlace {
     private(set) var selection: Selection
     /// Nil until read.
     private(set) var bricks: Bricks?
-    /// A decision being written: none other is taken meanwhile.
-    private(set) var isDeciding = false
+    private var deciding = Deciding.no
     var stops: [Stop] = []
     private var reading: Task<Void, Never>?
     private var lastSize: NSSize = .zero
@@ -89,6 +91,7 @@ final class KnowledgeView: NSView, NSSearchFieldDelegate, ShellPlace {
 
     private func show(_ bricks: Bricks) {
         self.bricks = bricks
+        if deciding == .reading { deciding = .no }
         if !bricks.knows(selection.id) { selection.id = bricks.first }
         render()
     }
@@ -100,6 +103,9 @@ final class KnowledgeView: NSView, NSSearchFieldDelegate, ShellPlace {
         showsDetail = true
         read(selecting: id)
     }
+
+    /// None other is taken until the last one shows.
+    var isDeciding: Bool { deciding != .no }
 
     var selectedCard: Bricks.Card? { bricks.flatMap { bricks in selection.id.flatMap(bricks.card) } }
 
@@ -156,8 +162,9 @@ final class KnowledgeView: NSView, NSSearchFieldDelegate, ShellPlace {
     /// The user's alone: no agent's tool reaches it.
     func decide(_ decision: NiruxShellView.BrickDecision, on card: Bricks.Card) {
         guard !isDeciding, let shell else { return }
-        isDeciding = true
+        deciding = .writing
         render()
+        takeFocus()
         let (undo, spaceID) = (selection.undo, space.id)
         shell.decideBrick(decision, card.id, inSpace: spaceID) { [weak self, weak shell] result in
             guard let shell else { return }
@@ -170,8 +177,7 @@ final class KnowledgeView: NSView, NSSearchFieldDelegate, ShellPlace {
                 // ⌘Z may have taken it back before the click.
                 shell.presentUndo(done) { if undo.undoActionName == done { undo.undo() } }
             }
-            self?.isDeciding = false
-            self?.takeFocus()
+            self?.deciding = .reading
         }
     }
 
