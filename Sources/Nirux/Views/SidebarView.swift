@@ -134,9 +134,9 @@ final class SidebarView: NSView {
     /// (`showInactiveSection`).
     var onShowArchived: (() -> Void)?
     var onOpenProduct: (() -> Void)?
-    var onOpenKnowledge: (() -> Void)?
     /// The rail's Board.
     var onOpenBoard: (() -> Void)?
+    var onOpenKnowledge: (() -> Void)?
     /// A click on an amber rail icon: (task id, its icon). True when the
     /// shell shows its request there; false, the click goes to the task.
     var onRailRequest: ((String, NSView) -> Bool)?
