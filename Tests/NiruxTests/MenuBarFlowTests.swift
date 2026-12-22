@@ -425,6 +425,7 @@ extension MenuBarFlowTests {
                 XCTAssertEqual(items.first.map { bar.app.validateMenuItem($0) }, on, "Board, \(note)")
                 XCTAssertEqual(shell.columnPaletteActions().contains { $0.title == "Open Board" }, on, note)
                 XCTAssertEqual(shell.sidebar.navigation.hasBoard, on, note)
+                XCTAssertEqual(shell.sidebar.navigation.hasKnowledge, on && shell.activeProfileID != WorkspaceProfile.defaultID, note)
                 XCTAssertEqual(shell.sidebar.iconRail.boardButton.isHidden, !on, note)
             }
             XCTAssertNil(SpaceDefaultsStore.defaults(forSpace: WorkspaceProfile.defaultID).team)

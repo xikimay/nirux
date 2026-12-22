@@ -352,7 +352,8 @@ final class SidebarGlassRowsTests: XCTestCase {
         workspace.focusedIndex = agent
         shell.relayout(animated: false)
         XCTAssertEqual(
-            shell.sidebar.navigation, SidebarNavigation(boardShown: true, boardAvailable: true, hasHistory: false), "beside the agent, no session yet"
+            shell.sidebar.navigation, SidebarNavigation(boardShown: true, boardAvailable: true, hasKnowledge: false, hasHistory: false),
+            "beside the agent, no session yet"
         )
         XCTAssertTrue(shell.sidebar.iconRail.boardButton.isSelected)
 

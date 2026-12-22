@@ -1010,13 +1010,16 @@ extension NiruxShellView {
     /// both shown. Pressable while a task is open (the Board opens beside
     /// it).
     var sidebarNavigation: SidebarNavigation {
-        sidebarNavigation(hasBoard: showsBoard(inSpace: activeProfileID), hasHistory: hasSessionHistory(inSpace: activeProfileID))
+        sidebarNavigation(
+            hasBoard: showsBoard(inSpace: activeProfileID), hasKnowledge: showsKnowledge(inSpace: activeProfileID),
+            hasHistory: hasSessionHistory(inSpace: activeProfileID)
+        )
     }
 
-    private func sidebarNavigation(hasBoard: Bool, hasHistory: Bool) -> SidebarNavigation {
+    private func sidebarNavigation(hasBoard: Bool, hasKnowledge: Bool, hasHistory: Bool) -> SidebarNavigation {
         var navigation = SidebarNavigation(
             productShown: productRegister != nil, knowledgeShown: knowledgeView != nil, waitingBricks: waitingBrickCount(inSpace: activeProfileID),
-            boardAvailable: false, hasBoard: hasBoard, hasHistory: hasHistory
+            boardAvailable: false, hasBoard: hasBoard, hasKnowledge: hasKnowledge, hasHistory: hasHistory
         )
         guard let workspace = activeWorkspace, !workspace.isClosing else { return navigation }
         navigation.boardAvailable = true
@@ -1030,8 +1033,9 @@ extension NiruxShellView {
     /// The navigator rows follow the columns in view: a Board column
     /// scrolled, resized or moved into or out of view.
     func refreshSidebarNavigation() {
-        // Whether Board and History show reads files: it waits for the next update.
-        let navigation = sidebarNavigation(hasBoard: sidebar.navigation.hasBoard, hasHistory: sidebar.navigation.hasHistory)
+        // Whether Board, Knowledge and History show reads files: it waits for the next update.
+        let shown = sidebar.navigation
+        let navigation = sidebarNavigation(hasBoard: shown.hasBoard, hasKnowledge: shown.hasKnowledge, hasHistory: shown.hasHistory)
         // Each frame of a resize lays the columns out: most change nothing.
         guard navigation != sidebar.navigation else { return }
         sidebar.navigation = navigation

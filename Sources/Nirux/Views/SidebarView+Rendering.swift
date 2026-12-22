@@ -112,7 +112,7 @@ extension SidebarView {
             yOffset = buildProductRow(top: yOffset) - SidebarExpandedMetrics.pickerBottomGap
         }
         if navigation.hasBoard { yOffset = buildBoardRow(top: yOffset) - SidebarExpandedMetrics.pickerBottomGap }
-        if onOpenKnowledge != nil, activeProfile != nil {
+        if navigation.hasKnowledge, onOpenKnowledge != nil, activeProfile != nil {
             yOffset = buildKnowledgeRow(top: yOffset) - SidebarExpandedMetrics.pickerBottomGap
         }
         if !leadInfos.isEmpty || !residentInfos.isEmpty || !sleepers.isEmpty {
@@ -310,7 +310,7 @@ extension SidebarView {
         if hasPicker { height += Metrics.pickerHeight + Metrics.pickerBottomGap }
         if onOpenProduct != nil, hasPicker { height += Metrics.navigatorRowHeight + Metrics.pickerBottomGap }
         if navigation.hasBoard { height += Metrics.navigatorRowHeight + Metrics.pickerBottomGap }
-        if onOpenKnowledge != nil, hasPicker { height += Metrics.navigatorRowHeight + Metrics.pickerBottomGap }
+        if navigation.hasKnowledge, onOpenKnowledge != nil, hasPicker { height += Metrics.navigatorRowHeight + Metrics.pickerBottomGap }
         height += historyRowSpace
         if !doneYesterday.isEmpty {
             height += Metrics.navigatorRowHeight + Metrics.workspaceGap + planRowsHeight(completedRows, width: width)

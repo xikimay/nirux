@@ -150,6 +150,19 @@ final class KnowledgePlaceTests: XCTestCase {
         }
     }
 
+    private func clickKnowledgeRow(in harness: UIFlowHarness) throws {
+        let sidebar = harness.shell.sidebar
+        if !harness.shell.isSidebarExpanded { harness.shell.toggleSidebar() }
+        func row() -> NSRect? { sidebar.hitAreas.first { if case .knowledge = $0.region { true } else { false } }?.frame }
+        harness.waitUntil("the row") { row() != nil }
+        let frame = try XCTUnwrap(row())
+        sidebar.mouseDown(with: try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: sidebar.contentDocumentView.convert(NSPoint(x: frame.midX, y: frame.midY), to: nil), modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: harness.window.windowNumber, context: nil,
+            eventNumber: 0, clickCount: 1, pressure: 1
+        )))
+    }
+
     /// One place at a time over the columns, gone with the task it covered;
     /// Knowledge opens again where it was left.
     func testOnePlaceAtATime() throws {
@@ -164,7 +177,7 @@ final class KnowledgePlaceTests: XCTestCase {
             XCTAssertNil(shell.knowledgeView)
             XCTAssertNil(view.superview)
             XCTAssertNotNil(shell.productRegister)
-            shell.showKnowledge()
+            try clickKnowledgeRow(in: harness)
             XCTAssertNil(shell.productRegister)
             harness.waitUntil("the brick left") { shell.knowledgeView?.selectedCard?.id == bricks[1].id }
 

@@ -894,7 +894,7 @@ enum SidebarTurnAnswer: String, Hashable {
 /// 3.4b): the Board row reads open while the space's Board column shows on
 /// screen; it can't be pressed while no task is open (the Board opens
 /// beside one). Board and History show once they have something
-/// (`NiruxShellView.showsBoard`, `hasSessionHistory`).
+/// (`NiruxShellView.showsBoard`, `showsKnowledge`, `hasSessionHistory`).
 struct SidebarNavigation: Hashable {
     var productShown = false
     var knowledgeShown = false
@@ -903,6 +903,7 @@ struct SidebarNavigation: Hashable {
     var boardShown = false
     var boardAvailable = true
     var hasBoard = true
+    var hasKnowledge = true
     var hasHistory = true
 
     /// The Board's tooltip, on the row and on the folded rail's button.

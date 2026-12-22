@@ -154,11 +154,11 @@ extension KnowledgeView {
 
     private func drawEmpty(width: CGFloat, top: CGFloat) -> CGFloat {
         let page = list.page
-        let hasTeam = shell?.hasTeam(inSpace: space.id) == true
+        let mayHaveSome = shell?.showsKnowledge(inSpace: space.id) == true
         page.label("Nothing to validate", NSRect(x: 20, y: top + 60, width: width - 40, height: 22), font: Theme.Font.display, alignment: .center)
-        let text = hasTeam ? "A fact the Lead proves about your code waits here for you." : "Only a Lead proposes bricks, and this space has none."
+        let text = mayHaveSome ? "A fact the Lead proves about your code waits here for you." : "Only a Lead proposes bricks, and this space has none."
         page.label(text, NSRect(x: 20, y: top + 90, width: width - 40, height: 40), color: Theme.Color.textSecondary, alignment: .center, wrap: true)
-        if !hasTeam {
+        if !mayHaveSome, NiruxShellView.spaceCanHaveLead(space.id) {
             page.button("Space Settings…", NSRect(x: floor((width - 130) / 2), y: top + 124, width: 130, height: 24), kind: .secondary) { [weak self] in
                 guard let self else { return }
                 shell?.showSpaceSettings(profileID: space.id)
