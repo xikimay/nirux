@@ -39,6 +39,41 @@ final class SidebarTaskRowTests: XCTestCase {
         )
     }
 
+    func testBlockedStatusDisclosesTheWholeCauseAndOpensOnlyOnExplicitAction() throws {
+        let cause = String(repeating: "A maintainer has to add this repository to the queue. ", count: 6) + "\nThen retry."
+        let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 240, height: 600))
+        sidebar.isExpanded = true
+        var opened: [Int] = []
+        sidebar.onWorkspaceClicked = { opened.append($0) }
+        func show(active: Bool) {
+            sidebar.update(profiles: [], workspaces: [workspace([column()], isActive: active, blocker: cause)])
+        }
+        func disclosure() throws -> SidebarSectionToggleView {
+            try XCTUnwrap(sidebar.contentDocumentView.subviews.compactMap { $0 as? SidebarSectionToggleView }
+                .first { $0.accessibilityLabel()?.contains("Blocked") == true })
+        }
+        show(active: false)
+        let short = try XCTUnwrap(sidebar.builtRows().first).frame.height
+        XCTAssertTrue(try disclosure().accessibilityPerformPress())
+        XCTAssertTrue(opened.isEmpty)
+        let views = sidebar.contentDocumentView.subviews
+        let full = try XCTUnwrap(views.compactMap { $0 as? NSTextField }.first { $0.stringValue == cause })
+        let cell = try XCTUnwrap(full.cell)
+        XCTAssertLessThanOrEqual(cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: full.frame.width, height: 10000)).height,
+                                 full.frame.height + 1)
+        XCTAssertGreaterThan(full.frame.height, 4 * SidebarExpandedMetrics.statusRowHeight)
+        let action = try XCTUnwrap(views.compactMap { $0 as? SidebarButton }.first)
+        XCTAssertLessThan(action.frame.maxY, full.frame.minY)
+        action.performClick(nil)
+        XCTAssertEqual(opened, [4])
+        show(active: true)
+        XCTAssertTrue(sidebar.contentDocumentView.subviews.contains { ($0 as? NSTextField)?.stringValue == cause })
+        XCTAssertFalse(sidebar.contentDocumentView.subviews.contains { $0 is SidebarButton })
+        XCTAssertTrue(try disclosure().accessibilityPerformPress())
+        show(active: false)
+        XCTAssertEqual(try XCTUnwrap(sidebar.builtRows().first).frame.height, short)
+    }
+
     private func status(_ info: WorkspaceInfo) -> String { info.rowSummary.status.text }
 
     /// Needs you, then broken, then the parent's question, then work, then

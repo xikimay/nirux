@@ -204,7 +204,7 @@ extension WorkspaceInfo {
     /// isn't on screen, isn't amber or red (its dot), asks nothing, isn't
     /// going in circles or quiet, and has nothing under its line.
     func fitsOnOneLine(_ summary: SidebarRowSummary) -> Bool {
-        guard isQuietOffScreen, circlingColumn == nil, !columns.contains(where: { $0.quietFor != nil }),
+        guard summary.mark != .blocked, isQuietOffScreen, circlingColumn == nil, !columns.contains(where: { $0.quietFor != nil }),
               !featureDot(summary).wantsAttention, cardActions(summary).isEmpty
         else { return false }
         if case .missionQuestion = summary.status.action { return false }

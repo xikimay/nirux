@@ -37,7 +37,7 @@ final class NiruxShellView: NSView {
     var productCheck: ProductEvidence.Check = ProductEvidence.check
     var productReads: Set<String> = []
     var nextProductRead: Date = .distantPast
-    var productPulls: [String: [String: [SessionPullRequests.Task]]] = [:]
+    var productPulls: [String: ProductPullIndex] = [:]
     var productRegister: ProductRegisterView?
     var productSelections: [String: ProductRegisterView.Selection] = [:]
     /// The space as a plan, while it shows (NiruxShellView+SpacePlan); the
@@ -612,6 +612,12 @@ final class NiruxShellView: NSView {
             return takeTaskOutOfFeature(workspaceID, inSpace: activeProfileID)
         }
         sidebar.onShowArchived = { [weak self] in self?.showArchivedTasks() }
+        sidebar.shortcuts.onOpen = { [weak self] request in
+            self?.beginRequestWalk()
+            self?.goToRequest(request)
+            self?.sidebar.revealActiveRow()
+        }
+        sidebar.onOpenProductPulls = { [weak self] reference in self?.showProductPullRequests(reference) }
         sidebar.onOpenProduct = { [weak self] in self?.showProductRegister() }
         sidebar.onOpenBoard = { [weak self] in self?.openProjectBoard() }
         sidebar.onShowHistory = { [weak self] in self?.showSessionHistory() }

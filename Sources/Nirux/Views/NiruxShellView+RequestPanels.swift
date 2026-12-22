@@ -111,8 +111,7 @@ extension NiruxShellView {
         callout.show(request, othersWaiting: requestsState.requests.count - 1)
         requestsState.calloutTaskID = taskID
         requestsState.calloutRequestID = request.id
-        requestsState.inboxWalk = quickSwitch.walk(from: activeWorkspace.flatMap { $0.columns[safe: $0.focusedIndex] }?.id)
-        requestsState.inboxPlan = nil
+        beginRequestWalk()
         requestsState.calloutAnchor = anchor
         followCalloutAnchor(anchor)
         requestsState.calloutPanel?.show(frame: calloutFrame(for: callout, anchor: anchor, in: window), over: window, responder: callout)
@@ -244,6 +243,11 @@ extension NiruxShellView {
         default:
             break
         }
+    }
+
+    func beginRequestWalk() {
+        requestsState.inboxWalk = quickSwitch.walk(from: activeWorkspace.flatMap { $0.columns[safe: $0.focusedIndex] }?.id)
+        requestsState.inboxPlan = nil
     }
 
     /// "Open task", ⌘J over the inbox: the column that asks, the panels

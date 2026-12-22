@@ -17,6 +17,7 @@ extension SidebarView {
             rebuildSkippedDuringDrag = true
             return
         }
+        defer { updateShortcuts() }
         let disclosureHadFocus = finishedDisclosure != nil && window?.firstResponder === finishedDisclosure
         let closeHadFocus = finishedCloseButton != nil && window?.firstResponder === finishedCloseButton
         defer {
@@ -56,10 +57,10 @@ extension SidebarView {
 
         // The space's Lead, then its residents, go above the Tasks header
         // (docs/design/spaces.md).
-        let leadInfos = self.leadInfos
+        var leadInfos = self.leadInfos
         let sleepers = groupedSleepers
         groupedSleeperIDs = Set(sleepers.map(\.id))
-        let residentInfos = self.residentInfos.filter { !groupedSleeperIDs.contains($0.id) }
+        var residentInfos = self.residentInfos.filter { !groupedSleeperIDs.contains($0.id) }
         var planned = planRows(activeTaskInfos, leadRow: !leadInfos.isEmpty)
         let finished = Self.finishedSplit(planned.tasks, isUnfolded: showsFinished)
         planned.tasks = finished.kept
@@ -67,14 +68,24 @@ extension SidebarView {
         let finishedCount = finishedIDs.count
         let holdingWork = finished.finished.count { row in if case .workspace(let info) = row { info.workLeft != nil } else { false } }
         if finishedCount == 0 { showsFinished = false }
-        let shownFinished = showsFinished ? finished.finished : []
+        var shownFinished = showsFinished ? finished.finished : []
         inFeatureIDs = planned.inFeature
         let inactiveInfos = displayedWorkspaceInfos.filter { $0.isInactive }
-        let listedInactiveInfos = inactiveInfos.filter(listsWorkspace)
+        var listedInactiveInfos = inactiveInfos.filter(listsWorkspace)
         let activeProfile = lastProfiles.first(where: { $0.isActive })
+        let hasProduct = onOpenProduct != nil && activeProfile != nil
+        if !hasProduct {
+            var fallback = SidebarPullWarnings()
+            leadInfos = leadInfos.map { fallback.markFirst($0) }
+            residentInfos = residentInfos.map { fallback.markFirst($0) }
+            planned.tasks = planned.tasks.map { fallback.markFirst($0) }
+            planned.plan = planned.plan.map { fallback.markFirst($0) }
+            shownFinished = shownFinished.map { fallback.markFirst($0) }
+            listedInactiveInfos = listedInactiveInfos.map { fallback.markFirst($0) }
+        }
         let catchUpHeight = catchUp.map { SidebarCatchUpCardRenderer.height(of: $0) + SidebarCatchUpCardRenderer.Metrics.gapBelow } ?? 0
         // At the width the clip shows for the list's height.
-        let fitted = contentScrollView.documentWidth(frameSize: bounds.size) { width in
+        let fitted = contentScrollView.documentWidth(frameSize: listFrame.size) { width in
             let archived = archivedListHeight(listedInactiveInfos, width: width)
             let height = expandedContentHeight(
                 hasPicker: activeProfile != nil,
@@ -100,7 +111,7 @@ extension SidebarView {
         let offered = reusableCards.count
         let onboardingCard = preparedOnboardingCard()
 
-        let docHeight = max(bounds.height, contentH)
+        let docHeight = max(listFrame.height, contentH)
         contentDocumentView.frame = NSRect(x: 0, y: 0, width: listWidth, height: docHeight)
 
         var yOffset = docHeight - SidebarExpandedMetrics.topPadding
@@ -108,7 +119,7 @@ extension SidebarView {
             yOffset = buildSpacePicker(activeProfile, top: yOffset)
             yOffset -= SidebarExpandedMetrics.pickerBottomGap
         }
-        if onOpenProduct != nil, activeProfile != nil {
+        if hasProduct {
             yOffset = buildProductRow(top: yOffset) - SidebarExpandedMetrics.pickerBottomGap
         }
         if navigation.hasBoard { yOffset = buildBoardRow(top: yOffset) - SidebarExpandedMetrics.pickerBottomGap }
@@ -460,6 +471,26 @@ extension SidebarView {
         lastInfos.first(where: { $0.isActive })?.index ?? -1
     }
 
+    func updateShortcuts() {
+        guard isExpanded else { return }
+        let active = lastInfos.first(where: { $0.isActive })
+        let frame = active.flatMap { workspaceFrame(for: $0.index) }
+        let visible = frame.map { visibleList.contains($0) } ?? false
+        shortcuts.update(in: bounds, active: visible ? nil : active?.title)
+    }
+
+    func revealActiveRow() {
+        guard let frame = workspaceFrame(for: activeWorkspaceIndex) else { return }
+        scrollToRow(frame)
+        updateShortcuts()
+    }
+
+    func scrollToRow(_ frame: NSRect) {
+        let height = min(frame.height, visibleList.height)
+        let target = NSRect(x: frame.minX, y: frame.maxY - height, width: frame.width, height: height)
+        contentDocumentView.scrollToVisible(target)
+    }
+
     private func workspaceFrame(for index: Int) -> NSRect? {
         hitAreas.first { area in
             if case .workspace(let workspaceIndex) = area.region {
@@ -767,7 +798,13 @@ extension SidebarView {
     private func buildProductRow(top: CGFloat) -> CGFloat {
         typealias Metrics = SidebarExpandedMetrics
         let inset = Metrics.workspaceInsetX
-        let frame = NSRect(x: inset, y: top - Metrics.navigatorRowHeight, width: listWidth - inset * 2, height: Metrics.navigatorRowHeight)
+        var frame = NSRect(x: inset, y: top - Metrics.navigatorRowHeight, width: listWidth - inset * 2, height: Metrics.navigatorRowHeight)
+        if let badge = pullWarningButton(productWarnings) {
+            let width = min(max(0, frame.width / 2), ceil(badge.attributedTitle.size().width) + 18)
+            badge.frame = NSRect(x: frame.maxX - width, y: frame.midY - 11, width: width, height: 22)
+            addExpandedView(badge)
+            frame.size.width -= width + Theme.Space.xs
+        }
         productRowHoverView = buildNavigatorRow(
             title: "Product", symbol: "square.stack.3d.up", frame: frame, region: .product,
             color: navigation.productShown ? Theme.SidebarColor.accent : Theme.SidebarColor.textSecondary,
@@ -964,6 +1001,11 @@ extension SidebarView {
                 now: now,
                 date: date,
                 onOpenPulls: { [weak self, id = workspace.id] in self?.openSessionPulls(id) },
+                onToggleBlock: { [weak self, id = workspace.id] in self?.toggleBlock(id) },
+                onOpenTask: { [weak self, id = workspace.id] in
+                    guard let self, let index = lastInfos.first(where: { $0.id == id })?.index else { return }
+                    onWorkspaceClicked?(index)
+                },
                 onCheckStep: { [weak self] in self?.onCheckPlanLine?($0) }
             ).render()
             result.views.forEach(addExpandedView)

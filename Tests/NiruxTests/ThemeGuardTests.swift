@@ -41,7 +41,7 @@ final class ThemeGuardTests: XCTestCase {
         "Views/AgentCharacterView.swift", "Views/BoardStagesLineView.swift", "Views/BoardStagesMergedView.swift", "Views/CloudTaskOverlay.swift", "Views/ColumnHeaderView.swift",
         "Views/CountBadge.swift", "Views/IconRail.swift", "Views/ProductRegisterView+Evidence.swift", "Views/SidebarApprovalBlockRenderer.swift",
         "Views/SidebarCardLayout.swift", "Views/SidebarCatchUp.swift", "Views/SidebarFeatureDots.swift", "Views/SidebarPlanRowRenderer.swift",
-        "Views/SidebarRenderer.swift",
+        "Views/SidebarRenderer.swift", "Views/SidebarShortcuts.swift",
         "Views/SidebarView+Rendering.swift", "Views/SidebarWorkspaceCardRenderer.swift", "Views/StateIcon.swift",
         "Views/WaitingTaskView.swift"
     ]

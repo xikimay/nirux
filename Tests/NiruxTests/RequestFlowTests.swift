@@ -28,6 +28,52 @@ final class RequestFlowTests: XCTestCase {
         return (here, there)
     }
 
+    func testSidebarOpensEachWaitIncludingTheOneOnScreenExactlyOnce() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let (here, there) = try self.prepare(harness)
+            if !shell.isSidebarExpanded { shell.toggleSidebar() }
+            let shown = try XCTUnwrap(here.columns.first)
+            let other = try XCTUnwrap(there.columns.first)
+            let sidebar = shell.sidebar
+            let shortcuts = sidebar.shortcuts
+            shell.quickSwitch.agentWait = { column, _, _, _ in
+                if column === shown { return AgentWait(reason: .question("Ship?"), since: 1) }
+                if column === other { return AgentWait(reason: .permission(tool: "Bash", summary: "npm test"), since: 2) }
+                return nil
+            }
+            shell.updateSidebar()
+            harness.waitUntil("sidebar opens") { sidebar.isExpanded }
+            XCTAssertEqual(shortcuts.requests.map(\.columnID), [shown.id, other.id])
+            XCTAssertEqual(shell.requestsState.requests.map(\.columnID), [other.id])
+            let order = sidebar.lastInfos.map(\.id)
+            var plan = Plan()
+            try plan.add(Plan.Line(id: "feature", kind: .feature, title: "Export", by: .user, at: 1), to: .top)
+            try plan.add(Plan.Line(id: "session", kind: .session, title: "There", by: .lead, at: 1,
+                                   workspaceID: there.id), to: .under("feature"))
+            sidebar.plan = plan
+            sidebar.renderNow()
+            if !sidebar.foldedFeatures.contains("feature") { sidebar.toggleFeature("feature") }
+            XCTAssertTrue(sidebar.foldedFeatures.contains("feature"))
+            XCTAssertEqual(shortcuts.requestButton.accessibilityLabel(), "2 requests")
+            sidebar.onPermissionDecision = { _, _, _, _ in XCTFail("Opening a request cannot answer it") }
+            XCTAssertTrue(shortcuts.requestButton.accessibilityPerformPress())
+            let list = try XCTUnwrap(shortcuts.list.documentView)
+            let button = try XCTUnwrap(list.subviews.last as? NSButton)
+            XCTAssertTrue(button.accessibilityLabel()?.contains("npm test") == true)
+            button.performClick(nil)
+            XCTAssertIdentical(shell.activeWorkspace, there)
+            XCTAssertTrue(shortcuts.list.isHidden)
+            shell.updateSidebar()
+            XCTAssertEqual(shortcuts.requests.count, 2)
+            XCTAssertEqual(shell.requestsState.requests.map(\.columnID), [shown.id])
+            shell.quickSwitch.agentWait = { _, _, _, _ in nil }
+            shell.updateSidebar()
+            XCTAssertTrue(shortcuts.requestButton.isHidden)
+            XCTAssertEqual(sidebar.lastInfos.map(\.id), order)
+        }
+    }
+
     private func fold(_ shell: NiruxShellView) {
         if shell.isSidebarExpanded { shell.toggleSidebar() }
         XCTAssertFalse(shell.sidebar.isExpanded)
