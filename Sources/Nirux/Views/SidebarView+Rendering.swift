@@ -493,7 +493,7 @@ extension SidebarView {
 
         var maxX = frame.maxX - Metrics.cardPaddingX
         let chevron = SidebarImageView(image: SidebarRenderer.symbol(
-            Theme.Symbol.spacePicker, color: Theme.Color.textSecondary, pointSize: 11
+            Theme.Symbol.spacePicker, color: Theme.SidebarColor.textSecondary, pointSize: 11
         ))
         chevron.frame = NSRect(x: maxX - 12, y: frame.midY - 7, width: 12, height: 14)
         chevron.setAccessibilityElement(false)
@@ -504,7 +504,7 @@ extension SidebarView {
         if !waitingElsewhere.isEmpty {
             let amber = SidebarBackgroundView(frame: NSRect(x: maxX - 7, y: frame.midY - 3.5, width: 7, height: 7))
             amber.wantsLayer = true
-            amber.layer?.backgroundColor = Theme.Color.waiting.cgColor
+            amber.layer?.backgroundColor = Theme.SidebarColor.waiting.cgColor
             amber.layer?.cornerRadius = 3.5
             addExpandedView(amber)
             maxX = amber.frame.minX - Theme.Space.sm
@@ -513,7 +513,7 @@ extension SidebarView {
             weekTokens > 0 ? "Spent over the last 7 days: \(UsageText.tokens(weekTokens)) tokens, \(UsageText.unitNote)" : nil
         }
         if let weekTokens = profile.weekTokens, spentNote != nil {
-            let spent = textLabel(UsageText.tokens(weekTokens), font: Theme.Font.captionDigits, color: Theme.Color.textTertiary)
+            let spent = textLabel(UsageText.tokens(weekTokens), font: Theme.Font.captionDigits, color: Theme.SidebarColor.textTertiary)
             spent.setAccessibilityElement(false)
             let size = spent.fittingSize
             spent.frame = NSRect(x: maxX - size.width, y: frame.midY - ceil(size.height) / 2, width: size.width, height: ceil(size.height))
@@ -566,7 +566,7 @@ extension SidebarView {
     }
 
     static func profileColor(hex: String) -> NSColor {
-        NSColor.niruxColor(hex: hex) ?? Theme.Color.accent
+        NSColor.niruxColor(hex: hex) ?? Theme.SidebarColor.accent
     }
 
     // MARK: - Tasks
@@ -577,7 +577,7 @@ extension SidebarView {
         typealias Metrics = SidebarExpandedMetrics
         let rowY = top - Metrics.tasksHeaderHeight
         let x = Metrics.workspaceInsetX + Metrics.cardPaddingX
-        let label = textLabel("Tasks", font: Theme.Font.captionEmphasized, color: Theme.Color.textTertiary)
+        let label = textLabel("Tasks", font: Theme.Font.captionEmphasized, color: Theme.SidebarColor.textTertiary)
         let labelHeight = ceil(label.fittingSize.height)
         label.frame = NSRect(x: x, y: rowY + (Metrics.tasksHeaderHeight - labelHeight) / 2, width: 120, height: labelHeight)
         label.setAccessibilityRole(.staticText)
@@ -588,7 +588,7 @@ extension SidebarView {
             x: listWidth - Metrics.workspaceInsetX - Metrics.cardPaddingX + (Theme.Space.xs + 2) - size,
             y: rowY + (Metrics.tasksHeaderHeight - size) / 2, width: size, height: size
         )
-        let button = SidebarBadgeView(text: "", textColor: Theme.Color.textSecondary, fillColor: .clear, font: Theme.Font.caption)
+        let button = SidebarBadgeView(text: "", textColor: Theme.SidebarColor.textSecondary, fillColor: .clear, font: Theme.Font.caption)
         button.symbolName = Theme.Symbol.add
         button.hoverTextColor = Theme.Color.textPrimary
         button.hoverFillColor = Theme.Color.fillPressed
@@ -700,7 +700,7 @@ extension SidebarView {
                            width: listWidth - 2 * Metrics.workspaceInsetX, height: Metrics.navigatorRowHeight)
         let title = "Done Yesterday · \(doneYesterday.count)"
         let row = buildNavigatorRow(title: title, symbol: showsDoneYesterday ? "chevron.down" : "chevron.right", frame: frame,
-                                    region: .doneYesterday, color: Theme.Color.textSecondary, label: title,
+                                    region: .doneYesterday, color: Theme.SidebarColor.textSecondary, label: title,
                                     press: { [weak self] in self?.toggleDoneYesterday() })
         row.control.setAccessibilityExpanded(showsDoneYesterday)
         return buildPlanRows(completedRows, yOffset: frame.minY - Metrics.workspaceGap).bottomY
@@ -721,7 +721,7 @@ extension SidebarView {
         let rowArea = hitAreas.count
         let row = buildNavigatorRow(
             title: title, symbol: showsFinished ? "chevron.down" : "chevron.right", frame: frame, region: .finishedToggle,
-            color: Theme.Color.textSecondary, label: title,
+            color: Theme.SidebarColor.textSecondary, label: title,
             tip: "Merged, closed, or its result sent, and quiet for a day. Organize › \(Self.keepInTasksTitle) takes one back.",
             trailing: Self.closeFinishedTitle, press: { [weak self] in self?.toggleFinished() }
         )
@@ -735,7 +735,7 @@ extension SidebarView {
             let button = FinishedCloseButton(title: Self.closeFinishedTitle, target: self, action: #selector(pressFinishedClose))
             button.isBordered = false
             button.font = close.font
-            button.contentTintColor = Theme.Color.textSecondary
+            button.contentTintColor = Theme.SidebarColor.textSecondary
             button.setAccessibilityLabel("Close finished tasks")
             button.frame = close.frame.insetBy(dx: -6, dy: -4)
             close.removeFromSuperview()
@@ -752,7 +752,7 @@ extension SidebarView {
     private func buildArchivedRow(count: Int, frame: NSRect) {
         let row = buildNavigatorRow(
             title: Self.archivedTitle, symbol: Theme.Symbol.inactiveWorkspaces, frame: frame, region: .archivedToggle,
-            color: Theme.Color.textSecondary, label: "\(Self.archivedTitle), \(count)", trailing: "\(count)",
+            color: Theme.SidebarColor.textSecondary, label: "\(Self.archivedTitle), \(count)", trailing: "\(count)",
             press: { [weak self] in self?.toggleInactiveSection() }
         )
         row.control.setAccessibilityExpanded(!isInactiveSectionCollapsed)
@@ -770,7 +770,7 @@ extension SidebarView {
         let frame = NSRect(x: inset, y: top - Metrics.navigatorRowHeight, width: listWidth - inset * 2, height: Metrics.navigatorRowHeight)
         productRowHoverView = buildNavigatorRow(
             title: "Product", symbol: "square.stack.3d.up", frame: frame, region: .product,
-            color: navigation.productShown ? Theme.Color.accent : Theme.Color.textSecondary,
+            color: navigation.productShown ? Theme.SidebarColor.accent : Theme.SidebarColor.textSecondary,
             label: navigation.productShown ? "Product, open" : "Product", tip: "Product (\(NiruxShortcuts.product.chord.display))",
             press: { [weak self] in self?.onOpenProduct?() }
         ).hover
@@ -790,8 +790,8 @@ extension SidebarView {
         let available = navigation.boardAvailable
         boardRowHoverView = buildNavigatorRow(
             title: Self.boardTitle, symbol: Theme.Symbol.projectBoard, frame: frame, region: .board,
-            color: available ? (shown ? Theme.Color.textPrimary : Theme.Color.textSecondary) : Theme.Color.textDisabled,
-            iconColor: available && shown ? Theme.Color.accent : nil,
+            color: available ? (shown ? Theme.Color.textPrimary : Theme.SidebarColor.textSecondary) : Theme.Color.textDisabled,
+            iconColor: available && shown ? Theme.SidebarColor.accent : nil,
             label: shown ? "\(Self.boardTitle), open" : Self.boardTitle, tip: navigation.boardTip,
             press: available ? { [weak self] in self?.onOpenBoard?() } : nil
         ).hover
@@ -811,7 +811,7 @@ extension SidebarView {
         let frame = NSRect(x: inset, y: Metrics.bottomPadding, width: listWidth - inset * 2, height: Metrics.navigatorRowHeight)
         historyRowHoverView = buildNavigatorRow(
             title: Self.historyTitle, symbol: Theme.Symbol.sessionHistory, frame: frame, region: .history,
-            color: Theme.Color.textSecondary, label: Self.historyTitle, tip: "Session History",
+            color: Theme.SidebarColor.textSecondary, label: Self.historyTitle, tip: "Session History",
             press: { [weak self] in self?.onShowHistory?() }
         ).hover
     }
@@ -963,6 +963,7 @@ extension SidebarView {
                 glassPlace: glassPlace,
                 now: now,
                 date: date,
+                onOpenPulls: { [weak self, id = workspace.id] in self?.openSessionPulls(id) },
                 onCheckStep: { [weak self] in self?.onCheckPlanLine?($0) }
             ).render()
             result.views.forEach(addExpandedView)

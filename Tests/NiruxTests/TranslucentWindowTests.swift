@@ -72,7 +72,7 @@ final class TranslucentWindowTests: XCTestCase {
                     let drawn = shell.sidebar.layer?.backgroundColor
                     let state = "\(level), \(expanded ? "unfolded" : "folded"), macOS asks \(asks ? "opaque" : "nothing")"
                     if level.usesGlass && !asks {
-                        XCTAssertEqual(drawn?.alpha, 0, state)
+                        XCTAssertEqual(drawn?.alpha, expanded ? Theme.SidebarColor.backdrop.alphaComponent : 0, state)
                     } else {
                         XCTAssertEqual(drawn, expanded ? opaque.cards : opaque.rail, state)
                     }

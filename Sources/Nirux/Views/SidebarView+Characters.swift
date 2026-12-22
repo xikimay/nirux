@@ -138,7 +138,7 @@ extension SidebarView {
 
         let caption = NSTextField(labelWithString: Self.sleepersCaption(sleepers))
         caption.font = Theme.Font.captionDigits
-        caption.textColor = Theme.Color.textTertiary
+        caption.textColor = Theme.SidebarColor.textTertiary
         caption.lineBreakMode = .byTruncatingTail
         caption.frame = NSRect(
             x: frame.minX + Metrics.sleepersPadding.width, y: frame.minY + Metrics.sleepersPadding.height,
