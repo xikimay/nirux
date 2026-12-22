@@ -4,8 +4,8 @@ import XCTest
 @testable import NiruxPhoneModel
 
 extension PhoneTaskListTests {
-    func testLiveLinkFollowsOneVerifiedPhoneAndTurnUntilAccessIsWithdrawn() async throws {
-        defer { try? FileManager.default.removeItem(at: root) }
+    private func liveLink() async throws -> (TaskList, NiruxCloud.TaskSummary, () throws -> LiveScreenGrant) {
+        addTeardownBlock { [root] in try? FileManager.default.removeItem(at: root) }
         let signer = P256.Signing.PrivateKey()
         let list = try list(device: "dev_synthetic1", key: signer)
         let phone = list.link.phone
@@ -26,7 +26,66 @@ extension PhoneTaskListTests {
         await server.list(.rows([row]))
         await server.serve([id: #"[{"seq":1,"type":"task.created"},{"seq":2,"type":"task.status","data":{"status":"working"}}]"#])
         await list.load()
-        let task = try XCTUnwrap(list.tasks.first)
+        return (list, try XCTUnwrap(list.tasks.first), grant)
+    }
+
+    func testLiveLinkRejectsLateTextAndClearsWhenReconnectingToTheSameTurn() async throws {
+        let (list, task, grant) = try await liveLink()
+        list.screenGrant = try grant()
+        let visit = try XCTUnwrap(list.notes.readings.visit(task.id))
+        let turn = try XCTUnwrap(task.directInterruptV1?.turn)
+        let old = LiveScreenPreview(turn: turn, after: 0, text: "Old")
+        let fresh = LiveScreenPreview(turn: turn, after: 0, text: "Fresh")
+        for fails in [false, true] {
+            var deliveries = [ScreenFeed.Delivery]()
+            let (events, finish) = AsyncStream<Void>.makeStream()
+            let feed = ScreenFeed.live { _, _, _, receive in
+                deliveries.append(receive)
+                if deliveries.count == 1 {
+                    try receive(old)
+                    if fails { throw URLError(.networkConnectionLost) }
+                    return
+                }
+                for await _ in events {}
+            }
+            list.screenFeed = feed
+            let scope = try XCTUnwrap(list.screenScope(for: task, visit: visit))
+            var received = [LiveScreenPreview?]()
+            let reader = Task {
+                await feed.watch(list, task) { value in
+                    received.append(value)
+                    // Probe the disconnect clear synchronously, before the retry can start.
+                    if received.count == 2, value == nil {
+                        try? deliveries[0](old)
+                        try? deliveries[0](nil)
+                    }
+                }
+            }
+            defer {
+                reader.cancel()
+                finish.finish()
+                deliveries.removeAll()
+            }
+            guard try await waitUntil("the second live connection", { deliveries.count == 2 }) else { return }
+            XCTAssertEqual(list.screenScope(for: task, visit: visit), scope)
+            XCTAssertEqual(received, [old, nil])
+            received.removeAll()
+            try deliveries[1](fresh)
+            try? deliveries[0](old)
+            try? deliveries[0](nil)
+            XCTAssertEqual(received, [fresh])
+            received.removeAll()
+            try deliveries[1](nil)
+            try deliveries[1](fresh)
+            XCTAssertEqual(received, [nil, fresh])
+        }
+    }
+
+    func testLiveLinkFollowsOneVerifiedPhoneAndTurnUntilAccessIsWithdrawn() async throws {
+        let (list, task, grant) = try await liveLink()
+        let id = task.id
+        let turn = try XCTUnwrap(task.directInterruptV1?.turn)
+        let target = try XCTUnwrap(task.directMessagesV1?.target)
         let visit = try XCTUnwrap(list.notes.readings.visit(id))
         let live = LiveTask(id: id, journal: list.journal(of: task))
         defer { live.screen.stop() }
