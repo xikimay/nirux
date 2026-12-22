@@ -342,8 +342,12 @@ struct GitHubCLIQueueClient: MergeQueueGitHub {
         case .baseMergeQueue:
             // A `merge_queue` rule, or GraphQL's mergeQueue, which also
             // sees classic branch protection.
-            return parse(call(Self.rulesArguments(repository: repository, branch: settings.baseBranch)),
-                         MergeQueue.parseRulesRequireMergeQueue).flatMap { hasRule in
+            let rules = call(Self.rulesArguments(repository: repository, branch: settings.baseBranch))
+            return parse(rules, MergeQueue.parseRulesRequireMergeQueue).flatMapError { error in
+                guard case .refused(403?, "Upgrade to GitHub Pro or make this repository public to enable this feature.") = error
+                else { return .failure(error) }
+                return .success(false)
+            }.flatMap { hasRule in
                 parse(call(Self.mergeQueueArguments(repository: repository, branch: settings.baseBranch)),
                       MergeQueue.parseMergeQueue).map { .baseMergeQueue(hasRule || $0) }
             }

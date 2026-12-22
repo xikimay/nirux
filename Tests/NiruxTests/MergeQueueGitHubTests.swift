@@ -348,6 +348,38 @@ final class MergeQueueGitHubTests: XCTestCase {
         XCTAssertTrue(gh.forbidden.isEmpty, "\(gh.forbidden)")
     }
 
+    private let planRefusal = "Upgrade to GitHub Pro or make this repository public to enable this feature."
+
+    private func refusingRules(_ message: String) -> ScriptedGH {
+        let gh = ScriptedGH()
+        gh.answer(prefix: GitHubCLIQueueClient.rulesArguments(repository: settings.repository, branch: settings.baseBranch),
+                  status: 1, stdout: #"{"message":"\#(message)","status":"403"}"#,
+                  stderr: "gh: \(message) (HTTP 403)\n")
+        return gh
+    }
+
+    func testPlanWithoutRulesAllowsAnEmptyGraphQLQueue() throws {
+        let gh = refusingRules(planRefusal)
+        gh.answer(prefix: ["api", "graphql"], stdout: #"{"data":{"repository":{"mergeQueue":null}}}"#)
+        let client = GitHubCLIQueueClient(gh: gh.run)
+        XCTAssertEqual(try client.read(.baseMergeQueue, settings: settings).get(), .baseMergeQueue(false))
+    }
+
+    func testPlanWithoutRulesStillDetectsAGraphQLQueue() throws {
+        let gh = refusingRules(planRefusal)
+        gh.answer(prefix: ["api", "graphql"], stdout: #"{"data":{"repository":{"mergeQueue":{"id":"MQ_1"}}}}"#)
+        let client = GitHubCLIQueueClient(gh: gh.run)
+        XCTAssertEqual(try client.read(.baseMergeQueue, settings: settings).get(), .baseMergeQueue(true))
+    }
+
+    func testOtherRulesForbiddenStopsBeforeGraphQL() {
+        let message = "Resource not accessible by integration"
+        let gh = refusingRules(message)
+        let client = GitHubCLIQueueClient(gh: gh.run)
+        XCTAssertEqual(client.read(.baseMergeQueue, settings: settings), .failure(.refused(status: 403, message: message)))
+        XCTAssertTrue(gh.forbidden.isEmpty)
+    }
+
     func testAPrimaryRateLimitAsksWhenItResets() {
         let gh = ScriptedGH()
         gh.answer(prefix: ["api", "graphql"], status: 1,
