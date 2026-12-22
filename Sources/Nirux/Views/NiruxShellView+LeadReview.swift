@@ -9,6 +9,12 @@ extension NiruxShellView {
         return LeadReview(brokenProofs: bricks.broken.count, bricks: bricks.proposed.count, rules: pendingRuleProposals(inSpace: spaceID).count)
     }
 
+    /// Broken proofs and proposals: the count on the Knowledge row.
+    func waitingBrickCount(inSpace spaceID: String) -> Int {
+        let bricks = waitingBricks(inSpace: spaceID)
+        return bricks.broken.count + bricks.proposed.count
+    }
+
     private func waitingBricks(inSpace spaceID: String) -> KnowledgeStore.Loaded.Waiting {
         if let known = waitingBricks[spaceID] { return known }
         let read = readWaitingBricks(inSpace: spaceID) ?? .init()
@@ -46,14 +52,11 @@ extension NiruxShellView {
         return menu
     }
 
-    /// Space Memory on the oldest of the `bricks` that wait.
+    /// Knowledge on the oldest of the `bricks` that wait.
     private func showFirstBrick(_ bricks: KeyPath<KnowledgeStore.Loaded.Waiting, [String]>, inSpace spaceID: String) {
         // Decided meanwhile from another window: read the files again.
         showWaitingBricks(readWaitingBricks(inSpace: spaceID), inSpace: spaceID)
-        guard let id = waitingBricks(inSpace: spaceID)[keyPath: bricks].first else { return }
-        showProjectMemory(profileID: spaceID)
-        guard let settings = spaceSettings, settings.spaceID == spaceID else { return }
-        if let memory = projectMemoryPanel, memory.shows(in: settings.memoryHost), memory.isBusy { return refuseForMemory(in: settings) }
-        settings.memoryBrickID = id
+        guard spaceID == activeProfileID, let id = waitingBricks(inSpace: spaceID)[keyPath: bricks].first else { return }
+        showKnowledge(selecting: id)
     }
 }

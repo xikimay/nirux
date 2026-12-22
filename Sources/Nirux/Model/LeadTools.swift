@@ -347,8 +347,8 @@ enum LeadTools {
                     rechecks without a model. Not for what the code or a document already says clearly, nor for \
                     discipline (tests, waits, diagnostics), which belongs to review. Nirux checks each proof at the \
                     base branch's tip now and refuses one that doesn't hold; without a file, text, test or page \
-                    proof the brick expires 90 days after it is validated. The user validates it in Space Settings › \
-                    Memory; at most \(KnowledgeStore.maxPending) wait and \(KnowledgeStore.maxBricks) stand per space. \
+                    proof the brick expires 90 days after it is validated. The user validates it in \
+                    Knowledge; at most \(KnowledgeStore.maxPending) wait and \(KnowledgeStore.maxBricks) stand per space. \
                     A validated brick reaches an agent when it reads or edits a file under its paths, once per session.
                     """,
                 properties: [

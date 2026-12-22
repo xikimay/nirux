@@ -4,7 +4,7 @@ import Foundation
 /// space's knowledge or the agent's environment
 /// (docs/design/knowledge-bricks.md, "Flags"), written by the MCP server
 /// itself to `knowledge/flags.jsonl`. It changes no brick:
-/// the user reads it in Space Memory, and an error or contradiction on a
+/// the user reads it in Knowledge, and an error or contradiction on a
 /// brick from two tasks makes it suspect.
 enum FlagKnowledgeTool {
     static let name = "flag_knowledge"
@@ -22,7 +22,7 @@ enum FlagKnowledgeTool {
                 needed a fact it didn't have and found it the hard way. Name the brick (b-…) when one is concerned. Or \
                 flag what in your environment got in your way and isn't your task's to fix: "environment", with no brick \
                 (a tool missing or broken, a setup step that fails, a sign-in that expired, a test that already fails on \
-                the base branch). A flag changes nothing and nobody answers it: the user sees it in Space Memory and decides, \
+                the base branch). A flag changes nothing and nobody answers it: the user sees it in Knowledge and decides, \
                 and a Lead's daily pass reads the environment ones. When you can't go on without it, ask instead of \
                 flagging. Not for bugs in your task's code, nor for the user's instructions. One line each, no secrets, \
                 keys or personal details. Then go on with your task.
@@ -82,9 +82,9 @@ enum FlagKnowledgeTool {
             return refused("Nirux couldn't record the flag: \(error.localizedDescription)")
         }
         let told = kind == .environment
-            ? "Flagged. Nobody is told now: the user sees it in Space Memory, a Lead in its daily pass. Say it in your result too when it "
+            ? "Flagged. Nobody is told now: the user sees it in Knowledge, a Lead in its daily pass. Say it in your result too when it "
                 + "changed what you could do, then go on with your task."
-            : "Flagged for the user, who sees it in Space Memory. It changes no brick: go on with your task."
+            : "Flagged for the user, who sees it in Knowledge. It changes no brick: go on with your task."
         return .init(text: told, isError: false)
     }
 }

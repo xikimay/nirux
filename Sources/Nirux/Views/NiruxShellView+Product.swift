@@ -5,6 +5,7 @@ extension NiruxShellView {
         if let productRegister { return productRegister.takeFocus() }
         guard let space = profiles.first(where: { $0.id == activeProfileID }),
               let store = ProductRegister.Store(spaceID: space.id) else { return }
+        dismissKnowledge(restoreFocus: false)
         closeSpacePlan(going: nil, animated: false)
         do {
             let view = try ProductRegisterView(
@@ -12,19 +13,9 @@ extension NiruxShellView {
             )
             productRegister = view
             indexPullRequests(view.register, in: space.id)
-            syncTerminalOcclusion()
-            refreshSidebarNavigation()
-            addSubview(view, positioned: .above, relativeTo: viewport)
-            view.takeFocus()
+            cover(with: view)
         } catch {
             showToast(error.localizedDescription, tone: .error)
-        }
-    }
-
-    func dismissProductIfStale() {
-        guard let productRegister else { return }
-        if productRegister.space.id != activeProfileID || productRegister.origin != activeWorkspace?.id {
-            dismissProduct(restoreFocus: false)
         }
     }
 
@@ -33,10 +24,7 @@ extension NiruxShellView {
         view.rememberDraft()
         if profiles.contains(where: { $0.id == view.space.id }) { productSelections[view.space.id] = view.selection }
         productRegister = nil
-        syncTerminalOcclusion()
-        refreshSidebarNavigation()
-        view.removeFromSuperview()
-        if restoreFocus { focusActiveTerminal(in: window) }
+        uncover(from: view, restoreFocus: restoreFocus)
     }
 
     func planProduct(_ item: ProductRegister.Item, in spaceID: String, at date: Date) throws {

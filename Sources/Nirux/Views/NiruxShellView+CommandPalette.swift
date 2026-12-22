@@ -66,6 +66,12 @@ extension NiruxShellView {
                 self?.showProductRegister()
             },
             PaletteAction(
+                icon: .symbol(Theme.Symbol.knowledge), title: "Open Knowledge",
+                subtitle: "What this space’s agents know, and the bricks to validate", shortcut: .knowledge, aliases: ["Bricks"]
+            ) { [weak self] in
+                self?.showKnowledge()
+            },
+            PaletteAction(
                 icon: .symbol("arrow.triangle.pull"), title: "Session Pull Requests…",
                 subtitle: "Open or link a pull request", shortcut: nil, aliases: ["PR", "GitHub"]
             ) { [weak self] in

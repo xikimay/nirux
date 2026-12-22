@@ -284,6 +284,7 @@ enum Theme {
         static let typeNow = "keyboard"
         static let sessionHistory = "clock.arrow.circlepath"
         static let projectMemory = "brain"
+        static let knowledge = "rectangle.3.group"
         static let notice = "info.circle"
         static let locked = "lock.fill"
         static let more = "ellipsis"

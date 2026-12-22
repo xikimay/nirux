@@ -29,6 +29,11 @@ extension NiruxApp {
         if shell.productRegister == nil { shell.showProductRegister() } else { shell.dismissProduct() }
     }
 
+    @objc func toggleKnowledge(_ sender: Any?) {
+        guard let shell, shell.window?.attachedSheet == nil else { return }
+        if shell.knowledgeView == nil { shell.showKnowledge() } else { shell.dismissKnowledge() }
+    }
+
     @objc func openBoard(_ sender: Any?) {
         shell?.openProjectBoard()
     }
@@ -141,6 +146,7 @@ extension NiruxApp {
         menu.addItem(withTitle: SidebarView.spaceSettingsTitle, action: #selector(showActiveSpaceSettings(_:)), keyEquivalent: "")
         menu.addItem(.separator())
         menu.addItem(withTitle: "Product", action: #selector(toggleProduct(_:)), shortcut: .product)
+        menu.addItem(withTitle: SidebarView.knowledgeTitle, action: #selector(toggleKnowledge(_:)), shortcut: .knowledge)
         menu.optionalItems = [
             menu.addItem(withTitle: "Board", action: #selector(openBoard(_:)), shortcut: .board),
             menu.addItem(withTitle: Self.leadItemTitle, action: #selector(focusLead(_:)), shortcut: .lead),

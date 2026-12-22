@@ -112,6 +112,9 @@ extension SidebarView {
             yOffset = buildProductRow(top: yOffset) - SidebarExpandedMetrics.pickerBottomGap
         }
         if navigation.hasBoard { yOffset = buildBoardRow(top: yOffset) - SidebarExpandedMetrics.pickerBottomGap }
+        if onOpenKnowledge != nil, activeProfile != nil {
+            yOffset = buildKnowledgeRow(top: yOffset) - SidebarExpandedMetrics.pickerBottomGap
+        }
         if !leadInfos.isEmpty || !residentInfos.isEmpty || !sleepers.isEmpty {
             let viewsBefore = expandedViews.count
             let lead = buildPlanRows(planned.lead, yOffset: buildWorkspaceGroup(leadInfos, yOffset: yOffset, pane: ends))
@@ -307,6 +310,7 @@ extension SidebarView {
         if hasPicker { height += Metrics.pickerHeight + Metrics.pickerBottomGap }
         if onOpenProduct != nil, hasPicker { height += Metrics.navigatorRowHeight + Metrics.pickerBottomGap }
         if navigation.hasBoard { height += Metrics.navigatorRowHeight + Metrics.pickerBottomGap }
+        if onOpenKnowledge != nil, hasPicker { height += Metrics.navigatorRowHeight + Metrics.pickerBottomGap }
         height += historyRowSpace
         if !doneYesterday.isEmpty {
             height += Metrics.navigatorRowHeight + Metrics.workspaceGap + planRowsHeight(completedRows, width: width)
@@ -359,6 +363,7 @@ extension SidebarView {
         finishedCloseButton = nil
         productRowHoverView = nil
         boardRowHoverView = nil
+        knowledgeRowHoverView = nil
         historyRowHoverView = nil
         // The new rows' Archived count, if they have one.
         archivedCountLabel = nil
@@ -777,6 +782,23 @@ extension SidebarView {
         return frame.minY
     }
 
+    /// Its count is what waits for the user there.
+    private func buildKnowledgeRow(top: CGFloat) -> CGFloat {
+        typealias Metrics = SidebarExpandedMetrics
+        let inset = Metrics.workspaceInsetX
+        let frame = NSRect(x: inset, y: top - Metrics.navigatorRowHeight, width: listWidth - inset * 2, height: Metrics.navigatorRowHeight)
+        let waiting = navigation.waitingBricks
+        let wait = waiting == 0 ? nil : waiting == 1 ? "a brick waits for you" : "\(waiting) bricks wait for you"
+        knowledgeRowHoverView = buildNavigatorRow(
+            title: Self.knowledgeTitle, symbol: Theme.Symbol.knowledge, frame: frame, region: .knowledge,
+            color: navigation.knowledgeShown ? Theme.Color.accent : Theme.Color.textSecondary,
+            label: [Self.knowledgeTitle, navigation.knowledgeShown ? "open" : nil, wait].compactMap(\.self).joined(separator: ", "),
+            tip: "What this space’s agents know (\(NiruxShortcuts.knowledge.chord.display))", trailing: waiting == 0 ? nil : "\(waiting)",
+            press: { [weak self] in self?.onOpenKnowledge?() }
+        ).hover
+        return frame.minY
+    }
+
     /// The Board row, under the space's header: it opens the Board or brings
     /// it up, and can't be pressed while no task is open. While the space's
     /// Board column shows, it reads open (its symbol in the accent, its
@@ -870,6 +892,7 @@ extension SidebarView {
     }
 
     static let boardTitle = "Board"
+    static let knowledgeTitle = "Knowledge"
     static let historyTitle = "History"
 
     // MARK: - Getting Started checklist
