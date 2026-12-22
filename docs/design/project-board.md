@@ -1139,8 +1139,9 @@ start for two moved files.
 - **A Start instead of a Resume** closes nothing: the train left to resume
   stays open on GitHub. Its stop says so ("Close it if you start another
   queue instead"), the journal notes it at that Start, and the Lead's answer
-  names it. A Lead needs `replace` for one, unless Board Settings changed
-  since and it queues all the train's pull requests again.
+  names it. A Lead that starts queues itself needs `replace` for one, unless
+  Board Settings changed since and it queues all the train's pull requests
+  again.
 - **What stays as before.** A cancellation without that proof (someone
   cancelled it, a timeout, a job that can't be read) runs again once, then
   stops and closes the train. A failed test goes to the triage or splits.

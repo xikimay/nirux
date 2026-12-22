@@ -1135,7 +1135,7 @@ extension NiruxShellView {
             return answer("The user is preparing \(chosen.name)'s queue (" + current.map { "#\($0)" }.joined(separator: ", ")
                 + "): suggest yours to them in this conversation instead.", true)
         }
-        if !replace, let refusal = leftTrainRefusal(controller, settings: settings, numbers: numbers, automatic: automatic) {
+        if automatic, !replace, let refusal = leftTrainRefusal(controller, settings: settings, numbers: numbers) {
             return answer("\(chosen.name)'s " + refusal, true)
         }
         if automatic {
@@ -1145,17 +1145,17 @@ extension NiruxShellView {
         presentLeadQueueProposal(controller, board: board, section: chosen.section, numbers: numbers, cadence: cadence, answer: answer)
     }
 
-    /// Another queue would take the place of a train left to resume, and
-    /// leave it open: the user's to ask for. With other Board Settings, a
-    /// Start with all its pull requests is how it goes on.
+    /// A queue started without a sheet would take the place of a train left
+    /// to resume, and leave it open: the user's to ask for. With other Board
+    /// Settings, a Start with all its pull requests is how it goes on.
     private func leftTrainRefusal(
-        _ controller: MergeQueueController, settings: BoardConfig.QueueSettings, numbers: [Int], automatic: Bool
+        _ controller: MergeQueueController, settings: BoardConfig.QueueSettings, numbers: [Int]
     ) -> String? {
         guard let train = controller.resumableTrain else { return nil }
         let riding = train.parts.map(\.number)
         let resumes = controller.resumableTrain(with: settings) != nil
         guard resumes || !Set(riding).isSubset(of: numbers) else { return nil }
-        let isUsers = resumes && (!automatic || train.resumes >= MergeQueue.Limits.leadResumes)
+        let isUsers = resumes && train.resumes >= MergeQueue.Limits.leadResumes
         return "\(train.name) waits to be resumed, and another queue would leave it open: "
             + (isUsers ? "tell the user, who presses Resume on the Board."
                 : "first queue " + riding.map { "#\($0)" }.joined(separator: ", ")

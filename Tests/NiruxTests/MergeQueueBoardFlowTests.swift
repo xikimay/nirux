@@ -599,7 +599,6 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             let leadsResume = "first queue #14 again with cadence train, then the others ride the train after."
 
             try leave(paused)
-            try refused(another, usersResume)
             shell.changeSpaceDefaults(spaceID: board.projectID) { $0.leadStartsMergeQueue = true }
             try refused(another, leadsResume)
             try refused(#"{"prs":[14]}"#, leadsResume)
