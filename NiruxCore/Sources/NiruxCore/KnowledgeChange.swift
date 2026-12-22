@@ -23,8 +23,6 @@ extension KnowledgeStore.Loaded {
             let old = before.state.bricks[id]
             guard old?.failedAt == nil || current.checkedAt == decided.checkedAt else { return nil }
             undone.state.bricks[id] = old?.checked(as: current)
-            // Closed, it was left out of the checks: the next one reads it.
-            if decided.closedAt != nil, let brick = bricks[id] { undone.state.checkedTips[brick.scope.anchor] = nil }
         }
         for id in after.bricks.keys where before.bricks[id] == nil {
             guard !bricks.values.contains(where: { $0.restsOn?.contains(id) == true }) else { return nil }

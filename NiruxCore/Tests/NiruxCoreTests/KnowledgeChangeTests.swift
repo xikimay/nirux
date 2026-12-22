@@ -76,15 +76,6 @@ struct KnowledgeChangeTests {
         #expect(store.load() == loaded)
     }
 
-    /// Checks leave a closed brick out, and the branch may have moved meanwhile.
-    @Test func aBrickReopenedIsCheckedAgain() throws {
-        var (loaded, old, _) = space()
-        let anchor = try #require(loaded.bricks[old]).scope.anchor
-        let retired = change(&loaded) { $0.close(old, because: "Retired by you.", now: 3) }
-        loaded.state.checkedTips = [anchor: "b", "git:/other": "c"]
-        #expect(try #require(loaded.undoing(retired)).state.checkedTips == ["git:/other": "c"])
-    }
-
     @Test func aFailureCheckedAgainSinceDoesNotComeBack() throws {
         var (loaded, old, _) = space()
         loaded.record([old: [.fails("gone")]], tip: "a", now: 3)

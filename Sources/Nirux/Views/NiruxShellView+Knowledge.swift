@@ -91,12 +91,12 @@ extension NiruxShellView {
 
     /// Takes `change`, about `id`, back.
     func undoKnowledge(_ change: KnowledgeChange, of id: String, inSpace spaceID: String) {
-        changeKnowledge(inSpace: spaceID, { loaded, _ in
+        changeKnowledge(inSpace: spaceID, { loaded, now in
             guard let undone = loaded.undoing(change) else {
                 throw ProjectMemory.WriteError.failed("It changed since: there is nothing to undo.")
             }
-            return undone
-        }, selecting: id) { [weak self] _ in self?.recheckKnowledge(spaceIDs: [spaceID]) }
+            return SpaceKnowledge.checkingReopened(undone, since: loaded, now: now)
+        }, selecting: id)
     }
 
     /// A proposal is validated only on proofs that still hold.

@@ -400,6 +400,21 @@ enum SpaceKnowledge {
         return pass
     }
 
+    /// `undone` with the bricks it reopened checked where their base branch is
+    /// now: while closed, the checks left them out. Those alone, and none whose
+    /// proof had broken: the same failure read twice would close it.
+    static func checkingReopened(_ undone: KnowledgeStore.Loaded, since before: KnowledgeStore.Loaded, now: TimeInterval) -> KnowledgeStore.Loaded {
+        var checked = undone
+        for (id, brick) in undone.bricks where before.state(of: id).closedAt != nil {
+            let state = undone.state(of: id)
+            guard state.closedAt == nil, state.failedAt == nil,
+                  case .gitRepository(let gitDir)? = anchor(key: brick.scope.anchor)?.kind,
+                  let tip = loggedBaseTip(gitDir: gitDir), tip != state.checkedTip else { continue }
+            _ = checked.record([id: brick.check(in: repositorySource(gitDir: gitDir, tip: tip, readsPages: false))], tip: tip, now: now)
+        }
+        return checked
+    }
+
     /// `brick` with each commit proof's SHA in full, as the repository of
     /// `anchor` resolves it; one it can't resolve stays as given (its check
     /// then refuses it). Nil when git was stopped before it answered.

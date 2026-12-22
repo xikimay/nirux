@@ -29,7 +29,9 @@ final class KnowledgeView: NSView, NSSearchFieldDelegate, ShellPlace {
     weak var shell: NiruxShellView?
     let space: WorkspaceProfile
     let origin: String?
-    private(set) var selection: Selection
+    private(set) var selection: Selection {
+        didSet { if selection.id != oldValue.id { inspector.page.scroll(.zero) } }
+    }
     /// Nil until read.
     private(set) var bricks: Bricks?
     private var deciding = Deciding.no
@@ -101,6 +103,7 @@ final class KnowledgeView: NSView, NSSearchFieldDelegate, ShellPlace {
         search.stringValue = ""
         selection.query = ""
         showsDetail = true
+        window?.makeFirstResponder(self)
         read(selecting: id)
     }
 
@@ -112,7 +115,6 @@ final class KnowledgeView: NSView, NSSearchFieldDelegate, ShellPlace {
     func select(_ id: String, inDetail: Bool = true) {
         selection.id = id
         showsDetail = inDetail || showsDetail
-        inspector.page.scroll(.zero)
         window?.makeFirstResponder(self)
         render()
     }
@@ -128,6 +130,9 @@ final class KnowledgeView: NSView, NSSearchFieldDelegate, ShellPlace {
 
     func render() {
         guard bounds.width > 0, bounds.height > 0 else { return }
+        // A button that has the keyboard is drawn again too, and loses it.
+        let keyboard = window?.firstResponder as? NSView
+        defer { if let keyboard, keyboard.window == nil { window?.makeFirstResponder(self) } }
         if bounds.size != lastSize { scrolledTo = nil }
         lastSize = bounds.size
         content.frame = bounds

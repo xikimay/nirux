@@ -84,16 +84,18 @@ extension KnowledgeView {
         if let brick = card.brick {
             heading("Proof", state.checkedTip.map { "checked at \($0.prefix(7)), \(Self.day(state.checkedAt ?? 0))" } ?? "")
             for (place, proof) in brick.proofs.enumerated() {
+                // A file opens in the task in front.
+                let path = shell?.activeWorkspace == nil ? nil : proof.path
                 let mark = state.mark(ofProof: place)
                 let row = ProductChoice(selected: false, frame: NSRect(x: 12, y: y, width: body + 16, height: 40))
                 row.text.label(mark.sign, NSRect(x: 8, y: 4, width: 14, height: 16), color: mark.color)
                 let text = row.text.label(proof.label, NSRect(x: 26, y: 4, width: body - 18, height: 34),
-                                          color: proof.path == nil ? Theme.Color.textPrimary : Theme.Color.accent, wrap: true)
+                                          color: path == nil ? Theme.Color.textPrimary : Theme.Color.accent, wrap: true)
                 row.frame.size.height = text.frame.maxY + 4
                 row.toolTip = proof.isRechecked ? "Checked again when the base branch moves" : "It was true then: not checked again"
                 row.setAccessibilityLabel([proof.label, mark.word].joined(separator: ", "))
-                row.isEnabled = proof.path != nil
-                row.choose = { [weak self] in proof.path.map { self?.open($0, of: brick) } }
+                row.isEnabled = path != nil
+                row.choose = { [weak self] in path.map { self?.open($0, of: brick) } }
                 page.addSubview(row)
                 y = row.frame.maxY
             }

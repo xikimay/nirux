@@ -233,6 +233,58 @@ final class KnowledgePlaceTests: XCTestCase {
         }
     }
 
+    /// Review from the search, or a button drawn again under the keyboard.
+    func testTheKeyboardComesBackToThePlace() throws {
+        try UIFlowHarness.run { harness in
+            let proposal = brick("dock", isValidated: false, in: harness)
+            let (view, _) = try open(harness, bricks: [], proposals: [proposal])
+            harness.window.makeFirstResponder(view.search)
+            harness.shell.showKnowledge(selecting: proposal.id)
+            XCTAssertIdentical(harness.window.firstResponder, view)
+
+            let button = try XCTUnwrap(UIFlowHarness.button(titled: "Validate", in: view.inspector))
+            XCTAssertTrue(harness.window.makeFirstResponder(button))
+            XCTAssertIdentical(harness.window.firstResponder, button)
+            view.render()
+            XCTAssertIdentical(harness.window.firstResponder, view)
+        }
+    }
+
+    /// The next proposal shows from its sentence, wherever the last was read.
+    func testTheNextBrickIsReadFromItsTop() throws {
+        try UIFlowHarness.run { harness in
+            let proposals = [brick("dock", isValidated: false, in: harness), brick("swell", isValidated: false, in: harness)]
+            let (view, _) = try open(harness, bricks: [], proposals: proposals)
+            harness.window.setContentSize(NSSize(width: 1000, height: 240))
+            harness.shell.layoutSubtreeIfNeeded()
+            let top = { view.inspector.contentView.bounds.minY }
+            view.inspector.page.scroll(NSPoint(x: 0, y: 80))
+            XCTAssertGreaterThan(top(), 0)
+            let shown = view.selectedCard?.id
+            try key("x", in: harness)
+            harness.waitUntil("the next proposal", timeout: .gitWork) { !view.isDeciding && view.selectedCard?.id != shown }
+            XCTAssertEqual(top(), 0)
+        }
+    }
+
+    /// Without a task in front, no editor would show the file.
+    func testAProofOpensOnlyWithATaskInFront() throws {
+        try UIFlowHarness.run { harness in
+            let (view, _) = try open(harness, bricks: [brick("tide", in: harness)])
+            @MainActor func proof() throws -> ProductChoice {
+                try XCTUnwrap(view.inspector.page.subviews.compactMap { $0 as? ProductChoice }.first {
+                    $0.accessibilityLabel()?.hasPrefix(UIFlowHarness.searchTarget) == true
+                })
+            }
+            XCTAssertTrue(try proof().isEnabled)
+            let workspaces = harness.shell.workspaces
+            harness.shell.workspaces = []
+            defer { harness.shell.workspaces = workspaces }
+            view.render()
+            XCTAssertFalse(try proof().isEnabled)
+        }
+    }
+
     func testABrickSaysWhenTheSpaceGivesNone() throws {
         try UIFlowHarness.run { harness in
             let (view, _) = try open(harness, bricks: [brick("tide", in: harness)])
