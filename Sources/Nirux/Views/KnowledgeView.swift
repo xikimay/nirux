@@ -278,7 +278,7 @@ extension SpaceKnowledge.Bricks {
             switch self {
             case .proposal(let proposal): proposal.brick.title
             case .brick(_, let brick, _): brick.title
-            case .flag(let flag): flag.about
+            case .flag(let flag): flag.title
             }
         }
 
@@ -314,8 +314,14 @@ extension SpaceKnowledge.Bricks {
 }
 
 extension KnowledgeBrick {
+    var title: String { subject.titled }
+}
+
+extension KnowledgeFlag {
+    var title: String { about.titled }
+}
+
+private extension String {
     /// "keyDown" stays as written; "backing layer" starts with a capital.
-    var title: String {
-        subject.dropFirst().contains(where: \.isUppercase) ? subject : subject.prefix(1).uppercased() + subject.dropFirst()
-    }
+    var titled: String { dropFirst().contains(where: \.isUppercase) ? self : prefix(1).uppercased() + dropFirst() }
 }

@@ -115,7 +115,7 @@ extension KnowledgeView {
         if let reason = bricks.loaded.readOnlyReason { notice(reason, color: Theme.Color.error) }
         let piles = bricks.piles
         if !bricks.serves, !piles.isEmpty { notice("Agents get none of these bricks: this space’s switch is off (Space Settings › Defaults).") }
-        let pending = bricks.loaded.pending.map { Row($0.id, $0.brick, state: ("from \($0.brick.proposedBy ?? "an agent")", Theme.Color.textTertiary)) }
+        let pending = bricks.loaded.pending.map { Row($0.id, $0.brick, state: ("from \($0.brick.proposedBy ?? "an agent")", Theme.Color.textSecondary)) }
         let retired = bricks.retired.map { Row($0.id, $0.brick, state: ("Retired", Theme.Color.textTertiary)) }
 
         guard selection.query.isEmpty else {
@@ -144,7 +144,7 @@ extension KnowledgeView {
         }
         if pending.isEmpty, piles.isEmpty { y = drawEmpty(width: w, top: y) }
         let flags = bricks.looseFlags.map { flag in
-            Row(id: flag.id, title: flag.about, text: flag.text, state: (flag.kind.word, Theme.Color.textTertiary), searchText: "")
+            Row(id: flag.id, title: flag.title, text: flag.text, state: (flag.kind.word, Theme.Color.textTertiary), searchText: "")
         }
         fold(.flags, "\(flags.count) thing\(flags.count == 1 ? "" : "s") agents ran into", flags)
         fold(.retired, "\(retired.count) retired", retired)

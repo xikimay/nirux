@@ -103,7 +103,13 @@ extension KnowledgeView {
             links("Replaces", brick.replaces.map { [$0] } ?? [])
             links("Replaced by", state.replacedBy.map { [$0] } ?? [])
             heading("Agents")
-            paragraph("\(card.isProposal ? "Once validated, they" : "They") get it when they open \(Self.list(brick.scope.paths))\(brick.macOS == nil ? "" : ", until the next macOS").")
+            let opening = "get it when they open \(Self.list(brick.scope.paths))\(brick.macOS == nil ? "" : ", until the next macOS")."
+            switch card {
+            case .brick(_, _, .open): paragraph("They " + opening)
+            case .brick(_, _, .closed): paragraph("They no longer get it.")
+            case .brick: paragraph("None gets it until you say it is still true. Then they " + opening)
+            case .proposal, .flag: paragraph("Once validated, they " + opening)
+            }
             if case .brick(let id, _, let status) = card {
                 let reach = bricks.reach[id] ?? .init()
                 paragraph(reach.tasks == 0 ? "It hasn’t reached a task yet." : "It reached \(reach.tasks) task\(reach.tasks == 1 ? "" : "s")"
@@ -115,7 +121,8 @@ extension KnowledgeView {
                     page.fill(NSRect(x: 20, y: y + 8, width: body, height: 1), Theme.Color.line)
                     y += 24
                     buttons([(.retire, .secondary)])
-                    paragraph("Agents stop getting it, and what rests on it waits for you.", font: Theme.Font.caption, color: Theme.Color.textTertiary)
+                    let rests = bricks.loaded.resting(on: id).isEmpty ? "" : ", and what rests on it waits for you"
+                    paragraph("Agents stop getting it\(rests).", font: Theme.Font.caption, color: Theme.Color.textTertiary)
                 }
             }
         }
