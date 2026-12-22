@@ -291,6 +291,7 @@ extension KnowledgeStore.Loaded {
         brick.suspectBecause = nil
         brick.failedAt = nil
         brick.failedBecause = nil
+        brick.failedProofs = nil
         state.bricks[id] = brick
         return true
     }

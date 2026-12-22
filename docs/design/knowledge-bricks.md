@@ -134,6 +134,18 @@ in Space Memory and in `memory_search`'s excerpt, with which brick and why:
 the user edits it. An id the space doesn't hold (a CLAUDE.md shared with
 another space, a proposal) flags nothing.
 
+## Piles
+
+The user browses the bricks as piles (`KnowledgeStore.Loaded.piles`): a brick
+is drawn once, on the first brick it rests on, and stands at the bottom of a
+pile when it rests on none. A closed brick is in no pile; what rested on it
+goes on the next one it names, or stands by itself. Each brick says one of
+three things: it **stands**, its **proof broke** (failing), or it is **on
+hold** (expired, suspect or flagged) until the user confirms it. The state
+keeps which proofs a failed check named. Piles where a proof broke come
+first. The others stay in the order their bottom brick was validated: a new
+brick, or one on hold, moves nothing.
+
 ## Flags
 
 `flag_knowledge`, for every agent Nirux starts, writes a signal and nothing
