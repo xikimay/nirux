@@ -55,8 +55,11 @@ its repository; left out, the space's default. `propose_brick` also takes
 the owner/name of a repository's GitHub remote. Nirux refuses a proposal
 whose proofs don't all hold at the base branch's tip (a folder has no
 history for a pull request or a commit), a brick that exists or was
-dismissed, more than 3 waiting, more than 20 standing in the space. The user
-validates or dismisses each proposal in Space Memory; validating checks the
+dismissed, more than 3 waiting, more than 20 standing in the space. The
+Lead's row says "3 bricks proposed · Review", or "A proof broke · Review"
+first, on one line with the rules it proposed (spaces.md); Review opens Space
+Memory on the oldest one, or a menu when several kinds wait. The user
+validates or dismisses each proposal there; validating checks the
 proofs once more. Where git didn't answer in time (a busy machine), a
 proposal or a validation is told to try again later, never that the base
 branch or a proof is missing. Nothing else creates a brick.

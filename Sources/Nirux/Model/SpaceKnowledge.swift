@@ -301,6 +301,15 @@ enum SpaceKnowledge {
         var failing: [String] = []
     }
 
+    /// What waits for the user in the space, as its files say now. No proof
+    /// is checked again while agents get no brick: a broken one stays quiet.
+    /// Nil when they can't be read.
+    static func waiting(spaceID: String, serves: Bool, stateDirectory: URL = Persistence.stateDirectory) -> KnowledgeStore.Loaded.Waiting? {
+        guard var waiting = store(spaceID: spaceID, stateDirectory: stateDirectory)?.load().waiting else { return nil }
+        if !serves { waiting.broken = [] }
+        return waiting
+    }
+
     /// Makes suspect the bricks a correction followed since they were last
     /// confirmed; checks each standing brick again where its base branch
     /// moved since its last check, every one once a day (pages then too);

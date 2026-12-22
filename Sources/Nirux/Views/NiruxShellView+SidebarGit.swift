@@ -332,7 +332,7 @@ extension NiruxShellView {
                       parentTitle: parentTitle,
                       statusLine: cloud?.text ?? (turnStatusEnabled ? workspace.statusLine : nil),
                       turnStatusLine: turnStatusEnabled ? workspace.turnStatusLine : nil,
-                      ruleProposalCount: workspace.isLead ? pendingRuleProposals(inSpace: workspace.profileID).count : 0,
+                      leadReview: workspace.isLead ? leadReview(inSpace: workspace.profileID) : LeadReview(),
                       dailyPassNote: workspace.isLead ? dailyPassNote(inSpace: workspace.profileID) : nil,
                       followUp: followUpRow(of: workspace),
                       heldMessages: SidebarHeldMessages(workspace.mergeWaits), waitingTask: workspace.waitingStart?.waitingState)

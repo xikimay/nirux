@@ -47,7 +47,7 @@ extension NiruxShellView {
         case .proposed(let proposal):
             reloadRuleProposals(inSpace: space.id)
             let bullet = LearnedRules.line(rule: proposal.rule, evidence: proposal.evidence, date: Date())
-            var text = "Proposed to the user: your row in the sidebar says “Rule proposed”, and they add, edit or dismiss it. "
+            var text = "Proposed to the user: they add, edit or dismiss it from Review on your row in the sidebar. "
                 + "Say so in one line of your reply to them. Nirux types a line into your prompt once they decide. "
                 + "Until then, keep telling tasks yourself."
             if LearnedRules.characterCount(of: briefText) + bullet.count > LearnedRules.longBriefCharacters {

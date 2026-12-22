@@ -332,6 +332,9 @@ final class NiruxShellView: NSView {
     var dailyPassTimer: Timer?
     var knowledgeTimer: Timer?
     var conversationArchiveTimer: Timer?
+    /// The bricks that wait for the user, by space id, read once and kept
+    /// current by `showWaitingBricks`, as `ruleProposals`.
+    var waitingBricks: [String: KnowledgeStore.Loaded.Waiting] = [:]
     /// Spaces whose bricks are being rechecked.
     var knowledgeChecks: Set<String> = []
     var dailyPassWakeObservers: [NSObjectProtocol] = []
@@ -633,7 +636,7 @@ final class NiruxShellView: NSView {
         sidebar.onMissionQuestionClicked = { [weak self] wsIndex, colIndex, anchor in
             self?.showMissionReplyPopover(workspaceIndex: wsIndex, columnIndex: colIndex, anchor: anchor)
         }
-        sidebar.onRuleProposalsClicked = { [weak self] spaceID in self?.showRuleProposal(spaceID: spaceID) }
+        sidebar.leadReviewMenu = { [weak self] spaceID in self?.leadReviewMenu(inSpace: spaceID) }
         sidebar.onPermissionDecision = { [weak self] wsIndex, colIndex, requestID, behavior in
             self?.noteCatchUpTaskAnswered(workspaceIndex: wsIndex)
             self?.decidePermission(

@@ -1104,21 +1104,11 @@ final class SidebarWorkspaceCardRenderer {
             hitAreas.append(SidebarHitArea(frame: label.frame, region: .link(
                 url: SidebarView.leadRecoveryURL(issue, workspaceID: workspace.id), label: label
             )))
-        case .ruleProposals(let count):
-            let label = NSTextField.sidebarLine(Self.actionText(Self.ruleProposalsTitle(count: count), link: "Review"))
-            label.toolTip = "The Lead proposes \(count == 1 ? "a rule" : "\(count) rules") for the space brief, from a "
-                + "defect it found twice. Review: add, edit or dismiss \(count == 1 ? "it" : "them"). Nothing reaches the brief "
-                + "without you."
-            label.setAccessibilityLabel(Self.ruleProposalsTitle(count: count) + ", review")
-            label.frame = NSRect(
-                x: layout.indentX, y: top - Metrics.actionLineHeight,
-                width: layout.contentMaxX - layout.indentX, height: Metrics.actionLineHeight
+        case .leadReview(let review):
+            launchLine(
+                review.title ?? "", link: "Review", tooltip: review.toolTip(dailyPassNote: workspace.dailyPassNote),
+                url: SidebarView.leadReviewActionURL(spaceID: workspace.profileID), top: top
             )
-            append(label)
-            hitAreas.append(SidebarHitArea(
-                frame: label.frame.insetBy(dx: -2, dy: -2),
-                region: .link(url: SidebarView.ruleProposalsActionURL(spaceID: workspace.profileID), label: label)
-            ))
         case .moveToFeature:
             let label = NSTextField.sidebarLine(Self.actionText("In no feature", link: "Move to…"))
             label.toolTip = "Puts the task in one of the day plan's features."
@@ -1223,12 +1213,7 @@ final class SidebarWorkspaceCardRenderer {
         return label
     }
 
-    /// "Rule proposed", "2 rules proposed".
-    static func ruleProposalsTitle(count: Int) -> String {
-        count == 1 ? "Rule proposed" : "\(count) rules proposed"
-    }
-
-    /// "Rule proposed · Review": grey, the link in the accent.
+    /// "3 bricks proposed · Review": grey, the link in the accent.
     private static func actionText(_ title: String, link: String) -> NSAttributedString {
         let font = Theme.Font.caption
         let result = NSMutableAttributedString(string: title + " · ", attributes: [

@@ -30,9 +30,11 @@ extension NiruxShellView {
             let serves = SpaceDefaultsStore.defaults(forSpace: spaceID).servesKnowledge
             Self.knowledgeQueue.async {
                 let pass = SpaceKnowledge.recheck(spaceID: spaceID, serves: serves)
+                let waiting = SpaceKnowledge.waiting(spaceID: spaceID, serves: serves)
                 DispatchQueue.main.async { @MainActor [weak self] in
                     guard let self else { return }
                     knowledgeChecks.remove(spaceID)
+                    showWaitingBricks(waiting, inSpace: spaceID)
                     if pass != SpaceKnowledge.Pass() {
                         NiruxDebugLog.log("Knowledge: \(spaceID) closed \(pass.closed), suspected \(pass.suspected), failing \(pass.failing)")
                         knowledgeChanged(inSpace: spaceID)
@@ -73,7 +75,11 @@ extension NiruxShellView {
             } else {
                 failure = "This space can’t keep bricks."
             }
-            DispatchQueue.main.async { @MainActor in completion(failure) }
+            let waiting = SpaceKnowledge.waiting(spaceID: spaceID, serves: serves)
+            DispatchQueue.main.async { @MainActor [weak self] in
+                self?.showWaitingBricks(waiting, inSpace: spaceID)
+                completion(failure)
+            }
         }
     }
 
@@ -128,6 +134,7 @@ extension NiruxShellView {
         }
         let leadFolder = lead?.cwd
         let spaceID = space.id
+        let serves = SpaceDefaultsStore.defaults(forSpace: spaceID).servesKnowledge
         Self.knowledgeQueue.async {
             let read = remote.map { (remote: $0, context: BoardSections.readContext(anchors: anchors)) }
             // A space without anchors: the Lead's own repository.
@@ -167,13 +174,16 @@ extension NiruxShellView {
                 ))
                 do {
                     try store.save(loaded.state, now: now)
-                    reply = ("Proposed to the user as \(brick.id), about \(anchor.name): they validate or dismiss it in Space Settings › Memory "
-                        + "(What agents know). Say so in one line of your reply to them. Until it is validated, no agent gets it.", false)
+                    reply = ("Proposed to the user as \(brick.id), about \(anchor.name): they validate or dismiss it from Review on your row "
+                        + "in the sidebar, or in Space Settings › Memory (What agents know). Say so in one line of your reply to them. "
+                        + "Until it is validated, no agent gets it.", false)
                 } catch {
                     reply = ("Nirux couldn’t save the proposal: \(error.localizedDescription)", true)
                 }
             }
+            let waiting = SpaceKnowledge.waiting(spaceID: spaceID, serves: serves)
             DispatchQueue.main.async { @MainActor [weak self] in
+                self?.showWaitingBricks(waiting, inSpace: spaceID)
                 answer(reply.0, reply.1)
                 if !reply.1 { self?.knowledgeChanged(inSpace: spaceID) }
             }
