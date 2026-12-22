@@ -294,7 +294,7 @@ final class SidebarWorkspaceCardRenderer {
         // A closed line neither: its right end says it.
         let news = layout.showsNewDot ? workspace.last.map { "new since you opened it, \($0.line)" } : nil
         let spoken = [
-            workspace.title, workspace.isResident ? "agent" : "session", workspace.isActive ? "selected" : nil, workspace.subtaskText,
+            workspace.title, workspace.isResident ? "agent" : nil, workspace.isActive ? "selected" : nil, workspace.subtaskText,
             layout.isPlanLine ? layout.summary.status.words : nil, news, layout.isClosed ? time?.accessibilityLabel() : nil
         ].compactMap(\.self)
         title.setAccessibilityLabel(spoken.joined(separator: ", "))
@@ -1419,7 +1419,7 @@ final class SidebarWorkspaceCardRenderer {
 
         let titleX = layout.indentX
         let title = textLabel(workspace.title, font: Theme.Font.body, color: Theme.SidebarColor.textSecondary)
-        let spoken = [workspace.title, "archived session", workspace.isActive ? "selected" : nil]
+        let spoken = [workspace.title, "archived", workspace.isActive ? "selected" : nil]
         title.setAccessibilityLabel(spoken.compactMap { $0 }.joined(separator: ", "))
         title.toolTip = titleToolTip()
         let height = ceil(title.fittingSize.height)

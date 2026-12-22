@@ -1006,7 +1006,7 @@ final class SidebarPlanTests: XCTestCase {
         let last = try XCTUnwrap(frame("last"))
         XCTAssertTrue(sidebar.contentDocumentView.subviews.contains { $0 is SidebarSegmentBar && last.contains($0.frame) }, "with its steps' bar")
         let spoken = sidebar.contentDocumentView.subviews.compactMap { $0.accessibilityLabel() }
-        XCTAssertTrue(spoken.contains("Last, session, Next · Reproduce"), "its title says its line")
+        XCTAssertTrue(spoken.contains("Last, Next · Reproduce"), "its title says its line")
         XCTAssertGreaterThan(try XCTUnwrap(height("export")), oneLine, "asking the user")
         XCTAssertEqual(height("checkout"), oneLine, "a task in no feature")
         let planned = try XCTUnwrap(sidebar.builtPlanRows.lazy.compactMap { built -> (row: SidebarPlanRowRenderer.Row, height: CGFloat)? in
@@ -1111,7 +1111,7 @@ final class SidebarPlanTests: XCTestCase {
             }
         }
         sidebar.update(profiles: [], workspaces: withSteps(rows))
-        XCTAssertTrue(sidebar.contentDocumentView.subviews.contains { $0.accessibilityLabel() == "Checkout, session, Next · Fix the height" })
+        XCTAssertTrue(sidebar.contentDocumentView.subviews.contains { $0.accessibilityLabel() == "Checkout, Next · Fix the height" })
         XCTAssertFalse(labels(sidebar).map(\.text).contains("✓ 1 done"), "only the selected row lists its steps")
         var selected = rows
         selected[1] = WorkspaceInfo(

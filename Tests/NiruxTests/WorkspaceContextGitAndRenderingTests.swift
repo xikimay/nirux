@@ -582,7 +582,7 @@ extension WorkspaceContextTests {
         let labels = render(workspace).views.compactMap { $0 as? NSTextField }
         let title = try XCTUnwrap(labels.first { $0.stringValue == "context" })
         XCTAssertEqual(title.toolTip, "context\nSub-task of “Parent task”\nPhase: Active\nNo activity yet")
-        XCTAssertEqual(title.accessibilityLabel(), "context, Sub-task of “Parent task”")
+        XCTAssertEqual(title.accessibilityLabel(), "context, selected, Sub-task of “Parent task”")
     }
 
     /// The blocker is the status line's, in grey (amber is the user's, red

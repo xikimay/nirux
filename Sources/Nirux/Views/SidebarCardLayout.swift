@@ -301,11 +301,11 @@ struct SidebarCardLayout {
             || available - pullSpace < ceil(wholeStatus.size().width))
         let besideStep = available - (pullOnTitle ? 0 : pullSpace)
         // The bar stays beside the badge, its step cut: the selected row lists it whole.
-        statusBelowStep = figure == nil && segmentsWidth == 0 && summary.mark == .working && workspace.isActive && SidebarWrappedText.lineCount(
-            wholeStatus, width: max(1, besideStep), lineHeight: Metrics.statusRowHeight, maxLines: 2
-        ) > 1
+        let circling = summary.mark == .working && workspace.circlingColumn != nil
+        statusBelowStep = figure == nil && segmentsWidth == 0 && summary.mark == .working && (workspace.isActive || circling)
+            && SidebarWrappedText.lineCount(wholeStatus, width: max(1, besideStep), lineHeight: Metrics.statusRowHeight, maxLines: 2) > 1
         // A kept agent's wake is read whole too: its reason ends the line.
-        statusLineLimit = [.needsYou, .error, .blocked, .asking].contains(summary.mark) || summary.saysWake
+        statusLineLimit = [.needsYou, .error, .blocked, .asking].contains(summary.mark) || summary.saysWake || circling
             ? summary.statusLineLimit(isSelected: workspace.isActive) : 1
         let statusWidth = max(1, statusBelowStep ? rowWidth : besideStep)
         // A link is pressed on its words, and a branch is one word: the label cuts those.
