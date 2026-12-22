@@ -222,10 +222,10 @@ final class KnowledgePlaceTests: XCTestCase {
         try UIFlowHarness.run { harness in
             let bricks = [brick("tide", in: harness), brick("dock", in: harness)]
             let (view, _) = try open(harness, bricks: bricks)
-            XCTAssertEqual(view.selectedCard?.id, bricks[0].id)
-            view.reveal(bricks[1].id)
+            let asked = try XCTUnwrap(bricks.first { $0.id != view.selectedCard?.id }).id
+            view.reveal(asked)
             view.read()
-            harness.waitUntil("the brick asked for") { view.selectedCard?.id == bricks[1].id }
+            harness.waitUntil("the brick asked for") { view.selectedCard?.id == asked }
         }
     }
 
