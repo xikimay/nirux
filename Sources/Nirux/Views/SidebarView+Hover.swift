@@ -36,7 +36,7 @@ extension SidebarView {
             finishedRowHoverView?.layer?.backgroundColor =
                 on ? Theme.Color.fillHover.cgColor : NSColor.clear.cgColor
         case .finishedClose:
-            finishedCloseButton?.contentTintColor = on ? Theme.Color.textPrimary : Theme.Color.textSecondary
+            finishedCloseButton?.contentTintColor = on ? Theme.Color.textPrimary : Theme.SidebarColor.textSecondary
         case .product:
             productRowHoverView?.layer?.backgroundColor = on ? Theme.Color.fillHover.cgColor : NSColor.clear.cgColor
         case .board:

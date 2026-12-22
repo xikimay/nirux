@@ -48,11 +48,11 @@ struct SidebarResumeBlockRenderer {
         // The kind fits the line; the error as the terminal showed it is in
         // the tooltip.
         let shown = kind ?? detail ?? "error"
-        if let icon = SidebarRenderer.symbol(Theme.Symbol.agentError, color: Theme.Color.error) {
+        if let icon = SidebarRenderer.symbol(Theme.Symbol.agentError, color: Theme.SidebarColor.error) {
             line.append(SidebarColumnChip.attachment(icon, side: 12, font: font))
             line.append(SidebarColumnChip.spacer(6))
         }
-        line.append(NSAttributedString(string: shown, attributes: [.font: font, .foregroundColor: Theme.Color.error]))
+        line.append(NSAttributedString(string: shown, attributes: [.font: font, .foregroundColor: Theme.SidebarColor.error]))
         let label = NSTextField.sidebarLine(line)
         label.frame = NSRect(x: x, y: y - 1, width: max(0, width), height: metrics.actionLineHeight + 2)
         label.toolTip = text
@@ -63,7 +63,7 @@ struct SidebarResumeBlockRenderer {
     private func status(_ text: String, y: CGFloat) -> NSTextField {
         let status = NSTextField(labelWithString: text)
         status.font = Theme.Font.caption
-        status.textColor = resume == .sending ? Theme.Color.textTertiary : Theme.Color.textSecondary
+        status.textColor = resume == .sending ? Theme.SidebarColor.textTertiary : Theme.SidebarColor.textSecondary
         status.lineBreakMode = .byTruncatingTail
         status.frame = NSRect(x: x, y: y, width: width, height: SidebarExpandedMetrics.actionLineHeight)
         return status
@@ -94,7 +94,7 @@ struct SidebarInterruptBlockRenderer {
         ) { y, width in
             let hint = NSTextField(labelWithString: "Esc stops the turn")
             hint.font = Theme.Font.caption
-            hint.textColor = Theme.Color.textSecondary
+            hint.textColor = Theme.SidebarColor.textSecondary
             hint.lineBreakMode = .byTruncatingTail
             hint.toolTip = AgentAttentionReason.silentAdvice
             hint.frame = NSRect(x: x, y: y - 1, width: max(0, width), height: SidebarExpandedMetrics.actionLineHeight + 2)

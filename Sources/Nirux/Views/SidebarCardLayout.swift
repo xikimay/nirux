@@ -39,7 +39,7 @@ struct SidebarColumnChip {
             status = label
             text.append(Self.spacer())
             text.append(NSAttributedString(string: label, attributes: [
-                .font: font, .foregroundColor: attention == .finished ? Theme.Color.textSecondary : color
+                .font: font, .foregroundColor: attention == .finished ? Theme.SidebarColor.textSecondary : color
             ]))
         } else if column.agentStatus == .working {
             status = ["working", column.elapsedDisplay].compactMap { $0 }.joined(separator: " ")
@@ -71,11 +71,11 @@ struct SidebarColumnChip {
 
     private static func color(of style: Style) -> NSColor {
         switch style {
-        case .plain: return Theme.Color.textSecondary
+        case .plain: return Theme.SidebarColor.textSecondary
         case .focused: return Theme.Color.textPrimary
-        case .waiting: return Theme.Color.waiting
-        case .error: return Theme.Color.error
-        case .resume: return Theme.Color.accent
+        case .waiting: return Theme.SidebarColor.waiting
+        case .error: return Theme.SidebarColor.error
+        case .resume: return Theme.SidebarColor.accent
         }
     }
 
@@ -83,9 +83,9 @@ struct SidebarColumnChip {
         switch style {
         case .plain: return Theme.Color.fillHover
         case .focused: return Theme.Color.fillSelected
-        case .waiting: return Theme.Color.waiting.withAlphaComponent(0.16)
-        case .error: return Theme.Color.error.withAlphaComponent(0.15)
-        case .resume: return Theme.Color.accent.withAlphaComponent(0.16)
+        case .waiting: return Theme.Color.tint(Theme.SidebarColor.waiting, 0.16)
+        case .error: return Theme.Color.tint(Theme.SidebarColor.error, 0.15)
+        case .resume: return Theme.Color.tint(Theme.SidebarColor.accent, 0.16)
         }
     }
 
@@ -203,9 +203,25 @@ struct SidebarCardLayout {
     let segmentsWidth: CGFloat
     /// The selected row's steps under its status line: "✓ N done", then each open one.
     let planStepLines: Int
-    let bodyHeight: CGFloat
-    var pullHeight: CGFloat { workspace.pullSummary == nil ? 0 : Metrics.statusRowHeight + Theme.Space.xs }
-    var height: CGFloat { bodyHeight + pullHeight }
+    let height: CGFloat
+    let pullLink: SidebarCardLink?
+    let pullOnTitle: Bool
+    let pullSpace: CGFloat
+
+    private static func pullLink(_ workspace: WorkspaceInfo) -> SidebarCardLink? {
+        guard let summary = workspace.pullSummary else { return nil }
+        let count = summary.count == 1 ? "1 PR" : "\(summary.count) PRs"
+        let reference = summary.references.first ?? count
+        let extra = summary.references.count > 1 ? " +\(summary.references.count - 1)" : ""
+        let issue = summary.otherIssue.map { "Other PR · " + (summary.cached ? "Last known · " : "") + $0.label }
+        let label = reference + extra + (issue == nil ? " ›" : " ! ›")
+        let detail = ["Session Pull Requests"] + summary.references + [count, issue].compactMap { $0 }
+        let text = NSAttributedString(string: label, attributes: [
+            .font: Theme.Font.captionEmphasized, .foregroundColor: issue == nil ? Theme.SidebarColor.accent : Theme.SidebarColor.error
+        ])
+        return SidebarCardLink(text: text, url: SidebarView.sessionPullsPrefix + workspace.id,
+                               toolTip: detail.joined(separator: ", "))
+    }
 
     init(workspace: WorkspaceInfo, sidebarWidth: CGFloat, now: Date) {
         self.workspace = workspace
@@ -231,8 +247,7 @@ struct SidebarCardLayout {
         leadRowHeight = figure == nil ? Metrics.leadRowHeight : Metrics.glassLineHeight
         goal = isCompact || workspace.isLead || isClosed ? nil : WorkspaceInfo.oneRunOfWords(workspace.purpose)
         step = SidebarTaskStep(workspace)
-        let number: Int? = if let pr = workspace.prInfo { pr.state == .closed ? nil : pr.number }
-            else { workspace.currentBoardProgress?.number }
+        let number = workspace.prInfo.flatMap { $0.state == .closed ? nil : $0.number }
         stepTitle = step.rawValue + (number.map { " #\($0)" } ?? "")
         // The Lead's row is one line, columns and all: ⌘1…⌘9 reach them.
         let showsColumns = workspace.isActive && !isCompact && !workspace.isLead
@@ -278,13 +293,19 @@ struct SidebarCardLayout {
         let doneSteps = workspace.planSteps.filter(\.isDone).count
         planStepLines = workspace.isActive && !isCompact && !workspace.isLead && !workspace.planSteps.isEmpty
             ? (doneSteps > 0 ? 1 : 0) + workspace.planSteps.count - doneSteps : 0
-        let besideStep = rowWidth - stepSpace - segmentsWidth
+        pullLink = Self.pullLink(workspace)
+        let available = rowWidth - stepSpace - segmentsWidth
+        pullSpace = pullLink.map { $0.width + Theme.Space.sm } ?? 0
+        // Never displace an action or shorten a status that fits without the link.
+        pullOnTitle = pullLink != nil && (isCompact || workspace.isLead || figure != nil || summary.status.action != nil
+            || available - pullSpace < ceil(wholeStatus.size().width))
+        let besideStep = available - (pullOnTitle ? 0 : pullSpace)
         // The bar stays beside the badge, its step cut: the selected row lists it whole.
-        statusBelowStep = figure == nil && segmentsWidth == 0 && summary.mark == .working && SidebarWrappedText.lineCount(
-            wholeStatus, width: max(1, besideStep), lineHeight: Metrics.statusRowHeight, maxLines: 2
-        ) > 1
+        let circling = summary.mark == .working && workspace.circlingColumn != nil
+        statusBelowStep = figure == nil && segmentsWidth == 0 && summary.mark == .working && (workspace.isActive || circling)
+            && SidebarWrappedText.lineCount(wholeStatus, width: max(1, besideStep), lineHeight: Metrics.statusRowHeight, maxLines: 2) > 1
         // A kept agent's wake is read whole too: its reason ends the line.
-        statusLineLimit = [.needsYou, .error, .blocked, .asking].contains(summary.mark) || summary.saysWake
+        statusLineLimit = [.needsYou, .error, .blocked, .asking].contains(summary.mark) || summary.saysWake || circling
             ? summary.statusLineLimit(isSelected: workspace.isActive) : 1
         let statusWidth = max(1, statusBelowStep ? rowWidth : besideStep)
         // A link is pressed on its words, and a branch is one word: the label cuts those.
@@ -294,8 +315,8 @@ struct SidebarCardLayout {
             : nil
         statusText = cutStatus ?? wholeStatus
         uncutStatus = cutStatus == nil ? nil : wholeStatus.string
-        let last = workspace.last.map { ($0.line, $0.words == nil ? Theme.Color.textSecondary : Theme.Color.textPrimary) }
-        let watch = workspace.watch.map { ($0, Theme.Color.textSecondary) }
+        let last = workspace.last.map { ($0.line, $0.words == nil ? Theme.SidebarColor.textSecondary : Theme.Color.textPrimary) }
+        let watch = workspace.watch.map { ($0, Theme.SidebarColor.textSecondary) }
         agentLines = (workspace.isActive ? [last, watch] : []).compactMap { $0 }.map { line, color in
             AgentLine(NSAttributedString(string: line, attributes: [.font: Theme.Font.body, .foregroundColor: color]), width: max(1, rowWidth))
         }
@@ -332,12 +353,12 @@ struct SidebarCardLayout {
             actions, width: rowWidth + textX - Metrics.workspaceInsetX - Metrics.cardPaddingX, textWidth: rowWidth
         )
         if isCompact {
-            bodyHeight = Metrics.compactRowHeight
+            self.height = Metrics.compactRowHeight
         } else if workspace.isLead {
             // A block ends a row's padding above its edge, as on a task row.
-            bodyHeight = leadRowHeight + blockHeight + (actions.isEmpty ? 0 : Metrics.rowPaddingY)
+            self.height = leadRowHeight + blockHeight + (actions.isEmpty ? 0 : Metrics.rowPaddingY)
         } else if isClosed {
-            bodyHeight = Metrics.glassLineHeight
+            self.height = Metrics.glassLineHeight
         } else {
             var height = paddingY * 2 + Metrics.titleRowHeight + titleGap
                 + CGFloat(statusLineCount + agentLines.reduce(0) { $0 + $1.lineCount } + (goal == nil ? 0 : 1) + (statusBelowStep ? 1 : 0))
@@ -347,7 +368,7 @@ struct SidebarCardLayout {
             if lineCount > 0 {
                 height += Metrics.columnsGap + lineCount * Metrics.chipHeight + (lineCount - 1) * Metrics.chipGap
             }
-            bodyHeight = height + blockHeight
+            self.height = height + blockHeight
         }
     }
 
@@ -436,12 +457,12 @@ struct SidebarCardLayout {
         let text = NSMutableAttributedString()
         for (symbol, count) in [(Theme.Symbol.prFeedback, feedback.humans), (Theme.Symbol.botFeedback, feedback.bots)] where count > 0 {
             if text.length > 0 { text.append(SidebarColumnChip.spacer(6)) }
-            if let icon = SidebarRenderer.symbol(symbol, color: Theme.Color.textSecondary) {
+            if let icon = SidebarRenderer.symbol(symbol, color: Theme.SidebarColor.textSecondary) {
                 text.append(SidebarColumnChip.attachment(icon, side: 12, font: font))
                 text.append(SidebarColumnChip.spacer(2))
             }
             text.append(NSAttributedString(string: "\(count)", attributes: [
-                .font: font, .foregroundColor: Theme.Color.textSecondary
+                .font: font, .foregroundColor: Theme.SidebarColor.textSecondary
             ]))
         }
         return text

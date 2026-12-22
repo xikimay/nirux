@@ -96,6 +96,16 @@ struct StateIcon: Hashable, Sendable {
         }
     }
 
+    var sidebarColor: NSColor {
+        switch kind {
+        case .working, .readyToMerge: Theme.SidebarColor.success
+        case .needsYou: Theme.SidebarColor.waiting
+        case .error: Theme.SidebarColor.error
+        case .merged: Theme.SidebarColor.done
+        case .asking, .waiting, .blocked, .finished, .idle: Theme.SidebarColor.textTertiary
+        }
+    }
+
     /// Whether a label (a task's initials, on the rail) may take the icon's
     /// centre: not when its glyph says why it stopped, an agent waiting for
     /// the user (amber) or failing (red), which then shows instead.
@@ -157,14 +167,14 @@ struct StateIcon: Hashable, Sendable {
     /// flipped view, a flipped image): the glyphs and the ring's fill
     /// assume it. `labelled`, with room in its centre for a label (see
     /// `admitsLabel`): no glyph, and the station as an arc along the ring.
-    func draw(in context: CGContext, rect: CGRect, labelled: Bool = false) {
+    func draw(in context: CGContext, rect: CGRect, labelled: Bool = false, tint: NSColor? = nil) {
         let side = min(rect.width, rect.height)
         context.saveGState()
         // Its own paths only: not one its caller left open.
         context.beginPath()
         context.translateBy(x: rect.midX - side / 2, y: rect.midY - side / 2)
         context.scaleBy(x: side / 16, y: side / 16)
-        if labelled, admitsLabel { drawFrameOnGrid(context) } else { drawOnGrid(context) }
+        if labelled, admitsLabel { drawFrameOnGrid(context) } else { drawOnGrid(context, color: tint ?? color) }
         context.restoreGState()
     }
 
@@ -183,23 +193,23 @@ struct StateIcon: Hashable, Sendable {
         switch kind {
         case .working:
             // Dimmed only to let a station's fill stand out.
-            strokeRing(context, alpha: stage > 0 ? 0.45 : 1)
+            strokeRing(context, color: color, alpha: stage > 0 ? 0.45 : 1)
             arc()
         case .idle where stage > 0:
-            strokeRing(context, alpha: 0.45)
+            strokeRing(context, color: color, alpha: 0.45)
             arc()
         case .waiting:
-            strokeRing(context, dashed: true)
+            strokeRing(context, color: color, dashed: true)
             arc()
         case .merged:
             context.setFillColor(color.cgColor)
             context.fillEllipse(in: CGRect(x: 1, y: 1, width: 14, height: 14))
         case .idle, .asking, .readyToMerge, .finished, .blocked, .needsYou, .error:
-            strokeRing(context)
+            strokeRing(context, color: color)
         }
     }
 
-    private func strokeRing(_ context: CGContext, alpha: CGFloat = 1, dashed: Bool = false) {
+    private func strokeRing(_ context: CGContext, color: NSColor, alpha: CGFloat = 1, dashed: Bool = false) {
         context.setStrokeColor(color.withAlphaComponent(alpha).cgColor)
         context.setLineWidth(Self.ringWidth)
         context.setLineDash(phase: 0, lengths: dashed ? Self.dash : [])
@@ -268,8 +278,7 @@ struct StateIcon: Hashable, Sendable {
     }
 
     /// Draws on the 16-unit grid, y going down.
-    private func drawOnGrid(_ context: CGContext) {
-        let color = self.color
+    private func drawOnGrid(_ context: CGContext, color: NSColor) {
         let ink = Theme.Color.canvas.cgColor
         func disc() {
             context.setFillColor(color.cgColor)
@@ -296,13 +305,13 @@ struct StateIcon: Hashable, Sendable {
         switch kind {
         case .working:
             // Dimmed only to let a station's fill stand out.
-            strokeRing(context, alpha: stage > 0 ? 0.45 : 1)
+            strokeRing(context, color: color, alpha: stage > 0 ? 0.45 : 1)
             pie()
         case .idle:
-            strokeRing(context)
+            strokeRing(context, color: color)
             pie()
         case .waiting:
-            strokeRing(context, dashed: true)
+            strokeRing(context, color: color, dashed: true)
             pie()
         case .needsYou(.command):
             disc()
@@ -312,21 +321,21 @@ struct StateIcon: Hashable, Sendable {
             glyph(Glyph.question, ink)
             dot(Glyph.questionDot, ink)
         case .asking:
-            strokeRing(context)
+            strokeRing(context, color: color)
             glyph(Glyph.question, color.cgColor)
             dot(Glyph.questionDot, color.cgColor)
         case .error:
-            strokeRing(context)
+            strokeRing(context, color: color)
             glyph(Glyph.bang, color.cgColor)
             dot(Glyph.bangDot, color.cgColor)
         case .readyToMerge, .finished:
-            strokeRing(context)
+            strokeRing(context, color: color)
             glyph(Glyph.check, color.cgColor)
         case .merged:
             disc()
             glyph(Glyph.check, ink)
         case .blocked:
-            strokeRing(context)
+            strokeRing(context, color: color)
             glyph(Glyph.slash, color.cgColor)
         }
     }
@@ -383,7 +392,10 @@ final class StateIconView: NSView {
     /// Its natural size, whatever frame a layout gives it.
     private let size: CGFloat
 
-    init(_ icon: StateIcon, size: CGFloat = 14) {
+    private let tint: NSColor?
+
+    init(_ icon: StateIcon, size: CGFloat = 14, tint: NSColor? = nil) {
+        self.tint = tint
         self.icon = icon
         self.size = size
         super.init(frame: NSRect(x: 0, y: 0, width: size, height: size))
@@ -400,7 +412,7 @@ final class StateIconView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         let label = shownLabel
-        icon.draw(in: context, rect: bounds, labelled: label != nil)
+        icon.draw(in: context, rect: bounds, labelled: label != nil, tint: tint)
         guard let label else { return }
         // Inside the ring: shrunk to fit a longer one ("CR2", "W12").
         let side = min(bounds.width, bounds.height)

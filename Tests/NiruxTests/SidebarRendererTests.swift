@@ -169,13 +169,13 @@ final class SidebarRendererTests: XCTestCase {
         let (symbol, color, text) = SidebarRenderer.ciStatusDisplay("SUCCESS")
         XCTAssertEqual(text, "passed")
         XCTAssertEqual(symbol, Theme.Symbol.checksPassed)
-        XCTAssertEqual(color, Theme.Color.success)
+        XCTAssertEqual(color, Theme.SidebarColor.success)
     }
 
     func testCIStatusDisplayFailureColorsRed() {
         let (symbol, color, _) = SidebarRenderer.ciStatusDisplay("FAILURE")
         XCTAssertEqual(symbol, Theme.Symbol.checksFailed)
-        XCTAssertEqual(color, Theme.Color.error)
+        XCTAssertEqual(color, Theme.SidebarColor.error)
     }
 
     /// A running check is grey: amber is for the user's answer.
@@ -183,7 +183,7 @@ final class SidebarRendererTests: XCTestCase {
         let (symbol, color, text) = SidebarRenderer.ciStatusDisplay("PENDING")
         XCTAssertEqual(text, "running")
         XCTAssertEqual(symbol, Theme.Symbol.checksRunning)
-        XCTAssertEqual(color, Theme.Color.textTertiary)
+        XCTAssertEqual(color, Theme.SidebarColor.textTertiary)
     }
 
     func testCIStatusDisplayUnknownStateLowercased() {

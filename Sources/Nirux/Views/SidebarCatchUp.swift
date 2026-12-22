@@ -68,13 +68,7 @@ struct SidebarCatchUp: Hashable {
     let otherSpaces: [OtherSpace]
     var isExpanded = false
 
-    static let collapsedRowCount = 5
-
-    var shownRows: [Row] {
-        isExpanded || rows.count <= Self.collapsedRowCount ? rows : Array(rows.prefix(Self.collapsedRowCount))
-    }
-
-    var hiddenRowCount: Int { rows.count - shownRows.count }
+    var count: Int { rows.count + otherSpaces.reduce(0) { $0 + $1.count } }
 
     /// A listed task as its row says it: what it asks, what broke, that it
     /// works again, is blocked or asks its parent; else, its turn over (the
@@ -103,22 +97,20 @@ struct SidebarCatchUp: Hashable {
     }
 
     var accessibilityLabel: String {
-        let count = rows.count + otherSpaces.reduce(0) { $0 + $1.count }
-        return "While you were away, \(since): \(count == 1 ? "1 task" : "\(count) tasks")"
+        "While you were away, \(since): \(count == 1 ? "1 task" : "\(count) tasks")"
     }
 }
 
 /// What a click on the card does.
 enum SidebarCatchUpAction: Hashable {
     case dismiss
-    case expand
+    case toggle
     case open(workspaceID: String)
     case space(profileID: String)
 }
 
 /// The catch-up card's views and hit areas, in the sidebar's coordinates:
-/// in the flow above the task list, never over a row, and nothing in it
-/// takes the keyboard.
+/// in the flow above the task list, never over a row.
 @MainActor
 struct SidebarCatchUpCardRenderer {
     enum Metrics {
@@ -140,9 +132,8 @@ struct SidebarCatchUpCardRenderer {
     let press: (SidebarCatchUpAction) -> Void
 
     static func height(of catchUp: SidebarCatchUp) -> CGFloat {
-        Metrics.paddingTop + Metrics.headerHeight + CGFloat(catchUp.shownRows.count) * Metrics.rowHeight
-            + (catchUp.hiddenRowCount > 0 ? Metrics.lineHeight : 0)
-            + CGFloat(catchUp.otherSpaces.count) * Metrics.lineHeight + Metrics.paddingBottom
+        let detail = CGFloat(catchUp.rows.count) * Metrics.rowHeight + CGFloat(catchUp.otherSpaces.count) * Metrics.lineHeight
+        return Metrics.paddingTop + Metrics.headerHeight + (catchUp.isExpanded ? detail : 0) + Metrics.paddingBottom
     }
 
     func render() -> (views: [NSView], hitAreas: [SidebarHitArea]) {
@@ -163,14 +154,21 @@ struct SidebarCatchUpCardRenderer {
         let textX = Row.textX
         let textWidth = card.maxX - Row.cardPaddingX - textX
         var y = card.maxY - Metrics.paddingTop - Metrics.headerHeight
-        let header = label("While you were away · \(catchUp.since)", font: Theme.Font.captionEmphasized, color: Theme.Color.textSecondary)
-        header.frame = NSRect(x: Row.workspaceInsetX + Row.cardPaddingX, y: y + 1, width: textWidth, height: 16)
+        let arrow = catchUp.isExpanded ? "⌄" : "›"
+        let header = label("While you were away · \(catchUp.count)  \(arrow)", font: Theme.Font.captionEmphasized, color: Theme.Color.textPrimary)
+        let toggleFrame = NSRect(x: card.minX, y: y, width: card.width - Metrics.dismissSize - Theme.Space.md, height: Metrics.headerHeight)
+        header.frame = toggleFrame.insetBy(dx: Row.cardPaddingX, dy: 0)
         views.append(header)
+        let verb = catchUp.isExpanded ? "Hide" : "Show"
+        let toggle = pressable(frame: toggleFrame, label: "\(verb) details, \(catchUp.accessibilityLabel)", action: .toggle)
+        toggle.toolTip = catchUp.accessibilityLabel
+        views.append(toggle)
+        hitAreas.append(SidebarHitArea(frame: toggleFrame, region: .catchUp(.toggle)))
         let dismissFrame = NSRect(
             x: card.maxX - Theme.Space.xs - Metrics.dismissSize, y: y + (Metrics.headerHeight - Metrics.dismissSize) / 2,
             width: Metrics.dismissSize, height: Metrics.dismissSize
         )
-        let dismiss = SidebarBadgeView(text: "", textColor: Theme.Color.textTertiary, fillColor: .clear, font: Theme.Font.caption)
+        let dismiss = SidebarBadgeView(text: "", textColor: Theme.SidebarColor.textTertiary, fillColor: .clear, font: Theme.Font.caption)
         dismiss.symbolName = Theme.Symbol.dismiss
         dismiss.frame = dismissFrame
         dismiss.toolTip = "Dismiss"
@@ -184,7 +182,8 @@ struct SidebarCatchUpCardRenderer {
         views.append(dismiss)
         hitAreas.append(SidebarHitArea(frame: dismissFrame.insetBy(dx: -3, dy: -1), region: .catchUp(.dismiss)))
 
-        for row in catchUp.shownRows {
+        guard catchUp.isExpanded else { return (views, hitAreas) }
+        for row in catchUp.rows {
             y -= Metrics.rowHeight
             let frame = NSRect(x: card.minX, y: y, width: card.width, height: Metrics.rowHeight)
             views.append(SidebarWorkspaceCardRenderer.stateIconView(
@@ -204,15 +203,12 @@ struct SidebarCatchUpCardRenderer {
             views.append(button)
             hitAreas.append(SidebarHitArea(frame: frame, region: .catchUp(action)))
         }
-        var links: [(String, SidebarCatchUpAction)] = []
-        if catchUp.hiddenRowCount > 0 { links.append(("\(catchUp.hiddenRowCount) more", .expand)) }
         for space in catchUp.otherSpaces {
-            links.append(("Also in \(space.name) · \(space.count)", .space(profileID: space.profileID)))
-        }
-        for (text, action) in links {
+            let text = "Also in \(space.name) · \(space.count)"
+            let action = SidebarCatchUpAction.space(profileID: space.profileID)
             y -= Metrics.lineHeight
             let frame = NSRect(x: card.minX, y: y, width: card.width, height: Metrics.lineHeight)
-            let link = label(text, font: Theme.Font.caption, color: Theme.Color.accent)
+            let link = label(text, font: Theme.Font.caption, color: Theme.SidebarColor.accent)
             link.frame = NSRect(x: textX, y: y + 2, width: textWidth, height: 14)
             views.append(link)
             views.append(pressable(frame: frame, label: text, action: action))
@@ -229,32 +225,18 @@ struct SidebarCatchUpCardRenderer {
 
     private func color(of kind: SidebarCatchUp.Kind) -> NSColor {
         switch kind {
-        case .asks: Theme.Color.waiting
-        case .broken: Theme.Color.error
-        case .done, .quiet, .working: Theme.Color.textSecondary
+        case .asks: Theme.SidebarColor.waiting
+        case .broken: Theme.SidebarColor.error
+        case .done, .quiet, .working: Theme.SidebarColor.textSecondary
         }
     }
 
-    /// What VoiceOver presses; clicks go through the hit areas.
     private func pressable(frame: NSRect, label: String, action: SidebarCatchUpAction) -> NSView {
-        let view = SidebarCatchUpPressable(frame: frame)
-        view.setAccessibilityElement(true)
-        view.setAccessibilityRole(.button)
+        let view = SidebarSectionToggleView(frame: frame)
+        view.takesKeyboard = true
+        view.focusRingType = .exterior
         view.setAccessibilityLabel(label)
         view.onPress = { [press] in press(action) }
         return view
-    }
-}
-
-/// An invisible button for VoiceOver over a row of the card (an NSView:
-/// it never takes the keyboard).
-final class SidebarCatchUpPressable: NSView {
-    var onPress: (() -> Void)?
-
-    override func isAccessibilityEnabled() -> Bool { onPress != nil }
-
-    override func accessibilityPerformPress() -> Bool {
-        onPress?()
-        return onPress != nil
     }
 }

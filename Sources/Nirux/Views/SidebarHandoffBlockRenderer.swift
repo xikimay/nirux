@@ -17,7 +17,7 @@ struct SidebarHandoffBlockRenderer {
         let metrics = SidebarExpandedMetrics.self
         let line = NSTextField(labelWithString: offer.caption(now: now.timeIntervalSince1970, calendar: .current))
         line.font = Theme.Font.caption
-        line.textColor = Theme.Color.textSecondary
+        line.textColor = Theme.SidebarColor.textSecondary
         line.lineBreakMode = .byTruncatingTail
         line.toolTip = offer.toolTip
         line.frame = NSRect(x: x, y: top - metrics.actionLineHeight, width: width, height: metrics.actionLineHeight)

@@ -22,7 +22,7 @@ struct SidebarMissionRecommendationBlockRenderer {
     /// "Recommended  <text>": the heading grey, the text as a question's.
     static func text(_ question: SidebarMissionQuestion) -> NSAttributedString {
         let text = NSMutableAttributedString(string: question.recommendationTitle, attributes: [
-            .font: Metrics.questionFont, .foregroundColor: Theme.Color.textTertiary,
+            .font: Metrics.questionFont, .foregroundColor: Theme.SidebarColor.textTertiary,
         ])
         text.append(SidebarColumnChip.spacer(6))
         text.append(NSAttributedString(string: question.recommendation ?? "", attributes: [

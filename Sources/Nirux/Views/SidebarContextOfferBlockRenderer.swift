@@ -17,7 +17,7 @@ struct SidebarContextOfferBlockRenderer {
         let metrics = SidebarExpandedMetrics.self
         let line = NSTextField(labelWithString: offer.text)
         line.font = Theme.Font.caption
-        line.textColor = Theme.Color.textSecondary
+        line.textColor = Theme.SidebarColor.textSecondary
         line.lineBreakMode = .byTruncatingTail
         line.toolTip = ContextOffer.toolTip
         line.frame = NSRect(x: x, y: top - metrics.actionLineHeight, width: width, height: metrics.actionLineHeight)

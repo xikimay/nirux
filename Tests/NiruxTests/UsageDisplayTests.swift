@@ -209,7 +209,6 @@ final class UsageDisplayTests: XCTestCase {
         let report = UsageReport(sessions: [session], now: now)
         XCTAssertNil(SidebarTaskUsage(report, taskID: "other"))
         let usage = try XCTUnwrap(SidebarTaskUsage(report, taskID: "task"))
-        XCTAssertEqual(usage.chip?.text, "300k", "past 280k: each message rereads it")
         XCTAssertTrue(usage.isContextHeavy)
         let lines = usage.toolTip(now: now).components(separatedBy: "\n")
         XCTAssertTrue(lines.contains("Context of its latest session: 300k tokens"), "the numbers live in the tooltip")
@@ -219,9 +218,7 @@ final class UsageDisplayTests: XCTestCase {
         XCTAssertTrue(lines.contains("Past 280k of context: 98%"))
     }
 
-    /// From the soft cap, the row warns and its tooltip says why; under it,
-    /// it says nothing of subagents.
-    @MainActor func testARowWarnsOnceItsSessionReachesTheSubagentsSoftCap() throws {
+    @MainActor func testOnlyABlockingBudgetTakesTitleSpace() throws {
         func usage(subagents: Int) throws -> SidebarTaskUsage {
             let session = UsageSession(
                 key: UsageSessionKey(.claude, "s"), attribution: UsageAttribution(spaceID: "space", taskID: "task"), contextTokens: 90_000,
@@ -230,16 +227,13 @@ final class UsageDisplayTests: XCTestCase {
             return try XCTUnwrap(SidebarTaskUsage(UsageReport(sessions: [session], now: now), taskID: "task"))
         }
         let under = try usage(subagents: SidebarTaskUsage.subagentSoftCap - 1)
-        XCTAssertFalse(under.isWarning)
         XCTAssertFalse(under.toolTip(now: now).contains("subagents in its latest session"))
         let capped = try usage(subagents: SidebarTaskUsage.subagentSoftCap)
-        XCTAssertTrue(capped.isWarning)
         XCTAssertFalse(capped.isContextHeavy)
         XCTAssertTrue(capped.toolTip(now: now).components(separatedBy: "\n")
             .contains("5 subagents in its latest session: from the 5th, separate work costs less as a task"))
 
-        // The row's count says it as a warning.
-        func shown(_ usage: SidebarTaskUsage) -> String? {
+        func labels(_ usage: SidebarTaskUsage) -> [NSTextField] {
             var info = WorkspaceInfo(
                 id: "task", index: 0, title: "check-video", profileID: WorkspaceProfile.defaultID, isInactive: false,
                 columnCount: 0, focusedColumn: 0, gitBranch: nil, notification: nil, isActive: false,
@@ -247,18 +241,17 @@ final class UsageDisplayTests: XCTestCase {
                 phase: .active, lastSummary: nil, lastActivityAt: nil
             )
             info.usage = usage
-            let labels = SidebarWorkspaceCardRenderer(workspace: info, sidebarWidth: 260, yOffset: 800).render().views
+            return SidebarWorkspaceCardRenderer(workspace: info, sidebarWidth: 240, yOffset: 800).render().views
                 .compactMap { $0 as? NSTextField }
-            return usage.chip.flatMap { chip in labels.first { $0.stringValue.hasSuffix(chip.text) }?.stringValue }
         }
-        XCTAssertEqual(shown(capped), "⚠︎ 5 subagents")
-        XCTAssertNil(shown(under), "a task that doesn't burn shows no number")
+        let title = try XCTUnwrap(labels(capped).first { $0.stringValue == "check-video" })
+        XCTAssertTrue(title.toolTip?.contains("5 subagents") == true)
+        XCTAssertEqual(title.frame.width, labels(under).first { $0.stringValue == "check-video" }?.frame.width)
+        var blocked = capped
+        blocked.budget = 1
+        XCTAssertTrue(labels(blocked).contains { $0.stringValue == "⚠︎ Budget" })
     }
 
-    /// Past its space's budget, the row warns and says its follow-ups wait;
-    /// under it, or with no budget, it says nothing of one.
-    /// A cold task says so without a warning; its share of the last half
-    /// hour, and a Lead's space's share of the week, are in the tooltip.
     func testARowSaysWhyItSpendsAndKeepsItsSharesInTheTooltip() throws {
         let sessions = [
             UsageSession(
@@ -269,10 +262,9 @@ final class UsageDisplayTests: XCTestCase {
         ]
         let report = UsageReport(sessions: sessions, now: now)
         var usage = try XCTUnwrap(SidebarTaskUsage(report, taskID: "task"))
-        XCTAssertEqual(usage.chip?.text, "Cold")
-        XCTAssertEqual(usage.chip?.isWarning, false)
-        let warm = try XCTUnwrap(SidebarTaskUsage(UsageReport(sessions: sessions, now: now - 3_500), taskID: "task"))
-        XCTAssertNil(warm.chip, "its cache still warm")
+        XCTAssertTrue(usage.isCold)
+        XCTAssertTrue(usage.toolTip(now: now).contains("cache expired"))
+        XCTAssertNil(usage.idleLine(now: now - 3_500))
         XCTAssertTrue(usage.toolTip(now: now).contains("Last 30 minutes: 25% of Claude’s spend in Nirux"))
         usage.spaceWeekShare = 0.62
         XCTAssertTrue(usage.toolTip(now: now).contains("Its space: 62% of the week’s spend in Nirux"))
@@ -286,13 +278,10 @@ final class UsageDisplayTests: XCTestCase {
         let report = UsageReport(sessions: [session], now: now)
         let over = try XCTUnwrap(SidebarTaskUsage(report, taskID: "task", budget: 25_000_000))
         XCTAssertTrue(over.isOverBudget)
-        XCTAssertTrue(over.isWarning)
-        XCTAssertEqual(over.chip?.text, "Budget")
         XCTAssertTrue(over.toolTip(now: now).components(separatedBy: "\n")
             .contains("Past its budget of 25M: its pull request's follow-ups wait (Space Settings › Defaults)"))
         let under = try XCTUnwrap(SidebarTaskUsage(report, taskID: "task", budget: 50_000_000))
         XCTAssertFalse(under.isOverBudget)
-        XCTAssertFalse(under.isWarning)
         XCTAssertFalse(try XCTUnwrap(SidebarTaskUsage(report, taskID: "task")).isOverBudget, "no budget")
     }
 

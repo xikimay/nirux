@@ -15,6 +15,8 @@ final class SidebarSectionToggleView: NSView {
     var onPress: (() -> Void)?
     var takesKeyboard = false
     override var acceptsFirstResponder: Bool { takesKeyboard }
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() { bounds.fill() }
     override var canBecomeKeyView: Bool { takesKeyboard && !isHiddenOrHasHiddenAncestor }
     override func keyDown(with event: NSEvent) {
         if takesKeyboard, event.keyCode == 49 || event.isReturn, !event.isARepeat { onPress?() }
@@ -305,6 +307,7 @@ final class SidebarView: NSView {
     var catchUp: SidebarCatchUp? {
         didSet {
             guard catchUp != oldValue else { return }
+            if let catchUp, let oldValue, !catchUp.isExpanded, !oldValue.isExpanded, catchUp.count == oldValue.count { return }
             // It and the rows under it moved: no press acts until they
             // have stood a moment (the click that activated Nirux, a
             // double click).
@@ -427,7 +430,7 @@ final class SidebarView: NSView {
     private var hoveredLabel: NSTextField?
     private var trackingArea: NSTrackingArea?
 
-    static let accentColor: NSColor = Theme.Color.accent
+    static let accentColor: NSColor = Theme.SidebarColor.accent
 
     /// Scrollable container for the cards.
     let contentScrollView = SidebarScrollView()
@@ -1036,7 +1039,7 @@ final class SidebarView: NSView {
                     .popUp(positioning: nil, at: convert(event.locationInWindow, from: nil), in: self)
             } else if url.hasPrefix(Self.sessionPullsPrefix) {
                 let id = String(url.dropFirst(Self.sessionPullsPrefix.count))
-                if let index = currentIndex(ofWorkspace: id) { onWorkspaceAction?(.sessionPullRequests, index) }
+                openSessionPulls(id)
             } else if let workspaceID = Self.prFeedbackActionWorkspaceID(url) {
                 prFeedbackMenu?(workspaceID)?.popUp(positioning: nil, at: convert(event.locationInWindow, from: nil), in: self)
             } else if let (workspaceIndex, url) = Self.openActionTarget(url),
@@ -1360,7 +1363,7 @@ final class SidebarView: NSView {
         let whole = NSRange(location: 0, length: attr.length)
         var linkRanges: [NSRange] = []
         attr.enumerateAttribute(.foregroundColor, in: whole) { color, range, _ in
-            if (color as? NSColor) == Theme.Color.accent { linkRanges.append(range) }
+            if (color as? NSColor) == Theme.SidebarColor.accent { linkRanges.append(range) }
         }
         if linkRanges.isEmpty || linkRanges == [whole] {
             attr.enumerateAttribute(.attachment, in: whole) { attachment, range, _ in
@@ -1469,6 +1472,10 @@ final class SidebarView: NSView {
     /// A finished turn's "Done · See changes".
     static func seeChangesActionURL(workspaceIndex: Int) -> String {
         seeChangesActionPrefix + String(workspaceIndex)
+    }
+
+    func openSessionPulls(_ id: String) {
+        if let index = currentIndex(ofWorkspace: id) { onWorkspaceAction?(.sessionPullRequests, index) }
     }
 
     static let sessionPullsPrefix = "action:session-pulls:"
