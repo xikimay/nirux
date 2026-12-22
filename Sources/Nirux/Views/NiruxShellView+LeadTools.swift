@@ -1116,8 +1116,8 @@ extension NiruxShellView {
                 return readLeadQueueAddition(controller, board: board, section: chosen.section, settings: settings,
                                              numbers: fresh, parent: parent, answer: answer)
             }
-            fresh.forEach { controller.addToSelection($0, repository: chosen.gitHub) }
-            requestMergeQueueStart(board: board, section: chosen.section.id, leadAsks: fresh)
+            fresh.forEach { controller.addToSelection($0, repository: chosen.gitHub, by: .lead) }
+            requestMergeQueueStart(board: board, section: chosen.section.id, by: .lead, leadAsks: fresh)
             guard mergeQueueConfirmation != nil else {
                 return answer("Nirux couldn't open the sheet that adds to \(chosen.name)'s running train: tell the user.", true)
             }
@@ -1129,10 +1129,9 @@ extension NiruxShellView {
             return answer("\(chosen.name)'s merge queue is running: propose these once it ends.", true)
         }
         if let open = reads?.completeOpenNumbers { controller.pruneSelection(keepingOpen: open) }
-        // The user's own list stays theirs; a Lead's earlier one is its own.
+        // The user's own list stays theirs: the same one again only opens their sheet.
         let current = controller.selection(for: chosen.gitHub)
-        let proposalKey = space.id + " " + chosen.gitHub.ownerAndName
-        guard replace || current.isEmpty || (!automatic && (current == numbers || current == leadQueueProposals[proposalKey])) else {
+        guard replace || controller.nextList.isLeads || (!automatic && current == numbers) else {
             return answer("The user is preparing \(chosen.name)'s queue (" + current.map { "#\($0)" }.joined(separator: ", ")
                 + "): suggest yours to them in this conversation instead.", true)
         }
@@ -1150,7 +1149,7 @@ extension NiruxShellView {
         let proposalKey = board.projectID + " " + controller.queueRepository.ownerAndName
         controller.proposeSelection(numbers, repository: controller.queueRepository)
         leadQueueProposals[proposalKey] = numbers
-        requestMergeQueueStart(board: board, section: section.id, cadence: cadence)
+        requestMergeQueueStart(board: board, section: section.id, cadence: cadence, by: .lead)
         guard mergeQueueConfirmation != nil else {
             return answer("Nirux couldn't open the merge queue's sheet (the Board may need its settings): tell the user.", true)
         }
@@ -1169,7 +1168,7 @@ extension NiruxShellView {
         guard pendingLeadQueueStarts.insert(key).inserted else {
             return answer("The Lead already has a merge queue preflight in progress for this repository.", true)
         }
-        let previousSelection = controller.selection
+        let previousList = controller.nextList
         let previousDriver = controller.driver
         let folders = controller.local.folders()
         controller.readConfirmation(settings: settings, numbers: numbers, cadence: cadence) { [self] reading in
@@ -1181,7 +1180,7 @@ extension NiruxShellView {
             let spaceDefaults = SpaceDefaultsStore.defaults(forSpace: key.projectID)
             controller.refreshSavedForLead()
             let left = controller.saved?.resumableTrain?.leftBehind ?? ""
-            guard mergeQueueQuit == nil, mergeQueueConfirmation == nil, controller.selection == previousSelection,
+            guard mergeQueueQuit == nil, mergeQueueConfirmation == nil, controller.nextList == previousList,
                   !controller.isRepositoryBusy(key.repository),
                   !controller.runsElsewhere, !controller.isRunning, controller.driver === previousDriver else {
                 return answer("The queue or its selection changed during preflight. Review it on the Board.", true)

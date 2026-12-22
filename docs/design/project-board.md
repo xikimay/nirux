@@ -833,6 +833,14 @@ pull request.
   out leaves it, and each pull request leaves it once merged. A pull request
   the sheet reads merged or closed leaves it at once: it may have no row left
   to remove it from.
+- **Whose list.** The list and whose it is are one value
+  (`MergeQueue.NextList`). It is the Lead's while the Lead put there every
+  pull request it holds: `queue_merge` then queues them again, or others in
+  their place, in any order. Adding one, taking one out, confirming another
+  order or opening the sheet makes all of it the user's, which `queue_merge`
+  leaves alone without `replace`. A merge, a pull request closed on GitHub
+  or a stop changes no owner. What a relaunch proposes is the user's: the
+  saved queue doesn't say what they changed since.
 - **What the sheet reads**, off the main thread, four pull requests at a time
   (each next one starts as one ends), until the sheet closes:
   `gh auth status`, `rate_limit`, whether the base needs GitHub's merge queue,
@@ -1050,7 +1058,8 @@ A queue that runs a train takes them, for a train after it:
   end.
 - **Stop.** The entries that waited stay in the saved queue and in the next
   Start's list. When the queue stops on its own, a Lead hears which ones
-  never rode.
+  never rode, and whether to queue them again or, in a list that is the
+  user's (section 3.8), to suggest them.
 
 Not done: a second train's checks running while the first one's post-merge
 run goes on. It would shorten the cycle and put fewer pull requests in each

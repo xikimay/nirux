@@ -48,9 +48,11 @@ extension MergeQueue {
     /// for no new queue. `resumable`: the train the stop left to resume
     /// (`SavedQueue.resumableTrain`), the user's once the Lead resumed it
     /// `Limits.leadResumes` times. A quit is the user's own, like a Stop.
+    /// `listIsLeads`: whether `queue_merge` takes what the stop left in the
+    /// next Start's list (`NextList.isLeads`).
     static func leadEndNotice(
-        repository: String, phase: Phase, isLeads: Bool, merged: [Int], left: [Int] = [], waiting: [Int] = [], current: Int?,
-        resumable: Train? = nil
+        repository: String, phase: Phase, isLeads: Bool, merged: [Int], left: [Int] = [], waiting: [Int] = [],
+        listIsLeads: Bool = true, current: Int?, resumable: Train? = nil
     ) -> String? {
         guard isLeads else { return nil }
         switch phase {
@@ -76,7 +78,8 @@ extension MergeQueue {
                 + " landed: close their tasks with close_task."
             // A resumed train takes those that waited behind it along.
             let waited = waiting.isEmpty || resumable != nil ? "" : " " + waiting.map { "#\($0)" }.joined(separator: ", ")
-                + " waited for the next train: queue \(waiting.count == 1 ? "it" : "them") again."
+                + " waited for the next train" + (listIsLeads ? ": queue \(waiting.count == 1 ? "it" : "them") again."
+                    : ", in a list that is the user's now: suggest \(waiting.count == 1 ? "it" : "them") in this conversation.")
             return "The merge queue of \(repository) stopped" + (current.map { " on #\($0)" } ?? "")
                 + " (\(reason.kind.rawValue))." + next + landed + waited
         case .finished:

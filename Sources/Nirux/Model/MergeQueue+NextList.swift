@@ -1,0 +1,52 @@
+extension MergeQueue {
+    /// The pull requests the next Start proposes, in order, and whose they
+    /// are: a Lead queues its own again, never the user's.
+    struct NextList: Equatable {
+        enum Author { case user, lead }
+
+        private(set) var numbers: [Int] = []
+        /// Those the Lead put there, until the user changes the list.
+        private var leads: Set<Int> = []
+        /// In an order someone gave: additions go at the end, not by number.
+        private var isReordered = false
+
+        /// Whether a Lead may queue others in its place: all of it is the Lead's, or it is empty.
+        var isLeads: Bool { leads.isSuperset(of: numbers) }
+
+        /// A whole list, in this order. The same list again stays whose it was.
+        mutating func set(_ list: [Int], by author: Author) {
+            if list != numbers { leads = author == .lead ? Set(list) : [] }
+            numbers = list
+            isReordered = list != list.sorted()
+        }
+
+        mutating func add(_ number: Int, by author: Author) {
+            numbers.append(number)
+            if !isReordered { numbers.sort() }
+            switch author {
+            case .user: claimForUser()
+            case .lead: leads.insert(number)
+            }
+        }
+
+        /// `confirmed` for a running train, after the rest. What the Lead
+        /// confirms of the user's stays theirs; the user confirming the
+        /// Lead's as it was leaves it the Lead's.
+        mutating func append(_ confirmed: [Int], by author: Author) {
+            switch author {
+            case .user: if numbers.filter(confirmed.contains) != confirmed { claimForUser() }
+            case .lead: leads.formUnion(Set(confirmed).subtracting(numbers))
+            }
+            numbers = numbers.filter { !confirmed.contains($0) } + confirmed
+        }
+
+        /// An emptied list starts over by number.
+        mutating func remove(where shouldRemove: (Int) -> Bool) {
+            numbers.removeAll(where: shouldRemove)
+            leads.formIntersection(numbers)
+            if numbers.isEmpty { isReordered = false }
+        }
+
+        mutating func claimForUser() { leads = [] }
+    }
+}
