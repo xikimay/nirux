@@ -35,6 +35,7 @@ final class CloudJournalCenter {
     /// server it was turned on for.
     var startsServer: URL?
     var starts: [URL: CloudStarts] = [:]
+    let startRepositories = StartRepositories()
     /// Since when each session an iPhone started waits for its agent, and
     /// when its terminal last ran something else.
     var launching: [UUID: (since: Date, busyAt: Date)] = [:]
@@ -835,6 +836,7 @@ extension NiruxShellView {
                 center.presence[server]?.supported = capabilities.agentPresence == 1
                 if center.starts[server] == nil { loadCloudStarts(server) }
                 center.starts[server]?.supported = capabilities.macStartsV1 == true
+                center.starts[server]?.takesRepositories = capabilities.machinesV1 == true
                 center.noteThreads(capabilities, of: server)
                 noteLeadSupport(capabilities, on: server)
                 center.protocols[server] = version

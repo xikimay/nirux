@@ -24,7 +24,7 @@ final class CloudStarts {
 
     /// What the shell gives a sync.
     struct Shell {
-        let offer: @MainActor () -> NiruxCloud.StartOffer
+        let offer: @MainActor () async -> NiruxCloud.StartOffer
         /// Whether a start that had begun before Nirux quit left its session.
         let opened: @MainActor (UUID) -> Bool
         let start: @MainActor (NiruxCloud.StartRequest) async -> NiruxCloud.StartEnd
@@ -44,6 +44,8 @@ final class CloudStarts {
     /// The last one used: a server no longer set hears the rest with it, its token gone from the Keychain.
     var client: NiruxCloudClient?
     var supported = false
+    /// Whether the server takes where to clone each place (`machinesV1`).
+    var takesRepositories = false
 
     /// The server may still offer sessions here, or wait for how one ended.
     var pending: Bool { ledger.offer?.on == true || ledger.acknowledged != ledger.revision || !ledger.entries.isEmpty }
@@ -71,9 +73,9 @@ final class CloudStarts {
             defer { syncing = false }
             do {
                 try await report(to: client, secret: secret, opened: shell.opened)
-                let offer = shell.offer()
+                let offer = await shell.offer()
                 let head = try await publish(offer, to: client, secret: secret, now: now)
-                let changed = shell.offer() != offer || ledger.entries.contains { $0.id != beginning }
+                let changed = await shell.offer() != offer || ledger.entries.contains { $0.id != beginning }
                 next = changed ? .distantPast : now.addingTimeInterval(offer.on ? Self.pollInterval : Self.offInterval)
                 if let head, beginning == nil, offer.takes(head) { begin(head, client: client, secret: secret, shell: shell) }
                 shell.synced(nil)

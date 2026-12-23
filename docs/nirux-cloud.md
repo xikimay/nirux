@@ -133,7 +133,7 @@ A temporary switch away from the Lead can resume on the same process. Stopping o
 
 On the Mac, open **Settings › Nirux Cloud** and turn on **Let paired iPhones start sessions**. It is off by default, and belongs to the server set there: another server needs its own approval, and the one you leave hears that this Mac stopped. Every iPhone paired with that server can then start Claude or Codex in the spaces you share, with the permissions those sessions have on this Mac. This requires a server advertising `macStartsV1`.
 
-The Mac sends its name and, for each shared space, the names of its repositories and the agents it can start there. Paths stay on the Mac. With the switch off it sends its name and “off”, when it already shares something, so the iPhone can say which switch to turn on.
+The Mac sends its name and, for each shared space, the names of its repositories and the agents it can start there. A server advertising `machinesV1` also gets each repository's origin address (a GitHub or https origin, without credentials) and the branch **⌘N** starts from, read again every 10 minutes: what a machine of that server needs to clone it. Paths stay on the Mac. With the switch off it sends its name and “off”, when it already shares something, so the iPhone can say which switch to turn on.
 
 On the iPhone, tap **+** above the agents. Pick the space, and the repository and agent when there is a choice, write the request and press **Start**. The thread opens once the session’s agent is up. The **+** appears once the server takes starts. If nothing can start, the screen says why: the switch is off, the Mac can’t be reached, or it shares no space. Your words stay on the iPhone.
 

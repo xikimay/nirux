@@ -110,6 +110,28 @@ final class CloudStartsFlowTests: XCTestCase {
         }
     }
 
+    func testOnlyAServerWithMachinesLearnsWhereToCloneTheRepositories() throws {
+        try withShell { harness, cloud in
+            try UIFlowHarness.git(["remote", "add", "origin", "https://me:secret@git.example.com/acme/web.git"], at: harness.repo)
+            for branch in ["main", "next"] { try UIFlowHarness.git(["update-ref", "refs/remotes/origin/\(branch)", "HEAD"], at: harness.repo) }
+            let folder = SpaceAnchor(kind: .folder(path: harness.home), name: "Notes", isDefault: false)
+            let space = try NewTaskFlowTests.anchoredSpace(harness, also: [folder])
+            let config = BoardConfig(repository: "acme/web", baseBranch: "next", requiredChecks: ["test"], postMergeWorkflow: .noWorkflow)
+            XCTAssertNoThrow(try XCTUnwrap(BoardConfigStore(spaceID: space.id)).save(config).get())
+            func repositories(_ offer: NSDictionary) -> [NSDictionary?]? {
+                ((offer["spaces"] as? [NSDictionary])?.first?["places"] as? [NSDictionary])?.map { $0["repository"] as? NSDictionary }
+            }
+            try allow(harness.shell, space.id)
+            sync(harness, until: "an older server's offer") { cloud.offers.last.flatMap(repositories) == [nil, nil] }
+
+            cloud.hasMachines = true
+            harness.shell.cloudJournalCenter.recheck(server)
+            let known = cloud.offers.count
+            sync(harness, until: "the next offer") { cloud.offers.count > known }
+            XCTAssertEqual(repositories(cloud.offers[known]), [["url": "https://git.example.com/acme/web.git", "branch": "next"], nil], "in the first offer, from the board's branch")
+        }
+    }
+
     func testARequestStartsOneSessionBehindTheUsersAndItsTaskTakesItsID() throws {
         try withShell { harness, cloud in
             let shell = harness.shell
@@ -599,6 +621,7 @@ final class CloudStartsFlowTests: XCTestCase {
 @MainActor
 private final class StartCloud {
     var supports = true
+    var hasMachines = false
     var refusesAccess = false
     var losesGrants = false
     var losesEnds = false
@@ -632,7 +655,7 @@ private final class StartCloud {
         }
         switch url.path {
         case "/protocol":
-            return try reply(["version": 7, "macStartsV1": supports] as [String: Any])
+            return try reply(["version": 7, "macStartsV1": supports, "machinesV1": hasMachines] as [String: Any])
         case "/starts/mac":
             XCTAssertNotNil(request.value(forHTTPHeaderField: "X-Nirux-Source"))
             return try answerMac(body, reply)
