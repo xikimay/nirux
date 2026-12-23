@@ -81,7 +81,7 @@ struct NewSession: View {
                 let obstacles = listing.obstacles(to: picked)
                 ForEach(obstacles, id: \.self) { obstacle($0, choice != nil) }
                 if obstacles.isEmpty, let picked, list.startOption() == nil {
-                    if let option = choice?.option, let host = option.host(of: picked), let place = option.space.places.first(where: { $0.id == picked.place }) {
+                    if let option = choice?.option, let host = option.host(of: picked), let place = option.space.places.first(where: { $0.id == picked.place }), !host.places.contains(place) {
                         notice(Text("\(place.name) is only on \(option.mac): \(host.name) has no address to copy it from. Choose another repository, or a new folder."),
                                "arrow.triangle.branch")
                     } else {
