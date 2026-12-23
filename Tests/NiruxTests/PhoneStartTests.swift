@@ -84,20 +84,20 @@ final class PhoneStartTests: XCTestCase {
     }
 
     func testTheHomeSaysWhichMacItsMissingAgentsAreOn() async throws {
-        let silent = #"{"tasks":[],"agents":[],"complete":false}"#
-        let unnamed = AwayMac(name: nil, since: nil)
+        let studio = AwayMac.named("Studio Mac", since: Date(timeIntervalSince1970: 1_797_685_200))
         let cases: [(String, @Sendable (inout StartServer.Setup) -> Void, AwayMac?)] = [
-            ("asleep", { _ in }, .init(name: "Studio Mac", since: Date(timeIntervalSince1970: 1_797_685_200))),
+            ("asleep", { _ in }, studio),
             ("no agent missing", { $0.listing = #"{"tasks":[],"agents":[]}"# }, nil),
             ("just awake", { $0.active = true }, nil),
-            ("switch off", { $0.on = false }, .init(name: "Studio Mac", since: nil)),
-            ("two Macs", { $0.macs = ["mac", "other"] }, unnamed),
-            ("no Mac heard for 30 days", { $0.macs = [] }, unnamed),
-            ("a server without starts", { $0.supports = false }, unnamed)
+            ("two Macs awake", { $0.active = true; $0.macs = ["mac", "other"] }, nil),
+            ("two Macs", { $0.macs = ["mac", "other"] }, .unnamed),
+            ("switch off", { $0.on = false }, .unnamed),
+            ("no Mac heard for 30 days", { $0.macs = [] }, .unnamed),
+            ("a server without starts", { $0.supports = false }, .unnamed)
         ]
         for (name, change, expected) in cases {
             await server.set { setup in
-                setup = .init(active: false, listing: silent)
+                setup = .init(active: false, listing: StartServer.Setup.silent)
                 change(&setup)
             }
             let list = try launch()
@@ -108,15 +108,21 @@ final class PhoneStartTests: XCTestCase {
         }
     }
 
-    func testAnOldReadingNamesNoMac() async throws {
-        await server.set { $0 = .init(active: false, listing: #"{"tasks":[],"agents":[],"complete":false}"#) }
+    func testAnOldReadingSaysNothingOfTheMac() async throws {
+        await server.set { $0 = .init(active: false, listing: StartServer.Setup.silent) }
         let list = try launch()
         await list.load()
         await list.loadStarts()
-        XCTAssertEqual(list.awayMac?.name, "Studio Mac")
+        XCTAssertNotNil(list.awayMac)
         await server.set { $0.drops = true }
         await list.loadStarts()
-        XCTAssertEqual(list.awayMac, AwayMac(name: nil, since: nil))
+        XCTAssertEqual(list.awayMac, .unnamed)
+        list.setSelected(false)
+        XCTAssertNil(list.awayMac)
+        list.setSelected(true)
+        XCTAssertNil(list.awayMac)
+        await list.load()
+        XCTAssertEqual(list.awayMac, .unnamed)
         await server.set { $0.listing = nil }
         await list.load()
         XCTAssertNil(list.awayMac)
@@ -241,6 +247,7 @@ final class PhoneStartTests: XCTestCase {
 /// nirux-cloud's /starts for a phone, in memory: one request per id.
 private actor StartServer {
     struct Setup {
+        static let silent = #"{"tasks":[],"agents":[],"complete":false}"#
         var supports = true
         var active = true
         var macs = ["mac"]

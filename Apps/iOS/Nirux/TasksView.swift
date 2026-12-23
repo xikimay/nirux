@@ -735,14 +735,15 @@ struct TasksView: View {
 
 private extension AwayMac {
     var notice: String {
-        guard let name else {
-            return String(localized: "The Mac that runs your agents is away. They come back once it’s awake with Nirux open.")
+        switch self {
+        case .named(let name, let since):
+            let time = since.formatted(
+                Calendar.current.isDateInToday(since) ? .dateTime.hour().minute() : .dateTime.weekday().day().month().hour().minute()
+            )
+            return String(localized: "\(name) has been away since \(time). Its agents come back when it does.")
+        case .unnamed:
+            return String(localized: "The Mac that runs your agents is away. They come back when it does.")
         }
-        guard let since else { return String(localized: "\(name) is away. Its agents come back once it’s awake with Nirux open.") }
-        let time = since.formatted(
-            Calendar.current.isDateInToday(since) ? .dateTime.hour().minute() : .dateTime.weekday().day().month().hour().minute()
-        )
-        return String(localized: "\(name) has been away since \(time). Its agents come back once it’s awake with Nirux open.")
     }
 }
 

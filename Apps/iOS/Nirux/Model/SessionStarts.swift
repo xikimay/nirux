@@ -11,19 +11,19 @@ struct SessionStarts {
 }
 
 /// The Mac of the agents the server stopped listing: asleep, offline or without Nirux open.
-struct AwayMac: Equatable {
-    let name: String?
-    let since: Date?
+enum AwayMac: Equatable {
+    case named(String, since: Date)
+    case unnamed
 }
 
 extension TaskList {
     var awayMac: AwayMac? {
-        guard isSilent, listed == landed, starts.listing != nil || starts.failure != nil else { return nil }
+        guard loaded, listed == landed, isSilent, starts.listing != nil || starts.failure != nil else { return nil }
         let macs = starts.failure == nil ? starts.listing?.macs ?? [] : []
-        // Why: the list doesn't say whose agents are missing, so a name is sure only with one Mac.
-        guard macs.count == 1, let mac = macs.first else { return AwayMac(name: nil, since: nil) }
-        // Why: with its switch off, a Mac tells the server once an hour, so that time says nothing.
-        return mac.active ? nil : AwayMac(name: mac.offer.name, since: mac.offer.on ? mac.heardAt : nil)
+        if !macs.isEmpty, macs.allSatisfy(\.active) { return nil }
+        // Why: the list doesn't say whose agents are missing, and a Mac whose switch is off speaks once an hour.
+        guard macs.count == 1, let mac = macs.first, mac.offer.on, let since = mac.heardAt else { return .unnamed }
+        return .named(mac.offer.name, since: since)
     }
 
     /// The request, once the server takes them.
