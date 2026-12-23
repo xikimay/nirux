@@ -104,6 +104,10 @@ final class PhoneStartTests: XCTestCase {
                 $0.macs = ["mac", "other"]
                 $0.listing = #"{"tasks":[],"agents":[\#(away(source: "other"))]}"#
             }, studio),
+            ("back awake, its agents not told yet", {
+                $0.active = true
+                $0.listing = #"{"tasks":[],"agents":[\#(away(source: "mac"))]}"#
+            }, nil),
             ("a Mac without starts, its agents kept", { $0.listing = #"{"tasks":[],"agents":[\#(away(source: "old"))]}"# }, .unnamed)
         ]
         for (name, change, expected) in cases {

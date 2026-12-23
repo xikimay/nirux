@@ -343,7 +343,7 @@ final class TaskList {
     func activity(_ agent: AgentRow) -> Activity {
         switch agent {
         case .journal(_, let task): return activity(task)
-        case .card(let card) where card.isAway: return .away
+        case .card(let card) where card.isAway && card.status != NiruxCloud.Status.stopped.rawValue: return .away
         case .card(let card):
             return switch card.status.flatMap(NiruxCloud.Status.init(rawValue:)) {
             case .working: .working
@@ -366,10 +366,11 @@ final class TaskList {
 
     /// Whether `task` is on a Mac that isn't heard any more.
     func isAway(_ task: NiruxCloud.TaskSummary) -> Bool {
-        guard task.owner == .mac else { return false }
+        guard task.owner == .mac, Self.status(task) != .stopped else { return false }
         if awayTasks.contains(task.id) { return true }
-        // Why: a Mac renews this every 30 seconds at most while its agent works, and later than that once it doesn't.
-        guard Self.status(task) == .working, let heard = task.directMessagesV1?.seenAt.flatMap(ISO8601Timestamp.date) else { return false }
+        // Why: without a profile to say it, a Mac renews this address every 30 seconds while its agent works, less often once it doesn't.
+        guard identities[task.id] == nil, Self.status(task) == .working,
+              let heard = task.directMessagesV1?.seenAt.flatMap(ISO8601Timestamp.date) else { return false }
         return (readAt ?? .now).timeIntervalSince(heard) > 120
     }
 

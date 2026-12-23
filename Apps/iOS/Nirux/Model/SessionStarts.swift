@@ -35,8 +35,11 @@ extension TaskList {
         switch silence {
         case .agentsMissing: return starts.awayMac(at: readAt)
         case .agentsAway(let agent):
-            guard let name = starts.listing?.name(of: agent.source), let since = agent.heardAt else { return .unnamed }
-            return .named(name, since: since)
+            let mac = starts.listing?.macs.first { $0.source == agent.source }
+            // Why: a Mac back awake asks for requests before it tells of its agents.
+            if mac?.active == true { return nil }
+            guard let mac, let since = agent.heardAt else { return .unnamed }
+            return .named(mac.offer.name, since: since)
         }
     }
 

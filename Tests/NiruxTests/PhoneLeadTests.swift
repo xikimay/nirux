@@ -35,6 +35,17 @@ final class PhoneLeadTests: XCTestCase {
         return list
     }
 
+    func testASharedLeadIsAwayWithItsMac() async throws {
+        let cloud = try LeadFixture()
+        let list = try phone(cloud)
+        await list.load()
+        let lead = try XCTUnwrap(list.tasks.first)
+        XCTAssertTrue(lead.requiresLeadAccess && !list.isAway(lead))
+        cloud.card["away"] = true
+        await list.load()
+        XCTAssertTrue(list.isAway(lead))
+    }
+
     func testMacUsesTheServerExamplesForCreationClaimValidationAndWithdrawal() async throws {
         let cloud = try LeadFixture()
         let mac = NiruxCloudClient(
@@ -1249,7 +1260,7 @@ private final class LeadFixture {
             return try json(try XCTUnwrap(fixture[capability]))
         case "/tasks":
             if noTasks { throw URLError(.badServerResponse) }
-            XCTAssertEqual(url.query, "presence=1")
+            XCTAssertEqual(url.query, "presence=1&away=1")
             return try json(["tasks": rows, "agents": (showCard ? [card] : []) + moreCards])
         case "/leads":
             XCTAssertEqual(request.httpMethod, "GET")

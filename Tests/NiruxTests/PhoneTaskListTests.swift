@@ -185,19 +185,24 @@ final class PhoneTaskListTests: XCTestCase {
         let list = try list()
         let seen = #""away":true,"seenAt":"2026-12-23T13:00:00.000Z","source":"#
         func away(_ card: String) -> String { card.replacingOccurrences(of: #""source":"#, with: seen) }
-        let rows = ["one", "two"].map { row($0, space: "s", order: 0) }
-        let agents = [card("w1", cli: "codex", task: "one"), card("w2", cli: "codex", task: "two"), card("w3", cli: "agy", status: "needs-you")]
+        let address = #""directMessagesV1":{"target":"\#(UUID())","mode":"send","seenAt":"2026-12-19T13:00:00.000Z"},"role""#
+        let rows = ["one", "two", "off"].map {
+            row($0, space: "s", order: 0, status: $0 == "off" ? "stopped" : "working", role: #"{"kind":"agent"}"#)
+                .replacingOccurrences(of: #""role""#, with: address)
+        }
+        let agents = [card("w1", cli: "codex", task: "one"), card("w2", cli: "codex", task: "two"), card("w3", cli: "codex", task: "off"),
+                      card("w4", cli: "agy", status: "needs-you"), card("w5", cli: "agy", status: "stopped")]
         await server.serve(["one": Self.questionJournal])
         await server.list(.presence(rows, agents.map(away)))
         await list.load()
-        let home = list.home(.all, matching: "")
-        XCTAssertEqual(home.agents.map(\.title), ["w1", "w2", "w3"])
-        XCTAssertEqual(home.agents.map(list.activity), [.asking, .away, .away], "a question still takes its answer")
-        XCTAssertEqual(home.ordered.map(\.id), ["one", "two"])
+        func states() -> [String: TaskList.Activity] {
+            Dictionary(uniqueKeysWithValues: list.home(.all, matching: "").agents.map { ($0.title, list.activity($0)) })
+        }
+        XCTAssertEqual(states(), ["w1": .asking, "w2": .away, "w3": .stopped, "w4": .away, "w5": .stopped], "a question still takes its answer")
         XCTAssertFalse(list.incomplete)
-        await server.list(.presence(rows, [away(agents[0]), agents[1], agents[2]]))
+        await server.list(.presence(rows, [away(agents[0])] + agents.dropFirst()))
         await list.load()
-        XCTAssertEqual(list.home(.all, matching: "").agents.map(list.activity), [.asking, .asking, .working], "another Mac is heard")
+        XCTAssertEqual(states(), ["w1": .asking, "w2": .working, "w3": .stopped, "w4": .asking, "w5": .stopped], "another Mac is heard")
         XCTAssertNil(list.silence)
     }
 
