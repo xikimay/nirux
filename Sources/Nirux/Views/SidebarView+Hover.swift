@@ -42,6 +42,9 @@ extension SidebarView {
         case .board:
             boardRowHoverView?.layer?.backgroundColor =
                 on ? Theme.Color.fillHover.cgColor : NSColor.clear.cgColor
+        case .knowledge:
+            knowledgeRowHoverView?.layer?.backgroundColor =
+                on ? Theme.Color.fillHover.cgColor : NSColor.clear.cgColor
         case .history:
             historyRowHoverView?.layer?.backgroundColor =
                 on ? Theme.Color.fillHover.cgColor : NSColor.clear.cgColor
@@ -75,6 +78,7 @@ extension SidebarView {
         case .finishedClose: return .finishedClose
         case .product: return .product
         case .board: return .board
+        case .knowledge: return .knowledge
         case .history: return .history
         default: return nil
         }
@@ -115,7 +119,7 @@ extension SidebarView {
         }
         guard let area else { return }
         switch area.region {
-        case .spacePicker, .newTask, .planAdd, .archivedToggle, .product, .board, .history, .doneYesterday, .finishedToggle, .finishedClose, .featureFold,
+        case .spacePicker, .newTask, .planAdd, .archivedToggle, .product, .board, .knowledge, .history, .doneYesterday, .finishedToggle, .finishedClose, .featureFold,
              .planCompose:
             setHoverTarget(Self.hoverTarget(of: area.region))
         case .planCheck:

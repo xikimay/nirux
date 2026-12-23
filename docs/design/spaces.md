@@ -598,7 +598,8 @@ New flow, built on the guarded typing `tell` already uses
     row, grey: nothing waits on it, so no amber, notification, sound or
     focus. Rules, bricks and broken proofs share that one line: "3 proposals"
     for rules and bricks together, a broken proof before any of them; Review
-    is then a menu of what waits. For rules it opens a sheet with the oldest
+    is then a menu of what waits. For bricks it opens
+    [Knowledge](knowledge-bricks.md#shown-in-knowledge), for rules a sheet with the oldest
     one: the rule and where it was
     learned, both editable; the brief's size before and after ("Brief: 1,240
     → 1,330 of 16,000 characters", "long" past half, red past it); Add to

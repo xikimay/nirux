@@ -69,6 +69,27 @@ final class ProductPane: NSView {
         addSubview(button)
         return button
     }
+
+    /// The bar on top of a place: the way back, its title, and its search
+    /// field, up to `right`.
+    func header(_ title: String, back: String, search: NSSearchField, right: CGFloat, close: @escaping () -> Void) {
+        let width = bounds.width
+        let narrow = width < 565
+        fill(NSRect(x: 0, y: 0, width: width, height: 52), Theme.Color.base)
+        fill(NSRect(x: 0, y: 51, width: width, height: 1), Theme.Color.line)
+        button("‹  " + back, NSRect(x: 10, y: 14, width: 68, height: 24), action: close)
+        if !narrow { label(title, NSRect(x: 94, y: 16, width: 91, height: 22), font: Theme.Font.display) }
+        let start = narrow ? 80 : max(196, floor(width * 0.5 - 140))
+        search.frame = NSRect(x: start, y: 14, width: max(60, min(280, right - start - 10)), height: 24)
+    }
+
+    func footer(keys: [String]) {
+        let (width, y) = (bounds.width, bounds.height - 32)
+        fill(NSRect(x: 0, y: y, width: width, height: 32), Theme.Color.base)
+        fill(NSRect(x: 0, y: y, width: width, height: 1), Theme.Color.line)
+        label(keys.joined(separator: width < 600 ? "   " : "       "), NSRect(x: 20, y: y + 9, width: width - 40, height: 17),
+              font: Theme.Font.caption, color: Theme.Color.textSecondary)
+    }
 }
 
 private final class ProductButton: NiruxButton {
@@ -76,13 +97,16 @@ private final class ProductButton: NiruxButton {
     @objc func press() { pressed?() }
 }
 
-private final class ProductRow: NSButton {
+/// A thing to choose in a place's list: pressed anywhere, it runs `choose`.
+class ProductChoice: NSButton {
     let selected: Bool
+    let text: ProductPane
     var choose: (() -> Void)?
     private var tracking: NSTrackingArea?
 
-    init(item: ProductRegister.Item, selected: Bool, status: (word: String, color: NSColor), frame: NSRect) {
+    init(selected: Bool, frame: NSRect) {
         self.selected = selected
+        text = ProductPane(frame: NSRect(origin: .zero, size: frame.size))
         super.init(frame: frame)
         wantsLayer = true
         isBordered = false
@@ -90,13 +114,37 @@ private final class ProductRow: NSButton {
         target = self
         action = #selector(press)
         refusesFirstResponder = true
-        toolTip = item.brief.title
-        setAccessibilityLabel([item.reference, item.brief.title, status.word, item.brief.priority.rawValue].joined(separator: ", "))
         setAccessibilitySelected(selected)
         layer?.cornerRadius = Theme.Radius.control
-        paint(hover: false)
-        let text = ProductPane(frame: bounds)
         addSubview(text)
+        paint(hover: false)
+    }
+
+    required init?(coder: NSCoder) { nil }
+    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
+    @objc private func press() { choose?() }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { paint(hover: isEnabled) }
+    override func mouseExited(with event: NSEvent) { paint(hover: false) }
+
+    func paint(hover: Bool) {
+        layer?.backgroundColor = (selected ? Theme.Color.fillSelected : (hover ? Theme.Color.fillHover : .clear)).cgColor
+    }
+}
+
+private final class ProductRow: ProductChoice {
+    init(item: ProductRegister.Item, selected: Bool, status: (word: String, color: NSColor), frame: NSRect) {
+        super.init(selected: selected, frame: frame)
+        toolTip = item.brief.title
+        setAccessibilityLabel([item.reference, item.brief.title, status.word, item.brief.priority.rawValue].joined(separator: ", "))
         let tint = item.stage == .delivered ? Theme.Color.success : Theme.Color.accent
         let color = item.stage == .brief || item.isDropped ? Theme.Color.textSecondary : tint
         let symbol = switch item.stage {
@@ -128,43 +176,17 @@ private final class ProductRow: NSButton {
     }
 
     required init?(coder: NSCoder) { nil }
-    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
-    @objc private func press() { choose?() }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
-        addTrackingArea(area)
-        tracking = area
-    }
-
-    override func mouseEntered(with event: NSEvent) { paint(hover: true) }
-    override func mouseExited(with event: NSEvent) { paint(hover: false) }
-    private func paint(hover: Bool) {
-        layer?.backgroundColor = (selected ? Theme.Color.fillSelected : (hover ? Theme.Color.fillHover : .clear)).cgColor
-    }
 }
 
 extension ProductRegisterView {
     func drawChrome(short: Bool, back: Bool) {
         let width = bounds.width
-        let narrow = width < 565
-        content.fill(NSRect(x: 0, y: 0, width: width, height: 52), Theme.Color.base)
-        content.fill(NSRect(x: 0, y: 51, width: width, height: 1), Theme.Color.line)
-        content.button(back ? "‹  Tasks" : "‹  Close", NSRect(x: 10, y: 14, width: 68, height: 24)) { [weak self] in self?.cancelOperation(nil) }
-        if !narrow { content.label("Product", NSRect(x: 94, y: 16, width: 91, height: 22), font: Theme.Font.display) }
         let right = width - 122
-        let start = narrow ? 80 : max(183, floor(width * 0.5 - 140))
-        search.frame = NSRect(x: start, y: 14, width: max(60, min(280, right - start - 10)), height: 24)
+        content.header("Product", back: back ? "Tasks" : "Close", search: search, right: right) { [weak self] in self?.cancelOperation(nil) }
         content.button("+  New task", NSRect(x: right, y: 14, width: 105, height: 24), kind: .primary) { [weak self] in self?.edit(nil) }
         if !short {
-            let y = bounds.height - 32
-            content.fill(NSRect(x: 0, y: y, width: width, height: 32), Theme.Color.base)
-            content.fill(NSRect(x: 0, y: y, width: width, height: 1), Theme.Color.line)
             let keys = ["↑ ↓   Browse", "P   Priority", day == nil ? nil : "A   Today", "D   Delegate", "V   Verify", "T   Terminal", "S   Sort"]
-            content.label(keys.compactMap { $0 }.joined(separator: width < 600 ? "   " : "       "), NSRect(x: 20, y: y + 9, width: width - 40, height: 17),
-                          font: Theme.Font.caption, color: Theme.Color.textSecondary)
+            content.footer(keys: keys.compactMap { $0 })
         }
     }
 

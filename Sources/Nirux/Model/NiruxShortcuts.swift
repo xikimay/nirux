@@ -65,6 +65,7 @@ enum NiruxShortcuts: CaseIterable {
     case nextWaitingAgent
     case product
     case board
+    case knowledge
     /// The active space's Lead (docs/design/spaces.md, "The Lead"). Not ⌘0: the
     /// editor's bridge keeps it for resetting the font size.
     case lead
@@ -90,6 +91,7 @@ enum NiruxShortcuts: CaseIterable {
         case .nextWaitingAgent: KeyChord("j")
         case .product: KeyChord("p", [.command, .control])
         case .board: KeyChord("b", [.command, .control])
+        case .knowledge: KeyChord("k", [.command, .control])
         case .lead: KeyChord("l", [.command, .control])
         case .usage: KeyChord("u", [.command, .shift])
         case .settings: KeyChord(",")

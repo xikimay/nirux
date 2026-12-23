@@ -11,32 +11,25 @@ final class LeadReviewFlowTests: XCTestCase {
         shell.sidebar.lastInfos.first(where: \.isLead)?.leadReview
     }
 
-    /// Proposed by the Lead, offered on its row, opened in Space Memory on
-    /// the brick itself, past the brief's rules, and dismissed there: the row
-    /// is quiet again.
+    /// Proposed by the Lead, offered on its row, opened in Knowledge on the
+    /// brick itself, and dismissed there: the row is quiet again.
     func testAProposedBrickIsReviewedFromTheLeadsRow() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             let lead = try harness.makeLead()
-            let brief = try XCTUnwrap(try SpaceBrief.ensureBriefFile(spaceID: lead.space, spaceName: "Tools"))
-            try Data("- Tests wait on state.\n".utf8).write(to: brief)
             let proposed = try harness.callLeadTool(LeadTools.proposeBrick, [
                 "sentence": "The search target lives in the docs folder.", "subject": "search target", "paths": ["docs/**"],
                 "proofs": [["kind": "file", "path": UIFlowHarness.searchTarget]]
             ], lead: lead, timeout: 3 * SpaceKnowledge.gitTimeout)
             XCTAssertFalse(proposed.isError, proposed.text)
             XCTAssertEqual(review(shell), LeadReview(bricks: 1))
+            XCTAssertEqual(shell.sidebar.navigation.waitingBricks, 1)
 
             harness.perform(["Review Brick…"], in: try XCTUnwrap(shell.sidebar.leadReviewMenu?(lead.space)))
-            // A second read takes the first one's place.
-            shell.knowledgeChanged(inSpace: lead.space)
-            harness.waitUntil("the brick selected") {
-                shell.projectMemoryPanel?.selectedEntry?.title == "The search target lives in the docs folder."
-            }
-            let panel = try XCTUnwrap(shell.projectMemoryPanel)
-            let host = try XCTUnwrap(shell.spaceSettings?.memoryHost)
-            try XCTUnwrap(UIFlowHarness.button(titled: "Dismiss", in: host)).performClick(nil)
-            harness.waitUntil("the dismissal") { !panel.isBusy && self.review(shell) == LeadReview() }
+            harness.waitUntil("the brick selected") { shell.knowledgeView?.selectedCard?.title == "Search target" }
+            let view = try XCTUnwrap(shell.knowledgeView)
+            try XCTUnwrap(UIFlowHarness.button(titled: "Dismiss", in: view)).performClick(nil)
+            harness.waitUntil("the dismissal") { !view.isDeciding && self.review(shell) == LeadReview() }
             XCTAssertNil(shell.sidebar.leadReviewMenu?(lead.space))
         }
     }
@@ -82,17 +75,14 @@ final class LeadReviewFlowTests: XCTestCase {
 
             let menu = try XCTUnwrap(shell.sidebar.leadReviewMenu?(lead.space))
             harness.perform(["Review Broken Proof…"], in: menu)
-            harness.waitUntil("the brick selected") {
-                shell.projectMemoryPanel?.selectedEntry?.title == "The index lives in the docs folder."
-            }
-            shell.spaceSettings?.panel?.close()
-            harness.waitUntil("the settings closed") { shell.spaceSettings == nil }
+            harness.waitUntil("the brick selected") { shell.knowledgeView?.selectedCard?.title == "Index" }
+            shell.dismissKnowledge()
 
             var loaded = store.load()
             XCTAssertTrue(loaded.close(try XCTUnwrap(loaded.waiting?.broken.first), because: "Closed by you.", now: 2))
             try store.save(loaded.state, now: 2)
             harness.perform(["Review Broken Proof…"], in: menu)
-            XCTAssertNil(shell.spaceSettings)
+            XCTAssertNil(shell.knowledgeView)
             XCTAssertEqual(review(shell), LeadReview())
         }
     }

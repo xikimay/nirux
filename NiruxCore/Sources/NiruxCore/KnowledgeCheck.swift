@@ -114,10 +114,12 @@ extension KnowledgeStore.Loaded {
         for (id, checks) in results.sorted(by: { $0.key < $1.key }) where bricks[id] != nil {
             var brick = state(of: id)
             guard brick.closedAt == nil else { continue }
-            if let failure = checks.lazy.compactMap({ check -> String? in
-                if case .fails(let why) = check { return why }
+            let failures = checks.enumerated().compactMap { place, check -> (proof: Int, why: String)? in
+                if case .fails(let why) = check { return (place, why) }
                 return nil
-            }).first {
+            }
+            if let failure = failures.first?.why {
+                brick.failedProofs = failures.map(\.proof)
                 if brick.failedAt == nil {
                     brick.failedAt = now
                     brick.failedBecause = failure
@@ -134,6 +136,7 @@ extension KnowledgeStore.Loaded {
                 if !checks.contains(.skipped) {
                     brick.failedAt = nil
                     brick.failedBecause = nil
+                    brick.failedProofs = nil
                 }
             }
             state.bricks[id] = brick

@@ -138,6 +138,7 @@ final class SidebarView: NSView {
     var productWarnings: [SidebarPullWarnings.Row] = []
     /// The rail's Board.
     var onOpenBoard: (() -> Void)?
+    var onOpenKnowledge: (() -> Void)?
     /// A click on an amber rail icon: (task id, its icon). True when the
     /// shell shows its request there; false, the click goes to the task.
     var onRailRequest: ((String, NSView) -> Bool)?
@@ -424,6 +425,7 @@ final class SidebarView: NSView {
     var finishedCloseButton: NSButton?
     var productRowHoverView: NSView?
     var boardRowHoverView: NSView?
+    var knowledgeRowHoverView: NSView?
     var historyRowHoverView: NSView?
     var hoveredTarget: SidebarHoverTarget?
 
@@ -937,7 +939,7 @@ final class SidebarView: NSView {
                 applyUnderline(to: label)
                 hoveredLabel = label
             }
-        case .spacePicker, .newTask, .planAdd, .archivedToggle, .product, .board, .history, .doneYesterday, .finishedToggle, .finishedClose, .featureFold,
+        case .spacePicker, .newTask, .planAdd, .archivedToggle, .product, .board, .knowledge, .history, .doneYesterday, .finishedToggle, .finishedClose, .featureFold,
              .planCompose:
             clearHover()
             setHoverTarget(Self.hoverTarget(of: area.region))
@@ -1038,6 +1040,9 @@ final class SidebarView: NSView {
             // A double-click's second press would focus the Board it opened.
             lastButtonActionAt = event.timestamp
             onOpenBoard?()
+        case .knowledge:
+            lastButtonActionAt = event.timestamp
+            onOpenKnowledge?()
         case .history:
             lastButtonActionAt = event.timestamp
             onShowHistory?()
@@ -1379,7 +1384,7 @@ final class SidebarView: NSView {
                  .actionBlock(let workspaceIndex), .budgetChoice(let workspaceIndex, _, _), .cloudAction(let workspaceIndex, _),
                  .wakeOffer(let workspaceIndex, _), .handoffOffer(let workspaceIndex, _), .talkChoice(let workspaceIndex, _, _):
                 return MenuTarget(workspaceIndex: workspaceIndex, columnIndex: nil)
-            case .spacePicker, .newTask, .planAdd, .archivedToggle, .product, .board, .history, .doneYesterday, .finishedToggle, .finishedClose, .inert,
+            case .spacePicker, .newTask, .planAdd, .archivedToggle, .product, .board, .knowledge, .history, .doneYesterday, .finishedToggle, .finishedClose, .inert,
                  .link, .catchUp,
                  .featureFold, .planStart,
                  .planCheck, .planCompose, .planLine:

@@ -6,7 +6,7 @@ import Foundation
 /// wrong (error), two that disagree or a brick the code contradicts
 /// (contradiction); or what in its environment got in its way and isn't
 /// its task's to fix (environment). One line of `knowledge/flags.jsonl`,
-/// kept 90 days. The user sees them in Space Memory; an error or
+/// kept 90 days. The user sees them in Knowledge; an error or
 /// contradiction on a brick in two tasks makes it suspect, as corrections
 /// do.
 public struct KnowledgeFlag: Codable, Equatable, Sendable {

@@ -76,7 +76,7 @@ final class MemorySearchToolTests: XCTestCase {
         let answer = search(["query": "cafe build"])
         XCTAssertEqual(answer, "[When relevant · brick \(open.id), Sources/**] The café build signs with the team's key on CI. (proof: a.swift · PR #1)")
         try write(#"{"schemaVersion": 1, "knowledgeBricks": false}"#, to: state.appendingPathComponent("projects/sample/defaults.json"))
-        XCTAssertEqual(search(["query": "cafe build"]), "No matching project memory.", "the space's switch is off")
+        XCTAssertEqual(search(["query": "cafe build"]), "No project memory found for this space or repository.", "the space's switch is off")
     }
 
     func testARuleRestingOnABrickAgentsNoLongerGetSaysSo() throws {

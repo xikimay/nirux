@@ -206,7 +206,7 @@ extension NiruxShellView {
     func drawsTerminals(of workspace: WorkspaceState, isActive: Bool) -> Bool {
         // Under the space's plan, nothing draws: it shows frozen pictures,
         // taken once every workspace it lists drew.
-        productRegister == nil && (planDrawing.contains(workspace.id)
+        place == nil && (planDrawing.contains(workspace.id)
             || (spacePlan == nil && (isActive || workspaceSwitch.keepsDrawn.contains(workspace.id))))
     }
 

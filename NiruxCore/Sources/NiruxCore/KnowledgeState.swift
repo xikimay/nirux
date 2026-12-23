@@ -31,6 +31,9 @@ public struct BrickState: Codable, Equatable, Sendable {
     /// never closes a brick for good.
     public var failedAt: TimeInterval?
     public var failedBecause: String?
+    /// The proofs that check failed for, by their place in the brick; nil
+    /// from a Nirux that didn't record them.
+    public var failedProofs: [Int]?
     public var replacedBy: String?
     public var suspectAt: TimeInterval?
     public var suspectBecause: String?

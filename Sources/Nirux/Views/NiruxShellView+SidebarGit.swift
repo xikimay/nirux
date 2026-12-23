@@ -8,7 +8,7 @@ extension NiruxShellView {
         showCloudStandings()
         let snapshot = snapshot ?? ProcessSnapshot()
         defer {
-            dismissProductIfStale()
+            dismissPlaceIfStale()
             productRegister?.refreshSessions(snapshot: snapshot)
         }
         noteShown(snapshot)
@@ -43,7 +43,7 @@ extension NiruxShellView {
             if isActive, isSidebarExpanded, userIsThere, workspace.last?.read() == true { readALast = true }
             let leadTerminal = workspace.leadTerminal
             let colInfos = workspace.columns.enumerated().map { colIndex, col in
-                let isUserFocused = productRegister == nil && colIndex == workspace.focusedIndex && isActive
+                let isUserFocused = place == nil && colIndex == workspace.focusedIndex && isActive
                 // Its question read on screen: its column in front, the
                 // user there. Next Waiting Task goes to it after the others.
                 if isUserFocused, col.pty?.agentHasUnseenQuestion == true, userIsThere { col.pty?.noteAgentQuestionSeen() }
@@ -1011,25 +1011,32 @@ extension NiruxShellView {
     /// both shown. Pressable while a task is open (the Board opens beside
     /// it).
     var sidebarNavigation: SidebarNavigation {
-        sidebarNavigation(hasBoard: showsBoard(inSpace: activeProfileID), hasHistory: hasSessionHistory(inSpace: activeProfileID))
+        sidebarNavigation(
+            hasBoard: showsBoard(inSpace: activeProfileID), hasKnowledge: showsKnowledge(inSpace: activeProfileID),
+            hasHistory: hasSessionHistory(inSpace: activeProfileID)
+        )
     }
 
-    private func sidebarNavigation(hasBoard: Bool, hasHistory: Bool) -> SidebarNavigation {
-        guard let workspace = activeWorkspace, !workspace.isClosing else {
-            return SidebarNavigation(productShown: productRegister != nil, boardShown: false, boardAvailable: false, hasBoard: hasBoard, hasHistory: hasHistory)
-        }
-        let shown = workspace.columns.indices.contains { index in
+    private func sidebarNavigation(hasBoard: Bool, hasKnowledge: Bool, hasHistory: Bool) -> SidebarNavigation {
+        var navigation = SidebarNavigation(
+            productShown: productRegister != nil, knowledgeShown: knowledgeView != nil, waitingBricks: waitingBrickCount(inSpace: activeProfileID),
+            boardAvailable: false, hasBoard: hasBoard, hasKnowledge: hasKnowledge, hasHistory: hasHistory
+        )
+        guard let workspace = activeWorkspace, !workspace.isClosing else { return navigation }
+        navigation.boardAvailable = true
+        navigation.boardShown = place == nil && workspace.columns.indices.contains { index in
             let column = workspace.columns[index]
             return column.projectBoard != nil && !column.isClosing && workspace.showsColumn(at: index)
         }
-        return SidebarNavigation(productShown: productRegister != nil, boardShown: productRegister == nil && shown, boardAvailable: true, hasBoard: hasBoard, hasHistory: hasHistory)
+        return navigation
     }
 
     /// The navigator rows follow the columns in view: a Board column
     /// scrolled, resized or moved into or out of view.
     func refreshSidebarNavigation() {
-        // Whether Board and History show reads files: it waits for the next update.
-        let navigation = sidebarNavigation(hasBoard: sidebar.navigation.hasBoard, hasHistory: sidebar.navigation.hasHistory)
+        // Whether Board, Knowledge and History show reads files: it waits for the next update.
+        let shown = sidebar.navigation
+        let navigation = sidebarNavigation(hasBoard: shown.hasBoard, hasKnowledge: shown.hasKnowledge, hasHistory: shown.hasHistory)
         // Each frame of a resize lays the columns out: most change nothing.
         guard navigation != sidebar.navigation else { return }
         sidebar.navigation = navigation

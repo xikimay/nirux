@@ -1,9 +1,8 @@
 # Knowledge bricks
 
 What agents learn in a space, kept as facts that prove themselves and
-reach an agent only when they serve. Shown in Space Settings › Memory
-("What agents know"), beside the brief, the team's files and Claude Code's
-memory; no new place.
+reach an agent only when they serve. The user reads and decides them in
+[Knowledge](#shown-in-knowledge).
 
 ## The pieces
 
@@ -57,8 +56,8 @@ whose proofs don't all hold at the base branch's tip (a folder has no
 history for a pull request or a commit), a brick that exists or was
 dismissed, more than 3 waiting, more than 20 standing in the space. The
 Lead's row says "3 bricks proposed · Review", or "A proof broke · Review"
-first, on one line with the rules it proposed (spaces.md); Review opens Space
-Memory on the oldest one, or a menu when several kinds wait. The user
+first, on one line with the rules it proposed (spaces.md); Review opens
+Knowledge on the oldest one, or a menu when several kinds wait. The user
 validates or dismisses each proposal there; validating checks the
 proofs once more. Where git didn't answer in time (a busy machine), a
 proposal or a validation is told to try again later, never that the base
@@ -95,7 +94,7 @@ turns it all off: nothing is served, searched or rechecked.
 ## Measure
 
 `uses.jsonl` (90 days, the newest 10,000 lines) records each brick reaching a task and each
-correction after it, never a prompt's text. Space Memory shows, per brick,
+correction after it, never a prompt's text. Knowledge shows, per brick,
 how many tasks it reached and in how many a correction followed.
 
 ## Files
@@ -134,6 +133,49 @@ in Space Memory and in `memory_search`'s excerpt, with which brick and why:
 the user edits it. An id the space doesn't hold (a CLAUDE.md shared with
 another space, a proposal) flags nothing.
 
+## Piles
+
+The user browses the bricks as piles (`KnowledgeStore.Loaded.piles`): a brick
+is drawn once, on the first brick it rests on, and stands at the bottom of a
+pile when it rests on none. A closed brick is in no pile; what rested on it
+goes on the next one it names, or stands by itself. Each brick says one of
+three things: it **stands**, its **proof broke** (failing), or it is **on
+hold** (expired, suspect or flagged) until the user confirms it. The state
+keeps which proofs a failed check named. Piles where a proof broke come
+first. The others stay in the order their bottom brick was validated: a new
+brick, or one on hold, moves nothing.
+
+## Shown in Knowledge
+
+One place per space, over the columns: its row in the sidebar under Product
+and Board (with how many bricks wait for the user), ⌃⌘K, the Space menu, the
+palette, or Review on the Lead's row. The row shows where a Lead may propose
+bricks, or while some wait. Space Memory lists no brick.
+
+- What waits for the user is on top: the proposals, then the piles, then
+  what agents ran into and the retired bricks, both folded. A space with
+  proposals and no brick yet shows them alone.
+- The bottom of a pile shows its sentence and proofs; the bricks above show
+  their title, whole. Those without room are folded together behind a count,
+  red when a proof broke among them. A brick on hold is dashed. Every text
+  reads at 4.5 to 1 on its card, selected or not.
+- The inspector holds the rest of a brick: what broke, its proofs, what it
+  rests on and what rests on it, when agents get it, how many tasks it
+  reached, its corrections and flags. In a narrow window it opens over the
+  piles, by a click or Return; Esc goes back to them.
+- Search reads titles, sentences, paths and ids, and lists what it finds.
+
+**Deciding is the user's alone**, by a click or a key in the place; no tool of
+an agent's reaches it. V and X validate and dismiss the proposal selected, and
+do nothing on a brick, while a decision is being written, or while the search
+field has the keyboard. "Still True" gives a brick on hold back to agents;
+"Retire Brick" closes one, and what rests on it goes on hold. Each decision
+offers Undo, and ⌘Z in the place takes back the last ones
+(`KnowledgeStore.Loaded.undoing`): what it changed goes back as it was, a
+check that held meanwhile kept. A brick it reopens has its proofs checked
+again. Nothing is undone once what it changed moved on, or once another brick
+rests on one it added.
+
 ## Flags
 
 `flag_knowledge`, for every agent Nirux starts, writes a signal and nothing
@@ -155,13 +197,13 @@ is the one whose bricks the agent was served.
   agents alone need three (a Lead and its task, or one CI failure in a
   train, may share one misreading). That is also how CI breaking on a brick
   reaches it.
-- A flag naming no brick is listed in Space Memory for the user, who
+- A flag naming no brick is listed in Knowledge for the user, who
   dismisses it or asks the Lead for a brick. No agent proposes bricks from
   flags on its own.
 - An environment flag names no brick (the tool refuses one), and nobody is
   told when it is written: the tool's answer says so, and to say it in the
   task's result too when it changed what the agent could do. It is listed
-  in Space Memory with the others, where the user dismisses it once fixed.
+  in Knowledge with the others, where the user dismisses it once fixed.
   The Lead's daily pass lists those of its window the user hasn't
   dismissed ([Daily pass](daily-pass.md)): what comes back is a task to
   start, or a line to the user when the fix is theirs.

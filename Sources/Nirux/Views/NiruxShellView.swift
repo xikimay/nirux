@@ -40,6 +40,8 @@ final class NiruxShellView: NSView {
     var productPulls: [String: ProductPullIndex] = [:]
     var productRegister: ProductRegisterView?
     var productSelections: [String: ProductRegisterView.Selection] = [:]
+    var knowledgeView: KnowledgeView?
+    var knowledgeSelections: [String: KnowledgeView.Selection] = [:]
     /// The space as a plan, while it shows (NiruxShellView+SpacePlan); the
     /// workspaces drawing once before it shows; a count so that a step or a
     /// motion's end acts only on its own.
@@ -622,6 +624,7 @@ final class NiruxShellView: NSView {
         }
         sidebar.onOpenProductPulls = { [weak self] reference in self?.showProductPullRequests(reference) }
         sidebar.onOpenProduct = { [weak self] in self?.showProductRegister() }
+        sidebar.onOpenKnowledge = { [weak self] in self?.showKnowledge() }
         sidebar.onOpenBoard = { [weak self] in self?.openProjectBoard() }
         sidebar.onShowHistory = { [weak self] in self?.showSessionHistory() }
         sidebar.onRailRequest = { [weak self] taskID, icon in self?.openCallout(taskID: taskID, anchor: icon) ?? false }
@@ -870,8 +873,8 @@ final class NiruxShellView: NSView {
         // A fold moves the camera too, which is no travel of the columns.
         let sidebarStays = sidebar.frame.width == sidebarW
         applyChromeLayout(frames, animated: animated)
-        productRegister?.frame = frames.viewport
-        dismissProductIfStale()
+        place?.frame = frames.viewport
+        dismissPlaceIfStale()
         railMayHaveChanged(animated: animated)
         layoutToast(frames)
         layOutFloatingCards(frames)
@@ -992,7 +995,7 @@ final class NiruxShellView: NSView {
 
     /// A scroll the views under the pointer leave (see `contentLeft(at:)`).
     override func scrollWheel(with event: NSEvent) {
-        guard productRegister == nil else { return }
+        guard place == nil else { return }
         contentLeft(StripSwipe.Scroll(event))
         super.scrollWheel(with: event)
     }
@@ -1452,8 +1455,8 @@ extension NiruxShellView {
             if (window.firstResponder as? NSView)?.isDescendant(of: hello) != true { window.makeFirstResponder(hello) }
             return
         }
-        if let productRegister {
-            productRegister.takeFocus()
+        if let place {
+            place.takeFocus()
             return
         }
         guard let col = activeWorkspace?.columns[safe: activeWorkspace?.focusedIndex ?? 0] else {
@@ -1554,7 +1557,7 @@ extension NiruxShellView {
     var activeWorkspaceForKeyIntercept: WorkspaceState? { activeWorkspace }
 
     var isOverlayActive: Bool {
-        if productRegister != nil { return true }
+        if place != nil { return true }
         if firstRunHello != nil { return true }
         if commandPalette?.isVisible == true { return true }
         // The space's plan takes the keys over hidden terminals; diving, it

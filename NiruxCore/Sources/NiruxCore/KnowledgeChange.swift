@@ -1,0 +1,51 @@
+import Foundation
+
+/// What one decision of the user's changed, to take it back.
+public struct KnowledgeChange: Equatable, Sendable {
+    let before: KnowledgeStore.Loaded
+    let after: KnowledgeStore.Loaded
+
+    public init(from before: KnowledgeStore.Loaded, to after: KnowledgeStore.Loaded) {
+        self.before = before
+        self.after = after
+    }
+}
+
+extension KnowledgeStore.Loaded {
+    /// Without what `change` changed, the rest as it is now; nil when any of
+    /// it moved on since (a failure it cleared was checked again), or another
+    /// brick rests on one it added.
+    public func undoing(_ change: KnowledgeChange) -> KnowledgeStore.Loaded? {
+        let (before, after) = (change.before, change.after)
+        var undone = self
+        for (id, decided) in after.state.bricks where before.state.bricks[id] != decided {
+            guard let current = state.bricks[id], current.checked(as: decided) == decided else { return nil }
+            let old = before.state.bricks[id]
+            guard old?.failedAt == nil || current.checkedAt == decided.checkedAt else { return nil }
+            undone.state.bricks[id] = old?.checked(as: current)
+        }
+        for id in after.bricks.keys where before.bricks[id] == nil {
+            guard !bricks.values.contains(where: { $0.restsOn?.contains(id) == true }) else { return nil }
+            undone.bricks[id] = nil
+        }
+        for proposal in before.state.proposals {
+            guard let decided = after.state.proposals.first(where: { $0.id == proposal.id }), decided != proposal else { continue }
+            guard let index = state.proposals.firstIndex(of: decided) else { return nil }
+            undone.state.proposals[index] = proposal
+        }
+        let dismissed = Set(after.state.dismissedFlags ?? []).subtracting(before.state.dismissedFlags ?? [])
+        undone.state.dismissedFlags?.removeAll(where: dismissed.contains)
+        return undone
+    }
+}
+
+private extension BrickState {
+    /// With `other`'s last check that held: one may come between a decision
+    /// and its undo.
+    func checked(as other: BrickState) -> BrickState {
+        var state = self
+        state.checkedAt = other.checkedAt
+        state.checkedTip = other.checkedTip
+        return state
+    }
+}
