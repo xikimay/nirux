@@ -147,7 +147,7 @@ struct NiruxCloudStartTests {
         picked.place = nil
         #expect(!option.takes(picked))
         picked.place = "gone"
-        #expect(!option.takes(picked) && option.destination(keeping: picked)?.place == "p1")
+        #expect(!option.takes(picked) && option.destination(keeping: picked) == picked)
     }
 
     @Test func aMachineTakesTheSpacesOfAnAwayMac() async throws {
@@ -182,7 +182,11 @@ struct NiruxCloudStartTests {
         #expect(option.destination(keeping: .init(source: "a", space: "s1", place: "p1", agent: .claude, machine: "m1"))?.machine == "m1")
         let notes = PhoneStart.Destination(source: "a", space: "s1", place: "p0", agent: .claude)
         #expect(option.destination(keeping: notes) == notes)
-        #expect(option.destination(keeping: notes.with(\.machine, "m1"))?.place == "p1")
+        let moved = try #require(option.destination(keeping: notes.with(\.machine, "m1")))
+        #expect(moved.place == "p0" && !option.takes(moved), "a person picks another repository")
+        let folder = PhoneStart.Destination(source: "a", space: "s1", place: nil, agent: .agy, machine: "m1")
+        #expect(option.destination(keeping: folder) == folder.with(\.agent, .codex))
+        #expect(option.destination(keeping: folder.with(\.space, "s2"))?.place == "p1", "another space starts afresh")
 
         let stuck = try await listing(awake: false, machine("m2", signedOut), machine("m3", ready, active: false))
         #expect(stuck.options.isEmpty)

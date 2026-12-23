@@ -174,6 +174,9 @@ final class PhoneStartTests: XCTestCase {
         await server.set { $0.active = false }
         await list.loadStarts()
         XCTAssertNil(list.startOption(), "written for the Mac")
+        XCTAssertNil(list.spareMachine, "the home has read nothing since")
+        await server.set { $0.listing = StartServer.Setup.silent }
+        await list.load()
         XCTAssertEqual(list.spareMachine, "box")
         let option = try XCTUnwrap(list.starts.listing?.options.first)
         list.notes.value.start?.destination = option.destination(keeping: list.start?.destination)

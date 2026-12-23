@@ -150,7 +150,7 @@ struct NewSession: View {
                         picker("Repository", host.places.map { $0.id } + (host.takesNewFolder ? [nil] : []), picked: picked.place) { id in
                             host.places.first { $0.id == id }?.name ?? String(localized: "New Folder")
                         } pick: { list.notes.value.start?.destination = picked.with(\.place, $0) }
-                        picker("Agent", host.agents, picked: picked.agent) { $0.name } pick: {
+                        picker("Agent", host.agents, picked: picked.agent, always: Set(option.hosts.flatMap(\.agents)).count > 1) { $0.name } pick: {
                             list.notes.value.start?.destination = picked.with(\.agent, $0)
                         }
                     }
@@ -181,10 +181,10 @@ struct NewSession: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             if let system = host.system {
-                if let place = host.places.first(where: { $0.id == picked.place })?.name {
-                    Text("Runs on \(host.name) (\(system)), in a fresh copy of \(place): what you haven’t pushed isn’t there.")
-                } else {
+                if picked.place == nil {
                     Text("Runs on \(host.name) (\(system)), in a new folder.")
+                } else if let place = host.places.first(where: { $0.id == picked.place })?.name {
+                    Text("Runs on \(host.name) (\(system)), in a fresh copy of \(place): what you haven’t pushed isn’t there.")
                 }
                 let left = option.space.places.filter { !host.places.contains($0) }.map(\.name)
                 if !left.isEmpty { Text("Only on \(option.mac): \(left.formatted()).") }

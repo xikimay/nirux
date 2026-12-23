@@ -168,13 +168,13 @@ extension NiruxCloud.StartListing {
             ID(destination) == id && host(of: destination)?.takes(destination) == true
         }
 
-        /// `previous` where this space takes it, else the first repository of the same host if it can, with the same agent if it can.
+        /// `previous` moved to this space, on the same host and with the same agent where it can.
+        /// The place picked in this space stays, taken by that host or not: only a person picks another.
         public func destination(keeping previous: PhoneStart.Destination? = nil) -> PhoneStart.Destination? {
-            if let previous, takes(previous) { return previous }
             guard let host = previous.flatMap(host(of:)) ?? hosts.first, let first = host.agents.first else { return nil }
-            let kept = previous.flatMap { previous in host.places.first { $0.id == previous.place } }
+            let kept = previous.flatMap { ID($0) == id ? $0 : nil }
             return .init(
-                source: source, space: space.id, place: (kept ?? host.places.first)?.id,
+                source: source, space: space.id, place: kept.map(\.place) ?? host.places.first?.id,
                 agent: previous.flatMap { host.agents.contains($0.agent) ? $0.agent : nil } ?? first, machine: host.id.machine
             )
         }

@@ -192,7 +192,7 @@ struct TaskTitle: View {
         let tint = activity == .working ? Color.green : activity == .asking ? Color.accentColor : .secondary
         HStack(spacing: 10) {
             if !size.isAccessibilitySize {
-                Image(systemName: activity == .idle ? "doc.text" : activity == .away && task.owner == .cloud ? "server.rack" : activity.symbol)
+                Image(systemName: activity == .idle ? "doc.text" : activity.symbol(of: task))
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(tint)
                     .frame(width: 32, height: 34)

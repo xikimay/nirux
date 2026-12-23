@@ -172,7 +172,8 @@ extension TaskList {
 
     /// The machine a new session can start on while its Mac is away.
     var spareMachine: String? {
-        guard let options = starts.listing?.options, options.allSatisfy({ $0.hosts.first?.id != .mac }) else { return nil }
+        guard let readAt, starts.isFresh(at: readAt), let options = starts.listing?.options,
+              options.allSatisfy({ $0.hosts.first?.id != .mac }) else { return nil }
         return options.first?.hosts.first?.name
     }
 
