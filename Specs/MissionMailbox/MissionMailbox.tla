@@ -16,7 +16,8 @@
 \* tries again, recordLater). The waiter claims and prints it; the
 \* session can end and be resumed; Nirux can quit or crash, which ends the
 \* session (its terminals go), and settles the mailbox at launch. The Lead can
-\* withdraw a tell (withdraw_tell): taken out of the waiter's reach first, then
+\* withdraw a tell (withdraw_tell), or replace an answer, a withdrawal and a new
+\* message in one save (reply): taken out of the waiter's reach first, then
 \* recorded; one a waiter claimed, or being typed, stays as it is.
 \*
 \* A letter moves by one rename, and its id's marker keeps a second copy out:
@@ -40,7 +41,7 @@ CONSTANTS
     StoreCanFail,        \* missions.json can't be written
     SweepDropsOldClaims, \* before #963: the launch sweep drops a day-old claim
     ForgetsUnrecorded,   \* before #963: settle forgets a claim whose record failed
-    CanWithdraw,         \* the message is a tell its Lead may withdraw
+    CanWithdraw,         \* the message is a tell its Lead may withdraw, or an answer it may replace
     WithdrawLeavesLetter \* never shipped: a withdrawal recorded, its letter left to the waiter
 
 VARIABLES
@@ -214,9 +215,9 @@ TypeRecord ==
     /\ UNCHANGED retrying
 
 -----------------------------------------------------------------------------
-\* Nirux: the Lead withdraws the message (leadWithdrawTell)
+\* Nirux: the Lead withdraws the message (leadWithdrawTell, or sendReply over its answer)
 
-\* takeLetterBack: the rename that takes the letter from the waiter, which
+\* takeBack: the rename that takes the letter from the waiter, which
 \* finds it claimed otherwise. Nothing changes then, nor while it is typed.
 Withdraw ==
     /\ CanWithdraw

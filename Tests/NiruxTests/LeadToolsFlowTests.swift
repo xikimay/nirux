@@ -3119,6 +3119,59 @@ final class LeadToolsFlowTests: XCTestCase {
         }
     }
 
+    /// The Lead's second reply replaces its first while Nirux hasn't typed it;
+    /// not a typed one, the user's, nor one a blocking ask reads by itself.
+    func testASecondReplyReplacesTheFirstUntilItIsTyped() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let store = MissionStore.shared
+            let lead = try makeLead(harness)
+            let (task, _) = try startTask("Add a date filter", lead: lead, in: harness)
+            let mission = try XCTUnwrap(store.missions.first { $0.childWorkspaceID == task.id })
+            @MainActor func reply(_ message: String, to question: MissionEvent) throws -> String {
+                try call(LeadTools.reply, ["question": question.id, "message": message], lead: lead, in: harness).text
+            }
+            @MainActor func answers(to question: MissionEvent) -> [String] {
+                store.missions.flatMap(\.events).filter { $0.kind == .response && $0.inReplyTo == question.id }.map(\.message)
+            }
+            let format = try ask("ISO 8601 or timestamps?", from: mission)
+            XCTAssertTrue(try reply("ISO 8601", to: format).hasPrefix("Answer sent"))
+            XCTAssertTrue(try reply("Timestamps", to: format).hasPrefix("Replaced your first answer, never typed. Answer sent"))
+            XCTAssertEqual(answers(to: format), ["Timestamps"])
+
+            let ledger = store.fileURL
+            let saved = try Data(contentsOf: ledger)
+            try FileManager.default.removeItem(at: ledger)
+            try FileManager.default.createDirectory(at: ledger, withIntermediateDirectories: false)
+            let unrecorded = try reply("Epoch", to: format)
+            XCTAssertEqual(rmdir(ledger.path), 0)
+            try saved.write(to: ledger)
+            XCTAssertEqual(unrecorded, "Nirux couldn’t record the answer: try again. Your first one still goes.")
+            XCTAssertEqual(answers(to: format), ["Timestamps"])
+
+            let waiting = try XCTUnwrap(store.pendingAnswer(childWorkspaceID: task.id, childAgentUUID: mission.childAgentUUID))
+            XCTAssertTrue(store.markTyped(waiting))
+            let late = try reply("ISO 8601", to: format)
+            XCTAssertTrue(late.hasPrefix("Nothing changed: it reached “Add a date filter” at "), late)
+            XCTAssertEqual(answers(to: format), ["Timestamps"])
+
+            let parameter = try ask("Keep the old date= parameter?", from: mission)
+            XCTAssertTrue(shell.answerMissionQuestion(parameter.id, text: "Yes"))
+            XCTAssertEqual(try reply("No", to: parameter), "Nothing changed: the user answered that question. Don't send yours again.")
+            XCTAssertEqual(answers(to: parameter), ["Yes"])
+
+            let started = try call(LeadTools.startTask, ["description": "Time parser", "agent": "codex"], lead: lead, in: harness)
+            XCTAssertFalse(started.isError, started.text)
+            let parser = try XCTUnwrap(shell.workspaces.first { $0.title == "Time parser" })
+            let codex = try XCTUnwrap(store.missions.first { $0.childWorkspaceID == parser.id })
+            let zone = try ask("UTC or local?", from: codex)
+            XCTAssertTrue(try reply("UTC", to: zone).hasPrefix("Answer sent"))
+            let read = try reply("Local", to: zone)
+            XCTAssertTrue(read.hasPrefix("Nothing changed: “Time parser”’s ask reads your first answer by itself."), read)
+            XCTAssertEqual(answers(to: zone), ["UTC"])
+        }
+    }
+
     /// A merged message that can't go (no agent to take it) stays, and is
     /// tried again for a day; one whose task closed is settled by what
     /// close_task read of its branch, or by GitHub, asked a few times.

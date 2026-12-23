@@ -515,9 +515,43 @@ final class MissionHookDeliveryFlowTests: XCTestCase {
             XCTAssertEqual(rmdir(ledger.path), 0)
             try saved.write(to: ledger)
             XCTAssertTrue(failed.isError && failed.text.hasPrefix("Nothing changed: Nirux couldn't record it"), failed.text)
-            task.shell.typeMissionMessages()
+            XCTAssertNil(task.shell.missionWaits.handedToHooks[unrecorded], "the stuck watch has it typed")
+            task.shell.checkMissionWaits(snapshot: ProcessSnapshot(), now: Date().timeIntervalSince1970 + NiruxShellView.missionWaitLogAge)
             harness.waitUntil("typed after all") { task.standIn.input.contains("Then the docs.") }
             XCTAssertFalse(task.standIn.input.contains(task.tell.message), task.standIn.input)
+            withExtendedLifetime(waiter) {}
+        }
+    }
+
+    /// The Lead's second reply takes the first one's letter from the task's
+    /// waiter; claimed, the first stays.
+    func testASecondReplyTakesTheFirstFromTheWaiter() throws {
+        try UIFlowHarness.run { harness in
+            let task = try makeTellTask(harness)
+            let workspace = try XCTUnwrap(task.shell.workspaces.first { $0.id == task.mission.parentWorkspaceID })
+            let lead = UIFlowHarness.Lead(space: workspace.profileID, workspace: workspace, agentUUID: task.mission.parentAgentUUID)
+            let waiter = try task.mailbox.arm(task.session)
+            let question = MissionEvent(
+                id: UUID().uuidString, missionID: task.mission.id, childWorkspaceID: task.mission.childWorkspaceID,
+                childAgentUUID: task.mission.childAgentUUID, kind: .question, message: "UTC or local?", timestamp: Date().timeIntervalSince1970
+            )
+            XCTAssertNotNil(MissionStore.shared.accept(question, enabled: true))
+            @MainActor func reply(_ message: String) throws -> (text: String, isError: Bool) {
+                try harness.callLeadTool(LeadTools.reply, ["question": question.id, "message": message], lead: lead)
+            }
+            XCTAssertFalse(try reply("UTC").isError)
+            let first = try XCTUnwrap(MissionStore.shared.response(to: question.id))
+            XCTAssertEqual(task.mailbox.places()[first.id], .waiting(conversation: task.session))
+            let replaced = try reply("Local")
+            XCTAssertTrue(replaced.text.hasPrefix("Replaced your first answer, never typed. "), replaced.text)
+            XCTAssertNil(task.mailbox.places()[first.id])
+            let second = try XCTUnwrap(MissionStore.shared.response(to: question.id))
+            let claimed = task.mailbox.claim(task.session, at: Date().timeIntervalSince1970).map(\.id)
+            XCTAssertTrue(claimed.contains(second.id) && !claimed.contains(first.id), "\(claimed)")
+
+            let late = try reply("UTC")
+            XCTAssertEqual(late.text, "Nothing changed: “Export CSV”’s Claude Code has it already, brought in by Nirux's hook.")
+            XCTAssertEqual(MissionStore.shared.response(to: question.id)?.message, "Local")
             withExtendedLifetime(waiter) {}
         }
     }

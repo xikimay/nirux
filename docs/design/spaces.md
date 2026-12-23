@@ -348,7 +348,8 @@ New flow, built on the guarded typing `tell` already uses
     (name or `space:<id>`) reads another space as its own Lead would.
   - `tell(task, message)`, `reply(question, message | accept)`: Missions, 4,000
     characters at most (see mission-tell.md, "Longer messages"); `accept` sends
-    the question's recommendation (docs/missions.md). A task is named
+    the question's recommendation (docs/missions.md), and another `reply`
+    replaces one not typed yet (mission-tell.md, "Taking one back"). A task is named
     by its branch, else its folder, else its title or folder's name (a
     workspace's branch is its focused terminal's, which another may share).
     Every Lead tool reads a

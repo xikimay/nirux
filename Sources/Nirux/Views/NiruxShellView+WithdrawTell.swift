@@ -1,11 +1,12 @@
 import Foundation
 import NiruxCore
 
-// MARK: - withdraw_tell (docs/design/mission-tell.md, "Taking one back")
+// MARK: - withdraw_tell, and a second reply (docs/design/mission-tell.md, "Taking one back")
 
-/// A Lead takes back a `tell` of its own while Nirux hasn't typed it. Typing,
-/// giving up and this all run on the main thread, so only what is already on
-/// its way needs a look: a paste, a Codex hand-over, a hook's letter.
+/// A Lead takes back a `tell` of its own, or replaces its answer, while Nirux
+/// hasn't typed it. Typing, giving up and this all run on the main thread, so
+/// only what is already on its way needs a look: a paste, a Codex hand-over, a
+/// hook's letter.
 extension NiruxShellView {
     /// Whether `instruction` still waits: not typed, over, nor on its way. A
     /// letter no hook claimed waits too.
@@ -56,18 +57,11 @@ extension NiruxShellView {
               let event = mission.events.first(where: { $0.id == id }), mission.lead(sending: event)?.workspaceID == leadID
         else {
             return answer("No tell of yours has the id “\(id)”: copy it from tell's answer or list_tasks. An answer to a question "
-                + "can't be withdrawn.", true)
+                + "isn't withdrawn: another reply replaces it while Nirux hasn't typed it.", true)
         }
         let task = workspaces.first { $0.id == mission.childWorkspaceID }
         let title = MissionPromptText.quoted(task?.title ?? mission.branch)
-        if let reason = alreadyGone(event, of: mission, title: title) { return answer("Nothing changed: \(reason).", true) }
-        do {
-            guard try takeLetterBack(id) else {
-                return answer("Nothing changed: “\(title)”’s Claude Code has it already, brought in by Nirux's hook.", true)
-            }
-        } catch {
-            return answer("Nothing changed: Nirux couldn't take it back from its hook (\(error.localizedDescription)). Try again.", true)
-        }
+        if let reason = takeBack(event, of: mission, title: title) { return answer("Nothing changed: \(reason).", true) }
         guard store.withdrawInstruction(id, at: Date().timeIntervalSince1970) else {
             return answer("Nothing changed: Nirux couldn't record it, so the message still goes. Try again.", true)
         }
@@ -91,30 +85,47 @@ extension NiruxShellView {
         "Withdrawn: Nirux never typed it into “\(title)”, and won't. It said: “\(heldQuote(message))”"
     }
 
-    /// Why `tell` can't be taken back any more; nil: it still waits.
-    private func alreadyGone(_ tell: MissionEvent, of mission: Mission, title: String) -> String? {
-        let codex = mission.deliveryAgent == .codex
-        let clock = { ProjectBoard.clockTime(Date(timeIntervalSince1970: $0), now: Date()) }
-        if let at = tell.childConsumedAt {
-            return (codex ? "Nirux handed it to “\(title)”’s Codex at \(clock(at))" : "it reached “\(title)” at \(clock(at))")
-                + ". Send another tell to correct it"
+    /// Why the Lead's reply to `question` can't replace `earlier`, its
+    /// answer so far; nil: it can.
+    func whyAnswerStays(_ earlier: MissionEvent, to question: MissionEvent, of mission: Mission, title: String) -> String? {
+        guard earlier.answeredByUser != true else { return "the user answered that question. Don't send yours again" }
+        if let reason = takeBack(earlier, of: mission, title: title) { return reason }
+        // A blocking `ask` reads the ledger itself, at any moment.
+        guard question.expectsTypedAnswer == true else {
+            return "“\(title)”’s ask reads your first answer by itself. Send a tell to correct it"
         }
-        if let at = tell.expiredAt {
-            return tell.withdrawn == true ? "you withdrew it at \(clock(at))"
-                : "Nirux gave it up at \(clock(at))"
-        }
-        guard missionWaits.typing.contains(tell.id) else { return nil }
-        return codex ? "Nirux is handing it to “\(title)”’s Codex now" : "Nirux is typing it into “\(title)”’s prompt now"
+        return MissionStore.isPendingDelivery(earlier, in: mission, now: 0) ? nil : "“\(title)” completed since it asked"
     }
 
-    /// Takes the letter of the message `id`, if a hook has one, out of its
-    /// reach; false when the hook took it first.
-    private func takeLetterBack(_ id: String) throws -> Bool {
+    /// Takes `message` out of its hook's reach, if a letter of it waits
+    /// there; or why it is too late for Nirux not to deliver it.
+    private func takeBack(_ message: MissionEvent, of mission: Mission, title: String) -> String? {
+        let codex = mission.deliveryAgent == .codex
+        let clock = { ProjectBoard.clockTime(Date(timeIntervalSince1970: $0), now: Date()) }
+        if let at = message.childConsumedAt {
+            return (codex ? "Nirux handed it to “\(title)”’s Codex at \(clock(at))" : "it reached “\(title)” at \(clock(at))")
+                + ". Send a tell to correct it"
+        }
+        if let at = message.expiredAt {
+            return message.withdrawn == true ? "you withdrew it at \(clock(at))" : "Nirux gave it up at \(clock(at))"
+        }
+        if missionWaits.typing.contains(message.id) {
+            return codex ? "Nirux is handing it to “\(title)”’s Codex now" : "Nirux is typing it into “\(title)”’s prompt now"
+        }
         let mailbox = MissionWaitHook.mailbox
-        switch mailbox.places()[id] {
-        case .claimed?: return false
-        case .waiting(let conversation)?: return try mailbox.retract(id, from: conversation) != .claimed
-        case .owed?, nil: return true
+        let taken = "“\(title)”’s Claude Code has it already, brought in by Nirux's hook"
+        switch mailbox.places()[message.id] {
+        case .claimed?: return taken
+        case .owed?, nil: return nil
+        case .waiting(let conversation)?:
+            do {
+                guard try mailbox.retract(message.id, from: conversation) != .claimed else { return taken }
+                // Typing carries it from here, should its record then fail.
+                missionWaits.handedToHooks[message.id] = nil
+                return nil
+            } catch {
+                return "Nirux couldn't take it back from its hook (\(error.localizedDescription)). Try again"
+            }
         }
     }
 

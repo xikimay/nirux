@@ -259,4 +259,8 @@ with `withdraw_tell(message)`; before, it went in all the same.
 - **In the ledger:** `withdrawn`, beside `expiredAt`, where an older build
   stops too. No held or given-up line follows; `read_thread` and the daily
   pass say withdrawn.
-- **Answers aren't tells:** the task waits for one.
+- **An answer is replaced, not withdrawn,** so the task never waits without
+  one: the Lead's next `reply` to the same question takes the first one's
+  place in one save, under a new id, while Nirux hasn't typed it. Not an
+  answer the user wrote, nor one a blocking `ask` (Codex, Antigravity) reads
+  from the ledger at any moment.

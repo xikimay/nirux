@@ -913,7 +913,8 @@ extension NiruxShellView {
     /// accept the question's recommendation.
     func sendReply(_ arguments: [String: Any], to questionID: String, in mission: Mission, answer: @escaping LeadAnswer) {
         let store = MissionStore.shared
-        guard store.response(to: questionID) == nil, mission.status == .active,
+        let earlier = store.response(to: questionID)
+        guard earlier == nil || mission.reportsToLead == true, mission.status == .active,
               let question = mission.events.first(where: { $0.id == questionID && $0.kind == .question })
         else {
             return answer("That question was already answered (perhaps by the user), or its task completed. Don't send it again.", true)
@@ -922,6 +923,10 @@ extension NiruxShellView {
         guard let message = accepts ? question.acceptableRecommendation : LeadTools.string(arguments, "message") else {
             return answer(MissionEventCLI.nothingToAccept(question, field: "message", handOver: "hand it over with ask_user"), true)
         }
+        let title = workspaces.first { $0.id == mission.childWorkspaceID }?.title ?? mission.branch
+        if let reason = earlier.flatMap({ whyAnswerStays($0, to: question, of: mission, title: MissionPromptText.quoted(title)) }) {
+            return answer("Nothing changed: \(reason).", true)
+        }
         var response = MissionEvent(
             id: UUID().uuidString, missionID: mission.id,
             childWorkspaceID: mission.childWorkspaceID, childAgentUUID: mission.childAgentUUID,
@@ -929,9 +934,10 @@ extension NiruxShellView {
             kind: .response, message: message, inReplyTo: questionID, timestamp: Date().timeIntervalSince1970
         )
         response.acceptedRecommendation = accepts ? true : nil
-        guard case .accepted(let accepted) = store.process(response, enabled: Self.currentMissionHandoffsEnabled()) else {
-            return answer("Nirux couldn’t record the answer: try again.", true)
+        guard case .accepted(let accepted) = store.process(response, enabled: Self.currentMissionHandoffsEnabled(), replacing: earlier) else {
+            return answer("Nirux couldn’t record the answer: try again." + (earlier == nil ? "" : " Your first one still goes."), true)
         }
+        if let earlier { withdrawLetter(earlier.id, at: MissionWaitHook.mailbox.places()[earlier.id]) }
         // Here for the answer's words: handleMissionEvent then finds it resumed.
         let resting = accepted.flatMap { resumeRestingRecipient(of: $0) }
         if let accepted, handleMissionEvent(accepted.mission, event: accepted.event) {
@@ -939,9 +945,10 @@ extension NiruxShellView {
         }
         typeMissionMessages()
         updateSidebar()
-        let title = workspaces.first { $0.id == mission.childWorkspaceID }?.title ?? mission.branch
         let handed = accepted.map { missionWaits.handedToHooks[$0.event.id] != nil } ?? false
-        answer((resting.map { Self.restingText($0, title: title) } ?? "") + (accepts ? "Its recommendation sent as your answer" : "Answer sent")
+        answer((resting.map { Self.restingText($0, title: title) } ?? "")
+            + (earlier == nil ? "" : "Replaced your first answer, never typed. ")
+            + (accepts ? "Its recommendation sent as your answer" : "Answer sent")
             + (handed ? ": Nirux handed it to “\(title)”’s Claude Code, which takes it at its next step."
                 : ": Nirux types it into “\(title)”’s prompt once its turn is over."), false)
     }

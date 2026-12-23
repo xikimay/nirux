@@ -249,7 +249,7 @@ enum LeadTools {
             definition(
                 reply, title: "Answer a task's question",
                 description: "Answer the question a task asked you, by its id (in the [Nirux Mission] message and list_tasks). "
-                    + replyKindsDescription,
+                    + "Another reply replaces yours while Nirux hasn't typed it. " + replyKindsDescription,
                 properties: replyProperties, required: ["question"]
             ),
             definition(

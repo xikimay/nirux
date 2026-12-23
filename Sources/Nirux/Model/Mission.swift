@@ -518,8 +518,11 @@ final class MissionStore {
     // adjacent so persistence commits exactly one candidate Mission ledger.
     /// `fromUser` is the trusted UI path (`respond`): only it may mark a
     /// response as the user's; `lead`, the app's (a Lead's `tell`): only it
-    /// may mark an instruction as a Lead's.
-    func process(_ incoming: MissionEvent, enabled: Bool, fromUser: Bool = false, lead: NewTask.MissionParent? = nil) -> ProcessingResult {
+    /// may mark an instruction as a Lead's. `replacing`: the parent's
+    /// untyped answer this one takes the place of (`whyAnswerStays`).
+    func process(
+        _ incoming: MissionEvent, enabled: Bool, fromUser: Bool = false, lead: NewTask.MissionParent? = nil, replacing: MissionEvent? = nil
+    ) -> ProcessingResult {
         guard ensureLoaded() else { return .persistenceFailed }
         guard incoming.deliveredAt == nil,
               incoming.parentConsumedAt == nil,
@@ -571,12 +574,13 @@ final class MissionStore {
                       $0.id == questionID && $0.kind == .question
                   }),
                   !missions[index].events.contains(where: {
-                      $0.kind == .response && $0.inReplyTo == questionID
+                      $0.kind == .response && $0.inReplyTo == questionID && $0.id != replacing?.id
                   }),
                   incoming.acceptedRecommendation != true
                       || missions[index].events[questionIndex].acceptableRecommendation == message
             else { return .rejected }
             updated[index].events[questionIndex].parentConsumedAt = incoming.timestamp
+            updated[index].events.removeAll { $0.id == replacing?.id }
 
         case .instruction:
             // Any status: a follow-up after `completed` reopens the Mission
