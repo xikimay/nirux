@@ -4,6 +4,7 @@ import NiruxCore
 /// What the Macs let this iPhone start, as last read, and how the request on its way goes.
 struct SessionStarts {
     fileprivate(set) var listing: NiruxCloud.StartListing?
+    fileprivate(set) var readAt: Date?
     fileprivate(set) var failure: String?
     /// Why the request didn't go, or may not have.
     fileprivate(set) var problem: String?
@@ -16,14 +17,22 @@ enum AwayMac: Equatable {
     case unnamed
 }
 
+extension SessionStarts {
+    /// The Mac whose agents a list read at `listed` misses.
+    func awayMac(at listed: Date) -> AwayMac? {
+        // Why: back in front, the app still holds what the server said hours ago.
+        guard let listing, let readAt, listed.timeIntervalSince(readAt) < 60 else { return failure == nil ? nil : .unnamed }
+        if !listing.macs.isEmpty, listing.macs.allSatisfy(\.active) { return nil }
+        // Why: the list doesn't say whose agents are missing, and a Mac whose switch is off speaks once an hour.
+        guard listing.macs.count == 1, let mac = listing.macs.first, mac.offer.on, let since = mac.heardAt else { return .unnamed }
+        return .named(mac.offer.name, since: since)
+    }
+}
+
 extension TaskList {
     var awayMac: AwayMac? {
-        guard loaded, listed == landed, isSilent, starts.listing != nil || starts.failure != nil else { return nil }
-        let macs = starts.failure == nil ? starts.listing?.macs ?? [] : []
-        if !macs.isEmpty, macs.allSatisfy(\.active) { return nil }
-        // Why: the list doesn't say whose agents are missing, and a Mac whose switch is off speaks once an hour.
-        guard macs.count == 1, let mac = macs.first, mac.offer.on, let since = mac.heardAt else { return .unnamed }
-        return .named(mac.offer.name, since: since)
+        guard loaded, listed == landed, isSilent, let readAt else { return nil }
+        return starts.awayMac(at: readAt)
     }
 
     /// The request, once the server takes them.
@@ -55,7 +64,7 @@ extension TaskList {
             }
             let answered = start?.receipt?.id
             let listing = try await callStarts(activation) { try await $0.starts() }
-            (starts.listing, starts.failure) = (listing, nil)
+            (starts.listing, starts.readAt, starts.failure) = (listing, .now, nil)
             if let receipt = listing.starts.first(where: { $0.id == start?.request?.id }) {
                 hear(receipt)
             } else if let answered, answered == start?.request?.id {

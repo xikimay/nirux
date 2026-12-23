@@ -114,15 +114,19 @@ final class PhoneStartTests: XCTestCase {
         await list.load()
         await list.loadStarts()
         XCTAssertNotNil(list.awayMac)
+        list.readAt? += 3600
+        XCTAssertNil(list.awayMac)
         await server.set { $0.drops = true }
         await list.loadStarts()
         XCTAssertEqual(list.awayMac, .unnamed)
+        await list.load()
+        XCTAssertNotEqual(list.awayMac, .unnamed, "one failure doesn't undo a reading of this minute")
         list.setSelected(false)
         XCTAssertNil(list.awayMac)
         list.setSelected(true)
         XCTAssertNil(list.awayMac)
         await list.load()
-        XCTAssertEqual(list.awayMac, .unnamed)
+        XCTAssertNotNil(list.awayMac)
         await server.set { $0.listing = nil }
         await list.load()
         XCTAssertNil(list.awayMac)
