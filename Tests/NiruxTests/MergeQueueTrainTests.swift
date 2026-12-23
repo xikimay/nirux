@@ -2054,7 +2054,6 @@ final class MergeQueueTrainTests: XCTestCase {
         XCTAssertEqual(hub.world.pullRequests[900]?.state, .closed)
     }
 
-    /// A dry run composes the train for real, and stops before the push.
     // MARK: A post-merge run that never started (run 50947113012: "failure", its one job cancelled without a step)
 
     /// A train whose post-merge run failed, no runner having taken its job.
@@ -2205,6 +2204,7 @@ final class MergeQueueTrainTests: XCTestCase {
         XCTAssertNil(saved.resumableTrain, "it landed: no launch judges its run again")
     }
 
+    /// A dry run composes the train for real, and stops before the push.
     func testADryRunStopsBeforePushingTheTrain() {
         var github = TrainGitHub(world: world())
         var queue = queue()
