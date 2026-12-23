@@ -422,6 +422,7 @@ struct GitHubCLIQueueClient: MergeQueueGitHub {
     /// none.
     private func neverRan(_ run: CIFailure.Run, attempt: Int) -> Result<MergeQueue.ReadResult, GitHub.CLI.Failure> {
         parse(call(CITriageInvestigation.runViewArguments(run)), CITriage.runFacts).flatMap { facts in
+            guard facts.attempt >= attempt else { return .failure(.noAnswer("GitHub still shows attempt \(facts.attempt) of run \(run.id)")) }
             let unknown = MergeQueue.ReadResult.neverRan(latest: facts.attempt, reason: nil)
             guard facts.attempt == attempt else { return .success(unknown) }
             var reasons: [String] = []

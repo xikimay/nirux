@@ -453,6 +453,7 @@ final class MergeQueueGitHubTests: XCTestCase {
         XCTAssertEqual(try read(), .neverRan(latest: 1, reason: "No runner took the job: no step ran."))
         jobs(build, attempt: 2)
         XCTAssertEqual(try read(), .neverRan(latest: 2, reason: nil), "someone reran it since")
+        XCTAssertThrowsError(try client.read(.neverRan(run: 50, attempt: 3), settings: MQ.settings()).get(), "asked again: this read is late")
         jobs([build, ran].joined(separator: ","))
         XCTAssertEqual(try read(), .neverRan(latest: 1, reason: nil), "one of its jobs ran")
         jobs(build)

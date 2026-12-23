@@ -2213,6 +2213,14 @@ final class MergeQueueTrainTests: XCTestCase {
         XCTAssertEqual(reruns(silent), 0)
         down.fail(.transient("HTTP 502"))
         XCTAssertEqual(down.stopReason?.kind, .github)
+
+        // After a wait, the run is known not to have started: the stop is GitHub's silence.
+        var second = landingWithoutANightly(reruns: ["failure", "success"])
+        var waiting = self.queue()
+        waiting.run(&second) { $0.engine.train?.step == .waitingForPostMergeRerun(retry: 2, minutes: 2) }
+        for _ in 0..<50 where waiting.pendingReads?.first == .neverRan(run: 77, attempt: 2) { waiting.fail(.transient("HTTP 502")) }
+        XCTAssertNil(waiting.pendingReads, "it isn't judged as failed without its reason")
+        XCTAssertEqual(waiting.stopReason?.message, "GitHub didn’t answer for 5 minutes: HTTP 502")
     }
 
     func testAPostMergeRerunWithoutAClearAnswerGoesOnOnlyIfItStarted() {
