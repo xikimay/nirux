@@ -192,7 +192,7 @@ struct TaskTitle: View {
         let tint = activity == .working ? Color.green : activity == .asking ? Color.accentColor : .secondary
         HStack(spacing: 10) {
             if !size.isAccessibilitySize {
-                Image(systemName: activity == .idle ? "doc.text" : activity.symbol)
+                Image(systemName: activity == .idle ? "doc.text" : activity == .away && task.owner == .cloud ? "server.rack" : activity.symbol)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(tint)
                     .frame(width: 32, height: 34)
@@ -216,7 +216,7 @@ struct TaskTitle: View {
                     } else if activity == .stopped && !history {
                         Text("Stopped · Check delivery")
                     } else if activity == .stopped || activity == .received || activity == .away || activity == .unknown || activity == .asking {
-                        Text(source + " · " + activity.title)
+                        Text(source + " · " + activity.title(of: task))
                     }
                     if let change = preview.change {
                         switch change {
@@ -224,7 +224,7 @@ struct TaskTitle: View {
                         case .step(let step): Label(step.shown, systemImage: step.symbol)
                         }
                     } else if activity == .working || activity == .idle {
-                        Text(source + " · " + activity.title)
+                        Text(source + " · " + activity.title(of: task))
                     }
                 }
                 .font(.subheadline)
@@ -235,11 +235,11 @@ struct TaskTitle: View {
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
-        .accessibilityHint("\(source), \(activity.title)")
+        .accessibilityHint("\(source), \(activity.title(of: task))")
     }
 
     private var source: String {
-        let place = task.owner == .mac ? String(localized: "on your Mac") : String(localized: "online")
+        let place = task.owner == .mac ? String(localized: "on your Mac") : task.machine.map { String(localized: "on \($0.name)") } ?? String(localized: "online")
         return "\(task.agentName) \(place)"
     }
 }

@@ -9,12 +9,21 @@ public struct PhoneStart: Codable, Equatable, Sendable {
         public var space: String
         public var place: String?
         public var agent: NiruxCloud.Agent
+        /// Nil: the Mac `source` names.
+        public var machine: String?
 
-        public init(source: String, space: String, place: String?, agent: NiruxCloud.Agent) {
+        public init(source: String, space: String, place: String?, agent: NiruxCloud.Agent, machine: String? = nil) {
             self.source = source
             self.space = space
             self.place = place
             self.agent = agent
+            self.machine = machine
+        }
+
+        public func with<Value>(_ field: WritableKeyPath<Self, Value>, _ value: Value) -> Self {
+            var changed = self
+            changed[keyPath: field] = value
+            return changed
         }
     }
 
@@ -55,7 +64,8 @@ public struct PhoneStart: Codable, Equatable, Sendable {
     public mutating func ask(id: UUID) -> Bool {
         guard !isOut, let destination, !words.isEmpty, !isTooLong else { return false }
         request = .init(
-            id: id, source: destination.source, space: destination.space, place: destination.place, agent: destination.agent, text: words
+            id: id, source: destination.source, space: destination.space, place: destination.place, agent: destination.agent,
+            machine: destination.machine, text: words
         )
         receipt = nil
         return true
@@ -85,60 +95,137 @@ public struct PhoneStart: Codable, Equatable, Sendable {
 }
 
 extension NiruxCloud.StartListing {
+    /// Where the sessions of a space can run now: its Mac, or a machine.
+    public struct Host: Identifiable, Equatable, Sendable {
+        public enum ID: Hashable, Sendable {
+            case mac
+            case machine(String)
+
+            public init(_ machine: String?) { self = machine.map(ID.machine) ?? .mac }
+
+            public var machine: String? { if case .machine(let id) = self { id } else { nil } }
+        }
+
+        public let id: ID
+        public let name: String
+        /// A machine's own words for its system.
+        public let system: String?
+        public let places: [NiruxCloud.StartOffer.Place]
+        public let takesNewFolder: Bool
+        public let agents: [NiruxCloud.Agent]
+
+        init(_ mac: Mac, _ space: NiruxCloud.StartOffer.Space) {
+            id = .mac
+            name = mac.offer.name
+            system = nil
+            places = space.places
+            takesNewFolder = space.places.isEmpty
+            agents = space.agents
+        }
+
+        init(_ machine: NiruxCloud.Machine, _ space: NiruxCloud.StartOffer.Space) {
+            id = .machine(machine.id)
+            name = machine.name
+            system = machine.system
+            places = space.places.filter { $0.repository != nil }
+            takesNewFolder = true
+            // The space's usual one first.
+            agents = space.agents.filter(machine.agents.contains) + machine.agents.filter { !space.agents.contains($0) }
+        }
+
+        public func takes(_ destination: PhoneStart.Destination) -> Bool {
+            agents.contains(destination.agent)
+                && (destination.place == nil ? takesNewFolder : places.contains { $0.id == destination.place })
+        }
+    }
+
     public struct Option: Identifiable, Equatable, Sendable {
         public struct ID: Hashable, Sendable {
             public let source: String
             public let space: String
+
+            public init(_ destination: PhoneStart.Destination) { self.init(source: destination.source, space: destination.space) }
+
+            init(source: String, space: String) {
+                self.source = source
+                self.space = space
+            }
         }
 
         public let source: String
         public let mac: String
         public let space: NiruxCloud.StartOffer.Space
+        /// The Mac first, once it is awake. Never empty.
+        public let hosts: [Host]
         public var id: ID { ID(source: source, space: space.id) }
+
+        public func host(of destination: PhoneStart.Destination) -> Host? {
+            hosts.first { $0.id == Host.ID(destination.machine) }
+        }
 
         /// Whether all of `destination` is still offered here.
         public func takes(_ destination: PhoneStart.Destination) -> Bool {
-            destination.source == source && destination.space == space.id && space.agents.contains(destination.agent)
-                && (space.places.isEmpty ? destination.place == nil : space.places.contains { $0.id == destination.place })
+            ID(destination) == id && host(of: destination)?.takes(destination) == true
         }
 
-        /// `previous` where this space takes it, else its first repository, with the same agent if it can.
+        /// `previous` where this space takes it, else the first repository of the same host if it can, with the same agent if it can.
         public func destination(keeping previous: PhoneStart.Destination? = nil) -> PhoneStart.Destination? {
             if let previous, takes(previous) { return previous }
-            guard let first = space.agents.first else { return nil }
+            guard let host = previous.flatMap(host(of:)) ?? hosts.first, let first = host.agents.first else { return nil }
+            let kept = previous.flatMap { previous in host.places.first { $0.id == previous.place } }
             return .init(
-                source: source, space: space.id, place: space.places.first?.id,
-                agent: previous.flatMap { space.agents.contains($0.agent) ? $0.agent : nil } ?? first
+                source: source, space: space.id, place: (kept ?? host.places.first)?.id,
+                agent: previous.flatMap { host.agents.contains($0.agent) ? $0.agent : nil } ?? first, machine: host.id.machine
             )
         }
     }
 
     /// Where a session can start now.
     public var options: [Option] {
-        macs.filter(\.active).flatMap { mac in
-            (mac.offer.spaces ?? []).map { Option(source: mac.source, mac: mac.offer.name, space: $0) }
-                .sorted { ($0.space.order, $0.space.name, $0.space.id) < ($1.space.order, $1.space.name, $1.space.id) }
+        let machines = machines.filter { $0.active && !$0.agents.isEmpty }
+        return macs.flatMap { mac in
+            (mac.offer.spaces ?? []).compactMap { space in
+                let hosts = (mac.active && !space.agents.isEmpty ? [Host(mac, space)] : []) + machines.map { Host($0, space) }
+                return hosts.isEmpty ? nil : Option(source: mac.source, mac: mac.offer.name, space: space, hosts: hosts)
+            }
+            .sorted { ($0.space.order, $0.space.name, $0.space.id) < ($1.space.order, $1.space.name, $1.space.id) }
         }
     }
 
-    /// Why a Mac takes nothing.
+    /// Why a Mac or a machine takes nothing.
     public enum Obstacle: Hashable, Sendable {
         case noMac
         case off(mac: String)
         case away(mac: String)
         case nothingShared(mac: String)
+        case machineAway(name: String)
+        case noAgent(machine: String, why: String?)
     }
 
-    /// What stands in the way of every Mac, or of the one picked while another is ready.
+    /// What stands in the way of them all, or of the one picked while another is ready.
     public func obstacles(to picked: PhoneStart.Destination?) -> [Obstacle] {
         guard !macs.isEmpty else { return [.noMac] }
-        return (options.isEmpty ? macs : macs.filter { $0.source == picked?.source }).compactMap { mac in
-            // Why: a Mac whose switch is off is heard from once an hour, so it reads as away too.
-            if !mac.offer.on { return .off(mac: mac.offer.name) }
-            if !mac.active { return .away(mac: mac.offer.name) }
-            return mac.offer.spaces?.isEmpty == false ? nil : .nothingShared(mac: mac.offer.name)
-        }
+        let none = options.isEmpty
+        return macs.filter { none || $0.source == picked?.source && picked?.machine == nil }.compactMap(obstacle)
+            + machines.filter { none || $0.id == picked?.machine }.compactMap(obstacle)
+    }
+
+    private func obstacle(_ mac: Mac) -> Obstacle? {
+        // Why: a Mac whose switch is off is heard from once an hour, so it reads as away too.
+        if !mac.offer.on { return .off(mac: mac.offer.name) }
+        if !mac.active { return .away(mac: mac.offer.name) }
+        return mac.offer.spaces?.isEmpty == false ? nil : .nothingShared(mac: mac.offer.name)
+    }
+
+    private func obstacle(_ machine: NiruxCloud.Machine) -> Obstacle? {
+        if !machine.active { return .machineAway(name: machine.name) }
+        return machine.agents.isEmpty ? .noAgent(machine: machine.name, why: machine.troubles.first) : nil
     }
 
     public func name(of source: String) -> String? { macs.first { $0.source == source }?.offer.name }
+
+    /// Where `request` starts.
+    public func host(of request: NiruxCloud.StartRequest) -> String? {
+        request.machine.map { id in machines.first { $0.id == id }?.name } ?? name(of: request.source)
+    }
 }

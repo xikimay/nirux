@@ -92,12 +92,14 @@ extension TaskList {
         if start?.receipt != before { starts.problem = nil }
     }
 
-    /// Where the request goes: what was picked while a Mac still offers all of it, else the space on screen or the only one.
+    /// Where the request goes: what was picked while all of it is still offered, else the space on screen or the only one.
     func startOption() -> NiruxCloud.StartListing.Option? {
         let options = starts.listing?.options ?? []
         if let picked = start?.destination { return options.first { $0.takes(picked) } }
-        // Why: two Macs' General spaces share an id.
-        return [options.filter { $0.space.id == shownSpace?.id }, options].first { $0.count == 1 }?.first
+        let shown = options.filter { $0.space.id == shownSpace?.id }
+        let near = shown.isEmpty ? options : shown
+        // Why: two Macs' General spaces share an id; the awake one is the one in use.
+        return [near.filter { $0.hosts.first?.id == .mac }, near].first { $0.count == 1 }?.first
     }
 
     /// The first words settle where they go: a later offer never moves them.
@@ -145,12 +147,12 @@ extension TaskList {
         do {
             do {
                 hear(try await callStarts(activation, body))
-            } catch NiruxCloudClient.Failure.answered(status: 409, _) where refused != nil {
+            } catch NiruxCloudClient.Failure.answered(status: 409, let reason) where refused != nil {
                 guard let refused else { return }
                 let (receipt, wasRefused) = try await callStarts(activation, refused)
                 hear(receipt)
                 if wasRefused {
-                    starts.problem = String(localized: "The Mac no longer takes sessions there. Nothing started. Choose again, then press Start.")
+                    starts.problem = refusal(reason)
                     await loadStarts()
                 }
             }
@@ -158,6 +160,20 @@ extension TaskList {
             guard notes.isActive(activation) else { return }
             starts.problem = reading(error)
         }
+    }
+
+    private func refusal(_ reason: String?) -> String {
+        guard let request = start?.request, request.machine != nil else {
+            return String(localized: "The Mac no longer takes sessions there. Nothing started. Choose again, then press Start.")
+        }
+        let host = starts.listing?.host(of: request) ?? String(localized: "The server")
+        return reason.map { String(localized: "\(host) refused: \($0)") } ?? String(localized: "\(host) refused the request. Nothing started.")
+    }
+
+    /// The machine a new session can start on while its Mac is away.
+    var spareMachine: String? {
+        guard let options = starts.listing?.options, options.allSatisfy({ $0.hosts.first?.id != .mac }) else { return nil }
+        return options.first?.hosts.first?.name
     }
 
     /// Clears a request the server has nothing more to say about.

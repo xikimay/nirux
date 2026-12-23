@@ -101,9 +101,13 @@ struct NiruxCloudStartTests {
         let client = Self.phone(server, #"{"id":"\#(Self.id.uuidString.lowercased())","state":"started","at":"2026-12-19T13:00:00.000Z","taskId":"task_1"}"#)
         let receipt = try await client.start(.init(id: Self.id, source: "mac", space: "s1", place: nil, agent: .claude, text: "Go"))
         #expect(receipt == .init(id: Self.id, state: .started, taskId: "task_1"))
+        _ = try await client.start(.init(id: Self.id, source: "mac", space: "s1", place: "p1", agent: .claude, machine: "m1", text: "Go"))
         _ = try await client.cancelStart(Self.id)
         #expect(try Self.objects(await server.bodies) == [
             ["type": "send", "start": ["id": Self.id.uuidString, "source": "mac", "space": "s1", "agent": "claude", "text": "Go"]],
+            ["type": "send", "start": [
+                "id": Self.id.uuidString, "source": "mac", "space": "s1", "place": "p1", "agent": "claude", "machine": "m1", "text": "Go"
+            ]],
             ["type": "cancel", "id": Self.id.uuidString]
         ])
     }
@@ -144,6 +148,47 @@ struct NiruxCloudStartTests {
         #expect(!option.takes(picked))
         picked.place = "gone"
         #expect(!option.takes(picked) && option.destination(keeping: picked)?.place == "p1")
+    }
+
+    @Test func aMachineTakesTheSpacesOfAnAwayMac() async throws {
+        let repository = #","repository":{"url":"https://github.com/acme/web.git","branch":"main"}"#
+        func space(_ id: String, _ places: String) -> String { #"{"id":"\#(id)","name":"\#(id)","order":1,"places":[\#(places)],"agents":["codex","claude"]}"# }
+        let spaces = space("s1", #"{"id":"p0","name":"Notes"},{"id":"p1","name":"web"\#(repository)}"#) + "," + space("s2", "")
+        func machine(_ id: String, _ agents: String, active: Bool = true) -> String {
+            #"{"id":"\#(id)","name":"\#(id)","system":"Its words","agents":[\#(agents)],"active":\#(active),"seenAt":"2026-12-19T13:00:00.000Z"}"#
+        }
+        let ready = #"{"agent":"claude","ready":true},{"agent":"codex","ready":true},{"agent":"newer","ready":true}"#
+        let signedOut = #"{"agent":"claude","ready":false,"detail":"Claude Code isn’t signed in."}"#
+        func listing(awake: Bool, _ machines: String...) async throws -> NiruxCloud.StartListing {
+            let mac = #"{"source":"a","active":\#(awake),"seenAt":"2026-12-19T13:00:00.000Z","offer":{"on":true,"name":"Air","spaces":[\#(spaces)]}}"#
+            return try await Self.phone(Server(), #"{"macs":[\#(mac)],"machines":[\#(machines.joined(separator: ","))],"starts":[]}"#).starts()
+        }
+        let away = try await listing(awake: false, machine("m1", ready), machine("m2", signedOut), machine("m3", ready, active: false))
+        #expect(away.obstacles(to: nil) == [])
+        let (repo, plain) = try (#require(away.options.first), #require(away.options.last))
+        #expect(repo.hosts.map(\.id) == [.machine("m1")])
+        #expect(repo.hosts[0].places.map(\.id) == ["p1"], "nothing says where to clone the other")
+        let first = PhoneStart.Destination(source: "a", space: "s1", place: "p1", agent: .codex, machine: "m1")
+        #expect(repo.destination() == first, "with the space's usual agent")
+        #expect(repo.takes(first.with(\.place, nil)), "a new folder")
+        #expect(!repo.takes(first.with(\.place, "p0")) && !repo.takes(first.with(\.machine, nil)))
+        #expect(plain.destination() == .init(source: "a", space: "s2", place: nil, agent: .codex, machine: "m1"))
+        #expect(away.obstacles(to: first.with(\.machine, nil)) == [.away(mac: "Air")])
+        #expect(away.obstacles(to: first.with(\.machine, "m3")) == [.machineAway(name: "m3")])
+
+        let awake = try await listing(awake: true, machine("m1", ready))
+        let option = try #require(awake.options.first)
+        #expect(option.hosts.map(\.id) == [.mac, .machine("m1")] && option.destination()?.machine == nil)
+        #expect(option.destination(keeping: .init(source: "a", space: "s1", place: "p1", agent: .claude, machine: "m1"))?.machine == "m1")
+        let notes = PhoneStart.Destination(source: "a", space: "s1", place: "p0", agent: .claude)
+        #expect(option.destination(keeping: notes) == notes)
+        #expect(option.destination(keeping: notes.with(\.machine, "m1"))?.place == "p1")
+
+        let stuck = try await listing(awake: false, machine("m2", signedOut), machine("m3", ready, active: false))
+        #expect(stuck.options.isEmpty)
+        #expect(stuck.obstacles(to: nil) == [
+            .away(mac: "Air"), .noAgent(machine: "m2", why: "Claude Code isn’t signed in."), .machineAway(name: "m3")
+        ])
     }
 
     private static func asking(_ text: String = "Go") -> PhoneStart {

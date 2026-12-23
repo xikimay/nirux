@@ -165,6 +165,48 @@ final class PhoneStartTests: XCTestCase {
         XCTAssertEqual(list.awayMac, .named("Studio Mac", since: Date(timeIntervalSince1970: 1_797_685_200)))
     }
 
+    func testARequestWaitsForAChoiceOnceItsMacIsAwayThenStartsOnAMachine() async throws {
+        await server.set { $0.hasMachine = true }
+        let list = try await ready("")
+        list.writeStart("Renew the invoices")
+        XCTAssertEqual(list.start?.destination?.machine, nil)
+        XCTAssertNil(list.spareMachine)
+        await server.set { $0.active = false }
+        await list.loadStarts()
+        XCTAssertNil(list.startOption(), "written for the Mac")
+        XCTAssertEqual(list.spareMachine, "box")
+        let option = try XCTUnwrap(list.starts.listing?.options.first)
+        list.notes.value.start?.destination = option.destination(keeping: list.start?.destination)
+        await list.startSession()
+        XCTAssertEqual(list.startedTask, "task_1", "at once")
+        let machines = await server.machines
+        XCTAssertEqual(machines, ["m1"])
+    }
+
+    func testASessionIsAwayOnceItsMachineIsNotHeard() async throws {
+        @Sendable func listing(heard: Bool, _ status: String) -> String {
+            #"{"tasks":[{"id":"t","title":"Invoices","owner":"cloud","wanted":"cloud","lastSeq":0,"status":"\#(status)","#
+                + #""machine":{"id":"m1","name":"box","active":\#(heard),"seenAt":"2026-12-19T13:00:00.000Z"}}],"agents":[]}"#
+        }
+        let list = try await ready()
+        for (heard, status, expected) in [(true, "working", TaskList.Activity.working), (false, "working", .away), (false, "idle", .away), (false, "stopped", .stopped)] {
+            await server.set { $0.listing = listing(heard: heard, status) }
+            await list.load()
+            let session = try XCTUnwrap(list.tasks.first)
+            XCTAssertEqual(session.machine?.name, "box")
+            XCTAssertEqual(list.activity(session), expected, "\(heard) \(status)")
+        }
+    }
+
+    func testAMachineThatRefusesSaysWhyAndKeepsTheWords() async throws {
+        await server.set { $0.hasMachine = true; $0.active = false; $0.refusal = "Its agent isn’t ready." }
+        let list = try await ready()
+        await list.startSession()
+        XCTAssertEqual(list.starts.problem, "box refused: Its agent isn’t ready.")
+        XCTAssertFalse(list.start?.isOut == true)
+        XCTAssertEqual(list.start?.text, "Renew the invoices")
+    }
+
     func testAnUncertainStartIsNeverSentAgain() async throws {
         let list = try await ready()
         await list.startSession()
@@ -294,12 +336,16 @@ private actor StartServer {
         var drops = false
         var spaces = ["studio"]
         var on = true
+        var hasMachine = false
+        /// Why the machine takes nothing.
+        var refusal: String?
         /// The answer to GET /tasks; none: the server fails.
         var listing: String?
     }
 
     private var setup = Setup()
     private(set) var sent: [String] = []
+    private(set) var machines: [String] = []
     private var receipts: [String: (state: String, task: String?)] = [:]
 
     func set(_ change: @Sendable (inout Setup) -> Void) { change(&setup) }
@@ -332,7 +378,10 @@ private actor StartServer {
                 "source": source, "active": setup.active, "seenAt": "2026-12-19T13:00:00.000Z",
                 "offer": (setup.on ? ["on": true, "name": "Studio Mac", "spaces": spaces] : ["on": false, "name": "Studio Mac"]) as [String: Any]
             ] }
-            return try reply(["macs": macs, "starts": setup.hidesReceipts ? [] : receipts.keys.map(receipt)])
+            let machines = [
+                "id": "m1", "name": "box", "system": "Its words", "agents": [["agent": "claude", "ready": true]], "active": true, "seenAt": "2026-12-19T13:00:00.000Z"
+            ] as [String: Any]
+            return try reply(["macs": macs, "machines": setup.hasMachine ? [machines] : [], "starts": setup.hidesReceipts ? [] : receipts.keys.map(receipt)])
         }
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any])
         if body["type"] as? String == "cancel" {
@@ -342,6 +391,11 @@ private actor StartServer {
         }
         let id = try XCTUnwrap((body["start"] as? [String: Any])?["id"] as? String)
         sent.append(id)
+        if let machine = (body["start"] as? [String: Any])?["machine"] as? String {
+            if let refusal = setup.refusal { return try reply(["error": refusal], 409) }
+            machines.append(machine)
+            receipts[id] = ("started", "task_1")
+        }
         if receipts[id] == nil {
             guard setup.active else { return try reply(["error": "this start is not available"], 409) }
             receipts[id] = ("queued", nil)

@@ -168,6 +168,11 @@ extension TaskList.Activity {
         }
     }
 
+    /// Where only the machine of `task` can be away, its name is said beside.
+    func title(of task: NiruxCloud.TaskSummary) -> String {
+        self == .away && task.owner == .cloud ? String(localized: "Away") : title
+    }
+
     var title: String {
         switch self {
         case .asking: String(localized: "Needs you")
