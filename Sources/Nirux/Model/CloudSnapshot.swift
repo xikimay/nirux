@@ -85,7 +85,7 @@ enum CloudSnapshot {
         return .repository(url: origin, branch: branch)
     }
 
-    private static func withIndex<T>(in cwd: String, seededFrom tree: String, _ body: ([String: String]) throws -> T) throws -> T {
+    static func withIndex<T>(in cwd: String, seededFrom tree: String, _ body: ([String: String]) throws -> T) throws -> T {
         let index = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-cloud-index-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: index) }
         let environment = ["GIT_INDEX_FILE": index.path]
@@ -249,7 +249,7 @@ enum CloudSnapshot {
             try run("/usr/bin/git", ["index-pack", "--stdin", "--strict"], in: cwd, input: pack)
         }
         try git(["update-ref", returnedRef(sessionID), online], in: cwd)
-        let installed = (try? git(["merge-base", "--is-ancestor", head, online], in: cwd)) != nil ? online : head
+        let installed = installable(online, over: head, in: cwd)
         // A file that went and is still there comes back, even if a .gitignore written online leaves it out.
         let kept = try entries(in: taken.content, cwd: cwd).keys.filter { (try? fingerprintIfPresent(folder.appendingPathComponent($0))) != nil }
         let tree = try withWorktreeIndex(in: cwd, seededFrom: installed, workTree: folder.path) { index in
@@ -260,6 +260,11 @@ enum CloudSnapshot {
             return try git(["write-tree"], in: cwd, environment: index)
         }
         return (installed, tree)
+    }
+
+    /// `online`, unless its history was rewritten: the branch then stays at `head`.
+    static func installable(_ online: String, over head: String, in cwd: String) -> String {
+        (try? git(["merge-base", "--is-ancestor", head, online], in: cwd)) != nil ? online : head
     }
 
     /// The returned folder's objects, once its `.git` is plainly a folder of
@@ -398,7 +403,7 @@ enum CloudSnapshot {
             && git(["diff", "--cached", "--quiet", tip, "--"], in: cwd).isEmpty && tree(in: cwd, seededFrom: target) == target
     }
 
-    private static func entries(in tree: String, cwd: String) throws -> [String: String] {
+    static func entries(in tree: String, cwd: String) throws -> [String: String] {
         let listing = try run("/usr/bin/git", ["ls-tree", "-rz", tree], in: cwd)
         guard let paths = String(data: listing, encoding: .utf8) else { throw changedHere }
         var entries: [String: String] = [:]
@@ -601,15 +606,29 @@ enum CloudSnapshot {
         _ tool: String, _ arguments: [String], in cwd: String, environment: [String: String] = [:], input: Data? = nil,
         timeout: TimeInterval = 600
     ) throws -> Data {
-        let name = (tool as NSString).lastPathComponent + " " + (arguments.first ?? "")
+        guard let output = try runWithin(nil, tool, arguments, in: cwd, environment: environment, input: input, timeout: timeout) else {
+            throw Failure("\(name(tool, arguments)) didn’t finish.")
+        }
+        return output
+    }
+
+    /// Nil past `limit` bytes of output, or `timeout`.
+    static func runWithin(
+        _ limit: Int?, _ tool: String, _ arguments: [String], in cwd: String, environment: [String: String] = [:], input: Data? = nil,
+        timeout: TimeInterval = 600
+    ) throws -> Data? {
         guard let result = BoundedProcess.run(
             executableURL: URL(fileURLWithPath: tool), arguments: arguments, currentDirectoryURL: URL(fileURLWithPath: cwd),
-            environment: environment, standardInput: input, timeout: timeout, captureStandardError: true
-        ) else { throw Failure("\(name) didn’t finish.") }
+            environment: environment, standardInput: input, timeout: timeout, captureStandardError: true, maxStandardOutputBytes: limit
+        ) else { return nil }
         guard result.terminationStatus == 0 else {
             let reason = String(decoding: result.standardError, as: UTF8.self).firstLine
-            throw Failure("\(name) failed" + (reason.map { ": \($0)" } ?? "."))
+            throw Failure("\(name(tool, arguments)) failed" + (reason.map { ": \($0)" } ?? "."))
         }
         return result.standardOutput
+    }
+
+    private static func name(_ tool: String, _ arguments: [String]) -> String {
+        (tool as NSString).lastPathComponent + " " + (arguments.first ?? "")
     }
 }

@@ -11,7 +11,8 @@ extension CloudSnapshot {
         /// "fix/csv"
         let branch: String
         let head: String
-        /// The files `git add --all` stages on top of the index: the work in progress, never what git ignores.
+        /// Every file but those git ignores, the work in progress included. A repository nested there, a submodule or not,
+        /// is only the commit it is at.
         let tree: String
         /// What `head` and `tree` need and `base` lacks.
         let pack: Data
@@ -20,37 +21,36 @@ extension CloudSnapshot {
     /// The code in `cwd`, read without writing to its repository. A staged version the file no longer has is left out.
     static func code(in cwd: String, limit: Int = NiruxCloud.maxArchiveLength) throws -> Code {
         let url = try originURL(in: cwd)
-        guard let branch = try? git(["symbolic-ref", "--short", "-q", "HEAD"], in: cwd), !branch.isEmpty else {
-            throw Failure("No branch is checked out here.")
-        }
-        let head = try git(["rev-parse", "HEAD"], in: cwd)
-        let bases = try bases(of: head, in: cwd)
+        let place = try place(of: cwd)
+        let head = try git(["rev-parse", "HEAD"], in: place.root)
+        let origin = try bases(of: head, in: place.root)
         return try withScratchFolder { scratch in
-            let apart = try writingApart(from: cwd, in: scratch)
-            try git(["-c", "core.hooksPath=/dev/null", "-c", "core.splitIndex=false", "add", "--all"], in: cwd, environment: apart)
-            let tree = try git(["write-tree"], in: cwd, environment: apart)
+            let apart = try writingApart(from: place, in: scratch)
+            try showHiddenChanges(in: place.root, apart: apart)
+            try git(["-c", "core.hooksPath=/dev/null", "-c", "core.splitIndex=false", "add", "--all", "--sparse"], in: place.root, environment: apart)
+            let tree = try git(["write-tree"], in: place.root, environment: apart)
+            try requireNoLargeFile(from: origin.last, to: tree, in: place.root, apart: apart)
             // Why: git leaves out what a base's files hold only for a commit that descends from it, not for a tree alone.
             let tip = try git(
-                ["commit-tree", tree, "-p", head, "-m", "Nirux Cloud: the work in progress"], in: cwd, environment: apart.merging(identity) { $1 }
+                ["commit-tree", tree, "-p", head, "-m", "Nirux Cloud: the work in progress"], in: place.root, environment: apart.merging(identity) { $1 }
             )
-            var smallest = Int.max
-            for base in bases {
-                let pack = try run(
-                    "/usr/bin/git", ["pack-objects", "--quiet", "--revs", "--thin", "--stdout"], in: cwd,
-                    environment: apart, input: Data("\(tip)\n^\(base)\n".utf8)
+            let most = limit / 4 * 3
+            for base in [origin.left, origin.last].compactMap(\.self) {
+                let pack = try runWithin(
+                    most, "/usr/bin/git", ["pack-objects", "--quiet", "--revs", "--thin", "--stdout"], in: place.root,
+                    environment: apart, input: Data("\(tip)\n^\(base)\n".utf8), timeout: 120
                 )
-                if base64Length(pack.count) <= limit {
-                    return Code(url: url, base: base, branch: branch, head: head, tree: tree, pack: pack)
-                }
-                smallest = min(smallest, pack.count)
+                if let pack { return Code(url: url, base: base, branch: place.branch, head: head, tree: tree, pack: pack) }
             }
-            throw Oversize(archive: smallest, limit: limit)
+            let size = ByteCountFormatter.string(fromByteCount: Int64(most), countStyle: .file)
+            throw Failure("What this branch adds to origin is too much to send: Nirux Cloud takes \(size) at most.")
         }
     }
 
-    /// Brings `code` into this repository, its base fetched from origin if it isn't here, ready for `applyReturn`.
-    /// Nothing is checked out, and `returnedRef` holds its commits.
-    static func receive(_ code: Code, sessionID: String, in cwd: String) throws {
+    /// Brings `code` into this repository, its base fetched from origin if it isn't here, and returns what `applyReturn` puts
+    /// in place of `taken`. Nothing is checked out, and `returnedRef` holds the commits.
+    static func receive(_ code: Code, over taken: Taken, sessionID: String, in cwd: String) throws -> (head: String, tree: String) {
+        guard let head = taken.head else { throw Failure("This task went online as a folder.") }
         guard [code.base, code.head, code.tree].allSatisfy(isObjectID) else { throw Failure("The copy names no commit.") }
         if (try? git(["cat-file", "-e", code.base + "^{commit}"], in: cwd)) == nil {
             try git(["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", code.base], in: cwd, timeout: 600)
@@ -60,29 +60,104 @@ extension CloudSnapshot {
             throw Failure("The copy names no commit.")
         }
         try git(["update-ref", returnedRef(sessionID), code.head], in: cwd)
+        return try (installable(code.head, over: head, in: cwd), keepingIgnored(of: taken.content, in: code.tree, cwd: cwd))
     }
 
-    /// The commits of origin `head` descends from that a pack can build on: where it left the default branch, which stays on
-    /// origin, then, for when that is too far, the last one pushed on any branch.
-    private static func bases(of head: String, in cwd: String) throws -> [String] {
-        let left = try? git(["merge-base", head, "refs/remotes/origin/HEAD"], in: cwd)
-        let unpushed = try git(["rev-list", "--topo-order", "--boundary", head, "--not", "--remotes=origin"], in: cwd).split(separator: "\n")
-        let pushed = unpushed.isEmpty ? head : unpushed.first { $0.hasPrefix("-") }.map { String($0.dropFirst()) }
-        let bases = [left, pushed].compactMap(\.self)
-        guard !bases.isEmpty else { throw Failure("Nothing of this branch is on origin yet.") }
-        return bases
+    /// `tree` and the files of `sent` its .gitignore now leaves out: they may still be on the machine, and putting `tree` in place
+    /// would delete them here.
+    private static func keepingIgnored(of sent: String, in tree: String, cwd: String) throws -> String {
+        let sent = try entries(in: sent, cwd: cwd), returned = try entries(in: tree, cwd: cwd)
+        let missing = sent.keys.filter { returned[$0] == nil }
+        guard !missing.isEmpty else { return tree }
+        return try withScratchFolder { scratch in
+            try withIndex(in: cwd, seededFrom: tree) { index in
+                let rules = returned.keys.filter { ($0 as NSString).lastPathComponent == ".gitignore" }
+                try run("/usr/bin/git", ["checkout-index", "--prefix=\(scratch.path)/", "-z", "--stdin"], in: cwd, environment: index, input: lines(rules))
+                // Why: not `run`, for check-ignore exits 1 when it matches nothing.
+                guard let ignored = BoundedProcess.run(
+                    executableURL: URL(fileURLWithPath: "/usr/bin/git"), arguments: ["check-ignore", "--no-index", "-z", "--stdin"],
+                    currentDirectoryURL: URL(fileURLWithPath: cwd), environment: index.merging(["GIT_WORK_TREE": scratch.path]) { $1 },
+                    standardInput: lines(missing)
+                ), ignored.terminationStatus <= 1 else { throw Failure("Nirux couldn’t read the .gitignore that came back.") }
+                let kept = String(decoding: ignored.standardOutput, as: UTF8.self).split(separator: "\0").compactMap { path in
+                    sent[String(path)].map { "\($0)\t\(path)" }
+                }
+                try run("/usr/bin/git", ["update-index", "-z", "--index-info"], in: cwd, environment: index, input: lines(kept))
+                return try git(["write-tree"], in: cwd, environment: index)
+            }
+        }
+    }
+
+    /// As git reads them with `-z`.
+    private static func lines(_ values: [String]) -> Data { Data(values.map { $0 + "\0" }.joined().utf8) }
+
+    // MARK: - Reading
+
+    private struct Place {
+        let root: String
+        let index: String
+        let objects: String
+        let branch: String
+    }
+
+    /// Refused while a merge, a rebase or the like is under way: the copy couldn't say so, and its half-done files would pass for finished.
+    private static func place(of cwd: String) throws -> Place {
+        let paths = try git(
+            ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-path", "index", "--git-path", "objects"]
+                + BranchReview.inProgressMarkers.flatMap { ["--git-path", $0.file] }, in: cwd
+        ).split(separator: "\n").map(String.init)
+        guard paths.count == 3 + BranchReview.inProgressMarkers.count else { throw Failure("Nirux couldn’t find this repository’s index.") }
+        guard !paths.dropFirst(3).contains(where: FileManager.default.fileExists) else {
+            throw Failure("A merge, rebase, cherry-pick or revert is under way here.")
+        }
+        let heads = "refs/heads/"
+        guard let ref = try? git(["symbolic-ref", "-q", "HEAD"], in: cwd), ref.hasPrefix(heads) else { throw Failure("No branch is checked out here.") }
+        return Place(root: paths[0], index: paths[1], objects: paths[2], branch: String(ref.dropFirst(heads.count)))
+    }
+
+    /// The commits of origin `head` descends from: where it left the default branch, which stays on origin, and the last any branch has.
+    private static func bases(of head: String, in root: String) throws -> (left: String?, last: String) {
+        let left = ["HEAD", "main", "master"].lazy.compactMap { try? git(["merge-base", head, "refs/remotes/origin/" + $0], in: root) }.first
+        let unpushed = try git(["rev-list", "--boundary", head, "--not", "--remotes=origin"], in: root).split(separator: "\n")
+        guard !unpushed.isEmpty else { return (left, head) }
+        let pushed = unpushed.filter { $0.hasPrefix("-") }.map { $0.dropFirst() }
+        guard !pushed.isEmpty else { throw Failure("Nothing of this branch is on origin yet.") }
+        // Why: where the branch started and the commit of the same branch it merged since are both listed.
+        let apart = try git(["merge-base", "--independent"] + pushed.prefix(100).map(String.init), in: root)
+        return (left, apart.firstLine ?? String(pushed[0]))
     }
 
     /// The environment that sends what git writes to `scratch`: a copy of the index, which spares reading every file again,
     /// and an object folder that borrows the repository's.
-    private static func writingApart(from cwd: String, in scratch: URL) throws -> [String: String] {
-        let paths = try git(["rev-parse", "--path-format=absolute", "--git-path", "index", "--git-path", "objects"], in: cwd).split(separator: "\n")
-        guard paths.count == 2 else { throw Failure("Nirux couldn’t find this repository’s index.") }
+    private static func writingApart(from place: Place, in scratch: URL) throws -> [String: String] {
         let index = scratch.appendingPathComponent("index"), objects = scratch.appendingPathComponent("objects")
-        try FileManager.default.copyItem(atPath: String(paths[0]), toPath: index.path)
+        try FileManager.default.copyItem(atPath: place.index, toPath: index.path)
         try FileManager.default.createDirectory(at: objects.appendingPathComponent("info"), withIntermediateDirectories: true)
         // Why: GIT_ALTERNATE_OBJECT_DIRECTORIES splits a folder's name on ":".
-        try Data((paths[1] + "\n").utf8).write(to: objects.appendingPathComponent("info/alternates"))
+        try Data((place.objects + "\n").utf8).write(to: objects.appendingPathComponent("info/alternates"))
         return ["GIT_INDEX_FILE": index.path, "GIT_OBJECT_DIRECTORY": objects.path]
+    }
+
+    /// Lets `git add` see the files the user told git to take as unchanged: `applyReturn` compares and replaces them too.
+    private static func showHiddenChanges(in root: String, apart: [String: String]) throws {
+        let entries = try run("/usr/bin/git", ["ls-files", "-v", "-z"], in: root, environment: apart).split(separator: 0)
+        guard !entries.contains(where: { $0.first == UInt8(ascii: "M") }) else { throw Failure("Some files here have conflicts to settle.") }
+        let hidden = entries.filter { $0.first != UInt8(ascii: "H") }.map { $0.dropFirst(2) }.filter {
+            var info = stat()
+            return lstat(root + "/" + String(decoding: $0, as: UTF8.self), &info) == 0
+        }
+        guard !hidden.isEmpty else { return }
+        for flag in ["--no-assume-unchanged", "--no-skip-worktree"] {
+            try run("/usr/bin/git", ["update-index", flag, "-z", "--stdin"], in: root, environment: apart, input: Data(hidden.joined(separator: [0])))
+        }
+    }
+
+    /// Why: the pack would hold only the name of a file kept in Git LFS, whose contents nobody but this Mac has yet.
+    private static func requireNoLargeFile(from pushed: String, to tree: String, in root: String, apart: [String: String]) throws {
+        let changed = try run("/usr/bin/git", ["diff-tree", "-r", "-z", "--name-only", "--diff-filter=d", pushed, tree], in: root, environment: apart)
+        guard !changed.isEmpty else { return }
+        let filters = try run("/usr/bin/git", ["check-attr", "-z", "--stdin", "filter"], in: root, input: changed).split(separator: 0)
+        guard let value = stride(from: 2, to: filters.count, by: 3).first(where: { filters[$0].elementsEqual("lfs".utf8) }) else { return }
+        throw Failure("\(String(decoding: filters[value - 2], as: UTF8.self)) is kept in Git LFS and isn’t on origin yet.")
     }
 }

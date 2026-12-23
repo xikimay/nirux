@@ -80,8 +80,7 @@ final class CloudSnapshotCodeTests: XCTestCase {
 
         let back = try copy(of: machine)
         XCTAssertThrowsError(try git(["cat-file", "-e", back.base], at: mac), "the Mac hasn't fetched it")
-        try CloudSnapshot.receive(back, sessionID: "session", in: mac)
-        try CloudSnapshot.applyReturn(head: back.head, tree: back.tree, taken: sent, in: mac, retry: false)
+        try install(back, over: sent, in: mac)
 
         XCTAssertEqual(try git(["rev-parse", "HEAD"], at: mac), back.head)
         XCTAssertEqual(try git(["status", "--porcelain"], at: mac), "?? notes.md")
@@ -102,11 +101,83 @@ final class CloudSnapshotCodeTests: XCTestCase {
         XCTAssertEqual(whole.base, try git(["rev-parse", "main"], at: mac), "a pushed branch can go once merged")
         let near = try copy(of: mac, limit: 100_000)
         XCTAssertEqual(near.base, pushed)
-        XCTAssertThrowsError(try copy(of: mac, limit: 100)) { XCTAssertTrue($0 is CloudSnapshot.Oversize) }
+        XCTAssertThrowsError(try copy(of: mac, limit: 100))
         try git(["remote", "set-head", "origin", "--delete"], at: mac)
-        XCTAssertEqual(try copy(of: mac).base, pushed, "no default branch known here")
+        XCTAssertEqual(try copy(of: mac).base, whole.base, "the default branch unnamed here")
         try push("develop")
-        XCTAssertEqual(try copy(of: mac).base, whole.head, "all of it is on origin")
+        XCTAssertEqual(try copy(of: mac, limit: 100_000).base, whole.head, "all of it is on origin")
+    }
+
+    func testABranchThatMergedAnotherBuildsOnWhatItMerged() throws {
+        try git(["switch", "--quiet", "-c", "fix/csv"], at: mac)
+        try write("one\n", to: "one.txt")
+        try commit("mine")
+        try git(["switch", "--quiet", "-c", "develop", "main"], at: mac)
+        try noise(200_000).write(to: URL(fileURLWithPath: mac + "/noise.bin"))
+        for subject in ["theirs", "theirs again"] { try commit(subject) }
+        try push("develop")
+        try git(["switch", "--quiet", "fix/csv"], at: mac)
+        try git(["merge", "--quiet", "--no-edit", "develop"], at: mac)
+        XCTAssertEqual(try copy(of: mac, limit: 100_000).base, try git(["rev-parse", "develop"], at: mac), "not where the branch started")
+    }
+
+    func testAFileHiddenFromGitTravelsAsTheSnapshotHoldsIt() throws {
+        try write("edited here\n", to: "edited.txt")
+        try write("staged here\n", to: "staged.txt")
+        try git(["update-index", "--skip-worktree", "edited.txt", "deleted.txt"], at: mac)
+        try git(["update-index", "--assume-unchanged", "staged.txt"], at: mac)
+        try FileManager.default.removeItem(atPath: mac + "/deleted.txt")
+        try FileManager.default.createDirectory(atPath: mac + "/folder", withIntermediateDirectories: true)
+        let tree = try copy(of: mac, from: "folder").tree
+        let machine = try machine(for: copy(of: mac))
+        XCTAssertEqual(try git(["rev-parse", "HEAD"], at: machine), try git(["rev-parse", "HEAD"], at: mac))
+        XCTAssertEqual(try git(["status", "--porcelain"], at: machine), " M edited.txt\n M staged.txt", "a file left out of the checkout isn't deleted")
+        XCTAssertEqual(try CloudSnapshot.tree(in: machine), tree, "the same from any folder of the checkout")
+        try git(["sparse-checkout", "set", "--cone", "bin"], at: mac)
+        try write("new\n", to: "outside/new.txt")
+        XCTAssertNoThrow(try copy(of: mac), "a file where the checkout holds none")
+    }
+
+    func testABranchNamedLikeATagKeepsItsName() throws {
+        try git(["switch", "--quiet", "-c", "v2"], at: mac)
+        try git(["tag", "v2"], at: mac)
+        XCTAssertEqual(try copy(of: mac).branch, "v2")
+    }
+
+    func testWhatACopyCouldNotSayIsRefused() throws {
+        try git(["switch", "--quiet", "-c", "theirs"], at: mac)
+        try write("theirs\n", to: "edited.txt")
+        try commit("theirs")
+        try git(["switch", "--quiet", "main"], at: mac)
+        try write("mine\n", to: "edited.txt")
+        try commit("mine")
+        XCTAssertThrowsError(try git(["merge", "--quiet", "theirs"], at: mac))
+        XCTAssertThrowsError(try copy(of: mac), "a merge under way")
+        try FileManager.default.removeItem(atPath: mac + "/.git/MERGE_HEAD")
+        XCTAssertThrowsError(try copy(of: mac)) { XCTAssertEqual($0.localizedDescription, "Some files here have conflicts to settle.") }
+        try write("both\n", to: "edited.txt")
+        try commit("settled")
+        XCTAssertNoThrow(try copy(of: mac))
+
+        try write("*.psd filter=lfs\n", to: ".gitattributes")
+        XCTAssertNoThrow(try copy(of: mac))
+        try write("poster\n", to: "poster.psd")
+        XCTAssertThrowsError(try copy(of: mac)) { XCTAssertEqual($0.localizedDescription, "poster.psd is kept in Git LFS and isn’t on origin yet.") }
+        try commit("poster")
+        XCTAssertThrowsError(try copy(of: mac), "nor once committed")
+        try push("main")
+        XCTAssertNoThrow(try copy(of: mac))
+    }
+
+    func testHistoryRewrittenOnAMachineLeavesTheBranch() throws {
+        try write("one\n", to: "one.txt")
+        try commit("second")
+        let sent = try CloudSnapshot.take(in: mac)
+        let machine = try machine(for: copy(of: mac))
+        try git(["commit", "--quiet", "--amend", "-m", "reworded"], at: machine)
+        let back = try copy(of: machine)
+        XCTAssertEqual(try CloudSnapshot.receive(back, over: sent, sessionID: "session", in: mac).head, sent.head)
+        XCTAssertEqual(try git(["rev-parse", CloudSnapshot.returnedRef("session")], at: mac), back.head)
     }
 
     func testABranchOriginKnowsNothingOfHasNoCopy() throws {
@@ -125,11 +196,12 @@ final class CloudSnapshotCodeTests: XCTestCase {
         let code = try copy(of: mac)
         let machine = root + "/machine"
         try git(["clone", "--quiet", origin, machine], at: root)
+        let clean = try CloudSnapshot.take(in: machine)
         func received(base: String? = nil, head: String? = nil, tree: String? = nil, pack: Data? = nil) -> Bool {
             let changed = CloudSnapshot.Code(
                 url: code.url, base: base ?? code.base, branch: code.branch, head: head ?? code.head, tree: tree ?? code.tree, pack: pack ?? code.pack
             )
-            return (try? CloudSnapshot.receive(changed, sessionID: "session", in: machine)) != nil
+            return (try? CloudSnapshot.receive(changed, over: clean, sessionID: "session", in: machine)) != nil
         }
         try commit("third")
         let last = try XCTUnwrap(BoundedProcess.run(
@@ -146,23 +218,45 @@ final class CloudSnapshotCodeTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: root + "/ran"))
     }
 
+    func testAFileANewGitignoreLeavesOutIsNotDeletedHere() throws {
+        for name in ["sub/kept.log", "gone.txt", "swapped"] { try write("mine\n", to: name) }
+        let sent = try CloudSnapshot.take(in: mac)
+        let machine = try machine(for: copy(of: mac))
+        try Data("*.log\n".utf8).write(to: URL(fileURLWithPath: machine + "/sub/.gitignore"))
+        for name in ["gone.txt", "swapped"] { try FileManager.default.removeItem(atPath: machine + "/" + name) }
+        try FileManager.default.createDirectory(atPath: machine + "/swapped", withIntermediateDirectories: true)
+        try Data("theirs\n".utf8).write(to: URL(fileURLWithPath: machine + "/swapped/inner.txt"))
+        let back = try copy(of: machine)
+
+        try install(back, over: sent, in: mac)
+
+        XCTAssertNil(try CloudSnapshot.entries(in: back.tree, cwd: mac)["sub/kept.log"], "the machine left it out")
+        XCTAssertEqual(try String(contentsOfFile: mac + "/sub/kept.log", encoding: .utf8), "mine\n")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: mac + "/gone.txt"))
+        XCTAssertEqual(try git(["status", "--porcelain", "-uall"], at: mac), "?? sub/.gitignore\n?? swapped/inner.txt")
+    }
+
     // MARK: - Helpers
 
     /// Read as on a Mac whose origin is on GitHub.
-    private func copy(of folder: String, limit: Int = NiruxCloud.maxArchiveLength) throws -> CloudSnapshot.Code {
+    private func copy(of folder: String, from inner: String = ".", limit: Int = NiruxCloud.maxArchiveLength) throws -> CloudSnapshot.Code {
         try git(["remote", "set-url", "origin", address], at: folder)
         defer { _ = try? git(["remote", "set-url", "origin", origin], at: folder) }
-        return try CloudSnapshot.code(in: folder, limit: limit)
+        return try CloudSnapshot.code(in: folder + "/" + inner, limit: limit)
     }
 
     /// A fresh clone, brought to `code`.
     private func machine(for code: CloudSnapshot.Code) throws -> String {
         let folder = root + "/machine"
         try git(["clone", "--quiet", origin, folder], at: root)
-        try git(["switch", "--quiet", "-c", code.branch, code.base], at: folder)
-        try CloudSnapshot.receive(code, sessionID: "session", in: folder)
-        try CloudSnapshot.applyReturn(head: code.head, tree: code.tree, taken: CloudSnapshot.take(in: folder), in: folder, retry: false)
+        try git(["switch", "--quiet", "-C", code.branch, code.base], at: folder)
+        try install(code, over: CloudSnapshot.take(in: folder), in: folder)
         return folder
+    }
+
+    private func install(_ code: CloudSnapshot.Code, over taken: CloudSnapshot.Taken, in folder: String) throws {
+        let received = try CloudSnapshot.receive(code, over: taken, sessionID: "session", in: folder)
+        try CloudSnapshot.applyReturn(head: received.head, tree: received.tree, taken: taken, in: folder, retry: false)
     }
 
     /// Everything of the repository a copy could change.
