@@ -439,7 +439,7 @@ enum CIStatusTool {
         for job in facts.redJobs where job.stepCount == 0 || job.conclusion == "cancelled" {
             let annotations = (hasTime() ? CITriageInvestigation.annotationsArguments(run, job: job) : nil)
                 .flatMap { try? read($0, timeout: 30, maxBytes: 1 << 20).get() }
-                .map { String(decoding: $0, as: UTF8.self).split(whereSeparator: \.isNewline).map(String.init) } ?? []
+                .map(CITriageInvestigation.annotations) ?? []
             reading.jobs[job.name] = [job.stepCount == 0
                 ? CITriage.neverRanReason(annotations: annotations) ?? "It ran no step."
                 : stopReason(annotations: annotations) ?? "It was stopped before it ended."]

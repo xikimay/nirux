@@ -753,11 +753,7 @@ final class MergeQueueTrainTests: XCTestCase {
         queue.endActivity = { _ in }
         let time = MergeQueueFlowTests.VirtualClock()
         let waits = HeldWaits()
-        queue.clock.now = { time.now }
-        queue.clock.after = { delay, work in
-            time.advance(delay)
-            waits.hold(work)
-        }
+        queue.clock = waits.clock(time)
         func advance(to state: String, _ isThere: () -> Bool) {
             waitUntil(state) {
                 if isThere() { return true }
@@ -847,6 +843,10 @@ final class MergeQueueTrainTests: XCTestCase {
         let stopped = MergeQueue.Phase.stopped(MergeQueue.StopReason(kind: .checks, message: "Red."))
         XCTAssertEqual(MergeQueue.leadEndNotice(repository: "acme/widgets", phase: stopped, isLeads: true, merged: [12], waiting: [16, 18],
                                                 current: 14)?.hasSuffix(" #16, #18 waited for the next train: queue them again."), true)
+        XCTAssertEqual(MergeQueue.leadEndNotice(repository: "acme/widgets", phase: stopped, isLeads: true, merged: [12], waiting: [16, 18],
+                                                listIsLeads: false, current: 14)?.hasSuffix(" #16, #18 waited for the next train: queue "
+            + "them again. The Board's list is the user's now, so queue_merge would be refused: suggest yours to them in this "
+            + "conversation."), true)
         // A stop that leaves its train to resume: the train stays, and those behind it with it.
         let resume = " its train stays open. Once that is over, queue_merge its pull requests again with cadence train: that resumes it."
         let notice = { (kind: MergeQueue.StopReason.Kind, resumes: Int?) in
@@ -1405,11 +1405,7 @@ final class MergeQueueTrainTests: XCTestCase {
         )
         queue.beginActivity = { NSObject() }
         queue.endActivity = { _ in }
-        queue.clock.now = { time.now }
-        queue.clock.after = { delay, work in
-            time.advance(delay)
-            waits.hold(work)
-        }
+        queue.clock = waits.clock(time)
         return queue
     }
 
@@ -2054,6 +2050,225 @@ final class MergeQueueTrainTests: XCTestCase {
         XCTAssertEqual(hub.world.pullRequests[900]?.state, .closed)
     }
 
+    // MARK: A post-merge run that never started (run 50947113012: "failure", its one job cancelled without a step)
+
+    /// A train whose post-merge run failed, no runner having taken its job, nor that of any attempt that fails after it.
+    private func landingWithoutANightly(reruns: [String] = []) -> TrainGitHub {
+        var github = TrainGitHub(world: world())
+        github.nightlyConclusion = "failure"
+        github.nightlyReruns = reruns
+        for attempt in 1...10 { github.world.neverRan["77#\(attempt)"] = "No runner took the job: no step ran." }
+        return github
+    }
+
+    /// The journal's lines on a run that never started, without what they all say.
+    private func retries(_ queue: MQ.Harness) -> [String] {
+        let start = "The nightly of train #900 never started (run 77). No runner took the job: no step ran. Running its failed jobs again "
+        return queue.notes.map(\.message).filter { $0.hasPrefix(start) }.map { String($0.dropFirst(start.count)) }
+    }
+
+    func testAPostMergeRunThatNeverStartedRunsAgainAndItsNewAttemptIsJudged() throws {
+        var github = landingWithoutANightly(reruns: ["success"])
+        var queue = queue()
+        queue.run(&github) { if case .waitingForPostMergeRerun? = $0.engine.train?.step { $0.pendingReads != nil } else { false } }
+        XCTAssertEqual(retries(queue), ["now, try 1 of 5"])
+        XCTAssertEqual(queue.engine.statusText, "waiting for the rerun of the nightly of train #900, which never started, try 1 of 5 "
+            + "(#12, #14)")
+
+        // GitHub still lists the attempt the rerun replaces, before the new one shows and once after.
+        let landed = github.world.mainTip
+        let second = github.world.pushRuns[landed]
+        let replaced = [MQ.run(77, head: landed, conclusion: "failure")]
+        for shown in [replaced, second, replaced] {
+            github.world.pushRuns[landed] = shown
+            queue.step(&github)
+            XCTAssertEqual(queue.phase, .running)
+            XCTAssertEqual(queue.pendingReads, [.pushRuns(commit: landed)])
+        }
+        github.world.pushRuns[landed] = second
+        queue.drive(&github)
+
+        XCTAssertEqual(queue.phase, .finished)
+        XCTAssertEqual(reruns(queue), 1)
+        XCTAssertTrue(queue.noted("The nightly of train #900 succeeded"))
+    }
+
+    /// Run 51316532261: its second attempt got no runner either.
+    func testAPostMergeRunRunsAgainAfterTheChecksWaitsUntilOneStartsOrTheyAreUsedUp() {
+        var github = landingWithoutANightly(reruns: ["failure", "success"])
+        var queue = queue()
+        queue.run(&github) { $0.engine.train?.step == .waitingForPostMergeRerun(retry: 2, minutes: 2) }
+        XCTAssertEqual(queue.pendingDelay, 120)
+        XCTAssertEqual(queue.pendingReads?.last, .compare(base: github.world.mainTip, head: "main"), "the base is read again before the rerun")
+        XCTAssertEqual(queue.engine.statusText, "waiting 2 minutes to rerun the nightly of train #900, which never started, try 2 of 5 "
+            + "(#12, #14)")
+        queue.drive(&github)
+        XCTAssertEqual(queue.phase, .finished)
+        XCTAssertEqual(reruns(queue), 2)
+        XCTAssertEqual(retries(queue), ["now, try 1 of 5", "in 2 minutes, try 2 of 5"])
+
+        var starved = landingWithoutANightly(reruns: Array(repeating: "failure", count: 5) + ["success"])
+        var stopped = self.queue()
+        stopped.drive(&starved)
+        XCTAssertEqual(stopped.stopReason?.kind, .postMerge)
+        XCTAssertEqual(stopped.stopReason?.message, "The nightly of train #900 never started, and neither did its 5 reruns. No runner took "
+            + "the job: no step ran.")
+        XCTAssertEqual(reruns(stopped), MergeQueue.Limits.runnerWaits.count)
+        XCTAssertEqual(retries(stopped), ["now, try 1 of 5", "in 2 minutes, try 2 of 5", "in 5 minutes, try 3 of 5",
+                                          "in 10 minutes, try 4 of 5", "in 15 minutes, try 5 of 5"])
+    }
+
+    func testARerunByHandIsFollowedAndCountsAsATry() {
+        var github = landingWithoutANightly(reruns: ["failure", "failure", "success"])
+        var queue = queue()
+        queue.run(&github) { $0.engine.train?.step == .waitingForPostMergeRerun(retry: 2, minutes: 2) }
+        XCTAssertEqual(github.apply(.rerun(runID: 77)), .sent)
+        let landed = github.world.mainTip
+        let ended = github.world.pushRuns[landed]
+        var going = MQ.run(77, head: landed, status: "in_progress", conclusion: nil)
+        going.attempt = 3
+        github.world.pushRuns[landed] = [going]
+        queue.step(&github)
+        XCTAssertTrue(queue.noted("Attempt 3 of run 77 was started on GitHub: waiting for it"))
+        let followed = queue.now
+        queue.run(&github) { $0.now - followed >= 29 * 60 }
+        XCTAssertEqual(queue.phase, .running, "it has its whole time")
+        github.world.pushRuns[landed] = ended
+        queue.drive(&github)
+
+        XCTAssertEqual(queue.phase, .finished)
+        XCTAssertEqual(retries(queue), ["now, try 1 of 5", "in 2 minutes, try 2 of 5", "in 5 minutes, try 3 of 5"])
+        XCTAssertEqual(reruns(queue), 2, "the second try was sent by hand")
+    }
+
+    func testAPostMergeRunThatRanStopsTheQueueAtAnyAttempt() {
+        func end(_ github: TrainGitHub, _ change: (inout TrainGitHub) -> Void = { _ in }) -> MQ.Harness {
+            var github = github
+            var queue = queue()
+            queue.run(&github) { if case .waitingForPostMerge? = $0.engine.train?.step { true } else { false } }
+            change(&github)
+            queue.drive(&github)
+            XCTAssertEqual(queue.stopReason?.kind, .postMerge)
+            XCTAssertEqual(queue.engine.entries.map(\.step), [.done, .done])
+            return queue
+        }
+        /// main moves while the second attempt waits to run again.
+        func endMoved(_ github: TrainGitHub) -> MQ.Harness {
+            var github = github
+            var queue = queue()
+            queue.run(&github) { $0.engine.train?.step == .waitingForPostMergeRerun(retry: 2, minutes: 2) }
+            github.world.compares[.compare(base: github.world.mainTip, head: "main")] =
+                MergeQueue.Comparison(status: "ahead", aheadBy: 1, behindBy: 0, baseCommit: github.world.mainTip)
+            queue.drive(&github)
+            return queue
+        }
+        let failed = "The nightly of train #900 failed (failure)."
+
+        let ran = end(landingWithoutANightly(reruns: ["success"])) { $0.world.neverRan = [:] }
+        XCTAssertEqual(ran.stopReason?.message, failed)
+        XCTAssertEqual(reruns(ran), 0)
+
+        let ranOnce = end(landingWithoutANightly(reruns: ["failure", "success"])) { $0.world.neverRan["77#2"] = nil }
+        XCTAssertEqual(ranOnce.stopReason?.message, failed)
+        XCTAssertEqual(reruns(ranOnce), 1)
+
+        let movedLater = endMoved(landingWithoutANightly(reruns: ["failure", "success"]))
+        XCTAssertTrue(movedLater.stopReason?.message.contains("but main moved to another commit after the merge") == true)
+        XCTAssertEqual(reruns(movedLater), 1)
+
+        let moved = end(landingWithoutANightly(reruns: ["success"])) { github in
+            github.world.compares[.compare(base: github.world.mainTip, head: "main")] =
+                MergeQueue.Comparison(status: "ahead", aheadBy: 1, behindBy: 0, baseCommit: github.world.mainTip)
+        }
+        XCTAssertTrue(moved.stopReason?.message.contains("but main moved to another commit after the merge") == true)
+        XCTAssertEqual(reruns(moved), 0)
+
+        let dispatched = end(landingWithoutANightly(reruns: ["success"])) { github in
+            github.world.baseRuns = [MQ.run(78, head: github.world.mainTip, status: "in_progress", conclusion: nil, event: "workflow_dispatch")]
+        }
+        XCTAssertEqual(dispatched.stopReason?.message, failed)
+        XCTAssertEqual(reruns(dispatched), 0, "the rerun would cancel the run in progress")
+    }
+
+    func testAReasonGitHubDoesntGiveInTimeLeavesTheRunFailed() {
+        var github = landingWithoutANightly(reruns: ["success"])
+        var queue = queue()
+        let asksWhy = { (queue: MQ.Harness) in queue.pendingReads?.first == .neverRan(run: 77, attempt: 1) }
+        queue.run(&github, until: asksWhy)
+        XCTAssertEqual(queue.pendingReads?.count, 3, "the base is read after the reason, just before the rerun")
+        var silent = queue
+        queue.fail(.transient("HTTP 502"))
+        queue.drive(&github)
+        XCTAssertEqual(queue.phase, .finished)
+        XCTAssertEqual(reruns(queue), 1)
+
+        for _ in 0..<50 where asksWhy(silent) { silent.fail(.transient("HTTP 502")) }
+        var down = silent
+        silent.drive(&github)
+        XCTAssertEqual(silent.stopReason?.message, "The nightly of train #900 failed (failure).")
+        XCTAssertEqual(reruns(silent), 0)
+        down.fail(.transient("HTTP 502"))
+        XCTAssertEqual(down.stopReason?.kind, .github)
+
+        // After a wait, the run is known not to have started: the stop is GitHub's silence.
+        var second = landingWithoutANightly(reruns: ["failure", "success"])
+        var waiting = self.queue()
+        waiting.run(&second) { $0.engine.train?.step == .waitingForPostMergeRerun(retry: 2, minutes: 2) }
+        for _ in 0..<50 where waiting.pendingReads?.first == .neverRan(run: 77, attempt: 2) { waiting.fail(.transient("HTTP 502")) }
+        XCTAssertNil(waiting.pendingReads, "it isn't judged as failed without its reason")
+        XCTAssertEqual(waiting.stopReason?.message, "GitHub didn’t answer for 5 minutes: HTTP 502")
+    }
+
+    func testAPostMergeRerunWithoutAClearAnswerGoesOnOnlyIfItStarted() {
+        var lost = landingWithoutANightly(reruns: ["success"])
+        lost.rerunAnswer = .uncertain("timed out")
+        var started = queue()
+        started.drive(&lost)
+        XCTAssertEqual(started.phase, .finished)
+        XCTAssertTrue(started.noted("The rerun started despite the error"))
+        XCTAssertEqual(reruns(started), 1)
+
+        // Sent, or perhaps: the new attempt has five minutes to show.
+        for (answer, why) in [(MergeQueue.MutationResult.sent, "GitHub shows no new attempt after 5 minutes."),
+                              (.uncertain("timed out"), "no clear answer: timed out")] {
+            var silent = landingWithoutANightly()
+            silent.rerunAnswer = answer
+            var unseen = queue()
+            unseen.run(&silent) { if case .rerun? = $0.pendingMutation { true } else { false } }
+            let sent = unseen.now
+            unseen.step(&silent)
+            var stopped = unseen
+            stopped.send(.stop)
+            XCTAssertEqual(stopped.stopReason?.message, "Stopped by the user. The rerun of run 77 was sent and GitHub didn’t show its "
+                + "effect yet: check train #900 on GitHub.")
+            unseen.drive(&silent)
+            XCTAssertEqual(unseen.stopReason?.message, "The nightly of train #900 never started, and Nirux couldn’t rerun it: \(why)")
+            XCTAssertEqual(unseen.now - sent, MergeQueue.Limits.postMergeRunAppears)
+            XCTAssertEqual(reruns(unseen), 1)
+        }
+
+        var refusal = landingWithoutANightly()
+        refusal.refusesRerun = true
+        var refused = queue()
+        refused.drive(&refusal)
+        XCTAssertEqual(refused.stopReason?.message, "The nightly of train #900 never started, and Nirux couldn’t rerun it: HTTP 403: "
+            + "Resource not accessible")
+        XCTAssertEqual(reruns(refused), 1)
+    }
+
+    func testARelaunchDuringAPostMergeRerunSaysSoAndTakesNothingUpAgain() throws {
+        var github = landingWithoutANightly(reruns: ["success"])
+        var queue = queue()
+        queue.run(&github) { if case .waitingForPostMergeRerun? = $0.engine.train?.step { true } else { false } }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("rerun-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        MergeQueue.SavedQueue(engine: queue.engine, dryRun: false, savedAt: Date()).save(to: url)
+        let saved = try XCTUnwrap(MergeQueue.SavedQueue.load(from: url)).interrupted()
+        XCTAssertTrue(saved.stopReason?.message.hasPrefix("Interrupted while waiting for the rerun of the nightly of train #900, which "
+            + "never started, try 1 of 5: Nirux quit.") == true, saved.stopReason?.message ?? "")
+        XCTAssertNil(saved.resumableTrain, "it landed: no launch judges its run again")
+    }
+
     /// A dry run composes the train for real, and stops before the push.
     func testADryRunStopsBeforePushingTheTrain() {
         var github = TrainGitHub(world: world())
@@ -2183,7 +2398,7 @@ final class MergeQueueTrainTests: XCTestCase {
 /// GitHub's side of a train's calls and git's on this Mac: the train
 /// composed and pushed, the trains' pull requests (#900, #901…), and pull
 /// requests marked merged once their heads land.
-private struct TrainGitHub {
+struct TrainGitHub {
     var world: MQ.World
     /// Heads that conflict with the base.
     var conflicts: Set<String> = []
@@ -2211,6 +2426,8 @@ private struct TrainGitHub {
     var refusesMerge = false
     /// The train's merge holds other files than its head.
     var landsOtherFiles = false
+    /// How the post-merge run of a train that landed ends.
+    var nightlyConclusion = "success"
     /// Heads whose rerun of failed jobs passes; any other's ends so again.
     var rerunsGreen: Set<String> = []
     var rerunConclusion = "FAILURE"
@@ -2220,6 +2437,8 @@ private struct TrainGitHub {
     var refusesRerun = false
     /// What gh answers a rerun it sent.
     var rerunAnswer = MergeQueue.MutationResult.sent
+    /// How each new attempt of that run ends; none left: the rerun starts nothing.
+    var nightlyReruns: [String] = []
     var refusesClose = false
     /// Agents' pushes between the last check and the train's merge.
     var pushesAfterLanding: [Int: String] = [:]
@@ -2326,7 +2545,7 @@ private struct TrainGitHub {
             world.commits[merged] = MergeQueue.CommitInfo(sha: merged, committerLogin: "web-flow", parents: [base] + [head].compactMap { $0 },
                                                           tree: landsOtherFiles ? "other" : tree(of: merged))
             world.merge(number, as: merged)
-            world.pushRuns[merged] = [MQ.run(77, head: merged)]
+            world.pushRuns[merged] = [MQ.run(77, head: merged, conclusion: nightlyConclusion)]
             for (number, pushed) in pushesAfterLanding { world.pullRequests[number] = MQ.pullRequest(number, head: pushed) }
             guard marksMerged else { break }
             for (part, pullRequest) in world.pullRequests where pullRequest.isOpen && landed.contains(pullRequest.headOid) {
@@ -2342,6 +2561,15 @@ private struct TrainGitHub {
             world.pullRequests[number] = MQ.pullRequest(number, head: open.headOid, branch: open.headRefName, state: .closed)
         case .deleteBranch(let name):
             guard world.branches.removeValue(forKey: name) != nil else { return .refused(status: 422, message: "Reference does not exist") }
+        case .rerun(runID: 77):
+            guard !refusesRerun else { return .refused(status: 403, message: "Resource not accessible") }
+            if !nightlyReruns.isEmpty, var run = world.pushRuns[world.mainTip]?.first {
+                let attempt = run.attempt + 1
+                run = MQ.run(77, head: run.headSha, conclusion: nightlyReruns.removeFirst())
+                run.attempt = attempt
+                world.pushRuns[world.mainTip] = [run]
+            }
+            return rerunAnswer
         case .rerun:
             guard let head = lastMerge, !refusesRerun else { return .refused(status: 403, message: "Resource not accessible") }
             world.checks[head] = !reruns.isEmpty ? reruns.removeFirst() : rerunsGreen.contains(head) ? MQ.checks(MQ.checkRun(id: 10))
@@ -2355,8 +2583,9 @@ private struct TrainGitHub {
 }
 
 /// The same GitHub behind the driver, as the queue's client.
-private final class TrainClient: MergeQueueGitHub, @unchecked Sendable {
+final class TrainClient: MergeQueueGitHub, @unchecked Sendable {
     let isDryRun = false
+    let allowsLeadStart = true
     private let lock = NSLock()
     private var github: TrainGitHub
     private var made: [MergeQueue.Mutation] = []
@@ -2404,11 +2633,20 @@ private final class TrainClient: MergeQueueGitHub, @unchecked Sendable {
 }
 
 /// The queue's waits between two looks, each over when the test says.
-private final class HeldWaits: @unchecked Sendable {
+final class HeldWaits: @unchecked Sendable {
     private let lock = NSLock()
     private var held: [@MainActor @Sendable () -> Void] = []
 
-    func hold(_ work: @escaping @MainActor @Sendable () -> Void) { lock.withLock { held.append(work) } }
+    /// The clock of a queue whose waits these are.
+    func clock(_ time: MergeQueueFlowTests.VirtualClock) -> MergeQueueClock {
+        var clock = MergeQueueClock()
+        clock.now = { time.now }
+        clock.after = { [self] delay, work in
+            time.advance(delay)
+            lock.withLock { held.append(work) }
+        }
+        return clock
+    }
 
     @MainActor
     func end() {

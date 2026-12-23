@@ -433,6 +433,39 @@ final class MergeQueueGitHubTests: XCTestCase {
         XCTAssertTrue(gh.forbidden.isEmpty)
     }
 
+    func testARunNeverRanOnlyWhenGitHubSaysWhyOfEachOfItsFailedJobs() throws {
+        let gh = ScriptedGH()
+        let client = GitHubCLIQueueClient(gh: gh.run)
+        let read = { try client.read(.neverRan(run: 50, attempt: 1), settings: MQ.settings()).get() }
+        func jobs(_ jobs: String, attempt: Int = 1) {
+            gh.answer(prefix: ["run", "view", "50", "--repo", "github.com/acme/widgets"],
+                      stdout: #"{"attempt":\#(attempt),"headSha":"\#(MQ.sha("a"))","jobs":[\#(jobs)]}"#)
+        }
+        func annotate(_ job: Int, _ messages: String) {
+            gh.answer(prefix: ["api", "--hostname", "github.com", "repos/acme/widgets/check-runs/\(job)/annotations"], stdout: messages)
+        }
+        let build = #"{"databaseId":9,"name":"build","conclusion":"cancelled","steps":[]}"#
+        let skipped = #"{"databaseId":10,"name":"publish","conclusion":"skipped","steps":[]}"#
+        let ran = #"{"databaseId":11,"name":"test","conclusion":"failure","steps":[{"name":"Run tests","conclusion":"failure"}]}"#
+
+        jobs([build, skipped].joined(separator: ","))
+        annotate(9, "The job was not acquired by Runner of type hosted even after multiple attempts\nDue to capacity constraints\n")
+        XCTAssertEqual(try read(), .neverRan(latest: 1, reason: "No runner took the job: no step ran."))
+        jobs(build, attempt: 2)
+        XCTAssertEqual(try read(), .neverRan(latest: 2, reason: nil), "someone reran it since")
+        XCTAssertThrowsError(try client.read(.neverRan(run: 50, attempt: 3), settings: MQ.settings()).get(), "asked again: this read is late")
+        jobs([build, ran].joined(separator: ","))
+        XCTAssertEqual(try read(), .neverRan(latest: 1, reason: nil), "one of its jobs ran")
+        jobs(build)
+        annotate(9, "The run was canceled by @someone.\n")
+        XCTAssertEqual(try read(), .neverRan(latest: 1, reason: nil), "someone cancelled it")
+        gh.answer(prefix: ["api", "--hostname", "github.com", "repos/acme/widgets/check-runs/9/annotations"], status: 1,
+                  stdout: #"{"message":"Resource not accessible","status":"403"}"#, stderr: "gh: Resource not accessible (HTTP 403)\n")
+        XCTAssertEqual(try read(), .neverRan(latest: 1, reason: nil), "GitHub refusing to say doesn't hide the failure")
+        gh.answer(prefix: ["run", "view", "50"], status: 1, stderr: "failed to get run: HTTP 502: Server Error\n")
+        XCTAssertThrowsError(try read(), "asked again, as any read")
+    }
+
     func testMutationResultsComeFromGhsExit() {
         let gh = ScriptedGH()
         gh.answer(prefix: ["pr", "merge"], stdout: "")

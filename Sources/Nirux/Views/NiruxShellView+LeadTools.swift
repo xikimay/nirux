@@ -42,6 +42,7 @@ extension NiruxShellView {
         case LeadTools.setTaskAfter: changeWaitingTask(arguments, in: space, answer: answer)
         case LeadTools.listTasks: answer(leadTaskList(in: space, lead: lead.id), false)
         case LeadTools.tell: leadTell(arguments, in: space, lead: parent, answer: answer)
+        case LeadTools.withdrawTell: leadWithdrawTell(arguments, in: space, leadID: lead.id, answer: answer)
         case LeadTools.reply: leadReply(arguments, in: space, lead: lead.id, answer: answer)
         case LeadTools.askUser: leadAskUser(arguments, in: space, lead: lead.id, answer: answer)
         case LeadTools.mergeQueueStatus, LeadTools.stopMergeQueue:
@@ -405,6 +406,7 @@ extension NiruxShellView {
     /// repositories.
     func leadTaskList(in space: WorkspaceProfile, lead leadID: String) -> String {
         let snapshot = ProcessSnapshot()
+        let now = Date().timeIntervalSince1970
         let store = MissionStore.shared
         _ = store.ensureLoaded()
         let tasks = workspaceStore.visibleWorkspaceIndices(in: space.id).map { workspaces[$0] }
@@ -436,13 +438,7 @@ extension NiruxShellView {
                 let owner = task.contextIsFromLead(field) ? "" : " (the user wrote it)"
                 line += "\n  \(name)\(owner): “\(text)”"
             }
-            for wait in task.mergeWaits {
-                guard case .tell(let message) = wait.action else { continue }
-                line += wait.mergedAt == nil
-                    ? "\n  held until \(wait.awaitedLongName) merges: your message “\(Self.heldQuote(message))”"
-                    : "\n  \(wait.awaitedLongName) merged, but your message “\(Self.heldQuote(message))” couldn't go yet: "
-                        + "Nirux tries again every \(Int(MergeWait.lookUpInterval / 60)) minutes for a day"
-            }
+            line += WaitingTell.listLines(waitingTells(to: task, from: leadID), now: now)
             line += taskListBudgetLine(task) + taskListStatusLine(task)
             lines.append(line)
         }
@@ -751,10 +747,13 @@ extension NiruxShellView {
     /// (its agent's column and its parent's terminal open) gets it as an
     /// instruction on that Mission from the Lead, as its parent's tell would
     /// come; any other through the Lead's one-way Mission, to the Claude
-    /// Code running in it.
-    func tellTask(_ message: String, to workspace: WorkspaceState, lead: NewTask.MissionParent, answer: @escaping LeadAnswer) {
+    /// Code running in it. `id`: the message's, for life.
+    func tellTask(
+        _ message: String, id: String = UUID().uuidString, to workspace: WorkspaceState, lead: NewTask.MissionParent,
+        answer: @escaping LeadAnswer
+    ) {
         if let mission = leadMission(of: workspace, lead: lead.workspaceID) {
-            return sendInstruction(message, to: workspace, in: mission, answer: answer)
+            return sendInstruction(message, id: id, to: workspace, in: mission, answer: answer)
         }
         let title = MissionPromptText.quoted(workspace.title)
         if let refusal = leadRefusal(for: workspace, title: title) { return answer(refusal, true) }
@@ -770,7 +769,7 @@ extension NiruxShellView {
                         + "sub-tasks, the most: your message would put it back to work. Tell “\(parentTitle)” instead, or wait "
                         + "for one of them to complete.", true)
                 }
-                return sendInstruction(message, to: workspace, in: own, from: lead, handoffsEnabled: handoffsEnabled, answer: answer)
+                return sendInstruction(message, id: id, to: workspace, in: own, from: lead, handoffsEnabled: handoffsEnabled, answer: answer)
             }
         }
         let snapshot = ProcessSnapshot()
@@ -782,7 +781,7 @@ extension NiruxShellView {
         guard let mission = oneWayMission(to: workspace, agentUUID: agentUUID, kind: kind, from: lead) else {
             return answer("Nirux couldn’t record the message: try again.", true)
         }
-        sendInstruction(message, to: workspace, in: mission, handoffsEnabled: handoffsEnabled, answer: answer)
+        sendInstruction(message, id: id, to: workspace, in: mission, handoffsEnabled: handoffsEnabled, answer: answer)
     }
 
     /// Why the Lead may not act on `workspace`, which doesn't report to it:
@@ -833,8 +832,8 @@ extension NiruxShellView {
     /// for its parent (a Lead's `tell`, or a task's), or for `lead`, a
     /// space's Lead telling a task that reports to another agent.
     func sendInstruction(
-        _ message: String, to workspace: WorkspaceState, in mission: Mission, from lead: NewTask.MissionParent? = nil,
-        handoffsEnabled: Bool = NiruxShellView.currentMissionHandoffsEnabled(), answer: @escaping LeadAnswer
+        _ message: String, id: String = UUID().uuidString, to workspace: WorkspaceState, in mission: Mission,
+        from lead: NewTask.MissionParent? = nil, handoffsEnabled: Bool = NiruxShellView.currentMissionHandoffsEnabled(), answer: @escaping LeadAnswer
     ) {
         guard let agent = mission.deliveryAgent else {
             return answer(Self.deliversOnlyToKnownAgents(workspace.title, runs: mission.childAgentKind), true)
@@ -849,7 +848,7 @@ extension NiruxShellView {
                 + "is the task's: give the message to the user instead.", true)
         }
         let instruction = MissionEvent(
-            id: UUID().uuidString, missionID: mission.id,
+            id: id, missionID: mission.id,
             childWorkspaceID: mission.childWorkspaceID, childAgentUUID: mission.childAgentUUID,
             parentWorkspaceID: mission.parentWorkspaceID, parentAgentUUID: mission.parentAgentUUID,
             kind: .instruction, message: message, timestamp: Date().timeIntervalSince1970
@@ -861,7 +860,8 @@ extension NiruxShellView {
         noteConversation(of: mission, forInstruction: instruction.id)
         let resting = accepted.flatMap { resumeRestingRecipient(of: $0) }
         typeMissionMessages()
-        let typed = MissionStore.shared.missions.lazy.flatMap(\.events).first { $0.id == instruction.id }?.childConsumedAt != nil
+        let recorded = MissionStore.shared.missions.lazy.flatMap(\.events).first { $0.id == id }
+        let typed = recorded?.childConsumedAt != nil
         let notYours = mission.oneWay == true || lead != nil
             ? " It doesn't report to you: Nirux marks the message as yours, and its questions and its result still go to "
                 + "\(answerer(of: workspace, reachedThrough: mission, handoffsEnabled: handoffsEnabled))."
@@ -880,7 +880,9 @@ extension NiruxShellView {
             ? "Nirux is typing it into “\(workspace.title)”’s prompt as its agent reads it; a line tells you if it doesn't all go in."
             : "Nirux types it into “\(workspace.title)”’s prompt at its next free prompt, a day at most; past an hour, "
                 + "a line tells you what holds it."
-        answer((resting.map { Self.restingText($0, title: workspace.title) } ?? "") + sent + notYours, false)
+        let takesBack = recorded.map { waitsForPrompt($0) && mission.lead(sending: $0) != nil } == true
+            ? " withdraw_tell takes it back while it waits: message \(id)." : ""
+        answer((resting.map { Self.restingText($0, title: workspace.title) } ?? "") + sent + takesBack + notYours, false)
     }
 
     /// Records the conversation `mission`'s child holds, for its instruction
@@ -911,7 +913,8 @@ extension NiruxShellView {
     /// accept the question's recommendation.
     func sendReply(_ arguments: [String: Any], to questionID: String, in mission: Mission, answer: @escaping LeadAnswer) {
         let store = MissionStore.shared
-        guard store.response(to: questionID) == nil, mission.status == .active,
+        let earlier = store.response(to: questionID)
+        guard earlier == nil || mission.reportsToLead == true, mission.status == .active,
               let question = mission.events.first(where: { $0.id == questionID && $0.kind == .question })
         else {
             return answer("That question was already answered (perhaps by the user), or its task completed. Don't send it again.", true)
@@ -920,6 +923,10 @@ extension NiruxShellView {
         guard let message = accepts ? question.acceptableRecommendation : LeadTools.string(arguments, "message") else {
             return answer(MissionEventCLI.nothingToAccept(question, field: "message", handOver: "hand it over with ask_user"), true)
         }
+        let title = workspaces.first { $0.id == mission.childWorkspaceID }?.title ?? mission.branch
+        if let reason = earlier.flatMap({ whyAnswerStays($0, to: question, of: mission, title: MissionPromptText.quoted(title)) }) {
+            return answer("Nothing changed: \(reason).", true)
+        }
         var response = MissionEvent(
             id: UUID().uuidString, missionID: mission.id,
             childWorkspaceID: mission.childWorkspaceID, childAgentUUID: mission.childAgentUUID,
@@ -927,9 +934,10 @@ extension NiruxShellView {
             kind: .response, message: message, inReplyTo: questionID, timestamp: Date().timeIntervalSince1970
         )
         response.acceptedRecommendation = accepts ? true : nil
-        guard case .accepted(let accepted) = store.process(response, enabled: Self.currentMissionHandoffsEnabled()) else {
-            return answer("Nirux couldn’t record the answer: try again.", true)
+        guard case .accepted(let accepted) = store.process(response, enabled: Self.currentMissionHandoffsEnabled(), replacing: earlier) else {
+            return answer("Nirux couldn’t record the answer: try again." + (earlier == nil ? "" : " Your first one still goes."), true)
         }
+        if let earlier { withdrawLetter(earlier.id, at: MissionWaitHook.mailbox.places()[earlier.id]) }
         // Here for the answer's words: handleMissionEvent then finds it resumed.
         let resting = accepted.flatMap { resumeRestingRecipient(of: $0) }
         if let accepted, handleMissionEvent(accepted.mission, event: accepted.event) {
@@ -937,9 +945,10 @@ extension NiruxShellView {
         }
         typeMissionMessages()
         updateSidebar()
-        let title = workspaces.first { $0.id == mission.childWorkspaceID }?.title ?? mission.branch
         let handed = accepted.map { missionWaits.handedToHooks[$0.event.id] != nil } ?? false
-        answer((resting.map { Self.restingText($0, title: title) } ?? "") + (accepts ? "Its recommendation sent as your answer" : "Answer sent")
+        answer((resting.map { Self.restingText($0, title: title) } ?? "")
+            + (earlier == nil ? "" : "Replaced your first answer, never typed. ")
+            + (accepts ? "Its recommendation sent as your answer" : "Answer sent")
             + (handed ? ": Nirux handed it to “\(title)”’s Claude Code, which takes it at its next step."
                 : ": Nirux types it into “\(title)”’s prompt once its turn is over."), false)
     }
@@ -1116,8 +1125,8 @@ extension NiruxShellView {
                 return readLeadQueueAddition(controller, board: board, section: chosen.section, settings: settings,
                                              numbers: fresh, parent: parent, answer: answer)
             }
-            fresh.forEach { controller.addToSelection($0, repository: chosen.gitHub) }
-            requestMergeQueueStart(board: board, section: chosen.section.id, leadAsks: fresh)
+            fresh.forEach { controller.addToSelection($0, repository: chosen.gitHub, by: .lead) }
+            requestMergeQueueStart(board: board, section: chosen.section.id, by: .lead, leadAsks: fresh)
             guard mergeQueueConfirmation != nil else {
                 return answer("Nirux couldn't open the sheet that adds to \(chosen.name)'s running train: tell the user.", true)
             }
@@ -1129,18 +1138,37 @@ extension NiruxShellView {
             return answer("\(chosen.name)'s merge queue is running: propose these once it ends.", true)
         }
         if let open = reads?.completeOpenNumbers { controller.pruneSelection(keepingOpen: open) }
-        // The user's own list stays theirs; a Lead's earlier one is its own.
+        // The user's own list stays theirs: the same one again only opens their sheet.
         let current = controller.selection(for: chosen.gitHub)
-        let proposalKey = space.id + " " + chosen.gitHub.ownerAndName
-        guard replace || current.isEmpty || (!automatic && (current == numbers || current == leadQueueProposals[proposalKey])) else {
+        guard replace || controller.nextList.isLeads || (!automatic && current == numbers) else {
             return answer("The user is preparing \(chosen.name)'s queue (" + current.map { "#\($0)" }.joined(separator: ", ")
                 + "): suggest yours to them in this conversation instead.", true)
+        }
+        if automatic, !replace, let refusal = leftTrainRefusal(controller, settings: settings, numbers: numbers) {
+            return answer("\(chosen.name)'s " + refusal, true)
         }
         if automatic {
             return readLeadQueueStart(controller, board: board, section: chosen.section, settings: settings,
                                       numbers: numbers, cadence: cadence, replace: replace, parent: parent, answer: answer)
         }
         presentLeadQueueProposal(controller, board: board, section: chosen.section, numbers: numbers, cadence: cadence, answer: answer)
+    }
+
+    /// A queue started without a sheet would take the place of a train left
+    /// to resume, and leave it open: the user's to ask for. With other Board
+    /// Settings, a Start with all its pull requests is how it goes on.
+    private func leftTrainRefusal(
+        _ controller: MergeQueueController, settings: BoardConfig.QueueSettings, numbers: [Int]
+    ) -> String? {
+        guard let train = controller.resumableTrain else { return nil }
+        let riding = train.parts.map(\.number)
+        let resumes = controller.resumableTrain(with: settings) != nil
+        guard resumes || !Set(riding).isSubset(of: numbers) else { return nil }
+        let isUsers = resumes && train.resumes >= MergeQueue.Limits.leadResumes
+        return "\(train.name) waits to be resumed, and another queue would leave it open: "
+            + (isUsers ? "tell the user, who presses Resume on the Board."
+                : "first queue " + riding.map { "#\($0)" }.joined(separator: ", ")
+                    + " again with cadence train, then the others ride the train after.")
     }
 
     private func presentLeadQueueProposal(
@@ -1150,7 +1178,7 @@ extension NiruxShellView {
         let proposalKey = board.projectID + " " + controller.queueRepository.ownerAndName
         controller.proposeSelection(numbers, repository: controller.queueRepository)
         leadQueueProposals[proposalKey] = numbers
-        requestMergeQueueStart(board: board, section: section.id, cadence: cadence)
+        requestMergeQueueStart(board: board, section: section.id, cadence: cadence, by: .lead)
         guard mergeQueueConfirmation != nil else {
             return answer("Nirux couldn't open the merge queue's sheet (the Board may need its settings): tell the user.", true)
         }
@@ -1169,7 +1197,7 @@ extension NiruxShellView {
         guard pendingLeadQueueStarts.insert(key).inserted else {
             return answer("The Lead already has a merge queue preflight in progress for this repository.", true)
         }
-        let previousSelection = controller.selection
+        let previousList = controller.nextList
         let previousDriver = controller.driver
         let folders = controller.local.folders()
         controller.readConfirmation(settings: settings, numbers: numbers, cadence: cadence) { [self] reading in
@@ -1181,7 +1209,7 @@ extension NiruxShellView {
             let spaceDefaults = SpaceDefaultsStore.defaults(forSpace: key.projectID)
             controller.refreshSavedForLead()
             let left = controller.saved?.resumableTrain?.leftBehind ?? ""
-            guard mergeQueueQuit == nil, mergeQueueConfirmation == nil, controller.selection == previousSelection,
+            guard mergeQueueQuit == nil, mergeQueueConfirmation == nil, controller.nextList == previousList,
                   !controller.isRepositoryBusy(key.repository),
                   !controller.runsElsewhere, !controller.isRunning, controller.driver === previousDriver else {
                 return answer("The queue or its selection changed during preflight. Review it on the Board.", true)
