@@ -325,9 +325,7 @@ extension NiruxShellView {
             if agent == .claude, leaveToHook(
                 delivery, in: recipient, foreground: pty.foregroundProcess(snapshot: snapshot), places: places, now: now, enabled: hooksOn,
                 text: {
-                    MissionStore.shared.pendingPromptDelivery(delivery).flatMap {
-                        MissionPromptText.hookText(for: $0, childTitle: childWorkspace?.title, parentTitle: parentWorkspace?.title)
-                    }
+                    MissionStore.shared.pendingPromptDelivery(delivery).flatMap { missionText(for: $0, byHook: true) }
                 }
             ) {
                 if recipient.id == seenAtPrompt, onSight == nil { onSight = .typed }
@@ -342,20 +340,17 @@ extension NiruxShellView {
             guard refusal == nil, !pty.isPasting, let delivery = MissionStore.shared.pendingPromptDelivery(delivery) else { continue }
             // A Lead's grouped results, in one prompt: one wake for them all.
             let together = results.together(with: delivery).enumerated().compactMap { index, item -> (MissionStore.AcceptedEvent, String)? in
-                let childTitle = workspaces.first { $0.id == item.mission.childWorkspaceID }?.title
                 // A joined result the hook has, or may have claimed, isn't typed again.
                 guard index == 0 || (!missionWaits.typing.contains(item.event.id) && missionWaits.handedToHooks[item.event.id] == nil
                           && !(agent == .claude && leaveToHook(
                               item, in: recipient, foreground: pty.foregroundProcess(snapshot: snapshot), places: places, now: now,
                               enabled: hooksOn,
                               text: {
-                                  MissionStore.shared.pendingPromptDelivery(item).flatMap {
-                                      MissionPromptText.hookText(for: $0, childTitle: childTitle, parentTitle: parentWorkspace?.title)
-                                  }
+                                  MissionStore.shared.pendingPromptDelivery(item).flatMap { missionText(for: $0, byHook: true) }
                               }
                           ))),
                       let item = MissionStore.shared.pendingPromptDelivery(item),
-                      let text = MissionPromptText.text(for: item, childTitle: childTitle, parentTitle: parentWorkspace?.title)
+                      let text = missionText(for: item, byHook: false)
                 else { return nil }
                 return (item, text)
             }
@@ -478,7 +473,7 @@ extension NiruxShellView {
     ) {
         let id = delivery.event.id
         guard !missionWaits.typing.contains(id), let column = missionRecipient(of: delivery),
-              let text = MissionPromptText.text(for: delivery, childTitle: childTitle, parentTitle: parentTitle)
+              let text = missionText(for: delivery, byHook: false)
         else { return }
         let toParent = Self.goesToParent(delivery.event)
         let sender = toParent || delivery.event.answeredByUser == true ? nil : delivery.event.leadSender

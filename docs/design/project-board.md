@@ -558,6 +558,7 @@ For each PR in Standard, in order:
      that rather than blaming the PR: `nightly.yml` fails a run whose commit is
      no longer the tip of `main` ("Refuse to publish a stale commit").
    - Cancelled: see section 3.4.
+   - A train's run that failed or was cancelled without starting: rerun, five times at most (section 3.11).
    - No run within 5 minutes, or no result within the timeout (default 30
      minutes): stop.
    - The nightly updates the local Nirux too, but `SUAutomaticallyUpdate`
@@ -565,8 +566,9 @@ For each PR in Standard, in order:
 
 **Stop at the first problem.** Anything unexpected stops the queue and marks
 the row with the reason. The queue only retries read calls (section 4), the
-single rerun of a flaky check, `mergeable: UNKNOWN`, and the waits for a busy
-agent or an unfinished post-merge run.
+single rerun of a flaky check, those of a train's post-merge run that never
+started, `mergeable: UNKNOWN`, and the waits for a busy agent or an unfinished
+post-merge run.
 
 **Order.** By default, oldest PR first (ascending number). The user can reorder
 the list in the confirmation sheet. Nirux never changes the order.
@@ -833,6 +835,15 @@ pull request.
   out leaves it, and each pull request leaves it once merged. A pull request
   the sheet reads merged or closed leaves it at once: it may have no row left
   to remove it from.
+- **Whose list.** The list and whose it is are one value
+  (`MergeQueue.NextList`). It is the Lead's while the Lead put there every
+  pull request it holds: `queue_merge` then queues them again, or others in
+  their place, in any order. Adding one, taking one out, confirming another
+  order, opening the sheet or stopping the queue makes all of it the user's,
+  which `queue_merge` leaves alone without `replace`. A merge, a pull request
+  closed on GitHub, one the sheet leaves out or a stop nobody asked for
+  changes no owner. What a relaunch proposes is the user's: the
+  saved queue doesn't say what they changed since.
 - **What the sheet reads**, off the main thread, four pull requests at a time
   (each next one starts as one ends), until the sheet closes:
   `gh auth status`, `rate_limit`, whether the base needs GitHub's merge queue,
@@ -1050,7 +1061,8 @@ A queue that runs a train takes them, for a train after it:
   end.
 - **Stop.** The entries that waited stay in the saved queue and in the next
   Start's list. When the queue stops on its own, a Lead hears which ones
-  never rode.
+  never rode, and whether the list is the user's now (section 3.8):
+  `queue_merge` would be refused.
 
 Not done: a second train's checks running while the first one's post-merge
 run goes on. It would shorten the cycle and put fewer pull requests in each
@@ -1091,6 +1103,23 @@ start for two moved files.
   (one rerun can't take them all), when the run's other jobs don't end within
   the checks timeout, and when GitHub refuses the rerun. A train that can't
   be resumed (see below) closes instead, as it did before.
+- **A post-merge run that never started** (run 50947113012: "failure", its one
+  job cancelled after 15 minutes without a step) runs its failed jobs again by
+  the same rule: after 0, 2, 5, 10, then 15 minutes, five times at most. Once
+  wasn't enough: run 51316532261 got no runner on its second attempt either.
+  Each new attempt is judged as the first was, and one that ran a step and
+  failed stops the queue at once. An attempt never started when no failed job
+  ran a step and GitHub says why of each, as the CI triage reads it: no runner
+  took it, or its runner was lost. A job cancelled by hand or one GitHub refuses
+  to start has no such reason, and the queue stops as before. So it does when
+  the base moved or the workflow has a later run on it, which a rerun would
+  cancel: both are read again after each wait, just before the rerun. The
+  tries are counted by GitHub's attempt number, so nothing is saved for them
+  and a rerun by hand is one; seen at the end of a wait, it is followed. A new
+  attempt has 5 minutes to show; when it doesn't, or GitHub refuses the rerun,
+  the queue stops and says so. The step says "waiting 2 minutes to rerun the
+  nightly of train #40, which never started, try 2 of 5"; the last stop, that
+  "neither did its 5 reruns". Other cadences still stop.
 - **Checks not done at the checks timeout.** When each required check of the
   train is green, queued or in progress on its head, time alone is missing:
   the queue pauses the same way ("checks not done"), at the timeout the Board
@@ -1129,7 +1158,9 @@ start for two moved files.
 - **A Start instead of a Resume** closes nothing: the train left to resume
   stays open on GitHub. Its stop says so ("Close it if you start another
   queue instead"), the journal notes it at that Start, and the Lead's answer
-  names it.
+  names it. A Lead that starts queues itself needs `replace` for one, unless
+  Board Settings changed since and it queues all the train's pull requests
+  again.
 - **What stays as before.** A cancellation without that proof (someone
   cancelled it, a timeout, a job that can't be read) runs again once, then
   stops and closes the train. A failed test goes to the triage or splits.

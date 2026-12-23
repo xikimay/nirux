@@ -166,7 +166,8 @@ extension NiruxShellView {
                 : MergeQueue.leadEndNotice(
                     repository: repository, phase: engine.phase, isLeads: true,
                     merged: engine.entries.filter { $0.step == .done }.map(\.number),
-                    left: stopped.map(\.number).filter { $0 != current }, waiting: engine.notRidden, current: current,
+                    left: stopped.map(\.number).filter { $0 != current }, waiting: engine.notRidden,
+                    listIsLeads: controller.nextList.isLeads, current: current,
                     resumable: controller.saved?.resumableTrain
                 )
             guard heard?.phase.isActive == true, isLeadsQueue(controller), let text, let lead = leadMissionParent(inSpace: projectID) else {
@@ -339,11 +340,13 @@ extension NiruxShellView {
 
     /// Start: the sheet reads the queued pull requests on GitHub as they
     /// are now, then shows what will happen. Every Start opens a new one.
+    /// `author`: who opens it, the user or a Lead's `queue_merge`.
     /// `leadAsks`: what the Lead asked to add to a running train. Those
     /// its queue has already (they wait for a later train, or left one) are
     /// confirmed again.
     func requestMergeQueueStart(
-        board: ProjectBoardController, section id: String?, cadence: MergeQueue.Cadence = .standard, leadAsks: [Int] = []
+        board: ProjectBoardController, section id: String?, cadence: MergeQueue.Cadence = .standard,
+        by author: MergeQueue.NextList.Author = .user, leadAsks: [Int] = []
     ) {
         // Already open: in front, which says it.
         if let open = mergeQueueConfirmation { return open.focus() }
@@ -365,6 +368,7 @@ extension NiruxShellView {
         let numbers = joins ? controller.additions + leadAsks.filter { !controller.additions.contains($0) }
             : controller.selection(for: settings.gitHubRepository)
         guard !numbers.isEmpty else { return showToast("Add pull requests to the queue first") }
+        if author == .user { controller.claimSelectionForUser() }
         let panel = MergeQueueConfirmationPanel(
             projectID: board.projectID, repository: settings.gitHubRepository, isDryRun: controller.isDryRun,
             numbers: numbers, dryRunReason: controller.dryRunReason, joinsRunningTrain: joins,
@@ -383,9 +387,8 @@ extension NiruxShellView {
             guard let panel, panel.isShown else { return }
             // Merged or closed: they can never join, and may have no row
             // left to remove them from.
-            for candidate in reading.candidates where candidate.pullRequest.map({ !$0.isOpen }) == true {
-                controller?.removeFromSelection(candidate.number)
-            }
+            let closed = reading.candidates.filter { $0.pullRequest.map { !$0.isOpen } == true }
+            controller?.pruneSelection(closed: Set(closed.map(\.number)))
             var confirmation = MergeQueue.confirmation(reading)
             if joins { confirmation.joinRunningTrain() } else { confirmation.select(cadence) }
             panel.update(confirmation)

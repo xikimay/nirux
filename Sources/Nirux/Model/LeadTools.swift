@@ -10,6 +10,7 @@ enum LeadTools {
     static let setTaskAfter = "set_task_after"
     static let listTasks = "list_tasks"
     static let tell = "tell"
+    static let withdrawTell = "withdraw_tell"
     static let reply = "reply"
     static let askUser = "ask_user"
     static let mergeQueueStatus = "merge_queue_status"
@@ -34,7 +35,7 @@ enum LeadTools {
     static let deleteSpace = "delete_space"
     static let moveTaskToSpace = "move_task_to_space"
     static let names = [
-        startTask, setTaskAfter, listTasks, tell, reply, askUser, mergeQueueStatus, stopMergeQueue, queueMerge, setTaskContext, proposeRule, proposeBrick, recordReview, dailyPass,
+        startTask, setTaskAfter, listTasks, tell, withdrawTell, reply, askUser, mergeQueueStatus, stopMergeQueue, queueMerge, setTaskContext, proposeRule, proposeBrick, recordReview, dailyPass,
         closeTask, moveTask, renameTask, setTaskParent, readThread, readTask, resumeTask, interruptTask,
         listSpaces, createSpace, editSpace, deleteSpace, moveTaskToSpace
     ]
@@ -206,8 +207,8 @@ enum LeadTools {
                 description: """
                     A space's tasks and repositories: each task's title, branch, repository, agent state (working, \
                     needs the user, asking you, stopped on an API error, silent, exited mid-turn, idle, done), pull request and checks, the \
-                    last questions it got answered, and the question or result it sent you, its next step and blocker, and a line \
-                    when it is past its space's week budget. Defaults to your \
+                    last questions it got answered, and the question or result it sent you, its next step and blocker, your \
+                    messages it hasn't got yet, and a line when it is past its space's week budget. Defaults to your \
                     space; pass space to inspect another space. Read it again after a /clear: Nirux keeps the state, your \
                     conversation doesn't.
                     """,
@@ -234,9 +235,21 @@ enum LeadTools {
                 required: ["task", "message"]
             ),
             definition(
+                withdrawTell, title: "Take back a tell",
+                description: """
+                    Take back a tell of yours that Nirux hasn't typed yet, one held with after too: when what the task \
+                    just asked or reported makes it wrong. Its answer says withdrawn, or why nothing changed (it reached \
+                    the task first). Tells only, not an answer to a question.
+                    """,
+                properties: [
+                    "message": ["type": "string", "description": "The tell's id, from tell's answer, list_tasks or a task's question or result."]
+                ],
+                required: ["message"]
+            ),
+            definition(
                 reply, title: "Answer a task's question",
                 description: "Answer the question a task asked you, by its id (in the [Nirux Mission] message and list_tasks). "
-                    + replyKindsDescription,
+                    + "Another reply replaces yours while Nirux hasn't typed it. " + replyKindsDescription,
                 properties: replyProperties, required: ["question"]
             ),
             definition(
@@ -773,6 +786,8 @@ enum LeadTools {
             }
             guard let message = string(arguments, "message") else { return "message must hold 1 to \(messageLimit) characters." }
             return MissionEventCLI.problem(with: message, limit: messageLimit)
+        case withdrawTell:
+            return string(arguments, "message") == nil ? "message must be the id of a tell." : nil
         case askUser:
             guard string(arguments, "task") != nil else { return "task is missing." }
             return string(arguments, "why") == nil ? "why must say why you can't answer it yourself." : nil

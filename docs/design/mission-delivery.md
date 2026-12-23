@@ -55,6 +55,7 @@ session, a Codex thread, an agy conversation):
   the letter moved into `owed`, where it stays until Nirux typed it
   (`markTyped`), so a crash in between loses nothing (`owed` lists it at the
   next launch). `.claimed`: a hook has it, and Nirux doesn't type it.
+  `withdraw_tell` starts with it too, so no hook takes a tell it withdrew.
   `.unknown`: nothing of that id, so it was never posted, a post failed, or
   Nirux is done with it, and Nirux's own record decides. Any other failure
   throws, so a disk error never reads as a hook's.

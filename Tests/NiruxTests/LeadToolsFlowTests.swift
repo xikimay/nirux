@@ -3064,6 +3064,115 @@ final class LeadToolsFlowTests: XCTestCase {
         }
     }
 
+    /// withdraw_tell takes back a tell held for a merge, by the id tell gave;
+    /// the same id takes it back once released. One Nirux can't save stays held.
+    func testTheLeadWithdrawsAHeldTell() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try makeLead(harness)
+            let login = try startReadTask("Fix login", lead: lead, in: harness)
+            let (filter, _) = try startTask("Add a date filter", lead: lead, in: harness)
+            login.prInfo = pullRequest(41, .open)
+            @MainActor func hold(_ message: String) throws -> String {
+                let held = try call(
+                    LeadTools.tell, ["task": "Add a date filter", "message": message, "after": "Fix login"], lead: lead, in: harness
+                )
+                let id = try XCTUnwrap(filter.mergeWaits.last?.id)
+                XCTAssertTrue(held.text.hasSuffix(" withdraw_tell takes it back while it waits: message \(id)."), held.text)
+                return id
+            }
+            @MainActor func withdraw(_ id: String) throws -> String {
+                try call(LeadTools.withdrawTell, ["message": id], lead: lead, in: harness).text
+            }
+            let (dropped, released, relaunched) = try (hold("merge origin/main"), hold("rebase on it"), hold("sent already"))
+
+            let state = Persistence.stateDirectory.path
+            let mode = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: state)[.posixPermissions])
+            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: state)
+            let unsaved = try withdraw(dropped)
+            try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: state)
+            XCTAssertTrue(unsaved.hasPrefix("Nothing changed: Nirux couldn't save it"), unsaved)
+            XCTAssertEqual(filter.mergeWaits.map(\.id), [dropped, released, relaunched])
+
+            let withdrawn = "Withdrawn: Nirux never typed it into “Add a date filter”, and won't. It said: “merge origin/main”"
+            XCTAssertEqual(try withdraw(dropped), withdrawn)
+            XCTAssertEqual(Persistence.load()?.workspaces.first { $0.id == filter.id }?.mergeWaits?.map(\.id), [released, relaunched])
+            let line = try XCTUnwrap(SidebarHeldMessages(filter.mergeWaits))
+            harness.waitUntil("the row's line") {
+                shell.sidebar.lastInfos.first { $0.id == filter.id }?.cardActions.contains(.heldMessages(line)) == true
+            }
+
+            // One Nirux sent before it quit, its wait still saved.
+            let mission = try XCTUnwrap(MissionStore.shared.missions.first { $0.childWorkspaceID == filter.id })
+            guard case .accepted = MissionStore.shared.process(MissionEvent(
+                id: relaunched, missionID: mission.id, childWorkspaceID: mission.childWorkspaceID, childAgentUUID: mission.childAgentUUID,
+                parentWorkspaceID: mission.parentWorkspaceID, parentAgentUUID: mission.parentAgentUUID,
+                kind: .instruction, message: "sent already", timestamp: Date().timeIntervalSince1970
+            ), enabled: true) else { return XCTFail("the tell wasn't recorded") }
+            XCTAssertEqual(shell.waitingTells(to: filter, from: lead.workspace.id).map(\.id), [released, relaunched], "each once")
+            shell.restoreMergeWaits(now: Date().timeIntervalSince1970)
+            XCTAssertEqual(filter.mergeWaits.map(\.id), [released])
+            shell.followMergeWaits(awaiting: login, read: pullRequest(41, .merged), now: Date().timeIntervalSince1970)
+            XCTAssertTrue(filter.mergeWaits.isEmpty)
+            XCTAssertEqual(instructions(to: filter), ["sent already", "rebase on it"])
+            XCTAssertTrue(try withdraw(released).hasPrefix("Withdrawn: "))
+        }
+    }
+
+    /// The Lead's second reply replaces its first while Nirux hasn't typed it;
+    /// not a typed one, the user's, nor one a blocking ask reads by itself.
+    func testASecondReplyReplacesTheFirstUntilItIsTyped() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let store = MissionStore.shared
+            let lead = try makeLead(harness)
+            let (task, _) = try startTask("Add a date filter", lead: lead, in: harness)
+            let mission = try XCTUnwrap(store.missions.first { $0.childWorkspaceID == task.id })
+            @MainActor func reply(_ message: String, to question: MissionEvent) throws -> String {
+                try call(LeadTools.reply, ["question": question.id, "message": message], lead: lead, in: harness).text
+            }
+            @MainActor func answers(to question: MissionEvent) -> [String] {
+                store.missions.flatMap(\.events).filter { $0.kind == .response && $0.inReplyTo == question.id }.map(\.message)
+            }
+            let format = try ask("ISO 8601 or timestamps?", from: mission)
+            XCTAssertTrue(try reply("ISO 8601", to: format).hasPrefix("Answer sent"))
+            XCTAssertTrue(try reply("Timestamps", to: format).hasPrefix("Replaced your first answer, never typed. Answer sent"))
+            XCTAssertEqual(answers(to: format), ["Timestamps"])
+
+            let ledger = store.fileURL
+            let saved = try Data(contentsOf: ledger)
+            try FileManager.default.removeItem(at: ledger)
+            try FileManager.default.createDirectory(at: ledger, withIntermediateDirectories: false)
+            let unrecorded = try reply("Epoch", to: format)
+            XCTAssertEqual(rmdir(ledger.path), 0)
+            try saved.write(to: ledger)
+            XCTAssertEqual(unrecorded, "Nirux couldn’t record the answer: try again. Your first one still goes.")
+            XCTAssertEqual(answers(to: format), ["Timestamps"])
+
+            let waiting = try XCTUnwrap(store.pendingAnswer(childWorkspaceID: task.id, childAgentUUID: mission.childAgentUUID))
+            XCTAssertTrue(store.markTyped(waiting))
+            let late = try reply("ISO 8601", to: format)
+            XCTAssertTrue(late.hasPrefix("Nothing changed: it reached “Add a date filter” at "), late)
+            XCTAssertEqual(answers(to: format), ["Timestamps"])
+
+            let parameter = try ask("Keep the old date= parameter?", from: mission)
+            XCTAssertTrue(shell.answerMissionQuestion(parameter.id, text: "Yes"))
+            XCTAssertEqual(try reply("No", to: parameter), "Nothing changed: the user answered that question. Don't send yours again.")
+            XCTAssertEqual(answers(to: parameter), ["Yes"])
+
+            shell.sideEffects.validateTaskAgent = { selection, _ in selection }
+            let started = try call(LeadTools.startTask, ["description": "Time parser", "agent": "codex"], lead: lead, in: harness)
+            XCTAssertFalse(started.isError, started.text)
+            let parser = try XCTUnwrap(shell.workspaces.first { $0.title == "Time parser" })
+            let codex = try XCTUnwrap(store.missions.first { $0.childWorkspaceID == parser.id })
+            let zone = try ask("UTC or local?", from: codex)
+            XCTAssertTrue(try reply("UTC", to: zone).hasPrefix("Answer sent"))
+            let read = try reply("Local", to: zone)
+            XCTAssertTrue(read.hasPrefix("Nothing changed: “Time parser”’s ask reads your first answer by itself."), read)
+            XCTAssertEqual(answers(to: zone), ["UTC"])
+        }
+    }
+
     /// A merged message that can't go (no agent to take it) stays, and is
     /// tried again for a day; one whose task closed is settled by what
     /// close_task read of its branch, or by GitHub, asked a few times.
