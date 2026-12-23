@@ -127,8 +127,7 @@ enum CITriageInvestigation {
         // Each red job gets its decision: one that ran no step from why it
         // didn't, the others from their part of the failed log.
         var decisions: [CITriage.Decision] = facts.redJobs.filter { $0.stepCount == 0 }.map { job in
-            let annotations = annotationsArguments(run, job: job).flatMap { effects.read($0, timeout: 30, maxBytes: 1 << 20) }
-                .map { String(decoding: $0, as: UTF8.self).split(whereSeparator: \.isNewline).map(String.init) }
+            let annotations = annotationsArguments(run, job: job).flatMap { effects.read($0, timeout: 30, maxBytes: 1 << 20) }.map(annotations)
             return annotations.flatMap(CITriage.neverRanReason(annotations:)).map { .flaky(reason: $0) } ?? .unknown
         }
         let ran = facts.redJobs.filter { $0.stepCount > 0 }
@@ -252,6 +251,10 @@ enum CITriageInvestigation {
         guard let parts = parts(of: run.repository), let id = job.id else { return nil }
         return ["api", "--hostname", parts[0], "repos/\(parts[1])/\(parts[2])/check-runs/\(id)/annotations",
                 "--jq", ".[].message"]
+    }
+
+    static func annotations(_ output: Data) -> [String] {
+        String(decoding: output, as: UTF8.self).split(whereSeparator: \.isNewline).map(String.init)
     }
 
     /// What the model reads: the findings, the pull request's files, and

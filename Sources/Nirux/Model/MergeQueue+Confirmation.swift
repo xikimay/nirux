@@ -278,7 +278,7 @@ extension MergeQueue {
                     + "Each pull request then reads merged; the queue checks it, and that \(base) holds the files the checks ran on.",
                 "• A red train closes, and its pull requests ride again in two halves, one train at a time. A pull request alone "
                     + "on a red train leaves it; the others still ride.",
-                settings.postMergeWorkflow.map { "• Then wait up to \(settings.postMergeTimeoutMinutes) minutes for \($0), after each train that lands." }
+                settings.postMergeWorkflow.map { "• Then wait up to \(settings.postMergeTimeoutMinutes) minutes for \($0), after each train that lands. One that never started is rerun once." }
                     ?? "• No post-merge workflow: done once they read merged."
             ]
         }

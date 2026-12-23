@@ -2055,6 +2055,113 @@ final class MergeQueueTrainTests: XCTestCase {
     }
 
     /// A dry run composes the train for real, and stops before the push.
+    // MARK: A post-merge run that never started (run 50947113012: "failure", its one job cancelled without a step)
+
+    /// A train whose post-merge run failed, no runner having taken its job.
+    private func landingWithoutANightly(reruns: [String] = []) -> TrainGitHub {
+        var github = TrainGitHub(world: world())
+        github.nightlyConclusion = "failure"
+        github.nightlyReruns = reruns
+        github.world.neverRan = [77: "No runner took the job: no step ran."]
+        return github
+    }
+
+    func testAPostMergeRunThatNeverStartedRunsAgainOnceAndItsNewAttemptIsJudged() throws {
+        var github = landingWithoutANightly(reruns: ["success"])
+        var queue = queue()
+        queue.run(&github) { if case .waitingForPostMergeRerun? = $0.engine.train?.step { $0.pendingReads != nil } else { false } }
+        XCTAssertTrue(queue.noted("The nightly of train #900 never started (run 77). No runner took the job: no step ran. Rerunning its "
+            + "failed jobs, once"))
+        XCTAssertEqual(queue.engine.statusText, "waiting for the rerun of the nightly of train #900, which never started (#12, #14)")
+
+        // GitHub still lists the attempt the rerun replaces.
+        let landed = github.world.mainTip
+        let second = github.world.pushRuns[landed]
+        github.world.pushRuns[landed] = [MQ.run(77, head: landed, conclusion: "failure")]
+        queue.step(&github)
+        XCTAssertEqual(queue.phase, .running)
+        XCTAssertEqual(queue.pendingReads, [.pushRuns(commit: landed)])
+        github.world.pushRuns[landed] = second
+        queue.drive(&github)
+
+        XCTAssertEqual(queue.phase, .finished)
+        XCTAssertEqual(reruns(queue), 1)
+        XCTAssertTrue(queue.noted("The nightly of train #900 succeeded"))
+    }
+
+    func testAPostMergeRunThatRanOrFailsAgainStopsTheQueue() {
+        func end(_ github: TrainGitHub, _ change: (inout TrainGitHub) -> Void = { _ in }) -> MQ.Harness {
+            var github = github
+            var queue = queue()
+            queue.run(&github) { if case .waitingForPostMerge? = $0.engine.train?.step { true } else { false } }
+            change(&github)
+            queue.drive(&github)
+            XCTAssertEqual(queue.stopReason?.kind, .postMerge)
+            XCTAssertEqual(queue.engine.entries.map(\.step), [.done, .done])
+            return queue
+        }
+        let failed = "The nightly of train #900 failed (failure)."
+
+        let ran = end(landingWithoutANightly(reruns: ["success"])) { $0.world.neverRan = [:] }
+        XCTAssertEqual(ran.stopReason?.message, failed)
+        XCTAssertEqual(reruns(ran), 0)
+
+        // GitHub's reason stays the same: only the attempt says a rerun was sent.
+        let again = end(landingWithoutANightly(reruns: ["failure", "success"]))
+        XCTAssertEqual(again.stopReason?.message, failed)
+        XCTAssertEqual(reruns(again), 1)
+
+        let rerunAlready = end(landingWithoutANightly(reruns: ["success"])) { github in
+            github.world.pushRuns[github.world.mainTip]?[0].attempt = 2
+        }
+        XCTAssertEqual(rerunAlready.stopReason?.message, failed)
+        XCTAssertEqual(reruns(rerunAlready), 0)
+
+        let moved = end(landingWithoutANightly(reruns: ["success"])) { github in
+            github.world.compares[.compare(base: github.world.mainTip, head: "main")] =
+                MergeQueue.Comparison(status: "ahead", aheadBy: 1, behindBy: 0, baseCommit: github.world.mainTip)
+        }
+        XCTAssertTrue(moved.stopReason?.message.contains("but main moved to another commit after the merge") == true)
+        XCTAssertEqual(reruns(moved), 0)
+
+        let dispatched = end(landingWithoutANightly(reruns: ["success"])) { github in
+            github.world.baseRuns = [MQ.run(78, head: github.world.mainTip, status: "in_progress", conclusion: nil, event: "workflow_dispatch")]
+        }
+        XCTAssertEqual(dispatched.stopReason?.message, failed)
+        XCTAssertEqual(reruns(dispatched), 0, "the rerun would cancel the run in progress")
+    }
+
+    func testAPostMergeRerunWithoutAClearAnswerGoesOnOnlyIfItStarted() {
+        var lost = landingWithoutANightly(reruns: ["success"])
+        lost.rerunAnswer = .uncertain("timed out")
+        var started = queue()
+        started.drive(&lost)
+        XCTAssertEqual(started.phase, .finished)
+        XCTAssertTrue(started.noted("The rerun started despite the error"))
+        XCTAssertEqual(reruns(started), 1)
+
+        var refusal = landingWithoutANightly()
+        refusal.refusesRerun = true
+        var refused = queue()
+        refused.drive(&refusal)
+        XCTAssertEqual(refused.stopReason?.message, "The nightly of train #900 never started, and Nirux couldn’t rerun it: HTTP 403: "
+            + "Resource not accessible")
+        XCTAssertEqual(reruns(refused), 1)
+    }
+
+    func testARelaunchDuringAPostMergeRerunSaysSoAndTakesNothingUpAgain() throws {
+        var github = landingWithoutANightly(reruns: ["success"])
+        var queue = queue()
+        queue.run(&github) { if case .waitingForPostMergeRerun? = $0.engine.train?.step { true } else { false } }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("rerun-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        MergeQueue.SavedQueue(engine: queue.engine, dryRun: false, savedAt: Date()).save(to: url)
+        let saved = try XCTUnwrap(MergeQueue.SavedQueue.load(from: url)).interrupted()
+        XCTAssertTrue(saved.stopReason?.message.hasPrefix("Interrupted while waiting for the rerun of the nightly of train #900, which "
+            + "never started: Nirux quit.") == true, saved.stopReason?.message ?? "")
+        XCTAssertNil(saved.resumableTrain, "it landed: no launch judges its run again")
+    }
+
     func testADryRunStopsBeforePushingTheTrain() {
         var github = TrainGitHub(world: world())
         var queue = queue()
@@ -2211,6 +2318,8 @@ private struct TrainGitHub {
     var refusesMerge = false
     /// The train's merge holds other files than its head.
     var landsOtherFiles = false
+    /// How the post-merge run of a train that landed ends.
+    var nightlyConclusion = "success"
     /// Heads whose rerun of failed jobs passes; any other's ends so again.
     var rerunsGreen: Set<String> = []
     var rerunConclusion = "FAILURE"
@@ -2220,6 +2329,8 @@ private struct TrainGitHub {
     var refusesRerun = false
     /// What gh answers a rerun it sent.
     var rerunAnswer = MergeQueue.MutationResult.sent
+    /// How each new attempt of that run ends; none left: the rerun starts nothing.
+    var nightlyReruns: [String] = []
     var refusesClose = false
     /// Agents' pushes between the last check and the train's merge.
     var pushesAfterLanding: [Int: String] = [:]
@@ -2326,7 +2437,7 @@ private struct TrainGitHub {
             world.commits[merged] = MergeQueue.CommitInfo(sha: merged, committerLogin: "web-flow", parents: [base] + [head].compactMap { $0 },
                                                           tree: landsOtherFiles ? "other" : tree(of: merged))
             world.merge(number, as: merged)
-            world.pushRuns[merged] = [MQ.run(77, head: merged)]
+            world.pushRuns[merged] = [MQ.run(77, head: merged, conclusion: nightlyConclusion)]
             for (number, pushed) in pushesAfterLanding { world.pullRequests[number] = MQ.pullRequest(number, head: pushed) }
             guard marksMerged else { break }
             for (part, pullRequest) in world.pullRequests where pullRequest.isOpen && landed.contains(pullRequest.headOid) {
@@ -2342,6 +2453,15 @@ private struct TrainGitHub {
             world.pullRequests[number] = MQ.pullRequest(number, head: open.headOid, branch: open.headRefName, state: .closed)
         case .deleteBranch(let name):
             guard world.branches.removeValue(forKey: name) != nil else { return .refused(status: 422, message: "Reference does not exist") }
+        case .rerun(runID: 77):
+            guard !refusesRerun else { return .refused(status: 403, message: "Resource not accessible") }
+            if !nightlyReruns.isEmpty, var run = world.pushRuns[world.mainTip]?.first {
+                let attempt = run.attempt + 1
+                run = MQ.run(77, head: run.headSha, conclusion: nightlyReruns.removeFirst())
+                run.attempt = attempt
+                world.pushRuns[world.mainTip] = [run]
+            }
+            return rerunAnswer
         case .rerun:
             guard let head = lastMerge, !refusesRerun else { return .refused(status: 403, message: "Resource not accessible") }
             world.checks[head] = !reruns.isEmpty ? reruns.removeFirst() : rerunsGreen.contains(head) ? MQ.checks(MQ.checkRun(id: 10))

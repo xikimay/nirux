@@ -1211,8 +1211,9 @@ extension MergeQueue {
 
         /// The post-merge run of `commit`, merged for `subject` ("#52"):
         /// `poll` reads it again, `outcome` asks why a run didn't succeed.
+        /// `replaced` is the attempt a rerun replaces, which GitHub may still show.
         mutating func postMergeRead(
-            _ runs: [GitHub.WorkflowRun], commit: String, subject: String, now: TimeInterval, poll: Purpose,
+            _ runs: [GitHub.WorkflowRun], commit: String, subject: String, replaced: GitHub.WorkflowRun? = nil, now: TimeInterval, poll: Purpose,
             outcome: (GitHub.WorkflowRun) -> Purpose, succeeded: (inout Engine) -> Void
         ) {
             let label = GitHub.workflowLabel(settings.postMergeWorkflow)
@@ -1226,7 +1227,7 @@ extension MergeQueue {
                 }
                 return again(&self)
             }
-            guard run.isCompleted else {
+            guard run.isCompleted, run.attemptKey != replaced?.attemptKey else {
                 guard now - clocks.step < TimeInterval(settings.postMergeTimeoutMinutes * 60) else {
                     return stop(StopReason(kind: .postMerge, message: "The \(label) of \(subject) still runs after "
                         + "\(settings.postMergeTimeoutMinutes) minutes.", url: run.url))
@@ -1237,7 +1238,14 @@ extension MergeQueue {
                 note("The \(label) of \(subject) succeeded")
                 return succeeded(&self)
             }
-            read([.baseRuns, .compare(base: commit, head: settings.baseBranch)], for: outcome(run))
+            // Only a train's run is rerun, and only its first attempt: GitHub counts them, so a relaunch can't forget one.
+            let neverRan: [Read] = cadence == .train && run.attempt == 1 ? [.neverRan(run: run.id)] : []
+            read([.baseRuns, .compare(base: commit, head: settings.baseBranch)] + neverRan, for: outcome(run))
+        }
+
+        /// GitHub not knowing the merge commit on the base any more: moved too.
+        static func hasMoved(_ comparison: Comparison?) -> Bool {
+            comparison.map { $0.aheadBy > 0 || $0.behindBy > 0 } ?? true
         }
 
         /// A run that didn't succeed: whether the base moved since the
@@ -1248,8 +1256,7 @@ extension MergeQueue {
         ) {
             let label = GitHub.workflowLabel(settings.postMergeWorkflow)
             let base = settings.baseBranch
-            // GitHub not knowing the merge commit on the base any more: moved too.
-            let moved = comparison.map { $0.aheadBy > 0 || $0.behindBy > 0 } ?? true
+            let moved = Self.hasMoved(comparison)
             let newer = baseRuns.filter { $0.id > run.id && $0.headSha != commit }.max { $0.id < $1.id }
             let movedTo = newer.map { newer in
                 "\(Self.short(newer.headSha))" + (newer.title.map { " (“\($0)”)" } ?? "")

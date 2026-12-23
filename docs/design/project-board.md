@@ -558,6 +558,7 @@ For each PR in Standard, in order:
      that rather than blaming the PR: `nightly.yml` fails a run whose commit is
      no longer the tip of `main` ("Refuse to publish a stale commit").
    - Cancelled: see section 3.4.
+   - A train's run that failed or was cancelled without starting: rerun once (section 3.11).
    - No run within 5 minutes, or no result within the timeout (default 30
      minutes): stop.
    - The nightly updates the local Nirux too, but `SUAutomaticallyUpdate`
@@ -565,8 +566,9 @@ For each PR in Standard, in order:
 
 **Stop at the first problem.** Anything unexpected stops the queue and marks
 the row with the reason. The queue only retries read calls (section 4), the
-single rerun of a flaky check, `mergeable: UNKNOWN`, and the waits for a busy
-agent or an unfinished post-merge run.
+single rerun of a flaky check, that of a train's post-merge run that never
+started, `mergeable: UNKNOWN`, and the waits for a busy agent or an unfinished
+post-merge run.
 
 **Order.** By default, oldest PR first (ascending number). The user can reorder
 the list in the confirmation sheet. Nirux never changes the order.
@@ -1091,6 +1093,17 @@ start for two moved files.
   (one rerun can't take them all), when the run's other jobs don't end within
   the checks timeout, and when GitHub refuses the rerun. A train that can't
   be resumed (see below) closes instead, as it did before.
+- **A post-merge run that never started** (run 50947113012: "failure", its one
+  job cancelled after 15 minutes without a step) runs its failed jobs again,
+  once, and the new attempt is judged as the first was. It never started when
+  no failed job ran a step and GitHub says why of each, as the CI triage reads
+  it: no runner took it, or its runner was lost. A job cancelled by hand or one
+  GitHub refuses to start has no such reason, and the queue stops as before. So
+  it does when the base moved or the workflow has a later run on it, which a
+  rerun would cancel. Only a run's first attempt is rerun: GitHub numbers them,
+  so nothing is saved for it, and a run someone reran by hand isn't rerun. The
+  step says "waiting for the rerun of the nightly of train #40, which never
+  started". Other cadences still stop.
 - **Checks not done at the checks timeout.** When each required check of the
   train is green, queued or in progress on its head, time alone is missing:
   the queue pauses the same way ("checks not done"), at the timeout the Board
