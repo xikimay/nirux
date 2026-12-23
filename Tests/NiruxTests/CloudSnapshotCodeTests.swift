@@ -1,0 +1,194 @@
+import NiruxCore
+import XCTest
+@testable import Nirux
+
+/// The code of a session as a small pack over a commit origin has: it makes the same branch and files in another clone, and
+/// leaves no trace in the repository it was read from.
+final class CloudSnapshotCodeTests: XCTestCase {
+    private var root = ""
+    private var origin: String { root + "/origin.git" }
+    private var mac: String { root + "/a:mac" }
+    private let address = "https://github.com/acme/web.git"
+
+    override func setUpWithError() throws {
+        root = try XCTUnwrap(temporaryFolder("nirux-cloud-code").path.realPath)
+        try git(["init", "--quiet", "--bare", "--initial-branch=main", origin], at: root)
+        try git(["init", "--quiet", "--initial-branch=main", mac], at: root)
+        try git(["remote", "add", "origin", origin], at: mac)
+        try write(".env\nbuild/\n", to: ".gitignore")
+        for name in ["edited", "deleted", "staged", "still"] { try write(String(repeating: "\(name)\n", count: 400), to: name + ".txt") }
+        try noise(50_000).write(to: URL(fileURLWithPath: mac + "/still.bin"))
+        try commit("first")
+        try push("main")
+        try git(["remote", "set-head", "origin", "main"], at: mac)
+    }
+
+    func testACloneOfOriginAndTheCopyMakeTheSameBranchAndFiles() throws {
+        try git(["switch", "--quiet", "-c", "fix/csv"], at: mac)
+        try write("one\n", to: "committed.txt")
+        try commit("second")
+        try write("staged here\n", to: "staged.txt")
+        try git(["add", "staged.txt"], at: mac)
+        try write("edited here\n", to: "edited.txt")
+        try FileManager.default.removeItem(atPath: mac + "/deleted.txt")
+        try write("#!/bin/sh\n", to: "bin/new tool.sh")
+        XCTAssertEqual(chmod(mac + "/bin/new tool.sh", 0o755), 0)
+        try FileManager.default.createSymbolicLink(atPath: mac + "/link", withDestinationPath: "still.txt")
+        try write("TOKEN=secret\n", to: ".env")
+        try write("binary", to: "build/out.bin")
+        let before = try trace(of: mac)
+
+        let code = try copy(of: mac)
+
+        XCTAssertEqual(try trace(of: mac), before, "nothing written, not even an object")
+        XCTAssertEqual([code.url, code.branch], [address, "fix/csv"])
+        XCTAssertEqual(code.base, try git(["rev-parse", "main"], at: mac))
+        XCTAssertLessThan(code.pack.count, 2_000, "only what origin lacks")
+
+        let machine = try machine(for: code)
+        XCTAssertEqual(try git(["log", "--format=%s"], at: machine), "second\nfirst")
+        XCTAssertEqual(try git(["rev-parse", "HEAD"], at: machine), code.head)
+        XCTAssertEqual(try git(["status", "--porcelain"], at: machine), """
+         D deleted.txt
+         M edited.txt
+         M staged.txt
+        ?? bin/
+        ?? link
+        """, "the work in progress, uncommitted")
+        XCTAssertEqual(try String(contentsOfFile: machine + "/edited.txt", encoding: .utf8), "edited here\n")
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: machine + "/bin/new tool.sh"))
+        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: machine + "/link"), "still.txt")
+        for ignored in [".env", "build"] { XCTAssertFalse(FileManager.default.fileExists(atPath: machine + "/" + ignored)) }
+    }
+
+    func testWorkDoneOnAMachineComesBackOverABaseTheMacNeverSaw() throws {
+        try git(["switch", "--quiet", "-c", "fix/csv"], at: mac)
+        try write("draft\n", to: "notes.md")
+        try write("TOKEN=secret\n", to: ".env")
+        let sent = try CloudSnapshot.take(in: mac)
+        let code = try copy(of: mac)
+        XCTAssertEqual(code.head, code.base)
+        XCTAssertLessThan(code.pack.count, 2_000, "nor what origin has when nothing is committed")
+        let machine = try machine(for: code)
+        let other = root + "/other"
+        try git(["clone", "--quiet", origin, other], at: root)
+        try commit("newer", at: other)
+        try git(["push", "--quiet", "origin", "main"], at: other)
+        try git(["fetch", "--quiet", "origin"], at: machine)
+        try git(["merge", "--quiet", "--no-edit", "origin/main"], at: machine)
+        try Data("draft\ndone\n".utf8).write(to: URL(fileURLWithPath: machine + "/notes.md"))
+
+        let back = try copy(of: machine)
+        XCTAssertThrowsError(try git(["cat-file", "-e", back.base], at: mac), "the Mac hasn't fetched it")
+        try CloudSnapshot.receive(back, sessionID: "session", in: mac)
+        try CloudSnapshot.applyReturn(head: back.head, tree: back.tree, taken: sent, in: mac, retry: false)
+
+        XCTAssertEqual(try git(["rev-parse", "HEAD"], at: mac), back.head)
+        XCTAssertEqual(try git(["status", "--porcelain"], at: mac), "?? notes.md")
+        XCTAssertEqual(try String(contentsOfFile: mac + "/notes.md", encoding: .utf8), "draft\ndone\n")
+        XCTAssertEqual(try String(contentsOfFile: mac + "/.env", encoding: .utf8), "TOKEN=secret\n", "ignored, so kept")
+    }
+
+    func testTheCopyBuildsOnTheDefaultBranchUnlessThatIsTooFar() throws {
+        try git(["switch", "--quiet", "-c", "develop"], at: mac)
+        try noise(200_000).write(to: URL(fileURLWithPath: mac + "/noise.bin"))
+        try commit("far from main")
+        try push("develop")
+        let pushed = try git(["rev-parse", "HEAD"], at: mac)
+        try write("one\n", to: "one.txt")
+        try commit("not pushed")
+
+        let whole = try copy(of: mac)
+        XCTAssertEqual(whole.base, try git(["rev-parse", "main"], at: mac), "a pushed branch can go once merged")
+        let near = try copy(of: mac, limit: 100_000)
+        XCTAssertEqual(near.base, pushed)
+        XCTAssertThrowsError(try copy(of: mac, limit: 100)) { XCTAssertTrue($0 is CloudSnapshot.Oversize) }
+        try git(["remote", "set-head", "origin", "--delete"], at: mac)
+        XCTAssertEqual(try copy(of: mac).base, pushed, "no default branch known here")
+        try push("develop")
+        XCTAssertEqual(try copy(of: mac).base, whole.head, "all of it is on origin")
+    }
+
+    func testABranchOriginKnowsNothingOfHasNoCopy() throws {
+        try git(["switch", "--quiet", "--detach"], at: mac)
+        XCTAssertThrowsError(try copy(of: mac), "no branch")
+        try git(["switch", "--quiet", "--orphan", "apart"], at: mac)
+        try write("one\n", to: "one.txt")
+        try commit("unrelated")
+        XCTAssertThrowsError(try copy(of: mac), "no history in common")
+    }
+
+    func testOnlyASoundCopyIsReceived() throws {
+        try write("one\n", to: "one.txt")
+        try commit("second")
+        try write("two\n", to: "two.txt")
+        let code = try copy(of: mac)
+        let machine = root + "/machine"
+        try git(["clone", "--quiet", origin, machine], at: root)
+        func received(base: String? = nil, head: String? = nil, tree: String? = nil, pack: Data? = nil) -> Bool {
+            let changed = CloudSnapshot.Code(
+                url: code.url, base: base ?? code.base, branch: code.branch, head: head ?? code.head, tree: tree ?? code.tree, pack: pack ?? code.pack
+            )
+            return (try? CloudSnapshot.receive(changed, sessionID: "session", in: machine)) != nil
+        }
+        try commit("third")
+        let last = try XCTUnwrap(BoundedProcess.run(
+            executableURL: URL(fileURLWithPath: "/usr/bin/git"), arguments: ["pack-objects", "--quiet", "--revs", "--stdout"],
+            currentDirectoryURL: URL(fileURLWithPath: mac), standardInput: Data("HEAD\n^HEAD~1\n".utf8), timeout: 60, captureStandardError: true
+        )).standardOutput
+        XCTAssertFalse(received(head: try git(["rev-parse", "HEAD"], at: mac), pack: last), "a commit whose parent is missing")
+        XCTAssertFalse(received(base: "--upload-pack=touch \(root)/ran"))
+        XCTAssertFalse(received(pack: code.pack.dropLast(30) + Data(count: 30)), "damaged")
+        XCTAssertFalse(received(head: String(repeating: "a", count: 40)), "a commit the pack lacks")
+        XCTAssertFalse(received(tree: code.head), "a commit is no tree of files")
+        XCTAssertEqual(try git(["for-each-ref", "refs/nirux"], at: machine), "")
+        XCTAssertTrue(received())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root + "/ran"))
+    }
+
+    // MARK: - Helpers
+
+    /// Read as on a Mac whose origin is on GitHub.
+    private func copy(of folder: String, limit: Int = NiruxCloud.maxArchiveLength) throws -> CloudSnapshot.Code {
+        try git(["remote", "set-url", "origin", address], at: folder)
+        defer { _ = try? git(["remote", "set-url", "origin", origin], at: folder) }
+        return try CloudSnapshot.code(in: folder, limit: limit)
+    }
+
+    /// A fresh clone, brought to `code`.
+    private func machine(for code: CloudSnapshot.Code) throws -> String {
+        let folder = root + "/machine"
+        try git(["clone", "--quiet", origin, folder], at: root)
+        try git(["switch", "--quiet", "-c", code.branch, code.base], at: folder)
+        try CloudSnapshot.receive(code, sessionID: "session", in: folder)
+        try CloudSnapshot.applyReturn(head: code.head, tree: code.tree, taken: CloudSnapshot.take(in: folder), in: folder, retry: false)
+        return folder
+    }
+
+    /// Everything of the repository a copy could change.
+    private func trace(of folder: String) throws -> [String] {
+        let index = try Data(contentsOf: URL(fileURLWithPath: folder + "/.git/index")).base64EncodedString()
+        let files = try FileManager.default.subpathsOfDirectory(atPath: folder + "/.git").sorted().joined(separator: "\n")
+        return try [index, files, git(["status", "--porcelain", "--ignored"], at: folder), git(["for-each-ref"], at: folder)]
+    }
+
+    private func noise(_ count: Int) -> Data { Data((0..<count).map { _ in UInt8.random(in: 0...255) }) }
+
+    private func push(_ branch: String) throws { try git(["push", "--quiet", "origin", branch], at: mac) }
+
+    private func commit(_ subject: String, at folder: String? = nil) throws {
+        try git(["add", "--all"], at: folder ?? mac)
+        try git(["commit", "--quiet", "--allow-empty", "-m", subject], at: folder ?? mac)
+    }
+
+    private func write(_ text: String, to path: String) throws {
+        let url = URL(fileURLWithPath: mac + "/" + path)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: url)
+    }
+
+    @discardableResult
+    private func git(_ arguments: [String], at directory: String) throws -> String {
+        try BoardConfigSuggestionsTests.git(arguments, at: directory).trimmingCharacters(in: .newlines)
+    }
+}

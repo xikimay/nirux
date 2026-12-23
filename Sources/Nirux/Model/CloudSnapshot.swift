@@ -297,11 +297,13 @@ enum CloudSnapshot {
             guard let found = read(ref) ?? packed.map(String.init) else { throw unreadable }
             value = found
         }
-        guard [40, 64].contains(value.count), value.allSatisfy(\.isHexDigit) else { throw unreadable }
+        guard isObjectID(value) else { throw unreadable }
         return value.lowercased()
     }
 
-    private static func withScratchFolder<T>(_ body: (URL) throws -> T) throws -> T {
+    static func isObjectID(_ value: String) -> Bool { [40, 64].contains(value.count) && value.allSatisfy(\.isHexDigit) }
+
+    static func withScratchFolder<T>(_ body: (URL) throws -> T) throws -> T {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-cloud-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -580,14 +582,14 @@ enum CloudSnapshot {
 
     // MARK: - Running
 
-    private static let identity = [
+    static let identity = [
         "GIT_AUTHOR_NAME": "Nirux", "GIT_AUTHOR_EMAIL": "nirux@users.noreply.github.com",
         "GIT_COMMITTER_NAME": "Nirux", "GIT_COMMITTER_EMAIL": "nirux@users.noreply.github.com"
     ]
 
     /// Never waits on a prompt for credentials.
     @discardableResult
-    private static func git(_ arguments: [String], in cwd: String, environment: [String: String] = [:], timeout: TimeInterval = 120) throws -> String {
+    static func git(_ arguments: [String], in cwd: String, environment: [String: String] = [:], timeout: TimeInterval = 120) throws -> String {
         let output = try run(
             "/usr/bin/git", arguments, in: cwd, environment: environment.merging(["GIT_TERMINAL_PROMPT": "0"]) { $1 }, timeout: timeout
         )
@@ -595,7 +597,7 @@ enum CloudSnapshot {
     }
 
     @discardableResult
-    private static func run(
+    static func run(
         _ tool: String, _ arguments: [String], in cwd: String, environment: [String: String] = [:], input: Data? = nil,
         timeout: TimeInterval = 600
     ) throws -> Data {
