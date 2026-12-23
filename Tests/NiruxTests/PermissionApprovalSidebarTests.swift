@@ -424,7 +424,7 @@ final class PermissionApprovalSidebarTests: XCTestCase {
         sidebar.refreshApprovalArming(now: 0)
         XCTAssertTrue(sidebar.isApprovalButtonArmed(key))
 
-        sidebar.approvalClipViewScrolled(Notification(name: NSView.boundsDidChangeNotification))
+        NotificationCenter.default.post(name: NSView.boundsDidChangeNotification, object: sidebar.contentScrollView.contentView)
         XCTAssertFalse(sidebar.isApprovalButtonArmed(key))
 
         sidebar.refreshApprovalArming(now: 0)

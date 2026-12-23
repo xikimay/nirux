@@ -37,6 +37,16 @@ struct WaitingRequest: Equatable {
         }
     }
 
+    var prompt: String {
+        switch kind {
+        case .question(let question): question.text
+        case .dialog(let question, _): question
+        case .mission(let question): question.text
+        case .terminal(let prompt): prompt
+        case .permission(let approval): approval.text
+        }
+    }
+
     /// What VoiceOver says before the request's text.
     var asker: String {
         switch kind {
@@ -377,13 +387,8 @@ final class RequestCardView: NSView {
 
     /// The question, the dialog's or the prompt's text.
     private var requestText: String? {
-        switch request?.kind {
-        case .question(let question)?: return question.text
-        case .dialog(let question, _)?: return question
-        case .mission(let question)?: return question.text
-        case .terminal(let prompt)?: return prompt
-        case .permission?, nil: return nil
-        }
+        if case .permission = request?.kind { return nil }
+        return request?.prompt
     }
 
     /// The answers on the right, a quiet one on the left; or the note.

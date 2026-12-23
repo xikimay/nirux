@@ -135,7 +135,7 @@ extension SidebarView {
         // of the list in view: past its edge, the row goes to the last slot
         // the user sees, its ghost and the line stay in view. (Autoscroll
         // reveals the pointer's place at once; this holds if it stops short.)
-        let visible = contentScrollView.documentVisibleRect
+        let visible = visibleList
         let y = min(max(contentDocumentView.convert(event.locationInWindow, from: nil).y, visible.minY), visible.maxY)
         dragGhostView?.frame.origin.y = dragGhostOriginY + (y - start.y)
         return y

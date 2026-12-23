@@ -92,6 +92,27 @@ final class SpaceKnowledgeTests: XCTestCase {
         XCTAssertEqual(served, [], "a closed brick reaches no agent")
     }
 
+    /// Undo reopens a brick the checks left out while it was closed.
+    func testABrickReopenedIsCheckedAlone() throws {
+        let held = try validated(brick())
+        let failing = try validated(brick(proofs: [.text(path: "Sources/Views/Glass.swift", text: "gone long ago")]))
+        recheck(at: 100)
+        let start = store.load()
+        XCTAssertEqual(start.state(of: failing).failedAt, 100)
+
+        var retired = start
+        XCTAssertTrue([held, failing].allSatisfy { retired.close($0, because: "Retired by you.", now: 200) })
+        try commit("Sources/Views/Glass.swift", "func glass() {}\n", message: "Drop the comment")
+        let undone = SpaceKnowledge.checkingReopened(start, since: retired, now: 300)
+        XCTAssertEqual(undone.state(of: held).failedAt, 300, "its proof broke meanwhile")
+        XCTAssertNil(undone.state(of: held).closedAt)
+        XCTAssertEqual(undone.state(of: failing), start.state(of: failing), "the failure it had isn’t counted twice")
+
+        retired = start
+        XCTAssertTrue(retired.close(held, because: "Retired by you.", now: 200))
+        XCTAssertEqual(SpaceKnowledge.checkingReopened(start, since: retired, now: 300).state(of: failing), start.state(of: failing), "it wasn’t reopened")
+    }
+
     func testABrickIsCheckedAgainWhenItsBaseMovesOrOnceADay() throws {
         let id = try validated(brick())
         recheck(at: 100)

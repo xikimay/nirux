@@ -596,7 +596,11 @@ New flow, built on the guarded typing `tell` already uses
     reply, so the user hears it where they talk to it.
   - **Shown:** "Rule proposed · Review" (or "2 rules proposed") on the Lead's
     row, grey: nothing waits on it, so no amber, notification, sound or
-    focus. Review opens a sheet with the oldest one: the rule and where it was
+    focus. Rules, bricks and broken proofs share that one line: "3 proposals"
+    for rules and bricks together, a broken proof before any of them; Review
+    is then a menu of what waits. For bricks it opens
+    [Knowledge](knowledge-bricks.md#shown-in-knowledge), for rules a sheet with the oldest
+    one: the rule and where it was
     learned, both editable; the brief's size before and after ("Brief: 1,240
     → 1,330 of 16,000 characters", "long" past half, red past it); Add to
     Brief, Dismiss, Later (Esc). It says sessions already running keep the

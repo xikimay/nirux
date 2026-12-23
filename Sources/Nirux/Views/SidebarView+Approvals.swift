@@ -163,19 +163,9 @@ extension SidebarView {
         }
     }
 
-    func observeScrollingForApprovalArming() {
-        contentScrollView.contentView.postsBoundsChangedNotifications = true
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(approvalClipViewScrolled(_:)),
-            name: NSView.boundsDidChangeNotification,
-            object: contentScrollView.contentView
-        )
-    }
-
     /// Scrolling slides buttons under a still pointer: every button waits
     /// its delay again.
-    @objc func approvalClipViewScrolled(_ notification: Notification) {
+    func restartApprovalArming() {
         approvalButtonArming = SidebarApprovalButtonArming.restarted(approvalButtonArming, now: ProcessInfo.processInfo.systemUptime)
     }
 

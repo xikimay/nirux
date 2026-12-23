@@ -46,7 +46,7 @@ final class LearnedRulesFlowTests: XCTestCase {
 
     private func leadRowCount(_ shell: NiruxShellView) -> Int? {
         shell.updateSidebar()
-        return shell.sidebar.lastInfos.first(where: \.isLead)?.ruleProposalCount
+        return shell.sidebar.lastInfos.first(where: \.isLead)?.leadReview.rules
     }
 
     /// The sheet gone from the window: the next one can open.
@@ -78,7 +78,7 @@ final class LearnedRulesFlowTests: XCTestCase {
             XCTAssertTrue(try propose("tests wait on STATE", lead: lead, in: harness).isError, "it waits already")
 
             // The row's click, as the sidebar sends it.
-            shell.sidebar.onRuleProposalsClicked?(lead.space)
+            harness.perform(["Review Rule…"], in: try XCTUnwrap(shell.sidebar.leadReviewMenu?(lead.space)))
             let sheet = try XCTUnwrap(shell.learnedRuleSheet)
             XCTAssertTrue(sheet.isOpen)
             XCTAssertIdentical(harness.window.attachedSheet, sheet.window)

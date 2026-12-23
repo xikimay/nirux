@@ -1,11 +1,17 @@
 import AppKit
 
 extension NiruxShellView {
+    struct ProductPullIndex {
+        var bySession: [String: [SessionPullRequests.Task]] = [:]
+        var tasks: [SessionPullRequests.Task] = []
+    }
+
     func indexPullRequests(_ register: ProductRegister, in space: String) {
-        var index: [String: [SessionPullRequests.Task]] = [:]
-        for item in register.items where !item.sessions.isEmpty {
+        var index = ProductPullIndex()
+        for item in register.items {
             let task = SessionPullRequests.Task(item)
-            for session in task.sessions { index[session, default: []].append(task) }
+            if !item.isClosed { index.tasks.append(task) }
+            for session in task.sessions { index.bySession[session, default: []].append(task) }
         }
         productPulls[space] = index
     }
@@ -13,16 +19,31 @@ extension NiruxShellView {
     func sessionPullRequests(in space: String) -> [String: SessionPullRequests] {
         let local = workspaces.filter { $0.profileID == space && !$0.isClosing }
         let history = productHistory(in: space)
-        var live: [String: SessionPullRequests.Reading] = [:]
-        for workspace in local where !workspace.isInactive { live[workspace.id] = workspace.currentPull }
+        let live = currentPulls(in: space)
         var result: [String: SessionPullRequests] = [:]
         for workspace in local {
             let id = workspace.id
             let saved = workspace.sessionPulls.filter { $0.space == space }
-            result[id] = SessionPullRequests(session: id, tasks: productPulls[space]?[id] ?? [], history: history,
+            result[id] = SessionPullRequests(session: id, tasks: productPulls[space]?.bySession[id] ?? [], history: history,
                                              saved: saved, live: live)
         }
         return result
+    }
+
+    private func currentPulls(in space: String) -> [String: SessionPullRequests.Reading] {
+        var live: [String: SessionPullRequests.Reading] = [:]
+        for workspace in workspaces where workspace.profileID == space && !workspace.isClosing && !workspace.isInactive {
+            live[workspace.id] = workspace.currentPull
+        }
+        return live
+    }
+
+    func showProductPullRequests(_ reference: String) {
+        let space = activeProfileID
+        guard let window, let task = productPulls[space]?.tasks.first(where: { $0.reference == reference }) else { return }
+        let pulls = SessionPullRequests(session: nil, tasks: [task], history: productHistory(in: space), saved: [], live: currentPulls(in: space))
+        let panel = SessionPullRequestsPanel(title: task.title, branch: "Product · " + reference, pulls: pulls, at: Date(), taskOnly: true)
+        panel.present(over: window)
     }
 
     func showSessionPullRequests(_ workspace: WorkspaceState, read: @escaping GitHub.CLI.Runner = GitHub.CLI.installed) {
@@ -61,8 +82,6 @@ extension NiruxShellView {
                 apply(key, result)
             }
         }
-        panel.setFrameTopLeftPoint(NSPoint(x: window.frame.midX - panel.frame.width / 2, y: window.frame.maxY - 70))
-        window.addChildWindow(panel, ordered: .above)
-        panel.makeKeyAndOrderFront(nil)
+        panel.present(over: window)
     }
 }

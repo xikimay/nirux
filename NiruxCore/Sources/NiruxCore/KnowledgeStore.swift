@@ -54,6 +54,24 @@ public struct KnowledgeStore: Sendable {
 
         public func state(of id: String) -> BrickState { state.bricks[id] ?? BrickState() }
 
+        /// What waits for the user, oldest first.
+        public struct Waiting: Equatable, Sendable {
+            /// Bricks a proof of which failed the last check.
+            public var broken: [String] = []
+            public var proposed: [String] = []
+
+            public init() {}
+        }
+
+        /// Nil while the state can't be read or changed.
+        public var waiting: Waiting? {
+            guard readOnlyReason == nil else { return nil }
+            var waiting = Waiting()
+            waiting.broken = ordered.map(\.id).filter { state(of: $0).failedAt != nil && state(of: $0).closedAt == nil }
+            waiting.proposed = pending.map(\.id)
+            return waiting
+        }
+
         /// Bricks that aren't closed: they count against `maxBricks`.
         public var standing: Int { bricks.keys.filter { state(of: $0).closedAt == nil }.count }
     }
@@ -111,6 +129,20 @@ public struct KnowledgeStore: Sendable {
             .dropFirst(Self.maxDecided).map(\.id))
         state.proposals = recent.filter { !dropped.contains($0.id) }
         try Self.writePrivately(try Self.encoded(state), to: stateURL)
+    }
+
+    /// Writes what changed since `before`, the bricks' files ahead of the
+    /// state: one taken back would stand while its file is there.
+    public func save(_ loaded: Loaded, since before: Loaded, now: TimeInterval) throws {
+        let takenBack = before.bricks.filter { loaded.bricks[$0.key] == nil }
+        for id in takenBack.keys { try FileManager.default.removeItem(at: bricksFolder.appendingPathComponent(id + ".json")) }
+        do {
+            for (id, brick) in loaded.bricks where before.bricks[id] == nil { try add(brick) }
+            try save(loaded.state, now: now)
+        } catch {
+            for brick in takenBack.values { _ = try? add(brick) }
+            throw error
+        }
     }
 
     /// Writes `brick`'s file once; one already there with the same content
@@ -273,6 +305,7 @@ extension KnowledgeStore.Loaded {
         brick.suspectBecause = nil
         brick.failedAt = nil
         brick.failedBecause = nil
+        brick.failedProofs = nil
         state.bricks[id] = brick
         return true
     }

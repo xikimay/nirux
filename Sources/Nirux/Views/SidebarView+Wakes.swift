@@ -84,7 +84,7 @@ extension SidebarView {
     /// place on screen depends on the scroll).
     func applyAgentResizeMotion() {
         guard animates, isExpanded, !agentMoments.isEmpty,
-              contentDocumentView.frame.height <= bounds.height + 0.5 else { return }
+              contentDocumentView.frame.height <= listFrame.height + 0.5 else { return }
         let now = clock()
         guard agentMoments.values.contains(where: { now - $0.at < AgentMoment.duration }) else { return }
         let rows = builtRows()

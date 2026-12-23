@@ -204,7 +204,7 @@ extension WorkspaceInfo {
     /// isn't on screen, isn't amber or red (its dot), asks nothing, isn't
     /// going in circles or quiet, and has nothing under its line.
     func fitsOnOneLine(_ summary: SidebarRowSummary) -> Bool {
-        guard isQuietOffScreen, circlingColumn == nil, !columns.contains(where: { $0.quietFor != nil }),
+        guard summary.mark != .blocked, isQuietOffScreen, circlingColumn == nil, !columns.contains(where: { $0.quietFor != nil }),
               !featureDot(summary).wantsAttention, cardActions(summary).isEmpty
         else { return false }
         if case .missionQuestion = summary.status.action { return false }
@@ -301,10 +301,10 @@ extension WorkspaceInfo {
             actions.append(.next(next))
         }
         if isLead, let leadLaunchIssue { actions.append(.leadRecovery(leadLaunchIssue)) }
-        if isLead, ruleProposalCount > 0 {
-            actions.append(.ruleProposals(count: ruleProposalCount))
-        }
-        if isLead, let dailyPassNote {
+        // One line for both: what waits comes first, its tooltip has the note.
+        if isLead, !leadReview.kinds.isEmpty {
+            actions.append(.leadReview(leadReview))
+        } else if isLead, let dailyPassNote {
             actions.append(.dailyPass(dailyPassNote))
         }
         // The status line says "Merged · Clean up" unless an agent's state
@@ -352,9 +352,9 @@ enum SidebarCardAction: Hashable {
     /// What a question dialog asks and offers: read here, answered in the
     /// terminal, where a click on it leads.
     case dialog(columnIndex: Int, AgentDialog)
-    /// The Lead's row: rules it proposed for the brief wait for the user;
-    /// a click shows the oldest.
-    case ruleProposals(count: Int)
+    /// The Lead's row: broken proofs and what it proposed wait for the
+    /// user; a click shows the oldest, or a menu of the kinds.
+    case leadReview(LeadReview)
     /// The Lead's row: what its last daily pass read, for a day.
     case dailyPass(String)
     case leadRecovery(LeadLaunchIssue)
@@ -390,11 +390,11 @@ enum SidebarCardAction: Hashable {
         return false
     }
 
-    /// Information rather than something to do: no separator above. A
-    /// proposed rule waits on nothing: it stays as quiet.
+    /// Information rather than something to do: no separator above. No
+    /// agent waits on what the Lead proposed: it stays as quiet.
     var isQuiet: Bool {
         switch self {
-        case .next, .reviewBadges, .ruleProposals, .dailyPass, .heldMessages, .frontPill, .leadRecovery, .contextOffer, .budget, .cloud,
+        case .next, .reviewBadges, .leadReview, .dailyPass, .heldMessages, .frontPill, .leadRecovery, .contextOffer, .budget, .cloud,
              .moveToFeature, .wake, .handoff:
             return true
         case .missionQuestion(_, let question): return question.handOff == nil

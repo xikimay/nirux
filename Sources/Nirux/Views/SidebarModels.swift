@@ -498,10 +498,10 @@ struct WorkspaceInfo: Hashable {
     /// The last turn end's line alone (`WorkspaceState.turnStatusLine`):
     /// what a finished turn says beside its check.
     var turnStatusLine: String?
-    /// The Lead's row: how many rules it proposed wait for the user.
     var leadLaunchIssue: LeadLaunchIssue?
     var offersAntigravityRelaunch = false
-    var ruleProposalCount = 0
+    /// The Lead's row: what waits there for the user.
+    var leadReview = LeadReview()
     /// The Lead's row: its space's last daily pass, for a day after it.
     var dailyPassNote: String?
     /// Its pull request's automatic follow-up, when the row says it.
@@ -543,6 +543,7 @@ struct WorkspaceInfo: Hashable {
     }
     /// One line in the day plan's list: set where the list is built (SidebarView+Plan), when it fits (`fitsOnOneLine`).
     var showsPlanLine = false
+    var showsBlocker = false
     /// In no feature of a day plan that has some (SidebarView+Plan): on screen, its card offers Move to….
     var offersFeatures = false
     /// Its steps in the day plan, in order.
@@ -626,6 +627,7 @@ enum SidebarHitRegion {
     case archivedToggle
     case product
     case board
+    case knowledge
     /// The History row, at the bottom: Session History.
     case history
     /// A day plan feature's row: folds and unfolds its lines.
@@ -764,6 +766,7 @@ enum SidebarHoverTarget: Hashable {
     case finishedClose
     case product
     case board
+    case knowledge
     case history
     case workspaceCard(Int)
     case menuBadge(Int)
@@ -774,7 +777,7 @@ enum SidebarHoverTarget: Hashable {
     /// whole card lit. Nil for targets outside the workspace list.
     var workspaceIndex: Int? {
         switch self {
-        case .spacePicker, .feature, .newTask, .planAdd, .archivedToggle, .finishedToggle, .finishedClose, .product, .board, .history: return nil
+        case .spacePicker, .feature, .newTask, .planAdd, .archivedToggle, .finishedToggle, .finishedClose, .product, .board, .knowledge, .history: return nil
         case .workspaceCard(let index), .menuBadge(let index): return index
         case .columnRow(let workspaceIndex, _), .approvalButton(let workspaceIndex, _): return workspaceIndex
         }
@@ -892,12 +895,16 @@ enum SidebarTurnAnswer: String, Hashable {
 /// 3.4b): the Board row reads open while the space's Board column shows on
 /// screen; it can't be pressed while no task is open (the Board opens
 /// beside one). Board and History show once they have something
-/// (`NiruxShellView.showsBoard`, `hasSessionHistory`).
+/// (`NiruxShellView.showsBoard`, `showsKnowledge`, `hasSessionHistory`).
 struct SidebarNavigation: Hashable {
     var productShown = false
+    var knowledgeShown = false
+    /// Bricks waiting for the user in Knowledge.
+    var waitingBricks = 0
     var boardShown = false
     var boardAvailable = true
     var hasBoard = true
+    var hasKnowledge = true
     var hasHistory = true
 
     /// The Board's tooltip, on the row and on the folded rail's button.

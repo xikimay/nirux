@@ -301,6 +301,15 @@ enum SpaceKnowledge {
         var failing: [String] = []
     }
 
+    /// What waits for the user in the space, as its files say now. No proof
+    /// is checked again while agents get no brick: a broken one stays quiet.
+    /// Nil when they can't be read.
+    static func waiting(spaceID: String, serves: Bool, stateDirectory: URL = Persistence.stateDirectory) -> KnowledgeStore.Loaded.Waiting? {
+        guard var waiting = store(spaceID: spaceID, stateDirectory: stateDirectory)?.load().waiting else { return nil }
+        if !serves { waiting.broken = [] }
+        return waiting
+    }
+
     /// Makes suspect the bricks a correction followed since they were last
     /// confirmed; checks each standing brick again where its base branch
     /// moved since its last check, every one once a day (pages then too);
@@ -389,6 +398,21 @@ enum SpaceKnowledge {
             NiruxDebugLog.log("SpaceKnowledge: could not save \(spaceID)'s knowledge: \(error)")
         }
         return pass
+    }
+
+    /// `undone` with the bricks it reopened checked where their base branch is
+    /// now: while closed, the checks left them out. Those alone, and none whose
+    /// proof had broken: the same failure read twice would close it.
+    static func checkingReopened(_ undone: KnowledgeStore.Loaded, since before: KnowledgeStore.Loaded, now: TimeInterval) -> KnowledgeStore.Loaded {
+        var checked = undone
+        for (id, brick) in undone.bricks where before.state(of: id).closedAt != nil {
+            let state = undone.state(of: id)
+            guard state.closedAt == nil, state.failedAt == nil,
+                  case .gitRepository(let gitDir)? = anchor(key: brick.scope.anchor)?.kind,
+                  let tip = loggedBaseTip(gitDir: gitDir), tip != state.checkedTip else { continue }
+            _ = checked.record([id: brick.check(in: repositorySource(gitDir: gitDir, tip: tip, readsPages: false))], tip: tip, now: now)
+        }
+        return checked
     }
 
     /// `brick` with each commit proof's SHA in full, as the repository of

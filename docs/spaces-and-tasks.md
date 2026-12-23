@@ -147,6 +147,12 @@ In a repository with no github.com remote, or when gh is missing or signed out, 
 
 You can search the list, filter it by scope and follow `[[links]]`. Return opens an item's file at its line. A switch moves an item between **Always** and **When relevant**. Items can be added, edited and deleted, and a deleted memory goes to the Trash.
 
+### Knowledge
+
+**Knowledge** (`Ctrl+Cmd+K`, or its row in the sidebar) shows the space's bricks: facts about your code that the Lead proved and you validated. An agent gets a brick when it opens a file the brick is about.
+
+Proposals wait at the top; no agent gets one before you validate it. Under them, each brick sits on the one it rests on, and piles with a broken proof come first. Select a brick to see its proofs, retire it, or say it is still true. Every decision can be undone with `Cmd+Z`.
+
 ### Conversations Nirux keeps
 
 Claude Code deletes a conversation 30 days after its last message. Nirux keeps a compressed copy of each Claude conversation started in its terminals, an hour after it goes quiet, for a year, so the reasons behind the code an agent wrote aren't lost with Claude's copy. The copies stay on your Mac, readable only by your account, in the space's folder (`~/Library/Application Support/Nirux/projects/<space id>/conversations/`); nothing is sent anywhere. When `cleanupPeriodDays` in `~/.claude/settings.json` keeps conversations less than 30 days, Nirux keeps its copies no longer. To stop the copies, turn off **Keep conversations** in Space Settings › General: the line under the switch says how much room the space's copies take, and turning it off offers to remove them. Deleting the folder alone doesn't stop them: within the hour, Nirux copies again every conversation Claude Code still holds.
@@ -176,7 +182,7 @@ Once a day, after 06:00, Nirux asks the Lead to look back at the space's day. Th
 
 It then proposes the rules that would have spared that friction, through **Rule proposed · Review** on its row. Nothing reaches the brief without you.
 
-Nirux asks only when something happened, and only once the Lead has been idle for 30 minutes and you have been away from Nirux for 10. For a day after, the Lead's row shows what the pass read ("Daily pass · 6 PRs, 1 flaky test, 2 rules proposed"), and its reply in its terminal says why. Turn it off or change its hour with **Daily pass** in Space Settings › Lead. You can also ask the Lead for a pass at any time.
+Nirux asks only when something happened, and only once the Lead has been idle for 30 minutes and you have been away from Nirux for 10. For a day after, the Lead's row, or its tooltip while a proposal waits for you there, shows what the pass read ("Daily pass · 6 PRs, 1 flaky test, 2 rules proposed"), and its reply in its terminal says why. Turn it off or change its hour with **Daily pass** in Space Settings › Lead. You can also ask the Lead for a pass at any time.
 
 **Review checklist** (Space Settings › Lead, on by default) gives each `/code-review` and `/premortem` in the space, as its reviewer starts, the kinds of finding the Lead recorded in two tasks or more over the last 30 days, with their pull requests and latest finding. Nothing is added to sessions otherwise. It works with Claude Code only; when `/code-review` runs start without the list, the daily pass gives the counts. Turn it off with the same switch.
 

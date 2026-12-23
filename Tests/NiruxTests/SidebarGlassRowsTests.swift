@@ -253,7 +253,7 @@ final class SidebarGlassRowsTests: XCTestCase {
     }
 
     /// The Board row sits under the space's header, History at the bottom
-    /// with Archived above it; the list takes the whole height. Board reads
+    /// with Archived above it. The list ends at the shortcuts. Board reads
     /// open ("Board, open", its symbol in the accent) while the space's
     /// Board column shows, as the rail's Board button does, never on the
     /// selection's glass: that stays the task's. History opens its panel and
@@ -272,7 +272,9 @@ final class SidebarGlassRowsTests: XCTestCase {
             sidebar.navigation = navigation
             sidebar.update(profiles: [space], workspaces: rows)
         }
-        XCTAssertEqual(sidebar.contentScrollView.frame, sidebar.bounds, "no foot: the list has the whole height")
+        XCTAssertEqual(sidebar.contentScrollView.frame.minY, sidebar.bounds.minY, "no footer")
+        XCTAssertEqual(sidebar.contentScrollView.frame.maxY, sidebar.shortcuts.frame.minY)
+        XCTAssertEqual(sidebar.shortcuts.frame.maxY, sidebar.bounds.maxY)
 
         let picker = try frame(of: { if case .spacePicker = $0 { true } else { false } }, in: sidebar)
         let board = try frame(of: { if case .board = $0 { true } else { false } }, in: sidebar)
@@ -380,7 +382,8 @@ final class SidebarGlassRowsTests: XCTestCase {
         workspace.focusedIndex = agent
         shell.relayout(animated: false)
         XCTAssertEqual(
-            shell.sidebar.navigation, SidebarNavigation(boardShown: true, boardAvailable: true, hasHistory: false), "beside the agent, no session yet"
+            shell.sidebar.navigation, SidebarNavigation(boardShown: true, boardAvailable: true, hasKnowledge: false, hasHistory: false),
+            "beside the agent, no session yet"
         )
         XCTAssertTrue(shell.sidebar.iconRail.boardButton.isSelected)
 

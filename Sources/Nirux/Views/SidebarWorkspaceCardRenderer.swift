@@ -68,6 +68,8 @@ final class SidebarWorkspaceCardRenderer {
     private var workspace: WorkspaceInfo { layout.workspace }
 
     private let onOpenPulls: (() -> Void)?
+    private let onToggleBlock: (() -> Void)?
+    private let onOpenTask: (() -> Void)?
     /// The user checks a step of theirs, by its id.
     private let onCheckStep: ((String) -> Void)?
 
@@ -76,9 +78,12 @@ final class SidebarWorkspaceCardRenderer {
         turnEndedAt: CFTimeInterval? = nil, readyAt: CFTimeInterval? = nil, mergedAt: CFTimeInterval? = nil,
         arrival: SidebarView.CharacterArrival? = nil, agentMoment: SidebarView.AgentMoment? = nil,
         characterChange: SidebarView.CharacterChange? = nil, glassPlace: GlassPlace? = nil, now: CFTimeInterval = CACurrentMediaTime(),
-        date: Date = Date(), onOpenPulls: (() -> Void)? = nil, onCheckStep: ((String) -> Void)? = nil
+        date: Date = Date(), onOpenPulls: (() -> Void)? = nil,
+        onToggleBlock: (() -> Void)? = nil, onOpenTask: (() -> Void)? = nil, onCheckStep: ((String) -> Void)? = nil
     ) {
         self.onOpenPulls = onOpenPulls
+        self.onToggleBlock = onToggleBlock
+        self.onOpenTask = onOpenTask
         self.onCheckStep = onCheckStep
         self.date = date
         layout = SidebarCardLayout(workspace: workspace, sidebarWidth: sidebarWidth, now: date)
@@ -232,7 +237,7 @@ final class SidebarWorkspaceCardRenderer {
             }
             top -= Metrics.chipHeight + (line < lineCount - 1 ? Metrics.chipGap : 0)
         }
-        buildActionBlock(top: top)
+        buildActionBlock(top: buildBlock(top: top))
         hitAreas += chipAreas
         if let statusLink { hitAreas.append(statusLink) }
     }
@@ -743,6 +748,51 @@ final class SidebarWorkspaceCardRenderer {
         append(badge)
     }
 
+    private func blockDisclosure(_ label: NSTextField, top: CGFloat) -> SidebarHitArea {
+        let open = layout.block != nil
+        let arrow = SidebarImageView(image: SidebarRenderer.symbol(open ? "chevron.down" : "chevron.right",
+                                                                   color: Theme.SidebarColor.accent, pointSize: 10))
+        arrow.frame = NSRect(x: layout.contentX, y: top - Metrics.statusRowHeight, width: 14, height: Metrics.statusRowHeight)
+        arrow.setAccessibilityElement(false)
+        append(arrow)
+        let frame = NSRect(x: layout.contentX, y: label.frame.minY, width: label.frame.maxX - layout.contentX, height: label.frame.height)
+        let control = SidebarSectionToggleView(frame: frame)
+        control.takesKeyboard = true
+        control.focusRingType = .exterior
+        control.onPress = onToggleBlock
+        control.setAccessibilityLabel("\(workspace.title), \(layout.summary.status.words)")
+        control.setAccessibilityExpanded(open)
+        control.toolTip = layout.summary.status.words
+        label.setAccessibilityElement(false)
+        append(control)
+        return SidebarHitArea(frame: frame, region: .link(url: SidebarView.blockPrefix + workspace.id, label: label))
+    }
+
+    private func buildBlock(top: CGFloat) -> CGFloat {
+        guard let block = layout.block else { return top }
+        let bottom = top - block.height
+        let background = SidebarBackgroundView(frame: NSRect(
+            x: layout.contentX, y: bottom, width: layout.contentMaxX - layout.contentX + Theme.Space.sm, height: block.height - Theme.Space.sm
+        ))
+        background.wantsLayer = true
+        background.layer?.cornerRadius = Theme.Radius.control
+        background.layer?.backgroundColor = Theme.Color.fillHover.cgColor
+        append(background)
+        hitAreas.append(.init(frame: background.frame, region: .actionBlock(workspaceIndex: workspace.index)))
+        let label = SidebarWrappedText.label(block.text, lineHeight: Metrics.statusRowHeight, maxLines: 0)
+        label.frame = NSRect(x: layout.indentX, y: top - Theme.Space.sm * 2 - block.textHeight,
+                             width: max(0, layout.contentMaxX - layout.indentX), height: block.textHeight)
+        append(label)
+        if !workspace.isActive {
+            let open = SidebarButton()
+            open.show("Open Task  ›", color: Theme.SidebarColor.accent, label: "Open Task, " + workspace.title)
+            open.frame = NSRect(x: layout.indentX, y: bottom + Theme.Space.sm, width: min(94, label.frame.width), height: 22)
+            open.press = onOpenTask
+            append(open)
+        }
+        return bottom
+    }
+
     // MARK: - Status line
 
     /// "Needs you · npm run migrate" in amber, "Stopped on an API error"
@@ -776,6 +826,7 @@ final class SidebarWorkspaceCardRenderer {
         if let question = shownQuestion(status) { Self.describe(label, question: question) }
         append(label)
         arrive(label, after: 0, on: .fellAsleep, rising: 5)
+        if layout.summary.mark == .blocked { return blockDisclosure(label, top: top) }
         guard let action = status.action else { return nil }
         let url: String
         switch action {
@@ -1102,21 +1153,11 @@ final class SidebarWorkspaceCardRenderer {
             hitAreas.append(SidebarHitArea(frame: label.frame, region: .link(
                 url: SidebarView.leadRecoveryURL(issue, workspaceID: workspace.id), label: label
             )))
-        case .ruleProposals(let count):
-            let label = NSTextField.sidebarLine(Self.actionText(Self.ruleProposalsTitle(count: count), link: "Review"))
-            label.toolTip = "The Lead proposes \(count == 1 ? "a rule" : "\(count) rules") for the space brief, from a "
-                + "defect it found twice. Review: add, edit or dismiss \(count == 1 ? "it" : "them"). Nothing reaches the brief "
-                + "without you."
-            label.setAccessibilityLabel(Self.ruleProposalsTitle(count: count) + ", review")
-            label.frame = NSRect(
-                x: layout.indentX, y: top - Metrics.actionLineHeight,
-                width: layout.contentMaxX - layout.indentX, height: Metrics.actionLineHeight
+        case .leadReview(let review):
+            launchLine(
+                review.title ?? "", link: "Review", tooltip: review.toolTip(dailyPassNote: workspace.dailyPassNote),
+                url: SidebarView.leadReviewActionURL(spaceID: workspace.profileID), top: top
             )
-            append(label)
-            hitAreas.append(SidebarHitArea(
-                frame: label.frame.insetBy(dx: -2, dy: -2),
-                region: .link(url: SidebarView.ruleProposalsActionURL(spaceID: workspace.profileID), label: label)
-            ))
         case .moveToFeature:
             let label = NSTextField.sidebarLine(Self.actionText("In no feature", link: "Move to…"))
             label.toolTip = "Puts the task in one of the day plan's features."
@@ -1221,12 +1262,7 @@ final class SidebarWorkspaceCardRenderer {
         return label
     }
 
-    /// "Rule proposed", "2 rules proposed".
-    static func ruleProposalsTitle(count: Int) -> String {
-        count == 1 ? "Rule proposed" : "\(count) rules proposed"
-    }
-
-    /// "Rule proposed · Review": grey, the link in the accent.
+    /// "3 bricks proposed · Review": grey, the link in the accent.
     private static func actionText(_ title: String, link: String) -> NSAttributedString {
         let font = Theme.Font.caption
         let result = NSMutableAttributedString(string: title + " · ", attributes: [
@@ -1388,7 +1424,13 @@ final class SidebarWorkspaceCardRenderer {
         let end = buildPullLink(midY: midY, maxX: badge.frame.minX - Theme.Space.sm)
         title.frame = NSRect(x: layout.indentX, y: midY - height / 2, width: max(0, end - layout.indentX), height: height)
         append(title)
-        buildActionBlock(top: rowY)
+        guard layout.summary.mark == .blocked else { return buildActionBlock(top: rowY) }
+        let label = textLabel("Blocked", font: Theme.Font.body, color: Theme.SidebarColor.textSecondary)
+        label.frame = NSRect(x: layout.indentX, y: rowY - Metrics.statusRowHeight, width: layout.contentMaxX - layout.indentX,
+                             height: Metrics.statusRowHeight)
+        append(label)
+        hitAreas.append(blockDisclosure(label, top: rowY))
+        buildActionBlock(top: buildBlock(top: label.frame.minY))
     }
 
     // MARK: - Compact row
