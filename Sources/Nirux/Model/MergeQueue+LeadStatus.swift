@@ -48,11 +48,15 @@ extension MergeQueue {
     /// for no new queue. `resumable`: the train the stop left to resume
     /// (`SavedQueue.resumableTrain`), the user's once the Lead resumed it
     /// `Limits.leadResumes` times. A quit is the user's own, like a Stop.
+    /// `listIsLeads`: whether `queue_merge` takes what the queue left in the
+    /// next Start's list (`NextList.isLeads`).
     static func leadEndNotice(
-        repository: String, phase: Phase, isLeads: Bool, merged: [Int], left: [Int] = [], waiting: [Int] = [], current: Int?,
-        resumable: Train? = nil
+        repository: String, phase: Phase, isLeads: Bool, merged: [Int], left: [Int] = [], waiting: [Int] = [],
+        listIsLeads: Bool = true, current: Int?, resumable: Train? = nil
     ) -> String? {
         guard isLeads else { return nil }
+        let usersList = listIsLeads ? ""
+            : " The Board's list is the user's now, so queue_merge would be refused: suggest yours to them in this conversation."
         switch phase {
         case .stopped(let reason) where reason.kind != .user && reason.kind != .interrupted:
             let once = reason.kind == .checksUnfinished ? "Now, or once they are done," : "Once that is over,"
@@ -78,10 +82,10 @@ extension MergeQueue {
             let waited = waiting.isEmpty || resumable != nil ? "" : " " + waiting.map { "#\($0)" }.joined(separator: ", ")
                 + " waited for the next train: queue \(waiting.count == 1 ? "it" : "them") again."
             return "The merge queue of \(repository) stopped" + (current.map { " on #\($0)" } ?? "")
-                + " (\(reason.kind.rawValue))." + next + landed + waited
+                + " (\(reason.kind.rawValue))." + next + landed + waited + (resumable == nil ? usersList : "")
         case .finished:
             let leftIt = left.isEmpty ? "" : " " + left.map { "#\($0)" }.joined(separator: ", ")
-                + " left it, an agent still busy: queue it again once that agent is back at its prompt."
+                + " left it, an agent still busy: queue it again once that agent is back at its prompt." + usersList
             return "The merge queue of \(repository) finished: \(merged.count) merged." + leftIt + " Close the merged tasks with close_task."
         default:
             return nil

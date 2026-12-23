@@ -404,7 +404,9 @@ New flow, built on the guarded typing `tell` already uses
     and never to have a task merge the base branch unless its pull request
     conflicts, the queue left it out of a red train, or it builds on what just
     landed; a task's instructions say to merge the base only then. The default
-    protects the user's prepared list. When the
+    protects the user's prepared list; what the Lead queued or added itself
+    stays its own once a queue ends, until the user changes the list or stops
+    a queue. When the
     user requests a replacement, an opted-in Lead can pass `replace: true`.
     The same preflight checks the requested order and cadence. In a train, a
     pull request's own head needs none of the required checks, only none red:

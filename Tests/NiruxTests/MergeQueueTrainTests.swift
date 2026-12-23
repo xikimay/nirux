@@ -753,11 +753,7 @@ final class MergeQueueTrainTests: XCTestCase {
         queue.endActivity = { _ in }
         let time = MergeQueueFlowTests.VirtualClock()
         let waits = HeldWaits()
-        queue.clock.now = { time.now }
-        queue.clock.after = { delay, work in
-            time.advance(delay)
-            waits.hold(work)
-        }
+        queue.clock = waits.clock(time)
         func advance(to state: String, _ isThere: () -> Bool) {
             waitUntil(state) {
                 if isThere() { return true }
@@ -847,6 +843,10 @@ final class MergeQueueTrainTests: XCTestCase {
         let stopped = MergeQueue.Phase.stopped(MergeQueue.StopReason(kind: .checks, message: "Red."))
         XCTAssertEqual(MergeQueue.leadEndNotice(repository: "acme/widgets", phase: stopped, isLeads: true, merged: [12], waiting: [16, 18],
                                                 current: 14)?.hasSuffix(" #16, #18 waited for the next train: queue them again."), true)
+        XCTAssertEqual(MergeQueue.leadEndNotice(repository: "acme/widgets", phase: stopped, isLeads: true, merged: [12], waiting: [16, 18],
+                                                listIsLeads: false, current: 14)?.hasSuffix(" #16, #18 waited for the next train: queue "
+            + "them again. The Board's list is the user's now, so queue_merge would be refused: suggest yours to them in this "
+            + "conversation."), true)
         // A stop that leaves its train to resume: the train stays, and those behind it with it.
         let resume = " its train stays open. Once that is over, queue_merge its pull requests again with cadence train: that resumes it."
         let notice = { (kind: MergeQueue.StopReason.Kind, resumes: Int?) in
@@ -1405,11 +1405,7 @@ final class MergeQueueTrainTests: XCTestCase {
         )
         queue.beginActivity = { NSObject() }
         queue.endActivity = { _ in }
-        queue.clock.now = { time.now }
-        queue.clock.after = { delay, work in
-            time.advance(delay)
-            waits.hold(work)
-        }
+        queue.clock = waits.clock(time)
         return queue
     }
 
@@ -2183,7 +2179,7 @@ final class MergeQueueTrainTests: XCTestCase {
 /// GitHub's side of a train's calls and git's on this Mac: the train
 /// composed and pushed, the trains' pull requests (#900, #901…), and pull
 /// requests marked merged once their heads land.
-private struct TrainGitHub {
+struct TrainGitHub {
     var world: MQ.World
     /// Heads that conflict with the base.
     var conflicts: Set<String> = []
@@ -2211,6 +2207,8 @@ private struct TrainGitHub {
     var refusesMerge = false
     /// The train's merge holds other files than its head.
     var landsOtherFiles = false
+    /// How the post-merge run of a train that landed ends.
+    var nightlyConclusion = "success"
     /// Heads whose rerun of failed jobs passes; any other's ends so again.
     var rerunsGreen: Set<String> = []
     var rerunConclusion = "FAILURE"
@@ -2326,7 +2324,7 @@ private struct TrainGitHub {
             world.commits[merged] = MergeQueue.CommitInfo(sha: merged, committerLogin: "web-flow", parents: [base] + [head].compactMap { $0 },
                                                           tree: landsOtherFiles ? "other" : tree(of: merged))
             world.merge(number, as: merged)
-            world.pushRuns[merged] = [MQ.run(77, head: merged)]
+            world.pushRuns[merged] = [MQ.run(77, head: merged, conclusion: nightlyConclusion)]
             for (number, pushed) in pushesAfterLanding { world.pullRequests[number] = MQ.pullRequest(number, head: pushed) }
             guard marksMerged else { break }
             for (part, pullRequest) in world.pullRequests where pullRequest.isOpen && landed.contains(pullRequest.headOid) {
@@ -2355,8 +2353,9 @@ private struct TrainGitHub {
 }
 
 /// The same GitHub behind the driver, as the queue's client.
-private final class TrainClient: MergeQueueGitHub, @unchecked Sendable {
+final class TrainClient: MergeQueueGitHub, @unchecked Sendable {
     let isDryRun = false
+    let allowsLeadStart = true
     private let lock = NSLock()
     private var github: TrainGitHub
     private var made: [MergeQueue.Mutation] = []
@@ -2404,11 +2403,20 @@ private final class TrainClient: MergeQueueGitHub, @unchecked Sendable {
 }
 
 /// The queue's waits between two looks, each over when the test says.
-private final class HeldWaits: @unchecked Sendable {
+final class HeldWaits: @unchecked Sendable {
     private let lock = NSLock()
     private var held: [@MainActor @Sendable () -> Void] = []
 
-    func hold(_ work: @escaping @MainActor @Sendable () -> Void) { lock.withLock { held.append(work) } }
+    /// The clock of a queue whose waits these are.
+    func clock(_ time: MergeQueueFlowTests.VirtualClock) -> MergeQueueClock {
+        var clock = MergeQueueClock()
+        clock.now = { time.now }
+        clock.after = { [self] delay, work in
+            time.advance(delay)
+            lock.withLock { held.append(work) }
+        }
+        return clock
+    }
 
     @MainActor
     func end() {

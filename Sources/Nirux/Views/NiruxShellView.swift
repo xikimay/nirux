@@ -310,8 +310,8 @@ final class NiruxShellView: NSView {
     /// their workspace exists, so calls made at once can't pass it.
     var pendingSubtaskStarts: [String: Int] = [:]
     /// The list each repository's queue last got from a Lead
-    /// (`queue_merge`), by `<space id> <owner/name>`: a Lead may replace its
-    /// own, never the user's.
+    /// (`queue_merge`), by `<space id> <owner/name>`: the Lead hears of the
+    /// end of a queue the user started from it.
     var leadQueueProposals: [String: [Int]] = [:]
     var pendingLeadQueueStarts: Set<MergeQueueKey> = []
     /// The rules each space's Lead proposed, by space id, read from

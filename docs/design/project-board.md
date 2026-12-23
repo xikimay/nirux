@@ -833,6 +833,15 @@ pull request.
   out leaves it, and each pull request leaves it once merged. A pull request
   the sheet reads merged or closed leaves it at once: it may have no row left
   to remove it from.
+- **Whose list.** The list and whose it is are one value
+  (`MergeQueue.NextList`). It is the Lead's while the Lead put there every
+  pull request it holds: `queue_merge` then queues them again, or others in
+  their place, in any order. Adding one, taking one out, confirming another
+  order, opening the sheet or stopping the queue makes all of it the user's,
+  which `queue_merge` leaves alone without `replace`. A merge, a pull request
+  closed on GitHub, one the sheet leaves out or a stop nobody asked for
+  changes no owner. What a relaunch proposes is the user's: the
+  saved queue doesn't say what they changed since.
 - **What the sheet reads**, off the main thread, four pull requests at a time
   (each next one starts as one ends), until the sheet closes:
   `gh auth status`, `rate_limit`, whether the base needs GitHub's merge queue,
@@ -1050,7 +1059,8 @@ A queue that runs a train takes them, for a train after it:
   end.
 - **Stop.** The entries that waited stay in the saved queue and in the next
   Start's list. When the queue stops on its own, a Lead hears which ones
-  never rode.
+  never rode, and whether the list is the user's now (section 3.8):
+  `queue_merge` would be refused.
 
 Not done: a second train's checks running while the first one's post-merge
 run goes on. It would shorten the cycle and put fewer pull requests in each
@@ -1129,7 +1139,9 @@ start for two moved files.
 - **A Start instead of a Resume** closes nothing: the train left to resume
   stays open on GitHub. Its stop says so ("Close it if you start another
   queue instead"), the journal notes it at that Start, and the Lead's answer
-  names it.
+  names it. A Lead that starts queues itself needs `replace` for one, unless
+  Board Settings changed since and it queues all the train's pull requests
+  again.
 - **What stays as before.** A cancellation without that proof (someone
   cancelled it, a timeout, a job that can't be read) runs again once, then
   stops and closes the train. A failed test goes to the triage or splits.
