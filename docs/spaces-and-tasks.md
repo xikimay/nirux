@@ -176,7 +176,7 @@ Once a day, after 06:00, Nirux asks the Lead to look back at the space's day. Th
 
 It then proposes the rules that would have spared that friction, through **Rule proposed · Review** on its row. Nothing reaches the brief without you.
 
-Nirux asks only when something happened, and only once the Lead has been idle for 30 minutes and you have been away from Nirux for 10. For a day after, the Lead's row shows what the pass read ("Daily pass · 6 PRs, 1 flaky test, 2 rules proposed"), and its reply in its terminal says why. Turn it off or change its hour with **Daily pass** in Space Settings › Lead. You can also ask the Lead for a pass at any time.
+Nirux asks only when something happened, and only once the Lead has been idle for 30 minutes and you have been away from Nirux for 10. For a day after, the Lead's row, or its tooltip while a proposal waits for you there, shows what the pass read ("Daily pass · 6 PRs, 1 flaky test, 2 rules proposed"), and its reply in its terminal says why. Turn it off or change its hour with **Daily pass** in Space Settings › Lead. You can also ask the Lead for a pass at any time.
 
 **Review checklist** (Space Settings › Lead, on by default) gives each `/code-review` and `/premortem` in the space, as its reviewer starts, the kinds of finding the Lead recorded in two tasks or more over the last 30 days, with their pull requests and latest finding. Nothing is added to sessions otherwise. It works with Claude Code only; when `/code-review` runs start without the list, the daily pass gives the counts. Turn it off with the same switch.
 

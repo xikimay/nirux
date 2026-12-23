@@ -208,14 +208,22 @@ final class ProjectMemoryPanel: NSObject {
         preview?.endEditing()
         setFiltersEnabled(true)
         reload()
-        defer { focusField() }
-        guard let entry = model.knowledge.entries.firstIndex(where: isWanted) else { return }
+        select(where: isWanted)
+        focusField()
+    }
+
+    /// Selects the first item `isWanted` picks, clearing the filters that
+    /// hide it; false when there is none.
+    @discardableResult
+    func select(where isWanted: (ProjectMemory.Entry) -> Bool) -> Bool {
+        guard let entry = model?.knowledge.entries.firstIndex(where: isWanted) else { return false }
         if !rows.contains(entry) {
             searchField?.stringValue = ""
             scopeControl?.selectedSegment = 0
             reload()
         }
         if let row = rows.firstIndex(of: entry) { select(row: row) }
+        return true
     }
 
     // MARK: - Rows
@@ -247,15 +255,8 @@ final class ProjectMemoryPanel: NSObject {
     /// filters that hide it; the keyboard goes back to the field.
     func reveal(fileName: String) {
         defer { focusField() }
-        guard let knowledge = model?.knowledge,
-              let entry = knowledge.entries.firstIndex(where: { knowledge.memory(of: $0)?.fileName == fileName })
+        guard let knowledge = model?.knowledge, select(where: { knowledge.memory(of: $0)?.fileName == fileName })
         else { return NSSound.beep() }
-        if !rows.contains(entry) {
-            searchField?.stringValue = ""
-            scopeControl?.selectedSegment = 0
-            reload()
-        }
-        if let row = rows.firstIndex(of: entry) { select(row: row) }
     }
 
     private func select(row: Int) {

@@ -96,6 +96,9 @@ final class SpaceSettingsSection: NSObject {
     /// The workspace whose folder the Memory tab reads (What It Knows…);
     /// nil: the space's workspace on screen.
     var memoryWorkspaceID: String?
+    /// The brick the Memory tab selects at its next read shown: one read
+    /// can take another's place.
+    var memoryBrickID: String?
     /// The Board tab was asked to read again while it was reading: it reads
     /// once that read lands, with this status by its buttons.
     var pendingBoardReload: String??

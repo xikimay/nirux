@@ -3,11 +3,11 @@ import XCTest
 @testable import Nirux
 
 /// What the user sees of learned rules outside the sheet: the Lead row's
-/// "Rule proposed · Review" and where its click goes, and the brief's size
+/// line of what waits and where its click goes, and the brief's size
 /// in Space Settings › Brief and in the sheet.
 @MainActor
 final class LearnedRuleViewTests: XCTestCase {
-    private func info(index: Int, isLead: Bool, proposals: Int) -> WorkspaceInfo {
+    private func info(index: Int, isLead: Bool, review: LeadReview, note: String? = nil) -> WorkspaceInfo {
         var info = WorkspaceInfo(
             id: "workspace-\(index)", index: index, title: isLead ? "Lead" : "task \(index)",
             profileID: "space", isInactive: false, columnCount: 0, focusedColumn: 0, gitBranch: nil, notification: nil,
@@ -15,13 +15,15 @@ final class LearnedRuleViewTests: XCTestCase {
             phase: .active, lastSummary: nil, lastActivityAt: nil
         )
         info.isLead = isLead
-        info.ruleProposalCount = proposals
+        info.leadReview = review
+        info.dailyPassNote = note
         return info
     }
 
-    /// The Lead's row says how many rules wait, quietly; a click asks for
-    /// that row's proposals. A task's row never says it.
-    func testTheLeadRowOffersItsProposedRules() throws {
+    /// The Lead's row says what waits on one line, quietly, the daily pass in
+    /// its tooltip then; a click takes the one thing its space offers. A
+    /// task's row never says it.
+    func testTheLeadRowOffersWhatWaitsOnOneLine() throws {
         _ = NSApplication.shared
         let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 260, height: 660))
         let window = NSWindow(contentRect: sidebar.bounds, styleMask: [.titled], backing: .buffered, defer: false)
@@ -29,31 +31,49 @@ final class LearnedRuleViewTests: XCTestCase {
         window.contentView = sidebar
         defer { window.close() }
         sidebar.isExpanded = true
-        var clicked: [String] = []
-        sidebar.onRuleProposalsClicked = { clicked.append($0) }
+        var taken: [String] = []
+        sidebar.leadReviewMenu = { space in
+            let menu = NSMenu()
+            menu.addClosureItem(title: "Review") { taken.append(space) }
+            return menu
+        }
 
-        XCTAssertEqual(info(index: 0, isLead: true, proposals: 2).cardActions, [.ruleProposals(count: 2)])
-        XCTAssertEqual(info(index: 0, isLead: true, proposals: 0).cardActions, [])
-        XCTAssertEqual(info(index: 1, isLead: false, proposals: 2).cardActions, [])
-        XCTAssertTrue(SidebarCardAction.ruleProposals(count: 1).isQuiet, "nothing waits on it: no separator, no amber")
+        let rules = LeadReview(rules: 2)
+        let note = "Daily pass · 6 PRs, 2 rules proposed"
+        XCTAssertEqual(info(index: 0, isLead: true, review: rules, note: note).cardActions, [.leadReview(rules)])
+        XCTAssertEqual(info(index: 0, isLead: true, review: LeadReview(), note: note).cardActions, [.dailyPass(note)])
+        XCTAssertEqual(info(index: 1, isLead: false, review: rules).cardActions, [])
+        XCTAssertTrue(SidebarCardAction.leadReview(rules).isQuiet, "no agent waits on it: no separator, no amber")
 
-        sidebar.update(profiles: [], workspaces: [info(index: 0, isLead: true, proposals: 2), info(index: 1, isLead: false, proposals: 0)])
+        sidebar.update(profiles: [], workspaces: [info(index: 0, isLead: true, review: rules, note: note), info(index: 1, isLead: false, review: LeadReview())])
         sidebar.layoutSubtreeIfNeeded()
-        let url = SidebarView.ruleProposalsActionURL(spaceID: "space")
+        let url = SidebarView.leadReviewActionURL(spaceID: "space")
         let area = try XCTUnwrap(sidebar.hitAreas.first { area in
             if case .link(let target, _) = area.region { return target == url }
             return false
         })
         guard case .link(_, let label) = area.region else { return XCTFail("not a link") }
         XCTAssertEqual(label.stringValue, "2 rules proposed · Review")
+        XCTAssertEqual(label.toolTip?.components(separatedBy: "\n").last, note)
         sidebar.mouseDown(with: try XCTUnwrap(NSEvent.mouseEvent(
             with: .leftMouseDown,
             location: sidebar.contentDocumentView.convert(NSPoint(x: area.frame.midX, y: area.frame.midY), to: nil),
             modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
             context: nil, eventNumber: 0, clickCount: 1, pressure: 0
         )))
-        XCTAssertEqual(clicked, ["space"])
-        XCTAssertEqual(SidebarWorkspaceCardRenderer.ruleProposalsTitle(count: 1), "Rule proposed")
+        XCTAssertEqual(taken, ["space"])
+    }
+
+    /// A broken proof comes before any proposal; rules and bricks together
+    /// are proposals.
+    func testTheLineNamesTheMostUrgentKind() {
+        XCTAssertNil(LeadReview().title)
+        XCTAssertEqual(LeadReview(rules: 1).title, "Rule proposed")
+        XCTAssertEqual(LeadReview(bricks: 3).title, "3 bricks proposed")
+        XCTAssertEqual(LeadReview(bricks: 3, rules: 1).title, "4 proposals")
+        let all = LeadReview(brokenProofs: 1, bricks: 3, rules: 2)
+        XCTAssertEqual(all.title, "A proof broke")
+        XCTAssertEqual(all.kinds.map(all.menuTitle(of:)), ["Review Broken Proof…", "Review 3 Bricks…", "Review 2 Rules…"])
     }
 
     /// Space Settings › Brief shows what sessions get of the brief as it

@@ -54,6 +54,24 @@ public struct KnowledgeStore: Sendable {
 
         public func state(of id: String) -> BrickState { state.bricks[id] ?? BrickState() }
 
+        /// What waits for the user, oldest first.
+        public struct Waiting: Equatable, Sendable {
+            /// Bricks a proof of which failed the last check.
+            public var broken: [String] = []
+            public var proposed: [String] = []
+
+            public init() {}
+        }
+
+        /// Nil while the state can't be read or changed.
+        public var waiting: Waiting? {
+            guard readOnlyReason == nil else { return nil }
+            var waiting = Waiting()
+            waiting.broken = ordered.map(\.id).filter { state(of: $0).failedAt != nil && state(of: $0).closedAt == nil }
+            waiting.proposed = pending.map(\.id)
+            return waiting
+        }
+
         /// Bricks that aren't closed: they count against `maxBricks`.
         public var standing: Int { bricks.keys.filter { state(of: $0).closedAt == nil }.count }
     }

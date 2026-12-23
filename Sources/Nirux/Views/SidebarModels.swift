@@ -498,10 +498,10 @@ struct WorkspaceInfo: Hashable {
     /// The last turn end's line alone (`WorkspaceState.turnStatusLine`):
     /// what a finished turn says beside its check.
     var turnStatusLine: String?
-    /// The Lead's row: how many rules it proposed wait for the user.
     var leadLaunchIssue: LeadLaunchIssue?
     var offersAntigravityRelaunch = false
-    var ruleProposalCount = 0
+    /// The Lead's row: what waits there for the user.
+    var leadReview = LeadReview()
     /// The Lead's row: its space's last daily pass, for a day after it.
     var dailyPassNote: String?
     /// Its pull request's automatic follow-up, when the row says it.

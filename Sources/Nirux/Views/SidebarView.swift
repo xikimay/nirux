@@ -79,9 +79,9 @@ final class SidebarView: NSView {
     /// A card's Mission question row: the workspace, the column, and the
     /// row's label to anchor the reply popover to.
     var onMissionQuestionClicked: ((Int, Int, NSView) -> Void)?
-    /// The Lead row's "Rule proposed · Review", by space id: the rows may
-    /// have moved since it was drawn.
-    var onRuleProposalsClicked: ((String) -> Void)?
+    /// What the Lead row's Review offers, by space id: the rows may have
+    /// moved since it was drawn. A single item is taken at once.
+    var leadReviewMenu: ((String) -> NSMenu?)?
     /// The menu of the card's PR feedback line, by workspace id; nil when
     /// there's nothing.
     var prFeedbackMenu: ((String) -> NSMenu?)?
@@ -1020,8 +1020,13 @@ final class SidebarView: NSView {
                 onWorkspaceAction?(.cleanUpWorktree, workspaceIndex)
             } else if let workspaceIndex = Self.actionWorkspaceIndex(url, prefix: Self.seeChangesActionPrefix) {
                 onWorkspaceAction?(.seeChanges, workspaceIndex)
-            } else if url.hasPrefix(Self.ruleProposalsActionPrefix) {
-                onRuleProposalsClicked?(String(url.dropFirst(Self.ruleProposalsActionPrefix.count)))
+            } else if url.hasPrefix(Self.leadReviewActionPrefix) {
+                guard let menu = leadReviewMenu?(String(url.dropFirst(Self.leadReviewActionPrefix.count))) else { return }
+                if menu.items.count == 1 {
+                    menu.performActionForItem(at: 0)
+                } else {
+                    menu.popUp(positioning: nil, at: convert(event.locationInWindow, from: nil), in: self)
+                }
             } else if let target = Self.resumeTarget(url) {
                 onDeferredAgentResume?(target.workspaceIndex, target.columnIndex, target.columnID)
             } else if url.hasPrefix(Self.moveToFeatureActionPrefix) {
@@ -1390,11 +1395,11 @@ final class SidebarView: NSView {
     private static let cleanupActionPrefix = "action:cleanup:"
     private static let seeChangesActionPrefix = "action:see-changes:"
     private static let missionQuestionActionPrefix = "action:mission-question:"
-    private static let ruleProposalsActionPrefix = "action:rule-proposals:"
+    private static let leadReviewActionPrefix = "action:lead-review:"
 
-    /// The Lead row's "Rule proposed · Review", for its space.
-    static func ruleProposalsActionURL(spaceID: String) -> String {
-        ruleProposalsActionPrefix + spaceID
+    /// The Lead row's "3 bricks proposed · Review", for its space.
+    static func leadReviewActionURL(spaceID: String) -> String {
+        leadReviewActionPrefix + spaceID
     }
 
     private static let moveToFeatureActionPrefix = "action:move-to-feature:"

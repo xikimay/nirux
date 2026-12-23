@@ -133,6 +133,10 @@ extension NiruxShellView {
         var actions = projectMemoryActions(context: context, workspace: workspace, spaceID: spaceID)
         actions.noteSheet = { [weak settings] sheet, parent in settings?.noteSheet(sheet, on: parent) ?? {} }
         projectMemoryPanel?.show(in: settings.memoryHost, model: model, actions: actions)
+        if let id = settings.memoryBrickID {
+            settings.memoryBrickID = nil
+            projectMemoryPanel?.select(where: { model.knowledge.brick(of: $0)?.id == id })
+        }
         settings.memoryShown()
     }
 
