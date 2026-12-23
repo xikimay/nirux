@@ -2172,6 +2172,11 @@ final class MergeQueueTrainTests: XCTestCase {
             var unseen = queue()
             unseen.run(&silent) { if case .rerun? = $0.pendingMutation { true } else { false } }
             let sent = unseen.now
+            unseen.step(&silent)
+            var stopped = unseen
+            stopped.send(.stop)
+            XCTAssertEqual(stopped.stopReason?.message, "Stopped by the user. The rerun of run 77 was sent and GitHub didn’t show its "
+                + "effect yet: check train #900 on GitHub.")
             unseen.drive(&silent)
             XCTAssertEqual(unseen.stopReason?.message, "The nightly of train #900 never started, and Nirux couldn’t rerun it: \(why)")
             XCTAssertEqual(unseen.now - sent, MergeQueue.Limits.postMergeRunAppears)

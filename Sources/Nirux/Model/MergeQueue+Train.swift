@@ -341,6 +341,7 @@ extension MergeQueue.Engine {
         switch step {
         case .opened: return openMutation(train)
         case .landConfirm(let head, _, _): return train.number.map { .merge(number: $0, head: head, method: .merge) }
+        case .postMergeRerunShows(_, let run, let answer) where answer == .sent || answer.isUncertain: return .rerun(runID: run.id)
         default: return nil
         }
     }
