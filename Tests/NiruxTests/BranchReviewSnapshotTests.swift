@@ -100,7 +100,7 @@ final class BranchReviewSnapshotTests: BranchReviewRepositoryTestCase {
         XCTAssertEqual(try snapshot().files.map(\.path), ["Sources/App.swift", "draft.txt"])
         try assertIndexUntouched("for an untracked file")
         let objects = try FileManager.default.subpathsOfDirectory(atPath: repo + "/.git/objects")
-        XCTAssertFalse(objects.contains { $0.hasPrefix("e6/") }, "the empty blob was written: \(objects)")
+        XCTAssertFalse(objects.contains("e6/9de29bb2d1d6434b8b29ae775ad8c2e48c5391"), "the empty blob was written: \(objects)")
         XCTAssertEqual(
             try FileManager.default.contentsOfDirectory(atPath: repo + "/.git").filter { $0.hasPrefix("sharedindex.") },
             sharedIndexes
