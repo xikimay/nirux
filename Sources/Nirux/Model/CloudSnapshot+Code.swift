@@ -64,36 +64,47 @@ extension CloudSnapshot {
             throw Failure("The copy names no commit.")
         }
         try git(["update-ref", returnedRef(sessionID), code.head], in: root)
-        return try (installable(code.head, over: head, in: root), keepingHere(from: taken.content, in: code.tree, root: root))
+        return try (installable(code.head, over: head, in: root), keepingHere(from: taken.content, in: code.tree, of: code.head, root: root))
     }
 
-    /// `tree` and what only this checkout can speak for: the repositories nested in it, whose files never travel, and the files
-    /// of `sent` a .gitignore of `tree` now leaves out, which putting `tree` in place would delete.
-    private static func keepingHere(from sent: String, in tree: String, root: String) throws -> String {
-        let here = try entries(in: sent, cwd: root), returned = try entries(in: tree, cwd: root)
+    /// `tree` where only this checkout can speak: the repositories nested in it, whose files never travel, stay as they are; the
+    /// files of `sent` a new .gitignore leaves out stay too, for putting `tree` in place would delete them; and what this Mac
+    /// leaves out on its own doesn't come in, unless `head` holds it.
+    private static func keepingHere(from sent: String, in tree: String, of head: String, root: String) throws -> String {
+        let here = try entries(in: sent, cwd: root), returned = try entries(in: tree, cwd: root), committed = try entries(in: head, cwd: root)
+        let shared = "--exclude-per-directory=.gitignore"
+        let newlyIgnored = try ignored(shared, by: tree, in: sent, root: root).subtracting(ignored(shared, by: sent, in: sent, root: root))
+        let ignoredHere = try ignored("--exclude-standard", by: tree, in: tree, root: root).subtracting(ignored(shared, by: tree, in: tree, root: root))
+        let folders = Set(returned.keys.flatMap(parents))
         func isRepository(_ entry: String) -> Bool { entry.hasPrefix("160000") }
+        func isFree(_ path: String) -> Bool { !folders.contains(path) && parents(of: path).allSatisfy { returned[$0] == nil } }
+        let kept = try here.filter { path, entry in
+            guard isRepository(entry) else { return returned[path] == nil && newlyIgnored.contains(path) && isFree(path) }
+            guard returned[path].map(isRepository) ?? isFree(path) else {
+                throw Failure("\(path) is a repository here, and files where the session was.")
+            }
+            return true
+        }
+        let left = ignoredHere.filter { here[$0] == nil && committed[$0] == nil }
         return try withIndex(in: root, seededFrom: tree) { index in
-            let ignored = try withScratchFolder { rules in
-                let apart = ["GIT_DIR": try git(["rev-parse", "--absolute-git-dir"], in: root), "GIT_WORK_TREE": rules.path]
-                let files = returned.keys.filter { ($0 as NSString).lastPathComponent == ".gitignore" }
-                try run("/usr/bin/git", ["checkout-index", "-z", "--stdin"], in: rules.path, environment: index.merging(apart) { $1 }, input: lines(files))
-                return try withIndex(in: root, seededFrom: sent) {
-                    // Why: unlike check-ignore, only the .gitignore files count, not what this Mac alone leaves out.
-                    let ignored = ["ls-files", "--cached", "--ignored", "--exclude-per-directory=.gitignore", "-z"]
-                    return try Set(values(in: run("/usr/bin/git", ignored, in: rules.path, environment: $0.merging(apart) { $1 })))
-                }
-            }
-            let folders = Set(returned.keys.flatMap(parents))
-            func isFree(_ path: String) -> Bool { !folders.contains(path) && parents(of: path).allSatisfy { returned[$0] == nil } }
-            let kept = try here.filter { path, entry in
-                guard isRepository(entry) else { return returned[path] == nil && ignored.contains(path) && isFree(path) }
-                guard returned[path].map(isRepository) ?? isFree(path) else {
-                    throw Failure("\(path) is a repository here, and files where the session was.")
-                }
-                return true
-            }
-            try run("/usr/bin/git", ["update-index", "-z", "--index-info"], in: root, environment: index, input: lines(kept.map { "\($1)\t\($0)" }))
+            let changes = kept.map { "\($1)\t\($0)" } + left.map { "0 \(String(repeating: "0", count: tree.count))\t\($0)" }
+            try run("/usr/bin/git", ["update-index", "-z", "--index-info"], in: root, environment: index, input: lines(changes))
             return try git(["write-tree"], in: root, environment: index)
+        }
+    }
+
+    /// The files of `tree` that the .gitignore files of `rules` match, with `exclude` as `git ls-files` takes it.
+    private static func ignored(_ exclude: String, by rules: String, in tree: String, root: String) throws -> Set<String> {
+        try withScratchFolder { folder in
+            let apart = ["GIT_DIR": try git(["rev-parse", "--absolute-git-dir"], in: root), "GIT_WORK_TREE": folder.path]
+            let files = try entries(in: rules, cwd: root).keys.filter { ($0 as NSString).lastPathComponent == ".gitignore" }
+            try withIndex(in: root, seededFrom: rules) {
+                try run("/usr/bin/git", ["checkout-index", "-z", "--stdin"], in: folder.path, environment: $0.merging(apart) { $1 }, input: lines(files))
+            }
+            return try withIndex(in: root, seededFrom: tree) {
+                let list = ["ls-files", "--cached", "--ignored", exclude, "-z"]
+                return try Set(values(in: run("/usr/bin/git", list, in: folder.path, environment: $0.merging(apart) { $1 })))
+            }
         }
     }
 

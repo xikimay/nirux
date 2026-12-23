@@ -76,7 +76,7 @@ final class CloudSnapshotCodeTests: XCTestCase {
         try git(["push", "--quiet", "origin", "main"], at: other)
         try git(["fetch", "--quiet", "origin"], at: machine)
         try git(["merge", "--quiet", "--no-edit", "origin/main"], at: machine)
-        try Data("draft\ndone\n".utf8).write(to: URL(fileURLWithPath: machine + "/notes.md"))
+        try write("draft\ndone\n", to: "notes.md", at: machine)
 
         let back = try copy(of: machine)
         XCTAssertThrowsError(try git(["cat-file", "-e", back.base], at: mac), "the Mac hasn't fetched it")
@@ -222,22 +222,45 @@ final class CloudSnapshotCodeTests: XCTestCase {
     }
 
     func testAFileANewGitignoreLeavesOutIsNotDeletedHere() throws {
-        for name in ["sub/kept.log", "gone.txt", "logs/a.log"] { try write("mine\n", to: name) }
-        try Data("gone.txt\n".utf8).write(to: URL(fileURLWithPath: mac + "/.git/info/exclude"))
-        try git(["add", "--force", "gone.txt"], at: mac)
-        try git(["commit", "--quiet", "-m", "tracked, though left out on this Mac"], at: mac)
+        for name in ["sub/kept.log", "logs/a.log", "build/gone.txt"] { try write("mine\n", to: name) }
+        try git(["add", "--force", "build/gone.txt"], at: mac)
+        try git(["commit", "--quiet", "-m", "tracked, though ignored"], at: mac)
         let sent = try CloudSnapshot.take(in: mac)
         let machine = try machine(for: copy(of: mac))
-        for name in ["gone.txt", "logs"] { try FileManager.default.removeItem(atPath: machine + "/" + name) }
-        try Data("theirs\n".utf8).write(to: URL(fileURLWithPath: machine + "/logs"))
-        try Data(".env\nbuild/\n*.log\n".utf8).write(to: URL(fileURLWithPath: machine + "/.gitignore"))
+        for name in ["build/gone.txt", "logs"] { try FileManager.default.removeItem(atPath: machine + "/" + name) }
+        try write("theirs\n", to: "logs", at: machine)
+        try write(".env\nbuild/\n*.log\n", to: ".gitignore", at: machine)
+        try write("theirs\n", to: "build/forced.txt", at: machine)
+        try git(["add", "--force", "build/forced.txt"], at: machine)
 
         let received = try CloudSnapshot.receive(copy(of: machine), over: sent, sessionID: "session", in: mac + "/sub")
         try CloudSnapshot.applyReturn(head: received.head, tree: received.tree, taken: sent, in: mac, retry: false)
 
         XCTAssertEqual(try String(contentsOfFile: mac + "/sub/kept.log", encoding: .utf8), "mine\n")
         XCTAssertEqual(try String(contentsOfFile: mac + "/logs", encoding: .utf8), "theirs\n", "what came back wins")
-        XCTAssertEqual(try git(["status", "--porcelain"], at: mac), " M .gitignore\n D gone.txt\n?? logs")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: mac + "/build/forced.txt"), "added there on purpose")
+        XCTAssertEqual(try git(["status", "--porcelain"], at: mac), " M .gitignore\n D build/gone.txt\n?? logs")
+    }
+
+    func testAFileOnlyThisMacLeavesOutStaysItsOwn() throws {
+        try write(".venv/\ntracked.txt\n", to: ".git/info/exclude")
+        try write("mine\n", to: ".venv/settings")
+        try write("mine\n", to: "tracked.txt")
+        try git(["add", "--force", "tracked.txt"], at: mac)
+        try git(["commit", "--quiet", "-m", "tracked, though left out on this Mac"], at: mac)
+        let sent = try CloudSnapshot.take(in: mac)
+        let machine = try machine(for: copy(of: mac))
+        try FileManager.default.removeItem(atPath: machine + "/tracked.txt")
+        try write("theirs\n", to: ".venv/pinned", at: machine)
+        try commit("two changes", at: machine)
+        for name in [".venv/settings", ".venv/more"] { try write("theirs\n", to: name, at: machine) }
+
+        try install(copy(of: machine), over: sent, in: mac)
+
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: mac + "/.venv").sorted(), ["pinned", "settings"], "with the one committed")
+        XCTAssertEqual(try String(contentsOfFile: mac + "/.venv/settings", encoding: .utf8), "mine\n")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: mac + "/tracked.txt"), "deleted there")
+        XCTAssertEqual(try git(["status", "--porcelain"], at: mac), "")
     }
 
     /// A machine gets an empty folder where a repository is nested, and gives back a tree without it.
@@ -254,7 +277,7 @@ final class CloudSnapshotCodeTests: XCTestCase {
         let sent = try CloudSnapshot.take(in: mac)
         let machine = try machine(for: copy(of: mac))
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: machine + "/tools"), [])
-        try Data("done\n".utf8).write(to: URL(fileURLWithPath: machine + "/notes.md"))
+        try write("done\n", to: "notes.md", at: machine)
 
         try install(copy(of: machine), over: sent, in: mac)
 
@@ -263,7 +286,7 @@ final class CloudSnapshotCodeTests: XCTestCase {
         XCTAssertEqual(try String(contentsOfFile: mac + "/tools/one.txt", encoding: .utf8), "one\n")
 
         let again = try CloudSnapshot.take(in: mac)
-        try Data("theirs\n".utf8).write(to: URL(fileURLWithPath: machine + "/tools/two.txt"))
+        try write("theirs\n", to: "tools/two.txt", at: machine)
         XCTAssertThrowsError(try install(copy(of: machine), over: again, in: mac)) {
             XCTAssertEqual($0.localizedDescription, "tools is a repository here, and files where the session was.")
         }
@@ -308,8 +331,8 @@ final class CloudSnapshotCodeTests: XCTestCase {
         try git(["commit", "--quiet", "--allow-empty", "-m", subject], at: folder ?? mac)
     }
 
-    private func write(_ text: String, to path: String) throws {
-        let url = URL(fileURLWithPath: mac + "/" + path)
+    private func write(_ text: String, to path: String, at folder: String? = nil) throws {
+        let url = URL(fileURLWithPath: (folder ?? mac) + "/" + path)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(text.utf8).write(to: url)
     }
