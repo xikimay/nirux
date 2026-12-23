@@ -29,21 +29,24 @@ extension CloudSnapshot {
             try showHiddenChanges(in: place.root, apart: apart)
             try git(["-c", "core.hooksPath=/dev/null", "-c", "core.splitIndex=false", "add", "--all", "--sparse"], in: place.root, environment: apart)
             let tree = try git(["write-tree"], in: place.root, environment: apart)
-            try requireNoLargeFile(from: origin.last, to: tree, in: place.root, apart: apart)
             // Why: git leaves out what a base's files hold only for a commit that descends from it, not for a tree alone.
             let tip = try git(
                 ["commit-tree", tree, "-p", head, "-m", "Nirux Cloud: the work in progress"], in: place.root, environment: apart.merging(identity) { $1 }
             )
+            try requireNoLargeFile(in: tip, root: place.root, apart: apart)
             let most = limit / 4 * 3
-            for base in [origin.left, origin.last].compactMap(\.self) {
+            let size = ByteCountFormatter.string(fromByteCount: Int64(most), countStyle: .file)
+            let tooMuch = Failure("What this branch adds to origin is too much to send: Nirux Cloud takes \(size) at most.")
+            func code(over base: String) throws -> Code {
                 let pack = try runWithin(
                     most, "/usr/bin/git", ["pack-objects", "--quiet", "--revs", "--thin", "--stdout"], in: place.root,
                     environment: apart, input: Data("\(tip)\n^\(base)\n".utf8), timeout: 120
                 )
-                if let pack { return Code(url: url, base: base, branch: place.branch, head: head, tree: tree, pack: pack) }
+                guard let pack else { throw tooMuch }
+                return Code(url: url, base: base, branch: place.branch, head: head, tree: tree, pack: pack)
             }
-            let size = ByteCountFormatter.string(fromByteCount: Int64(most), countStyle: .file)
-            throw Failure("What this branch adds to origin is too much to send: Nirux Cloud takes \(size) at most.")
+            if let left = origin.left, let code = try? code(over: left) { return code }
+            return try code(over: origin.last)
         }
     }
 
@@ -52,44 +55,56 @@ extension CloudSnapshot {
     static func receive(_ code: Code, over taken: Taken, sessionID: String, in cwd: String) throws -> (head: String, tree: String) {
         guard let head = taken.head else { throw Failure("This task went online as a folder.") }
         guard [code.base, code.head, code.tree].allSatisfy(isObjectID) else { throw Failure("The copy names no commit.") }
-        if (try? git(["cat-file", "-e", code.base + "^{commit}"], in: cwd)) == nil {
-            try git(["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", code.base], in: cwd, timeout: 600)
+        let root = try git(["rev-parse", "--show-toplevel"], in: cwd)
+        if (try? git(["cat-file", "-e", code.base + "^{commit}"], in: root)) == nil {
+            try git(["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", code.base], in: root, timeout: 600)
         }
-        try run("/usr/bin/git", ["index-pack", "--stdin", "--fix-thin", "--strict"], in: cwd, input: code.pack)
-        guard try git(["cat-file", "-t", code.head], in: cwd) == "commit", try git(["cat-file", "-t", code.tree], in: cwd) == "tree" else {
+        try run("/usr/bin/git", ["index-pack", "--stdin", "--fix-thin", "--strict"], in: root, input: code.pack)
+        guard try git(["cat-file", "-t", code.head], in: root) == "commit", try git(["cat-file", "-t", code.tree], in: root) == "tree" else {
             throw Failure("The copy names no commit.")
         }
-        try git(["update-ref", returnedRef(sessionID), code.head], in: cwd)
-        return try (installable(code.head, over: head, in: cwd), keepingIgnored(of: taken.content, in: code.tree, cwd: cwd))
+        try git(["update-ref", returnedRef(sessionID), code.head], in: root)
+        return try (installable(code.head, over: head, in: root), keepingHere(from: taken.content, in: code.tree, root: root))
     }
 
-    /// `tree` and the files of `sent` its .gitignore now leaves out: they may still be on the machine, and putting `tree` in place
-    /// would delete them here.
-    private static func keepingIgnored(of sent: String, in tree: String, cwd: String) throws -> String {
-        let sent = try entries(in: sent, cwd: cwd), returned = try entries(in: tree, cwd: cwd)
-        let missing = sent.keys.filter { returned[$0] == nil }
-        guard !missing.isEmpty else { return tree }
-        return try withScratchFolder { scratch in
-            try withIndex(in: cwd, seededFrom: tree) { index in
-                let rules = returned.keys.filter { ($0 as NSString).lastPathComponent == ".gitignore" }
-                try run("/usr/bin/git", ["checkout-index", "--prefix=\(scratch.path)/", "-z", "--stdin"], in: cwd, environment: index, input: lines(rules))
-                // Why: not `run`, for check-ignore exits 1 when it matches nothing.
-                guard let ignored = BoundedProcess.run(
-                    executableURL: URL(fileURLWithPath: "/usr/bin/git"), arguments: ["check-ignore", "--no-index", "-z", "--stdin"],
-                    currentDirectoryURL: URL(fileURLWithPath: cwd), environment: index.merging(["GIT_WORK_TREE": scratch.path]) { $1 },
-                    standardInput: lines(missing)
-                ), ignored.terminationStatus <= 1 else { throw Failure("Nirux couldn’t read the .gitignore that came back.") }
-                let kept = String(decoding: ignored.standardOutput, as: UTF8.self).split(separator: "\0").compactMap { path in
-                    sent[String(path)].map { "\($0)\t\(path)" }
+    /// `tree` and what only this checkout can speak for: the repositories nested in it, whose files never travel, and the files
+    /// of `sent` a .gitignore of `tree` now leaves out, which putting `tree` in place would delete.
+    private static func keepingHere(from sent: String, in tree: String, root: String) throws -> String {
+        let here = try entries(in: sent, cwd: root), returned = try entries(in: tree, cwd: root)
+        func isRepository(_ entry: String) -> Bool { entry.hasPrefix("160000") }
+        return try withIndex(in: root, seededFrom: tree) { index in
+            let ignored = try withScratchFolder { rules in
+                let apart = ["GIT_DIR": try git(["rev-parse", "--absolute-git-dir"], in: root), "GIT_WORK_TREE": rules.path]
+                let files = returned.keys.filter { ($0 as NSString).lastPathComponent == ".gitignore" }
+                try run("/usr/bin/git", ["checkout-index", "-z", "--stdin"], in: rules.path, environment: index.merging(apart) { $1 }, input: lines(files))
+                return try withIndex(in: root, seededFrom: sent) {
+                    // Why: unlike check-ignore, only the .gitignore files count, not what this Mac alone leaves out.
+                    let ignored = ["ls-files", "--cached", "--ignored", "--exclude-per-directory=.gitignore", "-z"]
+                    return try Set(values(in: run("/usr/bin/git", ignored, in: rules.path, environment: $0.merging(apart) { $1 })))
                 }
-                try run("/usr/bin/git", ["update-index", "-z", "--index-info"], in: cwd, environment: index, input: lines(kept))
-                return try git(["write-tree"], in: cwd, environment: index)
             }
+            let folders = Set(returned.keys.flatMap(parents))
+            func isFree(_ path: String) -> Bool { !folders.contains(path) && parents(of: path).allSatisfy { returned[$0] == nil } }
+            let kept = try here.filter { path, entry in
+                guard isRepository(entry) else { return returned[path] == nil && ignored.contains(path) && isFree(path) }
+                guard returned[path].map(isRepository) ?? isFree(path) else {
+                    throw Failure("\(path) is a repository here, and files where the session was.")
+                }
+                return true
+            }
+            try run("/usr/bin/git", ["update-index", "-z", "--index-info"], in: root, environment: index, input: lines(kept.map { "\($1)\t\($0)" }))
+            return try git(["write-tree"], in: root, environment: index)
         }
     }
 
-    /// As git reads them with `-z`.
+    /// "a/b/c" is in "a/b" and "a".
+    private static func parents(of path: String) -> [String] {
+        path.indices.filter { path[$0] == "/" }.map { String(path[..<$0]) }
+    }
+
+    // As git reads and writes them with `-z`.
     private static func lines(_ values: [String]) -> Data { Data(values.map { $0 + "\0" }.joined().utf8) }
+    private static func values(in output: Data) -> [String] { output.split(separator: 0).map { String(decoding: $0, as: UTF8.self) } }
 
     // MARK: - Reading
 
@@ -140,24 +155,24 @@ extension CloudSnapshot {
 
     /// Lets `git add` see the files the user told git to take as unchanged: `applyReturn` compares and replaces them too.
     private static func showHiddenChanges(in root: String, apart: [String: String]) throws {
-        let entries = try run("/usr/bin/git", ["ls-files", "-v", "-z"], in: root, environment: apart).split(separator: 0)
-        guard !entries.contains(where: { $0.first == UInt8(ascii: "M") }) else { throw Failure("Some files here have conflicts to settle.") }
-        let hidden = entries.filter { $0.first != UInt8(ascii: "H") }.map { $0.dropFirst(2) }.filter {
+        let entries = try values(in: run("/usr/bin/git", ["ls-files", "-v", "-z"], in: root, environment: apart))
+        guard !entries.contains(where: { $0.hasPrefix("M") }) else { throw Failure("Some files here have conflicts to settle.") }
+        let hidden = entries.filter { !$0.hasPrefix("H") }.map { String($0.dropFirst(2)) }.filter {
             var info = stat()
-            return lstat(root + "/" + String(decoding: $0, as: UTF8.self), &info) == 0
+            return lstat(root + "/" + $0, &info) == 0
         }
         guard !hidden.isEmpty else { return }
         for flag in ["--no-assume-unchanged", "--no-skip-worktree"] {
-            try run("/usr/bin/git", ["update-index", flag, "-z", "--stdin"], in: root, environment: apart, input: Data(hidden.joined(separator: [0])))
+            try run("/usr/bin/git", ["update-index", flag, "-z", "--stdin"], in: root, environment: apart, input: lines(hidden))
         }
     }
 
     /// Why: the pack would hold only the name of a file kept in Git LFS, whose contents nobody but this Mac has yet.
-    private static func requireNoLargeFile(from pushed: String, to tree: String, in root: String, apart: [String: String]) throws {
-        let changed = try run("/usr/bin/git", ["diff-tree", "-r", "-z", "--name-only", "--diff-filter=d", pushed, tree], in: root, environment: apart)
-        guard !changed.isEmpty else { return }
-        let filters = try run("/usr/bin/git", ["check-attr", "-z", "--stdin", "filter"], in: root, input: changed).split(separator: 0)
-        guard let value = stride(from: 2, to: filters.count, by: 3).first(where: { filters[$0].elementsEqual("lfs".utf8) }) else { return }
-        throw Failure("\(String(decoding: filters[value - 2], as: UTF8.self)) is kept in Git LFS and isn’t on origin yet.")
+    private static func requireNoLargeFile(in tip: String, root: String, apart: [String: String]) throws {
+        let new = try git(["rev-list", "--objects", "--filter=object:type=blob", tip, "--not", "--remotes=origin"], in: root, environment: apart)
+        let paths = new.split(separator: "\n").map { $0.split(separator: " ", maxSplits: 1) }.filter { $0.count == 2 }.map { String($0[1]) }
+        let filters = try values(in: run("/usr/bin/git", ["check-attr", "-z", "--stdin", "filter"], in: root, input: lines(paths)))
+        guard let value = stride(from: 2, to: filters.count, by: 3).first(where: { filters[$0] == "lfs" }) else { return }
+        throw Failure("\(filters[value - 2]) is kept in Git LFS and isn’t on origin yet.")
     }
 }

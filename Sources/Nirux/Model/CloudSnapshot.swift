@@ -606,29 +606,25 @@ enum CloudSnapshot {
         _ tool: String, _ arguments: [String], in cwd: String, environment: [String: String] = [:], input: Data? = nil,
         timeout: TimeInterval = 600
     ) throws -> Data {
-        guard let output = try runWithin(nil, tool, arguments, in: cwd, environment: environment, input: input, timeout: timeout) else {
-            throw Failure("\(name(tool, arguments)) didn’t finish.")
-        }
-        return output
+        try runWithin(.max, tool, arguments, in: cwd, environment: environment, input: input, timeout: timeout) ?? Data()
     }
 
-    /// Nil past `limit` bytes of output, or `timeout`.
+    /// Nil past `limit` bytes of output.
     static func runWithin(
-        _ limit: Int?, _ tool: String, _ arguments: [String], in cwd: String, environment: [String: String] = [:], input: Data? = nil,
+        _ limit: Int, _ tool: String, _ arguments: [String], in cwd: String, environment: [String: String] = [:], input: Data? = nil,
         timeout: TimeInterval = 600
     ) throws -> Data? {
-        guard let result = BoundedProcess.run(
+        let name = (tool as NSString).lastPathComponent + " " + (arguments.first ?? "")
+        let result = BoundedProcess.execute(
             executableURL: URL(fileURLWithPath: tool), arguments: arguments, currentDirectoryURL: URL(fileURLWithPath: cwd),
-            environment: environment, standardInput: input, timeout: timeout, captureStandardError: true, maxStandardOutputBytes: limit
-        ) else { return nil }
-        guard result.terminationStatus == 0 else {
+            environment: .inherited(adding: environment), standardInput: input, timeout: timeout, captureStandardError: true, maxStandardOutputBytes: limit
+        )
+        if result?.stop == .outputLimit { return nil }
+        guard let result, let status = result.terminationStatus else { throw Failure("\(name) didn’t finish.") }
+        guard status == 0 else {
             let reason = String(decoding: result.standardError, as: UTF8.self).firstLine
-            throw Failure("\(name(tool, arguments)) failed" + (reason.map { ": \($0)" } ?? "."))
+            throw Failure("\(name) failed" + (reason.map { ": \($0)" } ?? "."))
         }
         return result.standardOutput
-    }
-
-    private static func name(_ tool: String, _ arguments: [String]) -> String {
-        (tool as NSString).lastPathComponent + " " + (arguments.first ?? "")
     }
 }
