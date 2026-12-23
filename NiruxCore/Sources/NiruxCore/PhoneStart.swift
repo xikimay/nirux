@@ -168,15 +168,19 @@ extension NiruxCloud.StartListing {
             ID(destination) == id && host(of: destination)?.takes(destination) == true
         }
 
-        /// `previous` moved to this space, on the same host and with the same agent where it can.
-        /// The place picked in this space stays, taken by that host or not: only a person picks another.
+        /// This space's usual place, on the same host and with the same agent as `previous`; its own place where that is this space's.
+        /// Not always one this takes: only a person picks another host or place.
         public func destination(keeping previous: PhoneStart.Destination? = nil) -> PhoneStart.Destination? {
-            guard let host = previous.flatMap(host(of:)) ?? hosts.first, let first = host.agents.first else { return nil }
             let kept = previous.flatMap { ID($0) == id ? $0 : nil }
-            return .init(
-                source: source, space: space.id, place: kept.map(\.place) ?? host.places.first?.id,
-                agent: previous.flatMap { host.agents.contains($0.agent) ? $0.agent : nil } ?? first, machine: host.id.machine
-            )
+            let machine = previous.map(\.machine) ?? hosts.first?.id.machine
+            let agents = hosts.first { $0.id == Host.ID(machine) }?.agents ?? []
+            let same = previous.flatMap { agents.isEmpty || agents.contains($0.agent) ? $0.agent : nil }
+            return (same ?? agents.first).map {
+                .init(
+                    source: source, space: space.id, place: kept.map(\.place) ?? space.places.first?.id,
+                    agent: $0, machine: machine
+                )
+            }
         }
     }
 

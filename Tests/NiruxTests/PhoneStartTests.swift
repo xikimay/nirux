@@ -179,11 +179,37 @@ final class PhoneStartTests: XCTestCase {
         await list.load()
         XCTAssertEqual(list.spareMachine, "box")
         let option = try XCTUnwrap(list.starts.listing?.options.first)
-        list.notes.value.start?.destination = option.destination(keeping: list.start?.destination)
+        list.notes.value.start?.destination = option.destination(keeping: list.start?.destination?.with(\.machine, "m1"))
         await list.startSession()
         XCTAssertEqual(list.startedTask, "task_1", "at once")
         let machines = await server.machines
         XCTAssertEqual(machines, ["m1"])
+    }
+
+    func testARequestWrittenBeforeTheListingNeverMovesToAMachine() async throws {
+        await server.set { $0.hasMachine = true }
+        let list = try launch()
+        list.notes.value.start = PhoneStart()
+        list.writeStart("Renew the invoices")
+        XCTAssertNil(list.start?.destination)
+        await list.loadStarts()
+        await server.set { $0.active = false }
+        await list.loadStarts()
+        XCTAssertNil(list.startOption())
+        await list.startSession()
+        XCTAssertFalse(list.start?.isOut == true)
+        let machines = await server.machines
+        XCTAssertEqual(machines, [])
+    }
+
+    func testARepositoryOnlyTheMacHasNeverTurnsIntoANewFolder() async throws {
+        await server.set { $0.hasMachine = true; $0.active = false; $0.places = ["notes"] }
+        let list = try await ready()
+        XCTAssertEqual(list.startChoice()?.destination.place, "notes")
+        XCTAssertNil(list.startOption())
+        await server.set { $0.active = true }
+        await list.loadStarts()
+        XCTAssertEqual(list.start?.destination, .init(source: "mac", space: "studio", place: "notes", agent: .claude), "its Mac is back")
     }
 
     func testASessionIsAwayOnceItsMachineIsNotHeard() async throws {
@@ -199,6 +225,8 @@ final class PhoneStartTests: XCTestCase {
             XCTAssertEqual(session.machine?.name, "box")
             XCTAssertEqual(list.activity(session), expected, "\(heard) \(status)")
         }
+        let thread = ThreadState(owner: .cloud, status: .stopped, waits: [], dialogOnMac: false, isAway: true) { $0.answered }
+        XCTAssertEqual(thread.activity, .stopped, "its journal is newer than the list")
     }
 
     func testAMachineThatRefusesSaysWhyAndKeepsTheWords() async throws {

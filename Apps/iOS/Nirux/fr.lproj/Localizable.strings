@@ -325,6 +325,7 @@
 "New Folder" = "Nouveau dossier";
 "Runs on %@ (%@), in a fresh copy of %@: what you haven’t pushed isn’t there." = "Sur %1$@ (%2$@), dans une copie neuve de %3$@ : ce que tu n’as pas poussé n’y est pas.";
 "Runs on %@ (%@), in a new folder." = "Sur %1$@ (%2$@), dans un nouveau dossier.";
+"%@ is only on %@: %@ has no address to copy it from. Choose another repository, or a new folder." = "%1$@ est seulement sur %2$@ : %3$@ n’a pas d’adresse d’où le copier. Choisis un autre dépôt, ou un nouveau dossier.";
 "Only on %@: %@." = "Seulement sur %1$@ : %2$@.";
 "%@ can’t be reached. Choose where to run the session, or wake the Mac. Your request stays on this iPhone." = "%@ est injoignable. Choisis où lancer la session, ou réveille le Mac. Ta demande reste sur cet iPhone.";
 "%@ can’t be reached. Check that it is on." = "%@ est injoignable. Vérifie que la machine est allumée.";

@@ -77,10 +77,16 @@ struct NewSession: View {
             if let failure = list.starts.failure {
                 notice(Text(failure), "wifi.exclamationmark", warns: true)
             } else if let listing = list.starts.listing {
-                let obstacles = listing.obstacles(to: start.destination)
-                ForEach(obstacles, id: \.self) { obstacle($0, listing.options.contains { $0.id == start.destination.map(NiruxCloud.StartListing.Option.ID.init) }) }
-                if obstacles.isEmpty, start.destination != nil, list.startOption() == nil {
-                    notice(Text("What you picked is no longer offered. Choose again."), "arrow.triangle.branch", warns: true)
+                let choice = list.startChoice(), picked = choice?.destination ?? start.destination
+                let obstacles = listing.obstacles(to: picked)
+                ForEach(obstacles, id: \.self) { obstacle($0, choice != nil) }
+                if obstacles.isEmpty, let picked, list.startOption() == nil {
+                    if let option = choice?.option, let host = option.host(of: picked), let place = option.space.places.first(where: { $0.id == picked.place }) {
+                        notice(Text("\(place.name) is only on \(option.mac): \(host.name) has no address to copy it from. Choose another repository, or a new folder."),
+                               "arrow.triangle.branch")
+                    } else {
+                        notice(Text("What you picked is no longer offered. Choose again."), "arrow.triangle.branch", warns: true)
+                    }
                 }
             } else {
                 ProgressView().frame(maxWidth: .infinity)
@@ -130,10 +136,8 @@ struct NewSession: View {
     @ViewBuilder private var destination: some View {
         let options = list.starts.listing?.options ?? []
         if !options.isEmpty {
-            let saved = list.start?.destination
-            let offered = list.startOption()
-            let option = offered ?? saved.flatMap { saved in options.first { $0.id == .init(saved) } }
-            let picked = offered?.destination(keeping: saved) ?? saved
+            let choice = list.startChoice()
+            let option = choice?.option, picked = choice?.destination ?? list.start?.destination
             let host = picked.flatMap { option?.host(of: $0) }
             let manyMacs = Set(options.map(\.source)).count > 1
             Section {
@@ -186,7 +190,7 @@ struct NewSession: View {
                 } else if let place = host.places.first(where: { $0.id == picked.place })?.name {
                     Text("Runs on \(host.name) (\(system)), in a fresh copy of \(place): what you haven’t pushed isn’t there.")
                 }
-                let left = option.space.places.filter { !host.places.contains($0) }.map(\.name)
+                let left = option.space.places.filter { $0.id != picked.place && !host.places.contains($0) }.map(\.name)
                 if !left.isEmpty { Text("Only on \(option.mac): \(left.formatted()).") }
             } else {
                 Text("Runs on \(host.name), with the permissions sessions have there.")

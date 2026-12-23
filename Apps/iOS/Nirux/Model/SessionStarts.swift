@@ -75,6 +75,7 @@ extension TaskList {
             let answered = start?.receipt?.id
             let listing = try await callStarts(activation) { try await $0.starts() }
             (starts.listing, starts.readAt, starts.failure) = (listing, .now, nil)
+            settleStart()
             if let receipt = listing.starts.first(where: { $0.id == start?.request?.id }) {
                 hear(receipt)
             } else if let answered, answered == start?.request?.id {
@@ -92,26 +93,37 @@ extension TaskList {
         if start?.receipt != before { starts.problem = nil }
     }
 
-    /// Where the request goes: what was picked while all of it is still offered, else the space on screen or the only one.
-    func startOption() -> NiruxCloud.StartListing.Option? {
+    /// The space of the request, the one on screen or the only one when none is picked, and where the request goes there.
+    func startChoice() -> (option: NiruxCloud.StartListing.Option, destination: PhoneStart.Destination)? {
         let options = starts.listing?.options ?? []
-        if let picked = start?.destination { return options.first { $0.takes(picked) } }
+        if let picked = start?.destination { return options.first { $0.id == .init(picked) }.map { ($0, picked) } }
         let shown = options.filter { $0.space.id == shownSpace?.id }
         let near = shown.isEmpty ? options : shown
         // Why: two Macs' General spaces share an id; the awake one is the one in use.
-        return [near.filter { $0.hosts.first?.id == .mac }, near].first { $0.count == 1 }?.first
+        let option = [near.filter { $0.hosts.first?.id == .mac }, near].first { $0.count == 1 }?.first
+        return option.flatMap { option in option.destination().map { (option, $0) } }
+    }
+
+    /// That space, once all of the choice is offered.
+    func startOption() -> NiruxCloud.StartListing.Option? {
+        startChoice().flatMap { $0.option.takes($0.destination) ? $0.option : nil }
     }
 
     /// The first words settle where they go: a later offer never moves them.
     func writeStart(_ text: String) {
-        if start?.destination == nil { notes.value.start?.destination = startOption()?.destination() }
         notes.value.start?.text = text
+        settleStart()
+    }
+
+    private func settleStart() {
+        guard let start, start.destination == nil, !start.text.isEmpty, startOption() != nil else { return }
+        notes.value.start?.destination = startChoice()?.destination
     }
 
     /// On disk before it goes: a relaunch sends the same one again.
     func startSession() async {
-        guard !starts.isSending, var asked = start, let option = startOption() else { return }
-        asked.destination = option.destination(keeping: asked.destination)
+        guard !starts.isSending, var asked = start, startOption() != nil else { return }
+        asked.destination = startChoice()?.destination
         guard asked.ask(id: UUID()) else { return }
         let saved = notes.commit {
             $0.start = asked
