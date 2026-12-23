@@ -307,6 +307,10 @@
 "%@ didn’t answer: check the address and the network, and that the server runs." = "%@ n’a pas répondu : vérifie l’adresse, le réseau et que le serveur tourne.";
 "The secure connection to %@ failed: %@" = "La connexion sécurisée à %1$@ a échoué : %2$@";
 
+"Your Mac" = "Ton Mac";
+"%@ is away. Its agents come back once it’s awake with Nirux open." = "%@ est absent. Ses agents reviennent dès qu’il est réveillé avec Nirux ouvert.";
+"%@ has been away since %@. Its agents come back once it’s awake with Nirux open." = "%1$@ est absent depuis %2$@. Ses agents reviennent dès qu’il est réveillé avec Nirux ouvert.";
+
 "New Session" = "Nouvelle session";
 "Request in progress" = "Demande en cours";
 "Nothing started" = "Rien n’a été lancé";

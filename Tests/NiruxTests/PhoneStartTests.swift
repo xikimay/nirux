@@ -83,6 +83,36 @@ final class PhoneStartTests: XCTestCase {
         XCTAssertEqual(Set(sent).count, 2)
     }
 
+    func testAMacIsAwayOnlyOnceNothingIsHeardFromIt() async throws {
+        let studio = AwayMac(name: "Studio Mac", since: Date(timeIntervalSince1970: 1_797_685_200))
+        let unnamed = AwayMac(name: nil, since: nil)
+        let agent = #"{"source":"mac","id":"w1","title":"Iris","space":{"id":"studio","name":"Studio","order":0}}"#
+        let silent = #"{"tasks":[],"agents":[],"complete":false}"#
+        let quiet = #"{"tasks":[],"agents":[]}"#
+        let cases: [(String, @Sendable (inout StartServer.Setup) -> Void, AwayMac?)] = [
+            ("a Mac that answers", { $0.listing = quiet }, nil),
+            ("asleep, with agents", { $0.active = false; $0.listing = silent }, studio),
+            ("asleep, without agents", { $0.active = false; $0.listing = quiet }, studio),
+            ("starts just stopped answering", { $0.active = false; $0.listing = #"{"tasks":[],"agents":[\#(agent)]}"# }, nil),
+            ("switch off, awake or without agents", { $0.active = false; $0.on = false; $0.listing = quiet }, nil),
+            ("switch off, asleep", { $0.active = false; $0.on = false; $0.listing = silent }, unnamed),
+            ("a server without starts", { $0.supports = false; $0.listing = silent }, unnamed),
+            ("one of two asleep", { $0.listing = silent }, nil),
+            ("no list", { $0.active = false; $0.listing = nil }, nil)
+        ]
+        for (name, change, expected) in cases {
+            await server.set { setup in
+                setup = .init()
+                change(&setup)
+            }
+            let list = try launch()
+            await list.load()
+            XCTAssertNil(list.awayMac, "\(name): the starts aren't read yet")
+            await list.loadStarts()
+            XCTAssertEqual(list.awayMac, expected, name)
+        }
+    }
+
     func testAnUncertainStartIsNeverSentAgain() async throws {
         let list = try await ready()
         await list.startSession()
@@ -210,6 +240,9 @@ private actor StartServer {
         var hidesReceipts = false
         var drops = false
         var spaces = ["studio"]
+        var on = true
+        /// The answer to GET /tasks; none: the server fails.
+        var listing: String?
     }
 
     private var setup = Setup()
@@ -233,6 +266,10 @@ private actor StartServer {
         func reply(_ object: Any, _ status: Int = 200) throws -> (Data, URLResponse) {
             (try JSONSerialization.data(withJSONObject: object), HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
         }
+        if url.path == "/tasks" {
+            guard let listing = setup.listing else { throw URLError(.timedOut) }
+            return (Data(listing.utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
         guard url.path == "/starts" else { return try reply(["version": 7, "macStartsV1": setup.supports] as [String: Any]) }
         guard request.httpMethod == "POST" else {
             if setup.drops { throw URLError(.cancelled) }
@@ -240,7 +277,7 @@ private actor StartServer {
             let spaces = setup.spaces.map { ["id": $0, "name": $0, "order": 0, "places": places, "agents": ["claude"]] as [String: Any] }
             let macs = setup.macs.map { source -> [String: Any] in [
                 "source": source, "active": setup.active, "seenAt": "2026-12-19T13:00:00.000Z",
-                "offer": ["on": true, "name": "Studio Mac", "spaces": spaces] as [String: Any]
+                "offer": (setup.on ? ["on": true, "name": "Studio Mac", "spaces": spaces] : ["on": false, "name": "Studio Mac"]) as [String: Any]
             ] }
             return try reply(["macs": macs, "starts": setup.hidesReceipts ? [] : receipts.keys.map(receipt)])
         }

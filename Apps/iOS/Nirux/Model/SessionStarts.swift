@@ -10,7 +10,21 @@ struct SessionStarts {
     fileprivate(set) var isSending = false
 }
 
+/// A Mac nobody hears: asleep, offline or without Nirux open.
+struct AwayMac: Equatable {
+    let name: String?
+    let since: Date?
+}
+
 extension TaskList {
+    /// Nil while a Mac answers, or while nothing says that none does.
+    var awayMac: AwayMac? {
+        guard loaded, listed == landed, macs != .heard, starts.listing != nil || starts.failure != nil else { return nil }
+        if let away = starts.listing?.away { return AwayMac(name: away.offer.name, since: away.heardAt) }
+        guard macs == .silent, starts.listing?.macs.contains(where: \.active) != true else { return nil }
+        return AwayMac(name: nil, since: nil)
+    }
+
     /// The request, once the server takes them.
     var start: PhoneStart? { notes.value.start }
 

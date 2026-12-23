@@ -128,6 +128,13 @@ struct NiruxCloudStartTests {
         #expect(none.obstacles(to: nil) == [.off(mac: "Mini"), .away(mac: "Air"), .nothingShared(mac: "Pro")])
         #expect(try await listing().obstacles(to: nil) == [.noMac])
 
+        #expect(found.away == nil && none.away == nil)
+        let asleep = try await listing(
+            mac("b", false, #"{"on":false,"name":"Mini"}"#), mac("c", false, #"{"on":true,"name":"Air","spaces":[\#(space)]}"#)
+        )
+        #expect(asleep.away?.source == "c", "the silence of a Mac whose switch is off says nothing")
+        #expect(asleep.away?.heardAt == Date(timeIntervalSince1970: 1_797_685_200))
+
         let option = try #require(found.options.first)
         let first = PhoneStart.Destination(source: "a", space: "s1", place: "p1", agent: .claude)
         #expect(option.destination() == first)

@@ -121,6 +121,12 @@ extension NiruxCloud.StartListing {
         }
     }
 
+    /// The Mac heard from last, once none answers.
+    public var away: Mac? {
+        // Why: a Mac whose switch is off is heard from once an hour, so its silence says nothing.
+        macs.contains(where: \.active) ? nil : macs.first(where: \.offer.on)
+    }
+
     /// Why a Mac takes nothing.
     public enum Obstacle: Hashable, Sendable {
         case noMac

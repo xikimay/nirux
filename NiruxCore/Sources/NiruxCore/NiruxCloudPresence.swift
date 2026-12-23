@@ -108,6 +108,10 @@ extension NiruxCloudClient {
         public let tasks: [NiruxCloud.TaskSummary]
         public let agents: [NiruxCloud.AgentPresence]
         public let complete: Bool
+        public let macs: Macs
+
+        /// What the server says of the Macs whose agents it holds.
+        public enum Macs: Sendable { case heard, silent, unknown }
 
         enum CodingKeys: CodingKey { case tasks, agents, complete }
 
@@ -119,11 +123,14 @@ extension NiruxCloudClient {
                 rows = try fields.decode(Rows.self, forKey: .tasks)
                 let profiles = try fields.decode([Readable<NiruxCloud.AgentPresence>].self, forKey: .agents)
                 agents = profiles.compactMap(\.value)
-                all = try fields.decodeIfPresent(Bool.self, forKey: .complete) != false && agents.count == profiles.count
+                let told = try fields.decodeIfPresent(Bool.self, forKey: .complete) != false
+                all = told && agents.count == profiles.count
+                macs = profiles.isEmpty ? (told ? .unknown : .silent) : .heard
             } else {
                 rows = try Rows(from: decoder)
                 agents = []
                 all = true
+                macs = .unknown
             }
             tasks = rows.compactMap(\.value)
             complete = all && tasks.count == rows.count
