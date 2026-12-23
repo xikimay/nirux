@@ -83,7 +83,13 @@ final class PhoneStartTests: XCTestCase {
         XCTAssertEqual(Set(sent).count, 2)
     }
 
-    func testTheHomeSaysWhichMacItsMissingAgentsAreOn() async throws {
+    func testTheHomeSaysWhichMacItsAgentsAreOnOnceNoneIsHeard() async throws {
+        @Sendable func away(source: String) -> String {
+            #"""
+            {"source":"\#(source)","id":"w1","title":"Iris","space":{"id":"studio","name":"Studio","order":0},
+            "away":true,"seenAt":"2026-12-19T13:00:00.000Z"}
+            """#
+        }
         let studio = AwayMac.named("Studio Mac", since: Date(timeIntervalSince1970: 1_797_685_200))
         let cases: [(String, @Sendable (inout StartServer.Setup) -> Void, AwayMac?)] = [
             ("asleep", { _ in }, studio),
@@ -93,7 +99,16 @@ final class PhoneStartTests: XCTestCase {
             ("two Macs", { $0.macs = ["mac", "other"] }, .unnamed),
             ("switch off", { $0.on = false }, .unnamed),
             ("no Mac heard for 30 days", { $0.macs = [] }, .unnamed),
-            ("a server without starts", { $0.supports = false }, .unnamed)
+            ("a server without starts", { $0.supports = false }, .unnamed),
+            ("two Macs, their agents kept", {
+                $0.macs = ["mac", "other"]
+                $0.listing = #"{"tasks":[],"agents":[\#(away(source: "other"))]}"#
+            }, studio),
+            ("back awake, its agents not told yet", {
+                $0.active = true
+                $0.listing = #"{"tasks":[],"agents":[\#(away(source: "mac"))]}"#
+            }, nil),
+            ("a Mac without starts, its agents kept", { $0.listing = #"{"tasks":[],"agents":[\#(away(source: "old"))]}"# }, .unnamed)
         ]
         for (name, change, expected) in cases {
             await server.set { setup in
@@ -130,6 +145,24 @@ final class PhoneStartTests: XCTestCase {
         await server.set { $0.listing = nil }
         await list.load()
         XCTAssertNil(list.awayMac)
+    }
+
+    func testAnOldReadingDoesNotKeepAMacAwake() async throws {
+        await server.set {
+            $0 = .init(active: true, listing: #"""
+            {"tasks":[],"agents":[{"source":"mac","id":"w1","title":"Iris","space":{"id":"studio","name":"Studio","order":0},
+            "away":true,"seenAt":"2026-12-19T13:00:00.000Z"}]}
+            """#)
+        }
+        let list = try launch()
+        await list.load()
+        await list.loadStarts()
+        XCTAssertNil(list.awayMac)
+        await server.set { $0.drops = true }
+        await list.loadStarts()
+        XCTAssertNil(list.awayMac, "one failure doesn't undo a reading of this minute")
+        list.readAt? += 3600
+        XCTAssertEqual(list.awayMac, .named("Studio Mac", since: Date(timeIntervalSince1970: 1_797_685_200)))
     }
 
     func testAnUncertainStartIsNeverSentAgain() async throws {

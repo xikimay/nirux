@@ -61,7 +61,7 @@ struct TaskView: View {
             owner: task.owner, status: live.status ?? TaskList.status(task), waits: task.requiresLeadAccess
                 ? live.digest.current.filter { ($0 == live.digest.question && list.destination(task.id) != nil) || $0.answered } : live.digest.current,
             target: list.destination(task.id), selection: selection, dialogOnMac: live.hasTerminalDialog(in: list),
-            suggests: { list.suggests($0, in: task) }
+            isAway: list.isAway(task), suggests: { list.suggests($0, in: task) }
         ) {
             list.isAnswered($0, in: task)
         }
