@@ -134,6 +134,8 @@ final class SidebarView: NSView {
     /// (`showInactiveSection`).
     var onShowArchived: (() -> Void)?
     var onOpenProduct: (() -> Void)?
+    var onOpenProductPulls: ((String) -> Void)?
+    var productWarnings: [SidebarPullWarnings.Row] = []
     /// The rail's Board.
     var onOpenBoard: (() -> Void)?
     /// A click on an amber rail icon: (task id, its icon). True when the
@@ -205,6 +207,16 @@ final class SidebarView: NSView {
     /// Called synchronously while the preview is still attached to its window.
     var onOpenTaskThread: ((_ workspaceID: String, _ card: TaskPreviewCard) -> Void)?
     var lastInfos: [WorkspaceInfo] = []
+    private var openBlockID: String?
+
+    func toggleBlock(_ id: String) {
+        openBlockID = openBlockID == id ? nil : id
+        renderNow()
+        if openBlockID != nil, let frame = builtRows().first(where: { $0.id == id })?.frame {
+            scrollToRow(frame)
+        }
+    }
+
     /// The space's day plan while it is on (SidebarView+Plan).
     var plan: Plan? {
         didSet { if plan == nil { finishComposing() } }
@@ -430,8 +442,15 @@ final class SidebarView: NSView {
 
     static let accentColor: NSColor = Theme.SidebarColor.accent
 
+    let shortcuts = SidebarShortcuts()
     /// Scrollable container for the cards.
     let contentScrollView = SidebarScrollView()
+    // A constant viewport keeps the same document point under the pointer as shortcuts change.
+    var listFrame: NSRect {
+        var frame = bounds
+        if isExpanded { frame.size.height = max(0, frame.height - SidebarShortcuts.height) }
+        return frame
+    }
     let contentDocumentView = NSView()
     /// The width the rows were last laid out at: what the clip shows. A
     /// legacy scroller (the Mac's "Show scroll bars: Always", or a mouse)
@@ -466,10 +485,16 @@ final class SidebarView: NSView {
         contentScrollView.onScrollerStyleChange = { [weak self] in self?.updateScrollerVisibility() }
         updateScrollerVisibility()
         addSubview(contentScrollView)
+        addSubview(shortcuts)
+        shortcuts.onCoverageChange = { [weak self] in self?.listScrolled() }
+        shortcuts.onReveal = { [weak self] in self?.revealActiveRow() }
+        contentScrollView.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(listScrolled), name: NSView.boundsDidChangeNotification, object: contentScrollView.contentView
+        )
         wireIconRail()
         NotificationCenter.default.addObserver(self, selector: #selector(taskPreviewWindowResigned(_:)),
                                                name: NSWindow.didResignKeyNotification, object: nil)
-        observeScrollingForApprovalArming()
         contentScrollView.onScrollWheel = { [weak self] in self?.notePointer(.scroll) }
     }
 
@@ -485,11 +510,16 @@ final class SidebarView: NSView {
         super.viewWillMove(toWindow: newWindow)
     }
 
+    @objc private func listScrolled() {
+        restartApprovalArming()
+        updateShortcuts()
+    }
+
     override func layout() {
         super.layout()
-        if contentScrollView.frame != bounds {
+        if contentScrollView.frame != listFrame {
             isTilingScrollView = true
-            contentScrollView.frame = bounds
+            contentScrollView.frame = listFrame
             isTilingScrollView = false
         }
         guard isRebuildAsked || bounds.size != lastLayoutSize else { return }
@@ -500,10 +530,11 @@ final class SidebarView: NSView {
     /// goes: the rail scrolls by itself, without scrollers.
     func updateScrollerVisibility() {
         contentScrollView.isHidden = !isExpanded
-        // The list takes the whole sidebar, laid out or not yet.
-        if contentScrollView.frame != bounds {
+        shortcuts.isHidden = !isExpanded
+        if !isExpanded { shortcuts.closeRequests() }
+        if contentScrollView.frame != listFrame {
             isTilingScrollView = true
-            contentScrollView.frame = bounds
+            contentScrollView.frame = listFrame
             isTilingScrollView = false
         }
         let shows = isExpanded
@@ -517,7 +548,7 @@ final class SidebarView: NSView {
     /// Mac's "Show scroll bars" setting changed, or a mouse came): they
     /// take the width it leaves.
     @objc private func clipResized() {
-        guard !isTilingScrollView, contentScrollView.frame.size == bounds.size,
+        guard !isTilingScrollView, contentScrollView.frame.size == listFrame.size,
               contentScrollView.contentSize.width != listWidth else { return }
         isRebuildAsked = true
         needsLayout = true
@@ -534,6 +565,9 @@ final class SidebarView: NSView {
             isInactiveSectionCollapsed = true
             // Another space's list, or none: nothing to bring into view.
             revealsInactiveSectionOnNextBuild = false
+        }
+        if let id = openBlockID, spaceChanged || workspaces.first(where: { $0.id == id })?.rowSummary.mark != .blocked {
+            openBlockID = nil
         }
         let spacesChanged = profiles != lastProfiles
         // Before the rows change: what happened to them, in the same space.
@@ -708,10 +742,12 @@ final class SidebarView: NSView {
         hasher.combine(lastProfiles)
         hasher.combine(lastInfos)
         hasher.combine(isExpanded)
+        hasher.combine(openBlockID)
         hasher.combine(isInactiveSectionCollapsed)
         hasher.combine(onboardingChecklist)
         // The rail draws no card.
         if isExpanded {
+            hasher.combine(productWarnings)
             hasher.combine(catchUp)
             hasher.combine(plan)
             hasher.combine(featureFold)
@@ -778,7 +814,11 @@ final class SidebarView: NSView {
     }
 
     var displayedWorkspaceInfos: [WorkspaceInfo] {
-        lastInfos.filter { !$0.isInactive } + lastInfos.filter { $0.isInactive }
+        var rows = lastInfos.filter { !$0.isInactive } + lastInfos.filter { $0.isInactive }
+        if let openBlockID, let index = rows.firstIndex(where: { $0.id == openBlockID }) {
+            rows[index].showsBlocker = true
+        }
+        return rows
     }
 
     /// The space's Lead, above the Tasks header (docs/design/spaces.md).
@@ -957,10 +997,13 @@ final class SidebarView: NSView {
         return hitAreas.first { $0.frame.contains(point) }
     }
 
-    /// Whether a point of the list's document is in view.
-    func isShown(_ point: NSPoint) -> Bool {
-        contentScrollView.documentVisibleRect.contains(point)
+    var visibleList: NSRect {
+        var visible = contentScrollView.documentVisibleRect
+        visible.size.height = max(0, visible.height - shortcuts.coveredHeight)
+        return visible
     }
+
+    func isShown(_ point: NSPoint) -> Bool { visibleList.contains(point) }
 
     private func handleHit(_ region: SidebarHitRegion, event: NSEvent) {
         switch region {
@@ -1032,6 +1075,9 @@ final class SidebarView: NSView {
             } else if url.hasPrefix(Self.moveToFeatureActionPrefix) {
                 featureMenu(moving: String(url.dropFirst(Self.moveToFeatureActionPrefix.count)))
                     .popUp(positioning: nil, at: convert(event.locationInWindow, from: nil), in: self)
+            } else if url.hasPrefix(Self.blockPrefix) {
+                lastButtonActionAt = event.timestamp
+                toggleBlock(String(url.dropFirst(Self.blockPrefix.count)))
             } else if url.hasPrefix(Self.sessionPullsPrefix) {
                 let id = String(url.dropFirst(Self.sessionPullsPrefix.count))
                 openSessionPulls(id)
@@ -1473,6 +1519,7 @@ final class SidebarView: NSView {
         if let index = currentIndex(ofWorkspace: id) { onWorkspaceAction?(.sessionPullRequests, index) }
     }
 
+    static let blockPrefix = "action:show-block:"
     static let sessionPullsPrefix = "action:session-pulls:"
 
     static func prFeedbackActionURL(workspaceID: String) -> String {

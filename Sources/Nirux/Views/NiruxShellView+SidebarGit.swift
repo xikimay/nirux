@@ -148,17 +148,18 @@ extension NiruxShellView {
                 weekTokens: usageMonitor?.report?.week.spaces[profile.id]?.weightedTokens
             )
         }
+        sidebar.productWarnings = SidebarPullWarnings.rows(productPulls[activeProfileID]?.tasks ?? [], infos: infos, at: date)
         sidebar.catchUp = sidebarCatchUp(infos: infos)
         sidebar.navigation = sidebarNavigation
         sidebar.showPlan(reading, inSpace: activeProfileID)
         refreshLeadIsland(plan: reading?.saved)
+        // The sidebar includes the wait on screen. Only ⌘J and its inbox skip it.
+        let requested = Self.requestedAgents(in: waitingQueue(snapshot: snapshot, now: now), onScreen: nil)
+        let requests = waitingRequests(requested, approvalHolds: approvalHolds, foregroundProcesses: foregroundProcesses)
+        let onScreen = activeWorkspace.flatMap { $0.columns[safe: $0.focusedIndex] }?.id
+        requestsState.requests = requests.filter { $0.columnID != onScreen }
+        sidebar.shortcuts.show(requests)
         sidebar.update(profiles: profileInfos, workspaces: infos)
-        // The requests: what ⌘J would visit, through ⌘J's own queue, that
-        // waits for the user's answer; the command bar counts them.
-        let requested = Self.requestedAgents(
-            in: waitingQueue(snapshot: snapshot, now: now), onScreen: activeWorkspace.flatMap { $0.columns[safe: $0.focusedIndex] }?.id
-        )
-        requestsState.requests = waitingRequests(requested, approvalHolds: approvalHolds, foregroundProcesses: foregroundProcesses)
         updateCommandBar(task: infos.first { $0.index == activeWSIndex }, waitingCount: requestsState.requests.count)
         refreshRequestPanels()
         // A rename or a repository added changes what an empty space says.

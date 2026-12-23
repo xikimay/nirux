@@ -195,6 +195,19 @@ struct SidebarCardLayout {
     }
     /// Its last wake's turn is over and its row wasn't opened since: a dot after its name.
     let showsNewDot: Bool
+    @MainActor struct Block {
+        let text: NSAttributedString
+        let textHeight: CGFloat
+        let height: CGFloat
+
+        init(_ cause: String, width: CGFloat, active: Bool) {
+            text = NSAttributedString(string: cause, attributes: [.font: Theme.Font.body, .foregroundColor: Theme.Color.textPrimary])
+            textHeight = SidebarWrappedText.height(text, width: width, lineHeight: Metrics.statusRowHeight, maxLines: .max)
+            height = textHeight + Theme.Space.sm * 3 + (active ? 0 : 26)
+        }
+    }
+
+    let block: Block?
     let statusBelowStep: Bool
     let statusLineLimit: Int
     let statusLineCount: Int
@@ -211,9 +224,10 @@ struct SidebarCardLayout {
     private static func pullLink(_ workspace: WorkspaceInfo) -> SidebarCardLink? {
         guard let summary = workspace.pullSummary else { return nil }
         let count = summary.count == 1 ? "1 PR" : "\(summary.count) PRs"
-        let reference = summary.references.first ?? count
+        let reference = summary.currentIssue?.reference ?? summary.otherIssue?.reference ?? summary.references.first ?? count
         let extra = summary.references.count > 1 ? " +\(summary.references.count - 1)" : ""
-        let issue = summary.otherIssue.map { "Other PR · " + (summary.cached ? "Last known · " : "") + $0.label }
+        let issue = summary.currentIssue.map { "Current PR · " + $0.label }
+            ?? summary.otherIssue.map { "Other PR · " + $0.label }
         let label = reference + extra + (issue == nil ? " ›" : " ! ›")
         let detail = ["Session Pull Requests"] + summary.references + [count, issue].compactMap { $0 }
         let text = NSAttributedString(string: label, attributes: [
@@ -267,7 +281,10 @@ struct SidebarCardLayout {
         stepWidth = figure == nil ? min(badgeWidth, max(0, rowWidth)) : 0
         stepSpace = figure == nil ? stepWidth + Theme.Space.xs : 0
         let prefix = number.map { "#\($0) · " }
-        var phrase = summary.lineText
+        let blocked = summary.mark == .blocked
+        let cause = workspace.waitingTask?.line ?? workspace.blocker ?? summary.status.words
+        block = blocked && workspace.showsBlocker ? Block(cause, width: rowWidth, active: workspace.isActive) : nil
+        var phrase = block == nil ? summary.lineText : "Blocked"
         if figure != nil {
             // No badge says a glass line's step: its words stay whole.
             if summary.status.tone == .branch { phrase = "" }
@@ -349,14 +366,14 @@ struct SidebarCardLayout {
 
         // The block is as wide as the card's content; its lines of text
         // start under the title.
-        let blockHeight = Metrics.actionBlockHeight(
+        let blockHeight = (block?.height ?? 0) + Metrics.actionBlockHeight(
             actions, width: rowWidth + textX - Metrics.workspaceInsetX - Metrics.cardPaddingX, textWidth: rowWidth
         )
         if isCompact {
             self.height = Metrics.compactRowHeight
         } else if workspace.isLead {
             // A block ends a row's padding above its edge, as on a task row.
-            self.height = leadRowHeight + blockHeight + (actions.isEmpty ? 0 : Metrics.rowPaddingY)
+            self.height = leadRowHeight + (blocked ? Metrics.statusRowHeight : 0) + blockHeight + (actions.isEmpty ? 0 : Metrics.rowPaddingY)
         } else if isClosed {
             self.height = Metrics.glassLineHeight
         } else {

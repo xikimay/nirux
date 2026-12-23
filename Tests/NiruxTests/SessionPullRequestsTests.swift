@@ -41,12 +41,14 @@ final class SessionPullRequestsTests: XCTestCase {
             XCTAssertEqual(pulls.count, count)
             guard count > 1 else { XCTAssertNil(pulls.summary(at: date)); continue }
             let summary = try XCTUnwrap(pulls.summary(at: date))
-            XCTAssertEqual(summary, .init(count: count, references: ["P-1"], otherIssue: .failed, cached: false))
+            XCTAssertEqual(summary, .init(count: count, references: ["P-1"], taskIssues: [
+                .init(reference: "P-1", status: .failed, cached: false)
+            ], currentIssue: nil))
             XCTAssertEqual(pulls.groups.map(\.title), ["P-1 · Offline search", "This session"])
             XCTAssertEqual(pulls.observed.count, count - 1)
             XCTAssertFalse(pulls.observed.contains(pulls.groups[0].pulls[0].key))
             XCTAssertEqual(pulls.current?.number, 1224)
-            XCTAssertEqual(pulls.summary(at: date.addingTimeInterval(600))?.cached, true)
+            XCTAssertEqual(pulls.summary(at: date.addingTimeInterval(600))?.taskIssues.first?.cached, true)
         }
     }
 
@@ -111,7 +113,7 @@ final class SessionPullRequestsTests: XCTestCase {
         let restored = try JSONDecoder().decode([Pulls.Observation].self, from: JSONEncoder().encode(saved))
         let list = Pulls(session: "here", tasks: [], history: [:], saved: restored, live: [:])
         XCTAssertEqual(list.groups.first?.pulls.map(\.status), [.failed, .cancelled])
-        XCTAssertEqual(list.summary(at: date)?.otherIssue, .failed)
+        XCTAssertEqual(list.summary(at: date)?.otherIssue?.status, .failed)
     }
 
     func testSkippedAndNeutralChecksCannotReplaceAFailureOrCarryItToANewHead() throws {
@@ -130,7 +132,7 @@ final class SessionPullRequestsTests: XCTestCase {
             XCTAssertEqual(combined.groups.first?.pulls.first?.status, expected)
             let restored = Pulls(session: "here", tasks: [], history: [:], saved: workspace.sessionPulls, live: [:])
             XCTAssertEqual(restored.groups.first?.pulls.first?.status, expected)
-            XCTAssertEqual(restored.summary(at: later)?.cached, head == sha)
+            XCTAssertEqual(restored.summary(at: later)?.otherIssue?.cached == true, head == sha)
         }
     }
 
@@ -204,6 +206,31 @@ final class SessionPullRequestsTests: XCTestCase {
             shell.indexPullRequests(ProductRegister(), in: space)
             shell.updateSidebar(at: date)
             XCTAssertNil(shell.sidebar.lastInfos.first { $0.id == workspace.id }?.pullSummary)
+        }
+    }
+
+    func testProductWarningOutlivesTheLastSessionAndOpensOnlyItsTask() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let workspace = try XCTUnwrap(shell.activeWorkspace)
+            var register = ProductRegister()
+            for n in 1...2 {
+                let task = UUID()
+                try register.add(.init(title: "Item \(n)"), id: task, at: self.date)
+                try register.record(.session(id: "closed", title: "Closed session"), on: task, at: self.date)
+                try register.settle(task, [.init(number: n, url: self.info(n).url, state: .open, head: self.sha,
+                                                 tests: [.init("Tests", .failed)])], at: self.date)
+            }
+            shell.indexPullRequests(register, in: workspace.profileID)
+            shell.updateSidebar(at: self.date)
+            XCTAssertEqual(Set(shell.sidebar.productWarnings.map(\.reference)), ["P-1", "P-2"])
+            shell.sidebar.onOpenProductPulls?("P-2")
+            let panel = try XCTUnwrap(harness.window.childWindows?.compactMap { $0 as? SessionPullRequestsPanel }.first)
+            defer { panel.close() }
+            XCTAssertEqual(panel.title, "P-2 · Item 2")
+            XCTAssertEqual(panel.table.numberOfRows, 2, "one group with one PR")
+            XCTAssertTrue(panel.address.isHidden)
+            XCTAssertIdentical(shell.activeWorkspace, workspace)
         }
     }
 
@@ -365,6 +392,86 @@ extension SessionPullRequestsTests {
         XCTAssertEqual(opened, [card.index])
     }
 
+    func testPartialVisibilityAndRequestsNeverMoveTheList() throws {
+        let (sidebar, window) = sidebar(try cards(36), width: 240)
+        defer { window.close() }
+        let shortcuts = sidebar.shortcuts
+        let scroll = sidebar.contentScrollView
+        let clip = scroll.contentView
+        let active = try XCTUnwrap(sidebar.builtRows().first(where: { $0.id == "w0" })?.frame)
+        XCTAssertTrue(shortcuts.activeButton.isHidden)
+        let order = sidebar.builtRows().map(\.id)
+        clip.scroll(to: NSPoint(x: 0, y: active.maxY - clip.bounds.height - 1))
+        scroll.reflectScrolledClipView(clip)
+        XCTAssertFalse(shortcuts.activeButton.isHidden)
+        let position = sidebar.contentDocumentView.convert(active, to: sidebar)
+        let request = WaitingRequest(taskID: "w1", columnID: UUID(), taskTitle: "Index", icon: StateIcon(.needsYou(.command)),
+                                     waited: nil, kind: .permission(try XCTUnwrap(RequestCardViewTests.approval("npm test"))))
+        shortcuts.show([request])
+        XCTAssertEqual(shortcuts.requestButton.accessibilityLabel(), "1 request")
+        XCTAssertEqual(sidebar.contentDocumentView.convert(active, to: sidebar), position)
+        shortcuts.requestButton.performClick(nil)
+        XCTAssertFalse(shortcuts.list.isHidden)
+        shortcuts.show([])
+        XCTAssertTrue(shortcuts.list.isHidden)
+        XCTAssertTrue(shortcuts.requestButton.isHidden)
+        XCTAssertEqual(sidebar.contentDocumentView.convert(active, to: sidebar), position)
+        XCTAssertTrue(window.makeFirstResponder(shortcuts.activeButton))
+        shortcuts.activeButton.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+            context: nil, characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49
+        )))
+        XCTAssertTrue(scroll.documentVisibleRect.contains(active))
+        XCTAssertTrue(shortcuts.activeButton.isHidden)
+        XCTAssertEqual(sidebar.builtRows().map(\.id), order)
+    }
+
+    func testProductKeepsOneWarningPerTaskAndOnlyTheOwnerRepeatsIt() throws {
+        var register = ProductRegister()
+        let pull = info(1224, ci: "FAILURE")
+        let current = Pulls.Reading(key: try XCTUnwrap(Pulls.Key(pull.url)), status: .failed, date: date, head: sha, source: "GitHub")
+        let profile = ProfileInfo(id: "p", name: "Space", colorHex: "#33aa33", isActive: true, workspaceCount: 2, taskCount: 2, attention: nil)
+        let (sidebar, window) = sidebar([], width: 240)
+        defer { window.close() }
+        sidebar.onOpenProduct = { XCTFail("The warning opens the PR list") }
+        var opened: [String] = []
+        sidebar.onOpenProductPulls = { opened.append($0) }
+        var tasks: [Pulls.Task] = []
+        for n in 1...3 {
+            let id = UUID()
+            try register.add(.init(title: "Item \(n)"), id: id, at: date)
+            for session in ["w0", "w1"] { try register.record(.session(id: session, title: session), on: id, at: date) }
+            try register.settle(id, [.init(number: pull.number, url: pull.url, state: .open, head: sha, tests: [.init("Tests", .failed)])], at: date)
+            tasks.append(Pulls.Task(try XCTUnwrap(register.item(id))))
+            for owns in [true, false] {
+                var rows = try cards(2)
+                for i in rows.indices {
+                    rows[i].pullSummary = Pulls(session: rows[i].id, tasks: tasks, history: [:], saved: [],
+                                                live: owns ? ["w1": current] : [:]).summary(at: date)
+                }
+                let warnings = SidebarPullWarnings.rows(tasks, infos: rows, at: date)
+                sidebar.productWarnings = warnings
+                sidebar.update(profiles: [profile], workspaces: rows)
+                XCTAssertEqual(warnings.count, n)
+                let badge = try XCTUnwrap(sidebar.contentDocumentView.subviews.compactMap { $0 as? SidebarButton }.first)
+                XCTAssertEqual(badge.title, n == 1 ? "P-1 !" : "\(n) !")
+                XCTAssertLessThan(badge.attributedTitle.size().width, badge.frame.width)
+                let links = sidebar.contentDocumentView.subviews.compactMap { ($0 as? NSTextField)?.stringValue }.filter { $0.hasPrefix("P-") }
+                XCTAssertEqual(links.count, 2)
+                XCTAssertEqual(links.filter { $0.contains("!") }.count, owns ? 1 : 0)
+                XCTAssertEqual(links.first?.contains("!"), false)
+                opened.removeAll()
+                if n == 1 { badge.performClick(nil) }
+                else {
+                    let menu = sidebar.pullWarningMenu(warnings)
+                    XCTAssertEqual(menu.items.count, n)
+                    menu.performActionForItem(at: n - 1)
+                }
+                XCTAssertEqual(opened, ["P-\(n)"])
+            }
+        }
+    }
+
     func testCompactAndDenseRowsKeepApprovalTargetsAndRouteOneClickByID() throws {
         for width: CGFloat in [240, 260, 360] {
             for count in [9, 36] {
@@ -377,17 +484,17 @@ extension SessionPullRequestsTests {
                     return url.hasPrefix(SidebarView.sessionPullsPrefix)
                 }
                 XCTAssertEqual(links.count, 2)
-                let link = try XCTUnwrap(links.last)
+                let link = try XCTUnwrap(links.first)
                 XCTAssertFalse(approvals.contains { $0.frame.intersects(link.frame) })
                 guard case .link(_, let label) = link.region else { return XCTFail("No summary") }
                 XCTAssertEqual(label.stringValue, "P-1 ! ›")
                 let control = try XCTUnwrap(sidebar.contentDocumentView.subviews.first {
                     $0.accessibilityRole() == .link && $0.frame == label.frame
                 })
-                XCTAssertTrue(control.accessibilityLabel()?.contains("8 PRs, Other PR · CI failed") == true)
+                XCTAssertTrue(control.accessibilityLabel()?.contains("3 PRs, Other PR · CI failed") == true)
                 XCTAssertLessThanOrEqual(label.fittingSize.width, label.frame.width)
                 var opened: [Int] = []
-                sidebar.workspaceIndexForID = { $0 == "w1" ? 7 : nil }
+                sidebar.workspaceIndexForID = { $0 == "w0" ? 7 : nil }
                 sidebar.onWorkspaceAction = { action, index in
                     if case .sessionPullRequests = action { opened.append(index) }
                 }

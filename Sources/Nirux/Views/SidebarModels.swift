@@ -543,6 +543,7 @@ struct WorkspaceInfo: Hashable {
     }
     /// One line in the day plan's list: set where the list is built (SidebarView+Plan), when it fits (`fitsOnOneLine`).
     var showsPlanLine = false
+    var showsBlocker = false
     /// In no feature of a day plan that has some (SidebarView+Plan): on screen, its card offers Move to….
     var offersFeatures = false
     /// Its steps in the day plan, in order.
