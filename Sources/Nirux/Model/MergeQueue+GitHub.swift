@@ -419,8 +419,8 @@ struct GitHubCLIQueueClient: MergeQueueGitHub {
         }
     }
 
-    /// Why no failed job of `run` ran a step (`CITriage.neverRanReason`): each needs a reason. One that can't be read is
-    /// none: the run failed all the same.
+    /// Why no failed job of `run` ran a step (`CITriage.neverRanReason`): each needs a reason. GitHub refusing to say is
+    /// none.
     private func neverRanReason(_ run: CIFailure.Run, attempt: Int) -> Result<String?, GitHub.CLI.Failure> {
         parse(call(CITriageInvestigation.runViewArguments(run)), CITriage.runFacts).flatMap { facts in
             guard facts.attempt == attempt else { return .success(nil) }
@@ -435,10 +435,8 @@ struct GitHubCLIQueueClient: MergeQueueGitHub {
             }
             return .success(reasons.first)
         }.flatMapError { error in
-            switch error {
-            case .refused, .noAnswer, .unreadable: return .success(nil)
-            case .ghMissing, .notSignedIn, .rateLimited, .secondaryRateLimit: return .failure(error)
-            }
+            if case .refused = error { return .success(nil) }
+            return .failure(error)
         }
     }
 

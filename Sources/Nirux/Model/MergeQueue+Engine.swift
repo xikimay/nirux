@@ -529,6 +529,9 @@ extension MergeQueue {
                 let since = clocks.readFailingSince ?? now
                 clocks.readFailingSince = since
                 guard now - since < Limits.readRetry else {
+                    // Why a run never started only decides on its rerun: without it, the run is judged as failed.
+                    let needed = reads.filter { if case .neverRan = $0 { false } else { true } }
+                    guard needed.count == reads.count else { return read(needed, for: purpose) }
                     return stop(StopReason(kind: .github, message: "GitHub didn’t answer for 5 minutes: \(message)"))
                 }
                 let delay = min(5 * pow(2, Double(clocks.readFailures)), 60)
@@ -1240,7 +1243,8 @@ extension MergeQueue {
             }
             // Only a train's run is rerun, and only its first attempt: GitHub counts them, so a relaunch can't forget one.
             let neverRan: [Read] = cadence == .train && run.attempt == 1 ? [.neverRan(run: run.id, attempt: run.attempt)] : []
-            read([.baseRuns, .compare(base: commit, head: settings.baseBranch)] + neverRan, for: outcome(run))
+            // The base is read last: a rerun would cancel a newer run on it.
+            read(neverRan + [.baseRuns, .compare(base: commit, head: settings.baseBranch)], for: outcome(run))
         }
 
         /// GitHub not knowing the merge commit on the base any more: moved too.

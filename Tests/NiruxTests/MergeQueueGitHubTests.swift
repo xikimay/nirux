@@ -462,9 +462,7 @@ final class MergeQueueGitHubTests: XCTestCase {
                   stdout: #"{"message":"Resource not accessible","status":"403"}"#, stderr: "gh: Resource not accessible (HTTP 403)\n")
         XCTAssertEqual(try read(), .neverRan(reason: nil), "GitHub refusing to say doesn't hide the failure")
         gh.answer(prefix: ["run", "view", "50"], status: 1, stderr: "failed to get run: HTTP 502: Server Error\n")
-        XCTAssertEqual(try read(), .neverRan(reason: nil), "nor does an error that lasts")
-        gh.answer(prefix: ["run", "view", "50"], status: 1, stderr: "HTTP 403: API rate limit exceeded for user ID 7.\n")
-        XCTAssertThrowsError(try read(), "a rate limit pauses the queue")
+        XCTAssertThrowsError(try read(), "asked again, as any read")
     }
 
     func testMutationResultsComeFromGhsExit() {

@@ -2134,6 +2134,27 @@ final class MergeQueueTrainTests: XCTestCase {
         XCTAssertEqual(reruns(dispatched), 0, "the rerun would cancel the run in progress")
     }
 
+    func testAReasonGitHubDoesntGiveInTimeLeavesTheRunFailed() {
+        var github = landingWithoutANightly(reruns: ["success"])
+        var queue = queue()
+        let asksWhy = { (queue: MQ.Harness) in queue.pendingReads?.first == .neverRan(run: 77, attempt: 1) }
+        queue.run(&github, until: asksWhy)
+        XCTAssertEqual(queue.pendingReads?.count, 3, "the base is read after the reason, just before the rerun")
+        var silent = queue
+        queue.fail(.transient("HTTP 502"))
+        queue.drive(&github)
+        XCTAssertEqual(queue.phase, .finished)
+        XCTAssertEqual(reruns(queue), 1)
+
+        for _ in 0..<50 where asksWhy(silent) { silent.fail(.transient("HTTP 502")) }
+        var down = silent
+        silent.drive(&github)
+        XCTAssertEqual(silent.stopReason?.message, "The nightly of train #900 failed (failure).")
+        XCTAssertEqual(reruns(silent), 0)
+        down.fail(.transient("HTTP 502"))
+        XCTAssertEqual(down.stopReason?.kind, .github)
+    }
+
     func testAPostMergeRerunWithoutAClearAnswerGoesOnOnlyIfItStarted() {
         var lost = landingWithoutANightly(reruns: ["success"])
         lost.rerunAnswer = .uncertain("timed out")
