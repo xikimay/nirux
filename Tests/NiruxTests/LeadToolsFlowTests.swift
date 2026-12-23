@@ -3160,6 +3160,7 @@ final class LeadToolsFlowTests: XCTestCase {
             XCTAssertEqual(try reply("No", to: parameter), "Nothing changed: the user answered that question. Don't send yours again.")
             XCTAssertEqual(answers(to: parameter), ["Yes"])
 
+            shell.sideEffects.validateTaskAgent = { selection, _ in selection }
             let started = try call(LeadTools.startTask, ["description": "Time parser", "agent": "codex"], lead: lead, in: harness)
             XCTAssertFalse(started.isError, started.text)
             let parser = try XCTUnwrap(shell.workspaces.first { $0.title == "Time parser" })
