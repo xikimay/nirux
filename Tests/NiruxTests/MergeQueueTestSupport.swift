@@ -169,7 +169,7 @@ enum MQ {
             case .openHeads: return .openHeads(openHeads ?? pullRequests.filter(\.value.isOpen).mapValues(\.headOid))
             case .viewer: return .viewer(viewer)
             case .jobs(let ids): return .jobs(jobs.filter { ids.contains($0.key) })
-            case .neverRan(let run): return .neverRan(reason: neverRan[run])
+            case .neverRan(let run, _): return .neverRan(reason: neverRan[run])
             case .composition(let request): return compositions[request].map { .composition($0) }
             case .pullRequests(let head):
                 return .pullRequests(pullRequests.values.filter { $0.headRefName == head }.sorted { $0.number > $1.number })

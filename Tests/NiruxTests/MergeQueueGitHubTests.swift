@@ -436,10 +436,10 @@ final class MergeQueueGitHubTests: XCTestCase {
     func testARunNeverRanOnlyWhenGitHubSaysWhyOfEachOfItsFailedJobs() throws {
         let gh = ScriptedGH()
         let client = GitHubCLIQueueClient(gh: gh.run)
-        let read = { try client.read(.neverRan(run: 50), settings: MQ.settings()).get() }
-        func jobs(_ jobs: String) {
+        let read = { try client.read(.neverRan(run: 50, attempt: 1), settings: MQ.settings()).get() }
+        func jobs(_ jobs: String, attempt: Int = 1) {
             gh.answer(prefix: ["run", "view", "50", "--repo", "github.com/acme/widgets"],
-                      stdout: #"{"attempt":1,"headSha":"\#(MQ.sha("a"))","jobs":[\#(jobs)]}"#)
+                      stdout: #"{"attempt":\#(attempt),"headSha":"\#(MQ.sha("a"))","jobs":[\#(jobs)]}"#)
         }
         func annotate(_ job: Int, _ messages: String) {
             gh.answer(prefix: ["api", "--hostname", "github.com", "repos/acme/widgets/check-runs/\(job)/annotations"], stdout: messages)
@@ -451,6 +451,8 @@ final class MergeQueueGitHubTests: XCTestCase {
         jobs([build, skipped].joined(separator: ","))
         annotate(9, "The job was not acquired by Runner of type hosted even after multiple attempts\nDue to capacity constraints\n")
         XCTAssertEqual(try read(), .neverRan(reason: "No runner took the job: no step ran."))
+        jobs(build, attempt: 2)
+        XCTAssertEqual(try read(), .neverRan(reason: nil), "someone reran it since")
         jobs([build, ran].joined(separator: ","))
         XCTAssertEqual(try read(), .neverRan(reason: nil), "one of its jobs ran")
         jobs(build)
@@ -460,7 +462,9 @@ final class MergeQueueGitHubTests: XCTestCase {
                   stdout: #"{"message":"Resource not accessible","status":"403"}"#, stderr: "gh: Resource not accessible (HTTP 403)\n")
         XCTAssertEqual(try read(), .neverRan(reason: nil), "GitHub refusing to say doesn't hide the failure")
         gh.answer(prefix: ["run", "view", "50"], status: 1, stderr: "failed to get run: HTTP 502: Server Error\n")
-        XCTAssertThrowsError(try read(), "asked again, as any read")
+        XCTAssertEqual(try read(), .neverRan(reason: nil), "nor does an error that lasts")
+        gh.answer(prefix: ["run", "view", "50"], status: 1, stderr: "HTTP 403: API rate limit exceeded for user ID 7.\n")
+        XCTAssertThrowsError(try read(), "a rate limit pauses the queue")
     }
 
     func testMutationResultsComeFromGhsExit() {

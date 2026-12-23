@@ -403,8 +403,9 @@ struct GitHubCLIQueueClient: MergeQueueGitHub {
                 }
             }
             return .success(.jobs(jobs))
-        case .neverRan(let run):
-            return neverRanReason(CIFailure.Run(repository: "\(GitHub.host)/\(repository)", id: run)).map { .neverRan(reason: $0) }
+        case .neverRan(let run, let attempt):
+            return neverRanReason(CIFailure.Run(repository: "\(GitHub.host)/\(repository)", id: run), attempt: attempt)
+                .map { .neverRan(reason: $0) }
         case .openHeads:
             return parse(call(Self.openHeadsArguments(repository: repository)), MergeQueue.parseOpenHeads).map { .openHeads($0) }
         case .viewer:
@@ -418,9 +419,11 @@ struct GitHubCLIQueueClient: MergeQueueGitHub {
         }
     }
 
-    /// Why no failed job of `run` ran a step (`CITriage.neverRanReason`): each needs a reason. GitHub refusing to say is none.
-    private func neverRanReason(_ run: CIFailure.Run) -> Result<String?, GitHub.CLI.Failure> {
+    /// Why no failed job of `run` ran a step (`CITriage.neverRanReason`): each needs a reason. One that can't be read is
+    /// none: the run failed all the same.
+    private func neverRanReason(_ run: CIFailure.Run, attempt: Int) -> Result<String?, GitHub.CLI.Failure> {
         parse(call(CITriageInvestigation.runViewArguments(run)), CITriage.runFacts).flatMap { facts in
+            guard facts.attempt == attempt else { return .success(nil) }
             var reasons: [String] = []
             for job in facts.redJobs {
                 guard job.stepCount == 0, let arguments = CITriageInvestigation.annotationsArguments(run, job: job) else { return .success(nil) }
@@ -432,8 +435,10 @@ struct GitHubCLIQueueClient: MergeQueueGitHub {
             }
             return .success(reasons.first)
         }.flatMapError { error in
-            if case .refused = error { return .success(nil) }
-            return .failure(error)
+            switch error {
+            case .refused, .noAnswer, .unreadable: return .success(nil)
+            case .ghMissing, .notSignedIn, .rateLimited, .secondaryRateLimit: return .failure(error)
+            }
         }
     }
 

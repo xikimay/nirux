@@ -1239,7 +1239,7 @@ extension MergeQueue {
                 return succeeded(&self)
             }
             // Only a train's run is rerun, and only its first attempt: GitHub counts them, so a relaunch can't forget one.
-            let neverRan: [Read] = cadence == .train && run.attempt == 1 ? [.neverRan(run: run.id)] : []
+            let neverRan: [Read] = cadence == .train && run.attempt == 1 ? [.neverRan(run: run.id, attempt: run.attempt)] : []
             read([.baseRuns, .compare(base: commit, head: settings.baseBranch)] + neverRan, for: outcome(run))
         }
 

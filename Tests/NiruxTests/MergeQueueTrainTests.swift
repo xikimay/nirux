@@ -2074,13 +2074,16 @@ final class MergeQueueTrainTests: XCTestCase {
             + "failed jobs, once"))
         XCTAssertEqual(queue.engine.statusText, "waiting for the rerun of the nightly of train #900, which never started (#12, #14)")
 
-        // GitHub still lists the attempt the rerun replaces.
+        // GitHub still lists the attempt the rerun replaces, before the new one shows and once after.
         let landed = github.world.mainTip
         let second = github.world.pushRuns[landed]
-        github.world.pushRuns[landed] = [MQ.run(77, head: landed, conclusion: "failure")]
-        queue.step(&github)
-        XCTAssertEqual(queue.phase, .running)
-        XCTAssertEqual(queue.pendingReads, [.pushRuns(commit: landed)])
+        let replaced = [MQ.run(77, head: landed, conclusion: "failure")]
+        for shown in [replaced, second, replaced] {
+            github.world.pushRuns[landed] = shown
+            queue.step(&github)
+            XCTAssertEqual(queue.phase, .running)
+            XCTAssertEqual(queue.pendingReads, [.pushRuns(commit: landed)])
+        }
         github.world.pushRuns[landed] = second
         queue.drive(&github)
 
@@ -2139,6 +2142,20 @@ final class MergeQueueTrainTests: XCTestCase {
         XCTAssertEqual(started.phase, .finished)
         XCTAssertTrue(started.noted("The rerun started despite the error"))
         XCTAssertEqual(reruns(started), 1)
+
+        // Sent, or perhaps: the new attempt has five minutes to show.
+        for (answer, why) in [(MergeQueue.MutationResult.sent, "GitHub shows no new attempt after 5 minutes."),
+                              (.uncertain("timed out"), "no clear answer: timed out")] {
+            var silent = landingWithoutANightly()
+            silent.rerunAnswer = answer
+            var unseen = queue()
+            unseen.run(&silent) { if case .rerun? = $0.pendingMutation { true } else { false } }
+            let sent = unseen.now
+            unseen.drive(&silent)
+            XCTAssertEqual(unseen.stopReason?.message, "The nightly of train #900 never started, and Nirux couldn’t rerun it: \(why)")
+            XCTAssertEqual(unseen.now - sent, MergeQueue.Limits.postMergeRunAppears)
+            XCTAssertEqual(reruns(unseen), 1)
+        }
 
         var refusal = landingWithoutANightly()
         refusal.refusesRerun = true

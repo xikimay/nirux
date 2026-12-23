@@ -246,8 +246,8 @@ extension MergeQueue {
         case composition(CompositionRequest)
         /// The Actions jobs behind these check runs: whether a runner took each.
         case jobs([Int])
-        /// Why no failed job of a workflow run ran a step, as the CI triage reads it.
-        case neverRan(run: Int)
+        /// Why no failed job of a workflow run's latest attempt ran a step, as the CI triage reads it.
+        case neverRan(run: Int, attempt: Int)
     }
 
     enum ReadResult: Equatable, Sendable {
@@ -271,7 +271,7 @@ extension MergeQueue {
         case composition(CompositionAnswer)
         /// Those GitHub knows as Actions jobs, by check run.
         case jobs([Int: Job])
-        /// Nil: a job ran a step, or GitHub doesn't say why none did.
+        /// Nil: a job ran a step, GitHub doesn't say why none did, or a later attempt started.
         case neverRan(reason: String?)
     }
 

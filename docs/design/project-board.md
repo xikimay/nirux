@@ -1102,7 +1102,8 @@ start for two moved files.
   it does when the base moved or the workflow has a later run on it, which a
   rerun would cancel. Only a run's first attempt is rerun: GitHub numbers them,
   so nothing is saved for it, and a run someone reran by hand isn't rerun. The
-  step says "waiting for the rerun of the nightly of train #40, which never
+  new attempt has 5 minutes to show; when it doesn't, or GitHub refuses the
+  rerun, the queue stops and says so. The step says "waiting for the rerun of the nightly of train #40, which never
   started". Other cadences still stop.
 - **Checks not done at the checks timeout.** When each required check of the
   train is green, queued or in progress on its head, time alone is missing:
