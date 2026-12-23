@@ -96,7 +96,7 @@ struct AgentTitle: View {
         layout {
             AgentBadge(
                 character: agent.character, state: activity.pose, side: 60,
-                moves: animates && visible && activity != .unknown && activity != .stopped, isLead: agent.isLead
+                moves: animates && visible && ![.stopped, .away, .unknown].contains(activity), isLead: agent.isLead
             )
             VStack(alignment: .leading, spacing: 4) {
                 Text(agent.title)
@@ -131,16 +131,19 @@ struct AgentTitle: View {
             .fixedSize(horizontal: false, vertical: true)
         }
         .foregroundStyle(.white)
+        .opacity(activity.opacity)
         .onScrollVisibilityChange(threshold: 0.1) { visible = $0 }
     }
 }
 
 extension TaskList.Activity {
+    var opacity: Double { self == .away ? 0.55 : 1 }
+
     var pose: CharacterState {
         switch self {
         case .asking: .asking
         case .working: .working
-        case .received, .idle, .stopped, .unknown: .idle
+        case .received, .idle, .stopped, .away, .unknown: .idle
         }
     }
 
@@ -159,6 +162,7 @@ extension TaskList.Activity {
         case .working: "waveform"
         case .idle: "circle"
         case .stopped: "stop.circle"
+        case .away: "laptopcomputer.slash"
         case .unknown: "questionmark.circle"
         }
     }
@@ -170,6 +174,7 @@ extension TaskList.Activity {
         case .working: String(localized: "Working")
         case .idle: String(localized: "Idle")
         case .stopped: String(localized: "Stopped")
+        case .away: String(localized: "Mac away")
         case .unknown: String(localized: "Status unknown")
         }
     }

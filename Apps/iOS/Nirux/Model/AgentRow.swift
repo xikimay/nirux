@@ -69,6 +69,8 @@ struct PhoneSessions {
     let tasks: [NiruxCloud.TaskSummary]
     let cards: [NiruxCloud.AgentPresence]
     let identities: [String: String]
+    /// The threads of the agents whose Mac isn't heard.
+    let away: Set<String>
 
     let scopes: [String: NiruxCloud.LeadScope]
 
@@ -127,6 +129,7 @@ struct PhoneSessions {
             return true
         }
         self.cards = cards
+        away = Set(linked.filter(\.value.isAway).keys)
         self.identities = identities
         self.scopes = scopes
         tasks = ordinary + shared

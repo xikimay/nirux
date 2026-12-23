@@ -32,6 +32,11 @@ extension NiruxCloud {
 
     public struct AgentPresence: Decodable, Equatable, Sendable, Identifiable {
         public let id: String
+        /// The Mac's, as in a start listing.
+        public let source: String
+        /// The Mac hasn't been heard for two minutes: `status` is the last it told.
+        public let isAway: Bool
+        public let heardAt: Date?
         public let isLead: Bool
         public let title: String
         public let space: Space
@@ -40,11 +45,13 @@ extension NiruxCloud {
         public let status: String?
         public let taskId: String?
 
-        enum CodingKeys: CodingKey { case source, id, title, space, character, cli, status, taskId }
+        enum CodingKeys: CodingKey { case source, away, seenAt, id, title, space, character, cli, status, taskId }
 
         public init(from decoder: Decoder) throws {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
-            let source = try fields.decode(String.self, forKey: .source)
+            source = try fields.decode(String.self, forKey: .source)
+            isAway = try fields.decodeIfPresent(Bool.self, forKey: .away) == true
+            heardAt = try fields.decodeIfPresent(String.self, forKey: .seenAt).flatMap(ISO8601Timestamp.date)
             let workspace = try fields.decode(String.self, forKey: .id)
             guard !source.isEmpty, !source.contains(":"), !workspace.isEmpty else {
                 throw DecodingError.dataCorruptedError(forKey: .id, in: fields, debugDescription: "Invalid agent identity")
@@ -108,36 +115,33 @@ extension NiruxCloudClient {
         public let tasks: [NiruxCloud.TaskSummary]
         public let agents: [NiruxCloud.AgentPresence]
         public let complete: Bool
-        /// All it lacks is the agents, which no Mac has shown for two minutes.
-        public let isSilent: Bool
+        public let silence: Silence?
+
+        /// No Mac of these agents has been heard for two minutes.
+        public enum Silence: Equatable, Sendable {
+            /// Of a server that lists none of them then.
+            case agentsMissing
+            case agentsAway(lastHeard: NiruxCloud.AgentPresence)
+        }
 
         enum CodingKeys: CodingKey { case tasks, agents, complete }
 
         public init(from decoder: Decoder) throws {
-            typealias Rows = [Readable<NiruxCloud.TaskSummary>]
-            let rows: Rows
-            let all: Bool
-            let silent: Bool
-            if let fields = try? decoder.container(keyedBy: CodingKeys.self) {
-                rows = try fields.decode(Rows.self, forKey: .tasks)
-                let profiles = try fields.decode([Readable<NiruxCloud.AgentPresence>].self, forKey: .agents)
-                agents = profiles.compactMap(\.value)
-                let told = try fields.decodeIfPresent(Bool.self, forKey: .complete) != false
-                all = told && agents.count == profiles.count
-                silent = !told && profiles.isEmpty
-            } else {
-                rows = try Rows(from: decoder)
-                agents = []
-                all = true
-                silent = false
-            }
+            let fields = try? decoder.container(keyedBy: CodingKeys.self)
+            let rows = try fields?.decode([Readable<NiruxCloud.TaskSummary>].self, forKey: .tasks) ?? .init(from: decoder)
+            let profiles = try fields?.decode([Readable<NiruxCloud.AgentPresence>].self, forKey: .agents) ?? []
+            let isWhole = try fields?.decodeIfPresent(Bool.self, forKey: .complete) ?? true
             tasks = rows.compactMap(\.value)
-            complete = all && tasks.count == rows.count
-            isSilent = silent && tasks.count == rows.count
+            agents = profiles.compactMap(\.value)
+            let isReadable = tasks.count == rows.count && agents.count == profiles.count
+            complete = isWhole && isReadable
+            let lastAway = agents.allSatisfy(\.isAway) ? agents.max { ($0.heardAt ?? .distantPast) < ($1.heardAt ?? .distantPast) } : nil
+            // Why: "away" would hide that this version can't read some of the list.
+            silence = !isReadable ? nil : agents.isEmpty && !isWhole ? .agentsMissing : lastAway.map(Silence.agentsAway)
         }
     }
 
     public func phoneListing() async throws -> PhoneListing {
-        try await send("GET", "tasks", query: [URLQueryItem(name: "presence", value: "1")], timeout: 15)
+        try await send("GET", "tasks", query: ["presence", "away"].map { URLQueryItem(name: $0, value: "1") }, timeout: 15)
     }
 }

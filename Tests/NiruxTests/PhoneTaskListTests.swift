@@ -180,6 +180,46 @@ final class PhoneTaskListTests: XCTestCase {
         XCTAssertEqual(list.home(.all, matching: "").agents.count, 4)
     }
 
+    func testAnAwayMacKeepsItsAgentsAndTheirThreads() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let list = try list()
+        let seen = #""away":true,"seenAt":"2026-12-23T13:00:00.000Z","source":"#
+        func away(_ card: String) -> String { card.replacingOccurrences(of: #""source":"#, with: seen) }
+        let rows = ["one", "two"].map { row($0, space: "s", order: 0) }
+        let agents = [card("w1", cli: "codex", task: "one"), card("w2", cli: "codex", task: "two"), card("w3", cli: "agy", status: "needs-you")]
+        await server.serve(["one": Self.questionJournal])
+        await server.list(.presence(rows, agents.map(away)))
+        await list.load()
+        let home = list.home(.all, matching: "")
+        XCTAssertEqual(home.agents.map(\.title), ["w1", "w2", "w3"])
+        XCTAssertEqual(home.agents.map(list.activity), [.asking, .away, .away], "a question still takes its answer")
+        XCTAssertEqual(home.ordered.map(\.id), ["one", "two"])
+        XCTAssertFalse(list.incomplete)
+        await server.list(.presence(rows, [away(agents[0]), agents[1], agents[2]]))
+        await list.load()
+        XCTAssertEqual(list.home(.all, matching: "").agents.map(list.activity), [.asking, .asking, .working], "another Mac is heard")
+        XCTAssertNil(list.silence)
+    }
+
+    func testASessionAtWorkOnAMacNotHeardIsNotWorking() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let list = try list()
+        let heard = Date.now.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        func session(_ id: String, _ status: String, seenAt: String) -> String {
+            #"""
+            {"id":"\#(id)","title":"\#(id)","owner":"mac","wanted":"mac","agent":"codex","status":"\#(status)",
+            "directMessagesV1":{"target":"\#(UUID())","mode":"send","seenAt":"\#(seenAt)"}}
+            """#
+        }
+        let old = "2026-12-19T13:00:00.000Z"
+        await server.list(.rows([
+            session("heard", "working", seenAt: heard), session("lost", "working", seenAt: old), session("idle", "idle", seenAt: old)
+        ]))
+        await list.load()
+        let states = Dictionary(uniqueKeysWithValues: list.tasks.map { ($0.id, list.activity($0)) })
+        XCTAssertEqual(states, ["heard": .working, "lost": .away, "idle": .idle])
+    }
+
     func testLeadMakesSixWithoutGivingThePhoneAnotherTask() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let phone = try list()
@@ -1434,7 +1474,7 @@ actor TaskServer {
             if listing == .partial { return response(#"{"tasks":[],"agents":[],"complete":false}"#) }
             if listing == .offline { throw URLError(.notConnectedToInternet) }
             if case .presence(let tasks, let agents) = listing {
-                XCTAssertEqual(url.query, "presence=1")
+                XCTAssertEqual(url.query, "presence=1&away=1")
                 return response(#"{"tasks":[\#(tasks.joined(separator: ","))],"agents":[\#(agents.joined(separator: ","))]}"#)
             }
             if case .rows(let rows) = listing { return response("[" + rows.joined(separator: ",") + "]") }

@@ -83,7 +83,13 @@ final class PhoneStartTests: XCTestCase {
         XCTAssertEqual(Set(sent).count, 2)
     }
 
-    func testTheHomeSaysWhichMacItsMissingAgentsAreOn() async throws {
+    func testTheHomeSaysWhichMacItsAgentsAreOnOnceNoneIsHeard() async throws {
+        @Sendable func away(source: String) -> String {
+            #"""
+            {"source":"\#(source)","id":"w1","title":"Iris","space":{"id":"studio","name":"Studio","order":0},
+            "away":true,"seenAt":"2026-12-19T13:00:00.000Z"}
+            """#
+        }
         let studio = AwayMac.named("Studio Mac", since: Date(timeIntervalSince1970: 1_797_685_200))
         let cases: [(String, @Sendable (inout StartServer.Setup) -> Void, AwayMac?)] = [
             ("asleep", { _ in }, studio),
@@ -93,7 +99,12 @@ final class PhoneStartTests: XCTestCase {
             ("two Macs", { $0.macs = ["mac", "other"] }, .unnamed),
             ("switch off", { $0.on = false }, .unnamed),
             ("no Mac heard for 30 days", { $0.macs = [] }, .unnamed),
-            ("a server without starts", { $0.supports = false }, .unnamed)
+            ("a server without starts", { $0.supports = false }, .unnamed),
+            ("two Macs, their agents kept", {
+                $0.macs = ["mac", "other"]
+                $0.listing = #"{"tasks":[],"agents":[\#(away(source: "other"))]}"#
+            }, studio),
+            ("a Mac without starts, its agents kept", { $0.listing = #"{"tasks":[],"agents":[\#(away(source: "old"))]}"# }, .unnamed)
         ]
         for (name, change, expected) in cases {
             await server.set { setup in

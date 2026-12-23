@@ -31,8 +31,13 @@ extension SessionStarts {
 
 extension TaskList {
     var awayMac: AwayMac? {
-        guard loaded, listed == landed, isSilent, let readAt else { return nil }
-        return starts.awayMac(at: readAt)
+        guard loaded, listed == landed, let silence, let readAt, starts.listing != nil || starts.failure != nil else { return nil }
+        switch silence {
+        case .agentsMissing: return starts.awayMac(at: readAt)
+        case .agentsAway(let agent):
+            guard let name = starts.listing?.name(of: agent.source), let since = agent.heardAt else { return .unnamed }
+            return .named(name, since: since)
+        }
     }
 
     /// The request, once the server takes them.

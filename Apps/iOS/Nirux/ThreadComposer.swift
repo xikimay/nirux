@@ -151,6 +151,8 @@ struct ThreadComposer<Picker: View>: View {
                     notice("Answer received", detail: "Waiting for the agent to read it.", compact: "Answer received")
                 case .stopped:
                     notice("Session stopped", detail: "Resume on your Mac.", compact: "Stopped on Mac")
+                case .away:
+                    notice("Mac away", detail: "Its status comes back when it does.", compact: "Mac away")
                 case .asking:
                     notice("Permission requested", detail: "Review in the thread.", compact: "Review request")
                 default:

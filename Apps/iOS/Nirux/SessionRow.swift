@@ -223,7 +223,7 @@ struct TaskTitle: View {
                         case .message(let text): Text(text)
                         case .step(let step): Label(step.shown, systemImage: step.symbol)
                         }
-                    } else if activity == .working || activity == .idle {
+                    } else if activity == .working || activity == .idle || activity == .away {
                         Text(source + " · " + activity.title)
                     }
                 }
