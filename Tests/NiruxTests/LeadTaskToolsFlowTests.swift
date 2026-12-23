@@ -1537,6 +1537,9 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             XCTAssertLessThanOrEqual(task.agent.input.utf8.count, PtySession.inputQueueBytes, "tell answered before the reader drained the paste")
             XCTAssertTrue(told.text.contains("is typing it"), told.text)
             XCTAssertEqual(typed(), [false], "typed only once its Enter went in")
+            let id = try XCTUnwrap(MissionStore.shared.untypedInstructions().first).event.id
+            let crossed = try harness.callLeadTool(LeadTools.withdrawTell, ["message": id], lead: lead)
+            XCTAssertEqual(crossed.text, "Nothing changed: Nirux is typing it into “Reader”’s prompt now.")
             task.agent.release()
             harness.waitUntil("all of it, then Enter") { task.agent.input.contains("\u{1B}[201~") && task.agent.input.hasSuffix("\n") }
             XCTAssertTrue(task.agent.input.contains("Line 70: read the file and add up the totals."))
@@ -2326,6 +2329,71 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             sweep(60)
             XCTAssertEqual(notices().count, 3)
             XCTAssertTrue(notices().last?.contains("was never typed: its task closed first.") == true, notices().last ?? "")
+        }
+    }
+
+    /// withdraw_tell takes back a tell its task hasn't got: never typed, and
+    /// gone at once from list_tasks and the row. One the ledger can't record
+    /// still goes, and one already typed stays: the answer says so.
+    func testTheLeadWithdrawsATellBeforeItIsTyped() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try harness.makeLead()
+            let task = try reportingTask("Busy", lead: lead, harness: harness)
+            defer { task.agent.remove() }
+            @MainActor func withdraw(_ id: String) throws -> (text: String, isError: Bool) {
+                try harness.callLeadTool(LeadTools.withdrawTell, ["message": id], lead: lead)
+            }
+            let told = try harness.callLeadTool(LeadTools.tell, ["task": "Busy", "message": "Merge it now."], lead: lead)
+            let mission = try XCTUnwrap(MissionStore.shared.missions.first { $0.childWorkspaceID == task.workspace.id })
+            let merge = try XCTUnwrap(mission.events.first { $0.kind == .instruction }).id
+            XCTAssertTrue(told.text.hasSuffix(" withdraw_tell takes it back while it waits: message \(merge)."), told.text)
+            // Two more, sent long enough ago for the row to count them.
+            let sentAt = Date().timeIntervalSince1970 - 2 * NiruxShellView.missionMessageStallAge
+            let (docs, tests) = (UUID().uuidString, UUID().uuidString)
+            for (id, message) in [(docs, "Then the docs."), (tests, "Then the tests.")] {
+                guard case .accepted = MissionStore.shared.process(MissionEvent(
+                    id: id, missionID: mission.id, childWorkspaceID: mission.childWorkspaceID, childAgentUUID: mission.childAgentUUID,
+                    parentWorkspaceID: mission.parentWorkspaceID, parentAgentUUID: mission.parentAgentUUID,
+                    kind: .instruction, message: message, timestamp: sentAt
+                ), enabled: true) else { return XCTFail("“\(message)” wasn't recorded") }
+            }
+            let listed = {
+                try harness.callLeadTool(LeadTools.listTasks, lead: lead).text.components(separatedBy: "\n")
+                    .filter { $0.hasPrefix("  not typed yet: your message “") }
+            }
+            let row = { shell.missionWaits.shown[task.column.id]?.count }
+            shell.missionWaits.checkedAt = nil
+            shell.checkMissionWaits(snapshot: ProcessSnapshot(), now: Date().timeIntervalSince1970)
+            XCTAssertEqual(row(), 3)
+            XCTAssertEqual(try listed().map { line in [docs, tests, merge].first { line.contains($0) } }, [docs, tests, merge])
+
+            let withdrawn = try withdraw(merge)
+            XCTAssertFalse(withdrawn.isError, withdrawn.text)
+            XCTAssertEqual(withdrawn.text, "Withdrawn: Nirux never typed it into “Busy”, and won't. It said: “Merge it now.”")
+            XCTAssertEqual(row(), 2)
+            XCTAssertEqual(try listed().count, 2)
+            XCTAssertTrue(try withdraw(merge).text.hasPrefix("Nothing changed: you withdrew it at "))
+
+            let ledger = MissionStore.shared.fileURL.deletingLastPathComponent().path
+            let mode = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: ledger)[.posixPermissions])
+            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: ledger)
+            let unrecorded = try withdraw(docs)
+            try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: ledger)
+            XCTAssertTrue(unrecorded.isError && unrecorded.text.hasPrefix("Nothing changed: Nirux couldn't record it"), unrecorded.text)
+
+            task.hook(.userPromptSubmit)
+            task.hook(.stop)
+            shell.typeMissionMessages()
+            harness.waitUntil("the docs typed") { task.agent.input.contains("Then the docs.") }
+            let late = try withdraw(docs)
+            XCTAssertTrue(late.isError && late.text.hasPrefix("Nothing changed: it reached “Busy” at "), late.text)
+            task.hook(.userPromptSubmit)
+            task.hook(.stop)
+            shell.typeMissionMessages()
+            harness.waitUntil("the tests typed") { task.agent.input.contains("Then the tests.") }
+            XCTAssertFalse(task.agent.input.contains("Merge it now."), task.agent.input)
+            XCTAssertTrue(try withdraw(UUID().uuidString).text.hasPrefix("No tell of yours has the id "))
         }
     }
 

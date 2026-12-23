@@ -348,7 +348,8 @@ New flow, built on the guarded typing `tell` already uses
     (name or `space:<id>`) reads another space as its own Lead would.
   - `tell(task, message)`, `reply(question, message | accept)`: Missions, 4,000
     characters at most (see mission-tell.md, "Longer messages"); `accept` sends
-    the question's recommendation (docs/missions.md). A task is named
+    the question's recommendation (docs/missions.md), and another `reply`
+    replaces one not typed yet (mission-tell.md, "Taking one back"). A task is named
     by its branch, else its folder, else its title or folder's name (a
     workspace's branch is its focused terminal's, which another may share).
     Every Lead tool reads a
@@ -381,6 +382,9 @@ New flow, built on the guarded typing `tell` already uses
     counts nowhere as the Lead's: `list_tasks` still says "not yours", and
     `reply`, `ask_user`, `interrupt_task`, the CLI's `receive` and `tell`
     and the sidebar's question rows leave it out.
+  - `withdraw_tell(message)`: takes back a tell of the Lead's, by its id,
+    while Nirux hasn't typed it, a held one too (mission-tell.md, "Taking one
+    back").
   - `ask_user(task, why)`: hands the question the task waits on to the user
     (amber row at once, the popover saying why). The answer is typed into the
     task, and a line into the Lead ("[Nirux Mission] The user answered …").

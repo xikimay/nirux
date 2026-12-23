@@ -233,3 +233,34 @@ that took its terminal, nor a question into an agy parent, which polls with
 `receive`. A slash command is refused for an agy child: agy runs it itself,
 with no turn to end, and the text Nirux typed would hold every message after
 it as a draft.
+
+## Taking one back (2026-12-23)
+
+A task may ask or report something while the Lead's next message still waits
+for its turn to end, and that message is then wrong. The Lead takes it back
+with `withdraw_tell(message)`; before, it went in all the same.
+
+- **Which:** a tell of the Lead's own, waiting for a prompt or held with
+  `after`, to any task of the space. Not a task's tells to its sub-tasks.
+- **By its id,** one for life: a held tell keeps it once its merge releases it
+  (`MergeWait.id`), which also keeps a relaunch between the two saves from
+  sending it twice. `tell` gives it when the message isn't typed at once,
+  `list_tasks` in one line per waiting tell (time and first words, the rest
+  counted past `WaitingTell.named`), and so does the line that ends a task's
+  question or result when a tell to it hadn't gone in
+  (`WaitingTell.crossingLine`): without it the Lead wouldn't think of it in
+  time.
+- **Whole or not at all.** Typing and this run on the main thread, so a
+  withdrawal loses only to a message already on its way: being pasted, being
+  handed to Codex, or claimed by a hook. The answer says which, and nothing
+  changes. A letter no hook claimed is taken back first (`retract`), then the
+  ledger records it; when it can't, the message still goes, and the answer
+  says so. Nirux withdraws nothing on its own.
+- **In the ledger:** `withdrawn`, beside `expiredAt`, where an older build
+  stops too. No held or given-up line follows; `read_thread` and the daily
+  pass say withdrawn.
+- **An answer is replaced, not withdrawn,** so the task never waits without
+  one: the Lead's next `reply` to the same question takes the first one's
+  place in one save, under a new id, while Nirux hasn't typed it. Not an
+  answer the user wrote, nor one a blocking `ask` (Codex, Antigravity) reads
+  from the ledger at any moment.

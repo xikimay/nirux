@@ -86,7 +86,7 @@ struct Mission: Codable, Equatable {
     /// records it at that turn's end).
     func takesReports(claimed: () -> Set<String>) -> Bool {
         guard status != .active else { return true }
-        let pending = events.filter { $0.kind == .instruction && $0.childConsumedAt == nil && $0.expiredAt == nil }
+        let pending = events.filter(\.isUntypedInstruction)
         guard !pending.isEmpty else { return false }
         let claimed = claimed()
         return pending.contains { claimed.contains($0.id) }
@@ -98,6 +98,12 @@ struct Mission: Codable, Equatable {
             question.kind == .question && question.parentConsumedAt == nil
                 && !events.contains { $0.kind == .response && $0.inReplyTo == question.id }
         }.min { $0.timestamp < $1.timestamp }
+    }
+
+    /// The space's Lead that sent `instruction`, if one did.
+    func lead(sending instruction: MissionEvent) -> NewTask.MissionParent? {
+        instruction.leadSender ?? (reportsToLead == true || oneWay == true
+            ? NewTask.MissionParent(workspaceID: parentWorkspaceID, agentUUID: parentAgentUUID) : nil)
     }
 
     /// The agent its child runs, when Nirux delivers its parent's messages:
@@ -186,6 +192,9 @@ struct MissionEvent: Codable, Equatable {
     /// On an instruction Nirux gave up untyped (its time ran out, or its
     /// child can't take it any more): when, its sender told.
     var expiredAt: TimeInterval?
+    /// On an instruction: its sender took it back untyped (`withdraw_tell`),
+    /// at `expiredAt`, which older builds stop at too.
+    var withdrawn: Bool?
     /// On an instruction: the space's Lead that sent it on this Mission,
     /// whose parent is another agent. Its held and given-up lines go to
     /// the Lead, and Nirux types it under a line saying it's the Lead's.
@@ -232,6 +241,9 @@ struct MissionEvent: Codable, Equatable {
         guard let kind else { return recommendation }
         return [.decision, .specMismatch].contains(kind) ? recommendation : nil
     }
+
+    /// An instruction neither typed, given up nor withdrawn yet.
+    var isUntypedInstruction: Bool { kind == .instruction && childConsumedAt == nil && expiredAt == nil }
 
     /// Until when Nirux may type this instruction.
     var instructionDeadline: TimeInterval {
@@ -404,7 +416,7 @@ final class MissionStore {
             if updated[index].id == missionID { updated[index].status = .active }
             let events = updated[index].events
             updated[index].deliverOutstandingAnswersToPrompt()
-            for event in events.indices where events[event].kind == .instruction && events[event].childConsumedAt == nil && events[event].expiredAt == nil {
+            for event in events.indices where events[event].isUntypedInstruction {
                 updated[index].events[event].childSessionID = nil
             }
         }
@@ -506,8 +518,11 @@ final class MissionStore {
     // adjacent so persistence commits exactly one candidate Mission ledger.
     /// `fromUser` is the trusted UI path (`respond`): only it may mark a
     /// response as the user's; `lead`, the app's (a Lead's `tell`): only it
-    /// may mark an instruction as a Lead's.
-    func process(_ incoming: MissionEvent, enabled: Bool, fromUser: Bool = false, lead: NewTask.MissionParent? = nil) -> ProcessingResult {
+    /// may mark an instruction as a Lead's. `replacing`: the parent's
+    /// untyped answer this one takes the place of (`whyAnswerStays`).
+    func process(
+        _ incoming: MissionEvent, enabled: Bool, fromUser: Bool = false, lead: NewTask.MissionParent? = nil, replacing: MissionEvent? = nil
+    ) -> ProcessingResult {
         guard ensureLoaded() else { return .persistenceFailed }
         guard incoming.deliveredAt == nil,
               incoming.parentConsumedAt == nil,
@@ -559,12 +574,13 @@ final class MissionStore {
                       $0.id == questionID && $0.kind == .question
                   }),
                   !missions[index].events.contains(where: {
-                      $0.kind == .response && $0.inReplyTo == questionID
+                      $0.kind == .response && $0.inReplyTo == questionID && $0.id != replacing?.id
                   }),
                   incoming.acceptedRecommendation != true
                       || missions[index].events[questionIndex].acceptableRecommendation == message
             else { return .rejected }
             updated[index].events[questionIndex].parentConsumedAt = incoming.timestamp
+            updated[index].events.removeAll { $0.id == replacing?.id }
 
         case .instruction:
             // Any status: a follow-up after `completed` reopens the Mission
@@ -952,8 +968,7 @@ final class MissionStore {
     func untypedInstructions() -> [AcceptedEvent] {
         guard ensureLoaded() else { return [] }
         return missions.flatMap { mission in
-            mission.events.filter { $0.kind == .instruction && $0.childConsumedAt == nil && $0.expiredAt == nil }
-                .map { AcceptedEvent(mission: mission, event: $0) }
+            mission.events.filter(\.isUntypedInstruction).map { AcceptedEvent(mission: mission, event: $0) }
         }
     }
 
@@ -983,6 +998,24 @@ final class MissionStore {
                 if expired.contains(id) { updated[missionIndex].events[eventIndex].expiredAt = now }
             }
         }
+        return commit(updated)
+    }
+
+    /// Whether a Mission holds the event `eventID`.
+    func holds(_ eventID: String) -> Bool {
+        missions.contains { $0.events.contains { $0.id == eventID } }
+    }
+
+    /// Its sender takes back the instruction `eventID`. False when it is
+    /// typed or over already, or the ledger isn't written: nothing changed.
+    func withdrawInstruction(_ eventID: String, at now: TimeInterval) -> Bool {
+        guard ensureLoaded(),
+              let missionIndex = missions.firstIndex(where: { $0.events.contains { $0.id == eventID } }),
+              let eventIndex = missions[missionIndex].events.firstIndex(where: { $0.id == eventID && $0.isUntypedInstruction })
+        else { return false }
+        var updated = missions
+        updated[missionIndex].events[eventIndex].expiredAt = now
+        updated[missionIndex].events[eventIndex].withdrawn = true
         return commit(updated)
     }
 

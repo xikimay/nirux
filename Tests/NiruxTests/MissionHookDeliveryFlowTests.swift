@@ -466,6 +466,129 @@ final class MissionHookDeliveryFlowTests: XCTestCase {
         return fixture
     }
 
+    /// The Lead takes back a tell its task's waiter hasn't claimed: the letter
+    /// goes. Unrecorded, it is typed after all; claimed, it stays the hook's.
+    func testTheLeadWithdrawsATellFromTheWaiter() throws {
+        try UIFlowHarness.run { harness in
+            let task = try makeTellTask(harness)
+            let waiter = try task.mailbox.arm(task.session)
+            let workspace = try XCTUnwrap(task.shell.workspaces.first { $0.id == task.mission.parentWorkspaceID })
+            let lead = UIFlowHarness.Lead(space: workspace.profileID, workspace: workspace, agentUUID: task.mission.parentAgentUUID)
+            @MainActor func withdraw(_ id: String) throws -> (text: String, isError: Bool) {
+                try harness.callLeadTool(LeadTools.withdrawTell, ["message": id], lead: lead)
+            }
+            @MainActor func waiting() -> [String] {
+                task.shell.workspaces.first { $0.id == task.mission.childWorkspaceID }
+                    .map { task.shell.waitingTells(to: $0, from: workspace.id).map(\.id) } ?? []
+            }
+            @MainActor func post(_ message: String) throws -> String {
+                let tell = MissionEvent(
+                    id: UUID().uuidString, missionID: task.mission.id, childWorkspaceID: task.mission.childWorkspaceID,
+                    childAgentUUID: task.mission.childAgentUUID, parentWorkspaceID: task.mission.parentWorkspaceID,
+                    parentAgentUUID: task.mission.parentAgentUUID, kind: .instruction, message: message, timestamp: Date().timeIntervalSince1970
+                )
+                XCTAssertNotNil(MissionStore.shared.accept(tell, enabled: true))
+                task.shell.typeMissionMessages()
+                XCTAssertEqual(task.mailbox.places()[tell.id], .waiting(conversation: task.session))
+                return tell.id
+            }
+            task.shell.typeMissionMessages()
+            XCTAssertEqual(task.mailbox.places()[task.tell.id], .waiting(conversation: task.session))
+            XCTAssertFalse(try withdraw(task.tell.id).isError)
+            XCTAssertNil(task.mailbox.places()[task.tell.id])
+            XCTAssertTrue(task.mailbox.claim(task.session, at: Date().timeIntervalSince1970).isEmpty, "nothing left for the waiter")
+
+            let claimed = try post("And the tests.")
+            XCTAssertEqual(waiting(), [claimed], "no hook claimed it yet")
+            XCTAssertEqual(task.mailbox.claim(task.session, at: Date().timeIntervalSince1970).map(\.id), [claimed])
+            XCTAssertEqual(waiting(), [])
+            let late = try withdraw(claimed)
+            XCTAssertEqual(late.text, "Nothing changed: “Export CSV”’s Claude Code has it already, brought in by Nirux's hook.")
+            XCTAssertEqual(MissionStore.shared.untypedInstructions().map(\.event.id), [claimed], "still the hook's to deliver")
+
+            let unrecorded = try post("Then the docs.")
+            let ledger = MissionStore.shared.fileURL
+            let saved = try Data(contentsOf: ledger)
+            try FileManager.default.removeItem(at: ledger)
+            try FileManager.default.createDirectory(at: ledger, withIntermediateDirectories: false)
+            let failed = try withdraw(unrecorded)
+            XCTAssertEqual(rmdir(ledger.path), 0)
+            try saved.write(to: ledger)
+            XCTAssertTrue(failed.isError && failed.text.hasPrefix("Nothing changed: Nirux couldn't record it"), failed.text)
+            XCTAssertNil(task.shell.missionWaits.handedToHooks[unrecorded], "the stuck watch has it typed")
+            task.shell.checkMissionWaits(snapshot: ProcessSnapshot(), now: Date().timeIntervalSince1970 + NiruxShellView.missionWaitLogAge)
+            harness.waitUntil("typed after all") { task.standIn.input.contains("Then the docs.") }
+            XCTAssertFalse(task.standIn.input.contains(task.tell.message), task.standIn.input)
+            withExtendedLifetime(waiter) {}
+        }
+    }
+
+    /// The Lead's second reply takes the first one's letter from the task's
+    /// waiter; claimed, the first stays.
+    func testASecondReplyTakesTheFirstFromTheWaiter() throws {
+        try UIFlowHarness.run { harness in
+            let task = try makeTellTask(harness)
+            let workspace = try XCTUnwrap(task.shell.workspaces.first { $0.id == task.mission.parentWorkspaceID })
+            let lead = UIFlowHarness.Lead(space: workspace.profileID, workspace: workspace, agentUUID: task.mission.parentAgentUUID)
+            let waiter = try task.mailbox.arm(task.session)
+            let question = MissionEvent(
+                id: UUID().uuidString, missionID: task.mission.id, childWorkspaceID: task.mission.childWorkspaceID,
+                childAgentUUID: task.mission.childAgentUUID, kind: .question, message: "UTC or local?", timestamp: Date().timeIntervalSince1970
+            )
+            XCTAssertNotNil(MissionStore.shared.accept(question, enabled: true))
+            @MainActor func reply(_ message: String) throws -> (text: String, isError: Bool) {
+                try harness.callLeadTool(LeadTools.reply, ["question": question.id, "message": message], lead: lead)
+            }
+            XCTAssertFalse(try reply("UTC").isError)
+            let first = try XCTUnwrap(MissionStore.shared.response(to: question.id))
+            XCTAssertEqual(task.mailbox.places()[first.id], .waiting(conversation: task.session))
+            let replaced = try reply("Local")
+            XCTAssertTrue(replaced.text.hasPrefix("Replaced your first answer, never typed. "), replaced.text)
+            XCTAssertNil(task.mailbox.places()[first.id])
+            let second = try XCTUnwrap(MissionStore.shared.response(to: question.id))
+            let claimed = task.mailbox.claim(task.session, at: Date().timeIntervalSince1970).map(\.id)
+            XCTAssertTrue(claimed.contains(second.id) && !claimed.contains(first.id), "\(claimed)")
+
+            let late = try reply("UTC")
+            XCTAssertEqual(late.text, "Nothing changed: “Export CSV”’s Claude Code has it already, brought in by Nirux's hook.")
+            XCTAssertEqual(MissionStore.shared.response(to: question.id)?.message, "Local")
+            withExtendedLifetime(waiter) {}
+        }
+    }
+
+    /// A question reaches the Lead, typed or through its hook, naming at its
+    /// end the tells its task hadn't got when it asked.
+    func testAQuestionNamesTheTellsItCrossed() throws {
+        try UIFlowHarness.run { harness in
+            let standIn = AgentStandIn()
+            defer { standIn.remove() }
+            let parent = try makeParent(harness, standIn: standIn)
+            let tell = MissionEvent(
+                id: UUID().uuidString, missionID: parent.mission.id, childWorkspaceID: parent.mission.childWorkspaceID,
+                childAgentUUID: parent.mission.childAgentUUID, parentWorkspaceID: parent.mission.parentWorkspaceID,
+                parentAgentUUID: parent.mission.parentAgentUUID, kind: .instruction, message: "Drop the date= parameter.",
+                timestamp: Date().timeIntervalSince1970
+            )
+            XCTAssertNotNil(MissionStore.shared.accept(tell, enabled: true))
+            let line = WaitingTell.crossingLine(
+                [WaitingTell(id: tell.id, message: tell.message, sentAt: tell.timestamp)], now: Date().timeIntervalSince1970
+            )
+            parent.shell.typeMissionMessages()
+            harness.waitUntil("the question typed") { parent.typed && standIn.input.hasSuffix(line + "\u{1B}[201~\n") }
+
+            try parent.hook(.userPromptSubmit)
+            try parent.hook(.stop)
+            let waiter = try parent.mailbox.arm(parent.session)
+            XCTAssertNotNil(MissionStore.shared.accept(MissionEvent(
+                id: UUID().uuidString, missionID: parent.mission.id, childWorkspaceID: parent.mission.childWorkspaceID,
+                childAgentUUID: parent.mission.childAgentUUID, kind: .completed, message: "Kept it.", timestamp: Date().timeIntervalSince1970
+            ), enabled: true))
+            parent.shell.typeMissionMessages()
+            XCTAssertEqual(parent.mailbox.waiting(for: parent.session).map { $0.text.hasSuffix("completed: Kept it." + line) }, [true])
+            withExtendedLifetime(waiter) {}
+        }
+    }
+
     /// The turn that read a tell its waiter took sends the task's result:
     /// recorded at that turn's end, from when the model read it, the tell
     /// leaves the Mission completed.

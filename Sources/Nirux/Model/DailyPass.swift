@@ -295,6 +295,7 @@ enum DailyPass {
         enum Kind: String, Sendable {
             case held
             case givenUp = "given up"
+            case withdrawn
             case crossed
             case handedToUser = "handed to the user"
             case answeredByUser = "answered by the user"
@@ -320,7 +321,7 @@ enum DailyPass {
 
     /// The messages of `missions` that went wrong in the window: held
     /// (typed `heldAfter` or more after they were sent, or still waiting),
-    /// given up, crossed (typed once the other side had moved on); and the
+    /// given up, withdrawn, crossed (typed once the other side had moved on); and the
     /// questions handed to the user or answered by them. Lines that look
     /// like a secret are withheld.
     static func missionFacts(_ missions: [Mission], window: Window, timeZone: TimeZone = .current) -> [MissionFact] {
@@ -357,13 +358,16 @@ enum DailyPass {
             clock(time, timeZone: timeZone)
         }
 
-        /// A tell given up, crossed (typed after the task's result), held,
+        /// A tell given up, withdrawn, crossed (typed after the task's result), held,
         /// or still waiting.
         func instructionFact() -> MissionFact? {
             let message = "tell to \(mission.branch)"
             if let expired = event.expiredAt {
                 // Its time ran out, or it went in only partly.
                 guard window.contains(expired) else { return nil }
+                if event.withdrawn == true {
+                    return fact(.withdrawn, message, "taken back untyped after \(duration(expired - event.timestamp))", at: expired)
+                }
                 return fact(.givenUp, message, "given up after \(duration(expired - event.timestamp))", at: expired)
             }
             guard let typed = event.childConsumedAt else {
