@@ -147,6 +147,24 @@ final class PhoneStartTests: XCTestCase {
         XCTAssertNil(list.awayMac)
     }
 
+    func testAnOldReadingDoesNotKeepAMacAwake() async throws {
+        await server.set {
+            $0 = .init(active: true, listing: #"""
+            {"tasks":[],"agents":[{"source":"mac","id":"w1","title":"Iris","space":{"id":"studio","name":"Studio","order":0},
+            "away":true,"seenAt":"2026-12-19T13:00:00.000Z"}]}
+            """#)
+        }
+        let list = try launch()
+        await list.load()
+        await list.loadStarts()
+        XCTAssertNil(list.awayMac)
+        await server.set { $0.drops = true }
+        await list.loadStarts()
+        XCTAssertNil(list.awayMac, "one failure doesn't undo a reading of this minute")
+        list.readAt? += 3600
+        XCTAssertEqual(list.awayMac, .named("Studio Mac", since: Date(timeIntervalSince1970: 1_797_685_200)))
+    }
+
     func testAnUncertainStartIsNeverSentAgain() async throws {
         let list = try await ready()
         await list.startSession()

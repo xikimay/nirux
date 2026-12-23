@@ -143,7 +143,7 @@ struct ThreadComposer<Picker: View>: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 switch state.activity {
-                case _ where leadReadOnly:
+                case _ where leadReadOnly && state.activity != .away:
                     notice("Read-only for now", detail: "Check the Lead on your Mac.", compact: "Read-only")
                 case _ where state.dialogOnMac:
                     notice("Waiting for you on your Mac", detail: "Answer in the agent’s terminal.", compact: "Answer on your Mac")

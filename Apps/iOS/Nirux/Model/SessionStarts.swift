@@ -18,10 +18,12 @@ enum AwayMac: Equatable {
 }
 
 extension SessionStarts {
+    /// Why: back in front, the app still holds what the server said hours ago.
+    func isFresh(at listed: Date) -> Bool { readAt.map { listed.timeIntervalSince($0) < 60 } == true }
+
     /// The Mac whose agents a list read at `listed` misses.
     func awayMac(at listed: Date) -> AwayMac? {
-        // Why: back in front, the app still holds what the server said hours ago.
-        guard let listing, let readAt, listed.timeIntervalSince(readAt) < 60 else { return failure == nil ? nil : .unnamed }
+        guard let listing, isFresh(at: listed) else { return failure == nil ? nil : .unnamed }
         if !listing.macs.isEmpty, listing.macs.allSatisfy(\.active) { return nil }
         // Why: the list doesn't say whose agents are missing, and a Mac whose switch is off speaks once an hour.
         guard listing.macs.count == 1, let mac = listing.macs.first, mac.offer.on, let since = mac.heardAt else { return .unnamed }
@@ -37,7 +39,7 @@ extension TaskList {
         case .agentsAway(let agent):
             let mac = starts.listing?.macs.first { $0.source == agent.source }
             // Why: a Mac back awake asks for requests before it tells of its agents.
-            if mac?.active == true { return nil }
+            if mac?.active == true, starts.isFresh(at: readAt) || starts.failure == nil { return nil }
             guard let mac, let since = agent.heardAt else { return .unnamed }
             return .named(mac.offer.name, since: since)
         }

@@ -5,7 +5,7 @@ struct ThreadTitle: View {
     let task: NiruxCloud.TaskSummary
     let activity: TaskList.Activity
     var readOnly = false
-    private var status: String { readOnly ? String(localized: "Read-only") : activity.title }
+    private var status: String { readOnly && activity != .away ? String(localized: "Read-only") : activity.title }
     @AppStorage("animatesInterface") private var animates = true
 
     var body: some View {
