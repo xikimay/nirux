@@ -10,19 +10,20 @@ struct SessionStarts {
     fileprivate(set) var isSending = false
 }
 
-/// A Mac nobody hears: asleep, offline or without Nirux open.
+/// The Mac of the agents the server stopped listing: asleep, offline or without Nirux open.
 struct AwayMac: Equatable {
     let name: String?
     let since: Date?
 }
 
 extension TaskList {
-    /// Nil while a Mac answers, or while nothing says that none does.
     var awayMac: AwayMac? {
-        guard loaded, listed == landed, macs != .heard, starts.listing != nil || starts.failure != nil else { return nil }
-        if let away = starts.listing?.away { return AwayMac(name: away.offer.name, since: away.heardAt) }
-        guard macs == .silent, starts.listing?.macs.contains(where: \.active) != true else { return nil }
-        return AwayMac(name: nil, since: nil)
+        guard isSilent, listed == landed, starts.listing != nil || starts.failure != nil else { return nil }
+        let macs = starts.failure == nil ? starts.listing?.macs ?? [] : []
+        // Why: the list doesn't say whose agents are missing, so a name is sure only with one Mac.
+        guard macs.count == 1, let mac = macs.first else { return AwayMac(name: nil, since: nil) }
+        // Why: with its switch off, a Mac tells the server once an hour, so that time says nothing.
+        return mac.active ? nil : AwayMac(name: mac.offer.name, since: mac.offer.on ? mac.heardAt : nil)
     }
 
     /// The request, once the server takes them.

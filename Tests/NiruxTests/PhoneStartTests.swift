@@ -83,26 +83,21 @@ final class PhoneStartTests: XCTestCase {
         XCTAssertEqual(Set(sent).count, 2)
     }
 
-    func testAMacIsAwayOnlyOnceNothingIsHeardFromIt() async throws {
-        let studio = AwayMac(name: "Studio Mac", since: Date(timeIntervalSince1970: 1_797_685_200))
-        let unnamed = AwayMac(name: nil, since: nil)
-        let agent = #"{"source":"mac","id":"w1","title":"Iris","space":{"id":"studio","name":"Studio","order":0}}"#
+    func testTheHomeSaysWhichMacItsMissingAgentsAreOn() async throws {
         let silent = #"{"tasks":[],"agents":[],"complete":false}"#
-        let quiet = #"{"tasks":[],"agents":[]}"#
+        let unnamed = AwayMac(name: nil, since: nil)
         let cases: [(String, @Sendable (inout StartServer.Setup) -> Void, AwayMac?)] = [
-            ("a Mac that answers", { $0.listing = quiet }, nil),
-            ("asleep, with agents", { $0.active = false; $0.listing = silent }, studio),
-            ("asleep, without agents", { $0.active = false; $0.listing = quiet }, studio),
-            ("starts just stopped answering", { $0.active = false; $0.listing = #"{"tasks":[],"agents":[\#(agent)]}"# }, nil),
-            ("switch off, awake or without agents", { $0.active = false; $0.on = false; $0.listing = quiet }, nil),
-            ("switch off, asleep", { $0.active = false; $0.on = false; $0.listing = silent }, unnamed),
-            ("a server without starts", { $0.supports = false; $0.listing = silent }, unnamed),
-            ("one of two asleep", { $0.listing = silent }, nil),
-            ("no list", { $0.active = false; $0.listing = nil }, nil)
+            ("asleep", { _ in }, .init(name: "Studio Mac", since: Date(timeIntervalSince1970: 1_797_685_200))),
+            ("no agent missing", { $0.listing = #"{"tasks":[],"agents":[]}"# }, nil),
+            ("just awake", { $0.active = true }, nil),
+            ("switch off", { $0.on = false }, .init(name: "Studio Mac", since: nil)),
+            ("two Macs", { $0.macs = ["mac", "other"] }, unnamed),
+            ("no Mac heard for 30 days", { $0.macs = [] }, unnamed),
+            ("a server without starts", { $0.supports = false }, unnamed)
         ]
         for (name, change, expected) in cases {
             await server.set { setup in
-                setup = .init()
+                setup = .init(active: false, listing: silent)
                 change(&setup)
             }
             let list = try launch()
@@ -111,6 +106,20 @@ final class PhoneStartTests: XCTestCase {
             await list.loadStarts()
             XCTAssertEqual(list.awayMac, expected, name)
         }
+    }
+
+    func testAnOldReadingNamesNoMac() async throws {
+        await server.set { $0 = .init(active: false, listing: #"{"tasks":[],"agents":[],"complete":false}"#) }
+        let list = try launch()
+        await list.load()
+        await list.loadStarts()
+        XCTAssertEqual(list.awayMac?.name, "Studio Mac")
+        await server.set { $0.drops = true }
+        await list.loadStarts()
+        XCTAssertEqual(list.awayMac, AwayMac(name: nil, since: nil))
+        await server.set { $0.listing = nil }
+        await list.load()
+        XCTAssertNil(list.awayMac)
     }
 
     func testAnUncertainStartIsNeverSentAgain() async throws {

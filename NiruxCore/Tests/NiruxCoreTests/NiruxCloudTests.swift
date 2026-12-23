@@ -164,15 +164,15 @@ struct NiruxCloudTests {
         }
     }
 
-    @Test func aListingSaysWhetherAnyMacIsHeard() async throws {
+    @Test func aListingIsSilentOnlyWhenItsAgentsAreAllMissing() async throws {
         let agent = #"{"source":"mac","id":"a","title":"A","space":{"id":"s","name":"S","order":0}}"#
-        let cases: [(String, NiruxCloudClient.PhoneListing.Macs)] = [
-            (#"{"tasks":[],"agents":[],"complete":false}"#, .silent), (#"{"tasks":[],"agents":[]}"#, .unknown), ("[]", .unknown),
-            (#"{"tasks":[],"agents":[\#(agent)],"complete":false}"#, .heard), (#"{"tasks":[],"agents":[{"id":"newer"}]}"#, .heard)
+        let cases = [
+            (#"{"tasks":[],"agents":[],"complete":false}"#, true), (#"{"tasks":[],"agents":[]}"#, false), ("[]", false),
+            (#"{"tasks":[],"agents":[\#(agent)],"complete":false}"#, false), (#"{"tasks":[],"agents":[{"id":"newer"}]}"#, false)
         ]
-        for (body, macs) in cases {
+        for (body, silent) in cases {
             let client = NiruxCloudClient(server: Self.server, token: Self.token) { (Data(body.utf8), Self.answer(200, $0.url!)) }
-            #expect(try await client.phoneListing().macs == macs)
+            #expect(try await client.phoneListing().isSilent == silent)
         }
     }
 

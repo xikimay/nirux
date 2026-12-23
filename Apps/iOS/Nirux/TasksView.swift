@@ -141,8 +141,7 @@ struct TasksView: View {
     }
 
     @ViewBuilder private var incomplete: some View {
-        // Why: a Mac away is told above, and reading again brings none of its agents back.
-        if list.incomplete, list.awayMac == nil {
+        if list.incomplete {
             HStack {
                 Label("Incomplete list", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.secondary)
@@ -284,7 +283,8 @@ struct TasksView: View {
         }
         // Why: the keyboard of a search would leave no room for the agents.
         .ignoresSafeArea(.keyboard)
-        .safeAreaInset(edge: .bottom, spacing: 0) { incomplete }
+        // Why: the notice above says what is missing, and reading again wouldn't bring it back.
+        .safeAreaInset(edge: .bottom, spacing: 0) { if list.awayMac == nil { incomplete } }
         .background(HomeBackground())
     }
 
@@ -735,12 +735,14 @@ struct TasksView: View {
 
 private extension AwayMac {
     var notice: String {
-        let mac = name ?? String(localized: "Your Mac")
-        guard let since else { return String(localized: "\(mac) is away. Its agents come back once it’s awake with Nirux open.") }
+        guard let name else {
+            return String(localized: "The Mac that runs your agents is away. They come back once it’s awake with Nirux open.")
+        }
+        guard let since else { return String(localized: "\(name) is away. Its agents come back once it’s awake with Nirux open.") }
         let time = since.formatted(
             Calendar.current.isDateInToday(since) ? .dateTime.hour().minute() : .dateTime.weekday().day().month().hour().minute()
         )
-        return String(localized: "\(mac) has been away since \(time). Its agents come back once it’s awake with Nirux open.")
+        return String(localized: "\(name) has been away since \(time). Its agents come back once it’s awake with Nirux open.")
     }
 }
 
