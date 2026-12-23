@@ -163,7 +163,7 @@ struct CloudBranchCleanup: Codable, Hashable, Sendable {
 
     func removeBranch() throws {
         guard branch.hasPrefix("nirux/online/"),
-              try repositoryURL == nil || CloudSnapshot.originURL(in: checkout) == repositoryURL else {
+              try repositoryURL.map({ try CloudSnapshot.originURL(in: checkout) == CloudSnapshot.cloneURL(of: $0) }) ?? true else {
             throw CloudTask.Failure("The original repository is no longer at this checkout.")
         }
         try CloudSnapshot.deleteBranch(branch, at: tip, in: checkout)
