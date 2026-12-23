@@ -164,6 +164,19 @@ struct NiruxCloudTests {
         }
     }
 
+    @Test func aListingIsSilentWhenAllItLacksIsTheAgents() async throws {
+        let agent = #"{"source":"mac","id":"a","title":"A","space":{"id":"s","name":"S","order":0}}"#
+        let cases = [
+            (#"{"tasks":[],"agents":[],"complete":false}"#, true), (#"{"tasks":[],"agents":[]}"#, false), ("[]", false),
+            (#"{"tasks":[{"owner":"newer"}],"agents":[],"complete":false}"#, false),
+            (#"{"tasks":[],"agents":[\#(agent)],"complete":false}"#, false), (#"{"tasks":[],"agents":[{"id":"newer"}]}"#, false)
+        ]
+        for (body, silent) in cases {
+            let client = NiruxCloudClient(server: Self.server, token: Self.token) { (Data(body.utf8), Self.answer(200, $0.url!)) }
+            #expect(try await client.phoneListing().isSilent == silent)
+        }
+    }
+
     @Test func theWholeJournalIsReadPageAfterPage() async throws {
         let sent = Seen()
         let client = NiruxCloudClient(server: Self.server, token: Self.token) { request in

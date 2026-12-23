@@ -22,6 +22,7 @@ final class TaskList {
     private var hidden: [String: PhonePairings.HiddenReply]
     private let saveHidden: ([String: PhonePairings.HiddenReply]) -> Bool
     private(set) var incomplete = false
+    private(set) var isSilent = false
     private(set) var digests: [String: NiruxCloud.Digest] = [:]
     /// Nil until the first load ends.
     private(set) var failure: String?
@@ -513,6 +514,7 @@ final class TaskList {
             notes.readings.reconcile(tasks: tasks, identities: identities, leads: visits)
             refreshLeadOffers()
             incomplete = listing?.complete != true
+            isSilent = listing?.isSilent == true
             lastThreads = lastThreads.filter { restorableSpace($0.value) == $0.key }
             if let listing, listing.complete {
                 var ids = Set(listing.tasks.filter { !$0.requiresLeadAccess }.map(\.id)).union(visits.keys)

@@ -307,6 +307,10 @@
 "%@ didn’t answer: check the address and the network, and that the server runs." = "%@ n’a pas répondu : vérifie l’adresse, le réseau et que le serveur tourne.";
 "The secure connection to %@ failed: %@" = "La connexion sécurisée à %1$@ a échoué : %2$@";
 
+
+"%@ has been away since %@. Its agents come back when it does." = "%1$@ est absent depuis %2$@. Ses agents reviendront avec lui.";
+"The Mac that runs your agents is away. They come back when it does." = "Le Mac de tes agents est absent. Ils reviendront avec lui.";
+
 "New Session" = "Nouvelle session";
 "Request in progress" = "Demande en cours";
 "Nothing started" = "Rien n’a été lancé";

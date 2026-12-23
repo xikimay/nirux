@@ -83,6 +83,55 @@ final class PhoneStartTests: XCTestCase {
         XCTAssertEqual(Set(sent).count, 2)
     }
 
+    func testTheHomeSaysWhichMacItsMissingAgentsAreOn() async throws {
+        let studio = AwayMac.named("Studio Mac", since: Date(timeIntervalSince1970: 1_797_685_200))
+        let cases: [(String, @Sendable (inout StartServer.Setup) -> Void, AwayMac?)] = [
+            ("asleep", { _ in }, studio),
+            ("no agent missing", { $0.listing = #"{"tasks":[],"agents":[]}"# }, nil),
+            ("just awake", { $0.active = true }, nil),
+            ("two Macs awake", { $0.active = true; $0.macs = ["mac", "other"] }, nil),
+            ("two Macs", { $0.macs = ["mac", "other"] }, .unnamed),
+            ("switch off", { $0.on = false }, .unnamed),
+            ("no Mac heard for 30 days", { $0.macs = [] }, .unnamed),
+            ("a server without starts", { $0.supports = false }, .unnamed)
+        ]
+        for (name, change, expected) in cases {
+            await server.set { setup in
+                setup = .init(active: false, listing: StartServer.Setup.silent)
+                change(&setup)
+            }
+            let list = try launch()
+            await list.load()
+            XCTAssertNil(list.awayMac, "\(name): the starts aren't read yet")
+            await list.loadStarts()
+            XCTAssertEqual(list.awayMac, expected, name)
+        }
+    }
+
+    func testAnOldReadingSaysNothingOfTheMac() async throws {
+        await server.set { $0 = .init(active: false, listing: StartServer.Setup.silent) }
+        let list = try launch()
+        await list.load()
+        await list.loadStarts()
+        XCTAssertNotNil(list.awayMac)
+        list.readAt? += 3600
+        XCTAssertNil(list.awayMac)
+        await server.set { $0.drops = true }
+        await list.loadStarts()
+        XCTAssertEqual(list.awayMac, .unnamed)
+        await list.load()
+        XCTAssertNotEqual(list.awayMac, .unnamed, "one failure doesn't undo a reading of this minute")
+        list.setSelected(false)
+        XCTAssertNil(list.awayMac)
+        list.setSelected(true)
+        XCTAssertNil(list.awayMac)
+        await list.load()
+        XCTAssertNotNil(list.awayMac)
+        await server.set { $0.listing = nil }
+        await list.load()
+        XCTAssertNil(list.awayMac)
+    }
+
     func testAnUncertainStartIsNeverSentAgain() async throws {
         let list = try await ready()
         await list.startSession()
@@ -202,6 +251,7 @@ final class PhoneStartTests: XCTestCase {
 /// nirux-cloud's /starts for a phone, in memory: one request per id.
 private actor StartServer {
     struct Setup {
+        static let silent = #"{"tasks":[],"agents":[],"complete":false}"#
         var supports = true
         var active = true
         var macs = ["mac"]
@@ -210,6 +260,9 @@ private actor StartServer {
         var hidesReceipts = false
         var drops = false
         var spaces = ["studio"]
+        var on = true
+        /// The answer to GET /tasks; none: the server fails.
+        var listing: String?
     }
 
     private var setup = Setup()
@@ -233,6 +286,10 @@ private actor StartServer {
         func reply(_ object: Any, _ status: Int = 200) throws -> (Data, URLResponse) {
             (try JSONSerialization.data(withJSONObject: object), HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
         }
+        if url.path == "/tasks" {
+            guard let listing = setup.listing else { throw URLError(.timedOut) }
+            return (Data(listing.utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
         guard url.path == "/starts" else { return try reply(["version": 7, "macStartsV1": setup.supports] as [String: Any]) }
         guard request.httpMethod == "POST" else {
             if setup.drops { throw URLError(.cancelled) }
@@ -240,7 +297,7 @@ private actor StartServer {
             let spaces = setup.spaces.map { ["id": $0, "name": $0, "order": 0, "places": places, "agents": ["claude"]] as [String: Any] }
             let macs = setup.macs.map { source -> [String: Any] in [
                 "source": source, "active": setup.active, "seenAt": "2026-12-19T13:00:00.000Z",
-                "offer": ["on": true, "name": "Studio Mac", "spaces": spaces] as [String: Any]
+                "offer": (setup.on ? ["on": true, "name": "Studio Mac", "spaces": spaces] : ["on": false, "name": "Studio Mac"]) as [String: Any]
             ] }
             return try reply(["macs": macs, "starts": setup.hidesReceipts ? [] : receipts.keys.map(receipt)])
         }

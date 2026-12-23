@@ -108,6 +108,8 @@ extension NiruxCloudClient {
         public let tasks: [NiruxCloud.TaskSummary]
         public let agents: [NiruxCloud.AgentPresence]
         public let complete: Bool
+        /// All it lacks is the agents, which no Mac has shown for two minutes.
+        public let isSilent: Bool
 
         enum CodingKeys: CodingKey { case tasks, agents, complete }
 
@@ -115,18 +117,23 @@ extension NiruxCloudClient {
             typealias Rows = [Readable<NiruxCloud.TaskSummary>]
             let rows: Rows
             let all: Bool
+            let silent: Bool
             if let fields = try? decoder.container(keyedBy: CodingKeys.self) {
                 rows = try fields.decode(Rows.self, forKey: .tasks)
                 let profiles = try fields.decode([Readable<NiruxCloud.AgentPresence>].self, forKey: .agents)
                 agents = profiles.compactMap(\.value)
-                all = try fields.decodeIfPresent(Bool.self, forKey: .complete) != false && agents.count == profiles.count
+                let told = try fields.decodeIfPresent(Bool.self, forKey: .complete) != false
+                all = told && agents.count == profiles.count
+                silent = !told && profiles.isEmpty
             } else {
                 rows = try Rows(from: decoder)
                 agents = []
                 all = true
+                silent = false
             }
             tasks = rows.compactMap(\.value)
             complete = all && tasks.count == rows.count
+            isSilent = silent && tasks.count == rows.count
         }
     }
 

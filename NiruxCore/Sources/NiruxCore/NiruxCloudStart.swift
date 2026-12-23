@@ -100,7 +100,10 @@ extension NiruxCloud {
             public let source: String
             /// Whether it can take a request now.
             public let active: Bool
+            public let seenAt: String?
             public let offer: StartOffer
+
+            public var heardAt: Date? { seenAt.flatMap(ISO8601Timestamp.date) }
         }
 
         /// The last heard first.

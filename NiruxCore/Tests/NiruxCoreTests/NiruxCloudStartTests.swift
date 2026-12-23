@@ -127,6 +127,7 @@ struct NiruxCloudStartTests {
         )
         #expect(none.obstacles(to: nil) == [.off(mac: "Mini"), .away(mac: "Air"), .nothingShared(mac: "Pro")])
         #expect(try await listing().obstacles(to: nil) == [.noMac])
+        #expect(found.macs.map(\.heardAt) == Array(repeating: Date(timeIntervalSince1970: 1_797_685_200), count: 4))
 
         let option = try #require(found.options.first)
         let first = PhoneStart.Destination(source: "a", space: "s1", place: "p1", agent: .claude)
