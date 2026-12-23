@@ -75,7 +75,9 @@ States:
   record stays, marked `mergedAt`, and is tried again every 10 minutes for a
   day, as a tell waits a day for a free prompt; the Lead hears once that it
   can't go yet, and again if it is dropped. Readings no longer change it;
-- **failed**.
+- **failed**;
+- **withdrawn**: the Lead took the tell back (`withdraw_tell`), and the record
+  is removed.
 
 A failed tell is removed and the Lead gets a notice, quoting the message (up
 to 1,000 characters). That notice lives in

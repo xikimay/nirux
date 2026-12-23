@@ -708,6 +708,28 @@ final class MissionDeliveryTests: XCTestCase {
         XCTAssertTrue(typed.hasSuffix(MissionPromptText.cutMark), "a parent other than the Lead has no read_thread: " + String(typed.suffix(40)))
     }
 
+    /// However heavy the question or the result, the line naming the tells it
+    /// crossed stays whole at its end; past a few, the rest are counted.
+    func testTheTellsAMessageCrossedStayWholeAtItsEnd() throws {
+        let store = makeStore()
+        let heavy = String(repeating: "e\u{301}", count: MissionEventCLI.maxScalars / 2)
+        let tells = (1...6).map { WaitingTell(id: "id-\($0)", message: String(repeating: "Merge origin/main. ", count: 20), sentAt: 20) }
+        let line = WaitingTell.crossingLine(tells, now: 30)
+        XCTAssertTrue(line.contains("id-5") && line.contains(", 1 more: withdraw_tell"), line)
+        XCTAssertTrue(WaitingTell.listLines(tells, now: 30).hasSuffix("id-5)\n  and 1 more of your messages, not typed yet"))
+        XCTAssertEqual(WaitingTell.crossingLine([], now: 30) + WaitingTell.listLines([], now: 30), "")
+        for kind in [MissionEvent.Kind.question, .completed] {
+            let sent = try XCTUnwrap(store.accept(childEvent(kind, heavy, at: 30), enabled: true))
+            var toLead = sent.mission
+            toLead.reportsToLead = true
+            let typed = try XCTUnwrap(MissionPromptText.text(
+                for: MissionStore.AcceptedEvent(mission: toLead, event: sent.event), childTitle: "Long task", parentTitle: nil, crossing: line
+            ))
+            XCTAssertTrue(try XCTUnwrap(TypedPromptSanitizer.sanitize(typed)).hasSuffix(line), String(typed.suffix(80)))
+            XCTAssertLessThanOrEqual(typed.unicodeScalars.count, TypedPromptSanitizer.maxCharacters)
+        }
+    }
+
     /// A list repeats a long question or result cut, and says so.
     func testAListSaysWhatItCutOfALongMessage() {
         XCTAssertEqual(MissionPromptText.listed("Done.", limit: 10), "Done.")

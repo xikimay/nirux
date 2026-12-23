@@ -47,7 +47,7 @@ What happened since the last pass, at most 40,000 characters (Claude Code saves 
    Past 40 pull requests, gh's query (each commit's authors) passes GitHub's 500,000-node limit: it reads the 40 most recently updated, and the digest says when it reached them.
 4. **Mission messages** of the Lead's Missions and of the space's workspaces:
    - **held:** typed an hour or more after they were sent, or still waiting;
-   - **given up;**
+   - **given up,** or **withdrawn** by the Lead;
    - **crossed:** a tell typed after the task's result, or an answer typed after a newer question;
    - **held answers:** a question to the Lead answered an hour or more late, never typed (Nirux types one for an hour only; another parent may have read it with `receive`);
    - **the user's answers:** questions handed to the user (with the reason and the answer, the user's or the Lead's), dated by their answer, else by when they were handed over (`handedToUserAt`, new in the ledger); and questions the user answered in Nirux without being asked.

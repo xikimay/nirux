@@ -42,6 +42,7 @@ extension NiruxShellView {
         case LeadTools.setTaskAfter: changeWaitingTask(arguments, in: space, answer: answer)
         case LeadTools.listTasks: answer(leadTaskList(in: space, lead: lead.id), false)
         case LeadTools.tell: leadTell(arguments, in: space, lead: parent, answer: answer)
+        case LeadTools.withdrawTell: leadWithdrawTell(arguments, in: space, leadID: lead.id, answer: answer)
         case LeadTools.reply: leadReply(arguments, in: space, lead: lead.id, answer: answer)
         case LeadTools.askUser: leadAskUser(arguments, in: space, lead: lead.id, answer: answer)
         case LeadTools.mergeQueueStatus, LeadTools.stopMergeQueue:
@@ -405,6 +406,7 @@ extension NiruxShellView {
     /// repositories.
     func leadTaskList(in space: WorkspaceProfile, lead leadID: String) -> String {
         let snapshot = ProcessSnapshot()
+        let now = Date().timeIntervalSince1970
         let store = MissionStore.shared
         _ = store.ensureLoaded()
         let tasks = workspaceStore.visibleWorkspaceIndices(in: space.id).map { workspaces[$0] }
@@ -436,13 +438,7 @@ extension NiruxShellView {
                 let owner = task.contextIsFromLead(field) ? "" : " (the user wrote it)"
                 line += "\n  \(name)\(owner): “\(text)”"
             }
-            for wait in task.mergeWaits {
-                guard case .tell(let message) = wait.action else { continue }
-                line += wait.mergedAt == nil
-                    ? "\n  held until \(wait.awaitedLongName) merges: your message “\(Self.heldQuote(message))”"
-                    : "\n  \(wait.awaitedLongName) merged, but your message “\(Self.heldQuote(message))” couldn't go yet: "
-                        + "Nirux tries again every \(Int(MergeWait.lookUpInterval / 60)) minutes for a day"
-            }
+            line += WaitingTell.listLines(waitingTells(to: task, from: leadID), now: now)
             line += taskListBudgetLine(task) + taskListStatusLine(task)
             lines.append(line)
         }
@@ -751,10 +747,13 @@ extension NiruxShellView {
     /// (its agent's column and its parent's terminal open) gets it as an
     /// instruction on that Mission from the Lead, as its parent's tell would
     /// come; any other through the Lead's one-way Mission, to the Claude
-    /// Code running in it.
-    func tellTask(_ message: String, to workspace: WorkspaceState, lead: NewTask.MissionParent, answer: @escaping LeadAnswer) {
+    /// Code running in it. `id`: the message's, for life.
+    func tellTask(
+        _ message: String, id: String = UUID().uuidString, to workspace: WorkspaceState, lead: NewTask.MissionParent,
+        answer: @escaping LeadAnswer
+    ) {
         if let mission = leadMission(of: workspace, lead: lead.workspaceID) {
-            return sendInstruction(message, to: workspace, in: mission, answer: answer)
+            return sendInstruction(message, id: id, to: workspace, in: mission, answer: answer)
         }
         let title = MissionPromptText.quoted(workspace.title)
         if let refusal = leadRefusal(for: workspace, title: title) { return answer(refusal, true) }
@@ -770,7 +769,7 @@ extension NiruxShellView {
                         + "sub-tasks, the most: your message would put it back to work. Tell “\(parentTitle)” instead, or wait "
                         + "for one of them to complete.", true)
                 }
-                return sendInstruction(message, to: workspace, in: own, from: lead, handoffsEnabled: handoffsEnabled, answer: answer)
+                return sendInstruction(message, id: id, to: workspace, in: own, from: lead, handoffsEnabled: handoffsEnabled, answer: answer)
             }
         }
         let snapshot = ProcessSnapshot()
@@ -782,7 +781,7 @@ extension NiruxShellView {
         guard let mission = oneWayMission(to: workspace, agentUUID: agentUUID, kind: kind, from: lead) else {
             return answer("Nirux couldn’t record the message: try again.", true)
         }
-        sendInstruction(message, to: workspace, in: mission, handoffsEnabled: handoffsEnabled, answer: answer)
+        sendInstruction(message, id: id, to: workspace, in: mission, handoffsEnabled: handoffsEnabled, answer: answer)
     }
 
     /// Why the Lead may not act on `workspace`, which doesn't report to it:
@@ -833,8 +832,8 @@ extension NiruxShellView {
     /// for its parent (a Lead's `tell`, or a task's), or for `lead`, a
     /// space's Lead telling a task that reports to another agent.
     func sendInstruction(
-        _ message: String, to workspace: WorkspaceState, in mission: Mission, from lead: NewTask.MissionParent? = nil,
-        handoffsEnabled: Bool = NiruxShellView.currentMissionHandoffsEnabled(), answer: @escaping LeadAnswer
+        _ message: String, id: String = UUID().uuidString, to workspace: WorkspaceState, in mission: Mission,
+        from lead: NewTask.MissionParent? = nil, handoffsEnabled: Bool = NiruxShellView.currentMissionHandoffsEnabled(), answer: @escaping LeadAnswer
     ) {
         guard let agent = mission.deliveryAgent else {
             return answer(Self.deliversOnlyToKnownAgents(workspace.title, runs: mission.childAgentKind), true)
@@ -849,7 +848,7 @@ extension NiruxShellView {
                 + "is the task's: give the message to the user instead.", true)
         }
         let instruction = MissionEvent(
-            id: UUID().uuidString, missionID: mission.id,
+            id: id, missionID: mission.id,
             childWorkspaceID: mission.childWorkspaceID, childAgentUUID: mission.childAgentUUID,
             parentWorkspaceID: mission.parentWorkspaceID, parentAgentUUID: mission.parentAgentUUID,
             kind: .instruction, message: message, timestamp: Date().timeIntervalSince1970
@@ -861,7 +860,8 @@ extension NiruxShellView {
         noteConversation(of: mission, forInstruction: instruction.id)
         let resting = accepted.flatMap { resumeRestingRecipient(of: $0) }
         typeMissionMessages()
-        let typed = MissionStore.shared.missions.lazy.flatMap(\.events).first { $0.id == instruction.id }?.childConsumedAt != nil
+        let recorded = MissionStore.shared.missions.lazy.flatMap(\.events).first { $0.id == id }
+        let typed = recorded?.childConsumedAt != nil
         let notYours = mission.oneWay == true || lead != nil
             ? " It doesn't report to you: Nirux marks the message as yours, and its questions and its result still go to "
                 + "\(answerer(of: workspace, reachedThrough: mission, handoffsEnabled: handoffsEnabled))."
@@ -880,7 +880,9 @@ extension NiruxShellView {
             ? "Nirux is typing it into “\(workspace.title)”’s prompt as its agent reads it; a line tells you if it doesn't all go in."
             : "Nirux types it into “\(workspace.title)”’s prompt at its next free prompt, a day at most; past an hour, "
                 + "a line tells you what holds it."
-        answer((resting.map { Self.restingText($0, title: workspace.title) } ?? "") + sent + notYours, false)
+        let takesBack = recorded.map { waitsForPrompt($0) && mission.lead(sending: $0) != nil } == true
+            ? " withdraw_tell takes it back while it waits: message \(id)." : ""
+        answer((resting.map { Self.restingText($0, title: workspace.title) } ?? "") + sent + takesBack + notYours, false)
     }
 
     /// Records the conversation `mission`'s child holds, for its instruction

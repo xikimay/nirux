@@ -70,7 +70,7 @@ extension NiruxShellView {
             answer("Held: Nirux types it into “\(title)”’s prompt as your tell once \(wait.awaitedLongName) merges"
                 + (wait.awaited.pullRequest == nil ? " (it has no pull request open yet: the first one it opens counts)" : "")
                 + ". If that pull request closes without merging, or “\(MissionPromptText.quoted(awaited.title))” closes first, "
-                + "the message isn't typed and you hear it.", false)
+                + "the message isn't typed and you hear it. withdraw_tell takes it back while it waits: message \(wait.id).", false)
         }
     }
 
@@ -134,6 +134,9 @@ extension NiruxShellView {
     /// After a restore: those whose task didn't come back ask GitHub, and
     /// merged messages wait one window for their agents to resume.
     func restoreMergeWaits(now: TimeInterval) {
+        // Sent, then Nirux quit before saving that: the ledger has it, under its id.
+        _ = MissionStore.shared.ensureLoaded()
+        for task in workspaces { task.mergeWaits.removeAll { MissionStore.shared.holds($0.id) } }
         for task in workspaces {
             if let branch = task.waitingStart?.startingBranch {
                 failWaitingTask(task, reason: "Nirux quit while starting \(branch). Check the repository for a worktree before retrying")
@@ -259,7 +262,7 @@ extension NiruxShellView {
             return Self.mergeWaitLog.info("wait=\(waitID, privacy: .public) merged, with no Lead to send it")
         }
         let merged = "\(wait.awaitedLongName) merged"
-        tellTask(message, to: holder, lead: lead) { [weak self] text, isError in
+        tellTask(message, id: waitID, to: holder, lead: lead) { [weak self] text, isError in
             guard let self else { return }
             let title = MissionPromptText.quoted(holder.title)
             guard !isError else {
@@ -267,23 +270,27 @@ extension NiruxShellView {
                 return self.tellProposer(lead, "\(merged), but your message for “\(title)” can't go yet: \(text) "
                     + "Nirux tries again every \(Int(MergeWait.lookUpInterval / 60)) minutes for a day.")
             }
-            holder.mergeWaits.removeAll { $0.id == waitID }
-            self.forgetMergeWait(waitID)
-            self.saveState()
-            self.updateSidebar()
+            self.removeMergeWait(waitID, of: holder)
             self.tellProposer(lead, "\(merged): \(text)")
         }
     }
 
     /// A day after its merge, a message that never could go.
     private func dropUndelivered(_ wait: MergeWait, of holder: WorkspaceState) {
-        holder.mergeWaits.removeAll { $0.id == wait.id }
-        forgetMergeWait(wait.id)
-        saveState()
-        updateSidebar()
+        removeMergeWait(wait.id, of: holder)
         guard case .tell(let message) = wait.action else { return }
         noticeLead(of: holder, "\(wait.awaitedLongName) merged a day ago, and your message for “\(MissionPromptText.quoted(holder.title))” "
             + "couldn't go since: Nirux dropped it. It said: “\(Self.heldQuote(message, MergeWait.noticeQuoteLength))”")
+    }
+
+    /// `holder` no longer holds the wait `waitID`. False: that isn't saved.
+    @discardableResult
+    func removeMergeWait(_ waitID: String, of holder: WorkspaceState) -> Bool {
+        holder.mergeWaits.removeAll { $0.id == waitID }
+        forgetMergeWait(waitID)
+        let saved = saveState()
+        updateSidebar()
+        return saved
     }
 
     private func forgetMergeWait(_ waitID: String) {
