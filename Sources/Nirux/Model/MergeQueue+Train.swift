@@ -20,8 +20,8 @@ extension MergeQueue {
             /// Merged as this commit: each pull request must read merged.
             case verifying(String)
             case waitingForPostMerge(String)
-            /// That run never started: it runs again, once.
-            case waitingForPostMergeRerun(String)
+            /// That run never started: it runs again once this wait is over, or (0 minutes) already does.
+            case waitingForPostMergeRerun(retry: Int, minutes: Int)
             case done
             /// Its pull request closes for this reason.
             case closing(StopReason)
@@ -113,7 +113,10 @@ extension MergeQueue {
             case .merging: "merging \(name)"
             case .verifying: "checking that the pull requests of \(name) read merged"
             case .waitingForPostMerge: "waiting for the \(GitHub.workflowLabel(workflow)) of \(name)"
-            case .waitingForPostMergeRerun: "waiting for the rerun of the \(GitHub.workflowLabel(workflow)) of \(name), which never started"
+            case .waitingForPostMergeRerun(let retry, let minutes):
+                (minutes == 0 ? "waiting for the rerun of" : "waiting \(minutes) minutes to rerun")
+                    + " the \(GitHub.workflowLabel(workflow)) of \(name), which never started, "
+                    + "try \(retry) of \(MergeQueue.Limits.runnerWaits.count)"
             case .done: "\(name) merged"
             case .closing(let reason): "closing \(name): \(reason.message)"
             case .closed: "\(name) closed"
@@ -192,7 +195,8 @@ extension MergeQueue.Engine {
         case landed(commit: String)
         /// `replaced`: the attempt a rerun replaces.
         case postMerge(commit: String, replaced: GitHub.WorkflowRun? = nil)
-        case postMergeOutcome(commit: String, run: GitHub.WorkflowRun)
+        /// `waited`: the wait before that attempt's rerun is over.
+        case postMergeOutcome(commit: String, run: GitHub.WorkflowRun, waited: Bool = false)
         case postMergeRerun(commit: String, run: GitHub.WorkflowRun)
         case postMergeRerunShows(commit: String, run: GitHub.WorkflowRun, answer: MergeQueue.MutationResult)
         /// The train's pull request closed before the queue stops for this.
@@ -908,12 +912,35 @@ extension MergeQueue.Engine {
         read([.pushRuns(commit: commit)], after: MergeQueue.Limits.firstRunPoll, for: .train(.postMerge(commit: commit)))
     }
 
-    /// Its failed jobs run again on the same commit; the new attempt is judged as the first was.
-    private mutating func rerunPostMerge(_ run: GitHub.WorkflowRun, of train: MergeQueue.Train, commit: String, because reason: String) {
-        note("The \(GitHub.workflowLabel(settings.postMergeWorkflow)) of \(train.name) never started (run \(run.id)). \(reason) "
-            + "Rerunning its failed jobs, once")
-        self.train?.step = .waitingForPostMergeRerun(commit)
+    /// Its failed jobs run again on the same commit, after the waits the checks have (`Limits.runnerWaits`) and as many times:
+    /// the attempt counts them, whoever sent them. Each new attempt is judged as the first was.
+    private mutating func rerunPostMerge(
+        _ run: GitHub.WorkflowRun, of train: MergeQueue.Train, commit: String, because reason: String, waited: Bool
+    ) {
+        let waits = MergeQueue.Limits.runnerWaits
+        let neverStarted = "The \(GitHub.workflowLabel(settings.postMergeWorkflow)) of \(train.name) never started"
+        guard let wait = waits[safe: run.attempt - 1] else {
+            return stop(MergeQueue.StopReason(kind: .postMerge, message: neverStarted + ", and neither did its \(run.attempt - 1) reruns. "
+                + reason, url: run.url))
+        }
+        let minutes = waited ? 0 : Int(wait / 60)
+        self.train?.step = .waitingForPostMergeRerun(retry: run.attempt, minutes: minutes)
+        if !waited {
+            note(neverStarted + " (run \(run.id)). \(reason) Running its failed jobs again "
+                + (minutes == 0 ? "now" : "in \(minutes) minutes") + ", try \(run.attempt) of \(waits.count)")
+        }
+        guard minutes == 0 else {
+            return read(outcomeReads(of: run, commit: commit), after: wait, for: .train(.postMergeOutcome(commit: commit, run: run, waited: true)))
+        }
         mutate(.rerun(runID: run.id), for: .train(.postMergeRerun(commit: commit, run: run)))
+    }
+
+    /// Someone reran the run: that attempt has its whole time.
+    private mutating func followPostMerge(_ run: GitHub.WorkflowRun, commit: String, attempt: Int, now: TimeInterval) {
+        note("Attempt \(attempt) of run \(run.id) was started on GitHub: waiting for it")
+        train?.step = .waitingForPostMerge(commit)
+        clocks.step = now
+        read([.pushRuns(commit: commit)], for: .train(.postMerge(commit: commit, replaced: run)))
     }
 
     /// Whatever GitHub answered the rerun, the run's attempts say whether it started; one just sent may take a moment to show.
@@ -1254,13 +1281,16 @@ extension MergeQueue.Engine {
             postMergeRead(runs, commit: commit, subject: train.name, replaced: replaced, now: now,
                           poll: .train(.postMerge(commit: commit, replaced: replaced)),
                           outcome: { .train(.postMergeOutcome(commit: commit, run: $0)) }) { engine in engine.finishTrain(now: now) }
-        case .postMergeOutcome(let commit, let run):
+        case .postMergeOutcome(let commit, let run, let waited):
             guard let runs = answers.runs(.baseRuns),
                   let comparison = answers.comparison(base: commit, head: settings.baseBranch)
             else { return missingAnswer() }
-            // A later run on the base would be cancelled by the rerun, or is what matters now.
-            if case .neverRan(let reason?)? = answers[.neverRan(run: run.id, attempt: run.attempt)], !Self.hasMoved(comparison), runs.allSatisfy({ $0.id <= run.id }) {
-                return rerunPostMerge(run, of: train, commit: commit, because: reason)
+            if case .neverRan(let latest, let reason)? = answers[.neverRan(run: run.id, attempt: run.attempt)] {
+                if latest > run.attempt { return followPostMerge(run, commit: commit, attempt: latest, now: now) }
+                // A later run on the base would be cancelled by the rerun, or is what matters now.
+                if let reason, !Self.hasMoved(comparison), runs.allSatisfy({ $0.id <= run.id }) {
+                    return rerunPostMerge(run, of: train, commit: commit, because: reason, waited: waited)
+                }
             }
             postMergeFailed(run, commit: commit, baseRuns: runs, comparison: comparison, subject: train.name)
         case .postMergeRerunShows(let commit, let run, let answer):

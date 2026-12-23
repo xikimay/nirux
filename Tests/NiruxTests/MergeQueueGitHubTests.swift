@@ -450,17 +450,17 @@ final class MergeQueueGitHubTests: XCTestCase {
 
         jobs([build, skipped].joined(separator: ","))
         annotate(9, "The job was not acquired by Runner of type hosted even after multiple attempts\nDue to capacity constraints\n")
-        XCTAssertEqual(try read(), .neverRan(reason: "No runner took the job: no step ran."))
+        XCTAssertEqual(try read(), .neverRan(latest: 1, reason: "No runner took the job: no step ran."))
         jobs(build, attempt: 2)
-        XCTAssertEqual(try read(), .neverRan(reason: nil), "someone reran it since")
+        XCTAssertEqual(try read(), .neverRan(latest: 2, reason: nil), "someone reran it since")
         jobs([build, ran].joined(separator: ","))
-        XCTAssertEqual(try read(), .neverRan(reason: nil), "one of its jobs ran")
+        XCTAssertEqual(try read(), .neverRan(latest: 1, reason: nil), "one of its jobs ran")
         jobs(build)
         annotate(9, "The run was canceled by @someone.\n")
-        XCTAssertEqual(try read(), .neverRan(reason: nil), "someone cancelled it")
+        XCTAssertEqual(try read(), .neverRan(latest: 1, reason: nil), "someone cancelled it")
         gh.answer(prefix: ["api", "--hostname", "github.com", "repos/acme/widgets/check-runs/9/annotations"], status: 1,
                   stdout: #"{"message":"Resource not accessible","status":"403"}"#, stderr: "gh: Resource not accessible (HTTP 403)\n")
-        XCTAssertEqual(try read(), .neverRan(reason: nil), "GitHub refusing to say doesn't hide the failure")
+        XCTAssertEqual(try read(), .neverRan(latest: 1, reason: nil), "GitHub refusing to say doesn't hide the failure")
         gh.answer(prefix: ["run", "view", "50"], status: 1, stderr: "failed to get run: HTTP 502: Server Error\n")
         XCTAssertThrowsError(try read(), "asked again, as any read")
     }

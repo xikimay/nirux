@@ -404,8 +404,7 @@ struct GitHubCLIQueueClient: MergeQueueGitHub {
             }
             return .success(.jobs(jobs))
         case .neverRan(let run, let attempt):
-            return neverRanReason(CIFailure.Run(repository: "\(GitHub.host)/\(repository)", id: run), attempt: attempt)
-                .map { .neverRan(reason: $0) }
+            return neverRan(CIFailure.Run(repository: "\(GitHub.host)/\(repository)", id: run), attempt: attempt)
         case .openHeads:
             return parse(call(Self.openHeadsArguments(repository: repository)), MergeQueue.parseOpenHeads).map { .openHeads($0) }
         case .viewer:
@@ -421,21 +420,22 @@ struct GitHubCLIQueueClient: MergeQueueGitHub {
 
     /// Why no failed job of `run` ran a step (`CITriage.neverRanReason`): each needs a reason. GitHub refusing to say is
     /// none.
-    private func neverRanReason(_ run: CIFailure.Run, attempt: Int) -> Result<String?, GitHub.CLI.Failure> {
+    private func neverRan(_ run: CIFailure.Run, attempt: Int) -> Result<MergeQueue.ReadResult, GitHub.CLI.Failure> {
         parse(call(CITriageInvestigation.runViewArguments(run)), CITriage.runFacts).flatMap { facts in
-            guard facts.attempt == attempt else { return .success(nil) }
+            let unknown = MergeQueue.ReadResult.neverRan(latest: facts.attempt, reason: nil)
+            guard facts.attempt == attempt else { return .success(unknown) }
             var reasons: [String] = []
             for job in facts.redJobs {
-                guard job.stepCount == 0, let arguments = CITriageInvestigation.annotationsArguments(run, job: job) else { return .success(nil) }
+                guard job.stepCount == 0, let arguments = CITriageInvestigation.annotationsArguments(run, job: job) else { return .success(unknown) }
                 switch call(arguments).map(CITriageInvestigation.annotations).map(CITriage.neverRanReason) {
                 case .success(let reason?): reasons.append(reason)
-                case .success(nil): return .success(nil)
+                case .success(nil): return .success(unknown)
                 case .failure(let error): return .failure(error)
                 }
             }
-            return .success(reasons.first)
+            return .success(.neverRan(latest: attempt, reason: reasons.first))
         }.flatMapError { error in
-            if case .refused = error { return .success(nil) }
+            if case .refused = error { return .success(.neverRan(latest: attempt, reason: nil)) }
             return .failure(error)
         }
     }

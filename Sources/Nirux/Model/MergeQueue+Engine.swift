@@ -26,7 +26,8 @@ extension MergeQueue {
         static let mergeConfirmInterval: TimeInterval = 5
         /// A red train's rerun waits this long at most for its run's other jobs.
         static let rerunJobsWait: TimeInterval = 10 * 60
-        /// The wait before each rerun of jobs GitHub gave no runner; after the last one, the train pauses.
+        /// The wait before each rerun of jobs GitHub gave no runner; after the last one, the train pauses,
+        /// or the queue stops on its post-merge run.
         static let runnerWaits: [TimeInterval] = [0, 2 * 60, 5 * 60, 10 * 60, 15 * 60]
         /// How many times a Lead resumes the same train by itself; then a person does.
         static let leadResumes = 3
@@ -1230,7 +1231,8 @@ extension MergeQueue {
                 }
                 return again(&self)
             }
-            guard run.isCompleted, run.attemptKey != replaced?.attemptKey else {
+            let isReplaced = replaced.map { $0.id == run.id && run.attempt <= $0.attempt } ?? false
+            guard run.isCompleted, !isReplaced else {
                 guard now - clocks.step < TimeInterval(settings.postMergeTimeoutMinutes * 60) else {
                     return stop(StopReason(kind: .postMerge, message: "The \(label) of \(subject) still runs after "
                         + "\(settings.postMergeTimeoutMinutes) minutes.", url: run.url))
@@ -1241,10 +1243,14 @@ extension MergeQueue {
                 note("The \(label) of \(subject) succeeded")
                 return succeeded(&self)
             }
-            // Only a train's run is rerun, and only its first attempt: GitHub counts them, so a relaunch can't forget one.
-            let neverRan: [Read] = cadence == .train && run.attempt == 1 ? [.neverRan(run: run.id, attempt: run.attempt)] : []
-            // The base is read last: a rerun would cancel a newer run on it.
-            read(neverRan + [.baseRuns, .compare(base: commit, head: settings.baseBranch)], for: outcome(run))
+            read(outcomeReads(of: run, commit: commit), for: outcome(run))
+        }
+
+        /// What tells why a post-merge run didn't succeed. Only a train's is rerun; the base is read last, since a rerun
+        /// would cancel a newer run on it.
+        func outcomeReads(of run: GitHub.WorkflowRun, commit: String) -> [Read] {
+            (cadence == .train ? [.neverRan(run: run.id, attempt: run.attempt)] : [])
+                + [.baseRuns, .compare(base: commit, head: settings.baseBranch)]
         }
 
         /// GitHub not knowing the merge commit on the base any more: moved too.

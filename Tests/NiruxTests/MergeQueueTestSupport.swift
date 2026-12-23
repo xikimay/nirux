@@ -136,8 +136,8 @@ enum MQ {
         var unscriptedComposition = MergeQueue.CompositionAnswer.failed("unscripted composition")
         /// The Actions jobs GitHub knows, by check run.
         var jobs: [Int: MergeQueue.Job] = [:]
-        /// Why no failed job of a workflow run ran a step, by run.
-        var neverRan: [Int: String] = [:]
+        /// Why no failed job of a workflow run's attempt ran a step, by `attemptKey`.
+        var neverRan: [String: String] = [:]
 
         func answer(_ read: MergeQueue.Read) -> MergeQueue.ReadResult? {
             switch read {
@@ -169,7 +169,9 @@ enum MQ {
             case .openHeads: return .openHeads(openHeads ?? pullRequests.filter(\.value.isOpen).mapValues(\.headOid))
             case .viewer: return .viewer(viewer)
             case .jobs(let ids): return .jobs(jobs.filter { ids.contains($0.key) })
-            case .neverRan(let run, _): return .neverRan(reason: neverRan[run])
+            case .neverRan(let run, let attempt):
+                let latest = pushRuns.values.joined().filter { $0.id == run }.map(\.attempt).max() ?? attempt
+                return .neverRan(latest: latest, reason: latest == attempt ? neverRan["\(run)#\(attempt)"] : nil)
             case .composition(let request): return compositions[request].map { .composition($0) }
             case .pullRequests(let head):
                 return .pullRequests(pullRequests.values.filter { $0.headRefName == head }.sorted { $0.number > $1.number })
