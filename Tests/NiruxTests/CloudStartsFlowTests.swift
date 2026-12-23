@@ -156,6 +156,7 @@ final class CloudStartsFlowTests: XCTestCase {
         XCTAssertEqual(read(repo), .some(nil), "no origin")
         try UIFlowHarness.git(["-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "First"], at: repo)
         try UIFlowHarness.git(["remote", "add", "origin", "git@github.com:acme/web.git"], at: repo)
+        XCTAssertEqual(read(repo), .none, "never fetched: what the server knew stays")
         try UIFlowHarness.git(["update-ref", "refs/remotes/origin/main", "HEAD"], at: repo)
         XCTAssertEqual(read(repo), .init(url: "https://github.com/acme/web.git", branch: "main"))
         XCTAssertEqual(read(repo + "/apps"), .some(nil), "a folder of it")
