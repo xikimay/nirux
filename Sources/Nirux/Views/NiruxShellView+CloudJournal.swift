@@ -35,7 +35,7 @@ final class CloudJournalCenter {
     /// server it was turned on for.
     var startsServer: URL?
     var starts: [URL: CloudStarts] = [:]
-    let startRepositories = StartRepositories()
+    var startRepositories = StartRepositories()
     /// Since when each session an iPhone started waits for its agent, and
     /// when its terminal last ran something else.
     var launching: [UUID: (since: Date, busyAt: Date)] = [:]

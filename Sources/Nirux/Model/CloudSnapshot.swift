@@ -72,6 +72,8 @@ enum CloudSnapshot {
         }
         parts.user = nil
         parts.password = nil
+        parts.query = nil
+        parts.fragment = nil
         return parts.string ?? remote
     }
 

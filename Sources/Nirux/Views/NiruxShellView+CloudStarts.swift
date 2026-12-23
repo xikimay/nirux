@@ -57,7 +57,7 @@ extension NiruxShellView {
         guard let secret = try? center.presence[server]?.leadSecret() else { return }
         starts.sync(client, secret: secret, now: now, retry: center.retryDelay, shell: CloudStarts.Shell(
             offer: { [weak self] in
-                await self?.readStartRepositories(on: server, now: now)
+                self?.readStartRepositories(on: server, now: now)
                 return self?.cloudStartOffer(on: server) ?? .init(name: "Mac", spaces: nil)
             },
             opened: { [weak self] id in self?.workspaces.contains { $0.id == id.uuidString } == true },
@@ -111,18 +111,22 @@ extension NiruxShellView {
         return profiles.filter { center.showsAllSpaces || cloudSharing(inSpace: $0.id).tasks == true }
     }
 
-    private func readStartRepositories(on server: URL, now: Date) async {
+    private func readStartRepositories(on server: URL, now: Date) {
         let center = cloudJournalCenter
         guard center.starts[server]?.takesRepositories == true, let spaces = startSpaces(on: server) else { return }
         let places = spaces.flatMap { space in
             newTaskRepositories(of: space).map { (StartRepositories.Place(space: space.id, folder: $0.folder), space.anchors) }
         }
-        await center.startRepositories.refresh(Dictionary(places) { first, _ in first }, now: now)
+        center.startRepositories.refresh(Dictionary(places) { first, _ in first }, now: now) { [weak self] in
+            center.starts[server]?.syncSoon()
+            self?.followCloudJournalsAway(soon: true)
+        }
     }
 
     /// Nil without Claude or Codex on this Mac.
     private func startSpace(_ space: WorkspaceProfile, on server: URL) -> NiruxCloud.StartOffer.Space? {
         let center = cloudJournalCenter
+        let takesRepositories = center.starts[server]?.takesRepositories == true
         let usual = defaultTaskAgent(forSpace: space.id)
         let environment = SpaceDefaultsStore.defaults(forSpace: space.id).effectiveEnvironment
         let found = [CodingAgent.claude, .codex].filter { sideEffects.taskExecutable($0, environment) != nil }
@@ -134,10 +138,11 @@ extension NiruxShellView {
         return .init(
             .init(id: space.id, name: name.isEmpty ? "Space" : name, order: profiles.firstIndex { $0.id == space.id } ?? 0),
             places: places.map {
-                let name = NiruxCloud.plain($0.name)
-                let repository = center.starts[server]?.takesRepositories == true
-                    ? center.startRepositories[.init(space: space.id, folder: $0.folder)] : nil
-                return .init(id: Self.startPlace($0), name: name.isEmpty ? "Repository" : name, repository: repository)
+                let (id, name) = (Self.startPlace($0), NiruxCloud.plain($0.name))
+                // Why: after a relaunch, or when git fails, the server keeps what it knew.
+                let repository = center.startRepositories[.init(space: space.id, folder: $0.folder)]
+                    ?? center.starts[server]?.repository(of: id, in: space.id)
+                return .init(id: id, name: name.isEmpty ? "Repository" : name, repository: takesRepositories ? repository : nil)
             },
             agents: (found.filter { $0 == usual } + found.filter { $0 != usual }).compactMap { NiruxCloud.Agent(rawValue: $0.rawValue) }
         )

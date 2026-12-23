@@ -124,12 +124,43 @@ final class CloudStartsFlowTests: XCTestCase {
             try allow(harness.shell, space.id)
             sync(harness, until: "an older server's offer") { cloud.offers.last.flatMap(repositories) == [nil, nil] }
 
+            let center = harness.shell.cloudJournalCenter
+            @MainActor func offers(_ expected: [NSDictionary?], _ what: String) {
+                center.starts[server]?.syncSoon()
+                sync(harness, until: what) { cloud.offers.last.flatMap(repositories) == expected }
+            }
+            let known: [NSDictionary?] = [["url": "https://git.example.com/acme/web.git", "branch": "next"], nil]
             cloud.hasMachines = true
-            harness.shell.cloudJournalCenter.recheck(server)
-            let known = cloud.offers.count
-            sync(harness, until: "the next offer") { cloud.offers.count > known }
-            XCTAssertEqual(repositories(cloud.offers[known]), [["url": "https://git.example.com/acme/web.git", "branch": "next"], nil], "in the first offer, from the board's branch")
+            center.recheck(server)
+            offers(known, "the board's branch")
+
+            center.startRepositories = StartRepositories()
+            let relaunched = harness.shell.cloudStartOffer(on: server).spaces?.first?.places.map { $0.repository?.branch }
+            XCTAssertEqual(relaunched, ["next", nil], "what the server knows, before git answers")
+
+            cloud.hasMachines = false
+            offers([nil, nil], "an offer the server rolled back takes")
         }
+    }
+
+    func testAMachineClonesWholeRepositoriesWithAnOrigin() throws {
+        let root = try XCTUnwrap(FileManager.default.temporaryDirectory.path.realPath) + "/start-repositories-" + UUID().uuidString
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let repo = root + "/repo"
+        try FileManager.default.createDirectory(atPath: repo + "/apps", withIntermediateDirectories: true)
+        func read(_ folder: String) -> StartRepositories.Repository?? {
+            StartRepositories.repository(at: .init(space: "space", folder: folder), anchors: [], stateDirectory: URL(fileURLWithPath: root))
+        }
+        XCTAssertEqual(read(repo), .none, "git has no answer")
+        try UIFlowHarness.git(["init", "-q", "-b", "main"], at: repo)
+        XCTAssertEqual(read(repo), .some(nil), "no origin")
+        try UIFlowHarness.git(["-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "First"], at: repo)
+        try UIFlowHarness.git(["remote", "add", "origin", "git@github.com:acme/web.git"], at: repo)
+        try UIFlowHarness.git(["update-ref", "refs/remotes/origin/main", "HEAD"], at: repo)
+        XCTAssertEqual(read(repo), .init(url: "https://github.com/acme/web.git", branch: "main"))
+        XCTAssertEqual(read(repo + "/apps"), .some(nil), "a folder of it")
+        try UIFlowHarness.git(["remote", "set-url", "origin", root + "/elsewhere.git"], at: repo)
+        XCTAssertEqual(read(repo), .some(nil), "an origin only this Mac reaches")
     }
 
     func testARequestStartsOneSessionBehindTheUsersAndItsTaskTakesItsID() throws {
@@ -679,6 +710,7 @@ private final class StartCloud {
                 turnedDown += 1
                 return try reply(["error": "this start is not available"], 409)
             }
+            if !hasMachines, String(describing: offer).contains("repository") { return try reply(["error": "invalid answer"], 400) }
             offers.append(offer)
             revisions.append(revision)
             onPoll()

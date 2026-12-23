@@ -24,7 +24,7 @@ final class CloudStarts {
 
     /// What the shell gives a sync.
     struct Shell {
-        let offer: @MainActor () async -> NiruxCloud.StartOffer
+        let offer: @MainActor () -> NiruxCloud.StartOffer
         /// Whether a start that had begun before Nirux quit left its session.
         let opened: @MainActor (UUID) -> Bool
         let start: @MainActor (NiruxCloud.StartRequest) async -> NiruxCloud.StartEnd
@@ -64,6 +64,11 @@ final class CloudStarts {
 
     func syncSoon() { next = .distantPast }
 
+    /// Where a machine clones `place`, as last offered.
+    func repository(of place: String, in space: String) -> NiruxCloud.StartOffer.Repository? {
+        ledger.offer?.spaces?.first { $0.id == space }?.places.first { $0.id == place }?.repository
+    }
+
     func sync(_ client: NiruxCloudClient, secret: String, now: Date, retry: TimeInterval, shell: Shell) {
         guard !syncing, now >= next else { return }
         syncing = true
@@ -73,9 +78,9 @@ final class CloudStarts {
             defer { syncing = false }
             do {
                 try await report(to: client, secret: secret, opened: shell.opened)
-                let offer = await shell.offer()
+                let offer = shell.offer()
                 let head = try await publish(offer, to: client, secret: secret, now: now)
-                let changed = await shell.offer() != offer || ledger.entries.contains { $0.id != beginning }
+                let changed = shell.offer() != offer || ledger.entries.contains { $0.id != beginning }
                 next = changed ? .distantPast : now.addingTimeInterval(offer.on ? Self.pollInterval : Self.offInterval)
                 if let head, beginning == nil, offer.takes(head) { begin(head, client: client, secret: secret, shell: shell) }
                 shell.synced(nil)
@@ -100,6 +105,8 @@ final class CloudStarts {
         } catch let error as NiruxCloudClient.Failure {
             // The server holds a later revision than a ledger read back from a backup.
             if case .answered(status: 409, _) = error { try change { $0.offer = nil; $0.acknowledged = 0 } }
+            // One from before machines, or stricter than this Mac: starts here go on without them.
+            if case .answered(status: 400, _) = error { takesRepositories = false }
             throw error
         }
     }
