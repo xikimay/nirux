@@ -228,6 +228,8 @@ struct NiruxCloudTests {
             (403, nil, "Forbidden", .refused),
             (403, nil, #"{"error":"tenant suspended"}"#, .answered(status: 403, reason: "tenant suspended")),
             (409, nil, #"{"error":"not the owner"}"#, .answered(status: 409, reason: "not the owner")),
+            (409, nil, #"{"error":"its words","reason":"no-copy"}"#, .turnedDown(.noCopy, "its words")),
+            (409, nil, #"{"error":"its words","reason":"one of later"}"#, .answered(status: 409, reason: "its words")),
             (502, nil, "Bad gateway", .answered(status: 502, reason: nil))
         ]
         for (status, location, body, failure) in answers {

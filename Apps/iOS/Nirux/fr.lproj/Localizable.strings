@@ -395,6 +395,9 @@
 "A message is still on this iPhone. Send it again or cancel it, then continue." = "Un message est encore sur cet iPhone. Renvoie-le ou annule-le, puis reprends.";
 "The session is on its way. Send again in a moment." = "La session est en route. Renvoie dans un instant.";
 "Your Mac answered a moment ago. Try again in two minutes." = "Ton Mac vient de répondre. Réessaie dans deux minutes.";
+"The server has no copy of this session any more. It goes on once your Mac is back." = "Le serveur n’a plus de copie de cette session. Elle reprendra au retour de ton Mac.";
+"%@ is out of reach. Try again later." = "%@ ne répond plus. Réessaie plus tard.";
+"The agent isn’t ready on %@." = "L’agent n’est pas prêt sur %@.";
 "Your Mac left a newer copy. Try again to go on from it." = "Ton Mac a laissé une copie plus récente. Réessaie pour repartir d’elle.";
 "Continue on %@" = "Reprendre sur %@";
 "Continue on…" = "Reprendre sur…";

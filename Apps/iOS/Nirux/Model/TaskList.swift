@@ -840,7 +840,7 @@ final class TaskList {
     static func deliveryUnconfirmed(_ error: Error) -> Bool {
         switch error as? NiruxCloudClient.Failure {
         case .answered(let status, _): status == 408 || status >= 500
-        case .signInAsked, .refused, .keyTaken: false
+        case .signInAsked, .refused, .turnedDown, .keyTaken: false
         case .unreadable, .notHTTP, nil: true
         }
     }

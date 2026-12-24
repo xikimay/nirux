@@ -87,30 +87,40 @@ final class PhoneMoveTests: XCTestCase {
 
     func testARefusalSaysWhyAndTheNextMoveIsAnother() async throws {
         let list = try await list()
-        server.outcome = .refused
+        (server.outcome, server.reason) = (.refused, "mac-heard")
         let moved = try await move(list)
         XCTAssertFalse(moved)
         XCTAssertEqual(list.moves["a"]?.problem, "Your Mac answered a moment ago. Try again in two minutes.")
-        server.copy = 4
+        (server.copy, server.reason) = (4, "newer-copy")
         _ = try await move(list)
         XCTAssertEqual(list.moves["a"]?.problem, "Your Mac left a newer copy. Try again to go on from it.")
-        XCTAssertEqual(offer(list)?.copy.number, 4, "read again")
+        XCTAssertEqual(offer(list)?.copy?.number, 4, "read again")
         server.outcome = .taken
         _ = try await move(list)
         XCTAssertEqual(server.asked.map { $0["number"] as? Int }, [3, 3, 4])
         XCTAssertEqual(Set(server.asked.compactMap { $0["id"] as? String }).count, 3)
     }
 
-    func testARefusalForTheMachineKeepsTheServersReason() async throws {
+    func testAReasonThisAppDoesntKnowIsSaidInTheServersWords() async throws {
         let list = try await list()
         server.outcome = .refused
-        server.onContinue = { [server] in server.startsFail = true }
-        _ = try await move(list)
-        XCTAssertEqual(list.moves["a"]?.problem?.contains("its words"), true, "the machines read before say nothing of now")
-        server.startsFail = false
-        server.onContinue = { [server] in server.machine = "m4" }
         _ = try await move(list)
         XCTAssertEqual(list.moves["a"]?.problem?.contains("its words"), true)
+        server.reason = "machine-away"
+        _ = try await move(list)
+        XCTAssertEqual(list.moves["a"]?.problem, "Studio box is out of reach. Try again later.")
+    }
+
+    func testARemovedCopyIsSaidThoughNothingIsOfferedAnyMore() async throws {
+        let list = try await list()
+        (server.outcome, server.reason) = (.refused, "no-copy")
+        server.onContinue = { [server] in server.copy = nil }
+        _ = try await move(list)
+        XCTAssertEqual(list.moves["a"]?.problem, "The server has no copy of this session any more. It goes on once your Mac is back.")
+        XCTAssertEqual(offer(list)?.machines, [])
+        list.outcomeStays = .zero
+        await read(list)
+        XCTAssertNil(offer(list), "read by now")
     }
 
     func testAProblemGoesOnceTheMacWasBack() async throws {
@@ -255,13 +265,13 @@ private final class MoveServer: @unchecked Sendable {
     /// The Mac whose agents aren't heard any more.
     var awayAgent: String?
     var outcome = Outcome.taken
+    /// Why it refuses: one no app knows yet, unless a test names one.
+    var reason = "later"
     var status = "idle"
     var isMachineActive = true
-    var machine = "m1"
     var isTakingMessages = true
     var isRefusingMessages = false
     var mode = "send"
-    var startsFail = false
     var gate: Gate?
     var onContinue: (() -> Void)?
     private(set) var asked: [[String: Any]] = []
@@ -294,7 +304,6 @@ private final class MoveServer: @unchecked Sendable {
             return try reply(["tasks": [row], "agents": agents.map { [$0] } ?? []])
         case "journal": return try reply([])
         case "starts":
-            guard !startsFail else { throw URLError(.networkConnectionLost) }
             func box(_ id: String, _ name: String, _ agent: String, active: Bool) -> [String: Any] {
                 ["id": id, "name": name, "system": "Its words", "agents": [["agent": agent, "ready": true]], "active": active]
             }
@@ -302,7 +311,7 @@ private final class MoveServer: @unchecked Sendable {
                 "source": "mac\(index)", "active": mac.isActive, "seenAt": "2026-12-24T04:00:00.000Z",
                 "offer": (mac.isOn ? ["on": true, "name": "Studio Mac", "spaces": []] : ["on": false, "name": "Studio Mac"]) as [String: Any]
             ] }
-            let machines = [box(machine, "Studio box", "claude", active: isMachineActive), box("m2", "Codex box", "codex", active: true), box("m3", "Off box", "claude", active: false)]
+            let machines = [box("m1", "Studio box", "claude", active: isMachineActive), box("m2", "Codex box", "codex", active: true), box("m3", "Off box", "claude", active: false)]
             return try reply(["macs": macs, "machines": machines, "starts": []] as [String: Any])
         case "direct":
             guard isTakingMessages else { throw URLError(.networkConnectionLost) }
@@ -314,7 +323,7 @@ private final class MoveServer: @unchecked Sendable {
             onContinue?()
             asked.append(try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(request.httpBody)) as? [String: Any]))
             switch outcome {
-            case .refused: return try reply(["error": "its words"], 409)
+            case .refused: return try reply(["error": "its words", "reason": reason], 409)
             case .lost: throw URLError(.networkConnectionLost)
             case .unlisted: return try reply(row)
             case .taken:

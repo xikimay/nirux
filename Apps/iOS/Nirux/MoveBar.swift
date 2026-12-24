@@ -30,10 +30,10 @@ struct MoveBar: View {
         return problem == nil ? String(localized: "Your Mac is away") : String(localized: "Not continued yet")
     }
 
-    private var detail: String {
-        if let problem { return problem }
-        let left = offer.copy.leftAt?.formatted(.relative(presentation: .named)) ?? offer.copy.at
-        return offer.copy.complete
+    private var detail: String? {
+        guard problem == nil, let copy = offer.copy else { return problem }
+        let left = copy.leftAt?.formatted(.relative(presentation: .named)) ?? copy.at
+        return copy.complete
             ? String(localized: "Its last copy: \(left).")
             : String(localized: "Its last copy: \(left). What came after stays on your Mac.")
     }

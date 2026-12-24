@@ -248,6 +248,13 @@ public struct NiruxCloudClient: Sendable {
         }
     }
 
+    /// Why no machine takes a session.
+    public enum Refusal: String, Decodable, Sendable {
+        case macHeard = "mac-heard", newerCopy = "newer-copy", noCopy = "no-copy", notTheMacs = "not-the-macs"
+        case machineAway = "machine-away", agentNotReady = "agent-not-ready"
+        case notOffered = "not-offered", noRepository = "no-repository", idUsed = "id-used"
+    }
+
     public enum Failure: LocalizedError, Equatable {
         /// Access sent its sign-in page: no Service Auth policy of the
         /// server's application lets the token in.
@@ -256,6 +263,8 @@ public struct NiruxCloudClient: Sendable {
         case refused
         /// The API turned the request down, with its reason when it gave one.
         case answered(status: Int, reason: String?)
+        /// Turned down for a reason this app knows, and in the server's words.
+        case turnedDown(Refusal, String)
         /// Not an answer of nirux-cloud's API, and why.
         case unreadable(String)
         /// Something other than HTTP answered.
@@ -265,6 +274,7 @@ public struct NiruxCloudClient: Sendable {
 
         init(status: Int, location: String?, body: Data) {
             struct Reason: Decodable { let error: String }
+            struct Known: Decodable { let reason: Refusal }
             let reason = (try? JSONDecoder().decode(Reason.self, from: body))?.error
             let signIn = location.flatMap(URL.init(string:)).map {
                 $0.host?.hasSuffix(".cloudflareaccess.com") == true || $0.path.hasPrefix("/cdn-cgi/access/")
@@ -273,6 +283,8 @@ public struct NiruxCloudClient: Sendable {
                 self = .signInAsked
             } else if [401, 403].contains(status), reason == nil {
                 self = .refused
+            } else if status == 409, let reason, let known = try? JSONDecoder().decode(Known.self, from: body) {
+                self = .turnedDown(known.reason, reason)
             } else {
                 self = .answered(status: status, reason: reason)
             }
@@ -283,7 +295,14 @@ public struct NiruxCloudClient: Sendable {
             switch self {
             case .signInAsked, .refused: true
             case .answered(let status, let reason): status == 400 && reason != nil
-            case .unreadable, .notHTTP, .keyTaken: false
+            case .turnedDown, .unreadable, .notHTTP, .keyTaken: false
+            }
+        }
+
+        public var isConflict: Bool {
+            switch self {
+            case .turnedDown, .answered(status: 409, _): true
+            default: false
             }
         }
 
@@ -312,6 +331,8 @@ public struct NiruxCloudClient: Sendable {
             case .answered(let status, let reason):
                 reason.map { String(localized: "The server answered \(String(status)): \($0).") }
                     ?? String(localized: "The server answered \(String(status)).")
+            case .turnedDown(_, let words):
+                Self.answered(status: 409, reason: words).errorDescription
             case .unreadable(let reason):
                 String(localized: "The answer isn’t one of a nirux-cloud server (\(reason)).")
             case .notHTTP:
@@ -405,7 +426,7 @@ extension NiruxCloud {
                     """)
             case .unreadable, .notHTTP:
                 return String(localized: "\(name) answered, but not as a nirux-cloud server: check the address. \(failure.errorDescription ?? "")")
-            case .answered, .keyTaken:
+            case .answered, .turnedDown, .keyTaken:
                 return failure.errorDescription ?? ""
             }
         }

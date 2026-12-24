@@ -15,7 +15,7 @@ struct SessionMove: Equatable {
 
     /// The same one until the server answers: it moves the session once.
     let id: UUID
-    let copy: Int
+    let copy: Int?
     let machine: NiruxCloud.Machine
     var stage = Stage.asking
 
@@ -24,7 +24,7 @@ struct SessionMove: Equatable {
 
     /// What a session whose Mac is out of reach can go on from, and where: no machine once it only says how the last move went.
     struct Offer {
-        let copy: NiruxCloud.NewestCopy
+        let copy: NiruxCloud.NewestCopy?
         let machines: [NiruxCloud.Machine]
     }
 }
@@ -32,9 +32,9 @@ struct SessionMove: Equatable {
 extension TaskList {
     func moveOffer(_ task: NiruxCloud.TaskSummary) -> SessionMove.Offer? {
         // Why: a Lead works with its Mac's own tools.
-        guard task.owner == .mac, task.wanted == .mac, !task.requiresLeadAccess, let copy = task.copy else { return nil }
-        let machines = isMacAway(task) ? machines(for: task) : []
-        return machines.isEmpty && moves[task.id]?.stage ?? .over == .over ? nil : .init(copy: copy, machines: machines)
+        guard task.owner == .mac, task.wanted == .mac, !task.requiresLeadAccess else { return nil }
+        let machines = task.copy != nil && isMacAway(task) ? machines(for: task) : []
+        return machines.isEmpty && moves[task.id]?.stage ?? .over == .over ? nil : .init(copy: task.copy, machines: machines)
     }
 
     func isMoving(_ task: String) -> Bool { moves[task]?.isUnderway == true }
@@ -64,19 +64,20 @@ extension TaskList {
     /// Whether the session went on there. Asked again after an unknown answer, it moves once.
     @discardableResult
     func move(_ task: NiruxCloud.TaskSummary, to machine: NiruxCloud.Machine) async -> Bool {
-        guard let activation = notes.activation, !isMoving(task.id), let offer = moveOffer(task), offer.machines.contains(machine) else { return false }
+        guard let activation = notes.activation, !isMoving(task.id), let offer = moveOffer(task), let copy = offer.copy?.number,
+              offer.machines.contains(machine) else { return false }
         let last = moves[task.id]
-        let isSame = last?.copy == offer.copy.number && last?.machine.id == machine.id
-        let move = SessionMove(id: isSame ? last?.id ?? UUID() : UUID(), copy: offer.copy.number, machine: machine)
+        let isSame = last?.copy == copy && last?.machine.id == machine.id
+        let move = SessionMove(id: isSame ? last?.id ?? UUID() : UUID(), copy: copy, machine: machine)
         moves[task.id] = move
-        let next = await ask(move, of: task.id, activation: activation)
+        let next = await ask(move, from: copy, of: task.id, activation: activation)
         guard notes.isActive(activation), moves[task.id]?.id == move.id else { return false }
         moves[task.id] = next
         await load()
         return next.isUnderway
     }
 
-    private func ask(_ move: SessionMove, of task: String, activation: UUID) async -> SessionMove {
+    private func ask(_ move: SessionMove, from copy: Int, of task: String, activation: UUID) async -> SessionMove {
         var next = move
         // Why: once the session left, a message still on this iPhone would wait for its Mac.
         guard await emptyOutbox(task) else {
@@ -85,21 +86,16 @@ extension TaskList {
         }
         do {
             _ = try await withJournal(task, activation: activation, visit: nil) {
-                try await $0.continueTask(task, from: move.copy, on: move.machine.id, id: move.id)
+                try await $0.continueTask(task, from: copy, on: move.machine.id, id: move.id)
             }
             next.stage = .taken
         } catch {
-            next.stage = .failed(reading(error), at: .now)
-            guard case NiruxCloudClient.Failure.answered(status: 409, _) = error, let row = try? await readRow(of: task) else { return next }
+            let failure = error as? NiruxCloudClient.Failure
+            next.stage = .failed(failure?.words(on: move.machine.name) ?? reading(error), at: .now)
+            guard failure?.isConflict == true, let row = try? await readRow(of: task) else { return next }
             await loadStarts()
-            let copy = row.copy?.number ?? move.copy
             // Why: a refused move is over, the next one is another.
-            next = SessionMove(id: UUID(), copy: copy, machine: move.machine, stage: next.stage)
-            if copy != move.copy {
-                next.stage = .failed(String(localized: "Your Mac left a newer copy. Try again to go on from it."), at: .now)
-            } else if starts.failure == nil, machines(for: row).contains(where: { $0.id == move.machine.id }) {
-                next.stage = .failed(String(localized: "Your Mac answered a moment ago. Try again in two minutes."), at: .now)
-            }
+            next = SessionMove(id: UUID(), copy: row.copy?.number, machine: move.machine, stage: next.stage)
         }
         return next
     }
@@ -114,6 +110,21 @@ extension TaskList {
                       Date.now.timeIntervalSince(at) > outcomeStays / .seconds(1) {
                 moves[id]?.stage = .over
             }
+        }
+    }
+}
+
+extension NiruxCloudClient.Failure {
+    /// Why `machine` doesn't take a session; nil: the server's own words say it.
+    func words(on machine: String) -> String? {
+        guard case .turnedDown(let why, _) = self else { return nil }
+        return switch why {
+        case .macHeard: String(localized: "Your Mac answered a moment ago. Try again in two minutes.")
+        case .newerCopy: String(localized: "Your Mac left a newer copy. Try again to go on from it.")
+        case .noCopy: String(localized: "The server has no copy of this session any more. It goes on once your Mac is back.")
+        case .machineAway: String(localized: "\(machine) is out of reach. Try again later.")
+        case .agentNotReady: String(localized: "The agent isn’t ready on \(machine).")
+        case .notTheMacs, .notOffered, .noRepository, .idUsed: nil
         }
     }
 }
