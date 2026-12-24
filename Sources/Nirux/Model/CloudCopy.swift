@@ -11,6 +11,11 @@ struct CloudCopy: Equatable, Sendable {
         let bytes: Int
         /// Of those bytes: Claude Code only adds to a transcript, unless something else rewrote it.
         let digest: Data
+
+        init(session: String, bytes: Int, digest: Data) { (self.session, self.bytes, self.digest) = (session, bytes, digest) }
+
+        /// All of `transcript`.
+        init(session: String, transcript: Data) { self.init(session: session, bytes: transcript.count, digest: Data(SHA256.hash(data: transcript))) }
     }
 
     /// Where a Claude session keeps what a copy takes.

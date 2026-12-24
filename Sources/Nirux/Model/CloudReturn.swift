@@ -6,6 +6,15 @@ struct CloudReturn: Sendable {
         case tip(String)
         case repository(head: String, tree: String)
         case folder(URL)
+
+        /// `target`: the tip or the folder's digest.
+        func taken(on branch: String?, as target: String) -> CloudSnapshot.Taken {
+            switch self {
+            case .tip: .init(commit: nil, head: target, content: target, localBranch: branch)
+            case .repository(let head, let tree): .init(commit: nil, head: head, content: tree, localBranch: branch)
+            case .folder: .init(commit: nil, head: nil, content: target)
+            }
+        }
     }
 
     private let folder: URL
@@ -13,16 +22,15 @@ struct CloudReturn: Sendable {
     private let code: Code
     private let conversation: [CloudTask.Write]
     private let retry: Bool
-    /// What is staged here is set aside with the rest.
-    private let unstages: Bool
     /// What is installed, the same on a retry: a commit, a HEAD and a tree, a folder's digest.
     let target: String
+    /// What the server holds, as installed here: the next copy follows it.
+    let left: CloudCopy.Left
 
     init(session: NiruxCloud.Session, online: CloudTask, cwd: String, home: String) throws {
         folder = URL(fileURLWithPath: cwd).resolvingSymlinksInPath()
         taken = online.taken
         retry = online.restoreTarget != nil
-        unstages = online.departure != nil && !retry
         let memory = ProjectMemory.locate(folder: cwd, home: home, environment: ProcessInfo.processInfo.environment).directory
         conversation = try CloudTask.conversationWrites(session, projectFolder: CloudTask.claudeProjectFolder(cwd: cwd, home: home),
                                                         memory: memory, sent: online.memorySent)
@@ -52,6 +60,10 @@ struct CloudReturn: Sendable {
             }
             code = .folder(stage)
         }
+        left = CloudCopy.Left(
+            held: .init(session: session.id, transcript: Data(session.transcript.utf8)), code: code.taken(on: online.taken.localBranch, as: target),
+            notes: session.memory.mapValues(CloudTask.digest)
+        )
         guard online.restoreTarget == nil || online.restoreTarget == target else {
             discard()
             throw CloudTask.Failure("The returned files changed during recovery.")
@@ -86,7 +98,6 @@ struct CloudReturn: Sendable {
         switch code {
         case .tip(let tip): try CloudSnapshot.applyTip(tip, taken: taken, in: folder.path, retry: retry)
         case .repository(let head, let tree):
-            if unstages { try CloudSnapshot.git(["read-tree", "HEAD"], in: folder.path) }
             try CloudSnapshot.applyReturn(head: head, tree: tree, taken: taken, in: folder.path, retry: retry)
         case .folder(let stage): try CloudSnapshot.installFolder(stage, into: folder, taken: taken, retry: retry)
         }

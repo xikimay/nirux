@@ -8,7 +8,7 @@ struct CloudTask: Codable, Equatable {
     var id: String?
     let server: URL
     /// The Claude conversation it took along.
-    let sessionID: String
+    var sessionID: String
     /// The hidden branch on origin holding its code, when it went that way.
     let branch: String?
     var taken: CloudSnapshot.Taken
@@ -27,8 +27,12 @@ struct CloudTask: Codable, Equatable {
     /// For a session a machine went on with, from the copy this Mac left.
     struct Departure: Codable, Equatable {
         let left: CloudCopy.Left
+        /// The one this Mac was in when it heard.
+        var conversation: String?
         /// Where this Mac's later work is.
         var aside = CloudAside()
+        /// The copy whose return began.
+        var returning: Int?
     }
     var departure: Departure?
 

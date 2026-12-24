@@ -38,13 +38,13 @@ final class CloudAsideTests: XCTestCase {
         try say(prompt("And a test"), said("Added."), in: session)
         let here = try transcript(session)
 
-        let task = try online(from: copy).settingAside(title: "Fix the export", cwd: mac, home: root)
+        let task = try online(from: copy).settingAside(for: session, number: 2, title: "Fix the export", cwd: mac, home: root)
 
         XCTAssertEqual(try git(["show", ":edited.txt"], at: mac), "staged here", "nothing moves before the return is recorded")
         let aside = try XCTUnwrap(task.departure?.aside)
-        let branch = try XCTUnwrap(aside.code), conversation = try XCTUnwrap(aside.conversation)
+        let branch = try XCTUnwrap(aside.code.first), conversation = try XCTUnwrap(aside.conversations.first)
         XCTAssertTrue(branch.hasPrefix("nirux/aside/fix-the-export-"), branch)
-        XCTAssertEqual(try task.settingAside(title: "Fix the export", cwd: mac, home: root), task, "tried again")
+        XCTAssertEqual(try task.settingAside(for: session, number: 2, title: "Fix the export", cwd: mac, home: root), task, "tried again")
         try bringBack(theirs(), to: task)
 
         XCTAssertEqual(try git(["log", "--format=%s"], at: mac), "on the machine\nfirst")
@@ -72,7 +72,7 @@ final class CloudAsideTests: XCTestCase {
         try say(#"{"type":"system","subtype":"turn_duration","sessionId":"\#(session)"}"#, in: session)
         let branches = try git(["branch", "--list"], at: mac)
 
-        let task = try online(from: copy).settingAside(title: "Fix the export", cwd: mac, home: root)
+        let task = try online(from: copy).settingAside(for: session, number: 2, title: "Fix the export", cwd: mac, home: root)
         try bringBack(theirs(), to: task)
 
         XCTAssertEqual(task.departure?.aside, CloudAside())
@@ -86,8 +86,8 @@ final class CloudAsideTests: XCTestCase {
         try write("staged here\n", to: "edited.txt")
         try git(["add", "edited.txt"], at: mac)
         try write("one\n", to: "edited.txt")
-        let task = try online(from: leave()).settingAside(title: "", cwd: mac, home: root)
-        XCTAssertEqual(try git(["show", XCTUnwrap(task.departure?.aside.code) + "~1:edited.txt"], at: mac), "staged here", "the copy left it out")
+        let task = try online(from: leave()).settingAside(for: session, number: 2, title: "", cwd: mac, home: root)
+        XCTAssertEqual(try git(["show", XCTUnwrap(task.departure?.aside.code.first) + "~1:edited.txt"], at: mac), "staged here", "the copy left it out")
     }
 
     func testWorkDoneBetweenTwoTriesIsKeptToo() throws {
@@ -95,22 +95,71 @@ final class CloudAsideTests: XCTestCase {
         try write("one\n", to: "mine.txt")
         let copy = try leave()
         try write("two\n", to: "mine.txt")
-        let first = try online(from: copy).settingAside(title: "", cwd: mac, home: root)
+        let first = try online(from: copy).settingAside(for: session, number: 2, title: "", cwd: mac, home: root)
         try write("three\n", to: "mine.txt")
-        let second = try first.settingAside(title: "", cwd: mac, home: root)
-        XCTAssertEqual(try git(["show", XCTUnwrap(second.departure?.aside.code) + ":mine.txt"], at: mac), "three")
+        let second = try first.settingAside(for: session, number: 2, title: "", cwd: mac, home: root)
+        XCTAssertEqual(try git(["show", XCTUnwrap(second.departure?.aside.code.last) + ":mine.txt"], at: mac), "three")
+        XCTAssertEqual(second.departure?.aside.code.first, first.departure?.aside.code.first)
         try write("one\n", to: "mine.txt")
-        XCTAssertEqual(try second.settingAside(title: "", cwd: mac, home: root).departure, second.departure, "still named once it is gone here")
+        XCTAssertEqual(try second.settingAside(for: session, number: 2, title: "", cwd: mac, home: root).departure, second.departure, "still named once it is gone here")
         var returning = first
         returning.restoreTarget = "begun"
-        XCTAssertEqual(try returning.settingAside(title: "", cwd: mac, home: root), returning, "what is here may be the machine's")
+        XCTAssertEqual(try returning.settingAside(for: session, number: 2, title: "", cwd: mac, home: root), returning, "what is here may be the machine's")
+        let again = try returning.settingAside(for: session, number: 4, title: "", cwd: mac, home: root)
+        XCTAssertNil(again.restoreTarget, "a machine went on again since: another return")
+        XCTAssertEqual(again.departure?.aside.code.first, first.departure?.aside.code.first)
+    }
+
+    func testAReturnCutBetweenItsStepsFindsWhatWasStaged() throws {
+        try makeRepository()
+        let copy = try leave()
+        try goOn(from: copy)
+        try write("staged here\n", to: "edited.txt")
+        try git(["add", "edited.txt"], at: mac)
+        try write("one\n", to: "edited.txt")
+        let first = try online(from: copy).settingAside(for: session, number: 2, title: "", cwd: mac, home: root)
+        let lock = URL(fileURLWithPath: mac + "/.git/index.lock")
+        try Data().write(to: lock)
+        XCTAssertThrowsError(try first.unstage(in: mac))
+        try FileManager.default.removeItem(at: lock)
+        try first.unstage(in: mac)
+
+        let second = try first.settingAside(for: session, number: 2, title: "", cwd: mac, home: root)
+        XCTAssertEqual(second.departure?.aside, first.departure?.aside)
+        try bringBack(theirs(), to: second)
+        XCTAssertEqual(try git(["show", XCTUnwrap(second.departure?.aside.code.first) + "~1:edited.txt"], at: mac), "staged here")
+    }
+
+    func testAFileStagedByForceComesBackAsAnyOther() throws {
+        try makeRepository()
+        try git(["add", "--force", ".env"], at: mac)
+        let copy = try leave()
+        try goOn(from: copy)
+        try write("TOKEN=theirs\n", to: ".env", at: machine)
+        try git(["add", "--force", ".env"], at: machine)
+        let task = try online(from: copy).settingAside(for: session, number: 2, title: "", cwd: mac, home: root)
+        XCTAssertEqual(task.departure?.aside, CloudAside(), "nothing changed here")
+        try task.unstage(in: mac)
+        let again = try task.settingAside(for: session, number: 2, title: "", cwd: mac, home: root)
+        XCTAssertEqual(again, task)
+        try bringBack(theirs(), to: again)
+        XCTAssertEqual(try read(".env"), "TOKEN=theirs\n")
+    }
+
+    func testAnotherConversationThisMacWentToIsNamed() throws {
+        let copy = try leave(isFolder: true)
+        for (now, named) in [("b21c", ["b21c"]), (session, [])] {
+            var task = try online(from: copy)
+            task.departure?.conversation = now
+            XCTAssertEqual(try task.settingAside(for: session, number: 2, title: "", cwd: mac, home: root).departure?.aside.conversations, named)
+        }
     }
 
     func testAnotherBranchCheckedOutHereIsLeftAlone() throws {
         try makeRepository()
         let copy = try leave()
         try git(["switch", "--quiet", "-c", "other"], at: mac)
-        XCTAssertThrowsError(try online(from: copy).settingAside(title: "", cwd: mac, home: root)) {
+        XCTAssertThrowsError(try CloudAside.requireBranch(of: copy.left.code, in: mac)) {
             XCTAssertEqual($0.localizedDescription, "This session’s work is on the branch fix/csv. Switch to it here, then try again.")
         }
         XCTAssertEqual(try git(["branch", "--list", "nirux/*"], at: mac), "")
@@ -120,10 +169,10 @@ final class CloudAsideTests: XCTestCase {
         let copy = try leave(isFolder: true)
         try write("draft\nmine\n", to: "notes.md")
         try write("new\n", to: "sub/new.txt")
-        let task = try online(from: copy).settingAside(title: "", cwd: mac, home: root)
-        let aside = try XCTUnwrap(task.departure?.aside.code)
+        let task = try online(from: copy).settingAside(for: session, number: 2, title: "", cwd: mac, home: root)
+        let aside = try XCTUnwrap(task.departure?.aside.code.first)
         XCTAssertTrue((aside as NSString).lastPathComponent.hasPrefix("mac aside "), aside)
-        XCTAssertEqual(try task.settingAside(title: "", cwd: mac, home: root), task, "tried again")
+        XCTAssertEqual(try task.settingAside(for: session, number: 2, title: "", cwd: mac, home: root), task, "tried again")
         try write("theirs\n", to: "notes.md", at: machine)
         try bringBack(.folder(archive: CloudSnapshot.archive(URL(fileURLWithPath: machine))), to: task)
 
@@ -187,6 +236,7 @@ final class CloudAsideTests: XCTestCase {
 
     private func bringBack(_ code: NiruxCloud.SessionCopy.Code, to task: CloudTask) throws {
         let theirs = NiruxCloud.Session(id: session, transcript: "the machine's\n", memory: [:], archive: nil, code: code)
+        try task.unstage(in: mac)
         let back = try CloudReturn(session: theirs, online: task, cwd: mac, home: root)
         defer { back.discard() }
         try back.apply()
