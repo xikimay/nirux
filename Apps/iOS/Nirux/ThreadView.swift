@@ -5,7 +5,7 @@ struct ThreadTitle: View {
     let task: NiruxCloud.TaskSummary
     let activity: TaskList.Activity
     var readOnly = false
-    private var status: String { readOnly ? String(localized: "Read-only") : activity.title }
+    private var status: String { readOnly && activity != .away ? String(localized: "Read-only") : activity.title(of: task) }
     @AppStorage("animatesInterface") private var animates = true
 
     var body: some View {
@@ -18,13 +18,16 @@ struct ThreadTitle: View {
                 )
                 .padding(2)
                 .background { AgentPane(character: task.role?.character).clipShape(.circle) }
+                .opacity(activity.opacity)
                 .accessibilityHidden(true)
             }
             VStack(alignment: task.role != nil ? .leading : .center, spacing: 1) {
                 Text(task.title).font(.headline).truncationMode(.middle)
                 HStack(spacing: 4) {
                     if readOnly { Image(systemName: "lock") }
-                    Text(task.space?.name ?? String(localized: "No Space"))
+                    let machine = task.owner == .cloud ? task.machine?.name : nil
+                    let away = activity == .away ? activity.title(of: task) : nil
+                    Text([task.space?.name ?? String(localized: "No Space"), machine, away].compactMap(\.self).joined(separator: " · "))
                     Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
                 }
                 .font(.caption.weight(.medium))
@@ -36,7 +39,7 @@ struct ThreadTitle: View {
             .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(task.title), \(task.space?.name ?? String(localized: "No Space")), \(task.agentName), \(task.owner == .mac ? "Mac" : "Cloud"), \(status)")
+        .accessibilityLabel("\(task.title), \(task.space?.name ?? String(localized: "No Space")), \(task.agentName), \(task.owner == .mac ? "Mac" : task.machine?.name ?? "Cloud"), \(status)")
         .accessibilityAddTraits(.isHeader)
         .accessibilityShowsLargeContentViewer {
             VStack {

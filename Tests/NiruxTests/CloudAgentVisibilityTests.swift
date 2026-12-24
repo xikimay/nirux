@@ -415,7 +415,7 @@ private final class VisibilityCloud {
         }
         switch (request.httpMethod, url.path) {
         case ("GET", "/tasks"):
-            XCTAssertEqual(url.query, "presence=1")
+            XCTAssertEqual(url.query, "presence=1&away=1")
             return try reply(listing())
         case (_, _) where url.lastPathComponent == "journal":
             let id = url.deletingLastPathComponent().lastPathComponent
