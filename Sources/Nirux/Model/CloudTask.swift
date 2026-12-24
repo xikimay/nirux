@@ -29,6 +29,8 @@ struct CloudTask: Codable, Equatable {
         let left: CloudCopy.Left
         /// The one this Mac was in when it heard.
         var conversation: String?
+        /// Where Claude Code kept the copied one here, when that isn't under the task's folder.
+        var folder: String?
         /// Where this Mac's later work is.
         var aside = CloudAside()
         /// The copy whose return began.
