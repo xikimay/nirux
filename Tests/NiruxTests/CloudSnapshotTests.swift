@@ -375,7 +375,7 @@ final class CloudSnapshotTests: XCTestCase {
         let returned = try CloudSnapshot.returnedRepository(URL(fileURLWithPath: stage), taken: taken, sessionID: "secret", in: work)
         for retry in [false, true] {
             XCTAssertThrowsError(try CloudSnapshot.applyReturn(head: returned.head, tree: returned.tree, taken: taken, in: work, retry: retry)) {
-                XCTAssertEqual($0 as? CloudSnapshot.Failure, CloudSnapshot.changedHere)
+                XCTAssertEqual($0.localizedDescription.hasPrefix("git ignores .env here"), true, $0.localizedDescription)
             }
         }
         XCTAssertEqual(try String(contentsOfFile: work + "/.env", encoding: .utf8), "TOKEN=here\n")

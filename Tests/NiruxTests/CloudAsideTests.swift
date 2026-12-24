@@ -163,6 +163,10 @@ final class CloudAsideTests: XCTestCase {
         try FileManager.default.removeItem(at: conversations)
         let aside = try task.settingAside(for: session, number: 2, title: "", cwd: mac, home: root).departure?.aside
         XCTAssertTrue(try transcript(XCTUnwrap(aside?.conversations.first)).contains("later"))
+        try say(prompt("here"), in: session)
+        let both = try task.settingAside(for: session, number: 2, title: "", cwd: mac, home: root).departure?.aside.conversations
+        XCTAssertEqual(try both?.map(transcript).filter { $0.contains("here") }.count, 1, "the machine’s takes its place there")
+        XCTAssertEqual(both?.count, 2)
     }
 
     func testAnotherBranchCheckedOutHereIsLeftAlone() throws {

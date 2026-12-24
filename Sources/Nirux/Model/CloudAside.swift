@@ -12,8 +12,8 @@ struct CloudAside: Codable, Equatable, Sendable {
     var isEmpty: Bool { self == CloudAside() }
 
     mutating func add(_ other: CloudAside) {
-        code += other.code.filter { !code.contains($0) }
-        conversations += other.conversations.filter { !conversations.contains($0) }
+        for name in other.code where !code.contains(name) { code.append(name) }
+        for id in other.conversations where !conversations.contains(id) { conversations.append(id) }
     }
 }
 
@@ -30,12 +30,13 @@ extension CloudTask {
         // Why: a copy whose answer was lost may have held another conversation.
         let held = left.held.session == session ? left.held : CloudCopy.Held(session: session, transcript: Data())
         let folder = Self.claudeProjectFolder(cwd: cwd, home: home)
-        let conversation = try CloudAside.conversation(in: departure.folder.map { URL(fileURLWithPath: $0) } ?? folder, since: held, to: folder)
+        // Why: one kept elsewhere may be in the task's own folder too, where the machine's takes its place.
+        let said = try [departure.folder, folder.path].map { try $0.flatMap { try CloudAside.conversation(in: URL(fileURLWithPath: $0), since: held, to: folder) } }
         let another = departure.conversation.flatMap { $0 == session ? nil : $0 }
         var task = self
         (task.sessionID, task.taken, task.restoreTarget) = (session, now, nil)
         task.departure?.returning = number
-        task.departure?.aside.add(CloudAside(code: [code].compactMap { $0 }, conversations: [conversation, another].compactMap { $0 }))
+        task.departure?.aside.add(CloudAside(code: [code].compactMap { $0 }, conversations: (said + [another]).compactMap { $0 }))
         return task
     }
 
