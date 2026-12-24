@@ -16,7 +16,7 @@ extension CloudSnapshot {
         let tree: String
         /// What `head` and `tree` need and `base` lacks.
         let pack: Data
-        /// The repositories nested there.
+        /// The repositories nested there with work of their own, which stays here.
         var nested: [String] = []
     }
 
@@ -37,6 +37,7 @@ extension CloudSnapshot {
             }
             let nested = try values(in: run("/usr/bin/git", ["ls-files", "--stage", "-z"], in: place.root, environment: apart))
                 .filter { $0.hasPrefix("160000") }.compactMap { $0.split(separator: "\t", maxSplits: 1).last.map(String.init) }
+                .filter { holdsWork(at: place.root + "/" + $0) }
             let tree = try git(["write-tree"], in: place.root, environment: apart)
             // Why: git leaves out what a base's files hold only for a commit that descends from it, not for a tree alone.
             let tip = try git(
@@ -188,6 +189,14 @@ extension CloudSnapshot {
         for flag in ["--no-assume-unchanged", "--no-skip-worktree"] {
             try run("/usr/bin/git", ["update-index", flag, "-z", "--stdin"], in: root, environment: apart, input: lines(hidden))
         }
+    }
+
+    /// Whether the repository at `folder` has files not committed, or a commit its remotes lack.
+    private static func holdsWork(at folder: String) -> Bool {
+        // Why: git answers for the repository around a submodule that was never checked out.
+        guard FileManager.default.fileExists(atPath: folder + "/.git") else { return false }
+        let left = [["--no-optional-locks", "status", "--porcelain"], ["rev-list", "--max-count=1", "HEAD", "--not", "--remotes"]]
+        return left.contains { (try? git($0, in: folder)) != "" }
     }
 
     /// What stopped `git add`, for the user.

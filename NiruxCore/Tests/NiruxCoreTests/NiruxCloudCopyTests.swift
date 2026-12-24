@@ -25,4 +25,36 @@ struct NiruxCloudCopyTests {
         ])
         #expect(try json(.folder(archive: Data("tar".utf8)))?["code"] as? NSDictionary == ["kind": "folder", "archive": "dGFy"])
     }
+
+    @Test func theServerTakesACopyOrSaysWhereTheSessionStands() async throws {
+        let copy = NiruxCloud.SessionCopy(
+            after: 2, through: 31, session: .init(id: "3f9d", transcript: .init(from: 0, gzip: Data()), memory: [:]), code: .folder(archive: Data())
+        )
+        func leaves(_ status: Int, _ body: String) async throws -> NiruxCloud.CopyReceipt {
+            let client = NiruxCloudClient(server: URL(string: "https://nirux.example.com")!, token: .init(clientID: "id", clientSecret: "secret")) {
+                #expect($0.httpMethod == "PUT" && $0.url?.path == "/tasks/task_7/copy")
+                return (Data(body.utf8), HTTPURLResponse(url: $0.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+            }
+            return try await client.leave(copy, of: "task_7")
+        }
+        #expect(try await leaves(200, #"{"number":3,"at":"2026-12-24T04:00:00.000Z"}"#) == .taken(number: 3))
+        #expect(try await leaves(409, #"{"owner":"cloud","number":5,"by":"machine","transcript":900}"#)
+            == .refused(.init(owner: .cloud, number: 5, by: .machine)))
+        await #expect(throws: NiruxCloudClient.Failure.answered(status: 409, reason: "task not found")) {
+            try await leaves(409, #"{"error":"task not found"}"#)
+        }
+    }
+
+    @Test func aLineIsSettledOnceItReadBackWhatItWrote() throws {
+        var line = NiruxCloudLineTests.line().after(.started(taskID: "task_7"))
+        #expect(line.settled == 0)
+        line = line.after(.agent(.said("Done")))
+        #expect(line.settled == nil, "not written yet")
+        let kept = try #require(line.kept.first)
+        line = line.after(.wrote(kept.key, seq: 2))
+        #expect(line.settled == nil, "the entries before it weren't read")
+        line = line.after(.read([.init(seq: 1, data: .unread("task.created")), .init(seq: 2, data: kept.data)]))
+        #expect(line.settled == 2)
+        #expect(line.after(.lost).settled == nil)
+    }
 }

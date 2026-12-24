@@ -67,6 +67,8 @@ public struct NiruxCloudClient: Sendable {
         /// Whether an Antigravity profile keeps the thread it names: a server
         /// from before hides both.
         public let agyThreadsV1: Bool?
+        /// Whether it keeps a copy of a session for a machine to go on with.
+        public let copiesV1: Bool?
         public var liveScreen: String?
 
         public var offersLiveScreen: Bool {
@@ -90,7 +92,8 @@ public struct NiruxCloudClient: Sendable {
             // that lists its tasks is an older nirux-cloud.
             _ = try await tasks()
             return Capabilities(version: 1, agentPresence: nil, phones: nil, directMessagesV1: nil, directInterruptV1: nil,
-                                directHoldingV1: nil, leadConversationV1: nil, agyLeadConversationV1: nil, macStartsV1: nil, agyThreadsV1: nil)
+                                directHoldingV1: nil, leadConversationV1: nil, agyLeadConversationV1: nil, macStartsV1: nil, agyThreadsV1: nil,
+                                copiesV1: nil)
         }
     }
 
@@ -494,7 +497,7 @@ extension NiruxCloudClient.Capabilities {
     private enum LeadAgentKeys: CodingKey { case agyLeadConversationV1 }
 
     private enum Keys: CodingKey { case version, agentPresence, phones, directMessagesV1, directInterruptV1, directHoldingV1,
-        leadConversationV1, macStartsV1, agyThreadsV1, liveScreen }
+        leadConversationV1, macStartsV1, agyThreadsV1, copiesV1, liveScreen }
 
     public init(from decoder: Decoder) throws {
         let data = try decoder.container(keyedBy: Keys.self)
@@ -509,5 +512,6 @@ extension NiruxCloudClient.Capabilities {
         macStartsV1 = try? data.decode(Bool.self, forKey: .macStartsV1)
         liveScreen = try? data.decode(String.self, forKey: .liveScreen)
         agyThreadsV1 = try? data.decode(Bool.self, forKey: .agyThreadsV1)
+        copiesV1 = try? data.decode(Bool.self, forKey: .copiesV1)
     }
 }

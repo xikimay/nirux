@@ -59,6 +59,35 @@ final class CloudStartsFlowTests: XCTestCase {
         }
     }
 
+    func testTheSwitchForCopiesShowsWhereTheServerKeepsThem() throws {
+        try withShell { harness, _ in
+            let app = NiruxApp()
+            app.shell = harness.shell
+            app.claudeStatusLineStateReader = { .none }
+            app.claudeStatusLineInstaller = { _ in }
+            defer {
+                app.settingsPanel?.close()
+                app.shell = nil
+            }
+            app.showSettings(nil)
+            app.settingsController?.select(.app("cloud"))
+            let box = try XCTUnwrap(app.settingsCloudPane).copiesBox
+            let copies = harness.shell.cloudJournalCenter.copies
+            XCTAssertTrue(box.isHidden)
+            copies.note(server, keepsCopies: true)
+            XCTAssertFalse(box.isHidden)
+            XCTAssertEqual(box.state, .off)
+            box.performClick(nil)
+            XCTAssertEqual(copies.server, server)
+            XCTAssertEqual(Persistence.load()?.settings?.copiesLeftOn, server.absoluteString)
+
+            let other = try XCTUnwrap(URL(string: "https://other.example.com"))
+            XCTAssertTrue(app.writeCloudServer(other))
+            copies.note(other, keepsCopies: true)
+            XCTAssertEqual(copies.isOn(for: other), false, "another server asks again")
+        }
+    }
+
     func testTheSwitchOffSaysSoAndStartsNothing() throws {
         try withShell { harness, cloud in
             let space = try NewTaskFlowTests.anchoredSpace(harness)

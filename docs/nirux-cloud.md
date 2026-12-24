@@ -31,7 +31,7 @@ To replace the token, type the new Client ID and Client Secret and click Connect
 
 - The Client ID and the Client Secret stay in your login Keychain, under "Nirux Cloud service token". Nirux never writes them to its settings, its logs, or an agent's environment. The fields never show them again; empty, Connect keeps the saved ones.
 - They go only to the server you set, with each request. Nirux doesn't follow redirects, so a token that Access refuses never reaches Access's sign-in page. It keeps no cookie or cache from an earlier answer either: each request gets in on its own token.
-- Connecting and testing send one request each, for the list of tasks. Nothing else is sent until you send a task, or turn on Show tasks in Nirux Cloud for a space, or Show all my spaces, or Let paired iPhones start sessions (below).
+- Connecting and testing send one request each, for the list of tasks. Nothing else is sent until you send a task, or turn on Show tasks in Nirux Cloud for a space, or Show all my spaces, or Let paired iPhones start sessions, or Leave a copy of each session on the server (below).
 
 ## Show the tasks of a space
 
@@ -142,6 +142,22 @@ A request waits two minutes for the Mac, then expires. The iPhone saves it befor
 A session starts as **⌘N** starts it: in a worktree of its own, or a new folder for a space without a repository, reporting to the space’s Lead if it has one. It opens behind what you are doing, in the space chosen on the iPhone.
 
 Nirux must be open and the Mac awake: Nirux asks the server every 10 seconds, in the background too, and the server drops a request after two minutes. A request starts at most one session. If Nirux quits before the start began, the request is refused. If it quits once the start had begun and no session is there at relaunch, the request ends as uncertain: check the Mac for a leftover worktree before asking again. Nirux never starts it twice. A refusal names no folder: the Mac shows why it couldn’t start.
+
+### Leave a copy of each session on the server
+
+On the Mac, open **Settings › Nirux Cloud** and turn on **Leave a copy of each session on the server**. It is off by default and shows only with a server advertising `copiesV1`. It belongs to the server set there: another server needs its own approval. The copies are for going on with a session while this Mac is closed. This version only leaves them: no screen can go on from one yet.
+
+At each turn’s end, each Claude session of the spaces you share leaves:
+
+- Its whole conversation, as Claude Code keeps it: your prompts, Claude’s answers, the commands it ran with their output, and the files it read, secrets included. After the first copy, only the new lines go.
+- The text files of the project’s memory folder.
+- Its code. From a repository: origin’s address, the branch, the commits origin lacks, and the files changed or added since, committed or not. From a task without a repository: its files.
+
+Files git ignores stay on the Mac, `.env` and build folders for example, unless they were committed. A repository inside the code, a submodule or not, goes only as the commit it is at: Nirux tells you when its own changes stay behind. The server can read the copy: it is not end-to-end encrypted. Each copy replaces the code of the last one.
+
+Nothing leaves while Claude works. If you send a prompt while Nirux reads the copy, that copy is dropped and the next turn’s end leaves another. A copy that fails is tried once more, then Nirux says why, once per space and reason. It can’t leave one without an origin remote, during a merge or a rebase, with a new file kept in Git LFS that isn’t on origin yet, or past 24 MB compressed for the code or for the conversation.
+
+Turned off, no new copy leaves. The last one stays on the server, also when you close the session or stop sharing its space: this version can’t remove it.
 
 ### Share live agent text from this Mac
 

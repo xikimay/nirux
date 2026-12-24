@@ -35,6 +35,7 @@ final class CloudJournalCenter {
     /// server it was turned on for.
     var startsServer: URL?
     var starts: [URL: CloudStarts] = [:]
+    let copies = CloudCopies()
     /// Since when each session an iPhone started waits for its agent, and
     /// when its terminal last ran something else.
     var launching: [UUID: (since: Date, busyAt: Date)] = [:]
@@ -105,6 +106,7 @@ final class CloudJournalCenter {
         if capabilities.directInterruptV1 == true { stopServers.insert(server) } else { stopServers.remove(server) }
         if capabilities.directHoldingV1 == true { holdingServers.insert(server) } else { holdingServers.remove(server) }
         if capabilities.agyThreadsV1 == true { agyServers.insert(server) } else { agyServers.remove(server) }
+        copies.note(server, keepsCopies: capabilities.copiesV1 == true)
     }
 }
 
@@ -270,7 +272,7 @@ extension NiruxShellView {
             cloudJournalCenter.workers[line.key] = if case .foreground(let column, _, let front) = agent { (column.id, front) } else { nil }
             workspace.cloudJournal = CloudJournal(
                 server: server, title: workspace.title, agent: started, line: line, questionOwner: owner, pendingPaste: pending, cwd: workspace.cwd,
-                conversation: workspace.cloudJournal?.conversation
+                conversation: workspace.cloudJournal?.conversation, copy: workspace.cloudJournal?.copy ?? .init()
             )
             if case .foreground(let column, let pty, let foreground) = agent {
                 switch foreground.interactiveAgent {
@@ -283,6 +285,9 @@ extension NiruxShellView {
                 syncDirect(in: workspace, agent: agent, snapshot: snapshot, client: client, now: now)
             }
             performCloudStep(of: line.key, client: client, waitsSince: waitsSince, now: now)
+            if case .foreground(let column, _, _) = agent, let waitsSince {
+                leaveCloudCopy(of: workspace, column: column, waitingSince: waitsSince, client: client, now: now)
+            }
         }
     }
 
@@ -568,7 +573,7 @@ extension NiruxShellView {
             ?? cloudJournalCenter.retiring.first { $0.line.key == key }
     }
 
-    private func cloudTask(holding key: UUID) -> WorkspaceState? {
+    func cloudTask(holding key: UUID) -> WorkspaceState? {
         workspaces.first { $0.cloudJournal?.line.key == key }
     }
 
@@ -716,6 +721,7 @@ extension NiruxShellView {
             loadCloudStarts(server)
         }
         cloudJournalCenter.startsServer = persisted?.settings?.phonesStartOn.flatMap(NiruxCloud.serverURL)
+        cloudJournalCenter.copies.server = persisted?.settings?.copiesLeftOn.flatMap(NiruxCloud.serverURL)
     }
 
     /// A state that can't be read keeps the server last read: nil without

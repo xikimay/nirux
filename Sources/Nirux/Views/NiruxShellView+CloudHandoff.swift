@@ -199,14 +199,10 @@ extension NiruxShellView {
         guard let column = taskWorker(task, snapshot: snapshot), column.missionAgent(snapshot: snapshot) == .claude,
               let uuid = column.agentUUID, let pty = column.pty, !column.isClosing, !column.isRestartingShell
         else { return .failure(.init("Send Online takes a task whose worker is Claude Code.")) }
-        // Its record learns the transcript at a turn's end: else, where Claude Code writes it.
-        guard let record = previousSession(of: task, agentUUID: uuid), record.agent == .claude else {
-            return .failure(.init("Nirux couldn’t find this task’s Claude conversation."))
-        }
-        let transcript = record.transcriptPath ?? CloudTask.claudeProjectFolder(cwd: record.cwd ?? task.cwd, home: sideEffects.homeDirectory())
-            .appendingPathComponent(record.sessionID + ".jsonl").path
-        guard FileManager.default.fileExists(atPath: transcript) else {
-            return .failure(.init("Nirux couldn’t find this task’s Claude conversation."))
+        let conversation: (sessionID: String, transcript: URL)
+        switch claudeConversation(of: task, agentUUID: uuid) {
+        case .failure(let refusal): return .failure(refusal)
+        case .success(let found): conversation = found
         }
         let foreground = pty.foregroundProcess(snapshot: snapshot)
         guard pty.cachedAgentState != .working, pty.agentVisibleDialog(foreground: foreground) == nil,
@@ -214,9 +210,19 @@ extension NiruxShellView {
             return .failure(.init("Claude is busy. Send the task online once it waits at its prompt, with nothing typed."))
         }
         return .success(CloudWorker(
-            column: column, uuid: uuid, foreground: foreground?.instance, sessionID: record.sessionID,
-            transcript: URL(fileURLWithPath: transcript)
+            column: column, uuid: uuid, foreground: foreground?.instance, sessionID: conversation.sessionID, transcript: conversation.transcript
         ))
+    }
+
+    /// The conversation of `task`'s Claude under `agentUUID`, and its transcript.
+    func claudeConversation(of task: WorkspaceState, agentUUID: String) -> Result<(sessionID: String, transcript: URL), CloudTask.Failure> {
+        let missing = CloudTask.Failure("Nirux couldn’t find this task’s Claude conversation.")
+        guard let record = previousSession(of: task, agentUUID: agentUUID), record.agent == .claude else { return .failure(missing) }
+        // Its record learns the transcript at a turn's end: else, where Claude Code writes it.
+        let transcript = record.transcriptPath ?? CloudTask.claudeProjectFolder(cwd: record.cwd ?? task.cwd, home: sideEffects.homeDirectory())
+            .appendingPathComponent(record.sessionID + ".jsonl").path
+        guard FileManager.default.fileExists(atPath: transcript) else { return .failure(missing) }
+        return .success((record.sessionID, URL(fileURLWithPath: transcript)))
     }
 
     /// Asks, naming what leaves the Mac and where, then stops the task's

@@ -75,6 +75,14 @@ extension NiruxCloud {
         /// meanwhile.
         private var run: UUID?
         private var lastAgentText: Int?
+        /// The number of the last entry this run wrote.
+        private var lastWritten = 0
+
+        /// The journal's last entry, once the server has all this Mac had to write and this Mac has read it back.
+        public var settled: Int? {
+            guard !isLost, kept.isEmpty, let runner, runner.seen >= lastWritten else { return nil }
+            return runner.seen
+        }
 
         public var liveScreenAfter: Int? {
             guard !isLost, runner != nil, !kept.contains(where: { $0.data.hasAgentText }) else { return nil }
@@ -115,6 +123,7 @@ extension NiruxCloud {
                 next.lastAgentText = 0
             case .wrote(let done, let seq):
                 guard let first = kept.first, first.key == done else { return self }
+                next.lastWritten = max(lastWritten, seq ?? 0)
                 if first.data.hasAgentText {
                     next.lastAgentText = seq.flatMap { $0 > (lastAgentText ?? 0) ? $0 : nil }
                 }

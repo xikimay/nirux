@@ -303,6 +303,8 @@ final class CloudSnapshotCodeTests: XCTestCase {
         let sent = try CloudSnapshot.take(in: mac)
         let code = try copy(of: mac)
         XCTAssertEqual(code.nested, ["module", "tools"])
+        try git(["update-ref", "refs/remotes/origin/main", "HEAD"], at: mac + "/module")
+        XCTAssertEqual(try copy(of: mac).nested, ["tools"], "its remote has all of the other")
         let machine = try machine(for: code)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: machine + "/tools"), [])
         try write("done\n", to: "notes.md", at: machine)

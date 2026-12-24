@@ -19,6 +19,15 @@ final class CloudSettingsPane: NSObject {
     let disconnectButton = NSButton(title: "Disconnect…", target: nil, action: nil)
     private(set) lazy var allSpacesBox = SettingsForm.checkbox("Show all my spaces", target: self, action: #selector(allSpacesAction(_:)))
     private(set) lazy var startsBox = SettingsForm.checkbox("Let paired iPhones start sessions", target: self, action: #selector(startsAction(_:)))
+    private(set) lazy var copiesBox = SettingsForm.checkbox(
+        "Leave a copy of each session on the server", target: self, action: #selector(copiesAction(_:))
+    )
+    private lazy var copiesHint = SettingsForm.hint(
+        "At each turn’s end, for the Claude sessions shared here: the conversation, secrets Claude read included, the project’s memory notes "
+            + "and the code origin lacks, committed or not. Files git ignores stay here. Turned off, no new copy leaves; the last one stays on "
+            + "the server.",
+        under: copiesBox
+    )
     private(set) lazy var liveBox = SettingsForm.checkbox("Share live agent text from this Mac", target: self, action: #selector(liveAction(_:)))
     private lazy var liveHint = SettingsForm.hint(
         "An authorized iPhone can read new text in shared tasks while it watches. Visible text may contain secrets. "
@@ -54,6 +63,9 @@ final class CloudSettingsPane: NSObject {
     private let observers = ObserverBag()
     private let readLive: () -> Bool?
     private let writeLive: (Bool) -> Bool
+    /// Nil hides the switch: the server keeps no copy.
+    private let readCopies: () -> Bool?
+    private let writeCopies: (Bool) -> Bool
     private let readStarts: () -> Bool
     private let writeStarts: (Bool) -> Bool
     /// The check the last Connect started.
@@ -68,6 +80,7 @@ final class CloudSettingsPane: NSObject {
         lastCheck: @escaping () -> CloudCheck? = { nil }, noteCheck: @escaping (CloudCheck) -> Void = { _ in },
         readAllSpaces: @escaping () -> Bool = { false }, writeAllSpaces: @escaping (Bool) -> Bool = { _ in true },
         readStarts: @escaping () -> Bool = { false }, writeStarts: @escaping (Bool) -> Bool = { _ in true },
+        readCopies: @escaping () -> Bool? = { nil }, writeCopies: @escaping (Bool) -> Bool = { _ in false },
         readLive: @escaping () -> Bool? = { nil }, writeLive: @escaping (Bool) -> Bool = { _ in false },
         devices: CloudDevicesSection? = nil
     ) {
@@ -84,6 +97,8 @@ final class CloudSettingsPane: NSObject {
         self.writeAllSpaces = writeAllSpaces
         self.readLive = readLive
         self.writeLive = writeLive
+        self.readCopies = readCopies
+        self.writeCopies = writeCopies
         self.readStarts = readStarts
         self.writeStarts = writeStarts
         super.init()
@@ -91,6 +106,12 @@ final class CloudSettingsPane: NSObject {
         observers.add(center.addObserver(forName: .liveScreenAvailabilityDidChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.refreshLiveSharing()
+                self?.onResize?()
+            }
+        }, on: center)
+        observers.add(center.addObserver(forName: .cloudCopiesAvailabilityDidChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.refreshCopies()
                 self?.onResize?()
             }
         }, on: center)
@@ -223,6 +244,18 @@ final class CloudSettingsPane: NSObject {
         liveHint.isHidden = liveBox.isHidden
     }
 
+    @objc func copiesAction(_ sender: NSButton) {
+        if !writeCopies(sender.state == .on) { show(Self.settingsFailure) }
+        refreshCopies()
+    }
+
+    private func refreshCopies() {
+        let on = readCopies()
+        copiesBox.state = on == true ? .on : .off
+        copiesBox.isHidden = on == nil
+        copiesHint.isHidden = copiesBox.isHidden
+    }
+
     @objc func startsAction(_ sender: NSButton) {
         guard writeStarts(sender.state == .on) else {
             sender.state = readStarts() ? .on : .off
@@ -303,6 +336,7 @@ final class CloudSettingsPane: NSObject {
         disconnectButton.isEnabled = server != nil
         startsBox.isEnabled = server != nil
         startsBox.state = readStarts() ? .on : .off
+        refreshCopies()
         refreshLiveSharing()
     }
 
@@ -373,6 +407,7 @@ final class CloudSettingsPane: NSObject {
                         + "Another server needs its own approval.",
                     under: startsBox
                 ),
+                copiesBox, copiesHint,
                 liveBox, liveHint
             ],
             [

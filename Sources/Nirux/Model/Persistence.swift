@@ -482,6 +482,8 @@ struct PersistedSettings: Codable {
     /// Settings › Nirux Cloud, "Let paired iPhones start sessions": the
     /// `cloudServer` it was turned on for, another one needs its own yes.
     var phonesStartOn: String?
+    /// The same for "Leave a copy of each session on the server".
+    var copiesLeftOn: String?
     var liveScreenConsent: LiveScreenConsent?
     /// A fresh install's permissions that wait until they serve; nil for an
     /// install from before, which asks at launch.
@@ -551,6 +553,7 @@ struct PersistedSettings: Codable {
         case cloudServer
         case cloudAllSpaces
         case phonesStartOn
+        case copiesLeftOn
         case liveScreenConsent
         case permissionsOnDemand
         case teamOfferAfter
@@ -625,6 +628,7 @@ struct PersistedSettings: Codable {
         cloudServer = (try? container.decodeIfPresent(String.self, forKey: .cloudServer)).flatMap { $0 }
         showsAllSpacesInCloud = (try? container.decodeIfPresent(Bool.self, forKey: .cloudAllSpaces)) ?? false
         phonesStartOn = try? container.decodeIfPresent(String.self, forKey: .phonesStartOn)
+        copiesLeftOn = try? container.decodeIfPresent(String.self, forKey: .copiesLeftOn)
         liveScreenConsent = try? container.decodeIfPresent(LiveScreenConsent.self, forKey: .liveScreenConsent)
         permissionsOnDemand = (try? container.decodeIfPresent(PermissionsOnDemand.self, forKey: .permissionsOnDemand)).flatMap { $0 }
         teamOfferAfter = (try? container.decodeIfPresent([String: Double].self, forKey: .teamOfferAfter)).flatMap { $0 } ?? [:]
@@ -686,6 +690,7 @@ struct PersistedSettings: Codable {
         try container.encodeIfPresent(cloudServer, forKey: .cloudServer)
         if showsAllSpacesInCloud { try container.encode(true, forKey: .cloudAllSpaces) }
         try container.encodeIfPresent(phonesStartOn, forKey: .phonesStartOn)
+        try container.encodeIfPresent(copiesLeftOn, forKey: .copiesLeftOn)
         try container.encodeIfPresent(liveScreenConsent, forKey: .liveScreenConsent)
         try container.encodeIfPresent(permissionsOnDemand, forKey: .permissionsOnDemand)
         if !teamOfferAfter.isEmpty { try container.encode(teamOfferAfter, forKey: .teamOfferAfter) }
