@@ -91,7 +91,7 @@ enum CloudSnapshot {
         return .repository(url: origin, branch: branch)
     }
 
-    private static func withIndex<T>(in cwd: String, seededFrom tree: String, _ body: ([String: String]) throws -> T) throws -> T {
+    static func withIndex<T>(in cwd: String, seededFrom tree: String, _ body: ([String: String]) throws -> T) throws -> T {
         let index = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-cloud-index-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: index) }
         let environment = ["GIT_INDEX_FILE": index.path]
@@ -255,7 +255,7 @@ enum CloudSnapshot {
             try run("/usr/bin/git", ["index-pack", "--stdin", "--strict"], in: cwd, input: pack)
         }
         try git(["update-ref", returnedRef(sessionID), online], in: cwd)
-        let installed = (try? git(["merge-base", "--is-ancestor", head, online], in: cwd)) != nil ? online : head
+        let installed = installable(online, over: head, in: cwd)
         // A file that went and is still there comes back, even if a .gitignore written online leaves it out.
         let kept = try entries(in: taken.content, cwd: cwd).keys.filter { (try? fingerprintIfPresent(folder.appendingPathComponent($0))) != nil }
         let tree = try withWorktreeIndex(in: cwd, seededFrom: installed, workTree: folder.path) { index in
@@ -266,6 +266,11 @@ enum CloudSnapshot {
             return try git(["write-tree"], in: cwd, environment: index)
         }
         return (installed, tree)
+    }
+
+    /// `online`, unless its history was rewritten: the branch then stays at `head`.
+    static func installable(_ online: String, over head: String, in cwd: String) -> String {
+        (try? git(["merge-base", "--is-ancestor", head, online], in: cwd)) != nil ? online : head
     }
 
     /// The returned folder's objects, once its `.git` is plainly a folder of
@@ -303,11 +308,13 @@ enum CloudSnapshot {
             guard let found = read(ref) ?? packed.map(String.init) else { throw unreadable }
             value = found
         }
-        guard [40, 64].contains(value.count), value.allSatisfy(\.isHexDigit) else { throw unreadable }
+        guard isObjectID(value) else { throw unreadable }
         return value.lowercased()
     }
 
-    private static func withScratchFolder<T>(_ body: (URL) throws -> T) throws -> T {
+    static func isObjectID(_ value: String) -> Bool { [40, 64].contains(value.count) && value.allSatisfy(\.isHexDigit) }
+
+    static func withScratchFolder<T>(_ body: (URL) throws -> T) throws -> T {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-cloud-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -402,7 +409,7 @@ enum CloudSnapshot {
             && git(["diff", "--cached", "--quiet", tip, "--"], in: cwd).isEmpty && tree(in: cwd, seededFrom: target) == target
     }
 
-    private static func entries(in tree: String, cwd: String) throws -> [String: String] {
+    static func entries(in tree: String, cwd: String) throws -> [String: String] {
         let listing = try run("/usr/bin/git", ["ls-tree", "-rz", tree], in: cwd)
         guard let paths = String(data: listing, encoding: .utf8) else { throw changedHere }
         var entries: [String: String] = [:]
@@ -586,14 +593,14 @@ enum CloudSnapshot {
 
     // MARK: - Running
 
-    private static let identity = [
+    static let identity = [
         "GIT_AUTHOR_NAME": "Nirux", "GIT_AUTHOR_EMAIL": "nirux@users.noreply.github.com",
         "GIT_COMMITTER_NAME": "Nirux", "GIT_COMMITTER_EMAIL": "nirux@users.noreply.github.com"
     ]
 
     /// Never waits on a prompt for credentials.
     @discardableResult
-    private static func git(_ arguments: [String], in cwd: String, environment: [String: String] = [:], timeout: TimeInterval = 120) throws -> String {
+    static func git(_ arguments: [String], in cwd: String, environment: [String: String] = [:], timeout: TimeInterval = 120) throws -> String {
         let output = try run(
             "/usr/bin/git", arguments, in: cwd, environment: environment.merging(["GIT_TERMINAL_PROMPT": "0"]) { $1 }, timeout: timeout
         )
@@ -601,16 +608,26 @@ enum CloudSnapshot {
     }
 
     @discardableResult
-    private static func run(
+    static func run(
         _ tool: String, _ arguments: [String], in cwd: String, environment: [String: String] = [:], input: Data? = nil,
         timeout: TimeInterval = 600
     ) throws -> Data {
+        try runWithin(.max, tool, arguments, in: cwd, environment: environment, input: input, timeout: timeout) ?? Data()
+    }
+
+    /// Nil past `limit` bytes of output.
+    static func runWithin(
+        _ limit: Int, _ tool: String, _ arguments: [String], in cwd: String, environment: [String: String] = [:], input: Data? = nil,
+        timeout: TimeInterval = 600
+    ) throws -> Data? {
         let name = (tool as NSString).lastPathComponent + " " + (arguments.first ?? "")
-        guard let result = BoundedProcess.run(
+        let result = BoundedProcess.execute(
             executableURL: URL(fileURLWithPath: tool), arguments: arguments, currentDirectoryURL: URL(fileURLWithPath: cwd),
-            environment: environment, standardInput: input, timeout: timeout, captureStandardError: true
-        ) else { throw Failure("\(name) didn’t finish.") }
-        guard result.terminationStatus == 0 else {
+            environment: .inherited(adding: environment), standardInput: input, timeout: timeout, captureStandardError: true, maxStandardOutputBytes: limit
+        )
+        if result?.stop == .outputLimit { return nil }
+        guard let result, let status = result.terminationStatus else { throw Failure("\(name) didn’t finish.") }
+        guard status == 0 else {
             let reason = String(decoding: result.standardError, as: UTF8.self).firstLine
             throw Failure("\(name) failed" + (reason.map { ": \($0)" } ?? "."))
         }

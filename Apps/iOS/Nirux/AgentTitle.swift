@@ -116,8 +116,8 @@ struct AgentTitle: View {
                 details {
                     HStack(spacing: 5) {
                         let locked = readOnly && activity != .away
-                        Image(systemName: locked ? "lock" : activity.symbol).accessibilityHidden(true)
-                        Text(locked ? String(localized: "Read-only") : activity.title)
+                        Image(systemName: locked ? "lock" : activity.symbol(of: agent.task)).accessibilityHidden(true)
+                        Text(locked ? String(localized: "Read-only") : activity.title(of: agent.task))
                     }
                     .foregroundStyle(activity.tint)
                     .layoutPriority(1)
@@ -166,6 +166,14 @@ extension TaskList.Activity {
         case .away: "laptopcomputer.slash"
         case .unknown: "questionmark.circle"
         }
+    }
+
+    func title(of task: NiruxCloud.TaskSummary?) -> String {
+        self == .away && task?.owner == .cloud ? String(localized: "Away") : title
+    }
+
+    func symbol(of task: NiruxCloud.TaskSummary?) -> String {
+        self == .away && task?.owner == .cloud ? "server.rack" : symbol
     }
 
     var title: String {
