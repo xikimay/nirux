@@ -157,6 +157,13 @@ final class CloudSnapshotCodeTests: XCTestCase {
         }
         try write("zeros.bin\n", to: ".gitignore")
         XCTAssertNoThrow(try copy(of: mac, limit: 4_000))
+        try write("", to: ".gitignore")
+        try commit("zeros")
+        try git(["push", "--quiet", "origin", "HEAD"], at: mac)
+        try FileManager.default.moveItem(atPath: mac + "/zeros.bin", toPath: mac + "/moved.bin")
+        XCTAssertNoThrow(try copy(of: mac, limit: 4_000), "only its name is new")
+        try Data(repeating: 1, count: 40_000).write(to: URL(fileURLWithPath: mac + "/other.bin"))
+        XCTAssertThrowsError(try copy(of: mac, limit: 4_000), "of a size that is there, but not its content")
     }
 
     func testABranchNamedLikeATagKeepsItsName() throws {

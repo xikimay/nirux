@@ -78,8 +78,8 @@ extension CloudTask {
     }
 
     /// Refuses a request Cloudflare would: past `CloudSnapshot.maxUploadBytes` as sent.
-    static func checkSize(_ task: NiruxCloud.ImportTask) throws {
-        let size = try JSONEncoder().encode(task).count
+    static func checkSize(_ body: some Encodable) throws {
+        let size = try JSONEncoder().encode(body).count
         guard size > CloudSnapshot.maxUploadBytes else { return }
         let total = ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)
         throw Failure("The conversation and the files come to \(total) as sent: Cloudflare takes at most 100 MB in one request.")

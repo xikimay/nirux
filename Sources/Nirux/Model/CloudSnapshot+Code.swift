@@ -191,16 +191,40 @@ extension CloudSnapshot {
         let changed = try values(in: run(
             "/usr/bin/git", ["ls-files", "-z", "--modified", "--others", "--exclude-standard"], in: root, environment: apart
         ))
-        if let empty = changed.first(where: { $0.hasSuffix("/") && (try? git(["rev-parse", "--verify", "--quiet", "HEAD"], in: root + "/" + $0)) == nil }) {
+        if let empty = changed.first(where: { $0.hasSuffix("/") && hasNoCommit(root + "/" + $0) }) {
             throw Failure("\(empty.dropLast()) is a repository without a commit: commit there first, or leave it out with .gitignore.")
         }
-        let bytes = changed.reduce(0) { total, path in
+        let files = changed.compactMap { path -> (path: String, bytes: Int)? in
             var info = stat()
-            return lstat(root + "/" + path, &info) == 0 ? total + Int(info.st_size) : total
+            return lstat(root + "/" + path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG ? (path, Int(info.st_size)) : nil
         }
-        guard bytes <= most * 10 else {
-            throw Failure("The files changed here come to \(size(bytes)), too much to send: Nirux Cloud takes \(size(most)) at most, compressed.")
+        let total = files.map(\.bytes).reduce(0, +)
+        guard total > most * 10 else { return }
+        let new = try total - bytesHeld(of: files, in: root, apart: apart, reading: most * 10)
+        guard new <= most * 10 else {
+            throw Failure("The files changed here come to \(size(new)), too much to send: Nirux Cloud takes \(size(most)) at most, compressed.")
         }
+    }
+
+    /// How many bytes of `files` HEAD holds under another name, as when a folder moved: they cost a copy nothing. Only files of a
+    /// size found there are read, and none when the others pass `limit` alone.
+    private static func bytesHeld(of files: [(path: String, bytes: Int)], in root: String, apart: [String: String], reading limit: Int) throws -> Int {
+        let sizes = try Set(values(in: run("/usr/bin/git", ["ls-tree", "-r", "-l", "-z", "HEAD"], in: root)).compactMap {
+            $0.split(separator: "\t", maxSplits: 1).first?.split(separator: " ").last.flatMap { Int($0) }
+        })
+        // Why: git reads the names one a line, and one that starts with a quote as quoted.
+        let alike = files.filter { sizes.contains($0.bytes) && !$0.path.contains("\n") && !$0.path.hasPrefix("\"") }
+        guard files.map(\.bytes).reduce(0, +) - alike.map(\.bytes).reduce(0, +) <= limit else { return 0 }
+        let ids = try run(
+            "/usr/bin/git", ["hash-object", "--stdin-paths"], in: root, environment: apart, input: Data(alike.map { $0.path + "\n" }.joined().utf8)
+        )
+        let types = try run("/usr/bin/git", ["cat-file", "--batch-check=%(objecttype)"], in: root, environment: apart, input: ids)
+        return zip(alike, String(decoding: types, as: UTF8.self).split(separator: "\n")).filter { $1 == "blob" }.map(\.0.bytes).reduce(0, +)
+    }
+
+    /// Whether the repository at `folder` is on a branch still to be born.
+    private static func hasNoCommit(_ folder: String) -> Bool {
+        (try? git(["symbolic-ref", "--quiet", "HEAD"], in: folder)) != nil && (try? git(["rev-parse", "--verify", "--quiet", "HEAD"], in: folder)) == nil
     }
 
     /// Why: the pack would hold only the name of a file kept in Git LFS, whose contents nobody but this Mac has yet.

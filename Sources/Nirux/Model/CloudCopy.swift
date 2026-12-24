@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import NiruxCore
 
@@ -7,6 +8,8 @@ struct CloudCopy: Equatable, Sendable {
     struct Held: Codable, Equatable, Sendable {
         let session: String
         let bytes: Int
+        /// Of those bytes: Claude Code only adds to a transcript, unless something else rewrote it.
+        let digest: Data
     }
 
     /// Where a Claude session keeps what a copy takes.
@@ -26,16 +29,20 @@ struct CloudCopy: Equatable, Sendable {
     let nested: [String]
 
     init(of source: Source, after: Int, through: Int, held: Held?, limit: Int = NiruxCloud.maxArchiveLength) throws {
-        let (from, rest) = try Self.lines(of: source.transcript, past: held.flatMap { $0.session == source.session ? $0.bytes : nil } ?? 0)
+        let (from, rest, digest) = try Self.lines(of: source.transcript, past: held?.session == source.session ? held : nil)
         let most = limit / 4 * 3
         guard let gzip = try CloudSnapshot.runWithin(most, "/usr/bin/gzip", ["-cn"], in: "/", input: rest) else {
             throw CloudSnapshot.Failure("The conversation is too long to send: Nirux Cloud takes \(CloudSnapshot.size(most)) at most, compressed.")
         }
         let code: NiruxCloud.SessionCopy.Code
         if source.isFolder {
-            let archive = try CloudSnapshot.archive(URL(fileURLWithPath: source.cwd))
-            guard archive.count <= most else { throw CloudSnapshot.Oversize(archive: archive.count, limit: limit) }
-            (code, nested) = (.folder(archive: archive), [])
+            let folder = URL(fileURLWithPath: source.cwd)
+            let listing = try CloudSnapshot.listing(of: folder)
+            guard let archive = try CloudSnapshot.archive(listing.files, in: folder, within: most) else {
+                throw CloudSnapshot.Failure("This task’s files are too much to send: Nirux Cloud takes \(CloudSnapshot.size(most)) at most, compressed.")
+            }
+            code = .folder(archive: archive)
+            nested = listing.nested
         } else {
             let read = try CloudSnapshot.code(in: source.cwd, limit: limit)
             code = .repository(url: read.url, base: read.base, branch: read.branch, head: read.head, tree: read.tree, pack: read.pack)
@@ -45,21 +52,26 @@ struct CloudCopy: Equatable, Sendable {
             after: after, through: through,
             session: .init(id: source.session, transcript: .init(from: from, gzip: gzip), memory: CloudTask.notes(in: source.memory)), code: code
         )
-        self.held = Held(session: source.session, bytes: from + rest.count)
+        self.held = Held(session: source.session, bytes: from + rest.count, digest: digest)
+        try CloudTask.checkSize(sent)
     }
 
-    /// The whole lines past `known` bytes, from the start again when the transcript no longer has a line ending there.
-    private static func lines(of transcript: URL, past known: Int) throws -> (from: Int, rest: Data) {
+    /// The whole lines past what the server holds, or all of them when the transcript no longer starts with that, and its digest with them.
+    private static func lines(of transcript: URL, past held: Held?) throws -> (from: Int, rest: Data, digest: Data) {
         let file = try FileHandle(forReadingFrom: transcript)
         defer { try? file.close() }
-        let newline = UInt8(ascii: "\n")
-        func endsALine(at offset: Int) throws -> Bool {
-            try file.seek(toOffset: UInt64(offset - 1))
-            return try file.read(upToCount: 1)?.first == newline
+        var known = SHA256(), left = held?.bytes ?? 0
+        while left > 0, let part = try file.read(upToCount: min(left, 1 << 20)), !part.isEmpty {
+            known.update(data: part)
+            left -= part.count
         }
-        let from = try known > 0 && endsALine(at: known) ? known : 0
+        let goesOn = left == 0 && held?.digest == Data(known.finalize())
+        let from = goesOn ? held?.bytes ?? 0 : 0
+        var digest = goesOn ? known : SHA256()
         try file.seek(toOffset: UInt64(from))
         let rest = try file.readToEnd() ?? Data()
-        return (from, rest.lastIndex(of: newline).map { Data(rest[...$0]) } ?? Data())
+        let whole = rest.lastIndex(of: UInt8(ascii: "\n")).map { Data(rest[...$0]) } ?? Data()
+        digest.update(data: whole)
+        return (from, whole, Data(digest.finalize()))
     }
 }
