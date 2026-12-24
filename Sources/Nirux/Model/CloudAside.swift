@@ -12,8 +12,8 @@ struct CloudAside: Codable, Equatable, Sendable {
     var isEmpty: Bool { self == CloudAside() }
 
     mutating func add(_ other: CloudAside) {
-        code += other.code.filter { !code.contains($0) }
-        conversations += other.conversations.filter { !conversations.contains($0) }
+        for name in other.code where !code.contains(name) { code.append(name) }
+        for id in other.conversations where !conversations.contains(id) { conversations.append(id) }
     }
 }
 
@@ -29,12 +29,14 @@ extension CloudTask {
             : CloudAside.repository(cwd, since: left.code, known: taken.content, title: title)
         // Why: a copy whose answer was lost may have held another conversation.
         let held = left.held.session == session ? left.held : CloudCopy.Held(session: session, transcript: Data())
-        let conversation = try CloudAside.conversation(in: Self.claudeProjectFolder(cwd: cwd, home: home), since: held)
+        let folder = Self.claudeProjectFolder(cwd: cwd, home: home)
+        // Why: one kept elsewhere may be in the task's own folder too, where the machine's takes its place.
+        let said = try [departure.folder, folder.path].map { try $0.flatMap { try CloudAside.conversation(in: URL(fileURLWithPath: $0), since: held, to: folder) } }
         let another = departure.conversation.flatMap { $0 == session ? nil : $0 }
         var task = self
         (task.sessionID, task.taken, task.restoreTarget) = (session, now, nil)
         task.departure?.returning = number
-        task.departure?.aside.add(CloudAside(code: [code].compactMap { $0 }, conversations: [conversation, another].compactMap { $0 }))
+        task.departure?.aside.add(CloudAside(code: [code].compactMap { $0 }, conversations: (said + [another]).compactMap { $0 }))
         return task
     }
 
@@ -103,9 +105,9 @@ extension CloudAside {
         return (now, aside.path)
     }
 
-    /// The conversation that holds this Mac's, whole, if something was said in it after `held`.
-    static func conversation(in folder: URL, since held: CloudCopy.Held) throws -> String? {
-        let transcript = folder.appendingPathComponent(held.session + ".jsonl")
+    /// The conversation that holds this Mac's of `source`, whole, if something was said in it after `held`.
+    static func conversation(in source: URL, since held: CloudCopy.Held, to folder: URL) throws -> String? {
+        let transcript = source.appendingPathComponent(held.session + ".jsonl")
         guard FileManager.default.fileExists(atPath: transcript.path) else { return nil }
         let said = try Data(contentsOf: transcript)
         let goesOn = said.count >= held.bytes && CloudCopy.Held(session: held.session, transcript: said.prefix(held.bytes)) == held
@@ -119,6 +121,7 @@ extension CloudAside {
         // Why: the files its lines name stay in the folder of the session they come from.
         func field(_ session: String) -> String { #""sessionId":"\#(session)""# }
         let copy = String(decoding: said, as: UTF8.self).replacingOccurrences(of: field(held.session), with: field(id))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try Data(copy.utf8).write(to: folder.appendingPathComponent(id + ".jsonl"), options: .atomic)
         return id
     }

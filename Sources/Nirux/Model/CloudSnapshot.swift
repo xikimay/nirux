@@ -387,7 +387,7 @@ enum CloudSnapshot {
                 || returned.keys.contains { $0.hasPrefix(path + "/") && before[$0] == nil }
             guard landsOn else { continue }
             guard let entry = returned[path], entry.hasPrefix("100"), try git(["hash-object", "--", path], in: cwd) == entry.split(separator: " ").last.map(String.init)
-            else { throw changedHere }
+            else { throw Failure("git ignores \(path) here, and the session brings its own. Move it elsewhere, then try Resume Here again.") }
         }
         // Files that were untracked here belonged to the snapshot too. Its index lets checkout remove them.
         try withWorktreeIndex(in: cwd, seededFrom: taken.content) { index in

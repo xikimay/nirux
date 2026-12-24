@@ -169,7 +169,9 @@ Resume Here brings back the machine’s conversation and code, as below. What th
 - For a task without a repository, its files go to a folder beside the task’s, `<folder> aside <number>`.
 - What was said here goes to a conversation of its own, which `claude --resume` reopens. One you started here meanwhile, after `/clear` for example, stays as it is.
 
-The row then says that this Mac’s own work is kept apart, and **Show It…** names each branch or folder and each conversation. The machine’s work comes back to the branch the session was on: with another branch checked out here, Resume Here asks you to switch first and changes nothing.
+Once Claude is back and has nothing else to say, the row says that this Mac’s own work is kept apart, and **Show It…** names each branch or folder and each conversation. Files that change here while the session comes back stop it: try again, and they are kept apart too. The machine’s work comes back to the branch the session was on: with another branch checked out here, Resume Here asks you to switch first and changes nothing.
+
+If the server no longer has the session, Resume Here says so and the row offers **Restart Claude**: it goes on here from this Mac’s own conversation and files, as a new session for the server.
 
 ### Share live agent text from this Mac
 
