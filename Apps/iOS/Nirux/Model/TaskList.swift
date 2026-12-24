@@ -22,6 +22,9 @@ final class TaskList {
     private var hidden: [String: PhonePairings.HiddenReply]
     private let saveHidden: ([String: PhonePairings.HiddenReply]) -> Bool
     private(set) var incomplete = false
+    private(set) var silence: NiruxCloudClient.PhoneListing.Silence?
+    /// The threads of the agents whose Mac isn't heard.
+    private var awayTasks: Set<String> = []
     private(set) var digests: [String: NiruxCloud.Digest] = [:]
     /// Nil until the first load ends.
     private(set) var failure: String?
@@ -316,7 +319,7 @@ final class TaskList {
     }
 
     enum Activity {
-        case asking, received, working, idle, stopped, unknown
+        case asking, received, working, idle, stopped, away, unknown
 
         init(status: NiruxCloud.Status?) {
             self = switch status {
@@ -332,7 +335,7 @@ final class TaskList {
             case .asking: 0
             case .received: 1
             case .working: 2
-            case .idle, .stopped, .unknown: 3
+            case .idle, .stopped, .away, .unknown: 3
             }
         }
     }
@@ -340,6 +343,7 @@ final class TaskList {
     func activity(_ agent: AgentRow) -> Activity {
         switch agent {
         case .journal(_, let task): return activity(task)
+        case .card(let card) where card.isAway && card.status != NiruxCloud.Status.stopped.rawValue: return .away
         case .card(let card):
             return switch card.status.flatMap(NiruxCloud.Status.init(rawValue:)) {
             case .working: .working
@@ -355,8 +359,19 @@ final class TaskList {
         if task.role == nil, Self.status(task) == .stopped { return .stopped }
         if needsYou(task) { return .asking }
         if waits(task).contains(where: { isAnswered($0, in: task) }) { return .received }
+        if isAway(task) { return .away }
         if Self.status(task) == .needsYou, !unread.contains(task.id) { return .idle }
         return Activity(status: Self.status(task))
+    }
+
+    /// Whether `task` is on a Mac that isn't heard any more.
+    func isAway(_ task: NiruxCloud.TaskSummary) -> Bool {
+        guard task.owner == .mac, Self.status(task) != .stopped else { return false }
+        if awayTasks.contains(task.id) { return true }
+        // Why: without a profile to say it, a Mac renews this address every 30 seconds while its agent works, less often once it doesn't.
+        guard identities[task.id] == nil, Self.status(task) == .working,
+              let heard = task.directMessagesV1?.seenAt.flatMap(ISO8601Timestamp.date) else { return false }
+        return (readAt ?? .now).timeIntervalSince(heard) > 120
     }
 
     func waits(_ task: NiruxCloud.TaskSummary) -> [NiruxCloud.Wait] { digests[task.id]?.current ?? [] }
@@ -513,6 +528,7 @@ final class TaskList {
             notes.readings.reconcile(tasks: tasks, identities: identities, leads: visits)
             refreshLeadOffers()
             incomplete = listing?.complete != true
+            (silence, awayTasks) = (listing?.silence, sessions.away)
             lastThreads = lastThreads.filter { restorableSpace($0.value) == $0.key }
             if let listing, listing.complete {
                 var ids = Set(listing.tasks.filter { !$0.requiresLeadAccess }.map(\.id)).union(visits.keys)

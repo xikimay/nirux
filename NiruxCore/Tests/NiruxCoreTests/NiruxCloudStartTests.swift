@@ -30,7 +30,9 @@ struct NiruxCloudStartTests {
 
     @Test func eachOfferGoesWithItsRevisionAndTheMacsSecret() async throws {
         let server = Server()
-        let space = NiruxCloud.StartOffer.Space(.init(id: "s1", name: "Studio", order: 2), places: [.init(id: "p1", name: "nirux")], agents: [.codex, .claude])
+        let space = NiruxCloud.StartOffer.Space(.init(id: "s1", name: "Studio", order: 2), places: [
+            .init(id: "p1", name: "nirux", repository: .init(url: "https://github.com/acme/web.git", branch: "main")), .init(id: "p2", name: "Notes")
+        ], agents: [.codex, .claude])
         let head = #"{"head":{"id":"\#(Self.id.uuidString.lowercased())","source":"mac","space":"s1","place":"p1","agent":"codex","text":"Go"}}"#
         let offer = NiruxCloud.StartOffer(name: "Mac", spaces: [space])
         let asked = try #require(try await Self.client(server, 200, head).pollStarts(offer, revision: 7, secret: "mine"))
@@ -39,7 +41,9 @@ struct NiruxCloudStartTests {
         let sent = try Self.objects(await server.bodies)
         #expect(sent == [
             ["type": "poll", "revision": 7, "offer": ["on": true, "name": "Mac", "spaces": [
-                ["id": "s1", "name": "Studio", "order": 2, "places": [["id": "p1", "name": "nirux"]], "agents": ["codex", "claude"]]
+                ["id": "s1", "name": "Studio", "order": 2, "places": [
+                    ["id": "p1", "name": "nirux", "repository": ["url": "https://github.com/acme/web.git", "branch": "main"]], ["id": "p2", "name": "Notes"]
+                ], "agents": ["codex", "claude"]]
             ]]],
             ["type": "poll", "revision": 8, "offer": ["on": false, "name": "Mac"]]
         ])
@@ -127,6 +131,7 @@ struct NiruxCloudStartTests {
         )
         #expect(none.obstacles(to: nil) == [.off(mac: "Mini"), .away(mac: "Air"), .nothingShared(mac: "Pro")])
         #expect(try await listing().obstacles(to: nil) == [.noMac])
+        #expect(found.macs.map(\.heardAt) == Array(repeating: Date(timeIntervalSince1970: 1_797_685_200), count: 4))
 
         let option = try #require(found.options.first)
         let first = PhoneStart.Destination(source: "a", space: "s1", place: "p1", agent: .claude)
@@ -211,9 +216,9 @@ struct NiruxCloudStartTests {
                 (Data(body.utf8), HTTPURLResponse(url: $0.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
             }.capabilities()
         }
-        let current = try await capabilities(#"{"version":7,"macStartsV1":true,"agyThreadsV1":true}"#)
-        #expect(current.macStartsV1 == true && current.agyThreadsV1 == true)
+        let current = try await capabilities(#"{"version":7,"macStartsV1":true,"agyThreadsV1":true,"machinesV1":true}"#)
+        #expect(current.macStartsV1 == true && current.agyThreadsV1 == true && current.machinesV1 == true)
         let older = try await capabilities(#"{"version":7}"#)
-        #expect(older.macStartsV1 == nil && older.agyThreadsV1 == nil)
+        #expect(older.macStartsV1 == nil && older.agyThreadsV1 == nil && older.machinesV1 == nil)
     }
 }

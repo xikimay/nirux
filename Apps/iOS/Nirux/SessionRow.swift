@@ -215,7 +215,7 @@ struct TaskTitle: View {
                         Text(activity == .stopped ? "Stopped · Transfer pending" : "Transfer pending")
                     } else if activity == .stopped && !history {
                         Text("Stopped · Check delivery")
-                    } else if activity == .stopped || activity == .received || activity == .unknown || activity == .asking {
+                    } else if activity == .stopped || activity == .received || activity == .away || activity == .unknown || activity == .asking {
                         Text(source + " · " + activity.title)
                     }
                     if let change = preview.change {

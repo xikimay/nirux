@@ -6,10 +6,24 @@ extension NiruxCloud {
         public struct Place: Codable, Equatable, Sendable {
             public let id: String
             public let name: String
+            /// Nil when no machine could clone it, and to a server without `machinesV1`, which refuses the field.
+            public let repository: Repository?
 
-            public init(id: String, name: String) {
+            public init(id: String, name: String, repository: Repository? = nil) {
                 self.id = id
                 self.name = name
+                self.repository = repository
+            }
+        }
+
+        public struct Repository: Codable, Equatable, Sendable {
+            public let url: String
+            /// The one a new session starts from.
+            public let branch: String
+
+            public init(url: String, branch: String) {
+                self.url = url
+                self.branch = branch
             }
         }
 
@@ -100,7 +114,10 @@ extension NiruxCloud {
             public let source: String
             /// Whether it can take a request now.
             public let active: Bool
+            public let seenAt: String?
             public let offer: StartOffer
+
+            public var heardAt: Date? { seenAt.flatMap(ISO8601Timestamp.date) }
         }
 
         /// The last heard first.
