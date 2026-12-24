@@ -193,7 +193,8 @@ extension NiruxShellView {
                     task.cloudJournal = journal.handedOver
                     saveState()
                 } catch NiruxCloudClient.Failure.answered(status: 404, _?) {
-                    // Why: the server forgot the whole task, its copy too.
+                    // Why: the server forgot the whole task, its copy too: the session is this Mac's alone.
+                    copies.forget(key)
                     _ = self?.settleRemoval(.taken(number: 0), of: key)
                 } catch {
                     copies.asks[key] = Date().addingTimeInterval(self?.cloudJournalCenter.retryDelay ?? 0)

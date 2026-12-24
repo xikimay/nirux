@@ -2141,8 +2141,10 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             let line = try XCTUnwrap(task.cloudJournal?.line)
             task.cloudJournal?.line = line.after(.lost)
             shell.cloudJournalCenter.copies.server = nil
+            shell.cloudJournalCenter.copies.typed.insert(line.key)
             sync(harness, until: "no copy left") { shell.cloudCopies(on: Self.server) == (0, 0) }
             XCTAssertEqual(cloud.removals, [])
+            XCTAssertEqual(shell.cloudJournalCenter.copies.typed, [], "no machine has it any more")
         }
     }
 
