@@ -169,7 +169,7 @@ extension NiruxShellView {
         if cloudJournalCenter.copies.departed.insert(key).inserted { followCloudJournalsAway(soon: true) }
     }
 
-    /// Whether `journal`'s session left this Mac. A write refused doesn't say it: the server is asked.
+    /// Whether `journal`'s session left this Mac. A write refused doesn't say it: the server is asked, and one still here speaks again.
     func hasDeparted(_ journal: CloudJournal, client: NiruxCloudClient, now: Date) -> Bool {
         let copies = cloudJournalCenter.copies, key = journal.line.key
         if journal.line.isLost, journal.copy.oldest != nil, let id = journal.line.taskID, copies.asks[key] ?? .distantPast <= now {
@@ -177,9 +177,11 @@ extension NiruxShellView {
             Task { [weak self] in
                 do {
                     let state = try await client.directMail(id, line: key, offering: nil).copy
-                    if let known = self?.cloudTask(holding: key)?.cloudJournal?.copy.number, state?.hasLeft(after: known) == true {
-                        self?.hearDeparture(of: key)
-                    }
+                    copies.asks[key] = Date().addingTimeInterval(60)
+                    guard let self, let state, let task = cloudTask(holding: key), let journal = task.cloudJournal, journal.line.isLost else { return }
+                    guard !state.hasLeft(after: journal.copy.number) else { return hearDeparture(of: key) }
+                    task.cloudJournal = journal.handedOver
+                    saveState()
                 } catch {
                     copies.asks[key] = Date().addingTimeInterval(self?.cloudJournalCenter.retryDelay ?? 0)
                 }

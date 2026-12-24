@@ -155,6 +155,16 @@ final class CloudAsideTests: XCTestCase {
         }
     }
 
+    func testAConversationKeptUnderAnotherFolderIsKeptApartToo() throws {
+        let copy = try leave(isFolder: true), elsewhere = root + "/elsewhere"
+        var task = try online(from: copy)
+        task.departure?.folder = elsewhere
+        try write(transcript(session) + prompt("later") + "\n", to: session + ".jsonl", at: elsewhere)
+        try FileManager.default.removeItem(at: conversations)
+        let aside = try task.settingAside(for: session, number: 2, title: "", cwd: mac, home: root).departure?.aside
+        XCTAssertTrue(try transcript(XCTUnwrap(aside?.conversations.first)).contains("later"))
+    }
+
     func testAnotherBranchCheckedOutHereIsLeftAlone() throws {
         try makeRepository()
         let copy = try leave()

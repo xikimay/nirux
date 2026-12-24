@@ -77,7 +77,8 @@ struct CloudJournal: Codable, Equatable {
     var handedOver: CloudJournal {
         var journal = self
         journal.line = line.handedOver
-        (journal.questionOwner, journal.pendingPaste) = (nil, nil)
+        // Why: a phone's messages go to a terminal and a conversation, which may both be others once it is back.
+        (journal.questionOwner, journal.pendingPaste, journal.conversation) = (nil, nil, nil)
         return journal
     }
 

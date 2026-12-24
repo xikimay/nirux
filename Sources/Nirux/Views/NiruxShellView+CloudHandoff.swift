@@ -153,7 +153,7 @@ extension NiruxShellView {
             let workerID = online.flatMap { cloudWorkerID(of: task, online: $0) }
             for column in task.columns where column.pty != nil {
                 // Why: under the cover, a program that outlived a session's Claude couldn't be stopped.
-                let isInUse = online?.departure != nil && column.pty?.foregroundProcess(snapshot: snapshot)?.interactiveAgent != .claude
+                let isInUse = online?.departure != nil && column.runningOrDeferredAgent(snapshot: snapshot) != .claude
                     && program(in: column, snapshot: snapshot) != nil
                 guard let online, let line, let workerID, column.agentUUID == workerID, !isInUse else {
                     column.showCloud(nil, onAction: {}, onOpenPage: {})
@@ -353,7 +353,7 @@ extension NiruxShellView {
         guard cloudMoves[task.id] == nil else { return showToast("This task is already coming back.") }
         let workerID = cloudWorkerID(of: task, online: online)
         let worker = task.openColumns.first { workerID != nil && $0.agentUUID == workerID }
-        guard let column = worker ?? (online.departure == nil ? nil : firstTerminal(of: task)), let uuid = column.agentUUID, !column.isRestartingShell
+        guard let column = worker ?? (online.departure == nil ? nil : freeTerminal(of: task, snapshot: ProcessSnapshot())), let uuid = column.agentUUID, !column.isRestartingShell
         else {
             return showToast(online.departure == nil ? "The terminal that sent this task is no longer available."
                 : "Open a terminal in this task for its Claude, then try again.", tone: .error)
@@ -605,7 +605,9 @@ extension NiruxShellView {
             departure: .init(left: left)
         )
         let key = journal.line.key, ran = cloudWorkerID(of: task, online: online)
-        let column = task.openColumns.first { ran != nil && $0.agentUUID == ran } ?? taskWorker(task, snapshot: snapshot) ?? firstTerminal(of: task)
+        let running = [cloudAgent(in: task, snapshot: snapshot)?.column] + task.openColumns
+        let column = running.compactMap(\.self).first { $0.agentUUID != nil && $0.runningOrDeferredAgent(snapshot: snapshot) == .claude }
+            ?? freeTerminal(of: task, first: ran, snapshot: snapshot)
         guard column?.isRestartingShell != true else { return }
         let front = column?.pty?.foregroundProcess(snapshot: snapshot), typed = column?.pty?.taskResumeDraft
         // Why: whatever else runs in that terminal is the user's.
@@ -620,9 +622,10 @@ extension NiruxShellView {
             return
         }
         online.workerID = column?.agentUUID
-        if let uuid = column?.agentUUID, case .success(let current) = claudeConversation(of: task, agentUUID: uuid) {
-            online.departure?.conversation = current.sessionID
-        }
+        let conversations = [column?.agentUUID, ran].compactMap(\.self).compactMap { try? claudeConversation(of: task, agentUUID: $0).get() }
+        online.departure?.conversation = conversations.first?.sessionID
+        online.departure?.folder = (conversations.first { $0.sessionID == online.sessionID } ?? conversations.first)?
+            .transcript.deletingLastPathComponent().path
         cloudMoves[task.id] = CloudMove(direction: .sending(journal.server), step: "stopping Claude here")
         updateSidebar()
         Task { [self] in
@@ -652,13 +655,15 @@ extension NiruxShellView {
         }
     }
 
-    private func firstTerminal(of task: WorkspaceState) -> ColumnState? {
-        task.openColumns.first { $0.agentUUID != nil && $0.pty != nil }
+    /// One where no agent runs or waits to resume: `first` when it is.
+    private func freeTerminal(of task: WorkspaceState, first: String? = nil, snapshot: ProcessSnapshot) -> ColumnState? {
+        let free = task.openColumns.filter { $0.agentUUID != nil && $0.pty != nil && $0.runningOrDeferredAgent(snapshot: snapshot) == nil }
+        return free.first { $0.agentUUID == first } ?? free.first
     }
 
-    /// What runs in front of `column`'s shell.
+    /// What runs in front of `column`'s shell, or waits to resume there.
     private func program(in column: ColumnState, snapshot: ProcessSnapshot) -> String? {
-        column.pty.flatMap { pty in pty.foregroundProcess(snapshot: snapshot).flatMap { $0.instance.pid == pty.shellPID ? nil : $0.name } }
+        column.deferredAgent?.launch.agent.productName ?? column.pty.flatMap { pty in pty.foregroundProcess(snapshot: snapshot).flatMap { $0.instance.pid == pty.shellPID ? nil : $0.name } }
     }
 
     /// While words typed here keep the Claude of a session that went on elsewhere, then until the user saw where what this Mac did
