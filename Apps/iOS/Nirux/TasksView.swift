@@ -258,7 +258,7 @@ struct TasksView: View {
     private func sessions(_ home: TaskList.Home) -> some View {
         GeometryReader { screen in
             List {
-                noticeRows
+                if !notices.isEmpty { Section { noticeRows } }
                 let detailed = hasQuery || filter != .all
                 if !detailed && !home.agents.isEmpty {
                     Section {
@@ -283,7 +283,8 @@ struct TasksView: View {
         }
         // Why: the keyboard of a search would leave no room for the agents.
         .ignoresSafeArea(.keyboard)
-        .safeAreaInset(edge: .bottom, spacing: 0) { incomplete }
+        // Why: the notice above says what is missing, and reading again wouldn't bring it back.
+        .safeAreaInset(edge: .bottom, spacing: 0) { if list.awayMac == nil { incomplete } }
         .background(HomeBackground())
     }
 
@@ -298,6 +299,10 @@ struct TasksView: View {
         let read = old.map { " " + String(localized: "Last read \($0.formatted(.relative(presentation: .named))).") } ?? ""
         return [
             list.failure.map { ($0 + read, warning, true) },
+            list.awayMac.map { away in
+                let spare = list.spareMachine.map { " " + String(localized: "Tap + to start a session on \($0).") }
+                return (away.notice + (spare ?? ""), "laptopcomputer.slash", false)
+            },
             list.notes.failure.map { ($0, warning, true) },
             silence.map { ($0, "bell.slash", false) }
         ].compactMap(\.self)
@@ -728,6 +733,20 @@ struct TasksView: View {
         }
         .presentationDetents([.fraction(0.82), .large])
         .presentationDragIndicator(.visible)
+    }
+}
+
+private extension AwayMac {
+    var notice: String {
+        switch self {
+        case .named(let name, let since):
+            let time = since.formatted(
+                Calendar.current.isDateInToday(since) ? .dateTime.hour().minute() : .dateTime.weekday().day().month().hour().minute()
+            )
+            return String(localized: "\(name) has been away since \(time). Its agents come back when it does.")
+        case .unnamed:
+            return String(localized: "The Mac that runs your agents is away. They come back when it does.")
+        }
     }
 }
 
