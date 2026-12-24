@@ -300,6 +300,7 @@ enum Persistence {
             if var recovered = load(from: url) {
                 // A later save may have revoked access.
                 recovered.settings?.liveScreenConsent = nil
+                recovered.settings?.copiesLeftOn = nil
                 NSLog("[Nirux Persistence] state.json unreadable — recovered from %@", url.lastPathComponent)
                 return recovered
             }

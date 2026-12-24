@@ -208,6 +208,7 @@ extension NiruxShellView {
         let takesSpaces = cloudJournalCenter.protocols[server].map { $0 >= 3 } ?? false
         let takesRoles = (cloudJournalCenter.protocols[server] ?? 0) >= NiruxCloud.Role.firstProtocol
         let takesSteps = takesCloudSteps(server)
+        showCloudCopyNotice()
         for workspace in shown {
             guard let agent = cloudAgent(in: workspace, snapshot: snapshot) else { continue }
             if case .stopped = agent, awaitsLaunch(workspace, snapshot: snapshot, now: now) { continue }

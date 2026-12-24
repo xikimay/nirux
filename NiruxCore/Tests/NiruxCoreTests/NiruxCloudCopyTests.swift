@@ -39,7 +39,7 @@ struct NiruxCloudCopyTests {
         }
         #expect(try await leaves(200, #"{"number":3,"at":"2026-12-24T04:00:00.000Z"}"#) == .taken(number: 3))
         #expect(try await leaves(409, #"{"owner":"cloud","number":5,"by":"machine","transcript":900}"#)
-            == .refused(.init(owner: .cloud, number: 5, by: .machine)))
+            == .refused(.init(owner: .cloud, number: 5, by: .machine, transcript: 900)))
         await #expect(throws: NiruxCloudClient.Failure.answered(status: 409, reason: "task not found")) {
             try await leaves(409, #"{"error":"task not found"}"#)
         }

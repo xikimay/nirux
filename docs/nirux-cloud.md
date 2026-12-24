@@ -153,9 +153,9 @@ At each turn’s end, each Claude session of the spaces you share leaves:
 - The text files of the project’s memory folder.
 - Its code. From a repository: origin’s address, the branch, the commits origin lacks, and the files changed or added since, committed or not. From a task without a repository: its files.
 
-Files git ignores stay on the Mac, `.env` and build folders for example, unless they were committed. A repository inside the code, a submodule or not, goes only as the commit it is at: Nirux tells you when its own changes stay behind. The server can read the copy: it is not end-to-end encrypted. Each copy replaces the code of the last one.
+Files git ignores stay on the Mac, `.env` and build folders for example, unless they were committed. The files of a repository inside the code stay too. A submodule goes as the commit it is at, for the server to fetch. Nirux tells you when a copy lacks files that way. The server can read the copy: it is not end-to-end encrypted. Each copy replaces the code of the last one.
 
-Nothing leaves while Claude works. If you send a prompt while Nirux reads the copy, that copy is dropped and the next turn’s end leaves another. A copy that fails is tried once more, then Nirux says why, once per space and reason. It can’t leave one without an origin remote, during a merge or a rebase, with a new file kept in Git LFS that isn’t on origin yet, or past 24 MB compressed for the code or for the conversation.
+Nothing leaves while Claude works. If you send a prompt while Nirux reads the copy, that copy is dropped and the next turn’s end leaves another. If the network or the server fails, Nirux tries again until the copy goes. Any other failure gets one more try, then Nirux says why, once per space and reason. It can’t leave one without an origin remote, during a merge or a rebase, with a new file kept in Git LFS that isn’t on origin yet, or past 24 MB compressed for the code or for the conversation.
 
 Turned off, no new copy leaves. The last one stays on the server, also when you close the session or stop sharing its space: this version can’t remove it.
 

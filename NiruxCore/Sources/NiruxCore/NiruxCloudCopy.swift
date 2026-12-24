@@ -59,11 +59,14 @@ extension NiruxCloud {
         /// The newest copy's, and who made it.
         public let number: Int
         public let by: Maker
+        /// How much of the conversation it holds.
+        public let transcript: Int
 
-        public init(owner: Side, number: Int, by: Maker) {
+        public init(owner: Side, number: Int, by: Maker, transcript: Int) {
             self.owner = owner
             self.number = number
             self.by = by
+            self.transcript = transcript
         }
     }
 

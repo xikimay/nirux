@@ -9,8 +9,8 @@ struct CloudCopy: Equatable, Sendable {
     struct Held: Codable, Equatable, Sendable {
         let session: String
         let bytes: Int
-        /// Of those bytes: Claude Code only adds to a transcript, unless something else rewrote it.
-        let digest: Data
+        /// Of those bytes: Claude Code only adds to a transcript, unless something else rewrote it. Nil when the server alone counted them.
+        let digest: Data?
     }
 
     /// Where a Claude session keeps what a copy takes.
@@ -61,17 +61,19 @@ struct CloudCopy: Equatable, Sendable {
     private static func lines(of transcript: URL, past held: Held?) throws -> (from: Int, rest: Data, digest: Data) {
         let file = try FileHandle(forReadingFrom: transcript)
         defer { try? file.close() }
-        var known = SHA256(), left = held?.bytes ?? 0
+        let newline = UInt8(ascii: "\n")
+        var known = SHA256(), left = held?.bytes ?? 0, last = newline
         while left > 0, let part = try file.read(upToCount: min(left, 1 << 20)), !part.isEmpty {
             known.update(data: part)
             left -= part.count
+            last = part.last ?? last
         }
-        let goesOn = left == 0 && held?.digest == Data(known.finalize())
+        let goesOn = left == 0 && held?.digest.map { $0 == Data(known.finalize()) } ?? (last == newline)
         let from = goesOn ? held?.bytes ?? 0 : 0
         var digest = goesOn ? known : SHA256()
         try file.seek(toOffset: UInt64(from))
         let rest = try file.readToEnd() ?? Data()
-        let whole = rest.lastIndex(of: UInt8(ascii: "\n")).map { Data(rest[...$0]) } ?? Data()
+        let whole = rest.lastIndex(of: newline).map { Data(rest[...$0]) } ?? Data()
         digest.update(data: whole)
         return (from, whole, Data(digest.finalize()))
     }

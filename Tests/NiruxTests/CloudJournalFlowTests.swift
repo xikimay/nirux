@@ -1966,7 +1966,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             cloud.losesCopyAnswer = true
             try end("three")
             sync(harness, until: "the copy that follows the lost one") { task.cloudJournal?.copy.number == 4 }
-            XCTAssertEqual(ask(cloud.sentCopies.last), [3, 0], "whole again")
+            XCTAssertEqual(ask(cloud.sentCopies.last), [3, 14], "from where the lost one ended")
 
             let sent = cloud.sentCopies.count
             cloud.onRead = { [weak cloud] in
@@ -2001,14 +2001,26 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             XCTAssertEqual(cloud.sentCopies.count, 2, "the session is elsewhere")
 
             cloud.copies = (1, "mac", "mac")
-            for (turn, refusal, attempts, told) in [("three", 413, 4, 1), ("four", 413, 6, 1), ("five", 409, 9, 2)] {
-                cloud.copyRefusal = refusal
+            for (turn, refusals, told) in [("three", [413, 413], 1), ("four", [413, 413], 1), ("five", [409, 409, 409], 2)] {
+                let sent = cloud.sentCopies.count
+                cloud.copyRefusals = refusals
                 try end(turn)
-                sync(harness, until: "every try") { cloud.sentCopies.count == attempts }
+                sync(harness, until: "every try") { cloud.copyRefusals.isEmpty }
                 settle(harness)
-                XCTAssertEqual(cloud.sentCopies.count, attempts)
+                XCTAssertEqual(cloud.sentCopies.count, sent + refusals.count)
                 XCTAssertEqual(shell.cloudJournalCenter.copies.told.count, told, "each reason once")
             }
+            cloud.copyRefusals = [503, 503, 503]
+            try end("six")
+            sync(harness, until: "the server up again") { task.cloudJournal?.copy.number == 2 }
+
+            let sent = cloud.sentCopies.count, pty = try XCTUnwrap(task.columns.first?.pty)
+            pty.sendRaw("half a prompt")
+            harness.waitUntil("the draft") { pty.hasPromptDraft }
+            cloud.answer("Yes, renew it", to: try XCTUnwrap(cloud.entries.last { $0.type == "wait.opened" }?.fields["wait"] as? String))
+            sync(harness, until: "the answer read") { task.cloudJournal?.line.runner?.toGive.isEmpty == false }
+            settle(harness)
+            XCTAssertEqual(cloud.sentCopies.count, sent, "words Claude hasn’t got aren’t in its conversation")
         }
     }
 
@@ -5743,8 +5755,9 @@ private final class JournalCloud {
     var taskDeleted = false
     /// The newest copy's number, who made it and who has the session; nil keeps none.
     var copies: (number: Int, by: String, owner: String)?
-    /// Refuses every copy, a 409 as if the Mac had left the newest.
-    var copyRefusal: Int?
+    private var copiedBytes = 0
+    /// Refuses the copies, a 409 as if the Mac had left the newest.
+    var copyRefusals: [Int] = []
     /// Takes the next copy, its answer lost on the way.
     var losesCopyAnswer = false
     private(set) var sentCopies: [NSDictionary] = []
@@ -5913,11 +5926,15 @@ private final class JournalCloud {
         case ("PUT", ["tasks", "task_synthetic1", "copy"]):
             sentCopies.append(try XCTUnwrap(body) as NSDictionary)
             let newest = try XCTUnwrap(copies)
-            if let copyRefusal, copyRefusal != 409 { return try reply(["error": "too large"], status: copyRefusal) }
-            guard copyRefusal == nil, newest.owner == "mac", body?["after"] as? Int == newest.number else {
-                return try reply(["owner": newest.owner, "number": newest.number, "by": newest.by, "transcript": 0], status: 409)
+            let refusal = copyRefusals.isEmpty ? nil : copyRefusals.removeFirst()
+            if let refusal, refusal != 409 { return try reply(["error": "too large"], status: refusal) }
+            guard refusal == nil, newest.owner == "mac", body?["after"] as? Int == newest.number else {
+                return try reply(["owner": newest.owner, "number": newest.number, "by": newest.by, "transcript": copiedBytes], status: 409)
             }
             copies = (newest.number + 1, "mac", "mac")
+            let part = try XCTUnwrap((body as NSDictionary?)?.value(forKeyPath: "session.transcript") as? [String: Any])
+            let gzip = try XCTUnwrap(Data(base64Encoded: XCTUnwrap(part["gzip"] as? String)))
+            copiedBytes = try XCTUnwrap(part["from"] as? Int) + CloudSnapshot.run("/usr/bin/gzip", ["-dc"], in: "/", input: gzip).count
             if losesCopyAnswer {
                 losesCopyAnswer = false
                 throw URLError(.networkConnectionLost)

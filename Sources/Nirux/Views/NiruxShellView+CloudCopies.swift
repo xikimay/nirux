@@ -8,11 +8,11 @@ extension Notification.Name {
 /// What the shell keeps between heartbeats for the copies it leaves on Nirux Cloud.
 @MainActor
 final class CloudCopies {
-    /// When a copy goes again, and whether one failed already at that turn's end.
+    /// When a copy goes again, and how many failed at that turn's end.
     struct Wait {
         let moment: CloudJournal.Copy.Moment
         let until: Date
-        let failed: Bool
+        let failures: Int
     }
 
     /// Settings › Nirux Cloud, "Leave a copy of each session on the server": the server it was turned on for.
@@ -22,8 +22,9 @@ final class CloudCopies {
     /// The line whose copy is on its way: one at a time, each reads a whole repository.
     var leaving: UUID?
     var waits: [UUID: Wait] = [:]
-    /// What the user was told, once per space.
+    /// What the user was told or is to be, once per space.
     var told: Set<String> = []
+    var notices: [String] = []
 
     func note(_ server: URL, keepsCopies: Bool) {
         guard servers.contains(server) != keepsCopies else { return }
@@ -41,7 +42,10 @@ extension NiruxShellView {
     /// Leaves a copy of `task`'s session where its Claude waits since `end`, once its journal says all there is to say.
     func leaveCloudCopy(of task: WorkspaceState, column: ColumnState, waitingSince end: TimeInterval, client: NiruxCloudClient, now: Date) {
         let copies = cloudJournalCenter.copies
-        guard let journal = task.cloudJournal, journal.agent == .claude, let taskID = journal.line.taskID, let through = journal.line.settled else { return }
+        guard let journal = task.cloudJournal, journal.agent == .claude, let taskID = journal.line.taskID, let through = journal.line.settled,
+              // Why: words from a screen Claude hasn't got are in the journal, and not in its conversation.
+              journal.pendingPaste == nil, journal.line.runner?.toGive.isEmpty == true
+        else { return }
         let key = journal.line.key
         let moment = CloudJournal.Copy.Moment(turnEndedAt: end, through: through)
         guard copies.leaving == nil, copies.isOn(for: journal.server) == true, moment != journal.copy.moment,
@@ -70,7 +74,7 @@ extension NiruxShellView {
                 let receipt = try await client.leave(copy.sent, of: taskID)
                 try self?.settleCopy(copy, receipt, of: key, at: moment)
             } catch {
-                self?.copyFailed(error, of: key, at: moment)
+                self?.copyFailed(error, of: key, at: moment, client: client)
             }
         }
     }
@@ -101,13 +105,13 @@ extension NiruxShellView {
         switch receipt {
         case .taken(let number):
             task.cloudJournal?.copy = .init(number: number, held: copy.held, moment: moment)
-            if !copy.nested.isEmpty {
-                let names = copy.nested.formatted()
-                tellOnce(names, in: task, "The copy of “\(task.title)” on Nirux Cloud goes without what changed in \(names): a repository of its own.")
+            for name in copy.nested {
+                tellOnce(name, in: task, "The copy of “\(task.title)” on Nirux Cloud lacks files of \(name), a repository of its own.")
             }
         case .refused(let state) where state.owner == .mac && state.by == .mac:
-            // The Mac's own, its answer lost: the next one follows it, whole.
-            let next = CloudJournal.Copy(number: state.number, held: nil, moment: last.moment)
+            // The Mac's own, its answer lost: the next one follows it.
+            let held = CloudCopy.Held(session: copy.held.session, bytes: state.transcript, digest: nil)
+            let next = CloudJournal.Copy(number: state.number, held: held, moment: last.moment)
             guard next != last else { throw CloudTask.Failure("The server refused it.") }
             task.cloudJournal?.copy = next
         case .refused:
@@ -117,26 +121,42 @@ extension NiruxShellView {
         saveState()
     }
 
-    private func putOffCopy(of key: UUID, at moment: CloudJournal.Copy.Moment, failed: Bool = false) {
-        let copies = cloudJournalCenter.copies
-        let before = copies.waits[key].map { $0.moment == moment && $0.failed } ?? false
-        copies.waits[key] = .init(moment: moment, until: Date().addingTimeInterval(cloudJournalCenter.retryDelay), failed: failed || before)
+    private func putOffCopy(of key: UUID, at moment: CloudJournal.Copy.Moment, failures: Int? = nil) {
+        let failures = failures ?? copyFailures(of: key, at: moment)
+        let delay = cloudJournalCenter.retryDelay * pow(2, Double(min(failures, 6)))
+        cloudJournalCenter.copies.waits[key] = .init(moment: moment, until: Date().addingTimeInterval(delay), failures: failures)
     }
 
-    /// Tried once more, for a file may have moved while it was read; then the next turn's end leaves the next copy.
-    private func copyFailed(_ error: Error, of key: UUID, at moment: CloudJournal.Copy.Moment) {
-        let copies = cloudJournalCenter.copies
+    private func copyFailures(of key: UUID, at moment: CloudJournal.Copy.Moment) -> Int {
+        cloudJournalCenter.copies.waits[key].flatMap { $0.moment == moment ? $0.failures : nil } ?? 0
+    }
+
+    /// Tried again until it goes when the network or the server failed; else once, for a file may have moved while it was read, then the
+    /// next turn's end leaves the next copy.
+    private func copyFailed(_ error: Error, of key: UUID, at moment: CloudJournal.Copy.Moment, client: NiruxCloudClient) {
         Self.cloudJournalLogger.error("\(key.uuidString, privacy: .public): copy failed: \(error.localizedDescription, privacy: .private)")
         guard let task = cloudTask(holding: key) else { return }
-        guard let wait = copies.waits[key], wait.moment == moment, wait.failed else { return putOffCopy(of: key, at: moment, failed: true) }
-        copies.waits[key] = nil
-        task.cloudJournal?.copy.moment = moment
-        saveState()
-        let reason = error.localizedDescription
-        tellOnce(reason, in: task, "Nirux Cloud has no copy of the last turn of “\(task.title)”. \(reason)")
+        let mayPass = switch error as? NiruxCloudClient.Failure {
+        case .answered(let status, _)?: status >= 500
+        default: noteTurnedDown(error, sentWith: client.token, to: client.server) || error is URLError
+        }
+        let failures = copyFailures(of: key, at: moment)
+        guard mayPass || failures == 0 else {
+            task.cloudJournal?.copy.moment = moment
+            saveState()
+            let reason = error.localizedDescription
+            return tellOnce(reason, in: task, "Nirux Cloud has no copy of the last turn of “\(task.title)”. \(reason)")
+        }
+        putOffCopy(of: key, at: moment, failures: failures + 1)
     }
 
     private func tellOnce(_ matter: String, in task: WorkspaceState, _ words: String) {
-        if cloudJournalCenter.copies.told.insert(task.profileID + matter).inserted { showToast(words) }
+        if cloudJournalCenter.copies.told.insert(task.profileID + matter).inserted { cloudJournalCenter.copies.notices.append(words) }
+    }
+
+    /// One at a time, once Nirux is in front: a toast behind another app goes unseen.
+    func showCloudCopyNotice() {
+        let copies = cloudJournalCenter.copies
+        if !copies.notices.isEmpty, stuckWatchTimer == nil, toast == nil { showToast(copies.notices.removeFirst()) }
     }
 }
