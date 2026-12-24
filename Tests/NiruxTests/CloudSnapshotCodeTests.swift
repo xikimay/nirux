@@ -154,7 +154,7 @@ final class CloudSnapshotCodeTests: XCTestCase {
         try write("mine\n", to: "notes.md")
         XCTAssertThrowsError(try copy(of: mac, patience: 0)) {
             XCTAssertEqual(
-                $0.localizedDescription, "The files changed here take too long to read. Leave the big ones out with .gitignore, or commit and push them."
+                $0.localizedDescription, "The files changed here take too long to read. Commit and push them, or leave out with .gitignore those that needn’t travel."
             )
         }
     }
@@ -324,7 +324,7 @@ final class CloudSnapshotCodeTests: XCTestCase {
 
     /// Read as on a Mac whose origin is on GitHub.
     private func copy(
-        of folder: String, from inner: String = ".", limit: Int = NiruxCloud.maxArchiveLength, patience: TimeInterval = 60
+        of folder: String, from inner: String = ".", limit: Int = NiruxCloud.maxArchiveLength, patience: TimeInterval = 120
     ) throws -> CloudSnapshot.Code {
         try git(["remote", "set-url", "origin", address], at: folder)
         defer { _ = try? git(["remote", "set-url", "origin", origin], at: folder) }

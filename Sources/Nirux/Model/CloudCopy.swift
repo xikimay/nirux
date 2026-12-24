@@ -2,7 +2,8 @@ import CryptoKit
 import Foundation
 import NiruxCore
 
-/// A session as it goes to the server at a turn's end, read without touching its files.
+/// A session as it goes to the server at a turn's end, read without touching its files. Files may move while it is read: the caller
+/// drops a copy whose agent started a turn meanwhile, and tries one that failed again.
 struct CloudCopy: Equatable, Sendable {
     /// How much of a conversation the server holds.
     struct Held: Codable, Equatable, Sendable {

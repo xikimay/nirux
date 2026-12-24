@@ -22,7 +22,7 @@ extension CloudSnapshot {
 
     /// The code in `cwd`, read without writing to its repository. A staged version the file no longer has is left out.
     /// `patience`: how long git may read the files changed there, whose size says little about what they add to origin.
-    static func code(in cwd: String, limit: Int = NiruxCloud.maxArchiveLength, patience: TimeInterval = 60) throws -> Code {
+    static func code(in cwd: String, limit: Int = NiruxCloud.maxArchiveLength, patience: TimeInterval = 120) throws -> Code {
         let url = try originURL(in: cwd)
         let place = try place(of: cwd)
         let head = try git(["rev-parse", "HEAD"], in: place.root)
@@ -193,7 +193,7 @@ extension CloudSnapshot {
     /// What stopped `git add`, for the user.
     private static func explained(_ error: Error, in root: String, apart: [String: String]) -> Error {
         if error as? Failure == unfinished("git add") {
-            return Failure("The files changed here take too long to read. Leave the big ones out with .gitignore, or commit and push them.")
+            return Failure("The files changed here take too long to read. Commit and push them, or leave out with .gitignore those that needn’t travel.")
         }
         let others = try? run("/usr/bin/git", ["ls-files", "-z", "--others", "--exclude-standard"], in: root, environment: apart)
         let empty = others.map(values)?.first { path in
