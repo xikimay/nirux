@@ -618,6 +618,8 @@ enum CloudSnapshot {
         try runWithin(.max, tool, arguments, in: cwd, environment: environment, input: input, timeout: timeout) ?? Data()
     }
 
+    static func unfinished(_ name: String) -> Failure { Failure("\(name) didn’t finish.") }
+
     /// Nil past `limit` bytes of output.
     static func runWithin(
         _ limit: Int, _ tool: String, _ arguments: [String], in cwd: String, environment: [String: String] = [:], input: Data? = nil,
@@ -629,7 +631,7 @@ enum CloudSnapshot {
             environment: .inherited(adding: environment), standardInput: input, timeout: timeout, captureStandardError: true, maxStandardOutputBytes: limit
         )
         if result?.stop == .outputLimit { return nil }
-        guard let result, let status = result.terminationStatus else { throw Failure("\(name) didn’t finish.") }
+        guard let result, let status = result.terminationStatus else { throw unfinished(name) }
         guard status == 0 else {
             let reason = String(decoding: result.standardError, as: UTF8.self).firstLine
             throw Failure("\(name) failed" + (reason.map { ": \($0)" } ?? "."))

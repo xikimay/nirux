@@ -150,20 +150,13 @@ final class CloudSnapshotCodeTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: root + "/ran"))
     }
 
-    func testWhatWouldTakeMinutesToReadIsRefusedFirst() throws {
-        try Data(count: 40_000).write(to: URL(fileURLWithPath: mac + "/zeros.bin"))
-        XCTAssertThrowsError(try copy(of: mac, limit: 4_000), "though it packs to nothing") {
-            XCTAssertEqual($0.localizedDescription, "The files changed here come to 40 KB, too much to send: Nirux Cloud takes 3 KB at most, compressed.")
+    func testFilesTooLongToReadAreRefused() throws {
+        try write("mine\n", to: "notes.md")
+        XCTAssertThrowsError(try copy(of: mac, patience: 0)) {
+            XCTAssertEqual(
+                $0.localizedDescription, "The files changed here take too long to read. Leave the big ones out with .gitignore, or commit and push them."
+            )
         }
-        try write("zeros.bin\n", to: ".gitignore")
-        XCTAssertNoThrow(try copy(of: mac, limit: 4_000))
-        try write("", to: ".gitignore")
-        try commit("zeros")
-        try git(["push", "--quiet", "origin", "HEAD"], at: mac)
-        try FileManager.default.moveItem(atPath: mac + "/zeros.bin", toPath: mac + "/moved.bin")
-        XCTAssertNoThrow(try copy(of: mac, limit: 4_000), "only its name is new")
-        try Data(repeating: 1, count: 40_000).write(to: URL(fileURLWithPath: mac + "/other.bin"))
-        XCTAssertThrowsError(try copy(of: mac, limit: 4_000), "of a size that is there, but not its content")
     }
 
     func testABranchNamedLikeATagKeepsItsName() throws {
@@ -330,10 +323,12 @@ final class CloudSnapshotCodeTests: XCTestCase {
     // MARK: - Helpers
 
     /// Read as on a Mac whose origin is on GitHub.
-    private func copy(of folder: String, from inner: String = ".", limit: Int = NiruxCloud.maxArchiveLength) throws -> CloudSnapshot.Code {
+    private func copy(
+        of folder: String, from inner: String = ".", limit: Int = NiruxCloud.maxArchiveLength, patience: TimeInterval = 60
+    ) throws -> CloudSnapshot.Code {
         try git(["remote", "set-url", "origin", address], at: folder)
         defer { _ = try? git(["remote", "set-url", "origin", origin], at: folder) }
-        return try CloudSnapshot.code(in: folder + "/" + inner, limit: limit)
+        return try CloudSnapshot.code(in: folder + "/" + inner, limit: limit, patience: patience)
     }
 
     /// A fresh clone, brought to `code`.

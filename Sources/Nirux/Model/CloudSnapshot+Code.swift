@@ -21,7 +21,8 @@ extension CloudSnapshot {
     }
 
     /// The code in `cwd`, read without writing to its repository. A staged version the file no longer has is left out.
-    static func code(in cwd: String, limit: Int = NiruxCloud.maxArchiveLength) throws -> Code {
+    /// `patience`: how long git may read the files changed there, whose size says little about what they add to origin.
+    static func code(in cwd: String, limit: Int = NiruxCloud.maxArchiveLength, patience: TimeInterval = 60) throws -> Code {
         let url = try originURL(in: cwd)
         let place = try place(of: cwd)
         let head = try git(["rev-parse", "HEAD"], in: place.root)
@@ -29,9 +30,11 @@ extension CloudSnapshot {
         return try withScratchFolder { scratch in
             let apart = try writingApart(from: place, in: scratch)
             try showHiddenChanges(in: place.root, apart: apart)
-            let most = limit / 4 * 3
-            try requireAddable(in: place.root, most: most, apart: apart)
-            try git(["add", "--all", "--sparse"], in: place.root, environment: apart)
+            do {
+                try git(["add", "--all", "--sparse"], in: place.root, environment: apart, timeout: patience)
+            } catch {
+                throw explained(error, in: place.root, apart: apart)
+            }
             let nested = try values(in: run("/usr/bin/git", ["ls-files", "--stage", "-z"], in: place.root, environment: apart))
                 .filter { $0.hasPrefix("160000") }.compactMap { $0.split(separator: "\t", maxSplits: 1).last.map(String.init) }
             let tree = try git(["write-tree"], in: place.root, environment: apart)
@@ -40,6 +43,7 @@ extension CloudSnapshot {
                 ["commit-tree", tree, "-p", head, "-m", "Nirux Cloud: the work in progress"], in: place.root, environment: apart.merging(identity) { $1 }
             )
             try requireNoLargeFile(in: tip, root: place.root, apart: apart)
+            let most = limit / 4 * 3
             let tooMuch = Failure("What this branch adds to origin is too much to send: Nirux Cloud takes \(size(most)) at most.")
             func code(over base: String) throws -> Code {
                 let pack = try runWithin(
@@ -186,45 +190,17 @@ extension CloudSnapshot {
         }
     }
 
-    /// Refused before `git add` reads and compresses every changed file, which can take minutes. Text packs to about a tenth.
-    private static func requireAddable(in root: String, most: Int, apart: [String: String]) throws {
-        let changed = try values(in: run(
-            "/usr/bin/git", ["ls-files", "-z", "--modified", "--others", "--exclude-standard"], in: root, environment: apart
-        ))
-        if let empty = changed.first(where: { $0.hasSuffix("/") && hasNoCommit(root + "/" + $0) }) {
-            throw Failure("\(empty.dropLast()) is a repository without a commit: commit there first, or leave it out with .gitignore.")
+    /// What stopped `git add`, for the user.
+    private static func explained(_ error: Error, in root: String, apart: [String: String]) -> Error {
+        if error as? Failure == unfinished("git add") {
+            return Failure("The files changed here take too long to read. Leave the big ones out with .gitignore, or commit and push them.")
         }
-        let files = changed.compactMap { path -> (path: String, bytes: Int)? in
-            var info = stat()
-            return lstat(root + "/" + path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG ? (path, Int(info.st_size)) : nil
+        let others = try? run("/usr/bin/git", ["ls-files", "-z", "--others", "--exclude-standard"], in: root, environment: apart)
+        let empty = others.map(values)?.first { path in
+            func answers(_ arguments: String...) -> Bool { (try? git(arguments, in: root + "/" + path)) != nil }
+            return path.hasSuffix("/") && answers("symbolic-ref", "--quiet", "HEAD") && !answers("rev-parse", "--verify", "--quiet", "HEAD")
         }
-        let total = files.map(\.bytes).reduce(0, +)
-        guard total > most * 10 else { return }
-        let new = try total - bytesHeld(of: files, in: root, apart: apart, reading: most * 10)
-        guard new <= most * 10 else {
-            throw Failure("The files changed here come to \(size(new)), too much to send: Nirux Cloud takes \(size(most)) at most, compressed.")
-        }
-    }
-
-    /// How many bytes of `files` HEAD holds under another name, as when a folder moved: they cost a copy nothing. Only files of a
-    /// size found there are read, and none when the others pass `limit` alone.
-    private static func bytesHeld(of files: [(path: String, bytes: Int)], in root: String, apart: [String: String], reading limit: Int) throws -> Int {
-        let sizes = try Set(values(in: run("/usr/bin/git", ["ls-tree", "-r", "-l", "-z", "HEAD"], in: root)).compactMap {
-            $0.split(separator: "\t", maxSplits: 1).first?.split(separator: " ").last.flatMap { Int($0) }
-        })
-        // Why: git reads the names one a line, and one that starts with a quote as quoted.
-        let alike = files.filter { sizes.contains($0.bytes) && !$0.path.contains("\n") && !$0.path.hasPrefix("\"") }
-        guard files.map(\.bytes).reduce(0, +) - alike.map(\.bytes).reduce(0, +) <= limit else { return 0 }
-        let ids = try run(
-            "/usr/bin/git", ["hash-object", "--stdin-paths"], in: root, environment: apart, input: Data(alike.map { $0.path + "\n" }.joined().utf8)
-        )
-        let types = try run("/usr/bin/git", ["cat-file", "--batch-check=%(objecttype)"], in: root, environment: apart, input: ids)
-        return zip(alike, String(decoding: types, as: UTF8.self).split(separator: "\n")).filter { $1 == "blob" }.map(\.0.bytes).reduce(0, +)
-    }
-
-    /// Whether the repository at `folder` is on a branch still to be born.
-    private static func hasNoCommit(_ folder: String) -> Bool {
-        (try? git(["symbolic-ref", "--quiet", "HEAD"], in: folder)) != nil && (try? git(["rev-parse", "--verify", "--quiet", "HEAD"], in: folder)) == nil
+        return empty.map { Failure("\($0.dropLast()) is a repository without a commit: commit there first, or leave it out with .gitignore.") } ?? error
     }
 
     /// Why: the pack would hold only the name of a file kept in Git LFS, whose contents nobody but this Mac has yet.
