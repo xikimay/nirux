@@ -291,8 +291,9 @@ final class CloudSettingsTests: XCTestCase {
         var held = (held: 3, toRemove: 2)
         let other = try XCTUnwrap(URL(string: "https://other.example.com"))
         defer { try? keychain.delete(for: other) }
+        var current = server
         let pane = CloudSettingsPane(
-            keychain: keychain, readServer: { [server] in server }, writeServer: { _ in true }, listTasks: { _, _ in [] }, openPage: { _ in },
+            keychain: keychain, readServer: { current }, writeServer: { _ in true }, listTasks: { _, _ in [] }, openPage: { _ in },
             readCopies: { false }, countCopies: { [server] in $0 == server ? held : (0, 0) }
         )
         _ = pane.view
@@ -304,7 +305,13 @@ final class CloudSettingsTests: XCTestCase {
         pane.connect()
         XCTAssertTrue(keychain.hasToken(for: server), "needed to ask again")
         XCTAssertTrue(pane.statusLabel.stringValue.hasPrefix("The Keychain keeps the token of nirux.example.com until your sessions’ copies there are removed."))
+        current = other
+        try keychain.save(.init(clientID: "b.access", clientSecret: "b"), for: other)
+        type(server.absoluteString, .init(clientID: "", clientSecret: ""), in: pane)
+        pane.connect()
+        XCTAssertEqual(try keychain.token(for: server), token, "its own, not the one in use")
 
+        current = server
         held = (0, 0)
         refresh()
         XCTAssertTrue(pane.copiesLeftLabel.isHiddenOrHasHiddenAncestor)

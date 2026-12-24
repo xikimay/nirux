@@ -146,7 +146,9 @@ final class CloudSettingsPane: NSObject {
         let previous = readServer()
         let found: NiruxCloud.ServiceToken?
         do {
-            found = try typed ?? previous.flatMap(keychain.token(for:)) ?? keychain.token(for: server)
+            // Why: the one kept to have a former server's copies removed is that server's own.
+            let kept = countCopies(server).held == 0 ? nil : try keychain.token(for: server)
+            found = try typed ?? kept ?? previous.flatMap(keychain.token(for:)) ?? keychain.token(for: server)
         } catch {
             return keychainFailed(error, "read")
         }

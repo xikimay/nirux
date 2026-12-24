@@ -205,7 +205,15 @@ extension NiruxShellView {
     func mustRemoveCopy(of journal: CloudJournal) -> Bool {
         guard journal.copy.oldest != nil, journal.line.taskID != nil else { return false }
         return journal.retiredAt != nil
-            || cloudJournalCenter.copies.server != journal.server && cloudTask(holding: journal.line.key).map(cloudHolds) != true
+            || cloudJournalCenter.copies.server != journal.server && !cloudJournalCenter.copies.departed.contains(journal.line.key)
+            && cloudTask(holding: journal.line.key).map(cloudHolds) != true
+    }
+
+    /// When the server is next asked to remove that copy; nil while it answers.
+    func copyRemovalDue(of journal: CloudJournal, now: Date) -> Date? {
+        // Why: a refused write asks where the session is, which only a copy lets this Mac understand (`hasDeparted`).
+        guard mustRemoveCopy(of: journal), journal.retiredAt != nil || !journal.line.isLost else { return nil }
+        return cloudJournalCenter.copies.removals[journal.line.key].map(\.next) ?? now
     }
 
     /// How many `server` may hold, and how many of them have to go.
@@ -217,13 +225,10 @@ extension NiruxShellView {
     /// Asked until the server answers: a copy is removed once it says so.
     func removeCloudCopy(of journal: CloudJournal, client: NiruxCloudClient, now: Date) {
         let copies = cloudJournalCenter.copies, key = journal.line.key, last = copies.removals[key]
-        guard mustRemoveCopy(of: journal), let taskID = journal.line.taskID, copies.leaving?.key != key,
-              last?.isAsking != true, last?.next ?? now <= now else { return }
+        guard let due = copyRemovalDue(of: journal, now: now), due <= now, let taskID = journal.line.taskID, copies.leaving?.key != key else { return }
         copies.removals[key] = .init(next: nil, failures: last?.failures ?? 0)
         // Why: with its answer lost and the switch on again, this turn's copy has to go again.
-        var asked = journal
-        asked.copy.turn = nil
-        updateCloudJournal(asked)
+        cloudTask(holding: key)?.cloudJournal?.copy.turn = nil
         Task { [weak self] in
             var isSettled = false
             do {
@@ -264,7 +269,7 @@ extension NiruxShellView {
 
     /// Settings › Nirux Cloud kept it to have the copies removed.
     private func forgetTokenOfFormerServer(_ server: URL) {
-        guard server != Self.currentCloudServer(), cloudCopies(on: server).held == 0, cloudTaskCount(on: server) == 0 else { return }
+        guard let current = Self.currentCloudServer(), current != server, cloudCopies(on: server).held == 0, cloudTaskCount(on: server) == 0 else { return }
         do {
             try sideEffects.forgetCloudToken(server)
         } catch {

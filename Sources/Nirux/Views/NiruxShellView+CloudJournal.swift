@@ -545,8 +545,8 @@ extension NiruxShellView {
 
     /// Each journal retiring closes its open question unanswered and says
     /// its task stopped, once read back. It goes once nothing is left to
-    /// write, Settings › Nirux Cloud holds no token to write it, or a week
-    /// after it retired; not before the server removed its session's copy.
+    /// write, or a week after it retired, and the server removed its
+    /// session's copy; at once when Settings › Nirux Cloud holds no token.
     private func settleRetiringCloudJournals(now: Date) {
         let center = cloudJournalCenter
         var steps: [(key: UUID, client: NiruxCloudClient)] = []
@@ -566,13 +566,14 @@ extension NiruxShellView {
             let hasExpired = journal.retiredAt.map { now.timeIntervalSince($0) >= 7 * 86_400 } ?? false
             let revoking = journal.conversation != nil && journal.line.taskID != nil && !journal.line.isLost
             if revoking, let client, !hasExpired { revokeDirect(journal, client: client, now: now) }
-            if let client { removeCloudCopy(of: journal, client: client, now: now) }
+            let hasCopy = mustRemoveCopy(of: journal) && !hasNoToken
+            if hasCopy, let client { removeCloudCopy(of: journal, client: client, now: now) }
             guard hasLeft || revoking, !hasNoToken, !hasExpired else {
-                guard !mustRemoveCopy(of: journal) else { return journal }
                 center.mail[journal.line.key] = nil
-                if hasLeft, hasExpired { Self.cloudJournalLogger.notice("a task's journal unwritten for a week: dropped") }
                 center.reads[id] = nil
                 center.retryAt[id] = nil
+                guard !hasCopy else { return journal }
+                if hasLeft, hasExpired { Self.cloudJournalLogger.notice("a task's journal unwritten for a week: dropped") }
                 return nil
             }
             if let client { steps.append((journal.line.key, client)) }
@@ -720,9 +721,7 @@ extension NiruxShellView {
         let checksMail = journal.leadGeneration != nil || center.directServers.contains(journal.server) || journal.retiredAt != nil
         let direct = checksMail ? center.mail[journal.line.key].map { max(soon, $0.next) } : nil
         let copy = center.copies.waits[journal.line.key].flatMap { $0.until > now ? max(soon, $0.until) : nil }
-        let removal: Date? = if mustRemoveCopy(of: journal) {
-            center.copies.removals[journal.line.key].map { $0.next.map { max(soon, $0) } } ?? soon
-        } else { nil }
+        let removal = copyRemovalDue(of: journal, now: now).map { max(soon, $0) }
         let asked = version == nil ? center.retryAt[journal.server.absoluteString] : nil
         let holds = [center.retryAt[id], asked, center.turnedDown[journal.server]?.until]
         return [due, direct, copy, removal].compactMap { $0 }.min().map { ([$0] + holds).compactMap { $0 }.max() ?? $0 }
