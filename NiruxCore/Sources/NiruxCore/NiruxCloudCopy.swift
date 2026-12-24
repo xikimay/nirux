@@ -93,7 +93,7 @@ extension NiruxCloudClient {
     }
 }
 
-extension NiruxCloud.SessionCopy.Code: Encodable {
+extension NiruxCloud.SessionCopy.Code: Codable {
     private enum Keys: CodingKey { case kind, url, base, branch, head, tree, pack, archive }
 
     public func encode(to encoder: Encoder) throws {
@@ -106,6 +106,20 @@ extension NiruxCloud.SessionCopy.Code: Encodable {
         case .folder(let archive):
             try fields.encode("folder", forKey: .kind)
             try fields.encode(archive, forKey: .archive)
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: Keys.self)
+        func text(_ key: Keys) throws -> String { try fields.decode(String.self, forKey: key) }
+        self = switch try text(.kind) {
+        case "repository":
+            try .repository(
+                url: text(.url), base: text(.base), branch: text(.branch), head: text(.head), tree: text(.tree),
+                pack: fields.decode(Data.self, forKey: .pack)
+            )
+        case "folder": try .folder(archive: fields.decode(Data.self, forKey: .archive))
+        case let kind: throw DecodingError.dataCorruptedError(forKey: .kind, in: fields, debugDescription: "code of kind \(kind)")
         }
     }
 }

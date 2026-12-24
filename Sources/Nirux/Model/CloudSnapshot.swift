@@ -53,9 +53,9 @@ enum CloudSnapshot {
     static let maxUploadBytes = 90_000_000
 
     /// `nirux/online/<title>-<id>`, under the 255 bytes git takes.
-    static func branch(title: String, taskID: String) -> String {
+    static func branch(title: String, taskID: String, under folder: String = "nirux/online/") -> String {
         let words = title.lowercased().split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }.joined(separator: "-")
-        return "nirux/online/" + String(words.prefix(48)) + (words.isEmpty ? "" : "-") + taskID.lowercased().prefix(8)
+        return folder + String(words.prefix(48)) + (words.isEmpty ? "" : "-") + taskID.lowercased().prefix(8)
     }
 
     // MARK: - Repository
@@ -387,7 +387,7 @@ enum CloudSnapshot {
                 || returned.keys.contains { $0.hasPrefix(path + "/") && before[$0] == nil }
             guard landsOn else { continue }
             guard let entry = returned[path], entry.hasPrefix("100"), try git(["hash-object", "--", path], in: cwd) == entry.split(separator: " ").last.map(String.init)
-            else { throw changedHere }
+            else { throw Failure("git ignores \(path) here, and the session brings its own. Move it elsewhere, then try Resume Here again.") }
         }
         // Files that were untracked here belonged to the snapshot too. Its index lets checkout remove them.
         try withWorktreeIndex(in: cwd, seededFrom: taken.content) { index in

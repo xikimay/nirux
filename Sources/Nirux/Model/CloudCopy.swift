@@ -11,6 +11,11 @@ struct CloudCopy: Equatable, Sendable {
         let bytes: Int
         /// Of those bytes: Claude Code only adds to a transcript, unless something else rewrote it.
         let digest: Data
+
+        init(session: String, bytes: Int, digest: Data) { (self.session, self.bytes, self.digest) = (session, bytes, digest) }
+
+        /// All of `transcript`.
+        init(session: String, transcript: Data) { self.init(session: session, bytes: transcript.count, digest: Data(SHA256.hash(data: transcript))) }
     }
 
     /// Where a Claude session keeps what a copy takes.
@@ -23,9 +28,18 @@ struct CloudCopy: Equatable, Sendable {
         let isFolder: Bool
     }
 
+    /// What tells, once a machine went on from a copy, what this Mac did after it.
+    struct Left: Codable, Equatable, Sendable {
+        let held: Held
+        let code: CloudSnapshot.Taken
+        /// Each memory note's digest.
+        let notes: [String: String]
+    }
+
     let sent: NiruxCloud.SessionCopy
+    let left: Left
     /// What the server holds of the conversation once it has `sent`.
-    let held: Held
+    var held: Held { left.held }
     /// The repositories nested in the code: their files stay here.
     let nested: [String]
 
@@ -36,8 +50,11 @@ struct CloudCopy: Equatable, Sendable {
             throw CloudSnapshot.Failure("The conversation is too long to send: Nirux Cloud takes \(CloudSnapshot.size(most)) at most, compressed.")
         }
         let code: NiruxCloud.SessionCopy.Code
+        let taken: CloudSnapshot.Taken
         if source.isFolder {
             let folder = URL(fileURLWithPath: source.cwd)
+            // Why: read before the archive, a change made meanwhile counts as made after the copy.
+            taken = try .init(commit: nil, head: nil, content: CloudSnapshot.digest(of: folder))
             let listing = try CloudSnapshot.listing(of: folder)
             guard let archive = try CloudSnapshot.archive(listing.files, in: folder, within: most) else {
                 throw CloudSnapshot.Failure("This task’s files are too much to send: Nirux Cloud takes \(CloudSnapshot.size(most)) at most, compressed.")
@@ -48,12 +65,15 @@ struct CloudCopy: Equatable, Sendable {
             let read = try CloudSnapshot.code(in: source.cwd, limit: limit)
             code = .repository(url: read.url, base: read.base, branch: read.branch, head: read.head, tree: read.tree, pack: read.pack)
             nested = read.nested
+            taken = .init(commit: nil, head: read.head, content: read.tree, localBranch: "refs/heads/" + read.branch)
         }
+        let notes = CloudTask.notes(in: source.memory)
         sent = NiruxCloud.SessionCopy(
-            after: after, through: through,
-            session: .init(id: source.session, transcript: .init(from: from, gzip: gzip), memory: CloudTask.notes(in: source.memory)), code: code
+            after: after, through: through, session: .init(id: source.session, transcript: .init(from: from, gzip: gzip), memory: notes), code: code
         )
-        self.held = Held(session: source.session, bytes: from + rest.count, digest: digest)
+        left = Left(
+            held: Held(session: source.session, bytes: from + rest.count, digest: digest), code: taken, notes: notes.mapValues(CloudTask.digest)
+        )
         try CloudTask.checkSize(sent)
     }
 

@@ -45,6 +45,23 @@ struct NiruxCloudCopyTests {
         }
     }
 
+    @Test func aSessionComesBackWithItsCodeAsACopys() async throws {
+        func back(_ code: String) async throws -> NiruxCloud.SessionCopy.Code? {
+            let client = NiruxCloudClient(server: URL(string: "https://nirux.example.com")!, token: .init(clientID: "id", clientSecret: "secret")) {
+                #expect($0.url?.path == "/tasks/task_7/session" && $0.url?.query == "side=mac&code=1")
+                let body = #"{"session":{"id":"3f9d","transcript":"{}\n","memory":{},"code":\#(code)}}"#
+                return (Data(body.utf8), HTTPURLResponse(url: $0.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            }
+            return try await client.session("task_7", side: .mac, asCopy: true)?.code
+        }
+        for code in [NiruxCloud.SessionCopy.Code.folder(archive: Data("tar".utf8)), .repository(
+            url: "https://github.com/acme/web.git", base: "b", branch: "fix/csv", head: "h", tree: "t", pack: Data("pack".utf8)
+        )] {
+            #expect(try await back(String(decoding: JSONEncoder().encode(code), as: UTF8.self)) == code)
+        }
+        await #expect(throws: NiruxCloudClient.Failure.self) { try await back(#"{"kind":"disk"}"#) }
+    }
+
     @Test func aLineIsSettledOnceItReadBackWhatItWrote() throws {
         var line = NiruxCloudLineTests.line().after(.started(taskID: "task_7"))
         #expect(line.settled == 0)

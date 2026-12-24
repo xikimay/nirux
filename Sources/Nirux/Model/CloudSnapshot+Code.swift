@@ -127,9 +127,22 @@ extension CloudSnapshot {
     private static func lines(_ values: [String]) -> Data { Data(values.map { $0 + "\0" }.joined().utf8) }
     private static func values(in output: Data) -> [String] { output.split(separator: 0).map { String(decoding: $0, as: UTF8.self) } }
 
+    /// The files here, those of `known` and of `staged` too where a .gitignore leaves them out: a copy takes what was staged by force.
+    static func tree(in cwd: String, staged: String, known: String) throws -> String {
+        // Why: the tree of a copy was written apart, unlike the one an earlier try left here.
+        let isHere = (try? git(["cat-file", "-e", known + "^{tree}"], in: cwd)) != nil
+        let here = try tree(in: cwd, seededFrom: isHere ? known : "HEAD"), files = try entries(in: here, cwd: cwd)
+        guard try entries(in: staged, cwd: cwd).keys.contains(where: { files[$0] == nil }) else { return here }
+        let forced = try entries(in: tree(in: cwd, seededFrom: staged), cwd: cwd).filter { files[$0.key] == nil }
+        return try withIndex(in: cwd, seededFrom: here) { index in
+            try run("/usr/bin/git", ["update-index", "-z", "--index-info"], in: cwd, environment: index, input: lines(forced.map { "\($1)\t\($0)" }))
+            return try git(["write-tree"], in: cwd, environment: index)
+        }
+    }
+
     // MARK: - Reading
 
-    private struct Place {
+    struct Place {
         let root: String
         let index: String
         let objects: String
@@ -137,7 +150,7 @@ extension CloudSnapshot {
     }
 
     /// Refused while a merge, a rebase or the like is under way: the copy couldn't say so, and its half-done files would pass for finished.
-    private static func place(of cwd: String) throws -> Place {
+    static func place(of cwd: String) throws -> Place {
         let paths = try git(
             ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-path", "index", "--git-path", "objects"]
                 + BranchReview.inProgressMarkers.flatMap { ["--git-path", $0.file] }, in: cwd
