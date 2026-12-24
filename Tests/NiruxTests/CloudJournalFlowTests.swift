@@ -1640,6 +1640,12 @@ extension CloudJournalFlowTests {
             shell.followCloudJournalsAway(soon: true)
             XCTAssertGreaterThan(center.awayTick?.at.timeIntervalSinceNow ?? 0, 0, "a sync App Nap holds past its time gives way to one soon")
             inFront()
+            let line = try XCTUnwrap(task.cloudJournal?.line.key)
+            center.copies.waits[line] = .init(turn: endedAt, until: Date().addingTimeInterval(60), outages: 1, hasFailed: false)
+            goAway()
+            XCTAssertEqual(center.awayTick?.at.timeIntervalSinceNow ?? 0, 60, accuracy: 10, "its copy tried again in a minute")
+            inFront()
+            center.copies.waits[line] = nil
             center.reads[key] = (endedAt, Date().addingTimeInterval(5))
             center.retryAt[key] = Date().addingTimeInterval(300)
             goAway()

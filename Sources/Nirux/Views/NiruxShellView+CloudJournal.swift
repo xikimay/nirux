@@ -683,7 +683,7 @@ extension NiruxShellView {
 
     /// When `journal` moves next, in the background: at the heartbeat's
     /// pace while the agent it follows `works`, at its next read while the
-    /// agent waits at a stop, at its retry after a step failed, never before a retry, a
+    /// agent waits at a stop, at its retry after a step or a copy failed, never before a retry, a
     /// turned-down token or the server's protocol allows; nil when only the
     /// away watch needs to look: no read went, no token, or a server that
     /// keeps no Mac tasks.
@@ -707,9 +707,10 @@ extension NiruxShellView {
         }
         let checksMail = journal.leadGeneration != nil || center.directServers.contains(journal.server) || journal.retiredAt != nil
         let direct = checksMail ? center.mail[journal.line.key].map { max(soon, $0.next) } : nil
+        let copy = center.copies.waits[journal.line.key].flatMap { $0.until > now ? max(soon, $0.until) : nil }
         let asked = version == nil ? center.retryAt[journal.server.absoluteString] : nil
         let holds = [center.retryAt[id], asked, center.turnedDown[journal.server]?.until]
-        return [due, direct].compactMap { $0 }.min().map { ([$0] + holds).compactMap { $0 }.max() ?? $0 }
+        return [due, direct, copy].compactMap { $0 }.min().map { ([$0] + holds).compactMap { $0 }.max() ?? $0 }
     }
 
     /// What the last run left: the journals still retiring, and whether
