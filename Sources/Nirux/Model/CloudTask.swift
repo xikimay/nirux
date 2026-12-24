@@ -27,8 +27,12 @@ struct CloudTask: Codable, Equatable {
     /// For a session a machine went on with, from the copy this Mac left.
     struct Departure: Codable, Equatable {
         let left: CloudCopy.Left
+        /// The one this Mac was in when it heard.
+        var conversation: String?
         /// Where this Mac's later work is.
         var aside = CloudAside()
+        /// The copy whose return began.
+        var returning: Int?
     }
     var departure: Departure?
 

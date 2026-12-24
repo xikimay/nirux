@@ -5,8 +5,8 @@ import AppKit
 extension NiruxShellView {
     func updateSidebar(snapshot: ProcessSnapshot? = nil, at date: Date = Date()) {
         dropTurnEndsLeftBehind()
-        showCloudStandings()
         let snapshot = snapshot ?? ProcessSnapshot()
+        showCloudStandings(snapshot: snapshot)
         defer {
             dismissPlaceIfStale()
             productRegister?.refreshSessions(snapshot: snapshot)

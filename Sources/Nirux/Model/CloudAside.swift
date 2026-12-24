@@ -4,46 +4,69 @@ import Foundation
 /// What this Mac did in a session after the copy a machine went on from, kept apart before the machine's work takes its place.
 /// Named after what it holds: doing it again makes nothing new.
 struct CloudAside: Codable, Equatable, Sendable {
-    /// The branch that holds its code, or the folder.
-    var code: String?
-    /// The conversation that holds its words.
-    var conversation: String?
+    /// The branches that hold its code, or the folders.
+    var code: [String] = []
+    /// The conversations that hold its words.
+    var conversations: [String] = []
+
+    var isEmpty: Bool { self == CloudAside() }
+
+    mutating func add(_ other: CloudAside) {
+        code += other.code.filter { !code.contains($0) }
+        conversations += other.conversations.filter { !conversations.contains($0) }
+    }
 }
 
 extension CloudTask {
     /// This task with what the Mac did since the copy kept apart, and `taken` as the Mac is now, for the machine's work to replace.
-    /// `session`: the conversation that comes back.
-    func settingAside(for session: String, title: String, cwd: String, home: String) throws -> CloudTask {
-        // Why: once the return began, what is here may already be the machine's.
-        guard let departure, restoreTarget == nil else { return self }
+    /// `session`: the conversation that comes back, in the copy `number`.
+    func settingAside(for session: String, number: Int, title: String, cwd: String, home: String) throws -> CloudTask {
+        // Why: once that copy's return began, what is here may already be the machine's. A later copy starts over.
+        guard let departure, restoreTarget == nil || departure.returning != number else { return self }
         let left = departure.left
         let (now, code) = try left.code.head == nil
             ? CloudAside.folder(URL(fileURLWithPath: cwd).resolvingSymlinksInPath(), since: left.code)
-            : CloudAside.repository(cwd, since: left.code, title: title)
+            : CloudAside.repository(cwd, since: left.code, known: taken.content, title: title)
         // Why: a copy whose answer was lost may have held another conversation.
         let held = left.held.session == session ? left.held : CloudCopy.Held(session: session, transcript: Data())
         let conversation = try CloudAside.conversation(in: Self.claudeProjectFolder(cwd: cwd, home: home), since: held)
+        let another = departure.conversation.flatMap { $0 == session ? nil : $0 }
         var task = self
-        task.sessionID = session
-        task.taken = now
-        task.departure?.aside = CloudAside(code: code ?? departure.aside.code, conversation: conversation ?? departure.aside.conversation)
+        (task.sessionID, task.taken, task.restoreTarget) = (session, now, nil)
+        task.departure?.returning = number
+        task.departure?.aside.add(CloudAside(code: [code].compactMap { $0 }, conversations: [conversation, another].compactMap { $0 }))
         return task
+    }
+
+    /// Frees the index for the machine's work. Only once what it held is set aside, and saved so.
+    func unstage(in cwd: String) throws {
+        guard departure?.left.code.head != nil, restoreTarget == nil else { return }
+        try CloudSnapshot.git(["read-tree", "HEAD"], in: cwd)
     }
 }
 
 extension CloudAside {
-    /// The code in `cwd`, and the branch that holds it if it changed since `left`: its commits, what was staged, then the files.
-    static func repository(_ cwd: String, since left: CloudSnapshot.Taken, title: String) throws -> (now: CloudSnapshot.Taken, branch: String?) {
-        @discardableResult
-        func git(_ arguments: [String]) throws -> String { try CloudSnapshot.git(arguments, in: cwd, environment: CloudSnapshot.identity) }
-        let place = try CloudSnapshot.place(of: cwd)
-        guard let branch = left.localBranch, "refs/heads/" + place.branch == branch else {
+    /// Refuses a repository where the machine's work couldn't take the place of `left`: another branch, or a merge under way.
+    static func requireBranch(of left: CloudSnapshot.Taken, in cwd: String) throws {
+        guard left.head != nil else { return }
+        let here = try "refs/heads/" + CloudSnapshot.place(of: cwd).branch
+        guard here == left.localBranch else {
             let name = left.localBranch?.replacingOccurrences(of: "refs/heads/", with: "") ?? ""
             throw CloudTask.Failure("This session’s work is on the branch \(name). Switch to it here, then try again.")
         }
+    }
+
+    /// The code in `cwd`, and the branch that holds it if it changed since `left`: its commits, what was staged, then the files.
+    /// Those of `known` count even where a .gitignore leaves them out.
+    static func repository(
+        _ cwd: String, since left: CloudSnapshot.Taken, known: String, title: String
+    ) throws -> (now: CloudSnapshot.Taken, branch: String?) {
+        @discardableResult
+        func git(_ arguments: [String]) throws -> String { try CloudSnapshot.git(arguments, in: cwd, environment: CloudSnapshot.identity) }
+        try requireBranch(of: left, in: cwd)
         let head = try git(["rev-parse", "HEAD"])
-        let staged = try git(["write-tree"]), content = try CloudSnapshot.tree(in: cwd)
-        let now = CloudSnapshot.Taken(commit: nil, head: head, content: content, localBranch: branch)
+        let staged = try git(["write-tree"]), content = try CloudSnapshot.tree(in: cwd, staged: staged, known: known)
+        let now = CloudSnapshot.Taken(commit: nil, head: head, content: content, localBranch: left.localBranch)
         let committed = try CloudSnapshot.entries(in: head, cwd: cwd), files = try CloudSnapshot.entries(in: content, cwd: cwd)
         let isStagedOnly = try CloudSnapshot.entries(in: staged, cwd: cwd).contains { files[$0] != $1 && committed[$0] != $1 }
         var name: String?

@@ -207,7 +207,7 @@ final class WorkspaceState {
     /// (NiruxShellView+CloudJournal).
     var cloudJournal: CloudJournal?
     /// What this Mac did while a machine had its session, until the user saw where it is.
-    var cloudAside: CloudAside?
+    var cloudAside = CloudAside()
     /// Its Claude sessions drive the user's Chrome (the ⌘N sheet's Use
     /// Chrome): every Claude launched here, fresh or resumed, gets it.
     var usesChrome = false

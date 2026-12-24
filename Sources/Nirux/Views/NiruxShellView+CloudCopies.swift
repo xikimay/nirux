@@ -42,6 +42,8 @@ final class CloudCopies {
     var told: Set<String> = []
     /// Lines whose session went on on a machine, their agent still to stop here.
     var departed: Set<UUID> = []
+    /// Those whose Claude waits for the user's words at its prompt.
+    var typed: Set<UUID> = []
     /// When the server is asked where a line's session is, after it refused a write.
     var asks: [UUID: Date] = [:]
 
@@ -63,6 +65,7 @@ final class CloudCopies {
         notices[key] = nil
         asks[key] = nil
         departed.remove(key)
+        typed.remove(key)
     }
 }
 
@@ -157,7 +160,7 @@ extension NiruxShellView {
 
     /// The session of the line `key` went on on a machine: at the next heartbeat its agent stops here (`followDeparture`).
     func hearDeparture(of key: UUID) {
-        guard let task = cloudTask(holding: key), let copy = task.cloudJournal?.copy else { return }
+        guard let task = cloudTask(holding: key), !cloudHolds(task), let copy = task.cloudJournal?.copy else { return }
         // Why: without the copy it went on from, Resume Here couldn't tell this Mac's work from the machine's.
         guard copy.oldest != nil else {
             return tell("\(key) elsewhere", of: key, in: task,
@@ -173,8 +176,10 @@ extension NiruxShellView {
             copies.asks[key] = .distantFuture
             Task { [weak self] in
                 do {
-                    let held = try await client.handoffTasks().first { $0.id == id }
-                    if held?.owner == .cloud || held?.wanted == .cloud { self?.hearDeparture(of: key) }
+                    let state = try await client.directMail(id, line: key, offering: nil).copy
+                    if let known = self?.cloudTask(holding: key)?.cloudJournal?.copy.number, state?.hasLeft(after: known) == true {
+                        self?.hearDeparture(of: key)
+                    }
                 } catch {
                     copies.asks[key] = Date().addingTimeInterval(self?.cloudJournalCenter.retryDelay ?? 0)
                 }

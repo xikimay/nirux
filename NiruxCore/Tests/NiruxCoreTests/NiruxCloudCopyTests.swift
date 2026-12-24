@@ -63,7 +63,8 @@ struct NiruxCloudCopyTests {
     }
 
     @Test(arguments: [
-        ("mac", 2, "mac", false), ("cloud", 2, "mac", true), ("mac", 3, "machine", true), ("mac", 2, "machine", false), ("mac", 3, "mac", false)
+        ("mac", 2, "mac", false), ("cloud", 2, "mac", true), ("mac", 3, "machine", true), ("mac", 2, "machine", false), ("mac", 3, "mac", false),
+        ("cloud", 1, "mac", false), ("mac", 1, "machine", false)
     ])
     func aPollSaysWhetherTheSessionLeftTheMac(owner: String, number: Int, by: String, left: Bool) async throws {
         let client = NiruxCloudClient(server: URL(string: "https://nirux.example.com")!, token: .init(clientID: "id", clientSecret: "secret")) {

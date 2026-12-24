@@ -22,8 +22,6 @@ struct CloudReturn: Sendable {
     private let code: Code
     private let conversation: [CloudTask.Write]
     private let retry: Bool
-    /// What is staged here is set aside with the rest.
-    private let unstages: Bool
     /// What is installed, the same on a retry: a commit, a HEAD and a tree, a folder's digest.
     let target: String
     /// What the server holds, as installed here: the next copy follows it.
@@ -33,7 +31,6 @@ struct CloudReturn: Sendable {
         folder = URL(fileURLWithPath: cwd).resolvingSymlinksInPath()
         taken = online.taken
         retry = online.restoreTarget != nil
-        unstages = online.departure != nil && !retry
         let memory = ProjectMemory.locate(folder: cwd, home: home, environment: ProcessInfo.processInfo.environment).directory
         conversation = try CloudTask.conversationWrites(session, projectFolder: CloudTask.claudeProjectFolder(cwd: cwd, home: home),
                                                         memory: memory, sent: online.memorySent)
@@ -101,7 +98,6 @@ struct CloudReturn: Sendable {
         switch code {
         case .tip(let tip): try CloudSnapshot.applyTip(tip, taken: taken, in: folder.path, retry: retry)
         case .repository(let head, let tree):
-            if unstages { try CloudSnapshot.git(["read-tree", "HEAD"], in: folder.path) }
             try CloudSnapshot.applyReturn(head: head, tree: tree, taken: taken, in: folder.path, retry: retry)
         case .folder(let stage): try CloudSnapshot.installFolder(stage, into: folder, taken: taken, retry: retry)
         }

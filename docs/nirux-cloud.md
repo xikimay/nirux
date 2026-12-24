@@ -159,15 +159,15 @@ Nothing leaves while Claude works. If you send a prompt while Nirux reads the co
 
 Turned off, no new copy leaves, and one on its way stops. The last one stays on the server, also when you close the session or stop sharing its space: this version can’t remove it.
 
-A session runs in one place. Once the server says that one of its machines went on from a copy, the Mac stops its own Claude for that session, even in the middle of a turn, and leaves no more copies of it. Words you typed at Claude’s prompt stay: Claude stops when you send or delete them, and the row says so until then. Any other program running in that terminal by then is left alone. The row says **On Nirux Cloud**, with **Resume Here**.
+A session runs in one place. Once the server says that one of its machines went on from a copy, the Mac stops its own Claude for that session, even in the middle of a turn, and leaves no more copies of it. Words you typed at Claude’s prompt stay: Claude stops when you send or delete them, and the row says so until then. Any other program running in that terminal by then is left alone, and Resume Here asks you to stop it first. The row says **On Nirux Cloud**, with **Resume Here**.
 
 Resume Here brings back the machine’s conversation and code, as below. What this Mac did after the copy the machine started from isn’t mixed in, nor lost:
 
 - In a repository, its commits, what was staged and the changed files go to a new branch, `nirux/aside/<title>-<number>`. Your branch then takes the machine’s work.
 - For a task without a repository, its files go to a folder beside the task’s, `<folder> aside <number>`.
-- What was said here goes to a conversation of its own, which `claude --resume` reopens.
+- What was said here goes to a conversation of its own, which `claude --resume` reopens. One you started here meanwhile, after `/clear` for example, stays as it is.
 
-The row then says that this Mac’s own work is kept apart, and **Show It…** names the branch or folder and the conversation. The machine’s work comes back to the branch the session was on: with another branch checked out here, Resume Here asks you to switch first and changes nothing.
+The row then says that this Mac’s own work is kept apart, and **Show It…** names each branch or folder and each conversation. The machine’s work comes back to the branch the session was on: with another branch checked out here, Resume Here asks you to switch first and changes nothing.
 
 ### Share live agent text from this Mac
 

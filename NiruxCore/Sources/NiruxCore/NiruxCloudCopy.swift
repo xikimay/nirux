@@ -69,8 +69,13 @@ extension NiruxCloud {
             self.transcript = transcript
         }
 
-        /// Whether the session left a Mac whose last copy, left or fetched, is `number`: its agent stops there.
-        public func hasLeft(after number: Int) -> Bool { owner == .cloud || (by == .machine && self.number != number) }
+        /// Whether the session left a Mac whose last copy, left or fetched, is `number`: its agent stops there. An older one is old news.
+        public func hasLeft(after number: Int) -> Bool {
+            switch owner {
+            case .cloud: self.number >= number
+            case .mac: by == .machine && self.number > number
+            }
+        }
     }
 
     /// The newest copy of a task's session, in the list of tasks.
