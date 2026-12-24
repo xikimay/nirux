@@ -150,6 +150,15 @@ final class CloudSnapshotCodeTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: root + "/ran"))
     }
 
+    func testWhatWouldTakeMinutesToReadIsRefusedFirst() throws {
+        try Data(count: 40_000).write(to: URL(fileURLWithPath: mac + "/zeros.bin"))
+        XCTAssertThrowsError(try copy(of: mac, limit: 4_000), "though it packs to nothing") {
+            XCTAssertEqual($0.localizedDescription, "The files changed here come to 40 KB, too much to send: Nirux Cloud takes 3 KB at most, compressed.")
+        }
+        try write("zeros.bin\n", to: ".gitignore")
+        XCTAssertNoThrow(try copy(of: mac, limit: 4_000))
+    }
+
     func testABranchNamedLikeATagKeepsItsName() throws {
         try git(["switch", "--quiet", "-c", "v2"], at: mac)
         try git(["tag", "v2"], at: mac)
@@ -282,6 +291,9 @@ final class CloudSnapshotCodeTests: XCTestCase {
         for name in ["tools", "module"] {
             try git(["init", "--quiet", "--initial-branch=main", mac + "/" + name], at: root)
             try write("one\n", to: name + "/one.txt")
+            XCTAssertThrowsError(try copy(of: mac)) {
+                XCTAssertEqual($0.localizedDescription, "\(name) is a repository without a commit: commit there first, or leave it out with .gitignore.")
+            }
             try commit("inside", at: mac + "/" + name)
         }
         try git(["add", "module"], at: mac)
@@ -289,7 +301,9 @@ final class CloudSnapshotCodeTests: XCTestCase {
         try commit("its next commit", at: mac + "/module")
         try write("mine\n", to: "notes.md")
         let sent = try CloudSnapshot.take(in: mac)
-        let machine = try machine(for: copy(of: mac))
+        let code = try copy(of: mac)
+        XCTAssertEqual(code.nested, ["module", "tools"])
+        let machine = try machine(for: code)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: machine + "/tools"), [])
         try write("done\n", to: "notes.md", at: machine)
 

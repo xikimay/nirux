@@ -35,12 +35,14 @@ enum CloudSnapshot {
 
         /// "its archive comes to 30 MB, and Nirux Cloud takes at most 25 MB".
         var sizes: String {
-            let size = { (bytes: Int) in ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file) }
-            return "its archive comes to \(size(archive)), and Nirux Cloud takes at most \(size(limit / 4 * 3))"
+            "its archive comes to \(size(archive)), and Nirux Cloud takes at most \(size(limit / 4 * 3))"
         }
 
         var errorDescription: String? { "Too large to send: \(sizes)." }
     }
+
+    /// "25 MB"
+    static func size(_ bytes: Int) -> String { ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file) }
 
     static func base64Length(_ bytes: Int) -> Int {
         (bytes + 2) / 3 * 4

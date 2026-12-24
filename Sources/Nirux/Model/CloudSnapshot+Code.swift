@@ -16,6 +16,8 @@ extension CloudSnapshot {
         let tree: String
         /// What `head` and `tree` need and `base` lacks.
         let pack: Data
+        /// The repositories nested there.
+        var nested: [String] = []
     }
 
     /// The code in `cwd`, read without writing to its repository. A staged version the file no longer has is left out.
@@ -27,23 +29,25 @@ extension CloudSnapshot {
         return try withScratchFolder { scratch in
             let apart = try writingApart(from: place, in: scratch)
             try showHiddenChanges(in: place.root, apart: apart)
+            let most = limit / 4 * 3
+            try requireAddable(in: place.root, most: most, apart: apart)
             try git(["add", "--all", "--sparse"], in: place.root, environment: apart)
+            let nested = try values(in: run("/usr/bin/git", ["ls-files", "--stage", "-z"], in: place.root, environment: apart))
+                .filter { $0.hasPrefix("160000") }.compactMap { $0.split(separator: "\t", maxSplits: 1).last.map(String.init) }
             let tree = try git(["write-tree"], in: place.root, environment: apart)
             // Why: git leaves out what a base's files hold only for a commit that descends from it, not for a tree alone.
             let tip = try git(
                 ["commit-tree", tree, "-p", head, "-m", "Nirux Cloud: the work in progress"], in: place.root, environment: apart.merging(identity) { $1 }
             )
             try requireNoLargeFile(in: tip, root: place.root, apart: apart)
-            let most = limit / 4 * 3
-            let size = ByteCountFormatter.string(fromByteCount: Int64(most), countStyle: .file)
-            let tooMuch = Failure("What this branch adds to origin is too much to send: Nirux Cloud takes \(size) at most.")
+            let tooMuch = Failure("What this branch adds to origin is too much to send: Nirux Cloud takes \(size(most)) at most.")
             func code(over base: String) throws -> Code {
                 let pack = try runWithin(
                     most, "/usr/bin/git", ["pack-objects", "--quiet", "--revs", "--thin", "--stdout"], in: place.root,
                     environment: apart, input: Data("\(tip)\n^\(base)\n".utf8), timeout: 120
                 )
                 guard let pack else { throw tooMuch }
-                return Code(url: url, base: base, branch: place.branch, head: head, tree: tree, pack: pack)
+                return Code(url: url, base: base, branch: place.branch, head: head, tree: tree, pack: pack, nested: nested)
             }
             if let left = origin.left, left != origin.last, let code = try? code(over: left) { return code }
             return try code(over: origin.last)
@@ -179,6 +183,23 @@ extension CloudSnapshot {
         guard !hidden.isEmpty else { return }
         for flag in ["--no-assume-unchanged", "--no-skip-worktree"] {
             try run("/usr/bin/git", ["update-index", flag, "-z", "--stdin"], in: root, environment: apart, input: lines(hidden))
+        }
+    }
+
+    /// Refused before `git add` reads and compresses every changed file, which can take minutes. Text packs to about a tenth.
+    private static func requireAddable(in root: String, most: Int, apart: [String: String]) throws {
+        let changed = try values(in: run(
+            "/usr/bin/git", ["ls-files", "-z", "--modified", "--others", "--exclude-standard"], in: root, environment: apart
+        ))
+        if let empty = changed.first(where: { $0.hasSuffix("/") && (try? git(["rev-parse", "--verify", "--quiet", "HEAD"], in: root + "/" + $0)) == nil }) {
+            throw Failure("\(empty.dropLast()) is a repository without a commit: commit there first, or leave it out with .gitignore.")
+        }
+        let bytes = changed.reduce(0) { total, path in
+            var info = stat()
+            return lstat(root + "/" + path, &info) == 0 ? total + Int(info.st_size) : total
+        }
+        guard bytes <= most * 10 else {
+            throw Failure("The files changed here come to \(size(bytes)), too much to send: Nirux Cloud takes \(size(most)) at most, compressed.")
         }
     }
 
