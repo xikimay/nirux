@@ -824,6 +824,7 @@ struct PersistedWorkspace: Codable {
     /// See `WorkspaceState.cloudJournal`. One this build can't read
     /// starts the journal over, never drops the workspace.
     var cloudJournal: CloudJournal?
+    var cloudAside: CloudAside?
     /// See `WorkspaceState.mergeWaits`. One this build can't read is
     /// dropped, never the workspace.
     var mergeWaits: [MergeWait]?
@@ -887,7 +888,8 @@ struct PersistedWorkspace: Codable {
         readOnly: Bool = false,
         effort: AgentEffort? = nil,
         cloudTask: CloudTask? = nil,
-        cloudJournal: CloudJournal? = nil
+        cloudJournal: CloudJournal? = nil,
+        cloudAside: CloudAside? = nil
     ) {
         self.id = id
         self.title = title
@@ -942,6 +944,7 @@ struct PersistedWorkspace: Codable {
         self.effort = effort
         self.cloudTask = cloudTask
         self.cloudJournal = cloudJournal
+        self.cloudAside = cloudAside
     }
 
     enum CodingKeys: String, CodingKey {
@@ -952,7 +955,7 @@ struct PersistedWorkspace: Codable {
         case budgetPassedAt, keptInTasksAt, lastFinish, lastMergedAt, sessionPulls
         case leadAgentUUID
         case reportsToLead, reportsToTask
-        case taskFolder, mustVerifyMissionFolder, mergeWaits, usesChrome, readOnly, effort, cloudTask, cloudJournal
+        case taskFolder, mustVerifyMissionFolder, mergeWaits, usesChrome, readOnly, effort, cloudTask, cloudJournal, cloudAside
     }
 
     init(from decoder: Decoder) throws {
@@ -1013,6 +1016,7 @@ struct PersistedWorkspace: Codable {
         }
         cloudTask = (try? container.decodeIfPresent(CloudTask.self, forKey: .cloudTask)).flatMap { $0 }
         cloudJournal = (try? container.decodeIfPresent(CloudJournal.self, forKey: .cloudJournal)).flatMap { $0 }
+        cloudAside = (try? container.decodeIfPresent(CloudAside.self, forKey: .cloudAside)).flatMap { $0 }
         let waits = Lossy<MergeWait>.array(container, .mergeWaits)
         mergeWaits = waits.isEmpty ? nil : waits
         usesChrome = (try? container.decodeIfPresent(Bool.self, forKey: .usesChrome)) ?? false
@@ -1077,6 +1081,7 @@ struct PersistedWorkspace: Codable {
         try container.encodeIfPresent(effort, forKey: .effort)
         try container.encodeIfPresent(cloudTask, forKey: .cloudTask)
         try container.encodeIfPresent(cloudJournal, forKey: .cloudJournal)
+        try container.encodeIfPresent(cloudAside, forKey: .cloudAside)
     }
 }
 

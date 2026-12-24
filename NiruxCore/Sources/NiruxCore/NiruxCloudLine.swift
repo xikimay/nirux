@@ -102,6 +102,14 @@ extension NiruxCloud {
             self.key = key
         }
 
+        /// The same task's line while a machine has its session: nothing left to write, and the journal read again once it is back.
+        public var handedOver: Line {
+            var line = Line(key: key)
+            line.taskID = taskID
+            line.runner = nil
+            return line
+        }
+
         public var step: Step? {
             guard !isLost else { return nil }
             guard run != nil else { return .launch }

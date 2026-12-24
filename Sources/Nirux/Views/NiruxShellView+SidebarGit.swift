@@ -5,8 +5,8 @@ import AppKit
 extension NiruxShellView {
     func updateSidebar(snapshot: ProcessSnapshot? = nil, at date: Date = Date()) {
         dropTurnEndsLeftBehind()
-        showCloudStandings()
         let snapshot = snapshot ?? ProcessSnapshot()
+        showCloudStandings(snapshot: snapshot)
         defer {
             dismissPlaceIfStale()
             productRegister?.refreshSessions(snapshot: snapshot)
@@ -309,7 +309,7 @@ extension NiruxShellView {
     ) -> WorkspaceInfo {
         let workspace = workspaces[index]
         // The Board reads the status line: there too, the cloud says where the task is.
-        let cloud = cloudLine(workspace) ?? cloudAnswerWait(workspace, snapshot: snapshot)
+        let cloud = cloudLine(workspace) ?? cloudAnswerWait(workspace, snapshot: snapshot) ?? cloudCopyLine(workspace)
         if let wait = workspace.waitingStart, let start = wait.pendingStart, let state = wait.waitingState {
             workspace.columns.first?.waitingTask?.configure(.init(state: state, repository: start.repository, description: start.description))
         }
@@ -331,7 +331,7 @@ extension NiruxShellView {
                       mergedCleanup: mergedCleanupOffer(workspaceIndex: index),
                       isLead: workspace.isLead,
                       parentTitle: parentTitle,
-                      statusLine: cloud?.text ?? (turnStatusEnabled ? workspace.statusLine : nil),
+                      statusLine: turnStatusEnabled ? workspace.statusLine : nil,
                       turnStatusLine: turnStatusEnabled ? workspace.turnStatusLine : nil,
                       leadReview: workspace.isLead ? leadReview(inSpace: workspace.profileID) : LeadReview(),
                       dailyPassNote: workspace.isLead ? dailyPassNote(inSpace: workspace.profileID) : nil,
@@ -359,7 +359,8 @@ extension NiruxShellView {
         info.last = workspace.last.map { last in
             SidebarLast(line: last.line(now: now, timeZone: .current, locale: .current), words: last.words, isNew: last.state == .unread)
         }
-        info.cloud = cloud
+        info.cloud = cloud ?? (info.agentStep == nil ? cloudAsideLine(workspace) : nil)
+        info.statusLine = info.cloud?.text ?? info.statusLine
         info.frontPill = workspace.frontPill
         info.shipping = workspace.prInfo.flatMap { pullRequest in
             pullRequest.state == .merged

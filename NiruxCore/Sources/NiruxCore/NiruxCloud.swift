@@ -26,6 +26,7 @@ public enum NiruxCloud {
         public var leadConversationV1: LeadConversation?
         /// Nil while nothing can be stopped from a phone.
         public var directInterruptV1: DirectTurn?
+        public var copy: NewestCopy?
         /// Where an online task runs, from a server with `machinesV1`.
         public var machine: MachineSummary?
 
@@ -224,6 +225,7 @@ extension NiruxCloud.TaskSummary {
             role: try? container.decodeIfPresent(NiruxCloud.Role.self, forKey: .role),
             directMessagesV1: direct, leadConversationV1: lead,
             directInterruptV1: try? container.decodeIfPresent(NiruxCloud.DirectTurn.self, forKey: .directInterruptV1),
+            copy: try? container.decodeIfPresent(NiruxCloud.NewestCopy.self, forKey: .copy),
             machine: try? container.decodeIfPresent(MachineSummary.self, forKey: .machine)
         )
     }

@@ -40,6 +40,12 @@ final class CloudCopies {
     var waits: [UUID: Wait] = [:]
     var notices: [UUID: Notice] = [:]
     var told: Set<String> = []
+    /// Lines whose session went on on a machine, their agent still to stop here.
+    var departed: Set<UUID> = []
+    /// Those whose Claude waits for the user's words at its prompt.
+    var typed: Set<UUID> = []
+    /// When the server is asked where a line's session is, after it refused a write.
+    var asks: [UUID: Date] = [:]
 
     func note(_ server: URL, keepsCopies: Bool) {
         guard servers.contains(server) != keepsCopies else { return }
@@ -57,6 +63,9 @@ final class CloudCopies {
         if leaving?.key == key { leaving?.task.cancel() }
         waits[key] = nil
         notices[key] = nil
+        asks[key] = nil
+        departed.remove(key)
+        typed.remove(key)
     }
 }
 
@@ -92,7 +101,7 @@ extension NiruxShellView {
             do {
                 guard let copy = try await self?.readCopy(of: task, column: column, journal: journal, through: through), !Task.isCancelled,
                       self?.stillWaits(key, since: end) == true else { return }
-                task.cloudJournal?.copy.sent.insert(copy.held)
+                task.cloudJournal?.copy.send(copy.left)
                 self?.saveState()
                 let receipt = try await client.leave(copy.sent, of: taskID)
                 try self?.settleCopy(copy, receipt, of: key, at: end)
@@ -109,7 +118,7 @@ extension NiruxShellView {
             let memory = ProjectMemory.locate(folder: cwd, home: home, environment: ProcessInfo.processInfo.environment).directory
             return try CloudCopy(
                 of: .init(session: conversation.sessionID, transcript: conversation.transcript, memory: memory, cwd: cwd, isFolder: isFolder),
-                after: journal.copy.number, through: through, held: journal.copy.held, limit: limit
+                after: journal.copy.number, through: through, held: journal.copy.left?.held, limit: limit
             )
         }
     }
@@ -126,24 +135,59 @@ extension NiruxShellView {
         guard let task = cloudTask(holding: key), let last = task.cloudJournal?.copy else { return }
         switch receipt {
         case .taken(let number):
-            task.cloudJournal?.copy = .init(number: number, held: copy.held, turn: end)
+            task.cloudJournal?.copy = .init(number: number, left: copy.left, turn: end)
             cloudJournalCenter.copies.notices[key] = nil
             if !copy.nested.isEmpty {
                 let names = copy.nested.formatted()
                 tell(names, of: key, in: task, "The copy of “\(task.title)” on Nirux Cloud lacks files of nested repositories: \(names).")
             }
-        case .refused(let state) where state.owner == .mac && state.by == .mac:
-            // An answer was lost: the next copy follows the one the server has, whole unless it was sent from here.
-            let known = last.sent.union(last.held.map { [$0] } ?? []).filter { $0.bytes == state.transcript }
-            let held = known.count == 1 ? known.first : nil
-            guard state.number != last.number || held != last.held else { throw CloudTask.Failure("The server refused it.") }
-            task.cloudJournal?.copy = .init(number: state.number, held: held, turn: held == copy.held ? end : last.turn)
-        case .refused:
+        case .refused(let state) where state.hasLeft(after: last.number):
             // Why: a copy that followed a machine's would erase its work, which this Mac hasn't fetched.
             task.cloudJournal?.copy.turn = end
-            tell("elsewhere", of: key, in: task, "“\(task.title)” went on on Nirux Cloud: it took no copy of the last turn here.")
+            hearDeparture(of: key)
+        case .refused(let state):
+            // An answer was lost: the next copy follows the one the server has, whole unless it was sent from here.
+            let candidates = (last.left.map { [$0] } ?? []) + last.sent
+            let known = candidates.filter { $0.held.bytes == state.transcript }
+            let left = Set(known.map(\.held)).count == 1 ? known.first : nil
+            guard state.number != last.number || left?.held != last.left?.held else { throw CloudTask.Failure("The server refused it.") }
+            task.cloudJournal?.copy = .init(
+                number: state.number, left: left, sent: left == nil ? candidates : [], turn: left?.held == copy.held ? end : last.turn
+            )
         }
         saveState()
+    }
+
+    /// The session of the line `key` went on on a machine: at the next heartbeat its agent stops here (`followDeparture`).
+    func hearDeparture(of key: UUID) {
+        guard let task = cloudTask(holding: key), !cloudHolds(task), let copy = task.cloudJournal?.copy else { return }
+        // Why: without the copy it went on from, Resume Here couldn't tell this Mac's work from the machine's.
+        guard copy.oldest != nil else {
+            return tell("\(key) elsewhere", of: key, in: task,
+                        "“\(task.title)” goes on on Nirux Cloud too, and this Mac doesn’t know from which copy: it can’t bring it back here.")
+        }
+        if cloudJournalCenter.copies.departed.insert(key).inserted { followCloudJournalsAway(soon: true) }
+    }
+
+    /// Whether `journal`'s session left this Mac. A write refused doesn't say it: the server is asked, and one still here speaks again.
+    func hasDeparted(_ journal: CloudJournal, client: NiruxCloudClient, now: Date) -> Bool {
+        let copies = cloudJournalCenter.copies, key = journal.line.key
+        if journal.line.isLost, journal.copy.oldest != nil, let id = journal.line.taskID, copies.asks[key] ?? .distantPast <= now {
+            copies.asks[key] = .distantFuture
+            Task { [weak self] in
+                do {
+                    let state = try await client.directMail(id, line: key, offering: nil).copy
+                    copies.asks[key] = Date().addingTimeInterval(60)
+                    guard let self, let state, let task = cloudTask(holding: key), let journal = task.cloudJournal, journal.line.isLost else { return }
+                    guard !state.hasLeft(after: journal.copy.number) else { return hearDeparture(of: key) }
+                    task.cloudJournal = journal.handedOver
+                    saveState()
+                } catch {
+                    copies.asks[key] = Date().addingTimeInterval(self?.cloudJournalCenter.retryDelay ?? 0)
+                }
+            }
+        }
+        return copies.departed.contains(key)
     }
 
     private func putOffCopy(of key: UUID, at end: TimeInterval, afterOutage: Bool = true, hasFailed: Bool = false) {
@@ -174,7 +218,7 @@ extension NiruxShellView {
         putOffCopy(of: key, at: end, afterOutage: isOutage, hasFailed: !isOutage)
     }
 
-    private func tell(_ matter: String, of key: UUID, in task: WorkspaceState, _ words: String) {
+    func tell(_ matter: String, of key: UUID, in task: WorkspaceState, _ words: String) {
         let matter = task.profileID + matter
         if !cloudJournalCenter.copies.told.contains(matter) { cloudJournalCenter.copies.notices[key] = .init(matter: matter, words: words) }
     }
