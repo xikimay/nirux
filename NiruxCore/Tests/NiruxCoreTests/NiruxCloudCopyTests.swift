@@ -45,6 +45,14 @@ struct NiruxCloudCopyTests {
         }
     }
 
+    @Test func aRemovalNamesTheCopyTheMacKnows() async throws {
+        let client = NiruxCloudClient(server: URL(string: "https://nirux.example.com")!, token: .init(clientID: "id", clientSecret: "secret")) {
+            #expect($0.httpMethod == "DELETE" && $0.url?.path == "/tasks/task_7/copy" && $0.url?.query == "number=3" && $0.httpBody == nil)
+            return (Data(#"{"number":4}"#.utf8), HTTPURLResponse(url: $0.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        #expect(try await client.removeCopy(3, of: "task_7") == .taken(number: 4))
+    }
+
     @Test func aSessionComesBackWithItsCodeAsACopys() async throws {
         func back(_ code: String) async throws -> NiruxCloud.SessionCopy.Code? {
             let client = NiruxCloudClient(server: URL(string: "https://nirux.example.com")!, token: .init(clientID: "id", clientSecret: "secret")) {

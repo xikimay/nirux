@@ -82,6 +82,11 @@ enum SettingsForm {
         checkbox.setAccessibilityHelp(help ?? text)
         let label = hint(text)
         label.setAccessibilityElement(false)
+        return indented(label)
+    }
+
+    /// `label` lined up with a checkbox's title.
+    static func indented(_ label: NSTextField) -> NSView {
         label.preferredMaxLayoutWidth = textWidth - checkboxTextIndent
         let container = NSView()
         label.translatesAutoresizingMaskIntoConstraints = false

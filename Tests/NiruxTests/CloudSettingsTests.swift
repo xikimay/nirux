@@ -285,6 +285,42 @@ final class CloudSettingsTests: XCTestCase {
     }
 
     @MainActor
+    func testCopiesLeftToRemoveShowAndKeepTheirServersToken() throws {
+        defer { try? keychain.delete(for: server) }
+        try keychain.save(token, for: server)
+        var held = (held: 3, toRemove: 2)
+        let other = try XCTUnwrap(URL(string: "https://other.example.com"))
+        defer { try? keychain.delete(for: other) }
+        var current = server
+        let pane = CloudSettingsPane(
+            keychain: keychain, readServer: { current }, writeServer: { _ in true }, listTasks: { _, _ in [] }, openPage: { _ in },
+            readCopies: { false }, countCopies: { [server] in $0 == server ? held : (0, 0) }
+        )
+        _ = pane.view
+        func refresh() { NotificationCenter.default.post(name: .cloudCopiesAvailabilityDidChange, object: nil) }
+        refresh()
+        XCTAssertFalse(pane.copiesLeftLabel.isHiddenOrHasHiddenAncestor)
+        XCTAssertTrue(pane.copiesLeftLabel.stringValue.contains("removed 2 copies"))
+        type(other.absoluteString, token, in: pane)
+        pane.connect()
+        XCTAssertTrue(keychain.hasToken(for: server), "needed to ask again")
+        XCTAssertTrue(pane.statusLabel.stringValue.hasPrefix("The Keychain keeps the token of nirux.example.com until your sessions’ copies there are removed."))
+        current = other
+        try keychain.save(.init(clientID: "b.access", clientSecret: "b"), for: other)
+        type(server.absoluteString, .init(clientID: "", clientSecret: ""), in: pane)
+        pane.connect()
+        XCTAssertEqual(try keychain.token(for: server), token, "its own, not the one in use")
+
+        current = server
+        held = (0, 0)
+        refresh()
+        XCTAssertTrue(pane.copiesLeftLabel.isHiddenOrHasHiddenAncestor)
+        type(other.absoluteString, token, in: pane)
+        pane.connect()
+        XCTAssertFalse(keychain.hasToken(for: server))
+    }
+
+    @MainActor
     func testOpenNiruxCloudShowsOnlyOnceAServerIsSaved() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell

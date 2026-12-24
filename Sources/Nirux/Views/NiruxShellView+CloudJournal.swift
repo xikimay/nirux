@@ -215,6 +215,7 @@ extension NiruxShellView {
                 followDeparture(of: workspace, snapshot: snapshot)
                 continue
             }
+            if let journal = workspace.cloudJournal { removeCloudCopy(of: journal, client: client, now: now) }
             guard let agent = cloudAgent(in: workspace, snapshot: snapshot) else { continue }
             if case .stopped = agent, awaitsLaunch(workspace, snapshot: snapshot, now: now) { continue }
             let started: NiruxCloud.Agent
@@ -545,8 +546,8 @@ extension NiruxShellView {
 
     /// Each journal retiring closes its open question unanswered and says
     /// its task stopped, once read back. It goes once nothing is left to
-    /// write, Settings › Nirux Cloud holds no token to write it, or a week
-    /// after it retired.
+    /// write, or a week after it retired, and the server removed its
+    /// session's copy; at once when Settings › Nirux Cloud holds no token.
     private func settleRetiringCloudJournals(now: Date) {
         let center = cloudJournalCenter
         var steps: [(key: UUID, client: NiruxCloudClient)] = []
@@ -566,11 +567,14 @@ extension NiruxShellView {
             let hasExpired = journal.retiredAt.map { now.timeIntervalSince($0) >= 7 * 86_400 } ?? false
             let revoking = journal.conversation != nil && journal.line.taskID != nil && !journal.line.isLost
             if revoking, let client, !hasExpired { revokeDirect(journal, client: client, now: now) }
+            let hasCopy = mustRemoveCopy(of: journal) && !hasNoToken
+            if hasCopy, let client { removeCloudCopy(of: journal, client: client, now: now) }
             guard hasLeft || revoking, !hasNoToken, !hasExpired else {
                 center.mail[journal.line.key] = nil
-                if hasLeft, hasExpired { Self.cloudJournalLogger.notice("a task's journal unwritten for a week: dropped") }
                 center.reads[id] = nil
                 center.retryAt[id] = nil
+                guard !hasCopy else { return journal }
+                if hasLeft, hasExpired { Self.cloudJournalLogger.notice("a task's journal unwritten for a week: dropped") }
                 return nil
             }
             if let client { steps.append((journal.line.key, client)) }
@@ -580,7 +584,7 @@ extension NiruxShellView {
     }
 
     /// The journal whose line is `key`: a task's, or one retiring.
-    private func cloudJournal(_ key: UUID) -> CloudJournal? {
+    func cloudJournal(_ key: UUID) -> CloudJournal? {
         workspaces.lazy.compactMap(\.cloudJournal).first { $0.line.key == key }
             ?? cloudJournalCenter.retiring.first { $0.line.key == key }
     }
@@ -589,7 +593,7 @@ extension NiruxShellView {
         workspaces.first { $0.cloudJournal?.line.key == key }
     }
 
-    private func updateCloudJournal(_ journal: CloudJournal) {
+    func updateCloudJournal(_ journal: CloudJournal) {
         let key = journal.line.key
         if let task = cloudTask(holding: key) { task.cloudJournal = journal }
         else if let index = cloudJournalCenter.retiring.firstIndex(where: { $0.line.key == key }) { cloudJournalCenter.retiring[index] = journal }
@@ -718,9 +722,10 @@ extension NiruxShellView {
         let checksMail = journal.leadGeneration != nil || center.directServers.contains(journal.server) || journal.retiredAt != nil
         let direct = checksMail ? center.mail[journal.line.key].map { max(soon, $0.next) } : nil
         let copy = center.copies.waits[journal.line.key].flatMap { $0.until > now ? max(soon, $0.until) : nil }
+        let removal = copyRemovalDue(of: journal, now: now).map { max(soon, $0) }
         let asked = version == nil ? center.retryAt[journal.server.absoluteString] : nil
         let holds = [center.retryAt[id], asked, center.turnedDown[journal.server]?.until]
-        return [due, direct, copy].compactMap { $0 }.min().map { ([$0] + holds).compactMap { $0 }.max() ?? $0 }
+        return [due, direct, copy, removal].compactMap { $0 }.min().map { ([$0] + holds).compactMap { $0 }.max() ?? $0 }
     }
 
     /// What the last run left: the journals still retiring, and whether

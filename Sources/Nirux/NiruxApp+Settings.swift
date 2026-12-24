@@ -563,6 +563,7 @@ extension NiruxApp {
             writeStarts: { [weak self] in self?.writeCloudStarts($0) ?? false },
             readCopies: { [weak self] in NiruxShellView.currentCloudServer().flatMap { self?.shell?.cloudJournalCenter.copies.setting(for: $0) } },
             writeCopies: { [weak self] in self?.writeCloudCopies($0) ?? false },
+            countCopies: { [weak self] in self?.shell?.cloudCopies(on: $0) ?? (0, 0) },
             readLive: { [weak self] in self?.shell?.liveScreens.setting },
             writeLive: { [weak self] in self?.writeCloudLiveScreens($0) ?? false },
             devices: CloudDevicesSection(
