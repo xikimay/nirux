@@ -151,7 +151,11 @@ final class CloudSnapshotCodeTests: XCTestCase {
     }
 
     func testFilesTooLongToReadAreRefused() throws {
-        try write("mine\n", to: "notes.md")
+        // Why: git waits on this filter until the file goes, so it never ends before the deadline is looked at.
+        try git(["config", "filter.held.clean", "while test -e '\(mac)/held.txt'; do sleep 0.05; done"], at: mac)
+        try write("held.txt filter=held\n", to: ".gitattributes")
+        try write("mine\n", to: "held.txt")
+        defer { try? FileManager.default.removeItem(atPath: mac + "/held.txt") }
         XCTAssertThrowsError(try copy(of: mac, patience: 0)) {
             XCTAssertEqual(
                 $0.localizedDescription, "The files changed here take too long to read. Commit and push them, or leave out with .gitignore those that needn’t travel."
