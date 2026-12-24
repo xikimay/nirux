@@ -139,19 +139,23 @@ extension NiruxShellView {
             tone: mark == .needsYou ? .needsYou : .neutral, action: "Resume Here",
             explanation: "It runs on \(place)\(status == "needs-you" ? ", where Claude waits for an answer in the server’s page" : ""). "
                 + "Its Claude stopped here so that only one copy runs. Resume Here brings it back; Open Nirux Cloud follows it."
+                + (online.departure == nil ? "" : " What this Mac did after the copy it went on from is then kept apart.")
         )
     }
 
     /// Each held task's worker terminal shows where the task stands, under
     /// a cover that takes its clicks and keys; every other terminal shows
     /// none.
-    func showCloudStandings() {
+    func showCloudStandings(snapshot: ProcessSnapshot) {
         for task in workspaces {
             let online = task.cloudTask
             let line = online == nil ? nil : cloudLine(task)
             let workerID = online.flatMap { cloudWorkerID(of: task, online: $0) }
             for column in task.columns where column.pty != nil {
-                guard let online, let line, let workerID, column.agentUUID == workerID else {
+                // Why: under the cover, a program that outlived a session's Claude couldn't be stopped.
+                let isStopping = cloudMoves[task.id] != nil && column.runningOrDeferredAgent(snapshot: snapshot) == .claude
+                let isInUse = online?.departure != nil && !isStopping && program(in: column, snapshot: snapshot) != nil
+                guard let online, let line, let workerID, column.agentUUID == workerID, !isInUse else {
                     column.showCloud(nil, onAction: {}, onOpenPage: {})
                     continue
                 }
@@ -199,14 +203,10 @@ extension NiruxShellView {
         guard let column = taskWorker(task, snapshot: snapshot), column.missionAgent(snapshot: snapshot) == .claude,
               let uuid = column.agentUUID, let pty = column.pty, !column.isClosing, !column.isRestartingShell
         else { return .failure(.init("Send Online takes a task whose worker is Claude Code.")) }
-        // Its record learns the transcript at a turn's end: else, where Claude Code writes it.
-        guard let record = previousSession(of: task, agentUUID: uuid), record.agent == .claude else {
-            return .failure(.init("Nirux couldn’t find this task’s Claude conversation."))
-        }
-        let transcript = record.transcriptPath ?? CloudTask.claudeProjectFolder(cwd: record.cwd ?? task.cwd, home: sideEffects.homeDirectory())
-            .appendingPathComponent(record.sessionID + ".jsonl").path
-        guard FileManager.default.fileExists(atPath: transcript) else {
-            return .failure(.init("Nirux couldn’t find this task’s Claude conversation."))
+        let conversation: (sessionID: String, transcript: URL)
+        switch claudeConversation(of: task, agentUUID: uuid) {
+        case .failure(let refusal): return .failure(refusal)
+        case .success(let found): conversation = found
         }
         let foreground = pty.foregroundProcess(snapshot: snapshot)
         guard pty.cachedAgentState != .working, pty.agentVisibleDialog(foreground: foreground) == nil,
@@ -214,9 +214,19 @@ extension NiruxShellView {
             return .failure(.init("Claude is busy. Send the task online once it waits at its prompt, with nothing typed."))
         }
         return .success(CloudWorker(
-            column: column, uuid: uuid, foreground: foreground?.instance, sessionID: record.sessionID,
-            transcript: URL(fileURLWithPath: transcript)
+            column: column, uuid: uuid, foreground: foreground?.instance, sessionID: conversation.sessionID, transcript: conversation.transcript
         ))
+    }
+
+    /// The conversation of `task`'s Claude under `agentUUID`, and its transcript.
+    func claudeConversation(of task: WorkspaceState, agentUUID: String) -> Result<(sessionID: String, transcript: URL), CloudTask.Failure> {
+        let missing = CloudTask.Failure("Nirux couldn’t find this task’s Claude conversation.")
+        guard let record = previousSession(of: task, agentUUID: agentUUID), record.agent == .claude else { return .failure(missing) }
+        // Its record learns the transcript at a turn's end: else, where Claude Code writes it.
+        let transcript = record.transcriptPath ?? CloudTask.claudeProjectFolder(cwd: record.cwd ?? task.cwd, home: sideEffects.homeDirectory())
+            .appendingPathComponent(record.sessionID + ".jsonl").path
+        guard FileManager.default.fileExists(atPath: transcript) else { return .failure(missing) }
+        return .success((record.sessionID, URL(fileURLWithPath: transcript)))
     }
 
     /// Asks, naming what leaves the Mac and where, then stops the task's
@@ -339,11 +349,15 @@ extension NiruxShellView {
     /// Each step can be asked again: a failure says why on the row and
     /// keeps the task where it was.
     func resumeHere(_ task: WorkspaceState) {
-        guard var online = task.cloudTask else { return }
+        guard var online = task.cloudTask else { return showCloudAside(of: task) }
         guard cloudMoves[task.id] == nil else { return showToast("This task is already coming back.") }
         let workerID = cloudWorkerID(of: task, online: online)
-        let candidates = task.openColumns.filter { $0.agentUUID == workerID }
-        guard let uuid = workerID, candidates.count == 1, let column = candidates.first, !column.isRestartingShell else { return showToast("The terminal that sent this task is no longer available.", tone: .error) }
+        let worker = task.openColumns.first { workerID != nil && $0.agentUUID == workerID }
+        guard let column = worker ?? (online.departure == nil ? nil : freeTerminal(of: task, snapshot: ProcessSnapshot())), let uuid = column.agentUUID, !column.isRestartingShell
+        else {
+            return showToast(online.departure == nil ? "The terminal that sent this task is no longer available."
+                : "Open a terminal in this task for its Claude, then try again.", tone: .error)
+        }
         let place = CloudSettingsPane.name(online.server)
         cloudMoves[task.id] = CloudMove(direction: .returning, step: "asking for it back")
         online.failure = nil
@@ -381,27 +395,51 @@ extension NiruxShellView {
                 }
                 guard let id = online.id else { throw Self.unconfirmedImport }
                 let original = online.taken
-                if online.restoreTarget == nil {
+                if let departure = online.departure {
+                    if let program = program(in: column, snapshot: ProcessSnapshot()) {
+                        throw CloudTask.Failure("\(program) runs in this session’s terminal. Stop it, then try again.")
+                    }
+                    try await Self.detached { try CloudAside.requireBranch(of: departure.left.code, in: cwd) }
+                } else if online.restoreTarget == nil {
                     guard try await Self.detached({ try CloudSnapshot.isUnchanged(since: original, in: cwd) }) else { throw CloudSnapshot.changedHere }
                 }
                 try await client.request(id, side: .mac)
                 task.cloudTask?.returning = true
                 saveState()
-                try await waitForHandBack(task, id: id, client: client)
+                let held = try await waitForHandBack(task, id: id, client: client)
                 step(task, "bringing back its conversation and files")
-                guard let session = try await client.session(id, side: .mac) else {
+                guard let session = try await client.session(id, side: .mac, asCopy: online.departure != nil) else {
                     throw CloudTask.Failure("The server holds no conversation for this task.")
                 }
-                guard session.id == online.sessionID else { throw CloudTask.Failure("The server returned a different Claude conversation.") }
+                if online.departure == nil {
+                    guard session.id == online.sessionID else { throw CloudTask.Failure("The server returned a different Claude conversation.") }
+                } else {
+                    guard let number = held.copy?.number else { throw CloudTask.Failure("The server didn’t say which copy it gave back.") }
+                    step(task, "keeping this Mac’s work apart")
+                    let (left, title) = (online, task.title)
+                    online = try await Self.detached { try left.settingAside(for: session.id, number: number, title: title, cwd: cwd, home: home) }
+                    online.returning = true
+                    try record(online, for: task)
+                    let kept = online
+                    try await Self.detached { try kept.unstage(in: cwd) }
+                }
                 let restoring = online
                 let plan = try await Self.detached { try CloudReturn(session: session, online: restoring, cwd: cwd, home: home) }
                 defer { plan.discard() }
                 online.restoreTarget = plan.target
                 online.returning = true
                 try record(online, for: task)
-                try await Self.detached { try plan.apply() }
+                do {
+                    try await Self.detached { try plan.apply() }
+                } catch let changed as CloudSnapshot.Failure where online.departure != nil {
+                    // Why: what changed here meanwhile is kept apart too, at the next try.
+                    online.restoreTarget = nil
+                    try record(online, for: task)
+                    throw changed
+                }
                 online.phase = .local
                 online.returning = false
+                if online.departure != nil, let copy = held.copy { task.cloudJournal?.copy = .init(number: copy.number, left: plan.left) }
                 try record(online, for: task)
                 step(task, "restarting Claude")
                 guard try await restartOwnedTask(task, online: online, column: column, uuid: uuid) else {
@@ -412,24 +450,37 @@ extension NiruxShellView {
                 let reason = NiruxCloud.diagnosis(of: error, server: online.server)
                 task.cloudTask?.returning = false
                 task.cloudTask?.failure = reason
+                if let departure = online.departure, Self.isGone(error) {
+                    // Why: this Mac has all it needs to go on, as a session the server doesn't know.
+                    task.cloudTask?.phase = .local
+                    task.cloudTask?.sessionID = departure.conversation ?? online.sessionID
+                    task.cloudJournal = nil
+                }
                 saveState()
                 showToast("Couldn’t bring the task back: \(reason)", tone: .error)
             }
         }
     }
 
+    private static let goneTask = CloudTask.Failure("The server no longer has this task.")
+
+    private static func isGone(_ error: Error) -> Bool {
+        if case NiruxCloudClient.Failure.answered(status: 404, _?) = error { return true }
+        return error as? CloudTask.Failure == goneTask
+    }
+
     /// Waits until the server hands the task over, saying on the row what
     /// its runner does meanwhile; past `CloudReturnWait`'s bounds it gives
     /// up and says why (asking again is safe).
-    private func waitForHandBack(_ task: WorkspaceState, id: String, client: NiruxCloudClient) async throws {
+    private func waitForHandBack(_ task: WorkspaceState, id: String, client: NiruxCloudClient) async throws -> NiruxCloud.TaskSummary {
         let start = Date()
         var seen: (status: String?, since: Date)?
         while true {
             guard let held = try await client.handoffTasks().first(where: { $0.id == id }) else {
-                throw CloudTask.Failure("The server no longer has this task.")
+                throw Self.goneTask
             }
             cloudStatuses[id] = held
-            if held.owner == .mac { return }
+            if held.owner == .mac { return held }
             let now = Date()
             if seen == nil || seen?.status != held.status { seen = (held.status, now) }
             let unchanged = now.timeIntervalSince(seen?.since ?? now)
@@ -562,6 +613,113 @@ extension NiruxShellView {
         }
     }
 
+    // MARK: - A session a machine went on with
+
+    /// Stops `task`'s Claude: its session goes on on the server, from a copy this Mac left there. A heartbeat tries again what
+    /// couldn't be done yet.
+    func followDeparture(of task: WorkspaceState, snapshot: ProcessSnapshot) {
+        guard !cloudHolds(task), !resumingTasks.contains(task.id), !task.isInactive,
+              let journal = task.cloudJournal, let left = journal.copy.oldest else { return }
+        var online = CloudTask(
+            id: journal.line.taskID, server: journal.server, sessionID: left.held.session, branch: nil, taken: left.code, memorySent: left.notes,
+            departure: .init(left: left)
+        )
+        let key = journal.line.key, ran = cloudWorkerID(of: task, online: online)
+        let running = [cloudAgent(in: task, snapshot: snapshot)?.column, task.openColumns.first { $0.agentUUID == ran }] + task.openColumns
+        let column = running.compactMap(\.self).first { $0.agentUUID != nil && $0.runningOrDeferredAgent(snapshot: snapshot) == .claude }
+            ?? freeTerminal(of: task, first: ran, snapshot: snapshot)
+        guard column?.isRestartingShell != true else { return }
+        let front = column?.pty?.foregroundProcess(snapshot: snapshot), typed = column?.pty?.taskResumeDraft
+        // Why: whatever else runs in that terminal is the user's.
+        let claude = column.flatMap { column in
+            column.runningOrDeferredAgent(snapshot: snapshot) == .claude ? column.agentUUID.map { uuid in
+                CloudWorker(column: column, uuid: uuid, foreground: front?.instance, sessionID: online.sessionID, transcript: URL(fileURLWithPath: "/"))
+            } : nil
+        }
+        // Why: so are words at its prompt; keys that left none are not.
+        guard claude == nil || typed == nil || front.map({ column?.pty?.promptShows(nil, of: $0) == true }) == true else {
+            cloudJournalCenter.copies.typed.insert(key)
+            return
+        }
+        online.workerID = column?.agentUUID
+        let conversations = [column?.agentUUID, ran].compactMap(\.self).compactMap { try? claudeConversation(of: task, agentUUID: $0).get() }
+        online.departure?.conversation = conversations.first?.sessionID
+        online.departure?.folder = (conversations.first { $0.sessionID == online.sessionID } ?? conversations.first)?
+            .transcript.deletingLastPathComponent().path
+        cloudMoves[task.id] = CloudMove(direction: .sending(journal.server), step: "stopping Claude here")
+        updateSidebar()
+        Task { [self] in
+            defer {
+                cloudMoves.removeValue(forKey: task.id)
+                updateSidebar()
+            }
+            do {
+                // Why: in one save, or a quit now would leave the session a line that never speaks again.
+                task.cloudJournal = journal.handedOver
+                try record(online, for: task)
+                if let claude {
+                    guard await restartWorker(claude, of: task, running: Self.onlineNotice(journal.server), pastKeys: typed) else {
+                        return try record(nil, for: task)
+                    }
+                    sessionResume.forgetLaunch(in: claude.column)
+                    sessionLedger.closeSessions(ofWorker: claude.uuid, at: Date().timeIntervalSince1970)
+                }
+                leaveCloudLine(key)
+                saveState()
+                tell("\(key) \(journal.copy.number)", of: key, in: task,
+                     "“\(task.title)” goes on on Nirux Cloud: its Claude stopped here. Resume Here, on its row, brings it back.")
+                refreshCloudStatuses()
+            } catch {
+                tell("\(key) stop", of: key, in: task, "Nirux couldn’t stop “\(task.title)” here: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// One where no agent runs or waits to resume: `first` when it is.
+    private func freeTerminal(of task: WorkspaceState, first: String? = nil, snapshot: ProcessSnapshot) -> ColumnState? {
+        let free = task.openColumns.filter { $0.agentUUID != nil && $0.pty != nil && $0.runningOrDeferredAgent(snapshot: snapshot) == nil }
+        return free.first { $0.agentUUID == first } ?? free.first
+    }
+
+    /// What runs in front of `column`'s shell, or waits to resume there.
+    private func program(in column: ColumnState, snapshot: ProcessSnapshot) -> String? {
+        column.runningOrDeferredAgent(snapshot: snapshot)?.productName ?? column.pty.flatMap { pty in pty.foregroundProcess(snapshot: snapshot).flatMap { $0.instance.pid == pty.shellPID ? nil : $0.name } }
+    }
+
+    /// While words typed here keep the Claude of a session that went on elsewhere.
+    func cloudCopyLine(_ task: WorkspaceState) -> SidebarCloudLine? {
+        guard let journal = task.cloudJournal, cloudJournalCenter.copies.typed.contains(journal.line.key) else { return nil }
+        return SidebarCloudLine(
+            mark: .needsYou, place: CloudSettingsPane.name(journal.server), headline: "Goes on on Nirux Cloud",
+            detail: "Claude stops here once its prompt is empty", tone: .needsYou
+        )
+    }
+
+    /// Until the user saw where what this Mac did meanwhile is.
+    func cloudAsideLine(_ task: WorkspaceState) -> SidebarCloudLine? {
+        guard !task.cloudAside.isEmpty else { return nil }
+        return SidebarCloudLine(mark: .idle, place: "this Mac", headline: "Back here", detail: "this Mac’s own work is kept apart", action: "Show It…")
+    }
+
+    private func showCloudAside(of task: WorkspaceState) {
+        guard !task.cloudAside.isEmpty else { return }
+        let home = sideEffects.homeDirectory()
+        let code = task.cloudAside.code.map { $0.hasPrefix("/") ? "Its files: the folder \($0.tildePath(home: home))" : "Its code: the branch \($0)" }
+        let kept = (code + task.cloudAside.conversations.map { "Its conversation: claude --resume \($0)" }).joined(separator: "\n")
+        let alert = NSAlert()
+        alert.messageText = "This Mac’s own work in “\(task.title)” is kept apart"
+        alert.informativeText = "The session goes on from the work done on Nirux Cloud. What this Mac did meanwhile:\n\n" + kept
+        alert.addButton(withTitle: "Done")
+        alert.addButton(withTitle: "Copy")
+        if runModal(alert) == .alertSecondButtonReturn {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(kept, forType: .string)
+        }
+        task.cloudAside = CloudAside()
+        saveState()
+        updateSidebar()
+    }
+
     // MARK: - Steps
 
     /// Names what leaves the Mac, how big, and where, before anything does.
@@ -688,6 +846,7 @@ extension NiruxShellView {
         if let cleanup = CloudBranchCleanup(task: online, cwd: task.cwd), !pendingCloudCleanups.contains(cleanup) {
             pendingCloudCleanups.append(cleanup)
         }
+        if let aside = online.departure?.aside { task.cloudAside.add(aside) }
         try record(nil, for: task)
         retryCloudCleanups()
         if online.transport == .repository {
@@ -728,8 +887,10 @@ extension NiruxShellView {
 
     /// Restarts the worker's terminal with `command`, unless something was
     /// typed into it meanwhile; true once no agent runs in it any more, or,
-    /// `starting`, once `command` starts: nothing else may still run there.
-    private func restartWorker(_ worker: CloudWorker, of task: WorkspaceState, running command: String, starting: Bool = false) async -> Bool {
+    /// `starting`, once `command` starts: nothing else may still run there. `pastKeys`: the last keys known to have left no words.
+    private func restartWorker(
+        _ worker: CloudWorker, of task: WorkspaceState, running command: String, starting: Bool = false, pastKeys: TimeInterval? = nil
+    ) async -> Bool {
         guard !worker.column.isRestartingShell, !worker.column.isClosing else { return false }
         return await withCheckedContinuation { continuation in
             let answer = CloudAnswer(continuation)
@@ -737,7 +898,7 @@ extension NiruxShellView {
                 guard task.openColumns.contains(where: { $0 === worker.column }), worker.column.agentUUID == worker.uuid,
                       !task.isClosing, !worker.column.isClosing,
                       let pty = worker.column.pty, pty.foregroundProcess(snapshot: ProcessSnapshot())?.instance == worker.foreground,
-                      pty.taskResumeDraft == nil
+                      pty.taskResumeDraft.map({ $0 == pastKeys }) ?? true
                 else { return answer.give(false) }
                 worker.column.setLaunch(directory: task.cwd, environment: task.terminalEnvironment(agentUUID: worker.uuid))
                 return true

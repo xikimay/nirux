@@ -195,7 +195,7 @@ final class LazyRestoreTests: XCTestCase {
             )
             online.workerID = try XCTUnwrap(worker.agentUUID)
             shell.workspaces[2].cloudTask = online
-            shell.showCloudStandings()
+            shell.showCloudStandings(snapshot: ProcessSnapshot())
             XCTAssertNotNil(worker.cloudOverlay)
         }
     }

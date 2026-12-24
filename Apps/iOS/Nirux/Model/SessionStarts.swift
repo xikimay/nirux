@@ -159,12 +159,12 @@ extension TaskList {
         do {
             do {
                 hear(try await callStarts(activation, body))
-            } catch NiruxCloudClient.Failure.answered(status: 409, let reason) where refused != nil {
+            } catch let failure as NiruxCloudClient.Failure where failure.isConflict && refused != nil {
                 guard let refused else { return }
                 let (receipt, wasRefused) = try await callStarts(activation, refused)
                 hear(receipt)
                 if wasRefused {
-                    starts.problem = refusal(reason)
+                    starts.problem = refusal(failure)
                     await loadStarts()
                 }
             }
@@ -174,12 +174,17 @@ extension TaskList {
         }
     }
 
-    private func refusal(_ reason: String?) -> String {
-        guard let request = start?.request, request.machine != nil else {
+    private func refusal(_ failure: NiruxCloudClient.Failure) -> String {
+        let isOffered = if case .turnedDown(.notOffered, _) = failure { false } else { true }
+        guard isOffered, let request = start?.request, request.machine != nil else {
             return String(localized: "The Mac no longer takes sessions there. Nothing started. Choose again, then press Start.")
         }
         let host = starts.listing?.host(of: request) ?? String(localized: "The server")
-        return reason.map { String(localized: "\(host) refused: \($0)") } ?? String(localized: "\(host) refused the request. Nothing started.")
+        if let words = failure.words(on: host) { return words }
+        return switch failure {
+        case .turnedDown(_, let words), .answered(_, .some(let words)): String(localized: "\(host) refused: \(words)")
+        default: String(localized: "\(host) refused the request. Nothing started.")
+        }
     }
 
     /// The machine a new session can start on while its Mac is away.

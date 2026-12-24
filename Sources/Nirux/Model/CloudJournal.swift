@@ -37,6 +37,29 @@ struct CloudJournal: Codable, Equatable {
     var conversation: Conversation?
     var leadGeneration: UUID?
 
+    /// The last copy of the session the server holds, as far as this Mac knows.
+    struct Copy: Codable, Equatable {
+        /// 0 for none.
+        var number = 0
+        /// What it holds; nil when only the server knows.
+        var left: CloudCopy.Left?
+        /// The same for each copy sent since, whose answer never came: the server may have taken one.
+        var sent: [CloudCopy.Left] = []
+        /// When the turn ended that a copy was last made of, or given up on.
+        var turn: TimeInterval?
+
+        /// The oldest the server may hold: what this Mac did since is all its own.
+        var oldest: CloudCopy.Left? { left ?? sent.first }
+
+        /// `copy` on its way. Why: turns end while a server is down for a day, and each save holds them all; forgetting one only
+        /// makes the next copy a whole one.
+        mutating func send(_ copy: CloudCopy.Left) {
+            guard !sent.contains(copy) else { return }
+            sent = sent.prefix(1) + sent.dropFirst().suffix(6) + [copy]
+        }
+    }
+    var copy = Copy()
+
     /// When its task left the server's page.
     var retiredAt: Date?
 
@@ -48,6 +71,15 @@ struct CloudJournal: Codable, Equatable {
     mutating func apply(_ event: NiruxCloud.Line.Event) {
         line = line.after(event)
         if line.isLost { pendingPaste = nil }
+    }
+
+    /// While a machine has its session.
+    var handedOver: CloudJournal {
+        var journal = self
+        journal.line = line.handedOver
+        // Why: a phone's messages go to a terminal and a conversation, which may both be others once it is back.
+        (journal.questionOwner, journal.pendingPaste, journal.conversation) = (nil, nil, nil)
+        return journal
     }
 
     /// Read back from a last run: it launches anew.
@@ -71,6 +103,7 @@ extension CloudJournal {
         cwd = try saved.decodeIfPresent(String.self, forKey: .cwd)
         conversation = try saved.decodeIfPresent(Conversation.self, forKey: .conversation)
         leadGeneration = try saved.decodeIfPresent(UUID.self, forKey: .leadGeneration)
+        copy = try saved.decodeIfPresent(Copy.self, forKey: .copy) ?? Copy()
         retiredAt = try saved.decodeIfPresent(Date.self, forKey: .retiredAt)
     }
 }

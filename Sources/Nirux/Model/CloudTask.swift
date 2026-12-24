@@ -8,10 +8,10 @@ struct CloudTask: Codable, Equatable {
     var id: String?
     let server: URL
     /// The Claude conversation it took along.
-    let sessionID: String
+    var sessionID: String
     /// The hidden branch on origin holding its code, when it went that way.
     let branch: String?
-    let taken: CloudSnapshot.Taken
+    var taken: CloudSnapshot.Taken
     /// Each memory note's digest as it went online (`CloudTask.digest`).
     var memorySent: [String: String] = [:]
     /// Resume Here asked for it back.
@@ -23,6 +23,20 @@ struct CloudTask: Codable, Equatable {
     var repositoryURL: String?
     /// Why its last move failed, until the next one starts.
     var failure: String?
+
+    /// For a session a machine went on with, from the copy this Mac left.
+    struct Departure: Codable, Equatable {
+        let left: CloudCopy.Left
+        /// The one this Mac was in when it heard.
+        var conversation: String?
+        /// Where Claude Code kept the copied one here, when that isn't under the task's folder.
+        var folder: String?
+        /// Where this Mac's later work is.
+        var aside = CloudAside()
+        /// The copy whose return began.
+        var returning: Int?
+    }
+    var departure: Departure?
 
     /// How its code travels.
     enum Transport: Equatable {
@@ -78,8 +92,8 @@ extension CloudTask {
     }
 
     /// Refuses a request Cloudflare would: past `CloudSnapshot.maxUploadBytes` as sent.
-    static func checkSize(_ task: NiruxCloud.ImportTask) throws {
-        let size = try JSONEncoder().encode(task).count
+    static func checkSize(_ body: some Encodable) throws {
+        let size = try JSONEncoder().encode(body).count
         guard size > CloudSnapshot.maxUploadBytes else { return }
         let total = ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)
         throw Failure("The conversation and the files come to \(total) as sent: Cloudflare takes at most 100 MB in one request.")

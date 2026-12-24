@@ -65,11 +65,13 @@ final class TaskList {
     var starts = SessionStarts()
     /// The last Stop asked from here, by task.
     var stops: [String: AgentStop] = [:]
+    /// The last one asked from here, by task.
+    var moves: [String: SessionMove] = [:]
     var outcomes: [UUID: StopOutcome] = [:]
     @ObservationIgnored var outcomeStays = Duration.seconds(6)
     @ObservationIgnored var deliveringStops: Set<UUID> = []
     @ObservationIgnored var stopPause: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
-    var sendingDirect: Set<String> = []
+    var sendingDirect: [String: Task<Void, Never>] = [:]
     var localFailures: [UUID: String] = [:]
     @ObservationIgnored var screenReader: Task<Void, Never>?
     var screenGrant: LiveScreenGrant? {
@@ -227,7 +229,7 @@ final class TaskList {
 
     /// A resume can still be queued while the listing says "stopped".
     private var pendingSends: Set<String> {
-        var pending = sendingDirect.union(sendingMessages).union(messageAttempts.keys)
+        var pending = Set(sendingDirect.keys).union(sendingMessages).union(messageAttempts.keys)
         pending.formUnion(answering.map(\.id.task))
         for letter in notes.value.letters where letter.message != nil {
             switch letter.phase {
@@ -466,6 +468,7 @@ final class TaskList {
         journals = [:]
         digests = [:]
         stops = [:]
+        moves = [:]
         outcomes = [:]
         notes.finishSaving()
     }
@@ -482,6 +485,7 @@ final class TaskList {
         journals = [:]
         digests = [:]
         stops = [:]
+        moves = [:]
         outcomes = [:]
         permissionConflicts = []
         messageAttempts = [:]
@@ -495,6 +499,7 @@ final class TaskList {
         guard notes.activation != nil, !unpaired else { return }
         loads += 1
         let load = loads
+        let taken = moves.filter { $0.value.stage == .taken }
         do {
             let listing: NiruxCloudClient.PhoneListing?
             var trouble: (any Error)?
@@ -542,6 +547,7 @@ final class TaskList {
             flushOutbox()
             followStops(activation)
             (landed, self.listed, readAt) = (load, load, .now)
+            settleMoves(taken)
             let pending = pendingSends
             let followed = tasks.filter {
                 $0.requiresLeadAccess || Self.status($0) != .stopped || notes.value.follows($0.id) || pending.contains($0.id)
@@ -834,7 +840,7 @@ final class TaskList {
     static func deliveryUnconfirmed(_ error: Error) -> Bool {
         switch error as? NiruxCloudClient.Failure {
         case .answered(let status, _): status == 408 || status >= 500
-        case .signInAsked, .refused, .keyTaken: false
+        case .signInAsked, .refused, .turnedDown, .keyTaken: false
         case .unreadable, .notHTTP, nil: true
         }
     }

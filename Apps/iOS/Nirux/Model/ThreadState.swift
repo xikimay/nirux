@@ -7,6 +7,12 @@ struct ThreadState: Equatable {
         case message
         case direct(NiruxCloud.DirectTarget)
         case readOnly
+
+        /// The field that keeps what is written once `owner` runs the session; nil when nothing is.
+        func kept(by owner: NiruxCloud.Side, isWritten: (_ wait: String?) -> Bool) -> Self? {
+            if case .reply(let wait) = self, isWritten(wait.id) { return self }
+            return owner == .cloud && isWritten(nil) ? .message : nil
+        }
     }
 
     let activity: TaskList.Activity

@@ -31,7 +31,7 @@ To replace the token, type the new Client ID and Client Secret and click Connect
 
 - The Client ID and the Client Secret stay in your login Keychain, under "Nirux Cloud service token". Nirux never writes them to its settings, its logs, or an agent's environment. The fields never show them again; empty, Connect keeps the saved ones.
 - They go only to the server you set, with each request. Nirux doesn't follow redirects, so a token that Access refuses never reaches Access's sign-in page. It keeps no cookie or cache from an earlier answer either: each request gets in on its own token.
-- Connecting and testing send one request each, for the list of tasks. Nothing else is sent until you send a task, or turn on Show tasks in Nirux Cloud for a space, or Show all my spaces, or Let paired iPhones start sessions (below).
+- Connecting and testing send one request each, for the list of tasks. Nothing else is sent until you send a task, or turn on Show tasks in Nirux Cloud for a space, or Show all my spaces, or Let paired iPhones start sessions, or Leave a copy of each session on the server (below).
 
 ## Show the tasks of a space
 
@@ -144,6 +144,44 @@ A request waits two minutes for the Mac, then expires. The iPhone saves it befor
 A session starts as **⌘N** starts it: in a worktree of its own, or a new folder for a space without a repository, reporting to the space’s Lead if it has one. It opens behind what you are doing, in the space chosen on the iPhone.
 
 Nirux must be open and the Mac awake: Nirux asks the server every 10 seconds, in the background too, and the server drops a request after two minutes. A request starts at most one session. If Nirux quits before the start began, the request is refused. If it quits once the start had begun and no session is there at relaunch, the request ends as uncertain: check the Mac for a leftover worktree before asking again. Nirux never starts it twice. A refusal names no folder: the Mac shows why it couldn’t start.
+
+### Leave a copy of each session on the server
+
+On the Mac, open **Settings › Nirux Cloud** and turn on **Leave a copy of each session on the server**. It is off by default and shows once you share a space with a server advertising `copiesV1`. It belongs to the server set there: another server needs its own approval. The copies are for going on with a session while this Mac is closed, from an iPhone (below).
+
+At each turn’s end, each Claude session of the spaces you share leaves:
+
+- Its whole conversation, as Claude Code keeps it: your prompts, Claude’s answers, the commands it ran with their output, and the files it read, secrets included. After the first copy, only the new lines go.
+- The text files of the project’s memory folder.
+- Its code. From a repository: origin’s address, the branch, the commits origin lacks, and the files changed or added since, committed or not. From a task without a repository: its files.
+
+Files git ignores stay on the Mac, `.env` and build folders for example, unless they were committed. The files of a repository inside the code stay too. A submodule goes as the commit it is at, for the server to fetch. Nirux tells you when a copy lacks files that way. The server can read the copy: it is not end-to-end encrypted. Each copy replaces the code of the last one.
+
+Nothing leaves while Claude works. If you send a prompt while Nirux reads the copy, that copy is dropped and the next turn’s end leaves another. If the network or the server fails, Nirux tries again until the copy goes or the next turn starts. Any other failure gets one more try, then Nirux says why, once per space and reason. It can’t leave one without an origin remote, during a merge or a rebase, with a new file kept in Git LFS that isn’t on origin yet, or past 24 MB compressed for the code or for the conversation.
+
+Turned off, no new copy leaves, and one on its way stops. The last one stays on the server, also when you close the session or stop sharing its space: this version can’t remove it.
+
+A session runs in one place. Once the server says that one of its machines went on from a copy, the Mac stops its own Claude for that session, even in the middle of a turn, and leaves no more copies of it. Words you typed at Claude’s prompt stay: Claude stops when you send or delete them, and the row says so until then. Any other program running in that terminal by then is left alone, and Resume Here asks you to stop it first. The row says **On Nirux Cloud**, with **Resume Here**.
+
+Resume Here brings back the machine’s conversation and code, as below. What this Mac did after the copy the machine started from isn’t mixed in, nor lost:
+
+- In a repository, its commits, what was staged and the changed files go to a new branch, `nirux/aside/<title>-<number>`. Your branch then takes the machine’s work.
+- For a task without a repository, its files go to a folder beside the task’s, `<folder> aside <number>`.
+- What was said here goes to a conversation of its own, which `claude --resume` reopens. One you started here meanwhile, after `/clear` for example, stays as it is.
+
+Once Claude is back and has nothing else to say, the row says that this Mac’s own work is kept apart, and **Show It…** names each branch or folder and each conversation. Files that change here while the session comes back stop it: try again, and they are kept apart too. The machine’s work comes back to the branch the session was on: with another branch checked out here, Resume Here asks you to switch first and changes nothing.
+
+If the server no longer has the session, Resume Here says so and the row offers **Restart Claude**: it goes on here from this Mac’s own conversation and files, as a new session for the server.
+
+### Go on with a session while the Mac is closed
+
+On a server advertising `machinesV1` and `copiesV1`, the thread of a session whose Mac is away says when its last copy left, over the message field. **Continue on** sends the session to a machine of that server that has the same agent ready; with several, you choose. It shows only once the Mac has left a copy, and never for a Lead, which works with its Mac’s own tools.
+
+![A session whose Mac is away, with Continue on](images/iphone-continue.png)
+
+The machine goes on from that copy: the conversation, the memory and the code as they were at the end of that turn. If the Mac did more before it went away, the bar says that the rest stays on the Mac. Messages that waited for the Mac go along, in order. One that hasn’t left the iPhone holds the session back: send it again or cancel it first. What you are writing stays in the message field. The thread keeps its history, and then shows the machine’s name.
+
+The server has the last word. It refuses while the Mac answered within the last two minutes, or when a newer copy arrived meanwhile: the bar says which, and you can try again. A lost answer never moves a session twice. When the Mac is back, it stops its own Claude for that session, and Resume Here brings the session back to it, as above.
 
 ### Share live agent text from this Mac
 

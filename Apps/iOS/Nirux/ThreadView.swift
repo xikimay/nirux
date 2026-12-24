@@ -170,6 +170,7 @@ struct ThreadView: View {
     }
 
     private var waitingForMac: Bool {
+        guard task.owner == .mac else { return false }
         guard let seen = list.destination(task.id)?.seenAt,
               let at = try? Date(seen, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) else { return true }
         return (list.readAt ?? .now).timeIntervalSince(at) > 30
@@ -187,7 +188,7 @@ struct ThreadView: View {
         let retry = { if list.notes.isActive(activation) { list.retryDirect(id) } }
         switch phase {
         case .local: return .pending(cancel: cancel)
-        case .unconfirmed: return list.sendingDirect.contains(task.id) ? .pending(cancel: nil) : .uncertain
+        case .unconfirmed: return list.sendingDirect[task.id] != nil ? .pending(cancel: nil) : .uncertain
         case .cancelling:
             if case .retry(let reason) = list.directProblem(id) {
                 return .failed(reason: reason, retry: retry)

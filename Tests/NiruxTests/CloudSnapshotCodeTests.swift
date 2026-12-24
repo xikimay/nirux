@@ -150,6 +150,19 @@ final class CloudSnapshotCodeTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: root + "/ran"))
     }
 
+    func testFilesTooLongToReadAreRefused() throws {
+        // Why: git waits on this filter until the file goes, so it never ends before the deadline is looked at.
+        try git(["config", "filter.held.clean", "while test -e '\(mac)/held.txt'; do sleep 0.05; done"], at: mac)
+        try write("held.txt filter=held\n", to: ".gitattributes")
+        try write("mine\n", to: "held.txt")
+        defer { try? FileManager.default.removeItem(atPath: mac + "/held.txt") }
+        XCTAssertThrowsError(try copy(of: mac, patience: 0)) {
+            XCTAssertEqual(
+                $0.localizedDescription, "The files changed here take too long to read. Commit and push them, or leave out with .gitignore those that needn’t travel."
+            )
+        }
+    }
+
     func testABranchNamedLikeATagKeepsItsName() throws {
         try git(["switch", "--quiet", "-c", "v2"], at: mac)
         try git(["tag", "v2"], at: mac)
@@ -282,6 +295,9 @@ final class CloudSnapshotCodeTests: XCTestCase {
         for name in ["tools", "module"] {
             try git(["init", "--quiet", "--initial-branch=main", mac + "/" + name], at: root)
             try write("one\n", to: name + "/one.txt")
+            XCTAssertThrowsError(try copy(of: mac)) {
+                XCTAssertEqual($0.localizedDescription, "\(name) is a repository without a commit: commit there first, or leave it out with .gitignore.")
+            }
             try commit("inside", at: mac + "/" + name)
         }
         try git(["add", "module"], at: mac)
@@ -289,7 +305,16 @@ final class CloudSnapshotCodeTests: XCTestCase {
         try commit("its next commit", at: mac + "/module")
         try write("mine\n", to: "notes.md")
         let sent = try CloudSnapshot.take(in: mac)
-        let machine = try machine(for: copy(of: mac))
+        let code = try copy(of: mac)
+        XCTAssertEqual(code.nested, ["module", "tools"])
+        for name in ["tools", "module"] { try git(["update-ref", "refs/remotes/origin/main", "HEAD"], at: mac + "/" + name) }
+        try write("[submodule \"module\"]\n\tpath = module\n\turl = \(address)\n", to: ".gitmodules")
+        XCTAssertEqual(try copy(of: mac).nested, ["tools"], "a submodule with nothing of its own can be fetched")
+        try write("mine\n", to: "module/two.txt")
+        XCTAssertEqual(try copy(of: mac).nested, ["module", "tools"])
+        try FileManager.default.removeItem(atPath: mac + "/.gitmodules")
+        try FileManager.default.removeItem(atPath: mac + "/module/two.txt")
+        let machine = try machine(for: code)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: machine + "/tools"), [])
         try write("done\n", to: "notes.md", at: machine)
 
@@ -309,10 +334,12 @@ final class CloudSnapshotCodeTests: XCTestCase {
     // MARK: - Helpers
 
     /// Read as on a Mac whose origin is on GitHub.
-    private func copy(of folder: String, from inner: String = ".", limit: Int = NiruxCloud.maxArchiveLength) throws -> CloudSnapshot.Code {
+    private func copy(
+        of folder: String, from inner: String = ".", limit: Int = NiruxCloud.maxArchiveLength, patience: TimeInterval = 120
+    ) throws -> CloudSnapshot.Code {
         try git(["remote", "set-url", "origin", address], at: folder)
         defer { _ = try? git(["remote", "set-url", "origin", origin], at: folder) }
-        return try CloudSnapshot.code(in: folder + "/" + inner, limit: limit)
+        return try CloudSnapshot.code(in: folder + "/" + inner, limit: limit, patience: patience)
     }
 
     /// A fresh clone, brought to `code`.
