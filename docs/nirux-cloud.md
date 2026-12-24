@@ -179,7 +179,7 @@ On a server advertising `machinesV1` and `copiesV1`, the thread of a session who
 
 ![A session whose Mac is away, with Continue on](images/iphone-continue.png)
 
-The machine goes on from that copy: the conversation, the memory and the code as they were at the end of that turn. If the Mac did more before it went away, the bar says that the rest stays on the Mac. Messages that waited for the Mac go along, in order. What you are writing stays in the message field. The thread keeps its history, and then shows the machine’s name.
+The machine goes on from that copy: the conversation, the memory and the code as they were at the end of that turn. If the Mac did more before it went away, the bar says that the rest stays on the Mac. Messages that waited for the Mac go along, in order. One that hasn’t left the iPhone holds the session back: send it again or cancel it first. What you are writing stays in the message field. The thread keeps its history, and then shows the machine’s name.
 
 The server has the last word. It refuses while the Mac answered within the last two minutes, or when a newer copy arrived meanwhile: the bar says which, and you can try again. A lost answer never moves a session twice. When the Mac is back, it stops its own Claude for that session, and Resume Here brings the session back to it, as above.
 

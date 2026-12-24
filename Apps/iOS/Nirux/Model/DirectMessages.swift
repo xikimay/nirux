@@ -139,11 +139,17 @@ extension TaskList {
         }
     }
 
-    /// Why a message for `task` is still on this iPhone; nil once none is.
-    func emptyOutbox(_ task: String) async -> String? {
+    /// Whether every message that waits here for `task` left. One refused earlier waits no more.
+    func emptyOutbox(_ task: String) async -> Bool {
+        let waiting = Set(notes.value.letters.filter { $0.task == task && [.local, .cancelling].contains($0.phase) }.map(\.id))
         flushOutbox()
         await sendingDirect[task]?.value
-        return nextDirect(task).flatMap { localFailures[$0.id] }
+        return notes.value.letters.allSatisfy { letter in
+            switch letter.phase {
+            case .local, .cancelling, .failed: !waiting.contains(letter.id)
+            case .unconfirmed, .recorded: true
+            }
+        }
     }
 
     // PhoneLink can renew the token and invoke the operation again.

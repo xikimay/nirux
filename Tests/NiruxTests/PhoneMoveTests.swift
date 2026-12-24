@@ -187,12 +187,23 @@ final class PhoneMoveTests: XCTestCase {
         var moved = try await move(list)
         XCTAssertFalse(moved)
         XCTAssertNotNil(list.moves["a"]?.problem)
+        server.mode = "resume"
+        await read(list)
+        try await waitUntil("a send lost again") { list.sendingDirect.isEmpty }
+        moved = try await move(list)
+        XCTAssertFalse(moved, "held for the mode it was written for")
+        server.mode = "send"
+        await read(list)
+        try await waitUntil("a third") { list.sendingDirect.isEmpty }
+        (server.isTakingMessages, server.isRefusingMessages) = (true, true)
+        moved = try await move(list)
+        XCTAssertFalse(moved, "refused on its way out")
         XCTAssertEqual(server.asked.count, 0)
 
-        server.isTakingMessages = true
+        list.retryDirect(try XCTUnwrap(list.notes.value.letters.first).id)
+        try await waitUntil("refused again") { list.sendingDirect.isEmpty }
         moved = try await move(list)
-        XCTAssertTrue(moved)
-        XCTAssertEqual(server.messages, ["Before you go"])
+        XCTAssertTrue(moved, "the thread said so before the move")
     }
 
     func testAStopAskedOfTheMacSaysNothingOfTheMachine() async throws {
@@ -248,10 +259,11 @@ private final class MoveServer: @unchecked Sendable {
     var isMachineActive = true
     var machine = "m1"
     var isTakingMessages = true
+    var isRefusingMessages = false
+    var mode = "send"
     var startsFail = false
     var gate: Gate?
     var onContinue: (() -> Void)?
-    private(set) var messages: [String] = []
     private(set) var asked: [[String: Any]] = []
     private var runsOn: String?
     private let target = UUID()
@@ -263,7 +275,7 @@ private final class MoveServer: @unchecked Sendable {
         row["copy"] = copy.map { ["number": $0, "at": "2026-12-24T04:00:00.000Z", "complete": true] as [String: Any] }
         row["machine"] = runsOn.map { ["id": $0, "name": "Studio box", "active": true] as [String: Any] }
         let seen = Date.now.addingTimeInterval(-heard).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
-        row["directMessagesV1"] = runsOn == nil ? ["target": target.uuidString, "mode": "send", "seenAt": seen] : nil
+        row["directMessagesV1"] = runsOn == nil ? ["target": target.uuidString, "mode": mode, "seenAt": seen] : nil
         return row
     }
 
@@ -296,7 +308,7 @@ private final class MoveServer: @unchecked Sendable {
             guard isTakingMessages else { throw URLError(.networkConnectionLost) }
             let sent = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(request.httpBody)) as? [String: Any])
             let message = try XCTUnwrap(sent["message"] as? [String: Any])
-            messages.append(try XCTUnwrap(message["text"] as? String))
+            guard !isRefusingMessages else { return try reply(["error": "its words"], 422) }
             return try reply(["id": try XCTUnwrap(message["id"] as? String), "state": "queued"])
         case "continue":
             onContinue?()

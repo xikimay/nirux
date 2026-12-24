@@ -79,8 +79,8 @@ extension TaskList {
     private func ask(_ move: SessionMove, of task: String, activation: UUID) async -> SessionMove {
         var next = move
         // Why: once the session left, a message still on this iPhone would wait for its Mac.
-        if let problem = await emptyOutbox(task) {
-            next.stage = .failed(problem, at: .now)
+        guard await emptyOutbox(task) else {
+            next.stage = .failed(String(localized: "A message is still on this iPhone. Send it again or cancel it, then continue."), at: .now)
             return next
         }
         do {
