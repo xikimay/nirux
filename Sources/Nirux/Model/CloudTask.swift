@@ -8,7 +8,7 @@ struct CloudTask: Codable, Equatable {
     var id: String?
     let server: URL
     /// The Claude conversation it took along.
-    let sessionID: String
+    var sessionID: String
     /// The hidden branch on origin holding its code, when it went that way.
     let branch: String?
     var taken: CloudSnapshot.Taken

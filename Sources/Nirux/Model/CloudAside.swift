@@ -12,15 +12,19 @@ struct CloudAside: Codable, Equatable, Sendable {
 
 extension CloudTask {
     /// This task with what the Mac did since the copy kept apart, and `taken` as the Mac is now, for the machine's work to replace.
-    func settingAside(title: String, cwd: String, home: String) throws -> CloudTask {
+    /// `session`: the conversation that comes back.
+    func settingAside(for session: String, title: String, cwd: String, home: String) throws -> CloudTask {
         // Why: once the return began, what is here may already be the machine's.
         guard let departure, restoreTarget == nil else { return self }
         let left = departure.left
         let (now, code) = try left.code.head == nil
             ? CloudAside.folder(URL(fileURLWithPath: cwd).resolvingSymlinksInPath(), since: left.code)
             : CloudAside.repository(cwd, since: left.code, title: title)
-        let conversation = try CloudAside.conversation(in: Self.claudeProjectFolder(cwd: cwd, home: home), since: left.held)
+        // Why: a copy whose answer was lost may have held another conversation.
+        let held = left.held.session == session ? left.held : CloudCopy.Held(session: session, transcript: Data())
+        let conversation = try CloudAside.conversation(in: Self.claudeProjectFolder(cwd: cwd, home: home), since: held)
         var task = self
+        task.sessionID = session
         task.taken = now
         task.departure?.aside = CloudAside(code: code ?? departure.aside.code, conversation: conversation ?? departure.aside.conversation)
         return task
@@ -81,7 +85,7 @@ extension CloudAside {
         let transcript = folder.appendingPathComponent(held.session + ".jsonl")
         guard FileManager.default.fileExists(atPath: transcript.path) else { return nil }
         let said = try Data(contentsOf: transcript)
-        let goesOn = said.count >= held.bytes && Data(SHA256.hash(data: said.prefix(held.bytes))) == held.digest
+        let goesOn = said.count >= held.bytes && CloudCopy.Held(session: held.session, transcript: said.prefix(held.bytes)) == held
         var isSaid = false
         said.dropFirst(goesOn ? held.bytes : 0).forEachLine { line in
             guard !isSaid, let object = line.withUnsafeBytes(TranscriptSearch.object) else { return }

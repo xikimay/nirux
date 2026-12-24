@@ -241,6 +241,7 @@ extension NiruxShellView {
             throw error
         }
         if let holding, mail.holdEnded { box.discardHold(holding) }
+        if let copy = mail.copy, copy.hasLeft(after: task.cloudJournal?.copy.number ?? 0) { return hearDeparture(of: line) }
         if let stop = mail.stop, let turn {
             guard try await client.takeInterrupt(stop, in: id, line: line) else { return }
             // Granted once, as a message is.

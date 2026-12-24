@@ -50,7 +50,7 @@ extension NiruxCloud {
 }
 
 extension NiruxCloud {
-    /// Where a task's copies stand, as the server says when it refuses one.
+    /// Where a task's copies stand, as the server says when it refuses one and with each of the Mac's polls.
     public struct CopyState: Decodable, Equatable, Sendable {
         public enum Maker: String, Decodable, Sendable { case mac, machine }
 
@@ -59,15 +59,23 @@ extension NiruxCloud {
         /// The newest copy's, and who made it.
         public let number: Int
         public let by: Maker
-        /// How much of the conversation it holds.
-        public let transcript: Int
+        /// How much of the conversation it holds; a poll's answer doesn't say.
+        public let transcript: Int?
 
-        public init(owner: Side, number: Int, by: Maker, transcript: Int) {
+        public init(owner: Side, number: Int, by: Maker, transcript: Int? = nil) {
             self.owner = owner
             self.number = number
             self.by = by
             self.transcript = transcript
         }
+
+        /// Whether the session left a Mac whose last copy, left or fetched, is `number`: its agent stops there.
+        public func hasLeft(after number: Int) -> Bool { owner == .cloud || (by == .machine && self.number != number) }
+    }
+
+    /// The newest copy of a task's session, in the list of tasks.
+    public struct NewestCopy: Codable, Equatable, Sendable {
+        public let number: Int
     }
 
     public enum CopyReceipt: Equatable, Sendable {

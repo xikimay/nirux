@@ -139,6 +139,7 @@ extension NiruxShellView {
             tone: mark == .needsYou ? .needsYou : .neutral, action: "Resume Here",
             explanation: "It runs on \(place)\(status == "needs-you" ? ", where Claude waits for an answer in the server’s page" : ""). "
                 + "Its Claude stopped here so that only one copy runs. Resume Here brings it back; Open Nirux Cloud follows it."
+                + (online.departure == nil ? "" : " What this Mac did after the copy it went on from is then kept apart.")
         )
     }
 
@@ -345,7 +346,7 @@ extension NiruxShellView {
     /// Each step can be asked again: a failure says why on the row and
     /// keeps the task where it was.
     func resumeHere(_ task: WorkspaceState) {
-        guard var online = task.cloudTask else { return }
+        guard var online = task.cloudTask else { return showCloudAside(of: task) }
         guard cloudMoves[task.id] == nil else { return showToast("This task is already coming back.") }
         let workerID = cloudWorkerID(of: task, online: online)
         let candidates = task.openColumns.filter { $0.agentUUID == workerID }
@@ -387,18 +388,27 @@ extension NiruxShellView {
                 }
                 guard let id = online.id else { throw Self.unconfirmedImport }
                 let original = online.taken
-                if online.restoreTarget == nil {
+                if online.restoreTarget == nil, online.departure == nil {
                     guard try await Self.detached({ try CloudSnapshot.isUnchanged(since: original, in: cwd) }) else { throw CloudSnapshot.changedHere }
                 }
                 try await client.request(id, side: .mac)
                 task.cloudTask?.returning = true
                 saveState()
-                try await waitForHandBack(task, id: id, client: client)
+                let held = try await waitForHandBack(task, id: id, client: client)
                 step(task, "bringing back its conversation and files")
-                guard let session = try await client.session(id, side: .mac) else {
+                guard let session = try await client.session(id, side: .mac, asCopy: online.departure != nil) else {
                     throw CloudTask.Failure("The server holds no conversation for this task.")
                 }
-                guard session.id == online.sessionID else { throw CloudTask.Failure("The server returned a different Claude conversation.") }
+                if online.departure == nil {
+                    guard session.id == online.sessionID else { throw CloudTask.Failure("The server returned a different Claude conversation.") }
+                } else {
+                    guard held.copy != nil else { throw CloudTask.Failure("The server didn’t say which copy it gave back.") }
+                    step(task, "keeping this Mac’s work apart")
+                    let (left, title) = (online, task.title)
+                    online = try await Self.detached { try left.settingAside(for: session.id, title: title, cwd: cwd, home: home) }
+                    online.returning = true
+                    try record(online, for: task)
+                }
                 let restoring = online
                 let plan = try await Self.detached { try CloudReturn(session: session, online: restoring, cwd: cwd, home: home) }
                 defer { plan.discard() }
@@ -408,6 +418,7 @@ extension NiruxShellView {
                 try await Self.detached { try plan.apply() }
                 online.phase = .local
                 online.returning = false
+                if online.departure != nil, let copy = held.copy { task.cloudJournal?.copy = .init(number: copy.number, left: plan.left) }
                 try record(online, for: task)
                 step(task, "restarting Claude")
                 guard try await restartOwnedTask(task, online: online, column: column, uuid: uuid) else {
@@ -427,7 +438,7 @@ extension NiruxShellView {
     /// Waits until the server hands the task over, saying on the row what
     /// its runner does meanwhile; past `CloudReturnWait`'s bounds it gives
     /// up and says why (asking again is safe).
-    private func waitForHandBack(_ task: WorkspaceState, id: String, client: NiruxCloudClient) async throws {
+    private func waitForHandBack(_ task: WorkspaceState, id: String, client: NiruxCloudClient) async throws -> NiruxCloud.TaskSummary {
         let start = Date()
         var seen: (status: String?, since: Date)?
         while true {
@@ -435,7 +446,7 @@ extension NiruxShellView {
                 throw CloudTask.Failure("The server no longer has this task.")
             }
             cloudStatuses[id] = held
-            if held.owner == .mac { return }
+            if held.owner == .mac { return held }
             let now = Date()
             if seen == nil || seen?.status != held.status { seen = (held.status, now) }
             let unchanged = now.timeIntervalSince(seen?.since ?? now)
@@ -568,6 +579,90 @@ extension NiruxShellView {
         }
     }
 
+    // MARK: - A session a machine went on with
+
+    /// Stops `task`'s Claude: its session goes on on the server, from a copy this Mac left there. A heartbeat tries again what
+    /// couldn't be done yet.
+    func followDeparture(of task: WorkspaceState, snapshot: ProcessSnapshot) {
+        guard cloudMoves[task.id] == nil, !resumingTasks.contains(task.id), !task.isInactive,
+              let journal = task.cloudJournal, let left = journal.copy.oldest else { return }
+        var online = CloudTask(
+            id: journal.line.taskID, server: journal.server, sessionID: left.held.session, branch: nil, taken: left.code, memorySent: left.notes,
+            departure: .init(left: left)
+        )
+        let ran = cloudWorkerID(of: task, online: online)
+        guard let column = task.openColumns.first(where: { $0.agentUUID == ran && ran != nil }) ?? taskWorker(task, snapshot: snapshot),
+              let uuid = column.agentUUID, let pty = column.pty, !column.isRestartingShell,
+              case let agent = column.runningOrDeferredAgent(snapshot: snapshot), agent == nil || agent == .claude else { return }
+        let key = journal.line.key
+        let front = pty.foregroundProcess(snapshot: snapshot), typed = pty.taskResumeDraft
+        // Why: words at the prompt are the user's (`cloudCopyLine` says they keep Claude); keys that left none are not.
+        guard agent == nil || typed == nil || front.map({ pty.promptShows(nil, of: $0) }) == true else { return }
+        online.workerID = uuid
+        let worker = CloudWorker(
+            column: column, uuid: uuid, foreground: front?.instance, sessionID: online.sessionID, transcript: URL(fileURLWithPath: "/")
+        )
+        cloudMoves[task.id] = CloudMove(direction: .sending(journal.server), step: "stopping Claude here")
+        updateSidebar()
+        Task { [self] in
+            defer {
+                cloudMoves.removeValue(forKey: task.id)
+                updateSidebar()
+            }
+            do {
+                try record(online, for: task)
+                // Why: without its Claude, whatever else runs in that terminal is the user's.
+                if agent != nil {
+                    guard await restartWorker(worker, of: task, running: Self.onlineNotice(journal.server), pastKeys: typed) else {
+                        return try record(nil, for: task)
+                    }
+                }
+                sessionResume.forgetLaunch(in: column)
+                sessionLedger.closeSessions(ofWorker: uuid, at: Date().timeIntervalSince1970)
+                task.cloudJournal = task.cloudJournal?.handedOver
+                leaveCloudLine(key)
+                saveState()
+                tell("\(key) \(journal.copy.number)", of: key, in: task, "“\(task.title)” goes on on Nirux Cloud: its Claude stopped here. Resume Here, on its row, brings it back.")
+                refreshCloudStatuses()
+            } catch {
+                showToast("Couldn’t stop “\(task.title)” here: \(error.localizedDescription)", tone: .error)
+            }
+        }
+    }
+
+    /// While words typed here keep the Claude of a session that went on elsewhere, then until the user saw where what this Mac did
+    /// meanwhile is.
+    func cloudCopyLine(_ task: WorkspaceState) -> SidebarCloudLine? {
+        guard let journal = task.cloudJournal else { return nil }
+        let place = CloudSettingsPane.name(journal.server)
+        if cloudJournalCenter.copies.departed.contains(journal.line.key) {
+            return SidebarCloudLine(
+                mark: .needsYou, place: place, headline: "Goes on on Nirux Cloud", detail: "Claude stops here once its prompt is empty", tone: .needsYou
+            )
+        }
+        guard task.cloudAside != nil else { return nil }
+        return SidebarCloudLine(mark: .idle, place: place, headline: "Back here", detail: "this Mac’s own work is kept apart", action: "Show It…")
+    }
+
+    private func showCloudAside(of task: WorkspaceState) {
+        guard let aside = task.cloudAside else { return }
+        let code = aside.code.map { $0.hasPrefix("/") ? "Its files: the folder \($0.tildePath(home: sideEffects.homeDirectory()))" : "Its code: the branch \($0)" }
+        let conversation = aside.conversation.map { "Its conversation: claude --resume \($0)" }
+        let kept = [code, conversation].compactMap { $0 }.joined(separator: "\n")
+        let alert = NSAlert()
+        alert.messageText = "This Mac’s own work in “\(task.title)” is kept apart"
+        alert.informativeText = "The session goes on from the work done on Nirux Cloud. What this Mac did meanwhile:\n\n" + kept
+        alert.addButton(withTitle: "Done")
+        alert.addButton(withTitle: "Copy")
+        if runModal(alert) == .alertSecondButtonReturn {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(kept, forType: .string)
+        }
+        task.cloudAside = nil
+        saveState()
+        updateSidebar()
+    }
+
     // MARK: - Steps
 
     /// Names what leaves the Mac, how big, and where, before anything does.
@@ -694,6 +789,7 @@ extension NiruxShellView {
         if let cleanup = CloudBranchCleanup(task: online, cwd: task.cwd), !pendingCloudCleanups.contains(cleanup) {
             pendingCloudCleanups.append(cleanup)
         }
+        if let aside = online.departure?.aside, aside != CloudAside() { task.cloudAside = aside }
         try record(nil, for: task)
         retryCloudCleanups()
         if online.transport == .repository {
@@ -734,8 +830,10 @@ extension NiruxShellView {
 
     /// Restarts the worker's terminal with `command`, unless something was
     /// typed into it meanwhile; true once no agent runs in it any more, or,
-    /// `starting`, once `command` starts: nothing else may still run there.
-    private func restartWorker(_ worker: CloudWorker, of task: WorkspaceState, running command: String, starting: Bool = false) async -> Bool {
+    /// `starting`, once `command` starts: nothing else may still run there. `pastKeys`: the last keys known to have left no words.
+    private func restartWorker(
+        _ worker: CloudWorker, of task: WorkspaceState, running command: String, starting: Bool = false, pastKeys: TimeInterval? = nil
+    ) async -> Bool {
         guard !worker.column.isRestartingShell, !worker.column.isClosing else { return false }
         return await withCheckedContinuation { continuation in
             let answer = CloudAnswer(continuation)
@@ -743,7 +841,7 @@ extension NiruxShellView {
                 guard task.openColumns.contains(where: { $0 === worker.column }), worker.column.agentUUID == worker.uuid,
                       !task.isClosing, !worker.column.isClosing,
                       let pty = worker.column.pty, pty.foregroundProcess(snapshot: ProcessSnapshot())?.instance == worker.foreground,
-                      pty.taskResumeDraft == nil
+                      pty.taskResumeDraft.map({ $0 == pastKeys }) ?? true
                 else { return answer.give(false) }
                 worker.column.setLaunch(directory: task.cwd, environment: task.terminalEnvironment(agentUUID: worker.uuid))
                 return true

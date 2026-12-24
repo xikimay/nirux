@@ -90,6 +90,8 @@ extension NiruxCloud {
         public let head: DirectMessage?
         public let stop: Stop?
         public let holdEnded: Bool
+        /// Read before anything else: the session may have left this Mac.
+        public var copy: CopyState?
     }
 
     /// What became of a Stop asked from a phone.
@@ -136,6 +138,7 @@ extension NiruxCloudClient {
         let interrupt: NiruxCloud.DirectMail.Stop?
         let retired: Bool?
         let receipt: Receipt?
+        let copy: NiruxCloud.CopyState?
     }
 
     private struct MailResponse: Decodable {
@@ -199,7 +202,7 @@ extension NiruxCloudClient {
         guard reply.head.map({ $0.matches(capability) && $0.valid }) ?? true else { throw Failure.unreadable("invalid message for this conversation") }
         guard reply.interrupt.map({ $0.turn == turn }) ?? true else { throw Failure.unreadable("a Stop of another turn") }
         let holdEnded = holding != nil && (reply.retired == true || reply.receipt?.id == holding)
-        return .init(head: reply.head, stop: reply.interrupt, holdEnded: holdEnded)
+        return .init(head: reply.head, stop: reply.interrupt, holdEnded: holdEnded, copy: reply.copy)
     }
 
     public func takeDirect(_ message: NiruxCloud.DirectMessage, in task: String, line: UUID) async throws -> Bool {

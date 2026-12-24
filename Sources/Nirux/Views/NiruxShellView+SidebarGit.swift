@@ -309,7 +309,7 @@ extension NiruxShellView {
     ) -> WorkspaceInfo {
         let workspace = workspaces[index]
         // The Board reads the status line: there too, the cloud says where the task is.
-        let cloud = cloudLine(workspace) ?? cloudAnswerWait(workspace, snapshot: snapshot)
+        let cloud = cloudLine(workspace) ?? cloudAnswerWait(workspace, snapshot: snapshot) ?? cloudCopyLine(workspace)
         if let wait = workspace.waitingStart, let start = wait.pendingStart, let state = wait.waitingState {
             workspace.columns.first?.waitingTask?.configure(.init(state: state, repository: start.repository, description: start.description))
         }

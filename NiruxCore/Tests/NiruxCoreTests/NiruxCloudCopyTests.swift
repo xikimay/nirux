@@ -62,6 +62,32 @@ struct NiruxCloudCopyTests {
         await #expect(throws: NiruxCloudClient.Failure.self) { try await back(#"{"kind":"disk"}"#) }
     }
 
+    @Test(arguments: [
+        ("mac", 2, "mac", false), ("cloud", 2, "mac", true), ("mac", 3, "machine", true), ("mac", 2, "machine", false), ("mac", 3, "mac", false)
+    ])
+    func aPollSaysWhetherTheSessionLeftTheMac(owner: String, number: Int, by: String, left: Bool) async throws {
+        let client = NiruxCloudClient(server: URL(string: "https://nirux.example.com")!, token: .init(clientID: "id", clientSecret: "secret")) {
+            (Data(#"{"copy":{"owner":"\#(owner)","number":\#(number),"by":"\#(by)"}}"#.utf8),
+             HTTPURLResponse(url: $0.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        #expect(try await client.directMail("task_7", line: UUID(), offering: nil).copy?.hasLeft(after: 2) == left)
+    }
+
+    @Test(arguments: [(#"{"number":4,"at":"2026-12-24T04:00:00.000Z","complete":true}"#, 4), ("7", nil)])
+    func aTaskListedNamesItsNewestCopy(copy: String, number: Int?) throws {
+        let json = #"{"id":"task_7","title":"T","owner":"mac","wanted":"mac","copy":\#(copy)}"#
+        #expect(try JSONDecoder().decode(NiruxCloud.TaskSummary.self, from: Data(json.utf8)).copy?.number == number)
+    }
+
+    @Test func aLineHandedOverWritesNothingAndReadsItsJournalAgainOnceBack() {
+        let line = NiruxCloudLineTests.line().after(.started(taskID: "task_7")).after(.agent(.said("Done")))
+        #expect(!line.kept.isEmpty)
+        for line in [line.handedOver, line.after(.lost).handedOver] {
+            #expect(line.step == .launch && line.taskID == "task_7" && line.kept.isEmpty)
+            #expect(line.after(.launched(keys: UUID())).step == .resume)
+        }
+    }
+
     @Test func aLineIsSettledOnceItReadBackWhatItWrote() throws {
         var line = NiruxCloudLineTests.line().after(.started(taskID: "task_7"))
         #expect(line.settled == 0)

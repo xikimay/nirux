@@ -178,6 +178,7 @@ extension NiruxShellView {
         }
         workspace.mergeWaits = waits
         workspace.cloudTask = persistedWS.cloudTask
+        workspace.cloudAside = persistedWS.cloudAside
         // Its keys drawn as it is read back, before anything it keeps.
         workspace.cloudJournal = isLead || persistedWS.cloudJournal?.leadGeneration != nil ? nil : persistedWS.cloudJournal?.relaunched
         for persistedColumn in persistedWS.columns where !waiting {
@@ -540,7 +541,8 @@ extension NiruxShellView {
             readOnly: workspace.readOnly,
             effort: workspace.effort,
             cloudTask: workspace.cloudTask,
-            cloudJournal: workspace.isLead || workspace.cloudJournal?.leadGeneration != nil ? nil : workspace.cloudJournal)
+            cloudJournal: workspace.isLead || workspace.cloudJournal?.leadGeneration != nil ? nil : workspace.cloudJournal,
+            cloudAside: workspace.cloudAside)
     }
 
     private func persistedColumns(of workspace: WorkspaceState, snapshot: ProcessSnapshot) -> [PersistedColumn] {

@@ -154,6 +154,7 @@ extension NiruxShellView {
         let shares = cloudJournalCenter.leads
         settleLeadWithdrawals(now: now)
         syncCloudStartsLeft(now: now)
+        showCloudCopyNotice()
         let shown = workspaces.filter { showsInCloud($0) == true }
         // Unknown while the state can't be read: nothing moves.
         guard let server = shown.isEmpty && shares.active.isEmpty && !needsCloudPresence && !needsCloudStarts ? .some(nil) : cloudJournalServer(now: now) else { return }
@@ -178,7 +179,7 @@ extension NiruxShellView {
             if journal.pendingPaste != nil, journal.ownerExited(in: snapshot) {
                 workspace.cloudJournal?.pendingPaste = nil
             }
-            guard let isShown = showsInCloud(workspace) else { continue }
+            guard let isShown = showsInCloud(workspace), workspace.cloudTask?.departure == nil else { continue }
             withdrawHanded(in: workspace, journal: journal)
             let isLeftOut = journal.agent == .agy && (cloudJournalCenter.protocols[journal.server] != nil
                 && !cloudJournalCenter.agyServers.contains(journal.server) || hasLeftAgy(workspace, snapshot: snapshot))
@@ -208,8 +209,11 @@ extension NiruxShellView {
         let takesSpaces = cloudJournalCenter.protocols[server].map { $0 >= 3 } ?? false
         let takesRoles = (cloudJournalCenter.protocols[server] ?? 0) >= NiruxCloud.Role.firstProtocol
         let takesSteps = takesCloudSteps(server)
-        showCloudCopyNotice()
         for workspace in shown {
+            if let journal = workspace.cloudJournal, hasDeparted(journal, client: client, now: now) {
+                followDeparture(of: workspace, snapshot: snapshot)
+                continue
+            }
             guard let agent = cloudAgent(in: workspace, snapshot: snapshot) else { continue }
             if case .stopped = agent, awaitsLaunch(workspace, snapshot: snapshot, now: now) { continue }
             let started: NiruxCloud.Agent
@@ -500,13 +504,18 @@ extension NiruxShellView {
             return
         }
         workspace.cloudJournal = nil
-        if let box = cloudJournalCenter.mail[journal.line.key] { takeBack(in: box) }
-        cloudJournalCenter.stepReaders[journal.line.key] = nil
-        cloudJournalCenter.workers[journal.line.key] = nil
-        cloudJournalCenter.pictures[journal.line.key] = nil
-        cloudJournalCenter.copies.forget(journal.line.key)
+        leaveCloudLine(journal.line.key)
         journal.retiredAt = Date()
         cloudJournalCenter.retiring.append(journal)
+    }
+
+    /// What this run kept for the line `key`, which no agent here speaks on any more.
+    func leaveCloudLine(_ key: UUID) {
+        if let box = cloudJournalCenter.mail[key] { takeBack(in: box) }
+        cloudJournalCenter.stepReaders[key] = nil
+        cloudJournalCenter.workers[key] = nil
+        cloudJournalCenter.pictures[key] = nil
+        cloudJournalCenter.copies.forget(key)
     }
 
     func settleLeadWithdrawals(now: Date) {

@@ -26,6 +26,7 @@ public enum NiruxCloud {
         public var leadConversationV1: LeadConversation?
         /// Nil while nothing can be stopped from a phone.
         public var directInterruptV1: DirectTurn?
+        public var copy: NewestCopy?
 
         public var requiresLeadAccess: Bool { role?.kind == .lead || leadConversationV1 != nil }
 
@@ -214,7 +215,8 @@ extension NiruxCloud.TaskSummary {
             space: try? container.decodeIfPresent(NiruxCloud.Space.self, forKey: .space),
             role: try? container.decodeIfPresent(NiruxCloud.Role.self, forKey: .role),
             directMessagesV1: direct, leadConversationV1: lead,
-            directInterruptV1: try? container.decodeIfPresent(NiruxCloud.DirectTurn.self, forKey: .directInterruptV1)
+            directInterruptV1: try? container.decodeIfPresent(NiruxCloud.DirectTurn.self, forKey: .directInterruptV1),
+            copy: try? container.decodeIfPresent(NiruxCloud.NewestCopy.self, forKey: .copy)
         )
     }
 }
