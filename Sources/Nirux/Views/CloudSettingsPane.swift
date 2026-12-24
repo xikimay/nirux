@@ -160,15 +160,21 @@ final class CloudSettingsPane: NSObject {
                 return keychainFailed(error, "save")
             }
         }
-        let leftBehind = previous.flatMap { $0 != server && tasksOnline($0) == 0 && countCopies($0).held == 0 && !forget($0) ? $0 : nil }
+        let former = previous.flatMap { $0 != server && tasksOnline($0) == 0 ? $0 : nil }
+        let note = former.map { former in
+            let name = Self.name(former)
+            guard countCopies(former).held == 0 else {
+                devices?.forget(former)
+                return "The Keychain keeps the token of \(name) until your sessions’ copies there are removed. "
+            }
+            return forget(former) ? "" : "The Keychain kept the token of \(name): delete “Nirux Cloud service token” for it in Keychain Access. "
+        } ?? ""
         addressField.stringValue = server.absoluteString
         clientIDField.stringValue = ""
         clientSecretField.stringValue = ""
         showControls()
         devices?.serverChanged()
-        startCheck(server, token, note: leftBehind.map {
-            "The Keychain kept the token of \(Self.name($0)): delete “Nirux Cloud service token” for it in Keychain Access. "
-        } ?? "", failure: "Saved, but ")
+        startCheck(server, token, note: note, failure: "Saved, but ")
     }
 
     /// Forgets the address, then deletes its token, once the user says so.

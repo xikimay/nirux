@@ -201,8 +201,11 @@ extension NiruxShellView {
     }
 
     /// Whether the server may hold a copy of `journal`'s session that has to go: its switch is off, or the session left the server's page.
+    /// A session that runs there keeps the copy it started from.
     func mustRemoveCopy(of journal: CloudJournal) -> Bool {
-        journal.copy.oldest != nil && journal.line.taskID != nil && (journal.retiredAt != nil || cloudJournalCenter.copies.server != journal.server)
+        guard journal.copy.oldest != nil, journal.line.taskID != nil else { return false }
+        return journal.retiredAt != nil
+            || cloudJournalCenter.copies.server != journal.server && cloudTask(holding: journal.line.key).map(cloudHolds) != true
     }
 
     /// How many `server` may hold, and how many of them have to go.
@@ -217,12 +220,16 @@ extension NiruxShellView {
         guard mustRemoveCopy(of: journal), let taskID = journal.line.taskID, copies.leaving?.key != key,
               last?.isAsking != true, last?.next ?? now <= now else { return }
         copies.removals[key] = .init(next: nil, failures: last?.failures ?? 0)
+        // Why: with its answer lost and the switch on again, this turn's copy has to go again.
+        var asked = journal
+        asked.copy.turn = nil
+        updateCloudJournal(asked)
         Task { [weak self] in
             var isSettled = false
             do {
                 isSettled = self?.settleRemoval(try await client.removeCopy(journal.copy.number, of: taskID), of: key) ?? true
             } catch NiruxCloudClient.Failure.answered(status: 404, _?) {
-                // Why: the server forgot the whole task.
+                // Why: the server forgot the whole task. Without the route, it would give no reason.
                 isSettled = self?.settleRemoval(.taken(number: 0), of: key) ?? true
             } catch {
                 _ = self?.noteTurnedDown(error, sentWith: client.token, to: client.server)
@@ -250,8 +257,19 @@ extension NiruxShellView {
         }
         updateCloudJournal(journal)
         saveState()
+        forgetTokenOfFormerServer(journal.server)
         NotificationCenter.default.post(name: .cloudCopiesAvailabilityDidChange, object: cloudJournalCenter.copies)
         return journal.copy.oldest == nil || journal.copy.number != number
+    }
+
+    /// Settings › Nirux Cloud kept it to have the copies removed.
+    private func forgetTokenOfFormerServer(_ server: URL) {
+        guard server != Self.currentCloudServer(), cloudCopies(on: server).held == 0, cloudTaskCount(on: server) == 0 else { return }
+        do {
+            try sideEffects.forgetCloudToken(server)
+        } catch {
+            Self.cloudJournalLogger.error("a former server's token kept: \(error.localizedDescription, privacy: .private)")
+        }
     }
 
     private func putOffCopy(of key: UUID, at end: TimeInterval, afterOutage: Bool = true, hasFailed: Bool = false) {

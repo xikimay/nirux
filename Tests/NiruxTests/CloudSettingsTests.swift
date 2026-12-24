@@ -303,6 +303,7 @@ final class CloudSettingsTests: XCTestCase {
         type(other.absoluteString, token, in: pane)
         pane.connect()
         XCTAssertTrue(keychain.hasToken(for: server), "needed to ask again")
+        XCTAssertTrue(pane.statusLabel.stringValue.hasPrefix("The Keychain keeps the token of nirux.example.com until your sessions’ copies there are removed."))
 
         held = (0, 0)
         refresh()
