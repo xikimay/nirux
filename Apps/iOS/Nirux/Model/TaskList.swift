@@ -65,6 +65,8 @@ final class TaskList {
     var starts = SessionStarts()
     /// The last Stop asked from here, by task.
     var stops: [String: AgentStop] = [:]
+    /// The last one asked from here, by task.
+    var moves: [String: SessionMove] = [:]
     var outcomes: [UUID: StopOutcome] = [:]
     @ObservationIgnored var outcomeStays = Duration.seconds(6)
     @ObservationIgnored var deliveringStops: Set<UUID> = []
@@ -466,6 +468,7 @@ final class TaskList {
         journals = [:]
         digests = [:]
         stops = [:]
+        moves = [:]
         outcomes = [:]
         notes.finishSaving()
     }
@@ -482,6 +485,7 @@ final class TaskList {
         journals = [:]
         digests = [:]
         stops = [:]
+        moves = [:]
         outcomes = [:]
         permissionConflicts = []
         messageAttempts = [:]

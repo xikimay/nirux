@@ -170,6 +170,7 @@ struct ThreadView: View {
     }
 
     private var waitingForMac: Bool {
+        guard task.owner == .mac else { return false }
         guard let seen = list.destination(task.id)?.seenAt,
               let at = try? Date(seen, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) else { return true }
         return (list.readAt ?? .now).timeIntervalSince(at) > 30

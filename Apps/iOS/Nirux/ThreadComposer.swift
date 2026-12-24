@@ -13,6 +13,7 @@ struct ThreadComposer<Picker: View>: View {
     var navigation: ThreadNavigation?
     var notice: String?
     var stop: StopBar?
+    var move: MoveBar?
     let note: String?
     @Binding var draft: String
     @Binding var photos: ReplyPhotos
@@ -32,10 +33,11 @@ struct ThreadComposer<Picker: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             stop.transition(.opacity)
+            move.transition(.opacity)
             feedback
             if state.input == .readOnly || state.dialogOnMac {
                 HStack {
-                    if !state.dialogOnMac || stop?.state != .refused(.question) { availability }
+                    if move == nil, !state.dialogOnMac || stop?.state != .refused(.question) { availability }
                     Spacer(minLength: 0)
                     jumpToLatest
                 }

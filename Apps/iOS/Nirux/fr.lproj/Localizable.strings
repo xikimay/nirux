@@ -387,6 +387,16 @@
 "The agent isn’t at the front of its terminal." = "L’agent n’est pas au premier plan de son terminal.";
 "Your Mac didn’t answer within 30 seconds." = "Ton Mac n’a pas répondu en 30 secondes.";
 "Check on your Mac." = "Vérifie sur le Mac.";
+"Your Mac is away" = "Ton Mac est absent";
+"Its last copy: %@." = "Sa dernière copie : %@.";
+"Its last copy: %@. What came after stays on your Mac." = "Sa dernière copie : %@. Ce qui a suivi reste sur ton Mac.";
+"Going to %@…" = "En route vers %@…";
+"Not continued yet" = "Pas encore repris";
+"Your Mac answered a moment ago. Try again in two minutes." = "Ton Mac vient de répondre. Réessaie dans deux minutes.";
+"Your Mac left a newer copy. Try again to go on from it." = "Ton Mac a laissé une copie plus récente. Réessaie pour repartir d’elle.";
+"Continue on %@" = "Reprendre sur %@";
+"Continue on…" = "Reprendre sur…";
+"Messages waiting for your Mac go along. On your Mac, Resume Here brings the session back." = "Les messages qui attendent ton Mac partent avec. Sur ton Mac, Resume Here ramène la session.";
 
 "Cancel" = "Annuler";
 "Done" = "OK";

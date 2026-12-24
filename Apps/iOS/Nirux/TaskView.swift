@@ -102,7 +102,9 @@ struct TaskView: View {
             }
         }
         .onChange(of: selection, initial: true) { list.remember(selection, in: task.id) }
-        .modifier(StopMotion(bar: stopBar))
+        .modifier(BarMotion(shown: stopBar.map(\.state)))
+        .modifier(BarMotion(shown: moveBar.map(\.move)))
+        .onChange(of: task.owner) { selection = nil }
         .task(id: live.workSequence) { await readTurn() }
         .navigationTitle(task.space?.name ?? task.title)
         .navigationBarTitleDisplayMode(.inline)
@@ -366,7 +368,7 @@ struct TaskView: View {
         else { action = .send(submit) }
         return ThreadComposer(
             state: state, destination: [task.space?.name, task.title, task.role == nil ? task.agentName : nil].compactMap { $0 }.joined(separator: " · "),
-            leadReadOnly: leadReadOnly, navigation: navigation, notice: sending ? nil : notice, stop: stopBar,
+            leadReadOnly: leadReadOnly, navigation: navigation, notice: sending ? nil : notice, stop: stopBar, move: moveBar,
             note: problems.isEmpty ? nil : problems.joined(separator: "\n"),
             draft: draft, photos: pictures,
             choose: {
@@ -389,6 +391,12 @@ struct TaskView: View {
         await Task { await list.load() }.value
         try? await Task.sleep(for: .seconds(2))
         if !Task.isCancelled { await Task { await list.load() }.value }
+    }
+
+    private var moveBar: MoveBar? {
+        list.moveOffer(task).map { offer in
+            MoveBar(offer: offer, move: list.moves[task.id]) { machine in Task { await list.move(task, to: machine) } }
+        }
     }
 
     private var stopBar: StopBar? {
