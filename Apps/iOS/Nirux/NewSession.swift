@@ -71,16 +71,22 @@ struct NewSession: View {
     // MARK: - Writing
 
     @ViewBuilder private func notices(_ start: PhoneStart) -> some View {
-        let outcome = list.starts.problem.map { Text($0) } ?? start.receipt.flatMap { ended($0, on: macName(start.request?.source)) }
+        let outcome = list.starts.problem.map { Text($0) } ?? start.receipt.flatMap { ended($0, on: hostName(start.request)) }
         Section {
             if let outcome { notice(outcome, "exclamationmark.triangle", warns: true) }
             if let failure = list.starts.failure {
                 notice(Text(failure), "wifi.exclamationmark", warns: true)
             } else if let listing = list.starts.listing {
-                let obstacles = listing.obstacles(to: start.destination)
-                ForEach(obstacles, id: \.self, content: obstacle)
-                if obstacles.isEmpty, start.destination != nil, list.startOption() == nil {
-                    notice(Text("What you picked is no longer offered. Choose again."), "arrow.triangle.branch", warns: true)
+                let choice = list.startChoice(), picked = choice?.destination ?? start.destination
+                let obstacles = listing.obstacles(to: picked)
+                ForEach(obstacles, id: \.self) { obstacle($0, choice != nil) }
+                if obstacles.isEmpty, let picked, list.startOption() == nil {
+                    if let option = choice?.option, let host = option.host(of: picked), let place = option.space.places.first(where: { $0.id == picked.place }), !host.places.contains(place) {
+                        notice(Text("\(place.name) is only on \(option.mac): \(host.name) has no address to copy it from. Choose another repository, or a new folder."),
+                               "arrow.triangle.branch")
+                    } else {
+                        notice(Text("What you picked is no longer offered. Choose again."), "arrow.triangle.branch", warns: true)
+                    }
                 }
             } else {
                 ProgressView().frame(maxWidth: .infinity)
@@ -98,18 +104,25 @@ struct NewSession: View {
         }
     }
 
-    @ViewBuilder private func obstacle(_ obstacle: NiruxCloud.StartListing.Obstacle) -> some View {
+    /// `elsewhere`: the space can still start one on a machine.
+    @ViewBuilder private func obstacle(_ obstacle: NiruxCloud.StartListing.Obstacle, _ elsewhere: Bool) -> some View {
         switch obstacle {
         case .noMac:
             notice(Text("No Mac has said it can start sessions. Update and open Nirux on your Mac, then turn on “Let paired iPhones start sessions” in Settings › Nirux Cloud."),
                    "laptopcomputer.slash")
         case .off(let mac):
             notice(Text("Starting sessions is off on \(mac). On that Mac, turn on “Let paired iPhones start sessions” in Settings › Nirux Cloud."), "switch.2")
+        case .away(let mac) where elsewhere:
+            notice(Text("\(mac) can’t be reached. Choose where to run the session, or wake the Mac. Your request stays on this iPhone."), "laptopcomputer.slash")
         case .away(let mac):
             notice(Text("\(mac) can’t be reached. Wake it and open Nirux, then press Start. Your request stays on this iPhone."), "laptopcomputer.slash")
         case .nothingShared(let mac):
             notice(Text("\(mac) has no space where a session can start. On that Mac, turn on “Show tasks in Nirux Cloud” in Space Settings › Defaults, and check that Claude or Codex is installed."),
                    "square.stack.3d.up.slash")
+        case .machineAway(let name):
+            notice(Text("\(name) can’t be reached. Check that it is on."), "server.rack")
+        case .noAgent(let machine, let why):
+            notice(why.map { Text("No agent is ready on \(machine). \($0)") } ?? Text("No agent is ready on \(machine)."), "server.rack")
         }
     }
 
@@ -123,42 +136,66 @@ struct NewSession: View {
     @ViewBuilder private var destination: some View {
         let options = list.starts.listing?.options ?? []
         if !options.isEmpty {
-            let option = list.startOption()
-            let picked = option?.destination(keeping: list.start?.destination)
+            let choice = list.startChoice()
+            let option = choice?.option, picked = choice?.destination ?? list.start?.destination
+            let host = picked.flatMap { option?.host(of: $0) }
             let manyMacs = Set(options.map(\.source)).count > 1
             Section {
-                Picker("Space", selection: Binding(get: { option?.id }, set: { id in
-                    let chosen = options.first { $0.id == id }
-                    list.notes.value.start?.destination = chosen?.destination(keeping: picked)
-                })) {
-                    if option == nil { Text("Choose").tag(NiruxCloud.StartListing.Option.ID?.none) }
-                    ForEach(options) { Text(manyMacs ? "\($0.space.name) · \($0.mac)" : $0.space.name).tag(Optional($0.id)) }
+                picker("Space", options.map(\.id), picked: option?.id, always: true) { id in
+                    options.first { $0.id == id }.map { manyMacs ? "\($0.space.name) · \($0.mac)" : $0.space.name } ?? ""
+                } pick: { id in
+                    list.notes.value.start?.destination = options.first { $0.id == id }?.destination(keeping: picked)
                 }
                 if let option, let picked {
-                    if option.space.places.count > 1 {
-                        Picker("Repository", selection: choice(picked, \.place)) {
-                            ForEach(option.space.places, id: \.id) { Text($0.name).tag(Optional($0.id)) }
-                        }
+                    picker("Runs on", option.hosts.map(\.id), picked: host?.id) { id in option.hosts.first { $0.id == id }?.name ?? "" } pick: {
+                        list.notes.value.start?.destination = option.destination(keeping: picked.with(\.machine, $0.machine))
                     }
-                    if option.space.agents.count > 1 {
-                        Picker("Agent", selection: choice(picked, \.agent)) {
-                            ForEach(option.space.agents, id: \.self) { Text($0.name).tag($0) }
+                    if let host {
+                        picker("Repository", host.places.map { $0.id } + (host.takesNewFolder ? [nil] : []), picked: picked.place) { id in
+                            host.places.first { $0.id == id }?.name ?? String(localized: "New Folder")
+                        } pick: { list.notes.value.start?.destination = picked.with(\.place, $0) }
+                        picker("Agent", host.agents, picked: picked.agent, always: Set(option.hosts.flatMap(\.agents)).count > 1) { $0.name } pick: {
+                            list.notes.value.start?.destination = picked.with(\.agent, $0)
                         }
                     }
                 }
             } footer: {
-                if let option { Text("Runs on \(option.mac), with the permissions sessions have there.") }
+                if let option, let host, let picked { footer(option, host, picked) }
             }
             .listRowBackground(RowPane())
         }
     }
 
-    private func choice<Value>(_ picked: PhoneStart.Destination, _ path: WritableKeyPath<PhoneStart.Destination, Value>) -> Binding<Value> {
-        Binding(get: { picked[keyPath: path] }, set: { value in
-            var changed = picked
-            changed[keyPath: path] = value
-            list.notes.value.start?.destination = changed
-        })
+    /// Hidden when the only choice is the one made.
+    @ViewBuilder private func picker<Value: Hashable>(
+        _ title: LocalizedStringKey, _ choices: [Value], picked: Value?, always: Bool = false,
+        name: @escaping (Value) -> String, pick: @escaping (Value) -> Void
+    ) -> some View {
+        let isOffered = picked.map(choices.contains) == true
+        if always || !isOffered || choices.count > 1 {
+            Picker(title, selection: Binding(get: { isOffered ? picked : nil }, set: { $0.map(pick) })) {
+                if !isOffered { Text("Choose").tag(Value?.none) }
+                ForEach(choices, id: \.self) { Text(name($0)).tag(Optional($0)) }
+            }
+        }
+    }
+
+    private func footer(
+        _ option: NiruxCloud.StartListing.Option, _ host: NiruxCloud.StartListing.Host, _ picked: PhoneStart.Destination
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let system = host.system {
+                if picked.place == nil {
+                    Text("Runs on \(host.name) (\(system)), in a new folder.")
+                } else if let place = host.places.first(where: { $0.id == picked.place })?.name {
+                    Text("Runs on \(host.name) (\(system)), in a fresh copy of \(place): what you haven’t pushed isn’t there.")
+                }
+                let left = option.space.places.filter { $0.id != picked.place && !host.places.contains($0) }.map(\.name)
+                if !left.isEmpty { Text("Only on \(option.mac): \(left.formatted()).") }
+            } else {
+                Text("Runs on \(host.name), with the permissions sessions have there.")
+            }
+        }
     }
 
     private func words(_ start: PhoneStart) -> some View {
@@ -176,22 +213,23 @@ struct NewSession: View {
 
     // MARK: - On its way
 
-    private func macName(_ source: String?) -> String {
-        source.flatMap { list.starts.listing?.name(of: $0) } ?? String(localized: "The Mac")
+    private func hostName(_ request: NiruxCloud.StartRequest?) -> String {
+        request.flatMap { list.starts.listing?.host(of: $0) } ?? (request?.machine == nil ? String(localized: "The Mac") : String(localized: "The server"))
     }
 
     @ViewBuilder private func sent(_ request: NiruxCloud.StartRequest, receipt: NiruxCloud.StartReceipt?) -> some View {
-        let mac = macName(request.source)
+        let host = hostName(request)
         Section {
-            progress(receipt, on: mac)
+            progress(receipt, on: host)
             if let problem = list.starts.problem ?? list.starts.failure { notice(Text(problem), "wifi.exclamationmark", warns: true) }
         }
         .listRowBackground(RowPane())
         Section {
             Text(request.text).textSelection(.enabled)
         } footer: {
-            let space = list.starts.listing?.options.first { $0.source == request.source && $0.space.id == request.space }?.space
-            Text([mac, space?.name, space?.places.first { $0.id == request.place }?.name, request.agent.name].compactMap(\.self).joined(separator: " · "))
+            let mac = list.starts.listing?.macs.first { $0.source == request.source }
+            let space = mac?.offer.spaces?.first { $0.id == request.space }
+            Text([host, space?.name, space?.places.first { $0.id == request.place }?.name, request.agent.name].compactMap(\.self).joined(separator: " · "))
         }
         .listRowBackground(RowPane())
         Section { actions(request, receipt: receipt) }

@@ -66,6 +66,10 @@ enum CloudSnapshot {
         guard let remote = try? git(["config", "--get", "remote.origin.url"], in: cwd), !remote.isEmpty else {
             throw Failure("This repository has no origin remote, so the server couldn’t clone it.")
         }
+        return try cloneURL(of: remote)
+    }
+
+    static func cloneURL(of remote: String) throws -> String {
         if let repository = GitHubRepository.gitHubOwnerAndName(remoteURL: remote) {
             return "https://github.com/\(repository).git"
         }
@@ -74,6 +78,8 @@ enum CloudSnapshot {
         }
         parts.user = nil
         parts.password = nil
+        parts.query = nil
+        parts.fragment = nil
         return parts.string ?? remote
     }
 

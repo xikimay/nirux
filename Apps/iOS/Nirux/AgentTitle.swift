@@ -96,7 +96,7 @@ struct AgentTitle: View {
         layout {
             AgentBadge(
                 character: agent.character, state: activity.pose, side: 60,
-                moves: animates && visible && activity != .unknown && activity != .stopped, isLead: agent.isLead
+                moves: animates && visible && ![.stopped, .away, .unknown].contains(activity), isLead: agent.isLead
             )
             VStack(alignment: .leading, spacing: 4) {
                 Text(agent.title)
@@ -115,8 +115,9 @@ struct AgentTitle: View {
                 let details = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 5))
                 details {
                     HStack(spacing: 5) {
-                        Image(systemName: readOnly ? "lock" : activity.symbol).accessibilityHidden(true)
-                        Text(readOnly ? String(localized: "Read-only") : activity.title)
+                        let locked = readOnly && activity != .away
+                        Image(systemName: locked ? "lock" : activity.symbol(of: agent.task)).accessibilityHidden(true)
+                        Text(locked ? String(localized: "Read-only") : activity.title(of: agent.task))
                     }
                     .foregroundStyle(activity.tint)
                     .layoutPriority(1)
@@ -131,16 +132,19 @@ struct AgentTitle: View {
             .fixedSize(horizontal: false, vertical: true)
         }
         .foregroundStyle(.white)
+        .opacity(activity.opacity)
         .onScrollVisibilityChange(threshold: 0.1) { visible = $0 }
     }
 }
 
 extension TaskList.Activity {
+    var opacity: Double { self == .away ? 0.55 : 1 }
+
     var pose: CharacterState {
         switch self {
         case .asking: .asking
         case .working: .working
-        case .received, .idle, .stopped, .unknown: .idle
+        case .received, .idle, .stopped, .away, .unknown: .idle
         }
     }
 
@@ -159,8 +163,17 @@ extension TaskList.Activity {
         case .working: "waveform"
         case .idle: "circle"
         case .stopped: "stop.circle"
+        case .away: "laptopcomputer.slash"
         case .unknown: "questionmark.circle"
         }
+    }
+
+    func title(of task: NiruxCloud.TaskSummary?) -> String {
+        self == .away && task?.owner == .cloud ? String(localized: "Away") : title
+    }
+
+    func symbol(of task: NiruxCloud.TaskSummary?) -> String {
+        self == .away && task?.owner == .cloud ? "server.rack" : symbol
     }
 
     var title: String {
@@ -170,6 +183,7 @@ extension TaskList.Activity {
         case .working: String(localized: "Working")
         case .idle: String(localized: "Idle")
         case .stopped: String(localized: "Stopped")
+        case .away: String(localized: "Mac away")
         case .unknown: String(localized: "Status unknown")
         }
     }
