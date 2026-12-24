@@ -16,10 +16,13 @@ extension CloudSnapshot {
         let tree: String
         /// What `head` and `tree` need and `base` lacks.
         let pack: Data
+        /// The repositories nested there.
+        var nested: [String] = []
     }
 
     /// The code in `cwd`, read without writing to its repository. A staged version the file no longer has is left out.
-    static func code(in cwd: String, limit: Int = NiruxCloud.maxArchiveLength) throws -> Code {
+    /// `patience`: how long git may read the files changed there, whose size says little about what they add to origin.
+    static func code(in cwd: String, limit: Int = NiruxCloud.maxArchiveLength, patience: TimeInterval = 120) throws -> Code {
         let url = try originURL(in: cwd)
         let place = try place(of: cwd)
         let head = try git(["rev-parse", "HEAD"], in: place.root)
@@ -27,7 +30,13 @@ extension CloudSnapshot {
         return try withScratchFolder { scratch in
             let apart = try writingApart(from: place, in: scratch)
             try showHiddenChanges(in: place.root, apart: apart)
-            try git(["add", "--all", "--sparse"], in: place.root, environment: apart)
+            do {
+                try git(["add", "--all", "--sparse"], in: place.root, environment: apart, timeout: patience)
+            } catch {
+                throw explained(error, in: place.root, apart: apart)
+            }
+            let nested = try values(in: run("/usr/bin/git", ["ls-files", "--stage", "-z"], in: place.root, environment: apart))
+                .filter { $0.hasPrefix("160000") }.compactMap { $0.split(separator: "\t", maxSplits: 1).last.map(String.init) }
             let tree = try git(["write-tree"], in: place.root, environment: apart)
             // Why: git leaves out what a base's files hold only for a commit that descends from it, not for a tree alone.
             let tip = try git(
@@ -35,15 +44,14 @@ extension CloudSnapshot {
             )
             try requireNoLargeFile(in: tip, root: place.root, apart: apart)
             let most = limit / 4 * 3
-            let size = ByteCountFormatter.string(fromByteCount: Int64(most), countStyle: .file)
-            let tooMuch = Failure("What this branch adds to origin is too much to send: Nirux Cloud takes \(size) at most.")
+            let tooMuch = Failure("What this branch adds to origin is too much to send: Nirux Cloud takes \(size(most)) at most.")
             func code(over base: String) throws -> Code {
                 let pack = try runWithin(
                     most, "/usr/bin/git", ["pack-objects", "--quiet", "--revs", "--thin", "--stdout"], in: place.root,
                     environment: apart, input: Data("\(tip)\n^\(base)\n".utf8), timeout: 120
                 )
                 guard let pack else { throw tooMuch }
-                return Code(url: url, base: base, branch: place.branch, head: head, tree: tree, pack: pack)
+                return Code(url: url, base: base, branch: place.branch, head: head, tree: tree, pack: pack, nested: nested)
             }
             if let left = origin.left, left != origin.last, let code = try? code(over: left) { return code }
             return try code(over: origin.last)
@@ -180,6 +188,19 @@ extension CloudSnapshot {
         for flag in ["--no-assume-unchanged", "--no-skip-worktree"] {
             try run("/usr/bin/git", ["update-index", flag, "-z", "--stdin"], in: root, environment: apart, input: lines(hidden))
         }
+    }
+
+    /// What stopped `git add`, for the user.
+    private static func explained(_ error: Error, in root: String, apart: [String: String]) -> Error {
+        if error as? Failure == unfinished("git add") {
+            return Failure("The files changed here take too long to read. Commit and push them, or leave out with .gitignore those that needn’t travel.")
+        }
+        let others = try? run("/usr/bin/git", ["ls-files", "-z", "--others", "--exclude-standard"], in: root, environment: apart)
+        let empty = others.map(values)?.first { path in
+            func answers(_ arguments: String...) -> Bool { (try? git(arguments, in: root + "/" + path)) != nil }
+            return path.hasSuffix("/") && answers("symbolic-ref", "--quiet", "HEAD") && !answers("rev-parse", "--verify", "--quiet", "HEAD")
+        }
+        return empty.map { Failure("\($0.dropLast()) is a repository without a commit: commit there first, or leave it out with .gitignore.") } ?? error
     }
 
     /// Why: the pack would hold only the name of a file kept in Git LFS, whose contents nobody but this Mac has yet.

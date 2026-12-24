@@ -35,12 +35,14 @@ enum CloudSnapshot {
 
         /// "its archive comes to 30 MB, and Nirux Cloud takes at most 25 MB".
         var sizes: String {
-            let size = { (bytes: Int) in ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file) }
-            return "its archive comes to \(size(archive)), and Nirux Cloud takes at most \(size(limit / 4 * 3))"
+            "its archive comes to \(size(archive)), and Nirux Cloud takes at most \(size(limit / 4 * 3))"
         }
 
         var errorDescription: String? { "Too large to send: \(sizes)." }
     }
+
+    /// "25 MB"
+    static func size(_ bytes: Int) -> String { ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file) }
 
     static func base64Length(_ bytes: Int) -> Int {
         (bytes + 2) / 3 * 4
@@ -436,7 +438,10 @@ enum CloudSnapshot {
     /// those its .gitignore files (and the user's own excludes) leave out,
     /// as for a repository. Git reads them through a git folder of its own:
     /// the task's folder has none.
-    static func files(of folder: URL) throws -> [String] {
+    static func files(of folder: URL) throws -> [String] { try listing(of: folder).files }
+
+    /// Those files, and the repositories cloned there, whose own files don't travel.
+    static func listing(of folder: URL) throws -> (files: [String], nested: [String]) {
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-cloud-git-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: scratch) }
         try git(["init", "--quiet", scratch.path], in: folder.path)
@@ -445,14 +450,18 @@ enum CloudSnapshot {
             ["--git-dir", scratch.appendingPathComponent(".git").path, "--work-tree", folder.path, "ls-files", "-z", "--others", "--exclude-standard"],
             in: folder.path, environment: ["GIT_TERMINAL_PROMPT": "0"]
         )
-        return String(decoding: listed, as: UTF8.self).split(separator: "\0").map(String.init).filter { !$0.hasSuffix("/") }.sorted()
+        let paths = String(decoding: listed, as: UTF8.self).split(separator: "\0").map(String.init).sorted()
+        return (paths.filter { !$0.hasSuffix("/") }, paths.filter { $0.hasSuffix("/") }.map { String($0.dropLast()) })
     }
 
     /// The folder's travelling files as a tar.gz, their Mac metadata left out.
-    static func archive(_ folder: URL) throws -> Data {
-        let list = try files(of: folder).joined(separator: "\0")
-        return try run(
-            "/usr/bin/tar", ["-czf", "-", "--no-mac-metadata", "-C", folder.path, "--null", "-T", "-"], in: folder.path, input: Data(list.utf8)
+    static func archive(_ folder: URL) throws -> Data { try archive(files(of: folder), in: folder, within: .max) ?? Data() }
+
+    /// `files` of `folder` as a tar.gz, nil past `limit` bytes.
+    static func archive(_ files: [String], in folder: URL, within limit: Int) throws -> Data? {
+        let list = files.joined(separator: "\0")
+        return try runWithin(
+            limit, "/usr/bin/tar", ["-czf", "-", "--no-mac-metadata", "-C", folder.path, "--null", "-T", "-"], in: folder.path, input: Data(list.utf8)
         )
     }
 
@@ -615,6 +624,8 @@ enum CloudSnapshot {
         try runWithin(.max, tool, arguments, in: cwd, environment: environment, input: input, timeout: timeout) ?? Data()
     }
 
+    static func unfinished(_ name: String) -> Failure { Failure("\(name) didn’t finish.") }
+
     /// Nil past `limit` bytes of output.
     static func runWithin(
         _ limit: Int, _ tool: String, _ arguments: [String], in cwd: String, environment: [String: String] = [:], input: Data? = nil,
@@ -626,7 +637,7 @@ enum CloudSnapshot {
             environment: .inherited(adding: environment), standardInput: input, timeout: timeout, captureStandardError: true, maxStandardOutputBytes: limit
         )
         if result?.stop == .outputLimit { return nil }
-        guard let result, let status = result.terminationStatus else { throw Failure("\(name) didn’t finish.") }
+        guard let result, let status = result.terminationStatus else { throw unfinished(name) }
         guard status == 0 else {
             let reason = String(decoding: result.standardError, as: UTF8.self).firstLine
             throw Failure("\(name) failed" + (reason.map { ": \($0)" } ?? "."))
