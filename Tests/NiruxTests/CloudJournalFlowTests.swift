@@ -1965,7 +1965,11 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
 
             cloud.losesCopyAnswer = true
             try end("three")
-            sync(harness, until: "the copy that follows the lost one") { task.cloudJournal?.copy.number == 4 }
+            sync(harness, until: "the lost one found on the server") { task.cloudJournal?.copy.number == 3 }
+            settle(harness)
+            XCTAssertEqual(cloud.sentCopies.map(ask).suffix(2), [[2, 8], [2, 8]], "not sent a third time")
+            try end("four")
+            sync(harness, until: "the copy after it") { task.cloudJournal?.copy.number == 4 }
             XCTAssertEqual(ask(cloud.sentCopies.last), [3, 14], "from where the lost one ended")
 
             let sent = cloud.sentCopies.count
@@ -1974,13 +1978,13 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
                 cloud?.onRead = nil
                 try prompt()
             }
-            try end("four")
+            try end("five")
             sync(harness, until: "a prompt while the copy is read") { cloud.onRead == nil }
             settle(harness)
             XCTAssertEqual(cloud.sentCopies.count, sent, "the turn it was read at is over")
 
             copies.server = nil
-            try end("five")
+            try end("six")
             sync(harness, until: "the turn on the server") { task.cloudJournal?.line.settled == cloud.entries.count }
             settle(harness)
             XCTAssertEqual(cloud.sentCopies.count, sent, "off again")
@@ -2001,26 +2005,54 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             XCTAssertEqual(cloud.sentCopies.count, 2, "the session is elsewhere")
 
             cloud.copies = (1, "mac", "mac")
-            for (turn, refusals, told) in [("three", [413, 413], 1), ("four", [413, 413], 1), ("five", [409, 409, 409], 2)] {
+            let copies = shell.cloudJournalCenter.copies
+            XCTAssertEqual(shell.toast?.message, "“\(task.title)” went on on Nirux Cloud: it took no copy of the last turn here.")
+            for (turn, refusals, why) in [("three", [413, 413], "answered 413"), ("four", [503, 413, 503, 413], "answered 413"), ("five", [409, 409], "refused it")] {
                 let sent = cloud.sentCopies.count
                 cloud.copyRefusals = refusals
                 try end(turn)
                 sync(harness, until: "every try") { cloud.copyRefusals.isEmpty }
                 settle(harness)
                 XCTAssertEqual(cloud.sentCopies.count, sent + refusals.count)
-                XCTAssertEqual(shell.cloudJournalCenter.copies.told.count, told, "each reason once")
+                XCTAssertEqual(copies.notices.values.filter { $0.words.contains(why) }.count, 1, turn)
             }
             cloud.copyRefusals = [503, 503, 503]
             try end("six")
             sync(harness, until: "the server up again") { task.cloudJournal?.copy.number == 2 }
+            XCTAssertTrue(copies.notices.isEmpty, "no longer true")
+        }
+    }
 
-            let sent = cloud.sentCopies.count, pty = try XCTUnwrap(task.columns.first?.pty)
-            pty.sendRaw("half a prompt")
-            harness.waitUntil("the draft") { pty.hasPromptDraft }
-            cloud.answer("Yes, renew it", to: try XCTUnwrap(cloud.entries.last { $0.type == "wait.opened" }?.fields["wait"] as? String))
-            sync(harness, until: "the answer read") { task.cloudJournal?.line.runner?.toGive.isEmpty == false }
+    func testACopyStopsWithItsSwitchAndBeforeAnAnswerClaudeNeverGot() throws {
+        try withCopiedTask { harness, task, cloud, _, end in
+            let shell = harness.shell, copies = shell.cloudJournalCenter.copies
+            try end("one")
+            sync(harness, until: "the turn on the server") { task.cloudJournal?.line.settled == cloud.entries.count }
+            let answer = cloud.answer("/deploy", to: try XCTUnwrap(task.cloudJournal?.line.runner?.waits.first))
+            sync(harness, until: "the answer read") { task.cloudJournal?.line.settled == answer }
+
+            let transport = shell.sideEffects.cloudTransport
+            shell.sideEffects.cloudTransport = { request in
+                if request.httpMethod == "PUT" { try await Task.sleep(for: .seconds(3_600)) }
+                return try await transport(request)
+            }
+            copies.server = Self.server
+            sync(harness, until: "a copy on its way") { task.cloudJournal?.copy.sent.isEmpty == false }
+            copies.server = nil
+            harness.waitUntil("its upload stopped") { copies.leaving == nil }
+            XCTAssertTrue(copies.waits.isEmpty)
+            XCTAssertEqual(cloud.sentCopies, [])
+
+            shell.sideEffects.cloudTransport = transport
+            copies.server = Self.server
+            sync(harness, until: "the copy") { task.cloudJournal?.copy.number == 1 }
+            XCTAssertEqual(cloud.sentCopies.last?["through"] as? Int, answer - 1)
+
+            let line = try XCTUnwrap(task.cloudJournal?.line)
+            task.cloudJournal?.line = line.after(.agent(.status(.working)))
+            sync(harness, until: "another status on the server") { task.cloudJournal?.line.settled ?? 0 > answer }
             settle(harness)
-            XCTAssertEqual(cloud.sentCopies.count, sent, "words Claude hasn’t got aren’t in its conversation")
+            XCTAssertEqual(cloud.sentCopies.count, 1, "the same turn’s end")
         }
     }
 

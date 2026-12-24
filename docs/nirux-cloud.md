@@ -145,7 +145,7 @@ Nirux must be open and the Mac awake: Nirux asks the server every 10 seconds, in
 
 ### Leave a copy of each session on the server
 
-On the Mac, open **Settings › Nirux Cloud** and turn on **Leave a copy of each session on the server**. It is off by default and shows only with a server advertising `copiesV1`. It belongs to the server set there: another server needs its own approval. The copies are for going on with a session while this Mac is closed. This version only leaves them: no screen can go on from one yet.
+On the Mac, open **Settings › Nirux Cloud** and turn on **Leave a copy of each session on the server**. It is off by default and shows once you share a space with a server advertising `copiesV1`. It belongs to the server set there: another server needs its own approval. The copies are for going on with a session while this Mac is closed. This version only leaves them: no screen can go on from one yet.
 
 At each turn’s end, each Claude session of the spaces you share leaves:
 
@@ -155,9 +155,9 @@ At each turn’s end, each Claude session of the spaces you share leaves:
 
 Files git ignores stay on the Mac, `.env` and build folders for example, unless they were committed. The files of a repository inside the code stay too. A submodule goes as the commit it is at, for the server to fetch. Nirux tells you when a copy lacks files that way. The server can read the copy: it is not end-to-end encrypted. Each copy replaces the code of the last one.
 
-Nothing leaves while Claude works. If you send a prompt while Nirux reads the copy, that copy is dropped and the next turn’s end leaves another. If the network or the server fails, Nirux tries again until the copy goes. Any other failure gets one more try, then Nirux says why, once per space and reason. It can’t leave one without an origin remote, during a merge or a rebase, with a new file kept in Git LFS that isn’t on origin yet, or past 24 MB compressed for the code or for the conversation.
+Nothing leaves while Claude works. If you send a prompt while Nirux reads the copy, that copy is dropped and the next turn’s end leaves another. If the network or the server fails, Nirux tries again until the copy goes or the next turn starts. Any other failure gets one more try, then Nirux says why, once per space and reason. It can’t leave one without an origin remote, during a merge or a rebase, with a new file kept in Git LFS that isn’t on origin yet, or past 24 MB compressed for the code or for the conversation.
 
-Turned off, no new copy leaves. The last one stays on the server, also when you close the session or stop sharing its space: this version can’t remove it.
+Turned off, no new copy leaves, and one on its way stops. The last one stays on the server, also when you close the session or stop sharing its space: this version can’t remove it.
 
 ### Share live agent text from this Mac
 

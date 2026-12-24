@@ -137,7 +137,10 @@ struct NiruxCloudRunnerTests {
             .message(from: .user, text: "\u{7}", answers: "w2"), .message(from: .user, text: "go on", answers: "w2"),
         ]).dropFirst(5)), given.runner)
         #expect(read.toGive.map(\.seq) == [8])
-        #expect(read.after(.skips(seq: 8)).runner.toGive.map(\.seq) == [9], "an answer Nirux can't type leaves the next its turn")
+        let skipped = read.after(.skips(seq: 8)).runner
+        #expect(skipped.toGive.map(\.seq) == [9], "an answer Nirux can't type leaves the next its turn")
+        #expect(read.given == 7 && skipped.given == 7, "before the words the agent never got")
+        #expect(skipped.after(.waits(at: [])).runner.given == 9)
     }
 
     /// The server's journal, the entries Nirux still has to write, the

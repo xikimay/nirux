@@ -504,6 +504,7 @@ extension NiruxShellView {
         cloudJournalCenter.stepReaders[journal.line.key] = nil
         cloudJournalCenter.workers[journal.line.key] = nil
         cloudJournalCenter.pictures[journal.line.key] = nil
+        cloudJournalCenter.copies.forget(journal.line.key)
         journal.retiredAt = Date()
         cloudJournalCenter.retiring.append(journal)
     }

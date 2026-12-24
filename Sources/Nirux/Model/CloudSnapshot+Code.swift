@@ -198,11 +198,12 @@ extension CloudSnapshot {
         return Set(listed.map(values)?.compactMap { $0.split(separator: "\n", maxSplits: 1).last.map(String.init) } ?? [])
     }
 
-    /// Whether the repository at `folder` has files not committed, or a commit its remotes lack.
+    /// Whether the submodule at `folder` has files not committed, or a commit its origin lacks.
     private static func holdsWork(at folder: String) -> Bool {
         // Why: git answers for the repository around a submodule that was never checked out.
         guard FileManager.default.fileExists(atPath: folder + "/.git") else { return false }
-        let left = [["--no-optional-locks", "status", "--porcelain"], ["rev-list", "--max-count=1", "HEAD", "--not", "--remotes"]]
+        let left = [["--no-optional-locks", "status", "--porcelain", "--untracked-files=normal"],
+                    ["rev-list", "--max-count=1", "HEAD", "--not", "--remotes=origin"]]
         return left.contains { (try? git($0, in: folder)) != "" }
     }
 

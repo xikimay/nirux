@@ -63,7 +63,7 @@ final class CloudSettingsPane: NSObject {
     private let observers = ObserverBag()
     private let readLive: () -> Bool?
     private let writeLive: (Bool) -> Bool
-    /// Nil hides the switch: the server keeps no copy.
+    /// Nil hides the switch: the server isn't known to keep copies.
     private let readCopies: () -> Bool?
     private let writeCopies: (Bool) -> Bool
     private let readStarts: () -> Bool

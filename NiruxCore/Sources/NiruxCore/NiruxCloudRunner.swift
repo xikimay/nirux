@@ -117,6 +117,8 @@ extension NiruxCloud {
             let name: String
             let asksPermission: Bool
             var answers: [Answer] = []
+            /// The first of them, skipped since or not.
+            var firstAnswer: Int?
 
             /// With the answers `entries` hold for this wait: they name it
             /// and are what it takes, words at a turn's end, yes or no at
@@ -132,6 +134,7 @@ extension NiruxCloud {
                     default: nil
                     }
                 }
+                read.firstAnswer = firstAnswer ?? read.answers.first?.seq
                 return read
             }
         }
@@ -158,6 +161,9 @@ extension NiruxCloud {
         /// and the oldest a screen sent to each wait it is at. Each goes in
         /// only at its stop, once the agent can take it there.
         public var toGive: [Answer] { (owed + open.compactMap(\.answers.first)).sorted { $0.seq < $1.seq } }
+
+        /// The last journal entry before an answer the agent hasn't got, at a stop it is still at.
+        public var given: Int { (owed.map(\.seq) + open.compactMap(\.firstAnswer)).min().map { $0 - 1 } ?? seen }
 
         /// A runner that starts on `journal`, whole, with the agent at
         /// `stops`: a wait the journal left open stays open when its stop

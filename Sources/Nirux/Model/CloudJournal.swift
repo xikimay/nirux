@@ -39,18 +39,14 @@ struct CloudJournal: Codable, Equatable {
 
     /// The last copy of the session the server holds, as far as this Mac knows.
     struct Copy: Codable, Equatable {
-        /// A turn's end, and the journal's last entry then.
-        struct Moment: Codable, Equatable {
-            let turnEndedAt: TimeInterval
-            let through: Int
-        }
-
         /// 0 for none.
         var number = 0
         /// How much of the conversation that is; nil when only the server knows.
         var held: CloudCopy.Held?
-        /// The last a copy was made of, or given up on.
-        var moment: Moment?
+        /// The same for each copy sent since, whose answer never came: the server may have taken one.
+        var sent: Set<CloudCopy.Held> = []
+        /// When the turn ended that a copy was last made of, or given up on.
+        var turn: TimeInterval?
     }
     var copy = Copy()
 

@@ -84,7 +84,9 @@ final class CloudStartsFlowTests: XCTestCase {
             let other = try XCTUnwrap(URL(string: "https://other.example.com"))
             XCTAssertTrue(app.writeCloudServer(other))
             copies.note(other, keepsCopies: true)
-            XCTAssertEqual(copies.isOn(for: other), false, "another server asks again")
+            XCTAssertEqual(copies.setting(for: other), false, "another server asks again")
+            copies.note(server, keepsCopies: false)
+            XCTAssertEqual(copies.setting(for: server), true, "to turn off while the server can’t be reached")
         }
     }
 
