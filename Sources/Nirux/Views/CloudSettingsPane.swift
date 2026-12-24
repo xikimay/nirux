@@ -24,10 +24,12 @@ final class CloudSettingsPane: NSObject {
     )
     private lazy var copiesHint = SettingsForm.hint(
         "At each turn’s end, for the Claude sessions shared here: the conversation, secrets Claude read included, the project’s memory notes "
-            + "and the code origin lacks, committed or not. Files git ignores stay here. Turned off, no new copy leaves; the last one stays on "
-            + "the server.",
+            + "and the code origin lacks, committed or not. Files git ignores stay here. When you turn this off, close a session or stop "
+            + "sharing it, Nirux asks the server to remove its copy.",
         under: copiesBox
     )
+    let copiesLeftLabel = SettingsForm.hint("")
+    private lazy var copiesLeftHint = SettingsForm.indented(copiesLeftLabel)
     private(set) lazy var liveBox = SettingsForm.checkbox("Share live agent text from this Mac", target: self, action: #selector(liveAction(_:)))
     private lazy var liveHint = SettingsForm.hint(
         "An authorized iPhone can read new text in shared tasks while it watches. Visible text may contain secrets. "
@@ -66,6 +68,8 @@ final class CloudSettingsPane: NSObject {
     /// Nil hides the switch: the server isn't known to keep copies.
     private let readCopies: () -> Bool?
     private let writeCopies: (Bool) -> Bool
+    /// How many copies a server holds, and how many of them it was asked to remove.
+    private let countCopies: (URL) -> (held: Int, toRemove: Int)
     private let readStarts: () -> Bool
     private let writeStarts: (Bool) -> Bool
     /// The check the last Connect started.
@@ -81,6 +85,7 @@ final class CloudSettingsPane: NSObject {
         readAllSpaces: @escaping () -> Bool = { false }, writeAllSpaces: @escaping (Bool) -> Bool = { _ in true },
         readStarts: @escaping () -> Bool = { false }, writeStarts: @escaping (Bool) -> Bool = { _ in true },
         readCopies: @escaping () -> Bool? = { nil }, writeCopies: @escaping (Bool) -> Bool = { _ in false },
+        countCopies: @escaping (URL) -> (held: Int, toRemove: Int) = { _ in (0, 0) },
         readLive: @escaping () -> Bool? = { nil }, writeLive: @escaping (Bool) -> Bool = { _ in false },
         devices: CloudDevicesSection? = nil
     ) {
@@ -99,6 +104,7 @@ final class CloudSettingsPane: NSObject {
         self.writeLive = writeLive
         self.readCopies = readCopies
         self.writeCopies = writeCopies
+        self.countCopies = countCopies
         self.readStarts = readStarts
         self.writeStarts = writeStarts
         super.init()
@@ -140,7 +146,9 @@ final class CloudSettingsPane: NSObject {
         let previous = readServer()
         let found: NiruxCloud.ServiceToken?
         do {
-            found = try typed ?? previous.flatMap(keychain.token(for:)) ?? keychain.token(for: server)
+            // Why: the one kept to have a former server's copies removed is that server's own.
+            let kept = countCopies(server).held == 0 ? nil : try keychain.token(for: server)
+            found = try typed ?? kept ?? previous.flatMap(keychain.token(for:)) ?? keychain.token(for: server)
         } catch {
             return keychainFailed(error, "read")
         }
@@ -154,15 +162,21 @@ final class CloudSettingsPane: NSObject {
                 return keychainFailed(error, "save")
             }
         }
-        let leftBehind = previous.flatMap { $0 != server && tasksOnline($0) == 0 && !forget($0) ? $0 : nil }
+        let former = previous.flatMap { $0 != server && tasksOnline($0) == 0 ? $0 : nil }
+        let note = former.map { former in
+            let name = Self.name(former)
+            guard countCopies(former).held == 0 else {
+                devices?.forget(former)
+                return "The Keychain keeps the token of \(name) until your sessions’ copies there are removed. "
+            }
+            return forget(former) ? "" : "The Keychain kept the token of \(name): delete “Nirux Cloud service token” for it in Keychain Access. "
+        } ?? ""
         addressField.stringValue = server.absoluteString
         clientIDField.stringValue = ""
         clientSecretField.stringValue = ""
         showControls()
         devices?.serverChanged()
-        startCheck(server, token, note: leftBehind.map {
-            "The Keychain kept the token of \(Self.name($0)): delete “Nirux Cloud service token” for it in Keychain Access. "
-        } ?? "", failure: "Saved, but ")
+        startCheck(server, token, note: note, failure: "Saved, but ")
     }
 
     /// Forgets the address, then deletes its token, once the user says so.
@@ -254,6 +268,9 @@ final class CloudSettingsPane: NSObject {
         copiesBox.state = on == true ? .on : .off
         copiesBox.isHidden = on == nil
         copiesHint.isHidden = copiesBox.isHidden
+        let left = readServer().map { countCopies($0).toRemove } ?? 0
+        copiesLeftLabel.stringValue = "The server hasn’t confirmed yet that it removed \(left == 1 ? "a copy" : "\(left) copies"). Nirux asks again until it does."
+        copiesLeftHint.isHidden = left == 0
     }
 
     @objc func startsAction(_ sender: NSButton) {
@@ -289,6 +306,8 @@ final class CloudSettingsPane: NSObject {
         alert.messageText = "Disconnect from \(Self.name(server))?"
         alert.informativeText = "Disconnecting deletes this Mac’s server and phone tokens from the Keychain. Paired phones keep access. "
             + "Cloudflare shows secrets only once. To reconnect, you’ll need the secrets or new tokens."
+            + (countCopies(server).held == 0 ? "" : " The copies of your sessions stay on the server: to remove them, turn them off and wait before "
+                + "disconnecting.")
         alert.addButton(withTitle: "Disconnect")
         alert.addButton(withTitle: "Cancel")
         alert.beginSheetModal(for: window) { answer($0 == .alertFirstButtonReturn) }
@@ -407,7 +426,7 @@ final class CloudSettingsPane: NSObject {
                         + "Another server needs its own approval.",
                     under: startsBox
                 ),
-                copiesBox, copiesHint,
+                copiesBox, copiesHint, copiesLeftHint,
                 liveBox, liveHint
             ],
             [

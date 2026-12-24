@@ -86,6 +86,7 @@ struct ShellSideEffects {
     /// The longest archive the server takes, in base64 (`NiruxCloud.maxArchiveLength`).
     var cloudArchiveLimit = NiruxCloud.maxArchiveLength
     var cloudToken: @Sendable (URL) throws -> NiruxCloud.ServiceToken? = { try CloudTokenKeychain().token(for: $0) }
+    var forgetCloudToken: (URL) throws -> Void = { try CloudTokenKeychain().delete(for: $0) }
 
     /// Task switches can still be refused when a draft arrives during handover.
     var restartTaskTerminal: @MainActor (

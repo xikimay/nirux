@@ -97,8 +97,18 @@ extension NiruxCloud {
 extension NiruxCloudClient {
     /// Leaves `copy` of a task this Mac runs. `timeout`: without a byte moving.
     public func leave(_ copy: NiruxCloud.SessionCopy, of taskID: String, timeout: TimeInterval = 120) async throws -> NiruxCloud.CopyReceipt {
+        try await copyReceipt(request("PUT", "tasks/\(taskID)/copy", query: [], body: copy, timeout: timeout))
+    }
+
+    /// Has the server forget what it holds of a task this Mac runs. `number`: its newest copy, as far as this Mac knows.
+    public func removeCopy(_ number: Int, of taskID: String) async throws -> NiruxCloud.CopyReceipt {
+        let query = [URLQueryItem(name: "number", value: String(number))]
+        return try await copyReceipt(request("DELETE", "tasks/\(taskID)/copy", query: query, body: nil, timeout: 60))
+    }
+
+    private func copyReceipt(_ request: URLRequest) async throws -> NiruxCloud.CopyReceipt {
         struct Taken: Decodable { let number: Int }
-        let (data, response) = try await transport(try request("PUT", "tasks/\(taskID)/copy", query: [], body: copy, timeout: timeout))
+        let (data, response) = try await transport(request)
         if (response as? HTTPURLResponse)?.statusCode == 409, let state = try? JSONDecoder().decode(NiruxCloud.CopyState.self, from: data) {
             return .refused(state)
         }
