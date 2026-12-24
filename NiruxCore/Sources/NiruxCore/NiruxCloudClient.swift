@@ -175,9 +175,11 @@ public struct NiruxCloudClient: Sendable {
 
     /// The conversation `side` holds once the task is its own; the server
     /// answers 409 before.
-    public func session(_ taskID: String, side: NiruxCloud.Side) async throws -> NiruxCloud.Session? {
+    /// `asCopy`: its code as a copy's, over a commit of origin.
+    public func session(_ taskID: String, side: NiruxCloud.Side, asCopy: Bool = false) async throws -> NiruxCloud.Session? {
         struct Held: Decodable { let session: NiruxCloud.Session? }
-        let held: Held = try await send("GET", "tasks/\(taskID)/session", query: [URLQueryItem(name: "side", value: side.rawValue)])
+        let query = [URLQueryItem(name: "side", value: side.rawValue)] + (asCopy ? [URLQueryItem(name: "code", value: "1")] : [])
+        let held: Held = try await send("GET", "tasks/\(taskID)/session", query: query)
         return held.session
     }
 

@@ -11,7 +11,7 @@ struct CloudTask: Codable, Equatable {
     let sessionID: String
     /// The hidden branch on origin holding its code, when it went that way.
     let branch: String?
-    let taken: CloudSnapshot.Taken
+    var taken: CloudSnapshot.Taken
     /// Each memory note's digest as it went online (`CloudTask.digest`).
     var memorySent: [String: String] = [:]
     /// Resume Here asked for it back.
@@ -23,6 +23,14 @@ struct CloudTask: Codable, Equatable {
     var repositoryURL: String?
     /// Why its last move failed, until the next one starts.
     var failure: String?
+
+    /// For a session a machine went on with, from the copy this Mac left.
+    struct Departure: Codable, Equatable {
+        let left: CloudCopy.Left
+        /// Where this Mac's later work is.
+        var aside = CloudAside()
+    }
+    var departure: Departure?
 
     /// How its code travels.
     enum Transport: Equatable {

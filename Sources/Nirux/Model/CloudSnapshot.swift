@@ -53,9 +53,9 @@ enum CloudSnapshot {
     static let maxUploadBytes = 90_000_000
 
     /// `nirux/online/<title>-<id>`, under the 255 bytes git takes.
-    static func branch(title: String, taskID: String) -> String {
+    static func branch(title: String, taskID: String, under folder: String = "nirux/online/") -> String {
         let words = title.lowercased().split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }.joined(separator: "-")
-        return "nirux/online/" + String(words.prefix(48)) + (words.isEmpty ? "" : "-") + taskID.lowercased().prefix(8)
+        return folder + String(words.prefix(48)) + (words.isEmpty ? "" : "-") + taskID.lowercased().prefix(8)
     }
 
     // MARK: - Repository

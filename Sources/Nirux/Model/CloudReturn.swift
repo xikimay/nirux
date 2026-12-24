@@ -13,6 +13,8 @@ struct CloudReturn: Sendable {
     private let code: Code
     private let conversation: [CloudTask.Write]
     private let retry: Bool
+    /// What is staged here is set aside with the rest.
+    private let unstages: Bool
     /// What is installed, the same on a retry: a commit, a HEAD and a tree, a folder's digest.
     let target: String
 
@@ -20,20 +22,28 @@ struct CloudReturn: Sendable {
         folder = URL(fileURLWithPath: cwd).resolvingSymlinksInPath()
         taken = online.taken
         retry = online.restoreTarget != nil
+        unstages = online.departure != nil && !retry
         let memory = ProjectMemory.locate(folder: cwd, home: home, environment: ProcessInfo.processInfo.environment).directory
         conversation = try CloudTask.conversationWrites(session, projectFolder: CloudTask.claudeProjectFolder(cwd: cwd, home: home),
                                                         memory: memory, sent: online.memorySent)
         switch online.transport {
+        case .repository where online.departure != nil:
+            guard case .repository(let url, let base, let branch, let head, let tree, let pack)? = session.code else { throw Self.noCode }
+            let copy = CloudSnapshot.Code(url: url, base: base, branch: branch, head: head, tree: tree, pack: pack)
+            // Why: the branch follows the machine's from the HEAD of the copy, wherever this Mac took it since.
+            let over = CloudSnapshot.Taken(commit: nil, head: online.departure?.left.code.head, content: online.taken.content)
+            let returned = try CloudSnapshot.receive(copy, over: over, sessionID: online.sessionID, in: cwd)
+            (code, target) = (.repository(head: returned.head, tree: returned.tree), returned.head + " " + returned.tree)
         case .hiddenBranch(let branch):
             let tip = try online.restoreTarget ?? CloudSnapshot.returnTip(branch, taken: online.taken, in: cwd)
             (code, target) = (.tip(tip), tip)
         case .repository:
-            let returned = try Self.unpacked(session) { stage in
+            let returned = try Self.unpacked(Self.archive(of: session)) { stage in
                 try CloudSnapshot.returnedRepository(stage, taken: online.taken, sessionID: online.sessionID, in: cwd)
             }
             (code, target) = (.repository(head: returned.head, tree: returned.tree), returned.head + " " + returned.tree)
         case .folder:
-            let stage = try Self.unpacked(session, keep: true) { $0 }
+            let stage = try Self.unpacked(Self.archive(of: session), keep: true) { $0 }
             do {
                 target = try CloudSnapshot.digest(of: stage)
             } catch {
@@ -48,12 +58,16 @@ struct CloudReturn: Sendable {
         }
     }
 
-    /// The session's archive extracted to a folder of its own, removed
-    /// after `body` unless `keep`.
-    private static func unpacked<T>(_ session: NiruxCloud.Session, keep: Bool = false, _ body: (URL) throws -> T) throws -> T {
-        guard let archive = session.archive.flatMap({ Data(base64Encoded: $0) }) else {
-            throw CloudTask.Failure("The server sent no files for this task.")
-        }
+    private static let noCode = CloudTask.Failure("The server sent no files for this task.")
+
+    private static func archive(of session: NiruxCloud.Session) throws -> Data {
+        if case .folder(let archive)? = session.code { return archive }
+        guard let archive = session.archive.flatMap({ Data(base64Encoded: $0) }) else { throw noCode }
+        return archive
+    }
+
+    /// `archive` extracted to a folder of its own, removed after `body` unless `keep`.
+    private static func unpacked<T>(_ archive: Data, keep: Bool = false, _ body: (URL) throws -> T) throws -> T {
         let stage = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: true)
         var kept = false
@@ -71,7 +85,9 @@ struct CloudReturn: Sendable {
     func apply() throws {
         switch code {
         case .tip(let tip): try CloudSnapshot.applyTip(tip, taken: taken, in: folder.path, retry: retry)
-        case .repository(let head, let tree): try CloudSnapshot.applyReturn(head: head, tree: tree, taken: taken, in: folder.path, retry: retry)
+        case .repository(let head, let tree):
+            if unstages { try CloudSnapshot.git(["read-tree", "HEAD"], in: folder.path) }
+            try CloudSnapshot.applyReturn(head: head, tree: tree, taken: taken, in: folder.path, retry: retry)
         case .folder(let stage): try CloudSnapshot.installFolder(stage, into: folder, taken: taken, retry: retry)
         }
         for write in conversation { try write.install() }

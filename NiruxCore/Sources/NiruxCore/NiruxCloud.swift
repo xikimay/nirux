@@ -120,12 +120,15 @@ public enum NiruxCloud {
         public let transcript: String
         public let memory: [String: String]
         public let archive: String?
+        /// Instead of `archive`, from a machine that went on from a Mac's copy.
+        public let code: SessionCopy.Code?
 
-        public init(id: String, transcript: String, memory: [String: String], archive: String?) {
+        public init(id: String, transcript: String, memory: [String: String], archive: String?, code: SessionCopy.Code? = nil) {
             self.id = id
             self.transcript = transcript
             self.memory = memory
             self.archive = archive
+            self.code = code
         }
     }
 

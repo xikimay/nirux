@@ -129,7 +129,7 @@ extension CloudSnapshot {
 
     // MARK: - Reading
 
-    private struct Place {
+    struct Place {
         let root: String
         let index: String
         let objects: String
@@ -137,7 +137,7 @@ extension CloudSnapshot {
     }
 
     /// Refused while a merge, a rebase or the like is under way: the copy couldn't say so, and its half-done files would pass for finished.
-    private static func place(of cwd: String) throws -> Place {
+    static func place(of cwd: String) throws -> Place {
         let paths = try git(
             ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-path", "index", "--git-path", "objects"]
                 + BranchReview.inProgressMarkers.flatMap { ["--git-path", $0.file] }, in: cwd
