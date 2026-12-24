@@ -208,7 +208,7 @@ struct AgentShelf: View {
                     .overlay(alignment: .bottomTrailing) {
                         if activity == .asking { mark("bubble.left.fill", Text("Needs you"), .orange) }
                         else if let stopping { mark(stopping.symbol, Text(stopping.title), .white) }
-                        else if activity == .away { mark(activity.symbol, Text(activity.title), .white) }
+                        else if activity == .away { mark(activity.symbol(of: agent.task), Text(activity.title(of: agent.task)), .white) }
                         else if agent.task == nil { mark("lock.fill", Text("Profile only"), .white) }
                         else if readOnly { mark("book.closed.fill", Text("Read-only"), .white) }
                         else if activity == .working { mark("waveform", Text("Working"), .mint) }
@@ -225,7 +225,7 @@ struct AgentShelf: View {
                             .lineLimit(form == .compact ? 1 : nil).minimumScaleFactor(form == .compact ? 0.6 : 1)
                     }
                     if horizontal {
-                        Text([.asking, .away].contains(activity) ? activity.title : stopping?.title ?? (agent.task == nil ? String(localized: "Profile only") : readOnly ? String(localized: "Read-only") : activity.title))
+                        Text([.asking, .away].contains(activity) ? activity.title(of: agent.task) : stopping?.title ?? (agent.task == nil ? String(localized: "Profile only") : readOnly ? String(localized: "Read-only") : activity.title))
                             .font(.subheadline).opacity(0.78)
                     }
                 }

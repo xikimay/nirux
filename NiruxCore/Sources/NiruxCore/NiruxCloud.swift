@@ -26,6 +26,15 @@ public enum NiruxCloud {
         public var leadConversationV1: LeadConversation?
         /// Nil while nothing can be stopped from a phone.
         public var directInterruptV1: DirectTurn?
+        /// Where an online task runs, from a server with `machinesV1`.
+        public var machine: MachineSummary?
+
+        public struct MachineSummary: Codable, Equatable, Sendable {
+            public let id: String
+            public let name: String
+            /// Whether the server still hears from it.
+            public let active: Bool
+        }
 
         public var requiresLeadAccess: Bool { role?.kind == .lead || leadConversationV1 != nil }
 
@@ -35,7 +44,7 @@ public enum NiruxCloud {
         /// Whether each word of `query` is in the task's title, space, agent
         /// or place, whatever their case and accents.
         public func matches(_ query: String) -> Bool {
-            let said = [title, space?.name ?? "", role?.kind.rawValue ?? "", agentName, owner == .mac ? "on your Mac" : "online Cloud"]
+            let said = [title, space?.name ?? "", role?.kind.rawValue ?? "", agentName, owner == .mac ? "on your Mac" : "online Cloud \(machine?.name ?? "")"]
             return query.split(whereSeparator: \.isWhitespace).allSatisfy { word in said.contains { $0.localizedStandardContains(word) } }
         }
     }
@@ -211,7 +220,8 @@ extension NiruxCloud.TaskSummary {
             space: try? container.decodeIfPresent(NiruxCloud.Space.self, forKey: .space),
             role: try? container.decodeIfPresent(NiruxCloud.Role.self, forKey: .role),
             directMessagesV1: direct, leadConversationV1: lead,
-            directInterruptV1: try? container.decodeIfPresent(NiruxCloud.DirectTurn.self, forKey: .directInterruptV1)
+            directInterruptV1: try? container.decodeIfPresent(NiruxCloud.DirectTurn.self, forKey: .directInterruptV1),
+            machine: try? container.decodeIfPresent(MachineSummary.self, forKey: .machine)
         )
     }
 }
