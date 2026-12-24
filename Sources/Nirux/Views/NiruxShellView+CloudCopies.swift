@@ -139,6 +139,7 @@ extension NiruxShellView {
             guard state.number != last.number || held != last.held else { throw CloudTask.Failure("The server refused it.") }
             task.cloudJournal?.copy = .init(number: state.number, held: held, turn: held == copy.held ? end : last.turn)
         case .refused:
+            // Why: a copy that followed a machine's would erase its work, which this Mac hasn't fetched.
             task.cloudJournal?.copy.turn = end
             tell("elsewhere", of: key, in: task, "“\(task.title)” went on on Nirux Cloud: it took no copy of the last turn here.")
         }
