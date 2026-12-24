@@ -27,9 +27,9 @@ public enum NiruxCloud {
         /// Nil while nothing can be stopped from a phone.
         public var directInterruptV1: DirectTurn?
         /// Where an online task runs, from a server with `machinesV1`.
-        public var machine: Place?
+        public var machine: MachineSummary?
 
-        public struct Place: Codable, Equatable, Sendable {
+        public struct MachineSummary: Codable, Equatable, Sendable {
             public let id: String
             public let name: String
             /// Whether the server still hears from it.
@@ -221,7 +221,7 @@ extension NiruxCloud.TaskSummary {
             role: try? container.decodeIfPresent(NiruxCloud.Role.self, forKey: .role),
             directMessagesV1: direct, leadConversationV1: lead,
             directInterruptV1: try? container.decodeIfPresent(NiruxCloud.DirectTurn.self, forKey: .directInterruptV1),
-            machine: try? container.decodeIfPresent(Place.self, forKey: .machine)
+            machine: try? container.decodeIfPresent(MachineSummary.self, forKey: .machine)
         )
     }
 }
