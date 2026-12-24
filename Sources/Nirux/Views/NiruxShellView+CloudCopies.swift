@@ -18,6 +18,14 @@ final class CloudCopies {
         let hasFailed: Bool
     }
 
+    struct Removal {
+        /// Nil while the server is asked.
+        let next: Date?
+        let failures: Int
+
+        var isAsking: Bool { next == nil }
+    }
+
     /// Words for the user about a task's last copy, said once for each matter.
     struct Notice {
         let matter: String
@@ -46,6 +54,8 @@ final class CloudCopies {
     var typed: Set<UUID> = []
     /// When the server is asked where a line's session is, after it refused a write.
     var asks: [UUID: Date] = [:]
+    /// The requests to remove a line's copy, until the server's yes.
+    var removals: [UUID: Removal] = [:]
 
     func note(_ server: URL, keepsCopies: Bool) {
         guard servers.contains(server) != keepsCopies else { return }
@@ -78,7 +88,7 @@ extension NiruxShellView {
         guard let journal = task.cloudJournal, journal.agent == .claude, journal.pendingPaste == nil, let taskID = journal.line.taskID,
               let seen = journal.line.settled, let through = journal.line.runner?.given else { return }
         let key = journal.line.key
-        guard copies.leaving == nil, copies.leaves(on: journal.server), end != journal.copy.turn,
+        guard copies.leaving == nil, copies.removals[key]?.isAsking != true, copies.leaves(on: journal.server), end != journal.copy.turn,
               copies.waits[key].map({ $0.turn != end || $0.until <= now }) ?? true
         else { return }
         let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "A session's copy on Nirux Cloud")
@@ -188,6 +198,60 @@ extension NiruxShellView {
             }
         }
         return copies.departed.contains(key)
+    }
+
+    /// Whether the server may hold a copy of `journal`'s session that has to go: its switch is off, or the session left the server's page.
+    func mustRemoveCopy(of journal: CloudJournal) -> Bool {
+        journal.copy.oldest != nil && journal.line.taskID != nil && (journal.retiredAt != nil || cloudJournalCenter.copies.server != journal.server)
+    }
+
+    /// How many `server` may hold, and how many of them have to go.
+    func cloudCopies(on server: URL) -> (held: Int, toRemove: Int) {
+        let holding = (workspaces.compactMap(\.cloudJournal) + cloudJournalCenter.retiring).filter { $0.server == server && $0.copy.oldest != nil }
+        return (holding.count, holding.filter(mustRemoveCopy).count)
+    }
+
+    /// Asked until the server answers: a copy is removed once it says so.
+    func removeCloudCopy(of journal: CloudJournal, client: NiruxCloudClient, now: Date) {
+        let copies = cloudJournalCenter.copies, key = journal.line.key, last = copies.removals[key]
+        guard mustRemoveCopy(of: journal), let taskID = journal.line.taskID, copies.leaving?.key != key,
+              last?.isAsking != true, last?.next ?? now <= now else { return }
+        copies.removals[key] = .init(next: nil, failures: last?.failures ?? 0)
+        Task { [weak self] in
+            var isSettled = false
+            do {
+                isSettled = self?.settleRemoval(try await client.removeCopy(journal.copy.number, of: taskID), of: key) ?? true
+            } catch NiruxCloudClient.Failure.answered(status: 404, _?) {
+                // Why: the server forgot the whole task.
+                isSettled = self?.settleRemoval(.taken(number: 0), of: key) ?? true
+            } catch {
+                _ = self?.noteTurnedDown(error, sentWith: client.token, to: client.server)
+            }
+            let failures = last?.failures ?? 0, delay = (self?.cloudJournalCenter.retryDelay ?? 0) * pow(2, Double(min(failures, 7)))
+            copies.removals[key] = isSettled ? nil : .init(next: Date().addingTimeInterval(delay), failures: failures + 1)
+            self?.followCloudJournalsAway(soon: true)
+        }
+    }
+
+    /// Whether the server said something new.
+    private func settleRemoval(_ receipt: NiruxCloud.CopyReceipt, of key: UUID) -> Bool {
+        guard var journal = cloudJournal(key) else { return true }
+        let number = journal.copy.number
+        switch receipt {
+        case .taken(let number): journal.copy = .init(number: number)
+        case .refused(let state) where state.hasLeft(after: number):
+            // Why: a machine has the session, and what it goes on from.
+            guard journal.retiredAt != nil else {
+                hearDeparture(of: key)
+                return false
+            }
+            journal.copy = .init(number: state.number)
+        case .refused(let state): journal.copy.number = state.number
+        }
+        updateCloudJournal(journal)
+        saveState()
+        NotificationCenter.default.post(name: .cloudCopiesAvailabilityDidChange, object: cloudJournalCenter.copies)
+        return journal.copy.oldest == nil || journal.copy.number != number
     }
 
     private func putOffCopy(of key: UUID, at end: TimeInterval, afterOutage: Bool = true, hasFailed: Bool = false) {

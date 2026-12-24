@@ -2058,6 +2058,61 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
         }
     }
 
+    func testTurningTheSwitchOffRemovesTheCopyOnceTheServerSaysSo() throws {
+        try withCopiedTask { harness, task, cloud, _, end in
+            let shell = harness.shell, copies = shell.cloudJournalCenter.copies
+            copies.server = Self.server
+            try end("one")
+            sync(harness, until: "a copy") { task.cloudJournal?.copy.number == 1 }
+            XCTAssertTrue(shell.cloudCopies(on: Self.server) == (1, 0))
+
+            cloud.removalsFail = true
+            copies.server = nil
+            sync(harness, until: "two tries") { cloud.removals.count >= 2 }
+            XCTAssertTrue(shell.cloudCopies(on: Self.server) == (1, 1), "not before the server says so")
+            cloud.copies = (2, "mac", "mac")
+            cloud.removalsFail = false
+            sync(harness, until: "no copy left") { shell.cloudCopies(on: Self.server) == (0, 0) }
+            XCTAssertEqual(cloud.removals.suffix(2), ["number=1", "number=2"], "a copy whose answer was lost goes too")
+            let asked = cloud.removals.count
+            try end("two")
+            sync(harness, until: "the turn on the server") { task.cloudJournal?.line.settled == cloud.entries.count }
+            settle(harness)
+            XCTAssertEqual(cloud.sentCopies.count, 1)
+            XCTAssertEqual(cloud.removals.count, asked, "asked once more would be for nothing")
+
+            copies.server = Self.server
+            sync(harness, until: "a copy again") { task.cloudJournal?.copy.number == 4 }
+            XCTAssertEqual(cloud.sentCopies.last?["after"] as? Int, 3)
+            XCTAssertEqual(cloud.sentCopies.last?.value(forKeyPath: "session.transcript.from") as? Int, 0)
+        }
+    }
+
+    func testAClosedSessionsCopyIsAskedForUntilItIsGoneOrAMachines() throws {
+        for (state, isGone, left) in [((1, "mac", "mac"), false, 2), ((1, "mac", "cloud"), false, 1), ((1, "mac", "mac"), true, 1)] {
+            try withCopiedTask { harness, task, cloud, _, end in
+                let center = harness.shell.cloudJournalCenter
+                center.copies.server = Self.server
+                try end("one")
+                sync(harness, until: "a copy") { task.cloudJournal?.copy.number == 1 }
+                cloud.removalsFail = true
+                try close(task, harness)
+                sync(harness, until: "its journal closed") { cloud.entries.last { $0.type == "task.status" }?.fields["status"] as? String == "stopped" }
+                sync(harness, until: "a removal asked") { !cloud.removals.isEmpty }
+                center.retiring[0].retiredAt?.addTimeInterval(-8 * 86_400)
+                sync(harness, until: "a heartbeat after") { true }
+                XCTAssertEqual(center.retiring.count, 1, "asked for as long as it takes")
+                harness.shell.saveState()
+                XCTAssertNotNil(Persistence.load()?.retiringCloudJournals?.elements.first?.copy.oldest)
+                cloud.copies = state
+                cloud.taskDeleted = isGone
+                cloud.removalsFail = false
+                sync(harness, until: "nothing left to retire") { center.retiring.isEmpty }
+                XCTAssertEqual(cloud.copies?.number, left)
+            }
+        }
+    }
+
     /// The machine went on from the first copy: this Mac's second turn is its own.
     func testAMachinesSessionStopsClaudeHereAndResumeHereKeepsThisMacsWorkApart() throws {
         try withCopiedTask(direct: true) { harness, task, cloud, _, end in
@@ -6107,6 +6162,9 @@ private final class JournalCloud {
     /// Takes the next copy, its answer lost on the way.
     var losesCopyAnswer = false
     private(set) var sentCopies: [NSDictionary] = []
+    /// The query of each request to remove one.
+    private(set) var removals: [String] = []
+    var removalsFail = false
     /// Each reading of the journal.
     var onRead: (() throws -> Void)?
     /// The task made, the answer to its start lost on the way.
@@ -6291,6 +6349,17 @@ private final class JournalCloud {
                 throw URLError(.networkConnectionLost)
             }
             return try reply(["number": newest.number + 1, "at": "2026-12-24T04:00:00.000Z"])
+        case ("DELETE", ["tasks", "task_synthetic1", "copy"]):
+            let newest = try XCTUnwrap(copies)
+            removals.append(try XCTUnwrap(url.query))
+            guard !removalsFail else { return try reply(["error": "unavailable"], status: 503) }
+            guard !taskDeleted else { return try reply(["error": "no such task"], status: 404) }
+            guard newest.owner == "mac", url.query == "number=\(newest.number)" else {
+                return try reply(["owner": newest.owner, "number": newest.number, "by": newest.by, "transcript": copiedBytes], status: 409)
+            }
+            copies = (newest.number + 1, "mac", "mac")
+            copiedBytes = 0
+            return try reply(["number": newest.number + 1])
         case ("PUT", _) where parts.first == "agents":
             let secret = try XCTUnwrap(body?["secret"] as? String)
             let source = try XCTUnwrap(parts.last)
