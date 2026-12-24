@@ -2077,12 +2077,13 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             sync(harness, until: "two tries") { cloud.removals.count >= 2 }
             XCTAssertTrue(shell.cloudCopies(on: Self.server) == (1, 1), "not before the server says so")
             cloud.copies = (2, "mac", "mac")
-            XCTAssertTrue(Persistence.updateSettings(liveLayout: shell.persistedState()) { $0.cloudServer = nil })
-            shell.cloudJournalCenter.server = (Self.server, Date())
             cloud.removalsFail = false
             sync(harness, until: "no copy left") { shell.cloudCopies(on: Self.server) == (0, 0) }
-            XCTAssertEqual(forgotten, [], "nothing says it is a former server")
-            XCTAssertTrue(Persistence.updateSettings(liveLayout: shell.persistedState()) { $0.cloudServer = Self.server.absoluteString })
+            let state = Persistence.stateDirectory.path
+            XCTAssertEqual(chmod(state, 0), 0)
+            shell.forgetTokenOfFormerServer(Self.server)
+            XCTAssertEqual(chmod(state, 0o700), 0)
+            XCTAssertEqual(forgotten, [], "the server in use, also while the settings can’t be read")
             XCTAssertEqual(cloud.removals.suffix(2), ["number=1", "number=2"], "a copy whose answer was lost goes too")
             let asked = cloud.removals.count
             try end("two")
@@ -2130,6 +2131,21 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
         }
     }
 
+    func testACopyGoesWithTheTaskTheServerErased() throws {
+        try withCopiedTask(direct: true) { harness, task, cloud, _, end in
+            let shell = harness.shell
+            shell.cloudJournalCenter.copies.server = Self.server
+            try end("one")
+            sync(harness, until: "a copy") { task.cloudJournal?.copy.number == 1 }
+            cloud.taskDeleted = true
+            let line = try XCTUnwrap(task.cloudJournal?.line)
+            task.cloudJournal?.line = line.after(.lost)
+            shell.cloudJournalCenter.copies.server = nil
+            sync(harness, until: "no copy left") { shell.cloudCopies(on: Self.server) == (0, 0) }
+            XCTAssertEqual(cloud.removals, [])
+        }
+    }
+
     func testAFormerServersTokenGoesWithItsLastCopy() throws {
         try withCopiedTask { harness, task, cloud, _, end in
             let shell = harness.shell, center = shell.cloudJournalCenter
@@ -2147,6 +2163,10 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             cloud.removalsFail = false
             sync(harness, until: "the copy removed") { shell.cloudCopies(on: Self.server).held == 0 }
             XCTAssertEqual(forgotten, [Self.server])
+
+            XCTAssertTrue(Persistence.updateSettings(liveLayout: shell.persistedState()) { $0.cloudServer = nil })
+            shell.forgetTokenOfFormerServer(Self.server)
+            XCTAssertEqual(forgotten.count, 2, "none in use")
         }
     }
 
@@ -6349,6 +6369,7 @@ private final class JournalCloud {
         }
         if direct, url.path.hasSuffix("/direct/mac"), let body {
             if losesPolls { throw URLError(.networkConnectionLost) }
+            if taskDeleted { return try reply(["error": "task not found"], status: 404) }
             switch body["type"] as? String {
             case "poll":
                 polls += 1

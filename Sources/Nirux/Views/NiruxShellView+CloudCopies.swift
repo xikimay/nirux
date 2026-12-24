@@ -192,6 +192,9 @@ extension NiruxShellView {
                     guard !state.hasLeft(after: journal.copy.number) else { return hearDeparture(of: key) }
                     task.cloudJournal = journal.handedOver
                     saveState()
+                } catch NiruxCloudClient.Failure.answered(status: 404, _?) {
+                    // Why: the server forgot the whole task, its copy too.
+                    _ = self?.settleRemoval(.taken(number: 0), of: key)
                 } catch {
                     copies.asks[key] = Date().addingTimeInterval(self?.cloudJournalCenter.retryDelay ?? 0)
                 }
@@ -268,8 +271,9 @@ extension NiruxShellView {
     }
 
     /// Settings › Nirux Cloud kept it to have the copies removed.
-    private func forgetTokenOfFormerServer(_ server: URL) {
-        guard let current = Self.currentCloudServer(), current != server, cloudCopies(on: server).held == 0, cloudTaskCount(on: server) == 0 else { return }
+    func forgetTokenOfFormerServer(_ server: URL) {
+        // Why: settings that can't be read don't make the server in use a former one.
+        guard let settings = Persistence.load()?.settings, settings.cloudServer.flatMap(NiruxCloud.serverURL) != server, cloudCopies(on: server).held == 0, cloudTaskCount(on: server) == 0 else { return }
         do {
             try sideEffects.forgetCloudToken(server)
         } catch {
