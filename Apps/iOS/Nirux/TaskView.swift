@@ -106,9 +106,8 @@ struct TaskView: View {
         .modifier(BarMotion(shown: moveBar.map(\.move)))
         .onChange(of: Field(owner: task.owner, input: state.input)) { old, new in
             guard old.owner != new.owner else { return }
-            let wait: String? = if case .reply(let wait) = old.input { wait.id } else { nil }
             let saved = list.notes.value
-            selection = saved.text(task.id, wait: wait).isEmpty && saved.pictures(task.id, wait: wait).isEmpty ? nil : old.input.kept(by: new.owner)
+            selection = old.input.kept(by: new.owner) { !saved.text(task.id, wait: $0).isEmpty || !saved.pictures(task.id, wait: $0).isEmpty }
         }
         .task(id: live.workSequence) { await readTurn() }
         .navigationTitle(task.space?.name ?? task.title)

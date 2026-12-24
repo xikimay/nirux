@@ -8,7 +8,9 @@ struct SessionMove: Equatable {
         /// The server moved it: the next list says where it is.
         case taken
         /// Why it didn't go, or may not have.
-        case failed(String)
+        case failed(String, at: Date)
+        /// Nothing left to say of it: asked again for this copy, it is the same one.
+        case over
     }
 
     /// The same one until the server answers: it moves the session once.
@@ -17,10 +19,10 @@ struct SessionMove: Equatable {
     let machine: NiruxCloud.Machine
     var stage = Stage.asking
 
-    var problem: String? { if case .failed(let problem) = stage { problem } else { nil } }
-    var isUnderway: Bool { problem == nil }
+    var problem: String? { if case .failed(let problem, _) = stage { problem } else { nil } }
+    var isUnderway: Bool { stage == .asking || stage == .taken }
 
-    /// What a session whose Mac is out of reach can go on from, and where.
+    /// What a session whose Mac is out of reach can go on from, and where: no machine once it only says how the last move went.
     struct Offer {
         let copy: NiruxCloud.NewestCopy
         let machines: [NiruxCloud.Machine]
@@ -30,9 +32,9 @@ struct SessionMove: Equatable {
 extension TaskList {
     func moveOffer(_ task: NiruxCloud.TaskSummary) -> SessionMove.Offer? {
         // Why: a Lead works with its Mac's own tools.
-        guard task.owner == .mac, task.wanted == .mac, !task.requiresLeadAccess, let copy = task.copy, isMacAway(task) else { return nil }
-        let machines = machines(for: task)
-        return machines.isEmpty && !isMoving(task.id) ? nil : .init(copy: copy, machines: machines)
+        guard task.owner == .mac, task.wanted == .mac, !task.requiresLeadAccess, let copy = task.copy else { return nil }
+        let machines = isMacAway(task) ? machines(for: task) : []
+        return machines.isEmpty && moves[task.id]?.stage ?? .over == .over ? nil : .init(copy: copy, machines: machines)
     }
 
     func isMoving(_ task: String) -> Bool { moves[task]?.isUnderway == true }
@@ -62,7 +64,7 @@ extension TaskList {
     /// Whether the session went on there. Asked again after an unknown answer, it moves once.
     @discardableResult
     func move(_ task: NiruxCloud.TaskSummary, to machine: NiruxCloud.Machine) async -> Bool {
-        guard let activation = notes.activation, !isMoving(task.id), let offer = moveOffer(task) else { return false }
+        guard let activation = notes.activation, !isMoving(task.id), let offer = moveOffer(task), offer.machines.contains(machine) else { return false }
         let last = moves[task.id]
         let isSame = last?.copy == offer.copy.number && last?.machine.id == machine.id
         let move = SessionMove(id: isSame ? last?.id ?? UUID() : UUID(), copy: offer.copy.number, machine: machine)
@@ -78,7 +80,7 @@ extension TaskList {
         var next = move
         // Why: once the session left, a message still on this iPhone would wait for its Mac.
         if let problem = await emptyOutbox(task) {
-            next.stage = .failed(problem)
+            next.stage = .failed(problem, at: .now)
             return next
         }
         do {
@@ -87,16 +89,16 @@ extension TaskList {
             }
             next.stage = .taken
         } catch {
-            next.stage = .failed(reading(error))
+            next.stage = .failed(reading(error), at: .now)
             guard case NiruxCloudClient.Failure.answered(status: 409, _) = error, let row = try? await readRow(of: task) else { return next }
             await loadStarts()
             let copy = row.copy?.number ?? move.copy
             // Why: a refused move is over, the next one is another.
             next = SessionMove(id: UUID(), copy: copy, machine: move.machine, stage: next.stage)
             if copy != move.copy {
-                next.stage = .failed(String(localized: "Your Mac left a newer copy. Try again to go on from it."))
-            } else if machines(for: row).contains(where: { $0.id == move.machine.id }) {
-                next.stage = .failed(String(localized: "Your Mac answered a moment ago. Try again in two minutes."))
+                next.stage = .failed(String(localized: "Your Mac left a newer copy. Try again to go on from it."), at: .now)
+            } else if starts.failure == nil, machines(for: row).contains(where: { $0.id == move.machine.id }) {
+                next.stage = .failed(String(localized: "Your Mac answered a moment ago. Try again in two minutes."), at: .now)
             }
         }
         return next
@@ -104,11 +106,13 @@ extension TaskList {
 
     /// Drops what the list just read makes old news. `taken`: the moves the server had taken before it was read.
     func settleMoves(_ taken: [String: SessionMove]) {
-        moves = moves.filter { id, move in
-            switch move.stage {
-            case .asking: true
-            case .taken: taken[id] != move
-            case .failed: tasks.first { $0.id == id }.flatMap(moveOffer)?.copy.number == move.copy
+        for (id, move) in moves {
+            guard move.stage != .asking, let task = tasks.first(where: { $0.id == id }) else { continue }
+            if task.owner != .mac || task.wanted != .mac || task.copy?.number != move.copy || move.stage == .taken && taken[id] == move {
+                moves[id] = nil
+            } else if case .failed(_, let at) = move.stage, moveOffer(task)?.machines.isEmpty != false,
+                      Date.now.timeIntervalSince(at) > outcomeStays / .seconds(1) {
+                moves[id]?.stage = .over
             }
         }
     }

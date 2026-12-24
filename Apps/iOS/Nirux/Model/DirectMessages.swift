@@ -121,7 +121,7 @@ extension TaskList {
     }
 
     func retryDirect(_ id: UUID) {
-        guard notes.activation != nil else { return }
+        guard notes.activation != nil, let letter = notes.value.letters.first(where: { $0.id == id }), !isMoving(letter.task) else { return }
         notes.value.retry(id)
         flushOutbox()
     }

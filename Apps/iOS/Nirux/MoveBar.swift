@@ -13,13 +13,13 @@ struct MoveBar: View {
 
     var body: some View {
         ThreadBar(title: title, detail: detail) { mark } control: {
-            if destination == nil { control }
+            if destination == nil, !offer.machines.isEmpty { control }
         }
         .sensoryFeedback(trigger: move?.stage) { _, stage in
             switch stage {
             case .asking: .impact
             case .failed: .warning
-            case .taken, nil: nil
+            case .taken, .over, nil: nil
             }
         }
         .onChange(of: title) { AccessibilityNotification.Announcement([title, detail].compactMap(\.self).joined(separator: ". ")).post() }

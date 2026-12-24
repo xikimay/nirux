@@ -104,6 +104,10 @@ final class PhoneMoveTests: XCTestCase {
     func testARefusalForTheMachineKeepsTheServersReason() async throws {
         let list = try await list()
         server.outcome = .refused
+        server.onContinue = { [server] in server.startsFail = true }
+        _ = try await move(list)
+        XCTAssertEqual(list.moves["a"]?.problem?.contains("its words"), true, "the machines read before say nothing of now")
+        server.startsFail = false
         server.onContinue = { [server] in server.machine = "m4" }
         _ = try await move(list)
         XCTAssertEqual(list.moves["a"]?.problem?.contains("its words"), true)
@@ -118,16 +122,39 @@ final class PhoneMoveTests: XCTestCase {
         XCTAssertNotNil(list.moves["a"]?.problem, "the same Mac away, the same copy")
         server.macs = [(isActive: true, isOn: true)]
         await read(list)
+        XCTAssertEqual(offer(list)?.machines, [], "the time to read it")
+        list.outcomeStays = .zero
+        await read(list)
+        XCTAssertNil(offer(list))
         server.macs = [(isActive: false, isOn: true)]
         await read(list)
         XCTAssertNotNil(offer(list))
+        XCTAssertNil(list.moves["a"]?.problem)
+
+        server.outcome = .taken
+        let moved = try await move(list)
+        XCTAssertTrue(moved)
+        XCTAssertEqual(Set(server.asked.compactMap { $0["id"] as? String }).count, 1, "its answer was lost: the same move")
         XCTAssertNil(list.moves["a"])
+    }
+
+    func testARefusalStaysToBeReadOnceNoMachineIsLeft() async throws {
+        let list = try await list()
+        server.outcome = .refused
+        server.onContinue = { [server] in server.isMachineActive = false }
+        _ = try await move(list)
+        XCTAssertEqual(offer(list)?.machines, [])
+        XCTAssertEqual(list.moves["a"]?.problem?.contains("its words"), true)
     }
 
     func testASessionOnItsWayTakesNoOtherMoveAndNoMessage() async throws {
         let list = try await list()
         let task = try XCTUnwrap(list.tasks.first), address = try XCTUnwrap(list.destination("a"))
         let machine = try XCTUnwrap(offer(list)?.machines.first)
+        let refused = NiruxCloud.DirectMessage(id: UUID(), to: address, text: "Refused", images: [])
+        list.notes.value.edit(refused.text, in: "a")
+        XCTAssertTrue(list.notes.value.stage(refused, in: "a"))
+        list.notes.value.failed(try XCTUnwrap(list.notes.value.letters.first), reason: "Refused")
         let gate = Gate()
         server.gate = gate
         server.outcome = .unlisted
@@ -140,6 +167,8 @@ final class PhoneMoveTests: XCTestCase {
         XCTAssertFalse(second)
         list.notes.value.edit("Later", in: "a")
         XCTAssertNotNil(list.enqueue(.init(id: UUID(), to: address, text: "Later", images: []), in: "a"))
+        list.retryDirect(refused.id)
+        XCTAssertEqual(list.notes.value.letters.first?.phase, .failed("Refused"))
         XCTAssertEqual(server.asked.count, 1)
 
         await gate.open()
@@ -178,10 +207,13 @@ final class PhoneMoveTests: XCTestCase {
 
     func testWhatIsWrittenStaysInItsFieldWhenTheSessionMoves() {
         let wait = NiruxCloud.Wait(id: "w", ask: .reply(said: nil), answered: false)
-        let direct = ThreadState.Input.direct(.init(target: UUID(), mode: .send))
-        XCTAssertEqual(direct.kept(by: .cloud), .message)
-        XCTAssertEqual(ThreadState.Input.reply(wait).kept(by: .cloud), .reply(wait))
-        XCTAssertNil(ThreadState.Input.message.kept(by: .mac), "the Mac's own address takes it")
+        let direct = ThreadState.Input.direct(.init(target: UUID(), mode: .send)), reply = ThreadState.Input.reply(wait)
+        XCTAssertEqual(direct.kept(by: .cloud) { $0 == nil }, .message)
+        XCTAssertEqual(ThreadState.Input.readOnly.kept(by: .cloud) { $0 == nil }, .message, "a draft kept from before")
+        XCTAssertEqual(reply.kept(by: .cloud) { _ in true }, reply)
+        XCTAssertEqual(reply.kept(by: .cloud) { $0 == nil }, .message)
+        XCTAssertNil(reply.kept(by: .cloud) { _ in false })
+        XCTAssertNil(ThreadState.Input.message.kept(by: .mac) { $0 == nil }, "the Mac's own address takes it")
     }
 }
 
@@ -216,6 +248,7 @@ private final class MoveServer: @unchecked Sendable {
     var isMachineActive = true
     var machine = "m1"
     var isTakingMessages = true
+    var startsFail = false
     var gate: Gate?
     var onContinue: (() -> Void)?
     private(set) var messages: [String] = []
@@ -249,6 +282,7 @@ private final class MoveServer: @unchecked Sendable {
             return try reply(["tasks": [row], "agents": agents.map { [$0] } ?? []])
         case "journal": return try reply([])
         case "starts":
+            guard !startsFail else { throw URLError(.networkConnectionLost) }
             func box(_ id: String, _ name: String, _ agent: String, active: Bool) -> [String: Any] {
                 ["id": id, "name": name, "system": "Its words", "agents": [["agent": agent, "ready": true]], "active": active]
             }
