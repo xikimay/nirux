@@ -81,6 +81,11 @@ extension NiruxCloud {
     /// The newest copy of a task's session, in the list of tasks.
     public struct NewestCopy: Codable, Equatable, Sendable {
         public let number: Int
+        public let at: String
+        /// Whether the journal says nothing of the conversation after it.
+        public let complete: Bool
+
+        public var leftAt: Date? { ISO8601Timestamp.date(at) }
     }
 
     public enum CopyReceipt: Equatable, Sendable {
@@ -103,6 +108,18 @@ extension NiruxCloudClient {
         } catch {
             throw Failure.unreadable(Failure.reason(error))
         }
+    }
+}
+
+extension NiruxCloudClient {
+    /// Has `machine` go on with a session whose Mac is out of reach, from its newest copy. The same `id` sent again moves it once.
+    public func continueTask(_ taskID: String, from number: Int, on machine: String, id: UUID) async throws -> NiruxCloud.TaskSummary {
+        struct Continue: Encodable {
+            let id: UUID
+            let machine: String
+            let number: Int
+        }
+        return try await send("POST", "tasks/\(taskID)/continue", body: Continue(id: id, machine: machine, number: number), timeout: 15)
     }
 }
 

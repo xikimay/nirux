@@ -77,7 +77,20 @@ struct NiruxCloudCopyTests {
     @Test(arguments: [(#"{"number":4,"at":"2026-12-24T04:00:00.000Z","complete":true}"#, 4), ("7", nil)])
     func aTaskListedNamesItsNewestCopy(copy: String, number: Int?) throws {
         let json = #"{"id":"task_7","title":"T","owner":"mac","wanted":"mac","copy":\#(copy)}"#
-        #expect(try JSONDecoder().decode(NiruxCloud.TaskSummary.self, from: Data(json.utf8)).copy?.number == number)
+        let read = try JSONDecoder().decode(NiruxCloud.TaskSummary.self, from: Data(json.utf8)).copy
+        #expect(read?.number == number && (read?.leftAt == nil) == (number == nil))
+    }
+
+    @Test func aMachineIsAskedToGoOnFromACopy() async throws {
+        let id = UUID()
+        let client = NiruxCloudClient(server: URL(string: "https://nirux.example.com")!, token: .init(clientID: "a", clientSecret: "b")) { request in
+            #expect(request.httpMethod == "POST" && request.url?.path == "/tasks/task_7/continue")
+            let body = try #require(JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? NSDictionary)
+            #expect(body == ["id": id.uuidString, "machine": "m1", "number": 4])
+            return (Data(#"{"id":"task_7","title":"T","owner":"cloud","wanted":"cloud"}"#.utf8),
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        #expect(try await client.continueTask("task_7", from: 4, on: "m1", id: id).owner == .cloud)
     }
 
     @Test func aLineHandedOverWritesNothingAndReadsItsJournalAgainOnceBack() {

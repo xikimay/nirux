@@ -236,6 +236,15 @@ final class PhoneStartTests: XCTestCase {
         XCTAssertEqual(list.starts.problem, "box refused: Its agent isn’t ready.")
         XCTAssertFalse(list.start?.isOut == true)
         XCTAssertEqual(list.start?.text, "Renew the invoices")
+
+        for (reason, said) in [
+            ("agent-not-ready", "The agent isn’t ready on box."), ("no-repository", "box refused: Its agent isn’t ready."),
+            ("not-offered", "The Mac no longer takes sessions there. Nothing started. Choose again, then press Start.")
+        ] {
+            await server.set { $0.reason = reason }
+            await list.startSession()
+            XCTAssertEqual(list.starts.problem, said)
+        }
     }
 
     func testAnUncertainStartIsNeverSentAgain() async throws {
@@ -370,6 +379,7 @@ private actor StartServer {
         var hasMachine = false
         /// Why the machine takes nothing.
         var refusal: String?
+        var reason: String?
         /// The answer to GET /tasks; none: the server fails.
         var listing: String?
     }
@@ -423,7 +433,7 @@ private actor StartServer {
         let id = try XCTUnwrap((body["start"] as? [String: Any])?["id"] as? String)
         sent.append(id)
         if let machine = (body["start"] as? [String: Any])?["machine"] as? String {
-            if let refusal = setup.refusal { return try reply(["error": refusal], 409) }
+            if let refusal = setup.refusal { return try reply(["error": refusal, "reason": setup.reason].compactMapValues(\.self), 409) }
             machines.append(machine)
             receipts[id] = ("started", "task_1")
         }

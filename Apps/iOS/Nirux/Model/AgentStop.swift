@@ -124,7 +124,10 @@ extension TaskList {
 
     /// What to say of the last Stop, from here or from another phone.
     func stopState(in task: String, status: NiruxCloud.Status?, history: ThreadHistory, evenRead: Bool = false) -> AgentStop.State? {
-        let turn = tasks.first { $0.id == task }?.directInterruptV1
+        let row = tasks.first { $0.id == task }
+        // Why: these Stops went to its Mac.
+        guard row?.owner != .cloud else { return nil }
+        let turn = row?.directInterruptV1
         let asked = stops[task]
         let own = asked.flatMap { asked -> AgentStop.State? in
             let state = asked.outcome(in: history)
@@ -147,7 +150,7 @@ extension TaskList {
     }
 
     /// The turn the server names now, without waiting for the journals a whole load reads.
-    private func readRow(of task: String) async throws -> NiruxCloud.TaskSummary? {
+    func readRow(of task: String) async throws -> NiruxCloud.TaskSummary? {
         let rows = if visits[task] == nil {
             try await link.call { try await $0.phoneListing() }.tasks
         } else {
