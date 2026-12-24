@@ -171,6 +171,8 @@ final class CloudSnapshotCodeTests: XCTestCase {
         try commit("settled")
         XCTAssertNoThrow(try copy(of: mac))
 
+        // Why: the code under test would run a Git LFS installed on this Mac, and the git of these tests doesn't.
+        for setting in [["filter.lfs.process", ""], ["filter.lfs.required", "false"]] { try git(["config"] + setting, at: mac) }
         try write("*.psd filter=lfs\n", to: ".gitattributes")
         XCTAssertNoThrow(try copy(of: mac))
         try write("poster\n", to: "poster.psd")
