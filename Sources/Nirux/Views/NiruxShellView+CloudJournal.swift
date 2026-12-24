@@ -35,6 +35,7 @@ final class CloudJournalCenter {
     /// server it was turned on for.
     var startsServer: URL?
     var starts: [URL: CloudStarts] = [:]
+    let copies = CloudCopies()
     var startRepositories = StartRepositories()
     /// Since when each session an iPhone started waits for its agent, and
     /// when its terminal last ran something else.
@@ -106,6 +107,7 @@ final class CloudJournalCenter {
         if capabilities.directInterruptV1 == true { stopServers.insert(server) } else { stopServers.remove(server) }
         if capabilities.directHoldingV1 == true { holdingServers.insert(server) } else { holdingServers.remove(server) }
         if capabilities.agyThreadsV1 == true { agyServers.insert(server) } else { agyServers.remove(server) }
+        copies.note(server, keepsCopies: capabilities.copiesV1 == true)
     }
 }
 
@@ -207,6 +209,7 @@ extension NiruxShellView {
         let takesSpaces = cloudJournalCenter.protocols[server].map { $0 >= 3 } ?? false
         let takesRoles = (cloudJournalCenter.protocols[server] ?? 0) >= NiruxCloud.Role.firstProtocol
         let takesSteps = takesCloudSteps(server)
+        showCloudCopyNotice()
         for workspace in shown {
             guard let agent = cloudAgent(in: workspace, snapshot: snapshot) else { continue }
             if case .stopped = agent, awaitsLaunch(workspace, snapshot: snapshot, now: now) { continue }
@@ -271,7 +274,7 @@ extension NiruxShellView {
             cloudJournalCenter.workers[line.key] = if case .foreground(let column, _, let front) = agent { (column.id, front) } else { nil }
             workspace.cloudJournal = CloudJournal(
                 server: server, title: workspace.title, agent: started, line: line, questionOwner: owner, pendingPaste: pending, cwd: workspace.cwd,
-                conversation: workspace.cloudJournal?.conversation
+                conversation: workspace.cloudJournal?.conversation, copy: workspace.cloudJournal?.copy ?? .init()
             )
             if case .foreground(let column, let pty, let foreground) = agent {
                 switch foreground.interactiveAgent {
@@ -284,6 +287,9 @@ extension NiruxShellView {
                 syncDirect(in: workspace, agent: agent, snapshot: snapshot, client: client, now: now)
             }
             performCloudStep(of: line.key, client: client, waitsSince: waitsSince, now: now)
+            if case .foreground(let column, _, _) = agent, let waitsSince {
+                leaveCloudCopy(of: workspace, column: column, waitingSince: waitsSince, client: client, now: now)
+            }
         }
     }
 
@@ -499,6 +505,7 @@ extension NiruxShellView {
         cloudJournalCenter.stepReaders[journal.line.key] = nil
         cloudJournalCenter.workers[journal.line.key] = nil
         cloudJournalCenter.pictures[journal.line.key] = nil
+        cloudJournalCenter.copies.forget(journal.line.key)
         journal.retiredAt = Date()
         cloudJournalCenter.retiring.append(journal)
     }
@@ -569,7 +576,7 @@ extension NiruxShellView {
             ?? cloudJournalCenter.retiring.first { $0.line.key == key }
     }
 
-    private func cloudTask(holding key: UUID) -> WorkspaceState? {
+    func cloudTask(holding key: UUID) -> WorkspaceState? {
         workspaces.first { $0.cloudJournal?.line.key == key }
     }
 
@@ -677,7 +684,7 @@ extension NiruxShellView {
 
     /// When `journal` moves next, in the background: at the heartbeat's
     /// pace while the agent it follows `works`, at its next read while the
-    /// agent waits at a stop, at its retry after a step failed, never before a retry, a
+    /// agent waits at a stop, at its retry after a step or a copy failed, never before a retry, a
     /// turned-down token or the server's protocol allows; nil when only the
     /// away watch needs to look: no read went, no token, or a server that
     /// keeps no Mac tasks.
@@ -701,9 +708,10 @@ extension NiruxShellView {
         }
         let checksMail = journal.leadGeneration != nil || center.directServers.contains(journal.server) || journal.retiredAt != nil
         let direct = checksMail ? center.mail[journal.line.key].map { max(soon, $0.next) } : nil
+        let copy = center.copies.waits[journal.line.key].flatMap { $0.until > now ? max(soon, $0.until) : nil }
         let asked = version == nil ? center.retryAt[journal.server.absoluteString] : nil
         let holds = [center.retryAt[id], asked, center.turnedDown[journal.server]?.until]
-        return [due, direct].compactMap { $0 }.min().map { ([$0] + holds).compactMap { $0 }.max() ?? $0 }
+        return [due, direct, copy].compactMap { $0 }.min().map { ([$0] + holds).compactMap { $0 }.max() ?? $0 }
     }
 
     /// What the last run left: the journals still retiring, and whether
@@ -717,6 +725,7 @@ extension NiruxShellView {
             loadCloudStarts(server)
         }
         cloudJournalCenter.startsServer = persisted?.settings?.phonesStartOn.flatMap(NiruxCloud.serverURL)
+        cloudJournalCenter.copies.server = persisted?.settings?.copiesLeftOn.flatMap(NiruxCloud.serverURL)
     }
 
     /// A state that can't be read keeps the server last read: nil without

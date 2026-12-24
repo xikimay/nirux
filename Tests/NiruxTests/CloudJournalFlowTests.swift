@@ -1640,6 +1640,12 @@ extension CloudJournalFlowTests {
             shell.followCloudJournalsAway(soon: true)
             XCTAssertGreaterThan(center.awayTick?.at.timeIntervalSinceNow ?? 0, 0, "a sync App Nap holds past its time gives way to one soon")
             inFront()
+            let line = try XCTUnwrap(task.cloudJournal?.line.key)
+            center.copies.waits[line] = .init(turn: endedAt, until: Date().addingTimeInterval(60), outages: 1, hasFailed: false)
+            goAway()
+            XCTAssertEqual(center.awayTick?.at.timeIntervalSinceNow ?? 0, 60, accuracy: 10, "its copy tried again in a minute")
+            inFront()
+            center.copies.waits[line] = nil
             center.reads[key] = (endedAt, Date().addingTimeInterval(5))
             center.retryAt[key] = Date().addingTimeInterval(300)
             goAway()
@@ -1910,6 +1916,152 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
         }
     }
 
+    /// A task whose Claude ends turns as `end` says, its transcript growing by `line`.
+    private func withCopiedTask(
+        _ body: (UIFlowHarness, WorkspaceState, JournalCloud, _ prompt: @escaping @MainActor () throws -> Void, _ end: (_ line: String) throws -> Void) throws -> Void
+    ) throws {
+        try withClaudeTask { harness, task, cloud, _ in
+            let shell = harness.shell
+            shell.cloudJournalCenter.retryDelay = 0
+            cloud.copies = (0, "mac", "mac")
+            _ = try question(in: task, harness, cloud)
+            let column = try XCTUnwrap(task.columns.first)
+            let transcript = harness.home + "/session.jsonl"
+            FileManager.default.createFile(atPath: transcript, contents: nil)
+            @MainActor func prompt() throws { try hook(.userPromptSubmit, of: column, in: shell, transcript: transcript) }
+            try body(harness, task, cloud, prompt) { line in
+                let file = try FileHandle(forWritingTo: URL(fileURLWithPath: transcript))
+                try file.seekToEnd()
+                try file.write(contentsOf: Data((line + "\n").utf8))
+                try file.close()
+                try prompt()
+                try hook(.stop, of: column, in: shell, saying: "Done.", transcript: transcript)
+            }
+        }
+    }
+
+    /// Heartbeats with nothing left on its way: what would go now has gone.
+    private func settle(_ harness: UIFlowHarness) {
+        for _ in 0..<3 { sync(harness, until: "no copy on its way") { harness.shell.cloudJournalCenter.copies.leaving == nil } }
+    }
+
+    func testEachTurnsEndLeavesOneCopyWhileTheSwitchIsOn() throws {
+        try withCopiedTask { harness, task, cloud, prompt, end in
+            let copies = harness.shell.cloudJournalCenter.copies
+            func ask(_ copy: NSDictionary?) -> [Int?] {
+                [copy?["after"] as? Int, copy?.value(forKeyPath: "session.transcript.from") as? Int]
+            }
+            try end("one")
+            sync(harness, until: "the turn on the server") { task.cloudJournal?.line.settled == cloud.entries.count }
+            settle(harness)
+            XCTAssertEqual(cloud.sentCopies, [], "off at first")
+
+            copies.server = Self.server
+            sync(harness, until: "the copy") { task.cloudJournal?.copy.number == 1 }
+            XCTAssertEqual(ask(cloud.sentCopies.last), [0, 0])
+            XCTAssertEqual(cloud.sentCopies.last?["through"] as? Int, cloud.entries.count)
+            XCTAssertEqual(cloud.sentCopies.last?.value(forKeyPath: "session.id") as? String, task.columns.first?.agentUUID)
+            XCTAssertEqual(cloud.sentCopies.last?.value(forKeyPath: "code.kind") as? String, "folder")
+            settle(harness)
+            XCTAssertEqual(cloud.sentCopies.count, 1, "once per turn")
+
+            try end("two")
+            sync(harness, until: "the next copy") { task.cloudJournal?.copy.number == 2 }
+            XCTAssertEqual(ask(cloud.sentCopies.last), [1, 4], "only the lines after the first")
+
+            cloud.losesCopyAnswer = true
+            try end("three")
+            sync(harness, until: "the lost one found on the server") { task.cloudJournal?.copy.number == 3 }
+            settle(harness)
+            XCTAssertEqual(cloud.sentCopies.map(ask).suffix(2), [[2, 8], [2, 8]], "not sent a third time")
+            try end("four")
+            sync(harness, until: "the copy after it") { task.cloudJournal?.copy.number == 4 }
+            XCTAssertEqual(ask(cloud.sentCopies.last), [3, 14], "from where the lost one ended")
+
+            let sent = cloud.sentCopies.count
+            cloud.onRead = { [weak cloud] in
+                guard copies.leaving != nil else { return }
+                cloud?.onRead = nil
+                try prompt()
+            }
+            try end("five")
+            sync(harness, until: "a prompt while the copy is read") { cloud.onRead == nil }
+            settle(harness)
+            XCTAssertEqual(cloud.sentCopies.count, sent, "the turn it was read at is over")
+
+            copies.server = nil
+            try end("six")
+            sync(harness, until: "the turn on the server") { task.cloudJournal?.line.settled == cloud.entries.count }
+            settle(harness)
+            XCTAssertEqual(cloud.sentCopies.count, sent, "off again")
+        }
+    }
+
+    func testACopyRefusedWaitsForTheNextTurnsEndAndSaysWhyOnce() throws {
+        try withCopiedTask { harness, task, cloud, _, end in
+            let shell = harness.shell
+            shell.cloudJournalCenter.copies.server = Self.server
+            try end("one")
+            sync(harness, until: "a copy") { task.cloudJournal?.copy.number == 1 }
+
+            cloud.copies = (1, "mac", "cloud")
+            try end("two")
+            sync(harness, until: "the refusal") { cloud.sentCopies.count == 2 }
+            settle(harness)
+            XCTAssertEqual(cloud.sentCopies.count, 2, "the session is elsewhere")
+
+            cloud.copies = (1, "mac", "mac")
+            let copies = shell.cloudJournalCenter.copies
+            XCTAssertEqual(shell.toast?.message, "“\(task.title)” went on on Nirux Cloud: it took no copy of the last turn here.")
+            for (turn, refusals, why) in [("three", [413, 413], "answered 413"), ("four", [503, 413, 503, 413], "answered 413"), ("five", [409, 409], "refused it")] {
+                let sent = cloud.sentCopies.count
+                cloud.copyRefusals = refusals
+                try end(turn)
+                sync(harness, until: "every try") { cloud.copyRefusals.isEmpty }
+                settle(harness)
+                XCTAssertEqual(cloud.sentCopies.count, sent + refusals.count)
+                XCTAssertEqual(copies.notices.values.filter { $0.words.contains(why) }.count, 1, turn)
+            }
+            cloud.copyRefusals = [503, 503, 503]
+            try end("six")
+            sync(harness, until: "the server up again") { task.cloudJournal?.copy.number == 2 }
+            XCTAssertTrue(copies.notices.isEmpty, "no longer true")
+        }
+    }
+
+    func testACopyStopsWithItsSwitchAndBeforeAnAnswerClaudeNeverGot() throws {
+        try withCopiedTask { harness, task, cloud, _, end in
+            let shell = harness.shell, copies = shell.cloudJournalCenter.copies
+            try end("one")
+            sync(harness, until: "the turn on the server") { task.cloudJournal?.line.settled == cloud.entries.count }
+            let answer = cloud.answer("/deploy", to: try XCTUnwrap(task.cloudJournal?.line.runner?.waits.first))
+            sync(harness, until: "the answer read") { task.cloudJournal?.line.settled == answer }
+
+            let transport = shell.sideEffects.cloudTransport
+            shell.sideEffects.cloudTransport = { request in
+                if request.httpMethod == "PUT" { try await Task.sleep(for: .seconds(3_600)) }
+                return try await transport(request)
+            }
+            copies.server = Self.server
+            sync(harness, until: "a copy on its way") { task.cloudJournal?.copy.sent.isEmpty == false }
+            copies.server = nil
+            harness.waitUntil("its upload stopped") { copies.leaving == nil }
+            XCTAssertTrue(copies.waits.isEmpty)
+            XCTAssertEqual(cloud.sentCopies, [])
+
+            shell.sideEffects.cloudTransport = transport
+            copies.server = Self.server
+            sync(harness, until: "the copy") { task.cloudJournal?.copy.number == 1 }
+            XCTAssertEqual(cloud.sentCopies.last?["through"] as? Int, answer - 1)
+
+            let line = try XCTUnwrap(task.cloudJournal?.line)
+            task.cloudJournal?.line = line.after(.agent(.status(.working)))
+            sync(harness, until: "another status on the server") { task.cloudJournal?.line.settled ?? 0 > answer }
+            settle(harness)
+            XCTAssertEqual(cloud.sentCopies.count, 1, "the same turn’s end")
+        }
+    }
+
     /// A journal saved before tasks of other agents showed reads back as a
     /// Claude task's, with its question's owner.
     func testAJournalSavedBeforeCodexTasksReadsAsAClaudeTasks() throws {
@@ -1918,6 +2070,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
         var saved = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(journal)) as? [String: Any])
         XCTAssertNotNil((saved["questionOwner"] as? [String: Any])?["claude"], "the key saves hold")
         saved["agent"] = nil
+        XCTAssertNotNil(saved.removeValue(forKey: "copy"))
         let read = try JSONDecoder().decode(CloudJournal.self, from: JSONSerialization.data(withJSONObject: saved))
         XCTAssertEqual(read.agent, .claude)
         XCTAssertEqual(read.questionOwner, owner)
@@ -5638,6 +5791,16 @@ private final class JournalCloud {
     /// Out: each request fails as a lost connection does.
     var isDown = false
     var taskDeleted = false
+    /// The newest copy's number, who made it and who has the session; nil keeps none.
+    var copies: (number: Int, by: String, owner: String)?
+    private var copiedBytes = 0
+    /// Refuses the copies, a 409 as if the Mac had left the newest.
+    var copyRefusals: [Int] = []
+    /// Takes the next copy, its answer lost on the way.
+    var losesCopyAnswer = false
+    private(set) var sentCopies: [NSDictionary] = []
+    /// Each reading of the journal.
+    var onRead: (() throws -> Void)?
     /// The task made, the answer to its start lost on the way.
     var losesStartAnswers = false
     /// Access turns the token down: every request gets a bare 403.
@@ -5797,7 +5960,24 @@ private final class JournalCloud {
             let agy = keepsAgyThreads ? ["agyThreadsV1": true] : [:]
             return try reply(["version": version, "phones": leads, "agentPresence": supportsPresence ? 1 : 0, "directMessagesV1": direct,
                               "directInterruptV1": stops, "directHoldingV1": supportsHolding, "leadConversationV1": leads,
-                              "agyLeadConversationV1": agyLeads].merging(agy) { $1 })
+                              "agyLeadConversationV1": agyLeads, "copiesV1": copies != nil].merging(agy) { $1 })
+        case ("PUT", ["tasks", "task_synthetic1", "copy"]):
+            sentCopies.append(try XCTUnwrap(body) as NSDictionary)
+            let newest = try XCTUnwrap(copies)
+            let refusal = copyRefusals.isEmpty ? nil : copyRefusals.removeFirst()
+            if let refusal, refusal != 409 { return try reply(["error": "too large"], status: refusal) }
+            guard refusal == nil, newest.owner == "mac", body?["after"] as? Int == newest.number else {
+                return try reply(["owner": newest.owner, "number": newest.number, "by": newest.by, "transcript": copiedBytes], status: 409)
+            }
+            copies = (newest.number + 1, "mac", "mac")
+            let part = try XCTUnwrap((body as NSDictionary?)?.value(forKeyPath: "session.transcript") as? [String: Any])
+            let gzip = try XCTUnwrap(Data(base64Encoded: XCTUnwrap(part["gzip"] as? String)))
+            copiedBytes = try XCTUnwrap(part["from"] as? Int) + CloudSnapshot.run("/usr/bin/gzip", ["-dc"], in: "/", input: gzip).count
+            if losesCopyAnswer {
+                losesCopyAnswer = false
+                throw URLError(.networkConnectionLost)
+            }
+            return try reply(["number": newest.number + 1, "at": "2026-12-24T04:00:00.000Z"])
         case ("PUT", _) where parts.first == "agents":
             let secret = try XCTUnwrap(body?["secret"] as? String)
             let source = try XCTUnwrap(parts.last)
@@ -5826,6 +6006,7 @@ private final class JournalCloud {
         case ("GET", ["tasks", "task_synthetic1", "journal"]):
             if taskDeleted { return try reply(["error": "task not found"], status: 404) }
             let after = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "after" }?.value.flatMap(Int.init) ?? 0
+            try onRead?()
             return try reply(entries.filter { $0.seq > after }.map(json))
         default:
             return try reply(["error": "not found"], status: 404)

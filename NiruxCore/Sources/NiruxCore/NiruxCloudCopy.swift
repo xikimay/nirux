@@ -49,6 +49,50 @@ extension NiruxCloud {
     }
 }
 
+extension NiruxCloud {
+    /// Where a task's copies stand, as the server says when it refuses one.
+    public struct CopyState: Decodable, Equatable, Sendable {
+        public enum Maker: String, Decodable, Sendable { case mac, machine }
+
+        /// `cloud` as soon as the session left this Mac or is about to.
+        public let owner: Side
+        /// The newest copy's, and who made it.
+        public let number: Int
+        public let by: Maker
+        /// How much of the conversation it holds.
+        public let transcript: Int
+
+        public init(owner: Side, number: Int, by: Maker, transcript: Int) {
+            self.owner = owner
+            self.number = number
+            self.by = by
+            self.transcript = transcript
+        }
+    }
+
+    public enum CopyReceipt: Equatable, Sendable {
+        case taken(number: Int)
+        case refused(CopyState)
+    }
+}
+
+extension NiruxCloudClient {
+    /// Leaves `copy` of a task this Mac runs. `timeout`: without a byte moving.
+    public func leave(_ copy: NiruxCloud.SessionCopy, of taskID: String, timeout: TimeInterval = 120) async throws -> NiruxCloud.CopyReceipt {
+        struct Taken: Decodable { let number: Int }
+        let (data, response) = try await transport(try request("PUT", "tasks/\(taskID)/copy", query: [], body: copy, timeout: timeout))
+        if (response as? HTTPURLResponse)?.statusCode == 409, let state = try? JSONDecoder().decode(NiruxCloud.CopyState.self, from: data) {
+            return .refused(state)
+        }
+        try Self.check(response, data)
+        do {
+            return .taken(number: try JSONDecoder().decode(Taken.self, from: data).number)
+        } catch {
+            throw Failure.unreadable(Failure.reason(error))
+        }
+    }
+}
+
 extension NiruxCloud.SessionCopy.Code: Encodable {
     private enum Keys: CodingKey { case kind, url, base, branch, head, tree, pack, archive }
 

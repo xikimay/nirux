@@ -37,6 +37,19 @@ struct CloudJournal: Codable, Equatable {
     var conversation: Conversation?
     var leadGeneration: UUID?
 
+    /// The last copy of the session the server holds, as far as this Mac knows.
+    struct Copy: Codable, Equatable {
+        /// 0 for none.
+        var number = 0
+        /// How much of the conversation that is; nil when only the server knows.
+        var held: CloudCopy.Held?
+        /// The same for each copy sent since, whose answer never came: the server may have taken one.
+        var sent: Set<CloudCopy.Held> = []
+        /// When the turn ended that a copy was last made of, or given up on.
+        var turn: TimeInterval?
+    }
+    var copy = Copy()
+
     /// When its task left the server's page.
     var retiredAt: Date?
 
@@ -71,6 +84,7 @@ extension CloudJournal {
         cwd = try saved.decodeIfPresent(String.self, forKey: .cwd)
         conversation = try saved.decodeIfPresent(Conversation.self, forKey: .conversation)
         leadGeneration = try saved.decodeIfPresent(UUID.self, forKey: .leadGeneration)
+        copy = try saved.decodeIfPresent(Copy.self, forKey: .copy) ?? Copy()
         retiredAt = try saved.decodeIfPresent(Date.self, forKey: .retiredAt)
     }
 }

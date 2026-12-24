@@ -561,6 +561,8 @@ extension NiruxApp {
                 NiruxShellView.currentCloudServer().map { $0 == self?.shell?.cloudJournalCenter.startsServer } ?? false
             },
             writeStarts: { [weak self] in self?.writeCloudStarts($0) ?? false },
+            readCopies: { [weak self] in NiruxShellView.currentCloudServer().flatMap { self?.shell?.cloudJournalCenter.copies.setting(for: $0) } },
+            writeCopies: { [weak self] in self?.writeCloudCopies($0) ?? false },
             readLive: { [weak self] in self?.shell?.liveScreens.setting },
             writeLive: { [weak self] in self?.writeCloudLiveScreens($0) ?? false },
             devices: CloudDevicesSection(
@@ -627,6 +629,14 @@ extension NiruxApp {
         guard Persistence.updateSettings(liveLayout: shell?.persistedState(), { $0.phonesStartOn = server?.absoluteString }) else { return false }
         shell?.cloudJournalCenter.startsServer = server
         shell?.cloudJournalCenter.starts.values.forEach { $0.syncSoon() }
+        return true
+    }
+
+    func writeCloudCopies(_ on: Bool) -> Bool {
+        let server = on ? NiruxShellView.currentCloudServer() : nil
+        guard Persistence.updateSettings(liveLayout: shell?.persistedState(), { $0.copiesLeftOn = server?.absoluteString }) else { return false }
+        shell?.cloudJournalCenter.copies.server = server
+        shell?.followCloudJournalsAway(soon: true)
         return true
     }
 

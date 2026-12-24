@@ -6,7 +6,7 @@ import NiruxCore
 /// drops a copy whose agent started a turn meanwhile, and tries one that failed again.
 struct CloudCopy: Equatable, Sendable {
     /// How much of a conversation the server holds.
-    struct Held: Codable, Equatable, Sendable {
+    struct Held: Codable, Hashable, Sendable {
         let session: String
         let bytes: Int
         /// Of those bytes: Claude Code only adds to a transcript, unless something else rewrote it.

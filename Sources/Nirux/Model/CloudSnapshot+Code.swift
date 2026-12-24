@@ -16,7 +16,7 @@ extension CloudSnapshot {
         let tree: String
         /// What `head` and `tree` need and `base` lacks.
         let pack: Data
-        /// The repositories nested there.
+        /// The repositories nested there that a machine can't have whole.
         var nested: [String] = []
     }
 
@@ -35,8 +35,10 @@ extension CloudSnapshot {
             } catch {
                 throw explained(error, in: place.root, apart: apart)
             }
+            let submodules = submodules(in: place.root)
             let nested = try values(in: run("/usr/bin/git", ["ls-files", "--stage", "-z"], in: place.root, environment: apart))
                 .filter { $0.hasPrefix("160000") }.compactMap { $0.split(separator: "\t", maxSplits: 1).last.map(String.init) }
+                .filter { !submodules.contains($0) || holdsWork(at: place.root + "/" + $0) }
             let tree = try git(["write-tree"], in: place.root, environment: apart)
             // Why: git leaves out what a base's files hold only for a commit that descends from it, not for a tree alone.
             let tip = try git(
@@ -188,6 +190,21 @@ extension CloudSnapshot {
         for flag in ["--no-assume-unchanged", "--no-skip-worktree"] {
             try run("/usr/bin/git", ["update-index", flag, "-z", "--stdin"], in: root, environment: apart, input: lines(hidden))
         }
+    }
+
+    /// By path. A repository only cloned there has no address in the code.
+    private static func submodules(in root: String) -> Set<String> {
+        let listed = try? run("/usr/bin/git", ["config", "-z", "--file", ".gitmodules", "--get-regexp", #"^submodule\..*\.path$"#], in: root)
+        return Set(listed.map(values)?.compactMap { $0.split(separator: "\n", maxSplits: 1).last.map(String.init) } ?? [])
+    }
+
+    /// Whether the submodule at `folder` has files not committed, or a commit its origin lacks.
+    private static func holdsWork(at folder: String) -> Bool {
+        // Why: git answers for the repository around a submodule that was never checked out.
+        guard FileManager.default.fileExists(atPath: folder + "/.git") else { return false }
+        let left = [["--no-optional-locks", "status", "--porcelain", "--untracked-files=normal"],
+                    ["rev-list", "--max-count=1", "HEAD", "--not", "--remotes=origin"]]
+        return left.contains { (try? git($0, in: folder)) != "" }
     }
 
     /// What stopped `git add`, for the user.

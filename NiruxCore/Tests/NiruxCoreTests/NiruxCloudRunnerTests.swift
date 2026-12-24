@@ -128,6 +128,8 @@ struct NiruxCloudRunnerTests {
         #expect(still.toGive == [.init(seq: 3, stop: "w1", reply: .text("yes"))], "the words w1 closed with, where the agent still is")
         let given = still.after(.gives(seq: 3))
         #expect(given.write.isEmpty && given.runner.toGive.isEmpty, "given once")
+        #expect(still.given == 1 && given.runner.given == 1, "maybe unsent while the agent is at w1")
+        #expect(given.runner.after(.waits(at: [.init(name: "w2")])).runner.given == 5)
         #expect(still.after(.skips(seq: 3)).runner == still, "words given once are typed again, never skipped")
         #expect(given.runner.after(.waits(at: [.init(name: "w1"), .init(name: "w2")])).write.isEmpty)
         #expect(Runner.resuming(journal, at: []).runner.toGive.isEmpty, "the agent left: it got the answer")
@@ -137,7 +139,12 @@ struct NiruxCloudRunnerTests {
             .message(from: .user, text: "\u{7}", answers: "w2"), .message(from: .user, text: "go on", answers: "w2"),
         ]).dropFirst(5)), given.runner)
         #expect(read.toGive.map(\.seq) == [8])
-        #expect(read.after(.skips(seq: 8)).runner.toGive.map(\.seq) == [9], "an answer Nirux can't type leaves the next its turn")
+        let skipped = read.after(.skips(seq: 8)).runner
+        #expect(skipped.toGive.map(\.seq) == [9], "an answer Nirux can't type leaves the next its turn")
+        let atW2 = skipped.after(.waits(at: [.init(name: "w2")])).runner
+        #expect(atW2.given == 7, "before the words the agent never got")
+        #expect(atW2.after(.gives(seq: 9)).runner.given == 7)
+        #expect(atW2.after(.waits(at: [])).runner.given == 9)
     }
 
     /// The server's journal, the entries Nirux still has to write, the
