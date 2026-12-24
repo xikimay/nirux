@@ -392,6 +392,7 @@
 "Its last copy: %@. What came after stays on your Mac." = "Sa dernière copie : %@. Ce qui a suivi reste sur ton Mac.";
 "Going to %@…" = "En route vers %@…";
 "Not continued yet" = "Pas encore repris";
+"The session is on its way. Send again in a moment." = "La session est en route. Renvoie dans un instant.";
 "Your Mac answered a moment ago. Try again in two minutes." = "Ton Mac vient de répondre. Réessaie dans deux minutes.";
 "Your Mac left a newer copy. Try again to go on from it." = "Ton Mac a laissé une copie plus récente. Réessaie pour repartir d’elle.";
 "Continue on %@" = "Reprendre sur %@";

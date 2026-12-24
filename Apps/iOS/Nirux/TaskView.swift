@@ -104,7 +104,12 @@ struct TaskView: View {
         .onChange(of: selection, initial: true) { list.remember(selection, in: task.id) }
         .modifier(BarMotion(shown: stopBar.map(\.state)))
         .modifier(BarMotion(shown: moveBar.map(\.move)))
-        .onChange(of: task.owner) { selection = nil }
+        .onChange(of: Field(owner: task.owner, input: state.input)) { old, new in
+            guard old.owner != new.owner else { return }
+            let wait: String? = if case .reply(let wait) = old.input { wait.id } else { nil }
+            let saved = list.notes.value
+            selection = saved.text(task.id, wait: wait).isEmpty && saved.pictures(task.id, wait: wait).isEmpty ? nil : old.input.kept(by: new.owner)
+        }
         .task(id: live.workSequence) { await readTurn() }
         .navigationTitle(task.space?.name ?? task.title)
         .navigationBarTitleDisplayMode(.inline)
@@ -364,6 +369,7 @@ struct TaskView: View {
         let submit = { send(state.input, draft: draft, photos: pictures, activation: activation) }
         let action: ThreadComposerAction
         if sending { action = .sending }
+        else if list.isMoving(task.id) { action = .held }
         else if case .direct(let address) = state.input, address.mode == .resume { action = .resumeAndSend(submit) }
         else { action = .send(submit) }
         return ThreadComposer(
@@ -466,6 +472,12 @@ struct TaskView: View {
         list.notes.clearSubmitted(failed, in: task.id)
         self.failed = nil
     }
+}
+
+/// Where the words being written go.
+private struct Field: Equatable {
+    let owner: NiruxCloud.Side
+    let input: ThreadState.Input
 }
 
 struct PermissionCard: View {

@@ -8,19 +8,25 @@ struct MoveBar: View {
     let action: (NiruxCloud.Machine) -> Void
     @Environment(\.dynamicTypeSize) private var size
 
-    private var destination: NiruxCloud.Machine? { offer.destination(of: move) }
-    private var problem: String? { destination == nil ? move?.problem : nil }
+    private var destination: String? { move?.isUnderway == true ? move?.machine.name : nil }
+    private var problem: String? { move?.problem }
 
     var body: some View {
         ThreadBar(title: title, detail: detail) { mark } control: {
             if destination == nil { control }
         }
-        .sensoryFeedback(trigger: move) { _, move in move.map { $0.isSending ? .impact : .warning } }
+        .sensoryFeedback(trigger: move?.stage) { _, stage in
+            switch stage {
+            case .asking: .impact
+            case .failed: .warning
+            case .taken, nil: nil
+            }
+        }
         .onChange(of: title) { AccessibilityNotification.Announcement([title, detail].compactMap(\.self).joined(separator: ". ")).post() }
     }
 
     private var title: String {
-        if let destination { return String(localized: "Going to \(destination.name)…") }
+        if let destination { return String(localized: "Going to \(destination)…") }
         return problem == nil ? String(localized: "Your Mac is away") : String(localized: "Not continued yet")
     }
 

@@ -13,7 +13,11 @@ final class PhoneMoveTests: XCTestCase {
             server: URL(string: "https://move.example.invalid")!, device: "phone", secret: "unused", token: .init(clientID: "test", clientSecret: "test")
         ))
         let token = try JSONDecoder().decode(NiruxCloud.DeviceToken.self, from: Data(#"{"token":"test","expiresAt":"2099-12-10T11:00:00.000Z"}"#.utf8))
-        let link = PhoneLink(phone, key: P256.Signing.PrivateKey(), token: token, transport: { [server] in try server.answer($0) })
+        let link = PhoneLink(phone, key: P256.Signing.PrivateKey(), token: token, transport: { [server] in
+            let answer = try server.answer($0)
+            if $0.url?.lastPathComponent == "continue", server.asked.count == 1 { await server.gate?.pass() }
+            return answer
+        })
         let list = TaskList(link: link, gone: { _ in XCTFail("Unexpected unpair") })
         list.notes.restore(phone, in: NoteFiles(root: root, defaults: UserDefaults(suiteName: root.lastPathComponent)!, protection: []))
         addTeardownBlock { [root] in
@@ -52,12 +56,16 @@ final class PhoneMoveTests: XCTestCase {
         let list = try await list()
         XCTAssertNil(offer(list), "its Mac answers")
 
-        server.macs = [(isActive: false, isOn: false)]
-        await read(list)
-        XCTAssertNil(offer(list), "a Mac whose switch is off is heard from once an hour")
-        server.heard = 700
-        await read(list)
-        XCTAssertNotNil(offer(list))
+        for macs in [[(isActive: false, isOn: false)], [(isActive: true, isOn: true), (isActive: false, isOn: true)]] {
+            server.macs = macs
+            server.awayAgent = macs.count == 1 ? nil : "mac1"
+            server.heard = 60
+            await read(list)
+            XCTAssertNil(offer(list), "one is heard from once an hour, the other may be its Mac")
+            server.heard = 700
+            await read(list)
+            XCTAssertNotNil(offer(list))
+        }
 
         server.copy = nil
         await read(list)
@@ -70,7 +78,7 @@ final class PhoneMoveTests: XCTestCase {
         var moved = try await move(list)
         XCTAssertFalse(moved)
         XCTAssertNotNil(list.moves["a"]?.problem)
-        XCTAssertNil(offer(list)?.destination(of: list.moves["a"]), "it can be asked again")
+        XCTAssertFalse(list.isMoving("a"), "it can be asked again")
         server.outcome = .taken
         moved = try await move(list)
         XCTAssertTrue(moved)
@@ -90,17 +98,105 @@ final class PhoneMoveTests: XCTestCase {
         server.outcome = .taken
         _ = try await move(list)
         XCTAssertEqual(server.asked.map { $0["number"] as? Int }, [3, 3, 4])
-        XCTAssertEqual(Set(server.asked.compactMap { $0["id"] as? String }).count, 2)
+        XCTAssertEqual(Set(server.asked.compactMap { $0["id"] as? String }).count, 3)
     }
 
-    func testASessionOnItsWayIsNotAskedAgain() async throws {
+    func testARefusalForTheMachineKeepsTheServersReason() async throws {
         let list = try await list()
-        server.outcome = .unlisted
+        server.outcome = .refused
+        server.onContinue = { [server] in server.machine = "m4" }
         _ = try await move(list)
-        XCTAssertEqual(offer(list)?.destination(of: list.moves["a"])?.name, "Studio box")
-        let again = try await move(list)
-        XCTAssertFalse(again)
+        XCTAssertEqual(list.moves["a"]?.problem?.contains("its words"), true)
+    }
+
+    func testAProblemGoesOnceTheMacWasBack() async throws {
+        let list = try await list()
+        server.outcome = .lost
+        _ = try await move(list)
+        XCTAssertNotNil(list.moves["a"]?.problem)
+        await read(list)
+        XCTAssertNotNil(list.moves["a"]?.problem, "the same Mac away, the same copy")
+        server.macs = [(isActive: true, isOn: true)]
+        await read(list)
+        server.macs = [(isActive: false, isOn: true)]
+        await read(list)
+        XCTAssertNotNil(offer(list))
+        XCTAssertNil(list.moves["a"])
+    }
+
+    func testASessionOnItsWayTakesNoOtherMoveAndNoMessage() async throws {
+        let list = try await list()
+        let task = try XCTUnwrap(list.tasks.first), address = try XCTUnwrap(list.destination("a"))
+        let machine = try XCTUnwrap(offer(list)?.machines.first)
+        let gate = Gate()
+        server.gate = gate
+        server.outcome = .unlisted
+        let first = Task { await list.move(task, to: machine) }
+        try await waitUntil("the move on its way") { self.server.asked.count == 1 }
+        server.isMachineActive = false
+        await read(list)
+        XCTAssertNotNil(offer(list), "still shown, its machine silent")
+        let second = await list.move(task, to: machine)
+        XCTAssertFalse(second)
+        list.notes.value.edit("Later", in: "a")
+        XCTAssertNotNil(list.enqueue(.init(id: UUID(), to: address, text: "Later", images: []), in: "a"))
         XCTAssertEqual(server.asked.count, 1)
+
+        await gate.open()
+        let moved = await first.value
+        XCTAssertTrue(moved)
+        XCTAssertNil(list.moves["a"], "the list read since says where it is")
+    }
+
+    func testAMessageStillOnThisIPhoneLeavesFirst() async throws {
+        let list = try await list()
+        server.isTakingMessages = false
+        list.notes.value.edit("Before you go", in: "a")
+        let address = try XCTUnwrap(list.destination("a"))
+        XCTAssertNil(list.enqueue(.init(id: UUID(), to: address, text: "Before you go", images: []), in: "a"))
+        try await waitUntil("a send lost") { list.sendingDirect.isEmpty }
+        var moved = try await move(list)
+        XCTAssertFalse(moved)
+        XCTAssertNotNil(list.moves["a"]?.problem)
+        XCTAssertEqual(server.asked.count, 0)
+
+        server.isTakingMessages = true
+        moved = try await move(list)
+        XCTAssertTrue(moved)
+        XCTAssertEqual(server.messages, ["Before you go"])
+    }
+
+    func testAStopAskedOfTheMacSaysNothingOfTheMachine() async throws {
+        let list = try await list()
+        server.status = "working"
+        list.stops["a"] = AgentStop(id: UUID(), offer: .init(turn: UUID(), seenAt: "2026-12-24T04:00:00.000Z"), state: .unconfirmed)
+        await read(list)
+        XCTAssertEqual(try list.askedStop(XCTUnwrap(list.tasks.first)), .unconfirmed)
+        _ = try await move(list)
+        XCTAssertNil(try list.askedStop(XCTUnwrap(list.tasks.first)))
+    }
+
+    func testWhatIsWrittenStaysInItsFieldWhenTheSessionMoves() {
+        let wait = NiruxCloud.Wait(id: "w", ask: .reply(said: nil), answered: false)
+        let direct = ThreadState.Input.direct(.init(target: UUID(), mode: .send))
+        XCTAssertEqual(direct.kept(by: .cloud), .message)
+        XCTAssertEqual(ThreadState.Input.reply(wait).kept(by: .cloud), .reply(wait))
+        XCTAssertNil(ThreadState.Input.message.kept(by: .mac), "the Mac's own address takes it")
+    }
+}
+
+private actor Gate {
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var isOpen = false
+
+    func pass() async {
+        if !isOpen { await withCheckedContinuation { waiters.append($0) } }
+    }
+
+    func open() {
+        isOpen = true
+        waiters.forEach { $0.resume() }
+        waiters = []
     }
 }
 
@@ -113,18 +209,28 @@ private final class MoveServer: @unchecked Sendable {
     var copy: Int? = 3
     /// How long ago the Mac last renewed the session's address.
     var heard: TimeInterval = 60
+    /// The Mac whose agents aren't heard any more.
+    var awayAgent: String?
     var outcome = Outcome.taken
+    var status = "idle"
+    var isMachineActive = true
+    var machine = "m1"
+    var isTakingMessages = true
+    var gate: Gate?
+    var onContinue: (() -> Void)?
+    private(set) var messages: [String] = []
     private(set) var asked: [[String: Any]] = []
-    private var machine: String?
+    private var runsOn: String?
+    private let target = UUID()
 
     private var row: [String: Any] {
-        var row: [String: Any] = ["id": "a", "title": "Test", "agent": "claude", "status": "idle"]
-        row["owner"] = machine == nil ? "mac" : "cloud"
+        var row: [String: Any] = ["id": "a", "title": "Test", "agent": "claude", "status": status]
+        row["owner"] = runsOn == nil ? "mac" : "cloud"
         row["wanted"] = row["owner"]
         row["copy"] = copy.map { ["number": $0, "at": "2026-12-24T04:00:00.000Z", "complete": true] as [String: Any] }
-        row["machine"] = machine.map { ["id": $0, "name": "Studio box", "active": true] as [String: Any] }
+        row["machine"] = runsOn.map { ["id": $0, "name": "Studio box", "active": true] as [String: Any] }
         let seen = Date.now.addingTimeInterval(-heard).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
-        row["directMessagesV1"] = machine == nil ? ["target": UUID().uuidString, "mode": "send", "seenAt": seen] : nil
+        row["directMessagesV1"] = runsOn == nil ? ["target": target.uuidString, "mode": "send", "seenAt": seen] : nil
         return row
     }
 
@@ -135,26 +241,38 @@ private final class MoveServer: @unchecked Sendable {
         }
         switch url.lastPathComponent {
         case "protocol": return try reply(["version": 7, "macStartsV1": true, "machinesV1": true, "copiesV1": true] as [String: Any])
-        case "tasks": return try reply([row])
+        case "tasks":
+            let agents = awayAgent.map { [
+                "source": $0, "id": "w1", "title": "Iris", "space": ["id": "s", "name": "Studio", "order": 0],
+                "away": true, "seenAt": "2026-12-24T04:00:00.000Z"
+            ] as [String: Any] }
+            return try reply(["tasks": [row], "agents": agents.map { [$0] } ?? []])
         case "journal": return try reply([])
         case "starts":
             func box(_ id: String, _ name: String, _ agent: String, active: Bool) -> [String: Any] {
                 ["id": id, "name": name, "system": "Its words", "agents": [["agent": agent, "ready": true]], "active": active]
             }
-            let macs = macs.map { mac -> [String: Any] in [
-                "source": "mac", "active": mac.isActive, "seenAt": "2026-12-24T04:00:00.000Z",
+            let macs = macs.enumerated().map { index, mac -> [String: Any] in [
+                "source": "mac\(index)", "active": mac.isActive, "seenAt": "2026-12-24T04:00:00.000Z",
                 "offer": (mac.isOn ? ["on": true, "name": "Studio Mac", "spaces": []] : ["on": false, "name": "Studio Mac"]) as [String: Any]
             ] }
-            let machines = [box("m1", "Studio box", "claude", active: true), box("m2", "Codex box", "codex", active: true), box("m3", "Off box", "claude", active: false)]
+            let machines = [box(machine, "Studio box", "claude", active: isMachineActive), box("m2", "Codex box", "codex", active: true), box("m3", "Off box", "claude", active: false)]
             return try reply(["macs": macs, "machines": machines, "starts": []] as [String: Any])
+        case "direct":
+            guard isTakingMessages else { throw URLError(.networkConnectionLost) }
+            let sent = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(request.httpBody)) as? [String: Any])
+            let message = try XCTUnwrap(sent["message"] as? [String: Any])
+            messages.append(try XCTUnwrap(message["text"] as? String))
+            return try reply(["id": try XCTUnwrap(message["id"] as? String), "state": "queued"])
         case "continue":
+            onContinue?()
             asked.append(try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(request.httpBody)) as? [String: Any]))
             switch outcome {
             case .refused: return try reply(["error": "its words"], 409)
             case .lost: throw URLError(.networkConnectionLost)
             case .unlisted: return try reply(row)
             case .taken:
-                machine = asked.last?["machine"] as? String
+                runsOn = asked.last?["machine"] as? String
                 return try reply(row)
             }
         default: throw URLError(.badURL)

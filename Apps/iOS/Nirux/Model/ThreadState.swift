@@ -7,6 +7,15 @@ struct ThreadState: Equatable {
         case message
         case direct(NiruxCloud.DirectTarget)
         case readOnly
+
+        /// The same field once `owner` runs the session.
+        func kept(by owner: NiruxCloud.Side) -> Self? {
+            switch self {
+            case .reply: self
+            case .message, .direct: owner == .cloud ? .message : nil
+            case .readOnly: nil
+            }
+        }
     }
 
     let activity: TaskList.Activity

@@ -188,7 +188,7 @@ struct ThreadView: View {
         let retry = { if list.notes.isActive(activation) { list.retryDirect(id) } }
         switch phase {
         case .local: return .pending(cancel: cancel)
-        case .unconfirmed: return list.sendingDirect.contains(task.id) ? .pending(cancel: nil) : .uncertain
+        case .unconfirmed: return list.sendingDirect[task.id] != nil ? .pending(cancel: nil) : .uncertain
         case .cancelling:
             if case .retry(let reason) = list.directProblem(id) {
                 return .failed(reason: reason, retry: retry)

@@ -3,6 +3,8 @@ import SwiftUI
 enum ThreadComposerAction {
     case send(() -> Void)
     case sending
+    /// Its session is on its way: what is written stays until it arrives.
+    case held
     case resumeAndSend(() -> Void)
 }
 
@@ -28,6 +30,11 @@ struct ThreadComposer<Picker: View>: View {
 
     private var sending: Bool {
         if case .sending = action { true } else { false }
+    }
+
+    private var canSend: Bool {
+        guard case .send = action else { return false }
+        return state.available && notice == nil && photos.canSend(draft)
     }
 
     var body: some View {
@@ -236,7 +243,7 @@ struct ThreadComposer<Picker: View>: View {
             .glassEffect(in: .rect(cornerRadius: 22))
         switch action {
         case .resumeAndSend: EmptyView()
-        case .sending, .send:
+        case .sending, .send, .held:
             Button {
                 if case .send(let send) = action { send() }
             } label: {
@@ -249,7 +256,7 @@ struct ThreadComposer<Picker: View>: View {
             .buttonBorderShape(.circle)
             .controlSize(.large)
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            .disabled(!state.available || notice != nil || sending || !photos.canSend(draft))
+            .disabled(!canSend)
         }
     }
 }
