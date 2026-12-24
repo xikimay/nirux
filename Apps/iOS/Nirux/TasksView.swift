@@ -299,7 +299,10 @@ struct TasksView: View {
         let read = old.map { " " + String(localized: "Last read \($0.formatted(.relative(presentation: .named))).") } ?? ""
         return [
             list.failure.map { ($0 + read, warning, true) },
-            list.awayMac.map { ($0.notice, "laptopcomputer.slash", false) },
+            list.awayMac.map { away in
+                let spare = list.spareMachine.map { " " + String(localized: "Tap + to start a session on \($0).") }
+                return (away.notice + (spare ?? ""), "laptopcomputer.slash", false)
+            },
             list.notes.failure.map { ($0, warning, true) },
             silence.map { ($0, "bell.slash", false) }
         ].compactMap(\.self)

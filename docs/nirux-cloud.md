@@ -137,6 +137,8 @@ The Mac sends its name and, for each shared space, the names of its repositories
 
 On the iPhone, tap **+** above the agents. Pick the space, and the repository and agent when there is a choice, write the request and press **Start**. The thread opens once the session’s agent is up. The **+** appears once the server takes starts. If nothing can start, the screen says why: the switch is off, the Mac can’t be reached, or it shares no space. Your words stay on the iPhone.
 
+On a server advertising `machinesV1`, a session can also run on one of its machines, with the Mac closed. **Runs on** lists the Mac when it is awake and each machine with an agent ready. A machine works on a fresh copy of the repository taken from its origin, so what you haven’t pushed isn’t there. It can also start in a new folder. The screen names the repositories it has no address to copy from. If the Mac goes away while you write, or a machine can’t copy the repository, the screen asks you to choose: a request never changes place by itself. A machine takes the request at once or says why it refuses. The thread then shows the machine’s name, and **Away** once the server no longer hears from it.
+
 A request waits two minutes for the Mac, then expires. The iPhone saves it before sending and only sends that same one again, so a lost answer never starts two sessions. You can write another once the Mac refused it, you cancelled it or it expired. If the iPhone says to check the Mac, the session may have started there: look before asking again.
 
 A session starts as **⌘N** starts it: in a worktree of its own, or a new folder for a space without a repository, reporting to the space’s Lead if it has one. It opens behind what you are doing, in the space chosen on the iPhone.

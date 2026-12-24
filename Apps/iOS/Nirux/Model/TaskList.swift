@@ -364,9 +364,10 @@ final class TaskList {
         return Activity(status: Self.status(task))
     }
 
-    /// Whether `task` is on a Mac that isn't heard any more.
+    /// Whether `task` is on a Mac or a machine that isn't heard any more.
     func isAway(_ task: NiruxCloud.TaskSummary) -> Bool {
-        guard task.owner == .mac, Self.status(task) != .stopped else { return false }
+        guard Self.status(task) != .stopped else { return false }
+        guard task.owner == .mac else { return task.machine?.active == false }
         if awayTasks.contains(task.id) { return true }
         // Why: without a profile to say it, a Mac renews this address every 30 seconds while its agent works, less often once it doesn't.
         guard identities[task.id] == nil, Self.status(task) == .working,

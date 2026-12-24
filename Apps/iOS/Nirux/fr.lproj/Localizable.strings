@@ -311,6 +311,7 @@
 "%@ has been away since %@. Its agents come back when it does." = "%1$@ est absent depuis %2$@. Ses agents reviendront avec lui.";
 "The Mac that runs your agents is away. They come back when it does." = "Le Mac de tes agents est absent. Ils reviendront avec lui.";
 "Mac away" = "Mac absent";
+"Away" = "Absent";
 "Its Mac is away. Its status comes back when it does." = "Son Mac est absent. Son état reviendra avec lui.";
 "Its status comes back when it does." = "Son état reviendra avec lui.";
 
@@ -320,6 +321,19 @@
 "Start" = "Lancer";
 "Choose" = "Choisir";
 "Repository" = "Dépôt";
+"Runs on" = "Tourne sur";
+"New Folder" = "Nouveau dossier";
+"Runs on %@ (%@), in a fresh copy of %@: what you haven’t pushed isn’t there." = "Sur %1$@ (%2$@), dans une copie neuve de %3$@ : ce que tu n’as pas poussé n’y est pas.";
+"Runs on %@ (%@), in a new folder." = "Sur %1$@ (%2$@), dans un nouveau dossier.";
+"%@ is only on %@: %@ has no address to copy it from. Choose another repository, or a new folder." = "%1$@ est seulement sur %2$@ : %3$@ n’a pas d’adresse d’où le copier. Choisis un autre dépôt, ou un nouveau dossier.";
+"Only on %@: %@." = "Seulement sur %1$@ : %2$@.";
+"%@ can’t be reached. Choose where to run the session, or wake the Mac. Your request stays on this iPhone." = "%@ est injoignable. Choisis où lancer la session, ou réveille le Mac. Ta demande reste sur cet iPhone.";
+"%@ can’t be reached. Check that it is on." = "%@ est injoignable. Vérifie que la machine est allumée.";
+"No agent is ready on %@." = "Aucun agent n’est prêt sur %@.";
+"No agent is ready on %@. %@" = "Aucun agent n’est prêt sur %1$@. %2$@";
+"The server" = "Le serveur";
+"on %@" = "sur %@";
+"Tap + to start a session on %@." = "Touche + pour lancer une session sur %@.";
 "Runs on %@, with the permissions sessions have there." = "Sur %@, avec les autorisations habituelles de ses sessions.";
 "What should the agent do?" = "Que doit faire l’agent ?";
 "Shorten the request to 8,000 characters." = "Raccourcis la demande à 8 000 caractères.";
