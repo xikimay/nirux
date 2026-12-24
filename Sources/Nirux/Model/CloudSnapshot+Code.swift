@@ -27,7 +27,7 @@ extension CloudSnapshot {
         return try withScratchFolder { scratch in
             let apart = try writingApart(from: place, in: scratch)
             try showHiddenChanges(in: place.root, apart: apart)
-            try git(["-c", "core.hooksPath=/dev/null", "-c", "core.splitIndex=false", "add", "--all", "--sparse"], in: place.root, environment: apart)
+            try git(["add", "--all", "--sparse"], in: place.root, environment: apart)
             let tree = try git(["write-tree"], in: place.root, environment: apart)
             // Why: git leaves out what a base's files hold only for a commit that descends from it, not for a tree alone.
             let tip = try git(
@@ -45,7 +45,7 @@ extension CloudSnapshot {
                 guard let pack else { throw tooMuch }
                 return Code(url: url, base: base, branch: place.branch, head: head, tree: tree, pack: pack)
             }
-            if let left = origin.left, let code = try? code(over: left) { return code }
+            if let left = origin.left, left != origin.last, let code = try? code(over: left) { return code }
             return try code(over: origin.last)
         }
     }
@@ -161,7 +161,11 @@ extension CloudSnapshot {
         try FileManager.default.createDirectory(at: objects.appendingPathComponent("info"), withIntermediateDirectories: true)
         // Why: GIT_ALTERNATE_OBJECT_DIRECTORIES splits a folder's name on ":".
         try Data((place.objects + "\n").utf8).write(to: objects.appendingPathComponent("info/alternates"))
-        return ["GIT_INDEX_FILE": index.path, "GIT_OBJECT_DIRECTORY": objects.path]
+        // Why: git writes a split index's shared part in the repository, and runs a hook at each index it writes.
+        return [
+            "GIT_INDEX_FILE": index.path, "GIT_OBJECT_DIRECTORY": objects.path, "GIT_CONFIG_COUNT": "2",
+            "GIT_CONFIG_KEY_0": "core.hooksPath", "GIT_CONFIG_VALUE_0": "/dev/null", "GIT_CONFIG_KEY_1": "core.splitIndex", "GIT_CONFIG_VALUE_1": "false"
+        ]
     }
 
     /// Lets `git add` see the files the user told git to take as unchanged: `applyReturn` compares and replaces them too.

@@ -138,6 +138,18 @@ final class CloudSnapshotCodeTests: XCTestCase {
         XCTAssertNoThrow(try copy(of: mac), "a file where the checkout holds none")
     }
 
+    func testReadingRunsNoHookAndSplitsNoIndex() throws {
+        try write("edited here\n", to: "edited.txt")
+        try git(["update-index", "--assume-unchanged", "edited.txt"], at: mac)
+        try git(["config", "core.splitIndex", "true"], at: mac)
+        try write("#!/bin/sh\ntouch '\(root)/ran'\n", to: ".git/hooks/post-index-change")
+        XCTAssertEqual(chmod(mac + "/.git/hooks/post-index-change", 0o755), 0)
+        let before = try trace(of: mac)
+        _ = try copy(of: mac)
+        XCTAssertEqual(try trace(of: mac), before)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root + "/ran"))
+    }
+
     func testABranchNamedLikeATagKeepsItsName() throws {
         try git(["switch", "--quiet", "-c", "v2"], at: mac)
         try git(["tag", "v2"], at: mac)
@@ -319,7 +331,7 @@ final class CloudSnapshotCodeTests: XCTestCase {
     private func trace(of folder: String) throws -> [String] {
         let index = try Data(contentsOf: URL(fileURLWithPath: folder + "/.git/index")).base64EncodedString()
         let files = try FileManager.default.subpathsOfDirectory(atPath: folder + "/.git").sorted().joined(separator: "\n")
-        return try [index, files, git(["status", "--porcelain", "--ignored"], at: folder), git(["for-each-ref"], at: folder)]
+        return try [index, files, git(["--no-optional-locks", "status", "--porcelain", "--ignored"], at: folder), git(["for-each-ref"], at: folder)]
     }
 
     private func noise(_ count: Int) -> Data { Data((0..<count).map { _ in UInt8.random(in: 0...255) }) }
