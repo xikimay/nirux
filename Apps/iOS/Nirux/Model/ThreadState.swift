@@ -7,6 +7,12 @@ struct ThreadState: Equatable {
         case message
         case direct(NiruxCloud.DirectTarget)
         case readOnly
+
+        /// The field that keeps what is written once `owner` runs the session; nil when nothing is.
+        func kept(by owner: NiruxCloud.Side, isWritten: (_ wait: String?) -> Bool) -> Self? {
+            if case .reply(let wait) = self, isWritten(wait.id) { return self }
+            return owner == .cloud && isWritten(nil) ? .message : nil
+        }
     }
 
     let activity: TaskList.Activity
@@ -20,7 +26,7 @@ struct ThreadState: Equatable {
 
     init(
         owner: NiruxCloud.Side, status: NiruxCloud.Status?, waits: [NiruxCloud.Wait],
-        target: NiruxCloud.DirectTarget? = nil, selection: Input? = nil, dialogOnMac: Bool,
+        target: NiruxCloud.DirectTarget? = nil, selection: Input? = nil, dialogOnMac: Bool, isAway: Bool = false,
         suggests: (NiruxCloud.Wait) -> Bool = { _ in true }, answered: (NiruxCloud.Wait) -> Bool
     ) {
         self.dialogOnMac = dialogOnMac
@@ -31,6 +37,7 @@ struct ThreadState: Equatable {
         if stopped { activity = .stopped }
         else if dialogOnMac || question != nil || open.contains(where: { if case .permission = $0.ask { true } else { false } }) { activity = .asking }
         else if waits.count > open.count { activity = .received }
+        else if isAway, status != .stopped { activity = .away }
         else if status == .needsYou, continuation != nil { activity = .idle }
         else { activity = TaskList.Activity(status: status) }
         if owner == .cloud {

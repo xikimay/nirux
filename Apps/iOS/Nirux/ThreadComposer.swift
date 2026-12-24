@@ -3,6 +3,8 @@ import SwiftUI
 enum ThreadComposerAction {
     case send(() -> Void)
     case sending
+    /// Its session is on its way: what is written stays until it arrives.
+    case held
     case resumeAndSend(() -> Void)
 }
 
@@ -13,6 +15,7 @@ struct ThreadComposer<Picker: View>: View {
     var navigation: ThreadNavigation?
     var notice: String?
     var stop: StopBar?
+    var move: MoveBar?
     let note: String?
     @Binding var draft: String
     @Binding var photos: ReplyPhotos
@@ -29,13 +32,19 @@ struct ThreadComposer<Picker: View>: View {
         if case .sending = action { true } else { false }
     }
 
+    private var canSend: Bool {
+        guard case .send = action else { return false }
+        return state.available && notice == nil && photos.canSend(draft)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             stop.transition(.opacity)
+            move.transition(.opacity)
             feedback
             if state.input == .readOnly || state.dialogOnMac {
                 HStack {
-                    if !state.dialogOnMac || stop?.state != .refused(.question) { availability }
+                    if move == nil, !state.dialogOnMac || stop?.state != .refused(.question) { availability }
                     Spacer(minLength: 0)
                     jumpToLatest
                 }
@@ -143,7 +152,7 @@ struct ThreadComposer<Picker: View>: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 switch state.activity {
-                case _ where leadReadOnly:
+                case _ where leadReadOnly && state.activity != .away:
                     notice("Read-only for now", detail: "Check the Lead on your Mac.", compact: "Read-only")
                 case _ where state.dialogOnMac:
                     notice("Waiting for you on your Mac", detail: "Answer in the agent’s terminal.", compact: "Answer on your Mac")
@@ -151,6 +160,8 @@ struct ThreadComposer<Picker: View>: View {
                     notice("Answer received", detail: "Waiting for the agent to read it.", compact: "Answer received")
                 case .stopped:
                     notice("Session stopped", detail: "Resume on your Mac.", compact: "Stopped on Mac")
+                case .away:
+                    notice("Mac away", detail: "Its status comes back when it does.", compact: "Mac away")
                 case .asking:
                     notice("Permission requested", detail: "Review in the thread.", compact: "Review request")
                 default:
@@ -232,7 +243,7 @@ struct ThreadComposer<Picker: View>: View {
             .glassEffect(in: .rect(cornerRadius: 22))
         switch action {
         case .resumeAndSend: EmptyView()
-        case .sending, .send:
+        case .sending, .send, .held:
             Button {
                 if case .send(let send) = action { send() }
             } label: {
@@ -245,7 +256,7 @@ struct ThreadComposer<Picker: View>: View {
             .buttonBorderShape(.circle)
             .controlSize(.large)
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            .disabled(!state.available || notice != nil || sending || !photos.canSend(draft))
+            .disabled(!canSend)
         }
     }
 }

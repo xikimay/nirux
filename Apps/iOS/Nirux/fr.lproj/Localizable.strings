@@ -307,12 +307,33 @@
 "%@ didn’t answer: check the address and the network, and that the server runs." = "%@ n’a pas répondu : vérifie l’adresse, le réseau et que le serveur tourne.";
 "The secure connection to %@ failed: %@" = "La connexion sécurisée à %1$@ a échoué : %2$@";
 
+
+"%@ has been away since %@. Its agents come back when it does." = "%1$@ est absent depuis %2$@. Ses agents reviendront avec lui.";
+"The Mac that runs your agents is away. They come back when it does." = "Le Mac de tes agents est absent. Ils reviendront avec lui.";
+"Mac away" = "Mac absent";
+"Away" = "Absent";
+"Its Mac is away. Its status comes back when it does." = "Son Mac est absent. Son état reviendra avec lui.";
+"Its status comes back when it does." = "Son état reviendra avec lui.";
+
 "New Session" = "Nouvelle session";
 "Request in progress" = "Demande en cours";
 "Nothing started" = "Rien n’a été lancé";
 "Start" = "Lancer";
 "Choose" = "Choisir";
 "Repository" = "Dépôt";
+"Runs on" = "Tourne sur";
+"New Folder" = "Nouveau dossier";
+"Runs on %@ (%@), in a fresh copy of %@: what you haven’t pushed isn’t there." = "Sur %1$@ (%2$@), dans une copie neuve de %3$@ : ce que tu n’as pas poussé n’y est pas.";
+"Runs on %@ (%@), in a new folder." = "Sur %1$@ (%2$@), dans un nouveau dossier.";
+"%@ is only on %@: %@ has no address to copy it from. Choose another repository, or a new folder." = "%1$@ est seulement sur %2$@ : %3$@ n’a pas d’adresse d’où le copier. Choisis un autre dépôt, ou un nouveau dossier.";
+"Only on %@: %@." = "Seulement sur %1$@ : %2$@.";
+"%@ can’t be reached. Choose where to run the session, or wake the Mac. Your request stays on this iPhone." = "%@ est injoignable. Choisis où lancer la session, ou réveille le Mac. Ta demande reste sur cet iPhone.";
+"%@ can’t be reached. Check that it is on." = "%@ est injoignable. Vérifie que la machine est allumée.";
+"No agent is ready on %@." = "Aucun agent n’est prêt sur %@.";
+"No agent is ready on %@. %@" = "Aucun agent n’est prêt sur %1$@. %2$@";
+"The server" = "Le serveur";
+"on %@" = "sur %@";
+"Tap + to start a session on %@." = "Touche + pour lancer une session sur %@.";
 "Runs on %@, with the permissions sessions have there." = "Sur %@, avec les autorisations habituelles de ses sessions.";
 "What should the agent do?" = "Que doit faire l’agent ?";
 "Shorten the request to 8,000 characters." = "Raccourcis la demande à 8 000 caractères.";
@@ -366,6 +387,21 @@
 "The agent isn’t at the front of its terminal." = "L’agent n’est pas au premier plan de son terminal.";
 "Your Mac didn’t answer within 30 seconds." = "Ton Mac n’a pas répondu en 30 secondes.";
 "Check on your Mac." = "Vérifie sur le Mac.";
+"Your Mac is away" = "Ton Mac est absent";
+"Its last copy: %@." = "Sa dernière copie : %@.";
+"Its last copy: %@. What came after stays on your Mac." = "Sa dernière copie : %@. Ce qui a suivi reste sur ton Mac.";
+"Going to %@…" = "En route vers %@…";
+"Not continued yet" = "Pas encore repris";
+"A message is still on this iPhone. Send it again or cancel it, then continue." = "Un message est encore sur cet iPhone. Renvoie-le ou annule-le, puis reprends.";
+"The session is on its way. Send again in a moment." = "La session est en route. Renvoie dans un instant.";
+"Your Mac answered a moment ago. Try again in two minutes." = "Ton Mac vient de répondre. Réessaie dans deux minutes.";
+"The server has no copy of this session any more. It goes on once your Mac is back." = "Le serveur n’a plus de copie de cette session. Elle reprendra au retour de ton Mac.";
+"%@ is out of reach. Try again later." = "%@ ne répond plus. Réessaie plus tard.";
+"The agent isn’t ready on %@." = "L’agent n’est pas prêt sur %@.";
+"Your Mac left a newer copy. Try again to go on from it." = "Ton Mac a laissé une copie plus récente. Réessaie pour repartir d’elle.";
+"Continue on %@" = "Reprendre sur %@";
+"Continue on…" = "Reprendre sur…";
+"Messages waiting for your Mac go along. On your Mac, Resume Here brings the session back." = "Les messages qui attendent ton Mac partent avec. Sur ton Mac, Resume Here ramène la session.";
 
 "Cancel" = "Annuler";
 "Done" = "OK";

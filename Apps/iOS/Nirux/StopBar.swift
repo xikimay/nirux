@@ -1,14 +1,12 @@
 import NiruxCore
 import SwiftUI
 
-/// The agent's turn, with its Stop, and what became of the last Stop asked.
-struct StopBar: View {
-    let agent: String
-    let state: AgentStop.State?
-    /// The agent asks for a permission this iPhone can review.
-    let answersHere: Bool
-    /// Nil when nothing can be stopped from here.
-    let action: (() -> Void)?
+/// What goes on with a session, above its message field, and what can be done about it.
+struct ThreadBar<Mark: View, Control: View>: View {
+    let title: String
+    let detail: String?
+    @ViewBuilder let mark: Mark
+    @ViewBuilder let control: Control
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
@@ -26,6 +24,25 @@ struct StopBar: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
+            control
+        }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+        .frame(minHeight: 44)
+    }
+}
+
+/// The agent's turn, with its Stop, and what became of the last Stop asked.
+struct StopBar: View {
+    let agent: String
+    let state: AgentStop.State?
+    /// The agent asks for a permission this iPhone can review.
+    let answersHere: Bool
+    /// Nil when nothing can be stopped from here.
+    let action: (() -> Void)?
+    @Environment(\.dynamicTypeSize) private var size
+
+    var body: some View {
+        ThreadBar(title: title, detail: detail) { mark } control: {
             if let action {
                 Button(action: action) {
                     Label("Stop", systemImage: "stop.fill").font(.subheadline.weight(.semibold))
@@ -37,8 +54,6 @@ struct StopBar: View {
                 .accessibilityHint("Stops the current turn. You can write again right after.")
             }
         }
-        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-        .frame(minHeight: 44)
         .sensoryFeedback(trigger: state) { _, state in
             switch state {
             case .requested: .impact
@@ -107,14 +122,14 @@ extension AgentStop.State {
     }
 }
 
-/// Moves the bar and what it pushes together, so the message field stays where it is.
-struct StopMotion: ViewModifier {
-    let bar: StopBar?
+/// Moves a bar and what it pushes together, so the message field stays where it is.
+struct BarMotion<Shown: Equatable>: ViewModifier {
+    /// Nil without a bar.
+    let shown: Shown?
     @AppStorage("animatesInterface") private var animates = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
-        let motion: Animation? = animates && !reduceMotion ? .smooth(duration: 0.25) : nil
-        content.animation(motion, value: bar == nil).animation(motion, value: bar?.state)
+        content.animation(animates && !reduceMotion ? .smooth(duration: 0.25) : nil, value: shown)
     }
 }

@@ -145,7 +145,7 @@ struct NiruxCloudTests {
                     let profiles = presence ? #","agentPresence":1"# : ""
                     let messages = direct ? #","directMessagesV1":true"# : ""
                     value = #"{"version":7\#(profiles)\#(messages)}"#
-                } else if url.query == "presence=1", presence {
+                } else if url.query == "presence=1&away=1", presence {
                     value = #"{"tasks":[{"owner":"new"}],"agents":[{"source":"mac","id":"a","title":"A","space":{"id":"s","name":"S","order":0}}]}"#
                 } else {
                     value = "[]"
@@ -162,6 +162,29 @@ struct NiruxCloudTests {
             #expect(try await client.handoffTasks().isEmpty)
             #expect(try await client.taskListing().complete)
         }
+    }
+
+    @Test func aListingIsSilentOnceNoMacOfItsAgentsIsHeard() async throws {
+        func agent(_ source: String, away: String? = nil) -> String {
+            let silence = away.map { #","away":true,"seenAt":"\#($0)""# } ?? ""
+            return #"{"source":"\#(source)","id":"a","title":"A","space":{"id":"s","name":"S","order":0}\#(silence)}"#
+        }
+        func silence(_ body: String) async throws -> NiruxCloudClient.PhoneListing.Silence? {
+            try await NiruxCloudClient(server: Self.server, token: Self.token) { (Data(body.utf8), Self.answer(200, $0.url!)) }.phoneListing().silence
+        }
+        let (early, late) = (agent("b", away: "2026-12-22T13:00:00.000Z"), agent("a", away: "2026-12-23T13:00:00.000Z"))
+        #expect(try await silence(#"{"tasks":[],"agents":[],"complete":false}"#) == .agentsMissing)
+        for body in [
+            "[]", #"{"tasks":[],"agents":[]}"#, #"{"tasks":[],"agents":[{"id":"newer"}]}"#,
+            #"{"tasks":[{"owner":"newer"}],"agents":[],"complete":false}"#, #"{"tasks":[{"owner":"newer"}],"agents":[\#(late)]}"#,
+            #"{"tasks":[],"agents":[\#(late),\#(agent("c"))],"complete":false}"#
+        ] {
+            #expect(try await silence(body) == nil)
+        }
+        guard case .agentsAway(let last)? = try await silence(#"{"tasks":[],"agents":[\#(late),\#(early)]}"#) else {
+            return #expect(Bool(false), "both Macs are away")
+        }
+        #expect(last.source == "a" && last.heardAt == Date(timeIntervalSince1970: 1_798_030_800))
     }
 
     @Test func theWholeJournalIsReadPageAfterPage() async throws {
@@ -205,6 +228,8 @@ struct NiruxCloudTests {
             (403, nil, "Forbidden", .refused),
             (403, nil, #"{"error":"tenant suspended"}"#, .answered(status: 403, reason: "tenant suspended")),
             (409, nil, #"{"error":"not the owner"}"#, .answered(status: 409, reason: "not the owner")),
+            (409, nil, #"{"error":"its words","reason":"no-copy"}"#, .turnedDown(.noCopy, "its words")),
+            (409, nil, #"{"error":"its words","reason":"one of later"}"#, .answered(status: 409, reason: "its words")),
             (502, nil, "Bad gateway", .answered(status: 502, reason: nil))
         ]
         for (status, location, body, failure) in answers {

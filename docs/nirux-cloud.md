@@ -85,7 +85,7 @@ On a server advertising `agentPresence: 1`, the Mac shares the workspace ID, cur
 
 The iPhone checks the server, pairing, Mac, workspace and task ID each time it opens a linked conversation. If the Mac associates that agent with another task, the old link stops working. Drafts, photos and queued messages stay with the original task, even when the new one has the same name and character. A stopped Mac agent can [resume in its existing thread](images/iphone-agents-resume.png) only when the Mac and server confirm the same target through `directMessagesV1`. A different target leaves a [read-only profile](images/iphone-agents-mismatch.png).
 
-Turn off the profile switch to remove the profiles and keep sharing the same journals. Turning off sharing for the space also removes its profiles. Demotion or closing the workspace removes the profile on the next successful update. If the Mac cannot reach the server, profiles expire after two minutes without a fresh update. The phone drops these profiles when a list request fails or the pairing ends. During a temporary loss of presence, the phone keeps local drafts and following preferences for the original journal.
+Turn off the profile switch to remove the profiles and keep sharing the same journals. Turning off sharing for the space also removes its profiles. Demotion or closing the workspace removes the profile on the next successful update. If the Mac cannot reach the server, profiles expire after two minutes without a fresh update. The home then says that the Mac is away. It names it and says since when if the server knows no other Mac and this one lets paired iPhones start sessions. On a server advertising `machinesV1`, the away Mac's agents stay on the home, dimmed, with their threads: a message waits for the Mac. They leave the list after 30 days without a word from it. The phone drops these profiles when a list request fails or the pairing ends. During a temporary loss of presence, the phone keeps local drafts and following preferences for the original journal.
 
 | Before consent | After consent | Read-only profile | After revocation |
 | --- | --- | --- | --- |
@@ -133,9 +133,11 @@ A temporary switch away from the Lead can resume on the same process. Stopping o
 
 On the Mac, open **Settings › Nirux Cloud** and turn on **Let paired iPhones start sessions**. It is off by default, and belongs to the server set there: another server needs its own approval, and the one you leave hears that this Mac stopped. Every iPhone paired with that server can then start Claude or Codex in the spaces you share, with the permissions those sessions have on this Mac. This requires a server advertising `macStartsV1`.
 
-The Mac sends its name and, for each shared space, the names of its repositories and the agents it can start there. Paths stay on the Mac. With the switch off it sends its name and “off”, when it already shares something, so the iPhone can say which switch to turn on.
+The Mac sends its name and, for each shared space, the names of its repositories and the agents it can start there. A server advertising `machinesV1` also gets each repository's origin address (a GitHub or https origin, without credentials) and the branch **⌘N** starts from, read again every 10 minutes: what a machine of that server needs to clone it. A folder inside a repository goes without them. Paths stay on the Mac. With the switch off it sends its name and “off”, when it already shares something, so the iPhone can say which switch to turn on.
 
 On the iPhone, tap **+** above the agents. Pick the space, and the repository and agent when there is a choice, write the request and press **Start**. The thread opens once the session’s agent is up. The **+** appears once the server takes starts. If nothing can start, the screen says why: the switch is off, the Mac can’t be reached, or it shares no space. Your words stay on the iPhone.
+
+On a server advertising `machinesV1`, a session can also run on one of its machines, with the Mac closed. **Runs on** lists the Mac when it is awake and each machine with an agent ready. A machine works on a fresh copy of the repository taken from its origin, so what you haven’t pushed isn’t there. It can also start in a new folder. The screen names the repositories it has no address to copy from. If the Mac goes away while you write, or a machine can’t copy the repository, the screen asks you to choose: a request never changes place by itself. A machine takes the request at once or says why it refuses. The thread then shows the machine’s name, and **Away** once the server no longer hears from it.
 
 A request waits two minutes for the Mac, then expires. The iPhone saves it before sending and only sends that same one again, so a lost answer never starts two sessions. You can write another once the Mac refused it, you cancelled it or it expired. If the iPhone says to check the Mac, the session may have started there: look before asking again.
 
@@ -145,7 +147,7 @@ Nirux must be open and the Mac awake: Nirux asks the server every 10 seconds, in
 
 ### Leave a copy of each session on the server
 
-On the Mac, open **Settings › Nirux Cloud** and turn on **Leave a copy of each session on the server**. It is off by default and shows once you share a space with a server advertising `copiesV1`. It belongs to the server set there: another server needs its own approval. The copies are for going on with a session while this Mac is closed. This version only leaves them: no screen can go on from one yet.
+On the Mac, open **Settings › Nirux Cloud** and turn on **Leave a copy of each session on the server**. It is off by default and shows once you share a space with a server advertising `copiesV1`. It belongs to the server set there: another server needs its own approval. The copies are for going on with a session while this Mac is closed, from an iPhone (below).
 
 At each turn’s end, each Claude session of the spaces you share leaves:
 
@@ -170,6 +172,16 @@ Resume Here brings back the machine’s conversation and code, as below. What th
 Once Claude is back and has nothing else to say, the row says that this Mac’s own work is kept apart, and **Show It…** names each branch or folder and each conversation. Files that change here while the session comes back stop it: try again, and they are kept apart too. The machine’s work comes back to the branch the session was on: with another branch checked out here, Resume Here asks you to switch first and changes nothing.
 
 If the server no longer has the session, Resume Here says so and the row offers **Restart Claude**: it goes on here from this Mac’s own conversation and files, as a new session for the server.
+
+### Go on with a session while the Mac is closed
+
+On a server advertising `machinesV1` and `copiesV1`, the thread of a session whose Mac is away says when its last copy left, over the message field. **Continue on** sends the session to a machine of that server that has the same agent ready; with several, you choose. It shows only once the Mac has left a copy, and never for a Lead, which works with its Mac’s own tools.
+
+![A session whose Mac is away, with Continue on](images/iphone-continue.png)
+
+The machine goes on from that copy: the conversation, the memory and the code as they were at the end of that turn. If the Mac did more before it went away, the bar says that the rest stays on the Mac. Messages that waited for the Mac go along, in order. One that hasn’t left the iPhone holds the session back: send it again or cancel it first. What you are writing stays in the message field. The thread keeps its history, and then shows the machine’s name.
+
+The server has the last word. It refuses while the Mac answered within the last two minutes, or when a newer copy arrived meanwhile: the bar says which, and you can try again. A lost answer never moves a session twice. When the Mac is back, it stops its own Claude for that session, and Resume Here brings the session back to it, as above.
 
 ### Share live agent text from this Mac
 

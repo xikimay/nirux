@@ -22,6 +22,9 @@ final class TaskList {
     private var hidden: [String: PhonePairings.HiddenReply]
     private let saveHidden: ([String: PhonePairings.HiddenReply]) -> Bool
     private(set) var incomplete = false
+    private(set) var silence: NiruxCloudClient.PhoneListing.Silence?
+    /// The threads of the agents whose Mac isn't heard.
+    private var awayTasks: Set<String> = []
     private(set) var digests: [String: NiruxCloud.Digest] = [:]
     /// Nil until the first load ends.
     private(set) var failure: String?
@@ -62,11 +65,13 @@ final class TaskList {
     var starts = SessionStarts()
     /// The last Stop asked from here, by task.
     var stops: [String: AgentStop] = [:]
+    /// The last one asked from here, by task.
+    var moves: [String: SessionMove] = [:]
     var outcomes: [UUID: StopOutcome] = [:]
     @ObservationIgnored var outcomeStays = Duration.seconds(6)
     @ObservationIgnored var deliveringStops: Set<UUID> = []
     @ObservationIgnored var stopPause: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
-    var sendingDirect: Set<String> = []
+    var sendingDirect: [String: Task<Void, Never>] = [:]
     var localFailures: [UUID: String] = [:]
     @ObservationIgnored var screenReader: Task<Void, Never>?
     var screenGrant: LiveScreenGrant? {
@@ -224,7 +229,7 @@ final class TaskList {
 
     /// A resume can still be queued while the listing says "stopped".
     private var pendingSends: Set<String> {
-        var pending = sendingDirect.union(sendingMessages).union(messageAttempts.keys)
+        var pending = Set(sendingDirect.keys).union(sendingMessages).union(messageAttempts.keys)
         pending.formUnion(answering.map(\.id.task))
         for letter in notes.value.letters where letter.message != nil {
             switch letter.phase {
@@ -316,7 +321,7 @@ final class TaskList {
     }
 
     enum Activity {
-        case asking, received, working, idle, stopped, unknown
+        case asking, received, working, idle, stopped, away, unknown
 
         init(status: NiruxCloud.Status?) {
             self = switch status {
@@ -332,7 +337,7 @@ final class TaskList {
             case .asking: 0
             case .received: 1
             case .working: 2
-            case .idle, .stopped, .unknown: 3
+            case .idle, .stopped, .away, .unknown: 3
             }
         }
     }
@@ -340,6 +345,7 @@ final class TaskList {
     func activity(_ agent: AgentRow) -> Activity {
         switch agent {
         case .journal(_, let task): return activity(task)
+        case .card(let card) where card.isAway && card.status != NiruxCloud.Status.stopped.rawValue: return .away
         case .card(let card):
             return switch card.status.flatMap(NiruxCloud.Status.init(rawValue:)) {
             case .working: .working
@@ -355,8 +361,20 @@ final class TaskList {
         if task.role == nil, Self.status(task) == .stopped { return .stopped }
         if needsYou(task) { return .asking }
         if waits(task).contains(where: { isAnswered($0, in: task) }) { return .received }
+        if isAway(task) { return .away }
         if Self.status(task) == .needsYou, !unread.contains(task.id) { return .idle }
         return Activity(status: Self.status(task))
+    }
+
+    /// Whether `task` is on a Mac or a machine that isn't heard any more.
+    func isAway(_ task: NiruxCloud.TaskSummary) -> Bool {
+        guard Self.status(task) != .stopped else { return false }
+        guard task.owner == .mac else { return task.machine?.active == false }
+        if awayTasks.contains(task.id) { return true }
+        // Why: without a profile to say it, a Mac renews this address every 30 seconds while its agent works, less often once it doesn't.
+        guard identities[task.id] == nil, Self.status(task) == .working,
+              let heard = task.directMessagesV1?.seenAt.flatMap(ISO8601Timestamp.date) else { return false }
+        return (readAt ?? .now).timeIntervalSince(heard) > 120
     }
 
     func waits(_ task: NiruxCloud.TaskSummary) -> [NiruxCloud.Wait] { digests[task.id]?.current ?? [] }
@@ -450,6 +468,7 @@ final class TaskList {
         journals = [:]
         digests = [:]
         stops = [:]
+        moves = [:]
         outcomes = [:]
         notes.finishSaving()
     }
@@ -466,6 +485,7 @@ final class TaskList {
         journals = [:]
         digests = [:]
         stops = [:]
+        moves = [:]
         outcomes = [:]
         permissionConflicts = []
         messageAttempts = [:]
@@ -479,6 +499,7 @@ final class TaskList {
         guard notes.activation != nil, !unpaired else { return }
         loads += 1
         let load = loads
+        let taken = moves.filter { $0.value.stage == .taken }
         do {
             let listing: NiruxCloudClient.PhoneListing?
             var trouble: (any Error)?
@@ -513,6 +534,7 @@ final class TaskList {
             notes.readings.reconcile(tasks: tasks, identities: identities, leads: visits)
             refreshLeadOffers()
             incomplete = listing?.complete != true
+            (silence, awayTasks) = (listing?.silence, sessions.away)
             lastThreads = lastThreads.filter { restorableSpace($0.value) == $0.key }
             if let listing, listing.complete {
                 var ids = Set(listing.tasks.filter { !$0.requiresLeadAccess }.map(\.id)).union(visits.keys)
@@ -525,6 +547,7 @@ final class TaskList {
             flushOutbox()
             followStops(activation)
             (landed, self.listed, readAt) = (load, load, .now)
+            settleMoves(taken)
             let pending = pendingSends
             let followed = tasks.filter {
                 $0.requiresLeadAccess || Self.status($0) != .stopped || notes.value.follows($0.id) || pending.contains($0.id)
@@ -817,7 +840,7 @@ final class TaskList {
     static func deliveryUnconfirmed(_ error: Error) -> Bool {
         switch error as? NiruxCloudClient.Failure {
         case .answered(let status, _): status == 408 || status >= 500
-        case .signInAsked, .refused, .keyTaken: false
+        case .signInAsked, .refused, .turnedDown, .keyTaken: false
         case .unreadable, .notHTTP, nil: true
         }
     }

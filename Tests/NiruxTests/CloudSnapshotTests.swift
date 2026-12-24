@@ -232,7 +232,7 @@ final class CloudSnapshotTests: XCTestCase {
     func testTheServerClonesOriginOverHTTPS() throws {
         try git(["remote", "set-url", "origin", "git@github.com:acme/web.git"], at: work)
         XCTAssertEqual(try CloudSnapshot.originURL(in: work), "https://github.com/acme/web.git")
-        try git(["remote", "set-url", "origin", "https://me:t0ken@git.example.com/acme/web.git"], at: work)
+        try git(["remote", "set-url", "origin", "https://me:t0ken@git.example.com/acme/web.git?private_token=t0ken#t0ken"], at: work)
         XCTAssertEqual(try CloudSnapshot.originURL(in: work), "https://git.example.com/acme/web.git")
         try git(["remote", "set-url", "origin", "https://github.com/acme/web.git"], at: work)
         try git(["config", "url.\(root)/origin.git.insteadOf", "https://github.com/acme/web.git"], at: work)
