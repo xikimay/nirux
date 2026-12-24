@@ -153,8 +153,8 @@ extension NiruxShellView {
             let workerID = online.flatMap { cloudWorkerID(of: task, online: $0) }
             for column in task.columns where column.pty != nil {
                 // Why: under the cover, a program that outlived a session's Claude couldn't be stopped.
-                let isInUse = online?.departure != nil && column.runningOrDeferredAgent(snapshot: snapshot) != .claude
-                    && program(in: column, snapshot: snapshot) != nil
+                let isStopping = cloudMoves[task.id] != nil && column.runningOrDeferredAgent(snapshot: snapshot) == .claude
+                let isInUse = online?.departure != nil && !isStopping && program(in: column, snapshot: snapshot) != nil
                 guard let online, let line, let workerID, column.agentUUID == workerID, !isInUse else {
                     column.showCloud(nil, onAction: {}, onOpenPage: {})
                     continue
@@ -429,7 +429,14 @@ extension NiruxShellView {
                 online.restoreTarget = plan.target
                 online.returning = true
                 try record(online, for: task)
-                try await Self.detached { try plan.apply() }
+                do {
+                    try await Self.detached { try plan.apply() }
+                } catch let changed as CloudSnapshot.Failure where online.departure != nil {
+                    // Why: what changed here meanwhile is kept apart too, at the next try.
+                    online.restoreTarget = nil
+                    try record(online, for: task)
+                    throw changed
+                }
                 online.phase = .local
                 online.returning = false
                 if online.departure != nil, let copy = held.copy { task.cloudJournal?.copy = .init(number: copy.number, left: plan.left) }
@@ -443,10 +450,23 @@ extension NiruxShellView {
                 let reason = NiruxCloud.diagnosis(of: error, server: online.server)
                 task.cloudTask?.returning = false
                 task.cloudTask?.failure = reason
+                if let departure = online.departure, Self.isGone(error) {
+                    // Why: this Mac has all it needs to go on, as a session the server doesn't know.
+                    task.cloudTask?.phase = .local
+                    task.cloudTask?.sessionID = departure.conversation ?? online.sessionID
+                    task.cloudJournal = nil
+                }
                 saveState()
                 showToast("Couldn’t bring the task back: \(reason)", tone: .error)
             }
         }
+    }
+
+    private static let goneTask = CloudTask.Failure("The server no longer has this task.")
+
+    private static func isGone(_ error: Error) -> Bool {
+        if case NiruxCloudClient.Failure.answered(status: 404, _?) = error { return true }
+        return error as? CloudTask.Failure == goneTask
     }
 
     /// Waits until the server hands the task over, saying on the row what
@@ -457,7 +477,7 @@ extension NiruxShellView {
         var seen: (status: String?, since: Date)?
         while true {
             guard let held = try await client.handoffTasks().first(where: { $0.id == id }) else {
-                throw CloudTask.Failure("The server no longer has this task.")
+                throw Self.goneTask
             }
             cloudStatuses[id] = held
             if held.owner == .mac { return held }
@@ -605,7 +625,7 @@ extension NiruxShellView {
             departure: .init(left: left)
         )
         let key = journal.line.key, ran = cloudWorkerID(of: task, online: online)
-        let running = [cloudAgent(in: task, snapshot: snapshot)?.column] + task.openColumns
+        let running = [cloudAgent(in: task, snapshot: snapshot)?.column, task.openColumns.first { $0.agentUUID == ran }] + task.openColumns
         let column = running.compactMap(\.self).first { $0.agentUUID != nil && $0.runningOrDeferredAgent(snapshot: snapshot) == .claude }
             ?? freeTerminal(of: task, first: ran, snapshot: snapshot)
         guard column?.isRestartingShell != true else { return }
@@ -663,18 +683,20 @@ extension NiruxShellView {
 
     /// What runs in front of `column`'s shell, or waits to resume there.
     private func program(in column: ColumnState, snapshot: ProcessSnapshot) -> String? {
-        column.deferredAgent?.launch.agent.productName ?? column.pty.flatMap { pty in pty.foregroundProcess(snapshot: snapshot).flatMap { $0.instance.pid == pty.shellPID ? nil : $0.name } }
+        column.runningOrDeferredAgent(snapshot: snapshot)?.productName ?? column.pty.flatMap { pty in pty.foregroundProcess(snapshot: snapshot).flatMap { $0.instance.pid == pty.shellPID ? nil : $0.name } }
     }
 
-    /// While words typed here keep the Claude of a session that went on elsewhere, then until the user saw where what this Mac did
-    /// meanwhile is.
+    /// While words typed here keep the Claude of a session that went on elsewhere.
     func cloudCopyLine(_ task: WorkspaceState) -> SidebarCloudLine? {
-        if let journal = task.cloudJournal, cloudJournalCenter.copies.typed.contains(journal.line.key) {
-            return SidebarCloudLine(
-                mark: .needsYou, place: CloudSettingsPane.name(journal.server), headline: "Goes on on Nirux Cloud",
-                detail: "Claude stops here once its prompt is empty", tone: .needsYou
-            )
-        }
+        guard let journal = task.cloudJournal, cloudJournalCenter.copies.typed.contains(journal.line.key) else { return nil }
+        return SidebarCloudLine(
+            mark: .needsYou, place: CloudSettingsPane.name(journal.server), headline: "Goes on on Nirux Cloud",
+            detail: "Claude stops here once its prompt is empty", tone: .needsYou
+        )
+    }
+
+    /// Until the user saw where what this Mac did meanwhile is.
+    func cloudAsideLine(_ task: WorkspaceState) -> SidebarCloudLine? {
         guard !task.cloudAside.isEmpty else { return nil }
         return SidebarCloudLine(mark: .idle, place: "this Mac", headline: "Back here", detail: "this Mac’s own work is kept apart", action: "Show It…")
     }
