@@ -345,8 +345,6 @@ extension NiruxShellView {
         if defaults != loaded.defaults || loaded.status == .unreadable,
            case .failure(let error) = store.save(defaults, replacing: loaded) {
             showToast(error.message, tone: .error)
-        } else if defaults.preferredLeadAgent != loaded.defaults.preferredLeadAgent {
-            stopSharingLead(in: spaceID)
         }
         leadWorkspace(inSpace: spaceID)?.leadOptionsCache = nil
         // The Defaults tab shows the file as it is now, under the variables

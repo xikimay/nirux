@@ -469,6 +469,7 @@ extension NiruxShellView {
         settings.sidebarExpanded = sidebarFold.chosenExpanded
         settings.boardOrder = boardOrder
         if let permissionsOnDemand { settings.permissionsOnDemand = permissionsOnDemand }
+        settings.leadShares = savedLeadShares
         let keptWorkspaces = workspaces.filter { !$0.isClosing }
         return PersistedState(
             workspaces: keptWorkspaces.map { persistedWorkspace($0, snapshot: snapshot) },

@@ -615,7 +615,7 @@ extension NiruxShellView {
                     if let prior = shares.active[space]?.destination ?? shares.pending[space]?.destination,
                        prior.workspace == appliedEvent.resolution.workspace.id, prior.worker == appliedEvent.resolution.column.agentUUID,
                        appliedEvent.resolution.column.boundAgySessionID(of: prior.process) != prior.session {
-                        stopSharingLead(in: space)
+                        pauseLeadShare(in: space)
                     }
                     changed = true
                 }

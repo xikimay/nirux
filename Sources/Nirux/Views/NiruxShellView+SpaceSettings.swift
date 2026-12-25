@@ -140,16 +140,14 @@ extension NiruxShellView {
         defaultsActions.settingsAgyMode = { Self.currentAgyLaunchMode() }
         defaultsActions.cloudProblem = { [weak self] in await self?.cloudJournalProblem() }
         defaultsActions.conversation = { [weak self] in
-            guard let share = self?.cloudJournalCenter.leads.active[spaceID] else { return nil }
-            let pairing = share.phone + " · " + CloudSettingsPane.name(share.withdrawal.server)
-            return pairing + (share.replyProblem.map { "\n" + $0.asWarning } ?? "")
+            guard let self, let consent = cloudJournalCenter.leads.consents[spaceID] else { return nil }
+            let pairing = consent.label + " · " + CloudSettingsPane.name(consent.server)
+            let note = leadSharePause(in: spaceID).map { "Paused. " + $0 }
+                ?? cloudJournalCenter.leads.active[spaceID]?.replyProblem?.asWarning
+            return [pairing, note].compactMap(\.self).joined(separator: "\n")
         }
         defaultsActions.withdrawing = { [weak self] in
-            guard let shares = self?.cloudJournalCenter.leads else { return nil }
-            return shares.withdrawals.values.first {
-                $0.space == spaceID && $0.generation != shares.active[spaceID]?.scope.access.generation
-                    && $0.generation != shares.pending[spaceID]?.generation
-            }?.server
+            self?.cloudJournalCenter.leads.ended.first { $0.space == spaceID }?.server
         }
         defaultsActions.shareConversation = { [weak self] server in
             guard let self else { return nil }
