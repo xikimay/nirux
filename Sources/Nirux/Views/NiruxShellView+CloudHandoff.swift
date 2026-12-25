@@ -485,7 +485,10 @@ extension NiruxShellView {
             cloudStatuses[id] = held
             if held.owner == .mac { return held }
             guard held.wanted == .mac else {
-                let reasons = try await client.wholeJournal(id, after: asked).compactMap { if case .handBackFailed(let reason) = $0.data { reason } else { nil } }
+                guard let entries = try? await client.wholeJournal(id, after: asked) else {
+                    throw CloudTask.Failure("It stays on the server, and why couldn’t be read.")
+                }
+                let reasons = entries.compactMap { if case .handBackFailed(let reason) = $0.data { reason } else { nil } }
                 throw CloudTask.Failure(reasons.last ?? "It was asked to stay on the server meanwhile.")
             }
             let now = Date()

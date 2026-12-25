@@ -106,7 +106,12 @@ final class CloudHandoffFlowTests: XCTestCase {
             shell.refreshCloudStatuses()
             harness.waitUntil("its question there") { shell.cloudLine(task)?.mark == .needsYou }
             XCTAssertEqual(shell.cloudLine(task)?.text, "Couldn’t come back · needs you · the server refused it.")
-            (cloud.status, cloud.stays) = (nil, nil)
+            cloud.status = nil
+            cloud.losesJournal = true
+            shell.resumeHere(task)
+            harness.waitUntil("the refusal without its reason") { shell.cloudMoves[task.id] == nil }
+            XCTAssertEqual(shell.cloudLine(task)?.text, "Couldn’t come back · It stays on the server, and why couldn’t be read.")
+            (cloud.stays, cloud.losesJournal) = (nil, false)
             harness.restartedAgent = worker.command(named: "claude")
             shell.resumeHere(task)
             harness.waitUntil("the task back") { task.cloudTask == nil }
@@ -573,6 +578,7 @@ private final class FakeCloud {
     var stays: String?
     /// What its agent does there.
     var status: String?
+    var losesJournal = false
     typealias Written = (type: String, data: [String: Any])
     /// What its runner wrote in a task's journal after the session, oldest first.
     var written: [Written] = []
@@ -610,6 +616,7 @@ private final class FakeCloud {
         guard parts.count == 3, parts[0] == "tasks" else { return try reply(["error": "not found"], status: 404) }
         let id = parts[1]
         if method == "GET", parts[2] == "journal" {
+            guard !losesJournal else { throw URLError(.timedOut) }
             let session = id == "task_other" && !duplicateSession ? "unrelated" : sessionIDs.first ?? ""
             let after = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "after" }?.value.flatMap(Int.init) ?? 0
             let entries = [["seq": 2, "type": "agent.session", "data": ["id": session]]]
