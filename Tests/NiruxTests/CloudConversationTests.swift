@@ -166,6 +166,34 @@ final class CloudConversationTests: XCTestCase {
         XCTAssertEqual(try rollouts().filter { $0.lastPathComponent.contains(task.sessionID) }, [], "a third time")
     }
 
+    /// The server knows a session by its task, not by the id of its conversation here.
+    func testAThreadBackUnderAnotherIDGoesOnAsTheSameSession() throws {
+        let folder = URL(fileURLWithPath: home + "/task")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("theirs".utf8).write(to: folder.appendingPathComponent("notes.md"))
+        try install(rollout("Here", "Since"), codex)
+        let machine = theirs(rollout("Here", "On the machine")), id = try codex.id(of: machine, over: session)
+        try install(machine.transcript, codex)
+        let file = try XCTUnwrap(rollouts().first { $0.lastPathComponent.contains(id) })
+        try Data((String(contentsOf: file, encoding: .utf8) + message("Again")).utf8).write(to: file)
+
+        let copy = try CloudCopy(
+            of: .init(session: id, transcript: file, memory: folder.appendingPathComponent("memory"), cwd: folder.path, isFolder: true),
+            after: 2, through: 9, held: codex.held(machine)
+        )
+        XCTAssertEqual(copy.sent.session.id, id)
+        XCTAssertEqual(copy.sent.session.transcript.from, 0, "whole, as the server asks of a changed id")
+        XCTAssertEqual(copy.left.local, id)
+
+        let further = try String(contentsOf: file, encoding: .utf8) + message("Further")
+        let next = NiruxCloud.Session(id: id, transcript: further, memory: [:], archive: nil)
+        XCTAssertEqual(try codex.id(of: next, over: copy.left.local(of: id)), id)
+        XCTAssertEqual(try codex.setAside(id, since: [copy.held, codex.held(next)], alsoIn: nil), [], "all of it left with the copy")
+        try codex.writes(next, as: id, sent: [:]).forEach { try $0.install() }
+        XCTAssertEqual(try rollouts().count, 2, "this Mac's and the session's, no third")
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), further)
+    }
+
     func testAnArchivedThreadIsFoundThenLeftAlone() throws {
         try install(rollout("Here"), codex)
         let sessions = URL(fileURLWithPath: home + "/.codex/sessions"), archive = URL(fileURLWithPath: home + "/.codex/archived_sessions")
