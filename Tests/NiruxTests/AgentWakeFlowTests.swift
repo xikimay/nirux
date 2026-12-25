@@ -2124,6 +2124,32 @@ final class AgentWakeFlowTests: XCTestCase {
         }
     }
 
+    /// A session a machine went on with can come back under another thread.
+    func testWhatWaitsForACodexThreadFollowsIt() throws {
+        try UIFlowHarness.run { harness in
+            let task = try keptTask(harness), now = Date().timeIntervalSince1970
+            let slots: [ReferenceWritableKeyPath<WorkspaceState, AgentWake?>] = [\.wake, \.watch, \.message]
+            @MainActor func note(_ threads: [String]) {
+                for (slot, thread) in zip(slots, threads) {
+                    task[keyPath: slot] = AgentWake(at: now + 3_600, reason: "look again", cli: .codex)
+                    task[keyPath: slot]?.callerThread = .session(thread)
+                }
+                var question = AgentQuestion(id: "hours", to: "Elm", toName: "Elm", agentUUID: nil, subject: "Library hours", fields: [], askedAt: now, waitsForUser: false)
+                (question.askingThreadID, question.deliveredThreadID) = (threads[0], threads[0])
+                task.asking = question
+            }
+            @MainActor func waits() -> [AgentWake.CallerThread?] {
+                slots.map { task[keyPath: $0]?.callerThread } + [task.asking?.askingThreadID, task.asking?.deliveredThreadID].map { $0.map(AgentWake.CallerThread.session) }
+            }
+            note(["A", "a", "a"])
+            harness.shell.followCodexThread("a", to: "b")
+            XCTAssertEqual(waits(), Array(repeating: .session("b"), count: 5))
+            note(["c", "c", "c"])
+            harness.shell.followCodexThread("a", to: "b")
+            XCTAssertEqual(waits(), Array(repeating: .session("c"), count: 5))
+        }
+    }
+
     func testWakeNowLeavesAnUnverifiedSavedThreadAtTheShell() throws {
         try UIFlowHarness.run { harness in
             let task = try keptTask(harness)

@@ -910,7 +910,8 @@ extension NiruxShellView {
     private func resumeLocally(
         _ task: WorkspaceState, agent: CodingAgent, column: ColumnState, uuid: String, sessionID: String, after previous: String?
     ) async -> Bool {
-        let model = [sessionID, previous].compactMap { id in id.flatMap { sessionLedger.session(agent: agent, sessionID: $0)?.agentModel } }.first
+        let known = [sessionID, previous].compactMap { id in id.flatMap { sessionLedger.session(agent: agent, sessionID: $0) } }
+        let model = known.compactMap(\.agentModel).first
         guard let launch = Self.launch(of: agent, resume: .session(sessionID), model: model, in: task) else { return false }
         let command = freshAgentCommand(launch, in: task, column: column, launchDirectory: task.cwd, worktreeBranch: task.gitBranch)
         let foreground = column.pty?.foregroundProcess(snapshot: ProcessSnapshot())?.instance
@@ -921,12 +922,15 @@ extension NiruxShellView {
         ) else { return false }
         prepareSessionResume(launch, in: column)
         column.follow(agent, startedBy: command, sessionID: sessionID)
-        // Why: Codex says its id only once a turn runs, and a machine may take the session again before.
-        if let previous, previous != sessionID, var record = sessionLedger.session(agent: agent, sessionID: previous) {
+        if let previous, previous != sessionID { followCodexThread(previous, to: sessionID) }
+        // Why: Claude says its session as it starts; Codex only once a turn ran, and a machine may take the session again before.
+        if agent != .claude, var record = known.first {
             let now = Date().timeIntervalSince1970
-            (record.sessionID, record.agentUUID, record.transcriptPath) = (sessionID, uuid, nil)
-            (record.lastActivityAt, record.endedAt) = (now, now)
-            sessionLedger.importSession(record, spaceID: task.profileID)
+            if record.sessionID != sessionID { (record.sessionID, record.transcriptPath) = (sessionID, nil) }
+            (record.workspaceID, record.workspaceTitle) = (task.id, task.title)
+            (record.agentUUID, record.columnIndex) = (uuid, task.columns.firstIndex { $0 === column })
+            (record.agentModel, record.lastActivityAt, record.endedAt) = (model, now, now)
+            sessionLedger.noteReopened(record, spaceID: task.profileID)
         }
         return true
     }

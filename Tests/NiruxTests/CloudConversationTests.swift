@@ -144,8 +144,22 @@ final class CloudConversationTests: XCTestCase {
         try Data((both + message("More")).utf8).write(to: reopened)
         task = try settingAside()
         XCTAssertEqual(task.departure?.aside, CloudAside(conversations: [once], agent: .codex))
+        let last = try prepared(), twice = task.sessionID
+        try last.apply()
+        XCTAssertEqual(try Set(texts()), [copied + message("Since"), both + message("More"), both.replacingOccurrences(of: once, with: twice)])
+
+        let brought = try XCTUnwrap(rollouts().first { $0.lastPathComponent.contains(twice) })
+        try Data((String(contentsOf: brought, encoding: .utf8) + message("Mine")).utf8).write(to: brought)
+        task = try departed(from: last.left)
+        task = try settingAside()
+        XCTAssertNotEqual(task.sessionID, twice, "a machine that added nothing brings back the same words")
+        XCTAssertEqual(task.departure?.aside, CloudAside(conversations: [twice], agent: .codex))
         try prepared().apply()
-        XCTAssertEqual(try Set(texts()), [copied + message("Since"), both + message("More"), both.replacingOccurrences(of: once, with: task.sessionID)])
+        XCTAssertEqual(try texts().count, 4)
+        let now = try XCTUnwrap(rollouts().first { $0.lastPathComponent.contains(task.sessionID) })
+        try Data((String(contentsOf: now, encoding: .utf8) + message("Then")).utf8).write(to: now)
+        XCTAssertEqual(try settingAside().sessionID, task.sessionID, "tried again, once it was opened")
+        XCTAssertNoThrow(try prepared())
     }
 
     func testAnArchivedThreadIsFoundThenLeftAlone() throws {

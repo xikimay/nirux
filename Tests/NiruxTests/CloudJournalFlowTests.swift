@@ -2555,7 +2555,6 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
                 var record = AgentSessionRecord(schemaVersion: 1, agent: agent, sessionID: session,
                                                 startedAt: 1, lastStartAt: 1, lastActivityAt: 1, status: .idle, hasConversation: true)
                 record.agentModel = "chosen-model"
-                (record.workspaceID, record.agentUUID) = (task.id, task.columns.first?.agentUUID)
                 shell.sessionLedger.importSession(record, spaceID: task.profileID)
                 (cloud.keepsAgyThreads, cloud.copies) = (true, (1, "mac", "mac"))
                 try show(task, true)
@@ -2603,6 +2602,11 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
                 cloud.returned = ["id": session, "transcript": theirs.transcript, "memory": [:],
                                   "code": ["kind": "folder", "archive": try CloudSnapshot.archive(machine).base64EncodedString()]]
                 let id = try kept.id(of: theirs, over: session)
+                (record.sessionID, record.lastActivityAt) = (UUID().uuidString.lowercased(), 2)
+                (record.workspaceID, record.agentUUID) = (task.id, task.columns.first?.agentUUID)
+                shell.sessionLedger.importSession(record, spaceID: task.profileID)
+                task.wake = AgentWake(at: Date().timeIntervalSince1970 + 3_600, reason: "look again", cli: .codex)
+                task.wake?.callerThread = .session(session)
                 harness.restartedAgent = worker.command(named: agent.rawValue, arguments: [agent == .agy ? "--conversation" : "resume", id])
                 shell.resumeHere(task)
                 harness.waitUntil("the session back") { shell.cloudMoves[task.id] == nil }
@@ -2615,6 +2619,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
                 let latest = shell.previousSession(of: task, agentUUID: try XCTUnwrap(task.columns.first?.agentUUID), agent: agent)
                 XCTAssertEqual(latest?.sessionID, id, "the one it leaves from next, even with no turn here")
                 XCTAssertEqual(latest?.agentModel, "chosen-model")
+                XCTAssertEqual(task.wake?.callerThread, .session(id), "it wakes where it goes on")
                 shell.saveState()
                 let saved = try XCTUnwrap(Persistence.load()?.workspaces.first { $0.id == task.id }?.columns.first)
                 XCTAssertEqual(agent == .agy ? saved.agySessionID : saved.codexSessionID, id, "a relaunch finds it before its next turn")

@@ -23,7 +23,10 @@ struct CloudConversation: Sendable {
         let said = try Self.named(session.id, Data(contentsOf: file), before: here), theirs = Data(session.transcript.utf8)
         let isSame = Self.goesOn(theirs, from: said)
             || Self.goesOn(said, from: theirs) && !Self.isSaid(in: said, since: .init(session: session.id, transcript: theirs))
-        return isSame ? here : UUID(naming: theirs).uuidString.lowercased()
+        guard !isSame else { return here }
+        let id = UUID(naming: theirs).uuidString.lowercased()
+        // Why: the machine may bring back what it already brought here once, and that conversation has gone on since.
+        return id == here ? UUID(naming: theirs + said).uuidString.lowercased() : id
     }
 
     /// What puts `session` where the CLI reads it, as `id`. `sent`: as `CloudTask.conversationWrites` takes it.
