@@ -112,9 +112,12 @@ extension NiruxShellView {
         case nil:
             ("Couldn’t come back", "Retry", "The task stays on \(place). Retrying is safe: Nirux checks where the task is before it moves anything.")
         }
+        let status = online.phase == nil ? online.id.flatMap { cloudStatuses[$0]?.status } : nil
+        let needsYou = status == "needs-you"
         if let failure = online.failure {
             return SidebarCloudLine(
-                mark: .error, place: place, headline: headline, detail: failure, tone: .error, action: action, explanation: explanation
+                mark: needsYou ? .needsYou : .error, place: place, headline: headline, detail: (needsYou ? "needs you · " : "") + failure,
+                tone: needsYou ? .needsYou : .error, action: action, explanation: explanation
             )
         }
         if online.phase != nil {
@@ -128,16 +131,15 @@ extension NiruxShellView {
                 explanation: "Nirux stopped while bringing it back. Resume Here goes on from where it stopped."
             )
         }
-        let status = online.id.flatMap { cloudStatuses[$0]?.status }
         let mark: SidebarRowMark = switch status {
         case "working": .working
         case "needs-you": .needsYou
         default: .idle
         }
         return SidebarCloudLine(
-            mark: mark, place: place, headline: "On Nirux Cloud", detail: status.map { $0 == "needs-you" ? "needs you" : $0 },
-            tone: mark == .needsYou ? .needsYou : .neutral, action: "Resume Here",
-            explanation: "It runs on \(place)\(status == "needs-you" ? ", where Claude waits for an answer in the server’s page" : ""). "
+            mark: mark, place: place, headline: "On Nirux Cloud", detail: needsYou ? "needs you" : status,
+            tone: needsYou ? .needsYou : .neutral, action: "Resume Here",
+            explanation: "It runs on \(place)\(needsYou ? ", where Claude waits for an answer in the server’s page" : ""). "
                 + "Its Claude stopped here so that only one copy runs. Resume Here brings it back; Open Nirux Cloud follows it."
                 + (online.departure == nil ? "" : " What this Mac did after the copy it went on from is then kept apart.")
         )

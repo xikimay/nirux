@@ -101,7 +101,12 @@ final class CloudHandoffFlowTests: XCTestCase {
                 XCTAssertEqual(shell.toast?.message, "Couldn’t bring the task back: " + reason)
             }
             XCTAssertEqual(harness.terminalRestarts.count, 1, "Claude starts nowhere here")
-            cloud.stays = nil
+            XCTAssertEqual(shell.cloudLine(task)?.mark, .error)
+            cloud.status = "needs-you"
+            shell.refreshCloudStatuses()
+            harness.waitUntil("its question there") { shell.cloudLine(task)?.mark == .needsYou }
+            XCTAssertEqual(shell.cloudLine(task)?.text, "Couldn’t come back · needs you · the server refused it.")
+            (cloud.status, cloud.stays) = (nil, nil)
             harness.restartedAgent = worker.command(named: "claude")
             shell.resumeHere(task)
             harness.waitUntil("the task back") { task.cloudTask == nil }
@@ -566,6 +571,8 @@ private final class FakeCloud {
     var holdsOn = false
     /// Why its runner can't give a task back.
     var stays: String?
+    /// What its agent does there.
+    var status: String?
     typealias Written = (type: String, data: [String: Any])
     /// What its runner wrote in a task's journal after the session, oldest first.
     var written: [Written] = []
@@ -584,7 +591,7 @@ private final class FakeCloud {
         if method == "GET", parts == ["protocol"] { return try reply(live ? ["liveMac": "nirux.journal.v2"] : [:]) }
         if method == "GET", parts == ["tasks"] {
             tasks.keys.forEach(settle)
-            var listed = tasks.map { ["id": $0.key, "title": $0.value.title, "owner": $0.value.owner, "wanted": $0.value.wanted] }
+            var listed = tasks.map { ["id": $0.key, "title": $0.value.title, "owner": $0.value.owner, "wanted": $0.value.wanted, "status": status].compactMapValues { $0 } }
             if loseAnswers, let first = listed.first {
                 listed = hideImport ? [] : listed
                 listed.append(first.merging(["id": "task_other"]) { _, other in other })
