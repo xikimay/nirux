@@ -36,21 +36,24 @@ struct CloudAside: Codable, Equatable, Sendable {
 extension CloudTask {
     /// This task with what the Mac did since the copy kept apart, and `taken` as the Mac is now, for the machine's work to replace.
     /// `session`: the conversation that comes back, in the copy `number`.
-    func settingAside(for session: String, number: Int, title: String, cwd: String, home: String) throws -> CloudTask {
-        // Why: once that copy's return began, what is here may already be the machine's. A later copy starts over.
-        guard let departure, restoreTarget == nil || departure.returning != number else { return self }
-        let left = departure.left
+    func settingAside(
+        for session: NiruxCloud.Session, number: Int, title: String, cwd: String, home: String,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) throws -> CloudTask {
+        guard let departure else { return self }
+        let kept = CloudConversation(agent: agent, cwd: cwd, home: home, environment: environment), left = departure.left
+        let said = try kept.setAside(session.id, since: [left.held, kept.held(session)], alsoIn: departure.folder)
+        let another = departure.conversation.flatMap { $0 == session.id ? nil : $0 }
+        var task = self
+        task.departure?.aside.add(CloudAside(conversations: said + [another].compactMap { $0 }, agent: agent))
+        // Why: once that copy's return began, the files here may already be the machine's. A later copy starts over.
+        guard restoreTarget == nil || departure.returning != number else { return task }
         let (now, code) = try left.code.head == nil
             ? CloudAside.folder(URL(fileURLWithPath: cwd).resolvingSymlinksInPath(), since: left.code)
             : CloudAside.repository(cwd, since: left.code, known: taken.content, title: title)
-        // Why: a copy whose answer was lost may have held another conversation.
-        let held = left.held.session == session ? left.held : CloudCopy.Held(session: session, transcript: Data())
-        let said = try CloudConversation(agent: agent, cwd: cwd, home: home).setAside(since: held, alsoIn: departure.folder)
-        let another = departure.conversation.flatMap { $0 == session ? nil : $0 }
-        var task = self
-        (task.sessionID, task.taken, task.restoreTarget) = (session, now, nil)
+        (task.sessionID, task.taken, task.restoreTarget) = (session.id, now, nil)
         task.departure?.returning = number
-        task.departure?.aside.add(CloudAside(code: [code].compactMap { $0 }, conversations: said + [another].compactMap { $0 }, agent: agent))
+        task.departure?.aside.add(CloudAside(code: [code].compactMap { $0 }))
         return task
     }
 
@@ -119,38 +122,38 @@ extension CloudAside {
         return (now, aside.path)
     }
 
-    /// The conversation that holds this Mac's of `source`, whole, if something was said in it after `held`.
-    static func conversation(in source: URL, since held: CloudCopy.Held, to folder: URL) throws -> String? {
-        let transcript = source.appendingPathComponent(held.session + ".jsonl")
+    /// The conversation that holds this Mac's `session` of `source`, whole, if something was said in it after each of `helds`.
+    static func conversation(_ session: String, in source: URL, since helds: [CloudCopy.Held], to folder: URL) throws -> String? {
+        let transcript = source.appendingPathComponent(session + ".jsonl")
         guard FileManager.default.fileExists(atPath: transcript.path) else { return nil }
         let said = try Data(contentsOf: transcript)
-        guard holds(added(to: said, since: held), where: {
+        guard isSaid(in: said, since: helds, where: {
             TranscriptSearch.message(in: $0) != nil || $0["type"] as? String == "assistant" && !TranscriptSearch.isAside($0)
         }) else { return nil }
-        let id = UUID(naming: said).uuidString.lowercased()
+        let id = UUID(naming: said).uuidString.lowercased(), aside = folder.appendingPathComponent(id + ".jsonl")
+        // Why: one kept before may have gone on since.
+        guard !FileManager.default.fileExists(atPath: aside.path) else { return id }
         // Why: the files its lines name stay in the folder of the session they come from.
         func field(_ session: String) -> String { #""sessionId":"\#(session)""# }
-        let copy = String(decoding: said, as: UTF8.self).replacingOccurrences(of: field(held.session), with: field(id))
+        let copy = String(decoding: said, as: UTF8.self).replacingOccurrences(of: field(session), with: field(id))
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try Data(copy.utf8).write(to: folder.appendingPathComponent(id + ".jsonl"), options: .atomic)
+        try Data(copy.utf8).write(to: aside, options: .atomic)
         return id
     }
 }
 
 extension CloudAside {
-    /// What `said` holds past `held`; all of it when it doesn't start with that.
-    static func added(to said: Data, since held: CloudCopy.Held) -> Data {
-        let goesOn = said.count >= held.bytes && CloudCopy.Held(session: held.session, transcript: said.prefix(held.bytes)) == held
-        return said.dropFirst(goesOn ? held.bytes : 0)
-    }
-
-    static func holds(_ lines: Data, where isSaid: ([String: Any]) -> Bool) -> Bool {
-        var found = false
-        lines.forEachLine { line in
-            guard !found, let object = line.withUnsafeBytes(TranscriptSearch.object) else { return }
-            found = isSaid(object)
+    /// Whether `transcript` has a line of `words` past each of `helds`: anywhere, for one it doesn't start with.
+    static func isSaid(in transcript: Data, since helds: [CloudCopy.Held], where words: ([String: Any]) -> Bool) -> Bool {
+        helds.allSatisfy { held in
+            let goesOn = transcript.count >= held.bytes && CloudCopy.Held(session: held.session, transcript: transcript.prefix(held.bytes)) == held
+            var found = false
+            transcript.dropFirst(goesOn ? held.bytes : 0).forEachLine { line in
+                guard !found, let object = line.withUnsafeBytes(TranscriptSearch.object) else { return }
+                found = words(object)
+            }
+            return found
         }
-        return found
     }
 }
 

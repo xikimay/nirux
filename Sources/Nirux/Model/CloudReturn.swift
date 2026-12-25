@@ -27,11 +27,13 @@ struct CloudReturn: Sendable {
     /// What the server holds, as installed here: the next copy follows it.
     let left: CloudCopy.Left
 
-    init(session: NiruxCloud.Session, online: CloudTask, cwd: String, home: String) throws {
+    init(
+        session: NiruxCloud.Session, online: CloudTask, cwd: String, home: String, environment: [String: String] = ProcessInfo.processInfo.environment
+    ) throws {
         folder = URL(fileURLWithPath: cwd).resolvingSymlinksInPath()
         taken = online.taken
         retry = online.restoreTarget != nil
-        let kept = CloudConversation(agent: online.agent, cwd: cwd, home: home), held = try kept.held(session)
+        let kept = CloudConversation(agent: online.agent, cwd: cwd, home: home, environment: environment), held = try kept.held(session)
         conversation = try kept.writes(session, sent: online.memorySent)
         switch online.transport {
         case .repository where online.departure != nil:

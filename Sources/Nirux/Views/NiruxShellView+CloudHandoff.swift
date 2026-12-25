@@ -367,6 +367,8 @@ extension NiruxShellView {
         updateSidebar()
         let cwd = task.cwd
         let home = sideEffects.homeDirectory()
+        // Why: the CLI reads its conversations where this terminal's variables say.
+        let environment = ProcessInfo.processInfo.environment.merging(task.terminalEnvironment(agentUUID: uuid)) { _, launch in launch }
         Task { [self] in
             defer {
                 cloudMoves.removeValue(forKey: task.id)
@@ -401,7 +403,7 @@ extension NiruxShellView {
                     if let program = program(in: column, snapshot: ProcessSnapshot()) {
                         throw CloudTask.Failure("\(program) runs in this session’s terminal. Stop it, then try again.")
                     }
-                    let kept = CloudConversation(agent: online.agent, cwd: cwd, home: home)
+                    let kept = CloudConversation(agent: online.agent, cwd: cwd, home: home, environment: environment)
                     try await Self.detached {
                         try CloudAside.requireBranch(of: departure.left.code, in: cwd)
                         try kept.requireClosed(departure.left.held.session)
@@ -423,14 +425,16 @@ extension NiruxShellView {
                     guard let number = held.copy?.number else { throw CloudTask.Failure("The server didn’t say which copy it gave back.") }
                     step(task, "keeping this Mac’s work apart")
                     let (left, title) = (online, task.title)
-                    online = try await Self.detached { try left.settingAside(for: session.id, number: number, title: title, cwd: cwd, home: home) }
+                    online = try await Self.detached {
+                        try left.settingAside(for: session, number: number, title: title, cwd: cwd, home: home, environment: environment)
+                    }
                     online.returning = true
                     try record(online, for: task)
                     let kept = online
                     try await Self.detached { try kept.unstage(in: cwd) }
                 }
                 let restoring = online
-                let plan = try await Self.detached { try CloudReturn(session: session, online: restoring, cwd: cwd, home: home) }
+                let plan = try await Self.detached { try CloudReturn(session: session, online: restoring, cwd: cwd, home: home, environment: environment) }
                 defer { plan.discard() }
                 online.restoreTarget = plan.target
                 online.returning = true

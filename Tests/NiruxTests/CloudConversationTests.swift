@@ -42,19 +42,78 @@ final class CloudConversationTests: XCTestCase {
         try install(copied, codex)
         let file = try XCTUnwrap(rollouts().first), held = CloudCopy.Held(session: session, transcript: Data(copied.utf8))
         try Data((copied + #"{"type":"turn_context","payload":{}}"# + "\n").utf8).write(to: file)
-        XCTAssertEqual(try codex.setAside(since: held, alsoIn: nil), [], "nothing was said")
+        XCTAssertEqual(try codex.setAside(session, since: [held], alsoIn: nil), [], "nothing was said")
 
         let here = copied + message("Since, about \(session)")
         try Data(here.utf8).write(to: file)
-        let id = try XCTUnwrap(codex.setAside(since: held, alsoIn: nil).first)
+        let id = try XCTUnwrap(codex.setAside(session, since: [held], alsoIn: nil).first)
         let kept = try XCTUnwrap(rollouts().first { $0.lastPathComponent.hasSuffix("-\(id).jsonl") })
         XCTAssertEqual(try String(contentsOf: kept, encoding: .utf8), meta(id) + message("Here") + message("Since, about \(session)"))
         try Data(rollout("It went on").utf8).write(to: kept)
-        XCTAssertEqual(try codex.setAside(since: held, alsoIn: nil), [id], "tried again")
+        XCTAssertEqual(try codex.setAside(session, since: [held], alsoIn: nil), [id], "tried again")
         try install(rollout("Here", "On the machine"), codex)
         XCTAssertEqual(try rollouts().count, 2)
         XCTAssertEqual(try String(contentsOf: kept, encoding: .utf8), rollout("It went on"))
         XCTAssertEqual(CloudAside(conversations: [id], agent: .codex).commands, ["codex resume \(id)"])
+    }
+
+    /// Opened in another window once the first check passed.
+    @MainActor
+    func testWordsSaidWhileItCameBackAreKeptAtTheNextTry() throws {
+        let folder = home + "/task", url = URL(fileURLWithPath: folder), copied = rollout("Here")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        let theirs = NiruxCloud.Session(id: session, transcript: rollout("Here", "On the machine"), memory: [:], archive: nil,
+                                        code: .folder(archive: try CloudSnapshot.archive(url)))
+        let left = CloudCopy.Left(held: .init(session: session, transcript: Data(copied.utf8)),
+                                  code: .init(commit: nil, head: nil, content: try CloudSnapshot.digest(of: url)), notes: [:])
+        var task = CloudTask(id: "task_7", server: try XCTUnwrap(URL(string: "https://nirux.example.com")), sessionID: session, branch: nil,
+                             taken: left.code, memorySent: [:], copiedAgent: .codex, departure: .init(left: left))
+        func settingAside() throws -> CloudTask { try task.settingAside(for: theirs, number: 2, title: "", cwd: folder, home: home, environment: [:]) }
+        func bringBack() throws {
+            let back = try CloudReturn(session: theirs, online: task, cwd: folder, home: home, environment: [:])
+            defer { back.discard() }
+            task.restoreTarget = back.target
+            try back.apply()
+        }
+        try install(copied, codex)
+        let file = try XCTUnwrap(rollouts().first)
+        task = try settingAside()
+        XCTAssertEqual(task.departure?.aside, CloudAside())
+
+        try Data((copied + message("Meanwhile")).utf8).write(to: file)
+        let terminal = try ConversationFiles.hold(file)
+        addTeardownBlock { kill(terminal, SIGKILL) }
+        XCTAssertThrowsError(try bringBack())
+        kill(terminal, SIGKILL)
+        waitUntil("it quit") { OpenFiles.holders(of: file.path).isEmpty }
+        task = try settingAside()
+        try bringBack()
+
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), theirs.transcript)
+        let id = try XCTUnwrap(task.departure?.aside.conversations.first)
+        let kept = try XCTUnwrap(rollouts().first { $0.lastPathComponent.hasSuffix("-\(id).jsonl") })
+        XCTAssertEqual(try String(contentsOf: kept, encoding: .utf8), meta(id) + message("Here") + message("Meanwhile"))
+        XCTAssertEqual(try settingAside(), task, "what came back isn't this Mac's")
+    }
+
+    func testAnArchivedThreadIsFoundThenLeftAlone() throws {
+        try install(rollout("Here"), codex)
+        let sessions = URL(fileURLWithPath: home + "/.codex/sessions"), archive = URL(fileURLWithPath: home + "/.codex/archived_sessions")
+        try FileManager.default.createDirectory(at: archive, withIntermediateDirectories: true)
+        let file = try XCTUnwrap(rollouts().first), archived = archive.appendingPathComponent(file.lastPathComponent)
+        try FileManager.default.moveItem(at: file, to: archived)
+        for refused in [{ try self.codex.requireClosed(self.session) }, { try self.install(self.rollout("Here", "On the machine"), self.codex) }] {
+            XCTAssertThrowsError(try refused()) { XCTAssertTrue($0.localizedDescription.contains("codex unarchive \(session)"), $0.localizedDescription) }
+        }
+        XCTAssertEqual(try rollouts(), [], "never two files of one thread")
+
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: sessions.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: sessions.path) }
+        func exists(_ session: String) throws -> Bool? {
+            try XCTUnwrap(AgentConversationFile(agent: .codex, session: session, recordedPath: nil, home: home, environment: [:])).exists
+        }
+        XCTAssertEqual(try exists(session), true)
+        XCTAssertNil(try exists(UUID().uuidString), "it may be in the folder that can't be read")
     }
 
     /// Codex's own background server keeps a thread open once its terminal closed.
@@ -64,6 +123,13 @@ final class CloudConversationTests: XCTestCase {
         let file = try XCTUnwrap(rollouts().first)
         let server = try ConversationFiles.hold(file, with: ["/usr/bin/perl", "-MPOSIX", "-e", "fork and exit; POSIX::setsid(); exec @ARGV"])
         addTeardownBlock { kill(server, SIGKILL) }
+        XCTAssertThrowsError(try codex.requireClosed(session)) {
+            XCTAssertTrue($0.localizedDescription.hasPrefix("Codex still works in this conversation in the background (process \(server))"), $0.localizedDescription)
+        }
+        let writer = try FileHandle(forWritingTo: file)
+        try writer.seekToEnd()
+        try writer.write(contentsOf: Data(ConversationFiles.turnEnd.utf8))
+        try writer.close()
         XCTAssertNoThrow(try codex.requireClosed(session))
         try install(rollout("Here", "On the machine"), codex)
 
@@ -116,14 +182,14 @@ final class CloudConversationTests: XCTestCase {
 
     func testWhatAntigravitySaidHereSinceIsAConversationOfItsOwn() throws {
         let held = try agy.held(theirs(packed("Here")))
-        XCTAssertEqual(try agy.setAside(since: held, alsoIn: nil), [], "none here")
+        XCTAssertEqual(try agy.setAside(session, since: [held], alsoIn: nil), [], "none here")
         try install(packed("Here"), agy)
         try sqlite(database, "PRAGMA journal_mode=WAL; UPDATE trajectory_meta SET source = 2")
-        XCTAssertEqual(try agy.setAside(since: held, alsoIn: nil), [], "nothing was said")
+        XCTAssertEqual(try agy.setAside(session, since: [held], alsoIn: nil), [], "nothing was said")
 
         try sqlite(database, "INSERT INTO steps VALUES (1, 1, 'Since')")
-        let id = try XCTUnwrap(agy.setAside(since: held, alsoIn: nil).first)
-        XCTAssertEqual(try agy.setAside(since: held, alsoIn: nil), [id], "tried again")
+        let id = try XCTUnwrap(agy.setAside(session, since: [held], alsoIn: nil).first)
+        XCTAssertEqual(try agy.setAside(session, since: [held], alsoIn: nil), [id], "tried again")
         try install(packed("Here", "On the machine"), agy)
         let kept = database.deletingLastPathComponent().appendingPathComponent(id + ".db")
         XCTAssertEqual(try steps(kept), ["Here", "Since"])
@@ -179,6 +245,8 @@ enum ConversationFiles {
     static func message(_ text: String) -> String {
         #"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"\#(text)"}]}}"# + "\n"
     }
+
+    static let turnEnd = #"{"timestamp":"2026-12-24T23:38:02.120Z","type":"event_msg","payload":{"type":"task_complete"}}"# + "\n"
 
     /// Antigravity's, as a server sends it.
     static func packed(_ id: String, _ words: [String]) throws -> String {

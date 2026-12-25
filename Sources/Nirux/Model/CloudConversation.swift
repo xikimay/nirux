@@ -44,31 +44,37 @@ struct CloudConversation: Sendable {
         }
     }
 
-    /// The conversations that hold what this Mac said after `held`, whole, each under an id of its own.
+    /// The conversations that hold what this Mac said in `session` after each of `helds`, whole, each under an id of its own.
     /// `folder`: where Claude Code kept it when that isn't the task's own.
-    func setAside(since held: CloudCopy.Held, alsoIn folder: String?) throws -> [String] {
+    func setAside(_ session: String, since helds: [CloudCopy.Held], alsoIn folder: String?) throws -> [String] {
         switch agent {
         case .codex:
-            return try rollout(of: held.session).flatMap { try Self.setAside($0, since: held) }.map { [$0] } ?? []
+            return try rollout(of: session).flatMap { try Self.setAside($0, session, since: helds) }.map { [$0] } ?? []
         case .agy:
-            let file = try database(of: held.session)
-            guard FileManager.default.fileExists(atPath: file.path), let digest = try AgyConversation.digest(of: file), digest != held.digest else { return [] }
+            let file = try database(of: session)
+            guard FileManager.default.fileExists(atPath: file.path), let digest = try AgyConversation.digest(of: file),
+                  !helds.contains(where: { $0.digest == digest }) else { return [] }
             return [try AgyConversation.copyAside(file, digest: digest)]
         default:
             // Why: one kept elsewhere may be in the task's own folder too, where the machine's takes its place.
             return try [folder.map { URL(fileURLWithPath: $0) }, claudeFolder].compactMap(\.self).compactMap {
-                try CloudAside.conversation(in: $0, since: held, to: claudeFolder)
+                try CloudAside.conversation(session, in: $0, since: helds, to: claudeFolder)
             }
         }
     }
 
     private var claudeFolder: URL { CloudTask.claudeProjectFolder(cwd: cwd, home: home, environment: environment) }
 
-    private var rollouts: URL {
-        URL(fileURLWithPath: AgentConversationFile.codexHome(home: home, environment: environment)).appendingPathComponent("sessions")
-    }
+    private var codexHome: URL { URL(fileURLWithPath: AgentConversationFile.codexHome(home: home, environment: environment)) }
+    private var rollouts: URL { codexHome.appendingPathComponent("sessions") }
 
-    private func rollout(of session: String) throws -> URL? { try AgentConversationFile.rollout(of: Self.known(session), under: rollouts) }
+    private func rollout(of session: String) throws -> URL? {
+        if let file = try AgentConversationFile.rollout(of: Self.known(session), under: rollouts) { return file }
+        guard try AgentConversationFile.rollout(of: session, under: codexHome.appendingPathComponent("archived_sessions")) == nil else {
+            throw CloudTask.Failure("Codex archived this conversation here. Run “codex unarchive \(session)”, then try again.")
+        }
+        return nil
+    }
 
     private func database(of session: String) throws -> URL { try AgyConversation.folder(home: home).appendingPathComponent(Self.known(session) + ".db") }
 
@@ -98,21 +104,24 @@ struct CloudConversation: Sendable {
     }
 
     private static func requireClosed(_ file: URL, agent: CodingAgent) throws {
+        let holders = OpenFiles.holders(of: file.path)
+        if let holder = holders.first(where: { agent != .codex || OpenFiles.hasTerminal($0) }) {
+            throw CloudTask.Failure("\(agent.name) still has this conversation open (process \(holder)). Quit it, then try again.")
+        }
         // Why: Codex's background server keeps a conversation open after its terminal closed, and reads a replaced file again.
-        let holder = OpenFiles.holders(of: file.path).first { agent != .codex || OpenFiles.hasTerminal($0) }
-        guard let holder else { return }
-        throw CloudTask.Failure("\(agent.name) still has this conversation open (process \(holder)). Quit it, then try again.")
+        guard let server = holders.first, CodexTurnEnd.last(inRolloutAt: file.path) == nil else { return }
+        throw CloudTask.Failure("Codex still works in this conversation in the background (process \(server)). Let it finish or quit it, then try again.")
     }
 
-    private static func setAside(_ rollout: URL, since held: CloudCopy.Held) throws -> String? {
+    private static func setAside(_ rollout: URL, _ session: String, since helds: [CloudCopy.Held]) throws -> String? {
         let said = try Data(contentsOf: rollout)
-        guard CloudAside.holds(CloudAside.added(to: said, since: held), where: { $0["type"] as? String == "response_item" }) else { return nil }
+        guard CloudAside.isSaid(in: said, since: helds, where: { $0["type"] as? String == "response_item" }) else { return nil }
         let id = UUID(naming: said).uuidString.lowercased(), end = said.firstIndex(of: UInt8(ascii: "\n")) ?? said.endIndex
-        let name = rollout.lastPathComponent.dropLast(held.session.count + ".jsonl".count) + id + ".jsonl"
+        let name = rollout.lastPathComponent.dropLast(session.count + ".jsonl".count) + id + ".jsonl"
         let copy = rollout.deletingLastPathComponent().appendingPathComponent(String(name))
         // Why: one kept before may have gone on since.
         guard !FileManager.default.fileExists(atPath: copy.path) else { return id }
-        let meta = String(decoding: said[..<end], as: UTF8.self).replacingOccurrences(of: "\"\(held.session)\"", with: "\"\(id)\"")
+        let meta = String(decoding: said[..<end], as: UTF8.self).replacingOccurrences(of: "\"\(session)\"", with: "\"\(id)\"")
         try (Data(meta.utf8) + said[end...]).write(to: copy, options: .atomic)
         return id
     }

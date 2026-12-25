@@ -34,25 +34,26 @@ struct AgentConversationFile: Equatable, Sendable {
                 return Self.fileNotFound(error) ? false : nil
             }
         }
-        return try? ["sessions", "archived_sessions"].contains {
-            try Self.rollout(of: session, under: URL(fileURLWithPath: store).appendingPathComponent($0)) != nil
-        }
+        let home = URL(fileURLWithPath: store)
+        return try? Self.rollout(of: session, under: home.appendingPathComponent("sessions"), home.appendingPathComponent("archived_sessions")) != nil
     }
 
     static func codexHome(home: String, environment: [String: String]) -> String {
         environment["CODEX_HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? home + "/.codex"
     }
 
-    /// The file of Codex's thread `session` under `root`; throws when none is found and a folder there can't be read.
-    static func rollout(of session: String, under root: URL) throws -> URL? {
+    /// The file of Codex's thread `session` under `roots`; throws when none is found and a folder there can't be read.
+    static func rollout(of session: String, under roots: URL...) throws -> URL? {
         var unreadable: Error?
-        let entries = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) { _, error in
-            if !fileNotFound(error) { unreadable = error }
-            return true
-        }
-        while let file = entries?.nextObject() as? URL {
-            let name = file.lastPathComponent.lowercased()
-            if name.hasPrefix("rollout-"), name.hasSuffix("-" + session.lowercased() + ".jsonl") { return file }
+        for root in roots {
+            let entries = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) { _, error in
+                if !fileNotFound(error) { unreadable = error }
+                return true
+            }
+            while let file = entries?.nextObject() as? URL {
+                let name = file.lastPathComponent.lowercased()
+                if name.hasPrefix("rollout-"), name.hasSuffix("-" + session.lowercased() + ".jsonl") { return file }
+            }
         }
         if let unreadable { throw unreadable }
         return nil

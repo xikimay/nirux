@@ -2531,7 +2531,9 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             let printer = AgentPrinter(folder: try temporaryFolder("nirux-returned")), command = try printer.command(named: agent.rawValue)
             try withTask(agent, workerCommand: { _ in command }) { harness, task, cloud, worker in
                 let shell = harness.shell, folder = URL(fileURLWithPath: task.cwd), session = UUID().uuidString.lowercased()
-                let kept = CloudConversation(agent: agent, cwd: task.cwd, home: harness.home, environment: [:])
+                let codexHome = harness.home + "/.codex-work"
+                let kept = CloudConversation(agent: agent, cwd: task.cwd, home: harness.home, environment: ["CODEX_HOME": codexHome])
+                shell.changeSpaceDefaults(spaceID: task.profileID) { $0.environment = [.init(name: "CODEX_HOME", value: codexHome)] }
                 func conversation(_ words: String...) throws -> NiruxCloud.Session {
                     let transcript = try agent == .agy ? ConversationFiles.packed(session, words) : ConversationFiles.rollout(session, words)
                     return .init(id: session, transcript: transcript, memory: [:], archive: nil)
@@ -2543,7 +2545,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
                         let folder = AgyConversation.folder(home: harness.home)
                         return try ([session] + task.cloudAside.conversations).map { try ConversationFiles.steps(folder.appendingPathComponent($0 + ".db")).joined(separator: ", ") }
                     }
-                    let root = URL(fileURLWithPath: harness.home + "/.codex/sessions")
+                    let root = URL(fileURLWithPath: codexHome + "/sessions")
                     return try ([session] + task.cloudAside.conversations).map { id in
                         let file = try XCTUnwrap(AgentConversationFile.rollout(of: id, under: root))
                         return ["Here", "Since", "On the machine"].filter { (try? String(contentsOf: file, encoding: .utf8).contains($0)) == true }.joined(separator: ", ")
@@ -2579,7 +2581,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
 
                 // As in a window that isn't Nirux's.
                 let open = agent == .agy ? AgyConversation.folder(home: harness.home).appendingPathComponent(session + ".db")
-                    : try XCTUnwrap(AgentConversationFile.rollout(of: session, under: URL(fileURLWithPath: harness.home + "/.codex/sessions")))
+                    : try XCTUnwrap(AgentConversationFile.rollout(of: session, under: URL(fileURLWithPath: codexHome + "/sessions")))
                 let holder = try ConversationFiles.hold(open)
                 addTeardownBlock { kill(holder, SIGKILL) }
                 shell.resumeHere(task)
@@ -2608,6 +2610,26 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
                 shell.resumeHere(task)
                 XCTAssertTrue(try XCTUnwrap(harness.alertDetails.last).contains("\(resume) \(aside)"))
             }
+        }
+    }
+
+    func testAnAntigravitySessionThatLeftComesBackOnceClaudeTookItsTerminal() throws {
+        try withTask(.agy, workerCommand: { $0.command(named: "agy") }) { harness, task, cloud, worker in
+            let shell = harness.shell, pty = try XCTUnwrap(task.columns.first?.pty), session = UUID().uuidString.lowercased()
+            (cloud.version, cloud.keepsAgyThreads, cloud.copies) = (7, true, (2, "machine", "cloud"))
+            try show(task, true)
+            sync(harness, until: "its thread") { task.cloudJournal?.line.taskID != nil && task.cloudJournal?.questionOwner != nil }
+            task.cloudJournal?.copy = .init(number: 1, left: .init(
+                held: .init(session: session, bytes: 0, digest: Data()), code: .init(commit: nil, head: nil, content: ""), notes: [:]
+            ))
+            kill(try XCTUnwrap(pty.foregroundProcess(snapshot: harness.shownReading())).instance.pid, SIGKILL)
+            harness.waitUntil("the shell in front") { pty.foregroundProcess(snapshot: harness.shownReading()).map { Shell.isShell($0.name) } == true }
+            pty.sendRaw("(" + worker.command(named: "claude") + ")\r")
+            harness.waitUntil("Claude in front") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
+            shell.hearDeparture(of: try XCTUnwrap(task.cloudJournal?.line.key))
+            sync(harness, until: "it is known to have left") { task.cloudTask?.departure != nil && shell.cloudMoves[task.id] == nil }
+            XCTAssertEqual(task.cloudTask?.sessionID, session)
+            XCTAssertEqual(harness.terminalRestarts, [], "Claude is the user's")
         }
     }
 
