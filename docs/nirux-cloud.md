@@ -223,6 +223,8 @@ Tap **Stop** in the thread, or touch and hold the agent on the home screen and c
 
 **Stop requested…** changes to **Stopped** only when the agent confirms. A message you already sent may start a new turn right away. **Not stopped** explains why the request failed. If you see **Stop unconfirmed**, check the session on your Mac.
 
+A session on a machine of the server has **Stop** in the thread’s menu. If its machine advertises `machineStopV1`, you can write to the session again afterwards. Otherwise it takes no more messages: the message field closes and the thread says so. A session that began on your Mac comes back there with Resume Here. The field is also closed while a session goes back to your Mac.
+
 ### Limits on answer delivery
 
 - The journal follows the Claude process that asked the question. If a second Claude finishes a turn in the same terminal, bring the original Claude back with `fg` and click **Paste it**. If Nirux can’t confirm the original process, turn or terminal reader, the row says what it is waiting for. Close an editor or finish an open dialog before pasting. If the returning Claude reports an idle prompt after another Claude’s Stop, the row says “Waiting to confirm Claude’s turn” until the original Claude reports its next Stop.

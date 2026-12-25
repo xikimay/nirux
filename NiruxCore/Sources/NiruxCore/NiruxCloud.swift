@@ -35,6 +35,8 @@ public enum NiruxCloud {
             public let name: String
             /// Whether the server still hears from it.
             public let active: Bool
+            /// Whether a session takes messages again after a Stop there: with an older machine, it is over.
+            public let machineStopV1: Bool?
         }
 
         public var requiresLeadAccess: Bool { role?.kind == .lead || leadConversationV1 != nil }
