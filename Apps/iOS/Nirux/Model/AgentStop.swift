@@ -287,3 +287,23 @@ extension TaskList {
         }
     }
 }
+
+extension NiruxCloud.TaskSummary {
+    /// An older machine never starts a stopped session again.
+    var takesMessagesAfterStop: Bool { machine?.machineStopV1 == true }
+
+    /// Why its machine reads nothing sent now.
+    func closing(_ digest: NiruxCloud.Digest?, status: NiruxCloud.Status?) -> ThreadState.Closing? {
+        guard owner == .cloud else { return nil }
+        if wanted == .mac { return .goingBack }
+        // Why: after a Stop, an older machine still says how the turn ends.
+        return status == .stopped || digest?.isStopAsked == true && !takesMessagesAfterStop ? .over : nil
+    }
+
+    /// What a Stop on its machine does, said before it is asked.
+    var stopWarning: String {
+        takesMessagesAfterStop
+            ? String(localized: "Stops the agent now. You can message it later.")
+            : String(localized: "Stops the agent now. You can’t message it after that. If the session began on your Mac, Resume Here brings it back there.")
+    }
+}

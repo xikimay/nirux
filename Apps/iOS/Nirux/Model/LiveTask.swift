@@ -23,7 +23,9 @@ final class LiveTask {
     }
 
     /// The status the journal says last.
-    var status: NiruxCloud.Status? {
+    var status: NiruxCloud.Status? { Self.status(in: journal) }
+
+    static func status(in journal: [NiruxCloud.Entry]) -> NiruxCloud.Status? {
         journal.lazy.reversed().compactMap { entry -> NiruxCloud.Status? in
             if case .status(let status) = entry.data { NiruxCloud.Status(rawValue: status) } else { nil }
         }.first
@@ -33,6 +35,16 @@ final class LiveTask {
     var workSequence: Int? {
         let last = journal.last { if case .status = $0.data { true } else { false } }
         return last?.data == .status(NiruxCloud.Status.working.rawValue) ? last?.seq : nil
+    }
+
+    /// The entry that last asked for the session elsewhere, or gave up moving it: its row changed with it.
+    var moveSequence: Int? {
+        journal.last { entry in
+            switch entry.data {
+            case .unread("owner.requested"), .handBackFailed: true
+            default: false
+            }
+        }?.seq
     }
 
     func hasTerminalDialog(in list: TaskList) -> Bool {

@@ -169,10 +169,11 @@ public struct NiruxCloudClient: Sendable {
         return created.task.id
     }
 
-    /// Asks for the task: its owner stops its agent, then hands it over.
-    public func request(_ taskID: String, side: NiruxCloud.Side) async throws {
-        struct Recorded: Decodable {}
-        let _: Recorded = try await send("POST", "tasks/\(taskID)/request", body: ["side": side])
+    /// Asks for the task: its owner stops its agent, then hands it over. The number of the journal entry that asks.
+    public func request(_ taskID: String, side: NiruxCloud.Side) async throws -> Int {
+        struct Recorded: Decodable { let seq: Int }
+        let asked: Recorded = try await send("POST", "tasks/\(taskID)/request", body: ["side": side])
+        return asked.seq
     }
 
     /// The conversation `side` holds once the task is its own; the server

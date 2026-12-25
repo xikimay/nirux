@@ -112,9 +112,12 @@ extension NiruxShellView {
         case nil:
             ("Couldn’t come back", "Retry", "The task stays on \(place). Retrying is safe: Nirux checks where the task is before it moves anything.")
         }
+        let status = online.phase == nil ? online.id.flatMap { cloudStatuses[$0]?.status } : nil
+        let needsYou = status == "needs-you"
         if let failure = online.failure {
             return SidebarCloudLine(
-                mark: .error, place: place, headline: headline, detail: failure, tone: .error, action: action, explanation: explanation
+                mark: needsYou ? .needsYou : .error, place: place, headline: headline, detail: (needsYou ? "needs you · " : "") + failure,
+                tone: needsYou ? .needsYou : .error, action: action, explanation: explanation
             )
         }
         if online.phase != nil {
@@ -128,16 +131,15 @@ extension NiruxShellView {
                 explanation: "Nirux stopped while bringing it back. Resume Here goes on from where it stopped."
             )
         }
-        let status = online.id.flatMap { cloudStatuses[$0]?.status }
         let mark: SidebarRowMark = switch status {
         case "working": .working
         case "needs-you": .needsYou
         default: .idle
         }
         return SidebarCloudLine(
-            mark: mark, place: place, headline: "On Nirux Cloud", detail: status.map { $0 == "needs-you" ? "needs you" : $0 },
-            tone: mark == .needsYou ? .needsYou : .neutral, action: "Resume Here",
-            explanation: "It runs on \(place)\(status == "needs-you" ? ", where Claude waits for an answer in the server’s page" : ""). "
+            mark: mark, place: place, headline: "On Nirux Cloud", detail: needsYou ? "needs you" : status,
+            tone: needsYou ? .needsYou : .neutral, action: "Resume Here",
+            explanation: "It runs on \(place)\(needsYou ? ", where Claude waits for an answer in the server’s page" : ""). "
                 + "Its Claude stopped here so that only one copy runs. Resume Here brings it back; Open Nirux Cloud follows it."
                 + (online.departure == nil ? "" : " What this Mac did after the copy it went on from is then kept apart.")
         )
@@ -403,10 +405,10 @@ extension NiruxShellView {
                 } else if online.restoreTarget == nil {
                     guard try await Self.detached({ try CloudSnapshot.isUnchanged(since: original, in: cwd) }) else { throw CloudSnapshot.changedHere }
                 }
-                try await client.request(id, side: .mac)
+                let asked = try await client.request(id, side: .mac)
                 task.cloudTask?.returning = true
                 saveState()
-                let held = try await waitForHandBack(task, id: id, client: client)
+                let held = try await waitForHandBack(task, id: id, asked: asked, client: client)
                 step(task, "bringing back its conversation and files")
                 guard let session = try await client.session(id, side: .mac, asCopy: online.departure != nil) else {
                     throw CloudTask.Failure("The server holds no conversation for this task.")
@@ -472,7 +474,8 @@ extension NiruxShellView {
     /// Waits until the server hands the task over, saying on the row what
     /// its runner does meanwhile; past `CloudReturnWait`'s bounds it gives
     /// up and says why (asking again is safe).
-    private func waitForHandBack(_ task: WorkspaceState, id: String, client: NiruxCloudClient) async throws -> NiruxCloud.TaskSummary {
+    /// `asked`: the journal entry that asked for it.
+    private func waitForHandBack(_ task: WorkspaceState, id: String, asked: Int, client: NiruxCloudClient) async throws -> NiruxCloud.TaskSummary {
         let start = Date()
         var seen: (status: String?, since: Date)?
         while true {
@@ -481,6 +484,13 @@ extension NiruxShellView {
             }
             cloudStatuses[id] = held
             if held.owner == .mac { return held }
+            guard held.wanted == .mac else {
+                guard let entries = try? await client.wholeJournal(id, after: asked) else {
+                    throw CloudTask.Failure("It stays on the server, and why couldn’t be read.")
+                }
+                let reasons = entries.compactMap { if case .handBackFailed(let reason) = $0.data { reason } else { nil } }
+                throw CloudTask.Failure(reasons.last ?? "It was asked to stay on the server meanwhile.")
+            }
             let now = Date()
             if seen == nil || seen?.status != held.status { seen = (held.status, now) }
             let unchanged = now.timeIntervalSince(seen?.since ?? now)

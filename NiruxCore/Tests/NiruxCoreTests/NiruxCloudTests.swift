@@ -295,7 +295,7 @@ struct NiruxCloudTests {
             title: "Fix login", workspace: .repository(url: "https://github.com/acme/web.git", branch: "nirux/online/fix-login"), session: session
         )
         #expect(try await client.importTask(imported) == "task_0000000009")
-        try await client.request("task_0000000009", side: .mac)
+        #expect(try await client.request("task_0000000009", side: .mac) == 4)
         #expect(try await client.session("task_0000000009", side: .mac) == session)
 
         let requests = sent.requests

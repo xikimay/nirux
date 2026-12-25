@@ -109,13 +109,13 @@ On protocol 7 with `agentPresence: 1`, [iPhone build 7](images/iphone-lead-build
 
 ### Talk to the Lead from one iPhone
 
-Start Claude, Codex or Antigravity in the space’s Lead. On the Mac, open **Space Settings › Defaults › Share Lead thread…**. Check the space and server, select the approved pairing by name and device ID, then choose **Share Thread**. This requires a protocol 7 server with `phones`, `directMessagesV1` and `leadConversationV1` enabled. Each space needs its own approval. The card, task sharing and **Show all my spaces** leave this switch off.
+Start Claude, Codex or Antigravity in the space’s Lead. On the Mac, open **Space Settings › Defaults › Share Lead thread…**. Check the space and server, select the approved pairing by name and device ID, then choose **Share Thread**. This requires a protocol 7 server with `phones`, `directMessagesV1` and `leadConversationV1` enabled. Each space needs its own approval, given once: the share stays on until you turn it off. The card, task sharing and **Show all my spaces** leave this switch off.
 
 You can share Leads from several spaces with the same iPhone, including a space without a repository. For example, sharing a Personal Antigravity Lead leaves a Nirux Codex Lead on that phone.
 
 Antigravity needs a server that also advertises `agyLeadConversationV1` and an updated iPhone app. The updated app requests `GET /leads?agy=1` when the server supports it. Older iPhones, including build 13, keep their Claude and Codex threads through `GET /leads`. Update the iPhone app to open an Antigravity Lead. The `agyThreadsV1` setting for ordinary tasks is independent.
 
-If the Mac hasn’t identified the Antigravity conversation yet, finish a turn on the Mac and try again. A turn in progress when sharing starts stays private. The Mac shares only a completed final reply it can match to a new user submission. If it can’t verify a reply or the privacy filter blocks it, the reason appears under **Share Lead thread…**. You can answer questions in final replies from your iPhone. Antigravity’s interactive dialogs require the Mac.
+If the Mac hasn’t identified the Antigravity conversation yet, finish a turn on the Mac. A turn in progress when sharing starts or resumes stays private. The Mac shares only a completed final reply it can match to a new user submission. If it can’t verify a reply or the privacy filter blocks it, the reason appears under **Share Lead thread…**. You can answer questions in final replies from your iPhone. Antigravity’s interactive dialogs require the Mac.
 
 While Antigravity works, messages for the Lead wait on the server. The Mac checks access before pasting and again before pressing Enter.
 
@@ -127,7 +127,11 @@ If the Mac hasn’t offered delivery for two minutes, the thread stays readable 
 
 Turn sharing off to block new delivery on the Mac immediately. The phone loses server access when the server receives the withdrawal. Offline withdrawals retry when the Mac can contact that server again. A paste already underway can leave text at the prompt, and a message already handed to the CLI cannot be recalled. Check the original session if delivery is uncertain.
 
-A temporary switch away from the Lead can resume on the same process. Stopping or replacing the Lead, changing servers or relaunching Nirux requires a fresh approval. Reopening starts a new thread under the same star. Unsent drafts and their photos remain isolated on this iPhone under the original pairing and journal. The new thread cannot read or send them. Find them under **… › Drafts › Closed threads**, where you can copy the text or delete the draft, but not send it. A message that may not have arrived shows there too, as does an answer sent without a receipt, with what this iPhone last knew of it. **Message declined** never reached the agent. **Delivery unconfirmed** was sent without a receipt. **Still queued when last read** may have reached the Mac since: a closed thread can’t be read again. Check the Mac before writing one of the last two again.
+The Mac keeps your choice for the space, the server and the pairing. Quitting Nirux stops delivery at once. Once Nirux is back and has identified the Lead again, the same thread resumes with no question asked, also after an update or when the Lead’s agent restarts, resumes or starts a new conversation. Meanwhile the settings line says **Paused** and why, and the iPhone can read the thread but not send.
+
+After a new conversation, the thread says that the Lead may not know what was said above. A message sent to the earlier conversation and still waiting is declined. One waiting for the same conversation is delivered once. A question left open by the restart closes, and a late answer to it reaches nothing: send it as a message instead. The reply of a turn that the restart cut short stays on the Mac. The iPhone keeps the space name and order the thread started with, until you share the Lead again.
+
+The share ends when you turn it off, when that pairing is removed or no longer approved, when you change servers, or when the space has no team or no Lead. Sharing again then needs a fresh approval and starts a new thread under the same star. A Lead that switches to another CLI also gets a new thread, with no new approval. Unsent drafts and their photos remain isolated on this iPhone under the original pairing and journal. The new thread cannot read or send them. Find them under **… › Drafts › Closed threads**, where you can copy the text or delete the draft, but not send it. A message that may not have arrived shows there too, as does an answer sent without a receipt, with what this iPhone last knew of it. **Message declined** never reached the agent. **Delivery unconfirmed** was sent without a receipt. **Still queued when last read** may have reached the Mac since: a closed thread can’t be read again. Check the Mac before writing one of the last two again.
 
 ### Start a session from a paired iPhone
 
@@ -223,6 +227,8 @@ Tap **Stop** in the thread, or touch and hold the agent on the home screen and c
 
 **Stop requested…** changes to **Stopped** only when the agent confirms. A message you already sent may start a new turn right away. **Not stopped** explains why the request failed. If you see **Stop unconfirmed**, check the session on your Mac.
 
+A session on a machine of the server has **Stop** in the thread’s menu. If its machine advertises `machineStopV1`, you can write to the session again afterwards. Otherwise it takes no more messages: the message field closes and the thread says so. A session that began on your Mac comes back there with Resume Here. The field is also closed while a session goes back to your Mac.
+
 ### Limits on answer delivery
 
 - The journal follows the Claude process that asked the question. If a second Claude finishes a turn in the same terminal, bring the original Claude back with `fg` and click **Paste it**. If Nirux can’t confirm the original process, turn or terminal reader, the row says what it is waiting for. Close an editor or finish an open dialog before pasting. If the returning Claude reports an idle prompt after another Claude’s Stop, the row says “Waiting to confirm Claude’s turn” until the original Claude reports its next Stop.
@@ -263,6 +269,8 @@ If a move fails, the row and the terminal say why, and offer what is safe now:
 
 Resume Here waits while the server's Claude ends its turn, up to 10 minutes. It stops waiting sooner and says why when the server's status stays put: still idle after 2 minutes (its runner may not be running), waiting for an answer (answer it in the server's page), or stopped without handing the task back after 5 minutes (the server may have refused the hand-back). With a server that gives no status, it says after 10 minutes that where the task stands is unknown. Asking again is always safe.
 
+If the server tries to give the task back and can't, Resume Here stops waiting and shows the server's reason on the row, with **Retry**. The task goes on there, and its thread on the iPhone shows the reason too. An older server gives no reason: the limits above apply.
+
 ### Coming back
 
 Resume Here asks the server for the task back, waits while its Claude stops there, checks the returned session and prepares its files. Git reads the `.git` the server sends only as objects to copy, after its own checks, and its HEAD: none of its config, hooks or other files run or reach your repository. The commits made online land on your branch; what wasn't committed online comes back uncommitted, untracked files untracked. If history was rewritten online, your branch stays where it was, the files still come back, and the online commits stay under `refs/nirux/cloud/returned/<session>`. Memory notes come back only where they changed online. If a note also changed here meanwhile, yours stays, and the server's copy is written beside it with `.from-nirux-cloud` added to its name.
@@ -271,11 +279,9 @@ If the branch, index or worktree changed here while the task was online, Nirux l
 
 ## Server
 
-The direct transfer needs a nirux-cloud server that keeps a folder task's archive across hand-overs (nirux-cloud de8d460, #13, or later). Its runner unpacks the folder as it came and packs the whole folder back, `.git` included. Known gaps on the server's side, to fix there:
+The direct transfer needs a nirux-cloud server that keeps a folder task's archive across hand-overs (nirux-cloud de8d460, #13, or later). Its runner unpacks the folder as it came and packs the whole folder back, `.git` included. From nirux-cloud b70ed38 on, it leaves out what git ignores, and a hand-back that fails is written in the task's journal with its reason (`handover.failed`).
 
-- The runner packs everything when it hands a task back, including what git ignores (`node_modules`, build output): past the archive limit, the hand-back fails and the task stays on the server. It should leave out what git ignores and keep tracked edits.
-- A hand-back that fails leaves no trace a client can read: the runner should journal it (`handover.failed`, with its reason).
-- Before raising the archive limit, measure the encoded request and answer sizes against Cloudflare's 100 MB.
+Before raising the archive limit, measure the encoded request and answer sizes against Cloudflare's 100 MB.
 
 ## Disconnect
 

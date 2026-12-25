@@ -73,6 +73,8 @@ extension NiruxCloud {
         /// `by`: the journal number of the answer the agent got, nil when
         /// the wait ended any other way.
         case waitClosed(String, by: Int?)
+        /// The machine couldn't give the session back, and goes on with it.
+        case handBackFailed(reason: String)
         case unread(String)
     }
 
@@ -173,6 +175,7 @@ extension NiruxCloud.EntryData: Codable {
         var space: NiruxCloud.Space?
         var steps: [NiruxCloud.Step]?
         var skipped: Int?
+        var reason: String?
     }
 
     public init(from decoder: Decoder) throws {
@@ -224,6 +227,8 @@ extension NiruxCloud.EntryData: Codable {
             return fields.wait.map(Self.waitOpened)
         case "wait.closed":
             return fields.wait.map { .waitClosed($0, by: fields.by) }
+        case "handover.failed":
+            return fields.reason.map(Self.handBackFailed)
         default:
             return nil
         }
@@ -244,6 +249,7 @@ extension NiruxCloud.EntryData: Codable {
         case .permissionAnswered(let wait, let allow): ("permission.answered", Fields(requestId: wait, allow: allow))
         case .waitOpened(let wait): ("wait.opened", Fields(wait: wait))
         case .waitClosed(let wait, let by): ("wait.closed", Fields(wait: wait, by: by))
+        case .handBackFailed(let reason): ("handover.failed", Fields(reason: reason))
         case .direct: ("direct.message", nil)
         case .receipt: ("direct.receipt", nil)
         case .interrupt: ("direct.interrupt", nil)
