@@ -9,7 +9,8 @@ struct CloudCopy: Equatable, Sendable {
     struct Held: Codable, Hashable, Sendable {
         let session: String
         let bytes: Int
-        /// Of those bytes: Claude Code only adds to a transcript, unless something else rewrote it.
+        /// Of those bytes: a CLI only adds to a transcript, unless something else rewrote it. Of its steps for Antigravity, whose file
+        /// is rewritten.
         let digest: Data
 
         init(session: String, bytes: Int, digest: Data) { (self.session, self.bytes, self.digest) = (session, bytes, digest) }
@@ -34,6 +35,12 @@ struct CloudCopy: Equatable, Sendable {
         let code: CloudSnapshot.Taken
         /// Each memory note's digest.
         let notes: [String: String]
+        /// The conversation that holds it here, when that isn't the one of its id.
+        var here: String?
+
+        /// The conversation here that the server's `session` goes on from.
+        func local(of session: String) -> String { session == held.session ? here ?? session : session }
+        var local: String { local(of: held.session) }
     }
 
     let sent: NiruxCloud.SessionCopy
