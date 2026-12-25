@@ -16,6 +16,7 @@ enum Theme {
         static let characterRim = ([0.85, 0.18, 0.32] as [CGFloat]).map { UIColor.white.withAlphaComponent($0) }
         static let characterShine = UIColor.white.withAlphaComponent(0.42)
         static let characterLids = UIColor.white.withAlphaComponent(0.5)
+        static let characterFailed = error
 
         static func characterLight(_ light: AgentCharacter.Light) -> UIColor { UIColor(rgb: light.rgb) }
 

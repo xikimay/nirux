@@ -46,11 +46,12 @@ enum Theme {
         /// top edge; its selected line is `selectionGlass` on it.
         static let agentsPane = NSColor.white.withAlphaComponent(0.07)
         /// An agent's glass character: its body, its rim's light from the
-        /// top down, the shine on its brow, its eyes shut.
+        /// top down, the shine on its brow, its eyes shut, its ring once it failed.
         static let characterGlass = NSColor.white.withAlphaComponent(0.14)
         static let characterRim = ([0.85, 0.18, 0.32] as [CGFloat]).map { NSColor.white.withAlphaComponent($0) }
         static let characterShine = NSColor.white.withAlphaComponent(0.42)
         static let characterLids = NSColor.white.withAlphaComponent(0.5)
+        static let characterFailed = SidebarColor.error
         /// The light inside an agent's character.
         static func characterLight(_ light: AgentCharacter.Light) -> NSColor {
             NSColor(hex: light.rgb)
@@ -99,11 +100,15 @@ enum Theme {
         }
     }
 
-    /// The expanded sidebar sits directly over the window frost, including at Clear.
+    /// What the open sidebar draws over the window's frost.
     enum SidebarColor {
-        static let backdrop = NSColor(hex: 0x101017).withAlphaComponent(0.90)
-        static let textSecondary = NSColor(hex: 0xD4D4DE)
-        static let textTertiary = NSColor(hex: 0xC6C7D2)
+        /// How much of the window's frost reaches the rows, at most: the one number to turn for a clearer or a darker sidebar.
+        static let frostShare: CGFloat = 0.38
+        /// The grey of a chip, whose fill lies on the open row's.
+        static let textOnPane = NSColor(hex: 0xD9D9E2)
+        static let textSecondary = NSColor(hex: 0xC6C6D0)
+        /// Too dark for what an open agent's line shows.
+        static let textTertiary = NSColor(hex: 0xBABAC6)
         static let accent = NSColor(hex: 0xA8D0FF)
         static let success = NSColor(hex: 0x83EFB8)
         static let error = NSColor(hex: 0xFFB1B5)

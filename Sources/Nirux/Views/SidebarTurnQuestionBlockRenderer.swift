@@ -92,7 +92,7 @@ enum SidebarQuestionText {
     }
 
     private static func items(_ items: [(marker: String, text: NSAttributedString)]) -> Items {
-        let marker: [NSAttributedString.Key: Any] = [.font: Metrics.questionFont, .foregroundColor: Theme.SidebarColor.textTertiary]
+        let marker: [NSAttributedString.Key: Any] = [.font: Metrics.questionFont, .foregroundColor: Theme.SidebarColor.textSecondary]
         let widest = items.map { ceil(($0.marker as NSString).size(withAttributes: marker).width) }.max() ?? 0
         let texts = items.map { item in
             let text = NSMutableAttributedString(string: item.marker + "\t", attributes: marker)
@@ -220,7 +220,7 @@ struct SidebarDialogBlockRenderer {
         }
         y -= metrics.actionRowGap
         let hint = NSTextField.sidebarLine(NSAttributedString(string: layout.hint, attributes: [
-            .font: Theme.Font.caption, .foregroundColor: Theme.SidebarColor.textTertiary,
+            .font: Theme.Font.caption, .foregroundColor: Theme.SidebarColor.textSecondary,
         ]))
         hint.frame = NSRect(x: x, y: y - metrics.actionLineHeight - 1, width: width, height: metrics.actionLineHeight + 2)
         views.append(hint)

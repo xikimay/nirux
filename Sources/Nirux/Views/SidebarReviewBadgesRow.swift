@@ -21,18 +21,8 @@ enum SidebarReviewBadgesRow {
         let text = NSMutableAttributedString()
         for pass in ReviewPass.allCases {
             if text.length > 0 { text.append(NSAttributedString(string: "  ", attributes: [.font: font])) }
-            let mark: String
-            let color: NSColor
-            if badges.isFresh(pass) {
-                mark = "✓"
-                color = Theme.SidebarColor.success
-            } else if badges.runs[pass] != nil {
-                mark = "✓"
-                color = Theme.SidebarColor.textSecondary
-            } else {
-                mark = "·"
-                color = Theme.SidebarColor.textTertiary
-            }
+            let mark = badges.runs[pass] == nil ? "·" : "✓"
+            let color = badges.isFresh(pass) ? Theme.SidebarColor.success : Theme.SidebarColor.textSecondary
             text.append(NSAttributedString(
                 string: "\(pass.badge) \(mark)",
                 attributes: [.font: font, .foregroundColor: color]

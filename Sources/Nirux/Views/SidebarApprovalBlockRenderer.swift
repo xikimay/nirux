@@ -65,7 +65,7 @@ struct SidebarApprovalBlockRenderer {
                 ))
             }
         case .sending:
-            views.append(status(RequestChoices.permissionStatus(approval.display) ?? "", y: buttonsY, color: Theme.SidebarColor.textTertiary))
+            views.append(status(RequestChoices.permissionStatus(approval.display) ?? "", y: buttonsY, color: Theme.SidebarColor.textSecondary))
         case .undelivered:
             views.append(status(RequestChoices.permissionStatus(approval.display) ?? "", y: buttonsY, color: Theme.SidebarColor.textSecondary))
         }
@@ -147,7 +147,7 @@ struct SidebarApprovalBlockRenderer {
             .paragraphStyle: paragraph
         ]
         var mark = base
-        mark[.foregroundColor] = Theme.SidebarColor.textTertiary
+        mark[.foregroundColor] = Theme.SidebarColor.textSecondary
         let markSpace = NSAttributedString(string: "\u{2423}", attributes: mark)
         let newline = NSAttributedString(string: "\n", attributes: base)
         let result = NSMutableAttributedString()

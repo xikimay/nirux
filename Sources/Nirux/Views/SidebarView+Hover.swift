@@ -16,7 +16,9 @@ extension SidebarView {
     private func applyHover(_ target: SidebarHoverTarget?, on: Bool) {
         guard let target else { return }
         if let workspaceIndex = target.workspaceIndex {
-            let fill = on ? Theme.Color.fillHover.cgColor : NSColor.clear.cgColor
+            // The open row is light already: more would cost its words their contrast.
+            let lights = on && lastInfos.first { $0.index == workspaceIndex }?.isActive != true
+            let fill = lights ? Theme.Color.fillHover.cgColor : NSColor.clear.cgColor
             let hover = cardHoverViews[workspaceIndex]
             // A glass line's band is a layer of its own.
             if let band = hover as? GlassBandView { band.fill = fill } else { hover?.layer?.backgroundColor = fill }
@@ -58,8 +60,8 @@ extension SidebarView {
         case .menuBadge(let workspaceIndex):
             menuBadgeViews[workspaceIndex]?.isHovered = on
         case .columnRow(let workspaceIndex, let columnIndex):
-            columnHoverViews[workspaceIndex]?[columnIndex]?.layer?.backgroundColor =
-                on ? Theme.Color.fillHover.cgColor : NSColor.clear.cgColor
+            columnHoverViews[workspaceIndex]?[columnIndex]?.layer?.borderColor =
+                on ? Theme.SidebarColor.textTertiary.withAlphaComponent(0.6).cgColor : NSColor.clear.cgColor
         case .approvalButton(_, let key):
             approvalButtonViews[key]?.isHovered = on
         }

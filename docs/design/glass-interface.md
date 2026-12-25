@@ -59,8 +59,8 @@ and moves:
 
 - **Interface:** four tiles, Opaque, Tinted, Glass and Clear, as macOS's own
   Appearance pane shows Light and Dark. Each is a miniature drawn in code: the
-  sidebar and the bar at the level's tint over an invented desktop, a column
-  of work solid. One line says what the level picked shows. VoiceOver reads
+  sidebar and the bar as the level draws them, over an invented desktop, a
+  column of work solid. One line says what the level picked shows. VoiceOver reads
   a radio group; with Full Keyboard Access, ← and → pick. A pick applies at
   once and is saved (`settings.interfaceTransparency`, a raw string a newer
   build's level survives). While Reduce transparency or Increase contrast is
@@ -86,11 +86,14 @@ and moves:
 included (a full-size content view); the shell sits below the toolbar.
 Above Opaque, one behind-window frost (`NSVisualEffectView`) tinted with the
 canvas at the level's chrome alpha lets the desktop through, and the window
-turns non-opaque; the canvas and the sidebar let that frost show. The chrome
+turns non-opaque; the canvas and the sidebar let that frost show. The open
+sidebar's rows lie on a veil of canvas that leaves them the same share of the
+frost at every level (`SidebarColor.frostShare`, 38 %, which is Tinted's own:
+no veil there), so that small text keeps a contrast of 4.5 over a white
+desktop (`SidebarContrastTests` reads it from the pixels). The chrome
 lies on it: macOS 26's glass (kept until the user's look and the bench; else
 tint and rim as on 14 and 15), or on macOS 14 and 15 only its rim, so that
-one level reads the same on the bar, the rail and the open sidebar, and
-nothing blurs twice. The window and its glass draw the level through one
+one level reads the same on the bar and the rail, and nothing blurs twice. The window and its glass draw the level through one
 resolver (the shell's). What floats in a window of its own (the
 inbox, a callout, ⌘P) keeps its frost and its thick tint, and its window
 casts the shadow. Every column is opaque under its content (the canvas's
