@@ -213,6 +213,19 @@ extension NiruxShellView {
         return taskWorker(task, snapshot: snapshot) ?? noted
     }
 
+    /// What waits for Codex's thread `old` waits for `new`, where it goes on.
+    func followCodexThread(_ old: String, to new: String) {
+        let old = AgentWake.CallerThread.session(old)
+        for task in workspaces {
+            for slot in [\WorkspaceState.wake, \.watch, \.message] {
+                guard case .session(let id) = task[keyPath: slot]?.callerThread, old.matches(id) else { continue }
+                task[keyPath: slot]?.callerThread = .session(new)
+            }
+            if old.matches(task.asking?.askingThreadID) { task.asking?.askingThreadID = new }
+            if old.matches(task.asking?.deliveredThreadID) { task.asking?.deliveredThreadID = new }
+        }
+    }
+
     /// Where `wake` of `task` stands at `now`, as a row says it.
     func wakeState(_ wake: AgentWake, of task: WorkspaceState, now: TimeInterval, snapshot: ProcessSnapshot) -> AgentWake.State {
         let column = wakeColumn(task, wake: wake, snapshot: snapshot)

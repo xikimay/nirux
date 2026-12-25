@@ -186,8 +186,10 @@ extension NiruxShellView {
             }
             guard let isShown = showsInCloud(workspace), workspace.cloudTask?.departure == nil else { continue }
             withdrawHanded(in: workspace, journal: journal)
-            let isLeftOut = journal.agent == .agy && (cloudJournalCenter.protocols[journal.server] != nil
-                && !cloudJournalCenter.agyServers.contains(journal.server) || hasLeftAgy(workspace, snapshot: snapshot))
+            // Why: retired, a session that went on on a machine couldn't come back.
+            let isLeftOut = journal.agent == .agy && !cloudJournalCenter.copies.departed.contains(journal.line.key)
+                && (cloudJournalCenter.protocols[journal.server] != nil && !cloudJournalCenter.agyServers.contains(journal.server)
+                    || hasLeftAgy(workspace, snapshot: snapshot))
             guard !isShown || journal.server != server || isLeftOut else { continue }
             retireCloudJournal(of: workspace)
         }

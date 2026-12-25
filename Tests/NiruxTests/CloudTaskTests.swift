@@ -46,7 +46,7 @@ final class CloudTaskTests: XCTestCase {
     /// Resume Here waits for the hand-back as long as the server's runner
     /// moves, and says why once it doesn't, or once the outcome is unknown.
     func testTheReturnWaitsWhileTheServerMovesAndSaysWhyItStopped() {
-        let verdict = CloudReturnWait.verdict
+        let verdict = { CloudReturnWait.verdict(status: $0, of: .claude, waited: $1, unchanged: $2) }
         XCTAssertNil(verdict("working", 599, 599), "a long turn ends first")
         XCTAssertNil(verdict("idle", 119, 119))
         XCTAssertNil(verdict("stopped", 299, 299))

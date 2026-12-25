@@ -8,35 +8,54 @@ struct CloudAside: Codable, Equatable, Sendable {
     var code: [String] = []
     /// The conversations that hold its words.
     var conversations: [String] = []
+    /// The agent of each that isn't Claude's.
+    var agents: [String: CodingAgent]?
 
-    var isEmpty: Bool { self == CloudAside() }
+    init(code: [String] = [], conversations: [String] = [], agent: CodingAgent = .claude) {
+        (self.code, self.conversations) = (code, conversations)
+        agents = agent == .claude || conversations.isEmpty ? nil : Dictionary(conversations.map { ($0, agent) }) { first, _ in first }
+    }
+
+    var isEmpty: Bool { code.isEmpty && conversations.isEmpty }
 
     mutating func add(_ other: CloudAside) {
         for name in other.code where !code.contains(name) { code.append(name) }
         for id in other.conversations where !conversations.contains(id) { conversations.append(id) }
+        if let theirs = other.agents { agents = (agents ?? [:]).merging(theirs) { $1 } }
+    }
+
+    /// What opens each conversation.
+    var commands: [String] {
+        conversations.map { id in
+            let agent = agents?[id] ?? .claude
+            return [agent.rawValue, agent.resumeArgument, id].compactMap(\.self).joined(separator: " ")
+        }
     }
 }
 
 extension CloudTask {
     /// This task with what the Mac did since the copy kept apart, and `taken` as the Mac is now, for the machine's work to replace.
     /// `session`: the conversation that comes back, in the copy `number`.
-    func settingAside(for session: String, number: Int, title: String, cwd: String, home: String) throws -> CloudTask {
-        // Why: once that copy's return began, what is here may already be the machine's. A later copy starts over.
-        guard let departure, restoreTarget == nil || departure.returning != number else { return self }
-        let left = departure.left
+    func settingAside(
+        for session: NiruxCloud.Session, number: Int, title: String, cwd: String, home: String,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) throws -> CloudTask {
+        guard let departure else { return self }
+        let kept = CloudConversation(agent: agent, cwd: cwd, home: home, environment: environment), left = departure.left
+        let here = left.local(of: session.id), id = try kept.id(of: session, over: here)
+        let said = try kept.setAside(here, since: [left.held, kept.held(session)], alsoIn: departure.folder)
+        let another = departure.conversation.flatMap { $0 == here ? nil : $0 }
+        var task = self
+        task.departure?.aside.add(CloudAside(conversations: (said + [another].compactMap(\.self)).filter { $0 != id }, agent: agent))
+        task.sessionID = id
+        // Why: once that copy's return began, the files here may already be the machine's. A later copy starts over.
+        guard restoreTarget == nil || departure.returning != number else { return task }
         let (now, code) = try left.code.head == nil
             ? CloudAside.folder(URL(fileURLWithPath: cwd).resolvingSymlinksInPath(), since: left.code)
             : CloudAside.repository(cwd, since: left.code, known: taken.content, title: title)
-        // Why: a copy whose answer was lost may have held another conversation.
-        let held = left.held.session == session ? left.held : CloudCopy.Held(session: session, transcript: Data())
-        let folder = Self.claudeProjectFolder(cwd: cwd, home: home)
-        // Why: one kept elsewhere may be in the task's own folder too, where the machine's takes its place.
-        let said = try [departure.folder, folder.path].map { try $0.flatMap { try CloudAside.conversation(in: URL(fileURLWithPath: $0), since: held, to: folder) } }
-        let another = departure.conversation.flatMap { $0 == session ? nil : $0 }
-        var task = self
-        (task.sessionID, task.taken, task.restoreTarget) = (session, now, nil)
+        (task.taken, task.restoreTarget) = (now, nil)
         task.departure?.returning = number
-        task.departure?.aside.add(CloudAside(code: [code].compactMap { $0 }, conversations: (said + [another]).compactMap { $0 }))
+        task.departure?.aside.add(CloudAside(code: [code].compactMap { $0 }))
         return task
     }
 
@@ -105,29 +124,43 @@ extension CloudAside {
         return (now, aside.path)
     }
 
-    /// The conversation that holds this Mac's of `source`, whole, if something was said in it after `held`.
-    static func conversation(in source: URL, since held: CloudCopy.Held, to folder: URL) throws -> String? {
-        let transcript = source.appendingPathComponent(held.session + ".jsonl")
+    /// The conversation that holds this Mac's `session` of `source`, whole, if something was said in it after each of `helds`.
+    static func conversation(_ session: String, in source: URL, since helds: [CloudCopy.Held], to folder: URL) throws -> String? {
+        let transcript = source.appendingPathComponent(session + ".jsonl")
         guard FileManager.default.fileExists(atPath: transcript.path) else { return nil }
         let said = try Data(contentsOf: transcript)
-        let goesOn = said.count >= held.bytes && CloudCopy.Held(session: held.session, transcript: said.prefix(held.bytes)) == held
-        var isSaid = false
-        said.dropFirst(goesOn ? held.bytes : 0).forEachLine { line in
-            guard !isSaid, let object = line.withUnsafeBytes(TranscriptSearch.object) else { return }
-            isSaid = TranscriptSearch.message(in: object) != nil || object["type"] as? String == "assistant" && !TranscriptSearch.isAside(object)
-        }
-        guard isSaid else { return nil }
-        let id = UUID(naming: said).uuidString.lowercased()
+        guard isSaid(in: said, since: helds, where: {
+            TranscriptSearch.message(in: $0) != nil || $0["type"] as? String == "assistant" && !TranscriptSearch.isAside($0)
+        }) else { return nil }
+        let id = UUID(naming: said).uuidString.lowercased(), aside = folder.appendingPathComponent(id + ".jsonl")
+        // Why: one kept before may have gone on since.
+        guard !FileManager.default.fileExists(atPath: aside.path) else { return id }
         // Why: the files its lines name stay in the folder of the session they come from.
         func field(_ session: String) -> String { #""sessionId":"\#(session)""# }
-        let copy = String(decoding: said, as: UTF8.self).replacingOccurrences(of: field(held.session), with: field(id))
+        let copy = String(decoding: said, as: UTF8.self).replacingOccurrences(of: field(session), with: field(id))
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try Data(copy.utf8).write(to: folder.appendingPathComponent(id + ".jsonl"), options: .atomic)
+        try Data(copy.utf8).write(to: aside, options: .atomic)
         return id
     }
 }
 
-private extension UUID {
+extension CloudAside {
+    /// Whether `transcript` has a line of `words` past each of `helds`: anywhere, for one it doesn't start with.
+    static func isSaid(in transcript: Data, since helds: [CloudCopy.Held], where words: ([String: Any]) -> Bool) -> Bool {
+        helds.allSatisfy { held in
+            let goesOn = transcript.count >= held.bytes && CloudCopy.Held(session: held.session, transcript: transcript.prefix(held.bytes)) == held
+            var found = false
+            transcript.dropFirst(goesOn ? held.bytes : 0).forEachLine { line in
+                guard !found, let object = line.withUnsafeBytes(TranscriptSearch.object) else { return }
+                found = words(object)
+            }
+            return found
+        }
+    }
+}
+
+extension UUID {
+    /// The same for the same `data`.
     init(naming data: Data) {
         var bytes = Array(SHA256.hash(data: data).prefix(16))
         (bytes[6], bytes[8]) = (bytes[6] & 0x0F | 0x80, bytes[8] & 0x3F | 0x80)
