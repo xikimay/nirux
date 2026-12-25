@@ -20,14 +20,14 @@ final class SidebarContrastTests: XCTestCase {
     }
 
     func testEveryWordReadsOverABlackAndAWhiteDesktop() throws {
-        let rows = rows(selected: "")
-        let sidebar = sidebar()
+        let rows = self.rows(selected: "")
+        let sidebar = self.sidebar()
         for (row, next) in zip(rows, rows.dropFirst() + rows.prefix(1)) {
             show(self.rows(selected: row.title), in: sidebar)
             func check(_ level: InterfaceTransparency, _ desktop: Desktop, pointer: SidebarHoverTarget? = nil) throws {
                 sidebar.show(level: level, resolveLevel: { $0 })
                 sidebar.setHoverTarget(pointer)
-                let readings = try autoreleasepool { try readings(of: sidebar, over: window(level, over: desktop.frost)) }
+                let readings = try autoreleasepool { try self.readings(of: sidebar, over: window(level, over: desktop.frost)) }
                 XCTAssertGreaterThan(Set(readings.map(\.ground)).count, 5, "the panes drew")
                 for reading in readings where reading.ratio < 4.5 {
                     XCTFail("\(reading), \(level), \(desktop) desktop, \(row.title) open, pointer: \(pointer.map { "\($0)" } ?? "none")")
@@ -79,7 +79,7 @@ final class SidebarContrastTests: XCTestCase {
         )?.retagging(with: .sRGB))
         host.cacheDisplay(in: host.bounds, to: bitmap)
         return try inks(in: sidebar).flatMap { view, words, inks in
-            let ground = try ground(under: host.convert(view.bounds, from: view), in: bitmap)
+            let ground = try self.ground(under: host.convert(view.bounds, from: view), in: bitmap)
             return inks.map { ink in
                 Reading(words: words, ink: ink, ground: ground, ratio: ratio(ink, on: ground))
             }
