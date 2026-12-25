@@ -183,7 +183,7 @@ final class SidebarRendererTests: XCTestCase {
         let (symbol, color, text) = SidebarRenderer.ciStatusDisplay("PENDING")
         XCTAssertEqual(text, "running")
         XCTAssertEqual(symbol, Theme.Symbol.checksRunning)
-        XCTAssertEqual(color, Theme.SidebarColor.textTertiary)
+        XCTAssertEqual(color, Theme.SidebarColor.textSecondary)
     }
 
     func testCIStatusDisplayUnknownStateLowercased() {

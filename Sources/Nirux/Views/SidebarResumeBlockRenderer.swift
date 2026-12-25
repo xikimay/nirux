@@ -63,7 +63,7 @@ struct SidebarResumeBlockRenderer {
     private func status(_ text: String, y: CGFloat) -> NSTextField {
         let status = NSTextField(labelWithString: text)
         status.font = Theme.Font.caption
-        status.textColor = resume == .sending ? Theme.SidebarColor.textTertiary : Theme.SidebarColor.textSecondary
+        status.textColor = Theme.SidebarColor.textSecondary
         status.lineBreakMode = .byTruncatingTail
         status.frame = NSRect(x: x, y: y, width: width, height: SidebarExpandedMetrics.actionLineHeight)
         return status

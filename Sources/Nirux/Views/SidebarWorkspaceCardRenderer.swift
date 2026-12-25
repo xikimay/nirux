@@ -464,11 +464,11 @@ final class SidebarWorkspaceCardRenderer {
             guard let wake = workspace.wake, let when = wake.when else { return nil }
             let font = Theme.Font.captionDigits
             let text = NSMutableAttributedString()
-            if let moon = SidebarRenderer.symbol(Theme.Symbol.asleep, color: Theme.SidebarColor.textTertiary) {
+            if let moon = SidebarRenderer.symbol(Theme.Symbol.asleep, color: Theme.SidebarColor.textSecondary) {
                 text.append(SidebarColumnChip.attachment(moon, side: 9, font: font))
                 text.append(SidebarColumnChip.spacer(font: font))
             }
-            text.append(NSAttributedString(string: when, attributes: [.font: font, .foregroundColor: Theme.SidebarColor.textTertiary]))
+            text.append(NSAttributedString(string: when, attributes: [.font: font, .foregroundColor: Theme.SidebarColor.textSecondary]))
             let label = NSTextField.sidebarLine(text, lineBreakMode: .byClipping)
             label.toolTip = wake.line
             label.setAccessibilityLabel("asleep until \(when)")
@@ -739,7 +739,7 @@ final class SidebarWorkspaceCardRenderer {
         case .ready: Theme.SidebarColor.success
         default: layout.summary.mark == .error ? Theme.SidebarColor.error : Theme.SidebarColor.textSecondary
         }
-        let badge = SidebarBadgeView(text: layout.stepTitle, textColor: color, fillColor: Theme.Color.tint(color, 0.12),
+        let badge = SidebarBadgeView(text: layout.stepTitle, textColor: color, fillColor: color.withAlphaComponent(0.10),
                                     font: Theme.Font.captionEmphasized)
         badge.frame = NSRect(x: layout.indentX, y: top - Metrics.statusRowHeight, width: layout.stepWidth, height: Metrics.statusRowHeight)
         badge.setAccessibilityElement(true)
@@ -946,11 +946,12 @@ final class SidebarWorkspaceCardRenderer {
             background.layer?.cornerRadius = Theme.Radius.chip
             background.layer?.backgroundColor = chip.fillColor.cgColor
             append(background)
-            // Initially clear, tinted by SidebarView while the pointer is
-            // over this chip.
+            // The pointer's: an outline, since a lighter fill would cost the words their contrast.
             let hover = SidebarBackgroundView(frame: frame)
             hover.wantsLayer = true
             hover.layer?.cornerRadius = Theme.Radius.chip
+            hover.layer?.borderWidth = 1
+            hover.layer?.borderColor = NSColor.clear.cgColor
             append(hover)
             columnHoverViews[chip.column.index] = hover
 
@@ -1108,7 +1109,7 @@ final class SidebarWorkspaceCardRenderer {
             ).render())
         case .reviewBadges(let badges):
             let indent = layout.indentX
-            let prefix = textLabel("Reviews", font: Theme.Font.caption, color: Theme.SidebarColor.textTertiary)
+            let prefix = textLabel("Reviews", font: Theme.Font.caption, color: Theme.SidebarColor.textSecondary)
             prefix.frame = NSRect(x: indent, y: top - Metrics.actionLineHeight, width: prefix.fittingSize.width, height: Metrics.actionLineHeight)
             append(prefix)
             let badgesX = prefix.frame.maxX + Theme.Space.sm
@@ -1286,15 +1287,10 @@ final class SidebarWorkspaceCardRenderer {
                 .font: font, .foregroundColor: Theme.SidebarColor.waiting
             ])
         }
-        let result = NSMutableAttributedString(string: "Asking \(question.parentTitle)", attributes: [
+        let words = ["Asking \(question.parentTitle)", AgentText.clean(question.text, maxLength: 300)].compactMap(\.self)
+        return NSAttributedString(string: words.joined(separator: " · "), attributes: [
             .font: font, .foregroundColor: Theme.SidebarColor.textSecondary
         ])
-        if let text = AgentText.clean(question.text, maxLength: 300) {
-            result.append(NSAttributedString(string: " · \(text)", attributes: [
-                .font: font, .foregroundColor: Theme.SidebarColor.textTertiary
-            ]))
-        }
-        return result
     }
 
     /// The meaning first: a long parent title is what the line cuts.
@@ -1326,11 +1322,11 @@ final class SidebarWorkspaceCardRenderer {
     static func nextText(_ text: String) -> NSAttributedString {
         let font = Theme.Font.caption
         let result = NSMutableAttributedString(string: "Next", attributes: [
-            .font: font, .foregroundColor: Theme.SidebarColor.textTertiary
+            .font: font, .foregroundColor: Theme.SidebarColor.textSecondary
         ])
         result.append(SidebarColumnChip.spacer(6))
         result.append(NSAttributedString(string: text, attributes: [
-            .font: font, .foregroundColor: Theme.SidebarColor.textSecondary
+            .font: font, .foregroundColor: Theme.SidebarColor.textOnPane
         ]))
         return result
     }
@@ -1351,7 +1347,7 @@ final class SidebarWorkspaceCardRenderer {
             link.toolTip = "Clean Up Worktree…: checks, then asks before deleting this worktree’s folder and "
                 + "local branch and closing the workspaces open in it. The remote branch is kept."
         case .inProgress:
-            link = textLabel("Cleaning up…", font: Theme.Font.caption, color: Theme.SidebarColor.textTertiary)
+            link = textLabel("Cleaning up…", font: Theme.Font.caption, color: Theme.SidebarColor.textSecondary)
         }
         let width = link.fittingSize.width
         link.alignment = .right
@@ -1548,14 +1544,14 @@ enum SidebarActionButton {
 
     /// Dismiss: a grey word without a frame, lit under the pointer.
     static func quiet(_ title: String, label: String) -> SidebarBadgeView {
-        configured(looking(.quiet, title), label: label)
+        configured(looking(.quiet, title, ink: Theme.SidebarColor.textSecondary), label: label)
     }
 
     /// A drawn button in `kind`'s look, at rest and under the pointer.
-    private static func looking(_ kind: NiruxButton.Kind, _ title: String) -> SidebarBadgeView {
+    private static func looking(_ kind: NiruxButton.Kind, _ title: String, ink: NSColor? = nil) -> SidebarBadgeView {
         let rest = NiruxButton.look(kind, hovered: false, pressed: false, enabled: true)
         let hover = NiruxButton.look(kind, hovered: true, pressed: false, enabled: true)
-        let button = SidebarBadgeView(text: title, textColor: rest.text, fillColor: rest.fill, font: NiruxButton.Size.small.font)
+        let button = SidebarBadgeView(text: title, textColor: ink ?? rest.text, fillColor: rest.fill, font: NiruxButton.Size.small.font)
         button.borderColor = rest.border
         button.hoverFillColor = hover.fill
         button.hoverTextColor = hover.text

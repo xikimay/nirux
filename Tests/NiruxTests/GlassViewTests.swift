@@ -22,8 +22,7 @@ final class GlassViewTests: XCTestCase {
     }
 
     /// On the window's frost (macOS 14 and 15) the chrome adds no tint of its
-    /// own: the bar and the rail read at the window's level, as the open
-    /// sidebar does, not at twice it.
+    /// own: the bar and the rail read at the window's level, not at twice it.
     func testOnTheWindowsFrostTheChromeAddsNoTint() {
         for level in [InterfaceTransparency.tinted, .glass, .clear] {
             let chrome = GlassView(role: .chrome, level: level, cornerRadius: 8, hasGlass: false, resolveLevel: { $0 })
