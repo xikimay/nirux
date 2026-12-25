@@ -39,7 +39,7 @@ struct SidebarColumnChip {
             status = label
             text.append(Self.spacer())
             text.append(NSAttributedString(string: label, attributes: [
-                .font: font, .foregroundColor: attention == .finished ? Theme.SidebarColor.textSecondary : color
+                .font: font, .foregroundColor: attention == .finished ? Theme.SidebarColor.textOnPane : color
             ]))
         } else if column.agentStatus == .working {
             status = ["working", column.elapsedDisplay].compactMap { $0 }.joined(separator: " ")
@@ -71,7 +71,7 @@ struct SidebarColumnChip {
 
     private static func color(of style: Style) -> NSColor {
         switch style {
-        case .plain: return Theme.SidebarColor.textSecondary
+        case .plain: return Theme.SidebarColor.textOnPane
         case .focused: return Theme.Color.textPrimary
         case .waiting: return Theme.SidebarColor.waiting
         case .error: return Theme.SidebarColor.error

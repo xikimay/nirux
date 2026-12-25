@@ -114,7 +114,7 @@ final class AgentWakeMotionTests: XCTestCase {
         }
         XCTAssertEqual(try character("working", in: sidebar).ring.fillColor, Theme.Color.working.cgColor)
         XCTAssertEqual(try character("asking", in: sidebar).ring.fillColor, Theme.Color.waiting.cgColor)
-        XCTAssertEqual(try character("failed", in: sidebar).ring.fillColor, Theme.Color.error.cgColor)
+        XCTAssertEqual(try character("failed", in: sidebar).ring.fillColor, Theme.SidebarColor.error.cgColor)
         XCTAssertEqual(try character("asleep", in: sidebar).ring.opacity, 0)
         for eye in try character("asleep", in: sidebar).eyeLayers { XCTAssertEqual([eye.open.opacity, eye.shut.opacity], [0, 1]) }
     }

@@ -361,7 +361,7 @@ extension SidebarPlanRowRenderer {
         var y = top
         let done = steps.filter(\.isDone).count
         if done > 0 {
-            let label = Self.label("✓ \(done) done", font: Theme.Font.caption, color: Theme.SidebarColor.textTertiary)
+            let label = Self.label("✓ \(done) done", font: Theme.Font.caption, color: Theme.SidebarColor.textSecondary)
             label.setAccessibilityLabel("\(done) steps done")
             label.frame = NSRect(x: x, y: y - stepHeight + 2, width: max(0, maxX - x), height: 14)
             views.append(label)
