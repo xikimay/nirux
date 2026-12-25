@@ -71,7 +71,7 @@ extension CharacterState {
         switch self {
         case .working: Theme.Color.working
         case .asking: Theme.Color.waiting
-        case .failed: Theme.SidebarColor.error
+        case .failed: Theme.Color.characterFailed
         case .asleep, .waking, .idle: nil
         }
     }

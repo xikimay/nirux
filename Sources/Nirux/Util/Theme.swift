@@ -46,11 +46,12 @@ enum Theme {
         /// top edge; its selected line is `selectionGlass` on it.
         static let agentsPane = NSColor.white.withAlphaComponent(0.07)
         /// An agent's glass character: its body, its rim's light from the
-        /// top down, the shine on its brow, its eyes shut.
+        /// top down, the shine on its brow, its eyes shut, its ring once it failed.
         static let characterGlass = NSColor.white.withAlphaComponent(0.14)
         static let characterRim = ([0.85, 0.18, 0.32] as [CGFloat]).map { NSColor.white.withAlphaComponent($0) }
         static let characterShine = NSColor.white.withAlphaComponent(0.42)
         static let characterLids = NSColor.white.withAlphaComponent(0.5)
+        static let characterFailed = SidebarColor.error
         /// The light inside an agent's character.
         static func characterLight(_ light: AgentCharacter.Light) -> NSColor {
             NSColor(hex: light.rgb)
