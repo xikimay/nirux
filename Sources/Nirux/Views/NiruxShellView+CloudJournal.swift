@@ -158,20 +158,24 @@ extension NiruxShellView {
         showCloudCopyNotice()
         let shown = workspaces.filter { showsInCloud($0) == true }
         // Unknown while the state can't be read: nothing moves.
-        guard let server = shown.isEmpty && shares.active.isEmpty && !needsCloudPresence && !needsCloudStarts ? .some(nil) : cloudJournalServer(now: now) else { return }
+        guard let server = shown.isEmpty && shares.consents.isEmpty && !needsCloudPresence && !needsCloudStarts ? .some(nil) : cloudJournalServer(now: now) else { return }
         // Another server set, or none: the task starts over there. A switch
         // that can't be read leaves it as it is.
-        for (space, share) in shares.active {
-            guard let lead = leadWorkspace(inSpace: space), lead.id == share.destination.workspace,
-                  lead.cloudJournal?.line.key == share.line, lead.cloudJournal?.line.isLost == false,
-                  lead.cloudJournal?.server == server, !lead.isInactive, hasTeam(inSpace: space),
-                  snapshot.isEmpty || snapshot.contains(share.destination.process) else {
+        for (space, consent) in shares.consents {
+            guard consent.server == server, hasTeam(inSpace: space), let lead = leadWorkspace(inSpace: space) else {
                 stopSharingLead(in: space)
+                continue
+            }
+            guard let share = shares.active[space] else { continue }
+            if lead.cloudJournal?.line.isLost == true { replaceLeadThread(in: space); continue }
+            guard lead.id == share.destination.workspace, lead.cloudJournal?.line.key == share.line, !lead.isInactive,
+                  snapshot.isEmpty || snapshot.contains(share.destination.process) else {
+                pauseLeadShare(in: space)
                 continue
             }
             if !snapshot.isEmpty, let front = lead.leadTerminal?.pty?.foregroundProcess(snapshot: snapshot),
                front.interactiveAgent != nil, (try? leadDestination(lead, snapshot: snapshot)) != share.destination {
-                stopSharingLead(in: space)
+                pauseLeadShare(in: space)
             }
         }
         for workspace in workspaces {
@@ -193,7 +197,7 @@ extension NiruxShellView {
             reconcileScreenLinks(shown.isEmpty ? nil : client)
         }
         let speaks = server.flatMap { server in client.map { speaksMacTasks(server, client: $0, now: now) } } ?? false
-        journalFinalMessages((!shown.isEmpty || !shares.active.isEmpty) && (server.map {
+        journalFinalMessages((!shown.isEmpty || !shares.consents.isEmpty) && (server.map {
             cloudJournalCenter.turnedDown[$0] == nil && cloudJournalCenter.protocols[$0].map { $0 >= 2 } ?? true
         } ?? false))
         // A process table that couldn't be read would read as Claude gone.
@@ -201,7 +205,8 @@ extension NiruxShellView {
         syncCloudStarts(server: server, client: client, now: now)
         defer { syncCloudPresence(server: server, client: client, snapshot: snapshot, now: now) }
         guard !snapshot.isEmpty else { return }
-        for space in shares.active.keys {
+        for space in shares.consents.keys {
+            resumeLeadShare(in: space, client: client, snapshot: snapshot, now: now)
             if let lead = leadWorkspace(inSpace: space), let journal = lead.cloudJournal,
                let bound = leadClient(client, task: lead, journal: journal) {
                 syncLead(lead, journal: journal, client: bound, snapshot: snapshot, now: now)
@@ -500,7 +505,7 @@ extension NiruxShellView {
         guard var journal = workspace.cloudJournal else { return }
         if workspace.isLead || journal.leadGeneration != nil {
             if let space = cloudJournalCenter.leads.active.first(where: { $0.value.line == journal.line.key })?.key {
-                stopSharingLead(in: space)
+                pauseLeadShare(in: space)
             }
             workspace.cloudJournal = nil
             return
@@ -523,8 +528,8 @@ extension NiruxShellView {
     func settleLeadWithdrawals(now: Date) {
         let center = cloudJournalCenter
         let shares = center.leads
-        let held = Set(shares.pending.values.map(\.generation)).union(shares.active.values.map { $0.scope.access.generation })
-        for (key, item) in shares.withdrawals where !held.contains(key) && !shares.removing.contains(key) {
+        for item in shares.ended where !shares.removing.contains(item.generation) {
+            let key = item.generation
             guard shares.retry[key] ?? .distantPast <= now, let client = cloudJournalClient(for: item.server, now: now),
                   let presence = try? center.presence[item.server] ?? CloudPresence(server: item.server),
                   let secret = try? presence.leadSecret() else { continue }
@@ -648,7 +653,7 @@ extension NiruxShellView {
                 return awayDue(journal, works: works, now: now)
             }
         } + center.retiring.compactMap { awayDue($0, works: false, now: now) } + [cloudStartsDue(now: now)].compactMap { $0 }
-        let shows = !center.leads.withdrawals.isEmpty || !center.retiring.isEmpty || workspaces.contains { showsInCloud($0) == true } || needsCloudPresence
+        let shows = !center.leads.withdrawals.isEmpty || !center.leads.consents.isEmpty || !center.retiring.isEmpty || workspaces.contains { showsInCloud($0) == true } || needsCloudPresence
             || needsCloudStarts
         guard stuckWatchTimer != nil,
               let due = (dues + (soon && shows ? [now.addingTimeInterval(Self.heartbeatInterval)] : [])).min(),
@@ -731,7 +736,7 @@ extension NiruxShellView {
     /// What the last run left: the journals still retiring, and whether
     /// every space shows.
     func restoreCloudJournals(from persisted: PersistedState?) {
-        cloudJournalCenter.leads.restore()
+        cloudJournalCenter.leads.restore(persisted?.settings?.leadShares ?? [:])
         cloudJournalCenter.retiring = persisted?.retiringCloudJournals?.elements.map(\.relaunched) ?? []
         cloudJournalCenter.showsAllSpaces = persisted?.settings?.showsAllSpacesInCloud ?? false
         if let server = persisted?.settings?.cloudServer.flatMap(NiruxCloud.serverURL) {
@@ -795,18 +800,24 @@ extension NiruxShellView {
     /// Why the tasks of a space that shows them can't reach the server, as
     /// last found.
     func cloudJournalProblem() async -> String? {
-        let center = cloudJournalCenter
         guard let server = Self.currentCloudServer() else { return "No server is set in Settings › Nirux Cloud." }
         let saved = await Task.detached { [read = sideEffects.cloudToken] in Result { try read(server) } }.value
         guard Self.currentCloudServer() == server else { return nil }
-        switch saved {
-        case .failure(let error):
+        return cloudProblem(on: server, token: saved)
+    }
+
+    /// `token`: as the Keychain gave it, nil when it wasn't read.
+    func cloudProblem(on server: URL, token: Result<NiruxCloud.ServiceToken?, Error>?) -> String? {
+        let center = cloudJournalCenter
+        switch token {
+        case .failure(let error)?:
             return "The Keychain didn’t give Nirux the server’s token: \(error.localizedDescription)"
-        case .success(let token):
+        case .success(let token)?:
             guard let token else { return "Settings › Nirux Cloud holds no token for this server." }
             if let down = center.turnedDown[server], down.token == token, down.until > Date() {
                 return "Nirux Cloud turned the token down: save a new one in Settings › Nirux Cloud."
             }
+        case nil: break
         }
         if let version = center.protocols[server], version < 2 { return "This server can’t show tasks a Mac runs: update nirux-cloud." }
         return nil
@@ -1179,7 +1190,7 @@ extension NiruxShellView {
             } catch {
                 event = NiruxCloud.Line.Event(failing: step, with: error)
                 // A token turned down waits for another instead.
-                if event == nil, self?.noteTurnedDown(error, sentWith: client.token, to: server) == false {
+                if event == nil, !(error is CancellationError), self?.noteTurnedDown(error, sentWith: client.token, to: server) == false {
                     center.retryAt[id] = Date().addingTimeInterval(center.retryDelay)
                 }
                 Self.cloudJournalLogger.error("\(id, privacy: .public): step failed: \(error.localizedDescription, privacy: .public)")
@@ -1192,6 +1203,7 @@ extension NiruxShellView {
                 return
             }
             journal.apply(event)
+            if case .resumed(let entries, _) = event, let share = leadShare(on: key) { journal.line = share.takesUp(journal.line, after: entries) }
             updateCloudJournal(journal)
             // Lost in a crash, its task would start a second time.
             if case .started = event { saveState() }
@@ -1219,11 +1231,18 @@ extension NiruxShellView {
             return .wrote(kept.key, seq: seq)
         case .read(let after):
             let page = try await client.journal(taskID, after: after)
-            if let generation = cloudJournal(key)?.leadGeneration {
-                guard let share = cloudJournalCenter.leads.active.values.first(where: { $0.scope.access.generation == generation }) else { return nil }
+            if cloudJournal(key)?.leadGeneration != nil {
+                guard let share = leadShare(on: key) else { return nil }
                 try share.scope.validate(page, after: after)
             }
             return .read(page)
+        case .resume where cloudJournal(key)?.leadGeneration != nil:
+            let share = leadShare(on: key)
+            let entries = try await client.wholeJournal(taskID)
+            guard let share, leadShare(on: key) === share else { return nil }
+            try share.scope.validate(entries)
+            // An answer to a question from before the pause reaches nothing.
+            return .resumed(entries, at: [])
         case .resume:
             // A journal retiring waits at no stop.
             var stops: [NiruxCloud.Runner.Stop] = []

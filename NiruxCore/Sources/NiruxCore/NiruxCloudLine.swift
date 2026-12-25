@@ -110,6 +110,13 @@ extension NiruxCloud {
             return line
         }
 
+        /// This line as a save gives it back: what the server hasn't taken stays to write, and the journal is read again.
+        public var readBack: Line {
+            var line = handedOver
+            (line.kept, line.isLost) = (kept, isLost)
+            return line
+        }
+
         public var step: Step? {
             guard !isLost else { return nil }
             guard run != nil else { return .launch }

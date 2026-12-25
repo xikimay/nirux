@@ -583,8 +583,8 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         )
         let conversation = switchRow(
             conversationSwitch, action: #selector(conversationChanged(_:)), title: "Share Lead thread…",
-            hint: "Choose one paired iPhone for this space’s Claude, Codex or Antigravity Lead. Read new replies, answer questions "
-                + "and send messages and photos. The card is optional. Antigravity needs an updated iPhone app and takes messages between turns.",
+            hint: "Choose one paired iPhone for this space’s Claude, Codex or Antigravity Lead. It stays on until you turn it off, "
+                + "even after a restart. Read new replies, answer questions and send messages and photos. The card is optional. Antigravity needs an updated iPhone app and takes messages between turns.",
             note: conversationScope
         )
         conversationScope.widthAnchor.constraint(equalToConstant: Self.contentWidth - 60).isActive = true

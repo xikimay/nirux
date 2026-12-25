@@ -300,6 +300,7 @@ enum Persistence {
             if var recovered = load(from: url) {
                 // A later save may have revoked access.
                 recovered.settings?.liveScreenConsent = nil
+                recovered.settings?.leadShares = nil
                 recovered.settings?.copiesLeftOn = nil
                 NSLog("[Nirux Persistence] state.json unreadable — recovered from %@", url.lastPathComponent)
                 return recovered
@@ -369,6 +370,26 @@ struct PersistedState: Codable {
 struct LiveScreenConsent: Codable, Equatable {
     let server: URL
     let installation: UUID
+}
+
+/// The user's yes to one paired iPhone writing to a space's Lead, until they turn it off.
+struct LeadShareConsent: Codable, Equatable {
+    /// The thread the server holds for it, which the iPhone keeps from one run of the Lead to the next.
+    struct SharedThread: Codable, Equatable {
+        let scope: NiruxCloud.LeadScope
+        /// As read back (`Line.readBack`).
+        var line: NiruxCloud.Line
+        /// The Lead's conversation it follows.
+        var session: String
+        /// What became of the last message taken, until the server hears it.
+        var receipt: NiruxCloud.DirectReceipt?
+    }
+    let server: URL
+    let device: String
+    /// The pairing as Settings names it.
+    var label: String
+    /// Nil until the server holds one.
+    var thread: SharedThread?
 }
 
 struct PersistedSettings: Codable {
@@ -486,6 +507,8 @@ struct PersistedSettings: Codable {
     /// The same for "Leave a copy of each session on the server".
     var copiesLeftOn: String?
     var liveScreenConsent: LiveScreenConsent?
+    /// By space.
+    var leadShares: [String: LeadShareConsent]?
     /// A fresh install's permissions that wait until they serve; nil for an
     /// install from before, which asks at launch.
     var permissionsOnDemand: PermissionsOnDemand?
@@ -556,6 +579,7 @@ struct PersistedSettings: Codable {
         case phonesStartOn
         case copiesLeftOn
         case liveScreenConsent
+        case leadShares
         case permissionsOnDemand
         case teamOfferAfter
         case claudeManualMode
@@ -631,6 +655,7 @@ struct PersistedSettings: Codable {
         phonesStartOn = try? container.decodeIfPresent(String.self, forKey: .phonesStartOn)
         copiesLeftOn = try? container.decodeIfPresent(String.self, forKey: .copiesLeftOn)
         liveScreenConsent = try? container.decodeIfPresent(LiveScreenConsent.self, forKey: .liveScreenConsent)
+        leadShares = try? container.decodeIfPresent([String: LeadShareConsent].self, forKey: .leadShares)
         permissionsOnDemand = (try? container.decodeIfPresent(PermissionsOnDemand.self, forKey: .permissionsOnDemand)).flatMap { $0 }
         teamOfferAfter = (try? container.decodeIfPresent([String: Double].self, forKey: .teamOfferAfter)).flatMap { $0 } ?? [:]
     }
@@ -693,6 +718,7 @@ struct PersistedSettings: Codable {
         try container.encodeIfPresent(phonesStartOn, forKey: .phonesStartOn)
         try container.encodeIfPresent(copiesLeftOn, forKey: .copiesLeftOn)
         try container.encodeIfPresent(liveScreenConsent, forKey: .liveScreenConsent)
+        try container.encodeIfPresent(leadShares, forKey: .leadShares)
         try container.encodeIfPresent(permissionsOnDemand, forKey: .permissionsOnDemand)
         if !teamOfferAfter.isEmpty { try container.encode(teamOfferAfter, forKey: .teamOfferAfter) }
     }
