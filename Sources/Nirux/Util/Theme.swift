@@ -99,11 +99,15 @@ enum Theme {
         }
     }
 
-    /// The expanded sidebar sits directly over the window frost, including at Clear.
+    /// What the open sidebar draws over the window's frost.
     enum SidebarColor {
-        static let backdrop = NSColor(hex: 0x101017).withAlphaComponent(0.90)
-        static let textSecondary = NSColor(hex: 0xD4D4DE)
-        static let textTertiary = NSColor(hex: 0xC6C7D2)
+        /// How much of the window's frost reaches the rows, at most: the one number to turn for a clearer or a darker sidebar.
+        static let frostShare: CGFloat = 0.38
+        /// The grey of a chip, whose fill lies on the open row's.
+        static let textOnPane = NSColor(hex: 0xD9D9E2)
+        static let textSecondary = NSColor(hex: 0xC6C6D0)
+        /// Too dark for what an open agent's line shows.
+        static let textTertiary = NSColor(hex: 0xBABAC6)
         static let accent = NSColor(hex: 0xA8D0FF)
         static let success = NSColor(hex: 0x83EFB8)
         static let error = NSColor(hex: 0xFFB1B5)

@@ -137,8 +137,8 @@ final class TransparencyPicker: NSView {
             return true
         }
 
-        /// The window in miniature over an invented desktop: its backdrop
-        /// and the bar at the level's tint, a column of work solid.
+        /// The window in miniature over an invented desktop: its backdrop,
+        /// the sidebar and the bar as the level draws them, a column of work solid.
         static func miniature(_ level: InterfaceTransparency) -> NSImage {
             let size = TransparencyPicker.tileSize
             return NSImage(size: size, flipped: true) { rect in
@@ -147,6 +147,8 @@ final class TransparencyPicker: NSView {
                 Theme.Color.canvas.withAlphaComponent(alpha).setFill()
                 rect.fill(using: .sourceOver)
                 let sidebarWidth = rect.width * 0.3
+                SidebarView.background(drawn: level, railShown: false).setFill()
+                NSRect(x: 0, y: 0, width: sidebarWidth, height: rect.height).fill(using: .sourceOver)
                 Theme.Color.line.setFill()
                 NSRect(x: sidebarWidth, y: 12, width: 1, height: rect.height - 12).fill(using: .sourceOver)
                 GlassView.tintColor(for: .chrome).withAlphaComponent(alpha).setFill()
@@ -231,8 +233,8 @@ extension InterfaceTransparency {
         switch self {
         case .opaque: return "Solid chrome: nothing shows through."
         case .tinted: return "The desktop shows faintly through the sidebar and the bar."
-        case .glass: return "The desktop shows through the sidebar and the bar."
-        case .clear: return "The desktop shows clearly through the sidebar and the bar."
+        case .glass: return "The desktop shows faintly through the sidebar, more through the bar."
+        case .clear: return "The desktop shows faintly through the sidebar, clearly through the bar."
         }
     }
 }

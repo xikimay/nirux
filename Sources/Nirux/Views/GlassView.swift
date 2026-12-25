@@ -103,8 +103,8 @@ final class GlassView: NSView {
     /// Solid at Opaque; otherwise the glass where macOS has it. Where it
     /// doesn't, the chrome lies on the window's own frost
     /// (`MainWindowContent`), already tinted at the level: only its rim, so
-    /// that one level reads the same on the bar, the rail and the open
-    /// sidebar (a frost of its own would also blur twice). What floats in a
+    /// that one level reads the same on the bar and the rail (a frost of its
+    /// own would also blur twice). What floats in a
     /// window of its own keeps its frost.
     static func backing(for level: InterfaceTransparency, role: Role, hasGlass: Bool) -> Backing {
         guard level.usesGlass else { return .solid }

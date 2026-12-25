@@ -48,10 +48,13 @@ extension SidebarView {
         }
     }
 
-    /// The folded rail has its own glass. The expanded rows need a tint even over a white desktop.
+    /// The folded rail has its own glass. The expanded rows lie on a veil that brings what the window's tint lets
+    /// through down to `frostShare`: none where the tint already does.
     static func background(drawn: InterfaceTransparency, railShown: Bool) -> NSColor {
-        if drawn.usesGlass { return railShown ? .clear : Theme.SidebarColor.backdrop }
-        return railShown ? Theme.Color.canvas : Theme.Color.base
+        guard drawn.usesGlass else { return railShown ? Theme.Color.canvas : Theme.Color.base }
+        guard !railShown else { return .clear }
+        let through = 1 - GlassView.tintAlpha(for: drawn, role: .chrome)
+        return Theme.Color.canvas.withAlphaComponent(max(0, 1 - Theme.SidebarColor.frostShare / through))
     }
 
     /// Folded and not faded out for an unfold.

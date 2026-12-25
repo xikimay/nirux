@@ -53,7 +53,7 @@ enum SidebarRenderer {
         let deletions = number("deletion")
         guard insertions != nil || deletions != nil else {
             let files = number("file").map { "\($0) files" } ?? raw
-            return NSAttributedString(string: files, attributes: [.font: font, .foregroundColor: Theme.SidebarColor.textTertiary])
+            return NSAttributedString(string: files, attributes: [.font: font, .foregroundColor: Theme.SidebarColor.textSecondary])
         }
         let result = NSMutableAttributedString()
         if let insertions {
@@ -74,11 +74,11 @@ enum SidebarRenderer {
 
     static func prStateDisplay(_ pullRequest: PRInfo) -> (text: String, color: NSColor) {
         if pullRequest.isDraft {
-            return ("draft", Theme.SidebarColor.textTertiary)
+            return ("draft", Theme.SidebarColor.textSecondary)
         }
         switch pullRequest.state {
         case .merged: return ("merged", Theme.SidebarColor.done)
-        case .closed: return ("closed", Theme.SidebarColor.textTertiary)
+        case .closed: return ("closed", Theme.SidebarColor.textSecondary)
         case .open: return ("open", Theme.SidebarColor.textSecondary)
         }
     }
@@ -92,9 +92,9 @@ enum SidebarRenderer {
         case "FAILURE":
             return (Theme.Symbol.checksFailed, Theme.SidebarColor.error, "failed")
         case "PENDING":
-            return (Theme.Symbol.checksRunning, Theme.SidebarColor.textTertiary, "running")
+            return (Theme.Symbol.checksRunning, Theme.SidebarColor.textSecondary, "running")
         default:
-            return (nil, Theme.SidebarColor.textTertiary, ciStatus.lowercased())
+            return (nil, Theme.SidebarColor.textSecondary, ciStatus.lowercased())
         }
     }
 
