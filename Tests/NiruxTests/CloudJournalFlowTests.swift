@@ -990,6 +990,9 @@ extension CloudJournalFlowTests {
             XCTAssertEqual(lead.cloudJournal?.leadGeneration, old.leadGeneration)
             shell.readsProcesses = { ProcessSnapshot() }
             XCTAssertTrue(shell.leadShare(lead, journal: old) === share)
+            XCTAssertTrue(shell.workspaceStore.renameProfile(id: lead.profileID, to: "Client"))
+            shell.syncCloudJournals(snapshot: harness.shownReading())
+            XCTAssertTrue(shell.leadShare(lead, journal: old) === share)
             XCTAssertEqual(kill(claude.instance.pid, SIGTERM), 0)
             harness.waitUntil("stand-in exited") { !ProcessSnapshot().contains(claude.instance) }
             sync(harness, until: "stopped Lead paused") { lead.cloudJournal == nil }
@@ -1033,7 +1036,7 @@ extension CloudJournalFlowTests {
         }
         shell.pauseLeadShares()
         XCTAssertTrue(shell.saveState())
-        (center.leads.consents, center.leads.withdrawals, center.server) = ([:], [:], nil)
+        (center.leads.consents, center.leads.withdrawals, center.mail, center.server) = ([:], [:], [:], nil)
         center.recheck(Self.server)
         shell.restoreState()
         let column = try XCTUnwrap(shell.leadWorkspace(inSpace: space)?.leadTerminal)
@@ -1049,9 +1052,17 @@ extension CloudJournalFlowTests {
             let target = try XCTUnwrap(lead.cloudJournal?.conversation?.target)
             column.pty?.typePromptFromUser("Report\r")
             try hook(.userPromptSubmit, of: column, in: shell)
-            cloud.isDown = true
-            try hook(.stop, of: column, in: shell, saying: "Reported.")
+            try hook(.stop, of: column, in: shell, saying: "On it.")
             let old = try XCTUnwrap(lead.cloudJournal)
+            cloud.onFinish = { _ in throw URLError(.networkConnectionLost) }
+            cloud.send("Pack the tent", to: target)
+            sync(harness, until: "a message the server doesn't know delivered") {
+                shell.cloudJournalCenter.mail[old.line.key]?.receipt?.state == .delivered
+            }
+            cloud.isDown = true
+            cloud.onFinish = nil
+            try hook(.userPromptSubmit, of: column, in: shell)
+            try hook(.stop, of: column, in: shell, saying: "Reported.")
 
             let back = try reopenNirux(harness, space: space)
             XCTAssertNil(shell.leadShare(lead, journal: old))
@@ -1062,8 +1073,9 @@ extension CloudJournalFlowTests {
             sync(harness, until: "the pairing not checked") { shares.setbacks[space] != nil }
             XCTAssertEqual(shell.leadSharePause(in: space), shares.setbacks[space]?.problem)
             cloud.isDown = false
+            sync(harness, until: "the last run's receipt") { cloud.outcomes == ["delivered"] }
             cloud.send("Check my notebook", to: target)
-            sync(harness, until: "the message for this conversation") { cloud.outcomes == ["delivered"] }
+            sync(harness, until: "the message for this conversation") { cloud.outcomes == ["delivered", "delivered"] }
 
             XCTAssertEqual(cloud.generation, generation)
             XCTAssertEqual(cloud.offered, target.uuidString)
@@ -1072,8 +1084,9 @@ extension CloudJournalFlowTests {
             XCTAssertTrue(harness.alerts.isEmpty)
             XCTAssertNil(shell.leadSharePause(in: space))
             XCTAssertEqual(back.claude.input.components(separatedBy: "Check my notebook").count, 2)
+            XCTAssertFalse(back.claude.input.contains("Pack the tent"))
             XCTAssertFalse(worker.input.contains("Check my notebook"))
-            XCTAssertEqual(cloud.entries.filter { $0.type == "message" }.compactMap { $0.fields["text"] as? String }, ["Reported."])
+            XCTAssertEqual(cloud.entries.filter { $0.type == "message" }.compactMap { $0.fields["text"] as? String }, ["On it.", "Reported."])
         }
     }
 
@@ -1151,6 +1164,10 @@ extension CloudJournalFlowTests {
             let pane = try XCTUnwrap(harness.shell.spaceSettings).defaults
             XCTAssertEqual(pane.conversationSwitch.state, .on)
             XCTAssertTrue(pane.conversationScope.stringValue.contains("Paused."))
+            let center = harness.shell.cloudJournalCenter
+            center.turnedDown[Self.server] = (try XCTUnwrap(center.tokens[Self.server]?.answer.get()), .distantFuture)
+            XCTAssertEqual(harness.shell.leadSharePause(in: lead.profileID)?.contains("turned the token down"), true)
+            center.turnedDown[Self.server] = nil
             set(pane.conversationSwitch, false)
         }
         for state in ["revoked", "removed"] {

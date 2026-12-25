@@ -12,7 +12,7 @@ extension NiruxCloud.Device {
 extension NiruxShellView {
     struct LeadDestination: Equatable {
         let workspace: String
-        let space: NiruxCloud.Space
+        let space: String
         let worker: String
         let agent: NiruxCloud.Agent
         let session: String
@@ -30,7 +30,7 @@ extension NiruxShellView {
         guard settings.defaults.hasTeam, lead.isLead, !lead.isClosing, !lead.isInactive, lead.missionID == nil, lead.cloudTask == nil,
               Self.spaceCanHaveLead(lead.profileID), leadWorkspace(inSpace: lead.profileID) === lead,
               workspaces.count(where: { $0.isLead && !$0.isClosing && $0.profileID == lead.profileID }) == 1,
-              let space = cloudSpace(of: lead), let column = lead.leadTerminal, let worker = column.agentUUID,
+              let space = cloudSpace(of: lead)?.id, let column = lead.leadTerminal, let worker = column.agentUUID,
               lead.columns.count(where: { !$0.isClosing && $0.agentUUID == worker }) == 1 else {
             throw LeadUnavailable(reason: "Nirux couldn’t identify a single active Lead in this space.")
         }

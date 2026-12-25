@@ -386,10 +386,10 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
         // waits for this one to go instead of bringing it to the front.
         Self.stateFolderLock?.markQuitting()
         shell?.stopLiveScreens()
-        shell?.pauseLeadShares()
         // Apply hooks still inside the drain debounce (a first prompt just
         // sent) so the saved Claude restore targets are current.
         AgentHookCenter.shared.drain()
+        shell?.pauseLeadShares()
         shell?.quitsByUser = quitIsUsers
         shell?.saveState(snapshot: ProcessSnapshot())
         // A queue's last step is written before the process ends.

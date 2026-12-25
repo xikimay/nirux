@@ -381,6 +381,8 @@ struct LeadShareConsent: Codable, Equatable {
         var line: NiruxCloud.Line
         /// The Lead's conversation it follows.
         var session: String
+        /// What became of the last message taken, until the server hears it.
+        var receipt: NiruxCloud.DirectReceipt?
     }
     let server: URL
     let device: String

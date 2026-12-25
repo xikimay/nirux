@@ -36,6 +36,10 @@ final class DirectMailbox {
         var process: ProcessInstance?
     }
 
+    init(receipt: NiruxCloud.DirectReceipt? = nil) {
+        self.receipt = receipt
+    }
+
     var next = Date.distantPast
     var busy = false
     var receipt: NiruxCloud.DirectReceipt?

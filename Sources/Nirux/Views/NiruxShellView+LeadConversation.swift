@@ -165,7 +165,7 @@ extension NiruxShellView {
             let phones = Self.leadPhones(try await client.devices())
             try check(approval, of: lead)
             guard !phones.isEmpty else { return "Pair an iPhone in Settings › Nirux Cloud › Devices first." }
-            guard let phone = choose(phones, intended.space.name, server) else { return nil }
+            guard let named = cloudSpace(of: lead)?.name, let phone = choose(phones, named, server) else { return nil }
             guard phones.contains(phone) else { return "Pairing changed. Choose a paired iPhone again." }
             try check(approval, of: lead)
             let checked = Self.leadPhones(try await client.devices())
@@ -251,10 +251,11 @@ extension NiruxShellView {
     ) async throws -> LeadShareConsent.Thread {
         let center = cloudJournalCenter
         let (server, generation, line) = (approval.server, approval.generation, UUID())
+        guard let space = cloudSpace(of: lead) else { throw CancellationError() }
         let presence = try center.presence[server] ?? CloudPresence(server: server)
         center.presence[server] = presence
         let start = NiruxCloud.LeadStart(
-            secret: try presence.leadSecret(), device: phone.id, space: approval.destination.space,
+            secret: try presence.leadSecret(), device: phone.id, space: space,
             id: CloudPresence.leadID(spaceID: lead.profileID, server: server),
             generation: generation, line: line, agent: approval.destination.agent, target: UUID()
         )
@@ -288,6 +289,10 @@ extension NiruxShellView {
             share.idleAt = share.startedAt
         }
         shares.active[lead.profileID] = share
+        let box = cloudJournalCenter.mail[thread.line.key] ?? DirectMailbox(receipt: thread.receipt)
+        box.next = .distantPast
+        if box.watch?.process != destination.process { box.watch = nil }
+        cloudJournalCenter.mail[thread.line.key] = box
         lead.cloudJournal = CloudJournal(
             server: withdrawal.server, title: Self.leadTitle, agent: destination.agent, line: thread.line.after(.launched(keys: UUID())),
             conversation: .init(worker: destination.worker, session: destination.session, target: access.target, process: destination.process),
@@ -307,7 +312,6 @@ extension NiruxShellView {
             center.leads.consents[space]?.thread?.line = line.readBack
             lead.cloudJournal = nil
         }
-        center.mail[share.line] = nil
         center.reads[share.line.uuidString] = nil
         center.retryAt[share.line.uuidString] = nil
         refreshLeadSharing(in: space)
@@ -329,7 +333,9 @@ extension NiruxShellView {
     }
 
     private func withdrawLeadThread(in space: String) {
-        cloudJournalCenter.leads.consents[space]?.thread = nil
+        let center = cloudJournalCenter
+        if let line = center.leads.consents[space]?.thread?.line.key { center.mail[line] = nil }
+        center.leads.consents[space]?.thread = nil
         saveState()
         settleLeadWithdrawals(now: Date())
     }
@@ -339,7 +345,8 @@ extension NiruxShellView {
         let shares = cloudJournalCenter.leads
         pauseLeadShare(in: space)
         shares.setbacks[space] = nil
-        guard shares.consents.removeValue(forKey: space) != nil else { return }
+        guard let ended = shares.consents.removeValue(forKey: space) else { return }
+        if let line = ended.thread?.line.key { cloudJournalCenter.mail[line] = nil }
         let isSaved = saveState()
         settleLeadWithdrawals(now: Date())
         refreshLeadSharing(in: space, problem: isSaved ? problem : "Sharing is off, but Nirux couldn’t save it. Check the disk before you quit.")
@@ -358,10 +365,16 @@ extension NiruxShellView {
 
     /// What a save keeps of the user's yes, each thread as its line stands now.
     var savedLeadShares: [String: LeadShareConsent]? {
-        let shares = cloudJournalCenter.leads
-        guard !shares.consents.isEmpty else { return nil }
-        return shares.active.reduce(into: shares.consents) { saved, share in
-            if let line = cloudJournal(share.value.line)?.line { saved[share.key]?.thread?.line = line.readBack }
+        let center = cloudJournalCenter
+        guard !center.leads.consents.isEmpty else { return nil }
+        return center.leads.consents.mapValues { consent in
+            guard var thread = consent.thread else { return consent }
+            if let line = cloudJournal(thread.line.key)?.line { thread.line = line.readBack }
+            // A delivery under way stands as refused until its paste.
+            if let box = center.mail[thread.line.key] { thread.receipt = box.busy && box.receipt?.state == .refused ? nil : box.receipt }
+            var saved = consent
+            saved.thread = thread
+            return saved
         }
     }
 
@@ -384,7 +397,8 @@ extension NiruxShellView {
             if shares.capabilities[consent.server].map({ !$0.offersLeadConversation(for: agent) }) == true {
                 return "This server no longer supports \(agent.name) Lead threads. Update Nirux Cloud."
             }
-            return shares.setbacks[space]?.problem ?? "Reconnecting…"
+            return cloudProblem(on: consent.server, token: cloudJournalCenter.tokens[consent.server]?.answer)
+                ?? shares.setbacks[space]?.problem ?? "Reconnecting…"
         } catch { return error.reason }
     }
 
