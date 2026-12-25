@@ -37,21 +37,21 @@ extension NiruxShellView {
         guard !column.isRestartingShell, column.deferredAgent == nil, column.relaunchingLeadSessionID == nil,
               let pty = column.pty, !pty.hasExited, let front = pty.foregroundProcess(snapshot: snapshot),
               front.instance.startedAt > 0, snapshot.contains(front.instance), snapshot.hasExecuted(front.instance.pid) else {
-            throw LeadUnavailable(reason: "The Lead isn’t running in the foreground yet. Open it on this Mac and try again.")
+            throw LeadUnavailable(reason: "The Lead isn’t running in the foreground yet. Open it on this Mac.")
         }
         guard let cli = front.interactiveAgent, let agent = NiruxCloud.Agent(rawValue: cli.rawValue) else {
             throw LeadUnavailable(reason: "Run Claude, Codex or Antigravity in the Lead terminal to share its thread.")
         }
         guard let session = conversation(of: column, foreground: front), UUID(uuidString: session) != nil else {
-            throw LeadUnavailable(reason: "Nirux hasn’t identified this \(agent.name) conversation yet. Finish a turn on the Mac and try again.")
+            throw LeadUnavailable(reason: "Nirux hasn’t identified this \(agent.name) conversation yet. Finish a turn on the Mac.")
         }
         if agent == .agy, pty.programStatus(of: front) == nil, pty.agyTurn?.process != front.instance {
-            throw LeadUnavailable(reason: "Antigravity hasn’t reported its status yet. Finish a turn on the Mac and try again.")
+            throw LeadUnavailable(reason: "Antigravity hasn’t reported its status yet. Finish a turn on the Mac.")
         }
         guard !agentSessionHolders(snapshot: snapshot).contains(where: {
             $0.columnID != column.id && AgentSessionHolder.mentions(session, in: $0.liveText)
         }) else {
-            throw LeadUnavailable(reason: "This conversation is open in another terminal. Close the other session and try again.")
+            throw LeadUnavailable(reason: "This conversation is open in another terminal. Close the other session.")
         }
         return LeadDestination(workspace: lead.id, space: space, worker: worker, agent: agent, session: session, process: front.instance)
     }
@@ -74,7 +74,9 @@ extension NiruxShellView {
         alert.informativeText = """
             \(CloudSettingsPane.name(server)) stores the space, Lead agent and status, new final replies and questions, and this iPhone’s messages, answers and photos. Only this pairing can open the thread. The Lead keeps its permissions to direct tasks.
 
-            Replies may contain sensitive details. Mac prompts, terminal history, tool activity and past messages stay here. Stopping sharing blocks new delivery here immediately. Server access ends when the change arrives. Sent messages can’t be recalled.
+            Sharing stays on until you turn it off here, even after Nirux or the Lead restarts or the Lead changes conversation.
+
+            Replies may contain sensitive details. Mac prompts, terminal history, tool activity and past messages stay here. Turning sharing off blocks new delivery here immediately. Server access ends when the change arrives. Sent messages can’t be recalled.
             """
         alert.accessoryView = picker
         alert.addButton(withTitle: "Cancel")

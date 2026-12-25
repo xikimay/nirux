@@ -163,7 +163,7 @@ extension NiruxShellView {
                     do {
                         _ = try await client.journal(id, after: journal.line.runner?.seen ?? 0)
                     } catch NiruxCloudClient.Failure.answered(let readStatus, _) where [403, 404, 409].contains(readStatus) {
-                        if task.cloudJournal?.line.key == line { stopSharingLead(in: task.profileID) }
+                        if task.cloudJournal?.line.key == line { replaceLeadThread(in: task.profileID) }
                     } catch {
                         box.next = Date().addingTimeInterval(min(10, center.retryDelay))
                     }
@@ -249,6 +249,14 @@ extension NiruxShellView {
             let (state, reason) = await stopTurn(turn, in: task, journal: journal, binding: binding)
             box.stopped = .init(stop.id, state, reason)
             return
+        }
+        if task.isLead {
+            guard let share = leadShare(task, journal: journal) else { return }
+            if let late = mail.head, share.outdated.contains(late.id) {
+                if try await client.takeDirect(late, in: id, line: line) { box.receipt = .init(late.id, .refused) }
+                return
+            }
+            leadFollowsItsConversation(share)
         }
         guard holding == nil, let message = mail.head else {
             if mode != .send { box.next = Date().addingTimeInterval(10) }

@@ -582,6 +582,7 @@ extension NiruxApp {
         guard Persistence.updateSettings(liveLayout: shell?.persistedState(), {
             $0.cloudServer = server?.absoluteString
             $0.liveScreenConsent = nil
+            $0.leadShares = nil
         }) else { return false }
         if let center = shell?.cloudJournalCenter {
             shell?.screenAccess.select(nil)
