@@ -268,6 +268,8 @@ struct ThreadView: View {
                 tool: tool, summary: summary, allowed: allowed,
                 request: open.map { TaskRequest(task: task, wait: $0, visit: visit) }, list: list, review: review
             )
+        case .stayed(_, let reason):
+            Label("The session couldn’t go back to the Mac: \(reason)", systemImage: "exclamationmark.triangle").font(.footnote)
         }
     }
 }

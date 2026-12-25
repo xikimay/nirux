@@ -403,10 +403,10 @@ extension NiruxShellView {
                 } else if online.restoreTarget == nil {
                     guard try await Self.detached({ try CloudSnapshot.isUnchanged(since: original, in: cwd) }) else { throw CloudSnapshot.changedHere }
                 }
-                try await client.request(id, side: .mac)
+                let asked = try await client.request(id, side: .mac)
                 task.cloudTask?.returning = true
                 saveState()
-                let held = try await waitForHandBack(task, id: id, client: client)
+                let held = try await waitForHandBack(task, id: id, asked: asked, client: client)
                 step(task, "bringing back its conversation and files")
                 guard let session = try await client.session(id, side: .mac, asCopy: online.departure != nil) else {
                     throw CloudTask.Failure("The server holds no conversation for this task.")
@@ -472,7 +472,8 @@ extension NiruxShellView {
     /// Waits until the server hands the task over, saying on the row what
     /// its runner does meanwhile; past `CloudReturnWait`'s bounds it gives
     /// up and says why (asking again is safe).
-    private func waitForHandBack(_ task: WorkspaceState, id: String, client: NiruxCloudClient) async throws -> NiruxCloud.TaskSummary {
+    /// `asked`: the journal entry that asked for it.
+    private func waitForHandBack(_ task: WorkspaceState, id: String, asked: Int, client: NiruxCloudClient) async throws -> NiruxCloud.TaskSummary {
         let start = Date()
         var seen: (status: String?, since: Date)?
         while true {
@@ -481,6 +482,10 @@ extension NiruxShellView {
             }
             cloudStatuses[id] = held
             if held.owner == .mac { return held }
+            guard held.wanted == .mac else {
+                let reasons = try await client.wholeJournal(id, after: asked).compactMap { if case .handBackFailed(let reason) = $0.data { reason } else { nil } }
+                throw CloudTask.Failure(reasons.last ?? "It was asked to stay on the server meanwhile.")
+            }
             let now = Date()
             if seen == nil || seen?.status != held.status { seen = (held.status, now) }
             let unchanged = now.timeIntervalSince(seen?.since ?? now)

@@ -263,6 +263,8 @@ If a move fails, the row and the terminal say why, and offer what is safe now:
 
 Resume Here waits while the server's Claude ends its turn, up to 10 minutes. It stops waiting sooner and says why when the server's status stays put: still idle after 2 minutes (its runner may not be running), waiting for an answer (answer it in the server's page), or stopped without handing the task back after 5 minutes (the server may have refused the hand-back). With a server that gives no status, it says after 10 minutes that where the task stands is unknown. Asking again is always safe.
 
+If the server tries to give the task back and can't, Resume Here stops waiting and shows the server's reason on the row, with **Retry**. The task goes on there, and its thread on the iPhone shows the reason too. An older server gives no reason: the limits above apply.
+
 ### Coming back
 
 Resume Here asks the server for the task back, waits while its Claude stops there, checks the returned session and prepares its files. Git reads the `.git` the server sends only as objects to copy, after its own checks, and its HEAD: none of its config, hooks or other files run or reach your repository. The commits made online land on your branch; what wasn't committed online comes back uncommitted, untracked files untracked. If history was rewritten online, your branch stays where it was, the files still come back, and the online commits stay under `refs/nirux/cloud/returned/<session>`. Memory notes come back only where they changed online. If a note also changed here meanwhile, yours stays, and the server's copy is written beside it with `.from-nirux-cloud` added to its name.
@@ -271,11 +273,9 @@ If the branch, index or worktree changed here while the task was online, Nirux l
 
 ## Server
 
-The direct transfer needs a nirux-cloud server that keeps a folder task's archive across hand-overs (nirux-cloud de8d460, #13, or later). Its runner unpacks the folder as it came and packs the whole folder back, `.git` included. Known gaps on the server's side, to fix there:
+The direct transfer needs a nirux-cloud server that keeps a folder task's archive across hand-overs (nirux-cloud de8d460, #13, or later). Its runner unpacks the folder as it came and packs the whole folder back, `.git` included. From nirux-cloud b70ed38 on, it leaves out what git ignores, and a hand-back that fails is written in the task's journal with its reason (`handover.failed`).
 
-- The runner packs everything when it hands a task back, including what git ignores (`node_modules`, build output): past the archive limit, the hand-back fails and the task stays on the server. It should leave out what git ignores and keep tracked edits.
-- A hand-back that fails leaves no trace a client can read: the runner should journal it (`handover.failed`, with its reason).
-- Before raising the archive limit, measure the encoded request and answer sizes against Cloudflare's 100 MB.
+Before raising the archive limit, measure the encoded request and answer sizes against Cloudflare's 100 MB.
 
 ## Disconnect
 

@@ -94,11 +94,13 @@ extension NiruxCloud {
         case run(seq: Int, steps: [Step], skipped: Int)
         /// `allowed`: the answer the agent got, once it has one.
         case asked(seq: Int, wait: String, tool: String, summary: String, allowed: Bool?)
+        /// The session couldn't go back to its Mac.
+        case stayed(seq: Int, reason: String)
 
         /// The number of its first entry.
         public var id: Int {
             switch self {
-            case .said(let seq, _, _, _), .run(let seq, _, _), .asked(let seq, _, _, _, _): seq
+            case .said(let seq, _, _, _), .run(let seq, _, _), .asked(let seq, _, _, _, _), .stayed(let seq, _): seq
             }
         }
 
@@ -123,6 +125,7 @@ extension NiruxCloud {
                     }
                 case .permissionRequested(let wait, let tool, let summary):
                     moments.append(.asked(seq: entry.seq, wait: wait, tool: tool, summary: summary, allowed: got[wait]))
+                case .handBackFailed(let reason): moments.append(.stayed(seq: entry.seq, reason: reason))
                 default: break
                 }
             }

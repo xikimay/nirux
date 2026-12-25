@@ -401,6 +401,7 @@
 "Your Mac left a newer copy. Try again to go on from it." = "Ton Mac a laissé une copie plus récente. Réessaie pour repartir d’elle.";
 "Continue on %@" = "Reprendre sur %@";
 "Continue on…" = "Reprendre sur…";
+"The session couldn’t go back to the Mac: %@" = "La session n’a pas pu revenir sur le Mac : %@";
 "Messages waiting for your Mac go along. On your Mac, Resume Here brings the session back." = "Les messages qui attendent ton Mac partent avec. Sur ton Mac, Resume Here ramène la session.";
 
 "Cancel" = "Annuler";

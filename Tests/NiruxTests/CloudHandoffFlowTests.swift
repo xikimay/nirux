@@ -86,6 +86,28 @@ final class CloudHandoffFlowTests: XCTestCase {
         }
     }
 
+    /// The task goes on there, the row says the last reason, and asking again brings it back.
+    func testATaskTheServerCantGiveBackSaysWhy() throws {
+        try withClaudeTask { harness, task, cloud, _, worker in
+            let shell = harness.shell
+            shell.sendOnline(task)
+            harness.waitUntil("the task online") { task.cloudTask?.id != nil && shell.cloudMoves[task.id] == nil }
+            for reason in ["its files are over 24 MB packed.", "the server refused it."] {
+                cloud.stays = reason
+                shell.resumeHere(task)
+                harness.waitUntil("the server's reason") { shell.cloudMoves[task.id] == nil }
+                XCTAssertEqual(shell.cloudLine(task)?.text, "Couldn’t come back · " + reason)
+                XCTAssertEqual(shell.cloudLine(task)?.action, "Retry")
+                XCTAssertEqual(shell.toast?.message, "Couldn’t bring the task back: " + reason)
+            }
+            XCTAssertEqual(harness.terminalRestarts.count, 1, "Claude starts nowhere here")
+            cloud.stays = nil
+            harness.restartedAgent = worker.command(named: "claude")
+            shell.resumeHere(task)
+            harness.waitUntil("the task back") { task.cloudTask == nil }
+        }
+    }
+
     func testAMoveIsRefusedWhileClaudeWorksOrTheServerIsOut() throws {
         try withClaudeTask { harness, task, cloud, _, _ in
             let column = try XCTUnwrap(task.columns.first)
@@ -542,6 +564,8 @@ private final class FakeCloud {
     /// The next conversation sent back is lost on the way.
     var loseSessionOnce = false
     var holdsOn = false
+    /// Why its runner can't give a task back.
+    var stays: String?
     typealias Written = (type: String, data: [String: Any])
     /// What its runner wrote in a task's journal after the session, oldest first.
     var written: [Written] = []
@@ -589,8 +613,10 @@ private final class FakeCloud {
             requestedIDs.append(id)
             requests += 1
             tasks[id]?.wanted = "mac"
+            let asked = 3 + written.count
+            written.append(("owner.requested", ["side": "mac"]))
             settle(id)
-            return try reply(["seq": requests])
+            return try reply(["seq": asked])
         }
         guard method == "GET", parts[2] == "session", let task = tasks[id], task.owner == "mac" else {
             return try reply(["error": "not the owner"], status: 409)
@@ -605,6 +631,10 @@ private final class FakeCloud {
     /// The runner stops the agent and hands the task over once asked.
     private func settle(_ id: String) {
         guard !holdsOn, var task = tasks[id], task.wanted == "mac", task.owner == "cloud" else { return }
+        if let stays {
+            tasks[id]?.wanted = "cloud"
+            return written.append(("handover.failed", ["reason": stays]))
+        }
         handBack?(&task.session)
         task.owner = "mac"
         tasks[id] = task
