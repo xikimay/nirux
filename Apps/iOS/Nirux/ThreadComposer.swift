@@ -114,7 +114,8 @@ struct ThreadComposer<Picker: View>: View {
 
     @ViewBuilder private var feedback: some View {
         let photoProblem = photos.missing.isEmpty ? photos.preparation.failure : String(localized: "This draft has missing photos.")
-        let unavailable = state.available || state.dialogOnMac || state.input == .readOnly ? nil : String(localized: "This destination is no longer available.")
+        let unavailable = state.available || state.dialogOnMac || state.input == .readOnly ? nil
+            : state.closing?.reason ?? String(localized: "This destination is no longer available.")
         let reason = notice ?? (leadReadOnly && state.input != .readOnly ? ReplyAvailability.readOnly.notice : unavailable)
         if let message = reason ?? photoProblem ?? note {
             Button { showingProblem = true } label: {
@@ -156,6 +157,13 @@ struct ThreadComposer<Picker: View>: View {
                     notice("Read-only for now", detail: "Check the Lead on your Mac.", compact: "Read-only")
                 case _ where state.dialogOnMac:
                     notice("Waiting for you on your Mac", detail: "Answer in the agent’s terminal.", compact: "Answer on your Mac")
+                case _ where state.closing == .goingBack:
+                    notice("Going back to your Mac", detail: "\(ThreadState.Closing.goingBack.reason)", compact: "Going back to your Mac")
+                case _ where state.closing == .over:
+                    notice(
+                        state.activity == .stopped ? "Session stopped" : "Stop requested…",
+                        detail: "\(ThreadState.Closing.over.reason)", compact: "Takes no more messages"
+                    )
                 case .received:
                     notice("Answer received", detail: "Waiting for the agent to read it.", compact: "Answer received")
                 case .stopped:

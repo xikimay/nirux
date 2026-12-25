@@ -13,6 +13,8 @@ extension NiruxCloud {
         public let current: [Wait]
         public let question: Wait?
         public let mayHaveLocalDialog: Bool
+        /// Whether a Stop was asked since the session last moved, or tried to.
+        public let isStopAsked: Bool
 
         /// Only the Mac can answer what the agent asks now. The Mac says `idle` when Antigravity's turn
         /// ends, so its `needsYou` without a wait is a dialog; Claude's and Codex's can be a turn's end.
@@ -31,6 +33,7 @@ extension NiruxCloud {
             var said: String?
             var latest: String?
             var localDialog = true
+            var stopAsked = false
             var direct: Set<UUID> = []
             var steps: [Step] = []
             var waits: [String: Wait] = [:]
@@ -47,6 +50,9 @@ extension NiruxCloud {
                     latest = nil
                     said = nil
                     localDialog = false
+                    if entry.data == .unread("stop.requested") { stopAsked = true }
+                case .unread("owner.requested"), .unread("owner.changed"), .handBackFailed:
+                    stopAsked = false
                 case .status("needs-you"):
                     localDialog = true
                 case .direct(let message):
@@ -72,6 +78,7 @@ extension NiruxCloud {
                 }
             }
             mayHaveLocalDialog = localDialog && waits.isEmpty
+            isStopAsked = stopAsked
             self.steps = steps
             self.waits = waits.values.sorted { $0.opened < $1.opened }
             current = self.waits.filter {

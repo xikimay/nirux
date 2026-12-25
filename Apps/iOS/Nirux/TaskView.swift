@@ -57,11 +57,12 @@ struct TaskView: View {
     private var leadReadOnly: Bool { task.requiresLeadAccess && list.destination(task.id) == nil }
 
     private var state: ThreadState {
-        ThreadState(
-            owner: task.owner, status: live.status ?? TaskList.status(task), waits: task.requiresLeadAccess
+        let status = live.status ?? TaskList.status(task)
+        return ThreadState(
+            owner: task.owner, status: status, waits: task.requiresLeadAccess
                 ? live.digest.current.filter { ($0 == live.digest.question && list.destination(task.id) != nil) || $0.answered } : live.digest.current,
             target: list.destination(task.id), selection: selection, dialogOnMac: live.hasTerminalDialog(in: list),
-            isAway: list.isAway(task), suggests: { list.suggests($0, in: task) }
+            isAway: list.isAway(task), closing: task.closing(live.digest, status: status), suggests: { list.suggests($0, in: task) }
         ) {
             list.isAnswered($0, in: task)
         }
@@ -110,6 +111,9 @@ struct TaskView: View {
             selection = old.input.kept(by: new.owner) { !saved.text(task.id, wait: $0).isEmpty || !saved.pictures(task.id, wait: $0).isEmpty }
         }
         .task(id: live.workSequence) { await readTurn() }
+        .task(id: live.moveSequence) {
+            if live.moveSequence != nil { await Task { await list.load() }.value }
+        }
         .navigationTitle(task.space?.name ?? task.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.visible, for: .navigationBar)
@@ -240,7 +244,7 @@ struct TaskView: View {
                     }
                 }
             } message: {
-                Text("Stops the agent now. You can message it later.")
+                Text(task.stopWarning)
             }
     }
 

@@ -741,6 +741,30 @@ final class PhoneTaskListTests: XCTestCase {
         XCTAssertEqual(calls, 0)
     }
 
+    func testNothingIsSentOnceTheSessionIsAskedBackOrStopped() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let list = try list()
+        defer { list.notes.finishSaving() }
+        func row(_ wanted: String, _ status: String) -> String {
+            #"{"id":"b","title":"b","owner":"cloud","wanted":"\#(wanted)","agent":"claude","status":"\#(status)"}"#
+        }
+        await server.list(.rows([row("cloud", "idle")]))
+        await server.serve(["b": #"[{"seq":1,"type":"message","data":{"from":"agent","text":"Quel papier ?"}},{"seq":2,"type":"wait.opened","data":{"wait":"q"}}]"#])
+        await list.load()
+        let task = try XCTUnwrap(list.tasks.first)
+        let question = try XCTUnwrap(list.waits(task).first)
+        for (wanted, status, closing) in [("mac", "idle", ThreadState.Closing.goingBack), ("cloud", "stopped", .over)] {
+            await server.list(.rows([row(wanted, status)]))
+            await list.load()
+            for target: TaskList.ReplyTarget in [.message, .wait(question)] {
+                let failure = await list.reply("Mat", pictures: [], to: task, target: target) { [question] }
+                XCTAssertEqual(failure, closing.reason)
+            }
+        }
+        let sent = await server.commands
+        XCTAssertEqual(sent, 0)
+    }
+
     func testOpenSheetOnlyEnablesTheOriginalReadableQuestion() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let list = try list()

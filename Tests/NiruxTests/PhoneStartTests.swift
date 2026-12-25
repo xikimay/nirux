@@ -229,6 +229,18 @@ final class PhoneStartTests: XCTestCase {
         XCTAssertEqual(thread.activity, .stopped, "its journal is newer than the list")
     }
 
+    func testAStopPromisesALaterMessageOnlyOnAMachineThatTakesOne() async throws {
+        let list = try await ready()
+        for (capability, promises) in [("", false), (#","machineStopV1":true"#, true)] {
+            await server.set {
+                $0.listing = #"{"tasks":[{"id":"t","title":"Invoices","owner":"cloud","wanted":"cloud","status":"working","#
+                    + #""machine":{"id":"m1","name":"box","active":true\#(capability)} }],"agents":[]}"#
+            }
+            await list.load()
+            XCTAssertEqual(try XCTUnwrap(list.tasks.first).stopWarning.contains("You can message it later"), promises)
+        }
+    }
+
     func testAMachineThatRefusesSaysWhyAndKeepsTheWords() async throws {
         await server.set { $0.hasMachine = true; $0.active = false; $0.refusal = "Its agent isn’t ready." }
         let list = try await ready()
