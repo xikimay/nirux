@@ -154,12 +154,16 @@ final class CloudConversationTests: XCTestCase {
         task = try settingAside()
         XCTAssertNotEqual(task.sessionID, twice, "a machine that added nothing brings back the same words")
         XCTAssertEqual(task.departure?.aside, CloudAside(conversations: [twice], agent: .codex))
-        try prepared().apply()
+        let again = try prepared()
+        try again.apply()
         XCTAssertEqual(try texts().count, 4)
         let now = try XCTUnwrap(rollouts().first { $0.lastPathComponent.contains(task.sessionID) })
         try Data((String(contentsOf: now, encoding: .utf8) + message("Then")).utf8).write(to: now)
         XCTAssertEqual(try settingAside().sessionID, task.sessionID, "tried again, once it was opened")
         XCTAssertNoThrow(try prepared())
+        task = try departed(from: again.left)
+        task = try settingAside()
+        XCTAssertEqual(try rollouts().filter { $0.lastPathComponent.contains(task.sessionID) }, [], "a third time")
     }
 
     func testAnArchivedThreadIsFoundThenLeftAlone() throws {

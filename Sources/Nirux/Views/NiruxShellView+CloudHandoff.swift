@@ -869,9 +869,9 @@ extension NiruxShellView {
     }
 
     private func restartOwnedTask(_ task: WorkspaceState, online: CloudTask, column: ColumnState, uuid: String) async throws -> Bool {
-        let resumed = await resumeLocally(
-            task, agent: online.agent, column: column, uuid: uuid, sessionID: online.sessionID, after: online.departure?.left.local
-        )
+        // Why: a conversation this Mac already had, as when the server lost the session, goes on from no other.
+        let previous = online.departure.flatMap { $0.conversation == online.sessionID ? nil : $0.left.local }
+        let resumed = await resumeLocally(task, agent: online.agent, column: column, uuid: uuid, sessionID: online.sessionID, after: previous)
         guard resumed else { return false }
         // Clear ownership and retain the deletion lease in the same durable write.
         if let cleanup = CloudBranchCleanup(task: online, cwd: task.cwd), !pendingCloudCleanups.contains(cleanup) {

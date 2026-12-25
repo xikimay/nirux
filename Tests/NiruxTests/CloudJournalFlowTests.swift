@@ -2643,12 +2643,16 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
                 XCTAssertEqual(shell.cloudLine(task)?.action, "Restart \(agent.name)", task.cloudTask?.failure ?? "")
                 XCTAssertEqual(task.cloudTask?.sessionID, id, "the one this Mac has")
 
-                task.cloudTask?.departure?.aside = CloudAside(conversations: [id], agent: agent)
-                harness.restartedAgent = worker.command(named: agent.rawValue, arguments: [agent == .agy ? "--conversation" : "resume", id])
+                let other = UUID().uuidString.lowercased()
+                task.cloudTask?.sessionID = other
+                task.cloudTask?.departure?.conversation = other
+                task.cloudTask?.departure?.aside = CloudAside(conversations: [other], agent: agent)
+                harness.restartedAgent = worker.command(named: agent.rawValue, arguments: [agent == .agy ? "--conversation" : "resume", other])
                 shell.resumeHere(task)
                 harness.waitUntil("the session here") { shell.cloudMoves[task.id] == nil }
                 XCTAssertNil(task.cloudTask, task.cloudTask?.failure ?? "")
                 XCTAssertNil(shell.cloudAsideLine(task), "nothing but the one that runs")
+                XCTAssertEqual(task.wake?.callerThread, .session(id), "it isn’t the thread that asked")
             }
         }
     }
