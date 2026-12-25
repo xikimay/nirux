@@ -464,7 +464,7 @@ extension NiruxShellView {
                 if let departure = online.departure, Self.isGone(error) {
                     // Why: this Mac has all it needs to go on, as a session the server doesn't know.
                     task.cloudTask?.phase = .local
-                    task.cloudTask?.sessionID = departure.conversation ?? online.sessionID
+                    task.cloudTask?.sessionID = departure.conversation ?? departure.left.local
                     task.cloudJournal = nil
                 }
                 saveState()

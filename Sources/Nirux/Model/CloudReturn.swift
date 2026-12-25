@@ -41,7 +41,9 @@ struct CloudReturn: Sendable {
         requireReplaceable = {
             guard let departure else { return }
             try kept.requireClosed(id)
-            let said = try kept.setAside(id, since: [departure.left.held, held], alsoIn: departure.folder).filter { $0 != id }
+            let said = try Set([id, departure.left.local(of: session.id)]).flatMap {
+                try kept.setAside($0, since: [departure.left.held, held], alsoIn: departure.folder)
+            }.filter { $0 != id }
             guard try kept.id(of: session, over: id) == id, said.allSatisfy(departure.aside.conversations.contains) else { throw Self.saidMore }
         }
         switch online.transport {

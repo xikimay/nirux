@@ -2620,10 +2620,19 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
                 shell.resumeHere(task)
                 XCTAssertTrue(try XCTUnwrap(harness.alertDetails.last).contains("\(resume) \(aside)"))
 
+                harness.restartedAgent = ":"
                 cloud.copies = (3, "machine", "cloud")
                 shell.hearDeparture(of: try XCTUnwrap(task.cloudJournal?.line.key))
                 sync(harness, until: "it left again") { task.cloudTask?.departure != nil && shell.cloudMoves[task.id] == nil }
                 XCTAssertEqual(task.cloudTask?.sessionID, id, "the one it was here")
+
+                task.cloudTask?.sessionID = UUID().uuidString.lowercased() // never written here
+                task.cloudTask?.departure?.conversation = nil
+                cloud.taskDeleted = true
+                shell.resumeHere(task)
+                harness.waitUntil("the server’s answer") { shell.cloudMoves[task.id] == nil }
+                XCTAssertEqual(shell.cloudLine(task)?.action, "Restart \(agent.name)", task.cloudTask?.failure ?? "")
+                XCTAssertEqual(task.cloudTask?.sessionID, id, "the one this Mac has")
             }
         }
     }

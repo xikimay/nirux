@@ -42,7 +42,7 @@ extension CloudTask {
     ) throws -> CloudTask {
         guard let departure else { return self }
         let kept = CloudConversation(agent: agent, cwd: cwd, home: home, environment: environment), left = departure.left
-        let here = session.id == left.held.session ? left.local : session.id, id = try kept.id(of: session, over: here)
+        let here = left.local(of: session.id), id = try kept.id(of: session, over: here)
         let said = try kept.setAside(here, since: [left.held, kept.held(session)], alsoIn: departure.folder)
         let another = departure.conversation.flatMap { $0 == here ? nil : $0 }
         var task = self

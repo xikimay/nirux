@@ -86,15 +86,23 @@ final class CloudConversationTests: XCTestCase {
             CloudTask(id: "task_7", server: try XCTUnwrap(URL(string: "https://nirux.example.com")), sessionID: left.local, branch: nil,
                       taken: left.code, memorySent: [:], copiedAgent: .codex, departure: .init(left: left, conversation: left.local))
         }
-        var theirs = returned("Here", "On the machine"), task = try departed(from: .init(
-            held: .init(session: session, transcript: Data(copied.utf8)),
-            code: .init(commit: nil, head: nil, content: try CloudSnapshot.digest(of: url)), notes: [:]
-        ))
+        let left = CloudCopy.Left(held: .init(session: session, transcript: Data(copied.utf8)),
+                                  code: .init(commit: nil, head: nil, content: try CloudSnapshot.digest(of: url)), notes: [:])
+        var theirs = returned("Here", "On the machine"), task = try departed(from: left)
         func settingAside() throws -> CloudTask { try task.settingAside(for: theirs, number: 2, title: "", cwd: folder, home: home, environment: [:]) }
         func prepared() throws -> CloudReturn { try CloudReturn(session: theirs, online: task, cwd: folder, home: home, environment: [:]) }
         func texts() throws -> [String] { try rollouts().map { try String(contentsOf: $0, encoding: .utf8) } }
         try install(copied, codex)
-        let file = try XCTUnwrap(rollouts().first)
+        let file = try XCTUnwrap(rollouts().first), wordless = copied + #"{"type":"turn_context","payload":{}}"# + "\n"
+        try Data(wordless.utf8).write(to: file)
+        task = try settingAside()
+        XCTAssertNotEqual(task.sessionID, session)
+        XCTAssertEqual(task.departure?.aside, CloudAside())
+        try Data((wordless + message("Since")).utf8).write(to: file)
+        XCTAssertThrowsError(try prepared(), "in the one that stays") { XCTAssertTrue($0.localizedDescription.hasPrefix("More was said here"), $0.localizedDescription) }
+
+        try Data(copied.utf8).write(to: file)
+        task = try departed(from: left)
         task = try settingAside()
         XCTAssertEqual(task.departure?.aside, CloudAside())
 
