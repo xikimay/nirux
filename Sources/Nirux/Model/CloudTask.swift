@@ -7,7 +7,7 @@ struct CloudTask: Codable, Equatable {
     /// Its id on the server.
     var id: String?
     let server: URL
-    /// The Claude conversation it took along.
+    /// The conversation it took along.
     var sessionID: String
     /// The hidden branch on origin holding its code, when it went that way.
     let branch: String?
@@ -23,6 +23,9 @@ struct CloudTask: Codable, Equatable {
     var repositoryURL: String?
     /// Why its last move failed, until the next one starts.
     var failure: String?
+    /// Nil in the record of a task sent online: Claude's, always.
+    var copiedAgent: CodingAgent?
+    var agent: CodingAgent { copiedAgent ?? .claude }
 
     /// For a session a machine went on with, from the copy this Mac left.
     struct Departure: Codable, Equatable {
@@ -112,10 +115,11 @@ extension CloudTask {
     struct Write: Sendable {
         let url: URL
         let data: Data
+        var put: @Sendable (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }
 
         func install() throws {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: url, options: .atomic)
+            try put(data, url)
         }
     }
 

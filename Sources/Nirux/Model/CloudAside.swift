@@ -8,12 +8,28 @@ struct CloudAside: Codable, Equatable, Sendable {
     var code: [String] = []
     /// The conversations that hold its words.
     var conversations: [String] = []
+    /// The agent of each that isn't Claude's.
+    var agents: [String: CodingAgent]?
+
+    init(code: [String] = [], conversations: [String] = [], agent: CodingAgent = .claude) {
+        (self.code, self.conversations) = (code, conversations)
+        agents = agent == .claude || conversations.isEmpty ? nil : Dictionary(conversations.map { ($0, agent) }) { first, _ in first }
+    }
 
     var isEmpty: Bool { self == CloudAside() }
 
     mutating func add(_ other: CloudAside) {
         for name in other.code where !code.contains(name) { code.append(name) }
         for id in other.conversations where !conversations.contains(id) { conversations.append(id) }
+        if let theirs = other.agents { agents = (agents ?? [:]).merging(theirs) { $1 } }
+    }
+
+    /// What opens each conversation.
+    var commands: [String] {
+        conversations.map { id in
+            let agent = agents?[id] ?? .claude
+            return [agent.rawValue, agent.resumeArgument, id].compactMap(\.self).joined(separator: " ")
+        }
     }
 }
 
@@ -29,14 +45,12 @@ extension CloudTask {
             : CloudAside.repository(cwd, since: left.code, known: taken.content, title: title)
         // Why: a copy whose answer was lost may have held another conversation.
         let held = left.held.session == session ? left.held : CloudCopy.Held(session: session, transcript: Data())
-        let folder = Self.claudeProjectFolder(cwd: cwd, home: home)
-        // Why: one kept elsewhere may be in the task's own folder too, where the machine's takes its place.
-        let said = try [departure.folder, folder.path].map { try $0.flatMap { try CloudAside.conversation(in: URL(fileURLWithPath: $0), since: held, to: folder) } }
+        let said = try CloudConversation(agent: agent, cwd: cwd, home: home).setAside(since: held, alsoIn: departure.folder)
         let another = departure.conversation.flatMap { $0 == session ? nil : $0 }
         var task = self
         (task.sessionID, task.taken, task.restoreTarget) = (session, now, nil)
         task.departure?.returning = number
-        task.departure?.aside.add(CloudAside(code: [code].compactMap { $0 }, conversations: (said + [another]).compactMap { $0 }))
+        task.departure?.aside.add(CloudAside(code: [code].compactMap { $0 }, conversations: said + [another].compactMap { $0 }, agent: agent))
         return task
     }
 
@@ -110,13 +124,9 @@ extension CloudAside {
         let transcript = source.appendingPathComponent(held.session + ".jsonl")
         guard FileManager.default.fileExists(atPath: transcript.path) else { return nil }
         let said = try Data(contentsOf: transcript)
-        let goesOn = said.count >= held.bytes && CloudCopy.Held(session: held.session, transcript: said.prefix(held.bytes)) == held
-        var isSaid = false
-        said.dropFirst(goesOn ? held.bytes : 0).forEachLine { line in
-            guard !isSaid, let object = line.withUnsafeBytes(TranscriptSearch.object) else { return }
-            isSaid = TranscriptSearch.message(in: object) != nil || object["type"] as? String == "assistant" && !TranscriptSearch.isAside(object)
-        }
-        guard isSaid else { return nil }
+        guard holds(added(to: said, since: held), where: {
+            TranscriptSearch.message(in: $0) != nil || $0["type"] as? String == "assistant" && !TranscriptSearch.isAside($0)
+        }) else { return nil }
         let id = UUID(naming: said).uuidString.lowercased()
         // Why: the files its lines name stay in the folder of the session they come from.
         func field(_ session: String) -> String { #""sessionId":"\#(session)""# }
@@ -127,7 +137,25 @@ extension CloudAside {
     }
 }
 
-private extension UUID {
+extension CloudAside {
+    /// What `said` holds past `held`; all of it when it doesn't start with that.
+    static func added(to said: Data, since held: CloudCopy.Held) -> Data {
+        let goesOn = said.count >= held.bytes && CloudCopy.Held(session: held.session, transcript: said.prefix(held.bytes)) == held
+        return said.dropFirst(goesOn ? held.bytes : 0)
+    }
+
+    static func holds(_ lines: Data, where isSaid: ([String: Any]) -> Bool) -> Bool {
+        var found = false
+        lines.forEachLine { line in
+            guard !found, let object = line.withUnsafeBytes(TranscriptSearch.object) else { return }
+            found = isSaid(object)
+        }
+        return found
+    }
+}
+
+extension UUID {
+    /// The same for the same `data`.
     init(naming data: Data) {
         var bytes = Array(SHA256.hash(data: data).prefix(16))
         (bytes[6], bytes[8]) = (bytes[6] & 0x0F | 0x80, bytes[8] & 0x3F | 0x80)

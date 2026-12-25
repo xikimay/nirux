@@ -9,7 +9,8 @@ struct CloudCopy: Equatable, Sendable {
     struct Held: Codable, Hashable, Sendable {
         let session: String
         let bytes: Int
-        /// Of those bytes: Claude Code only adds to a transcript, unless something else rewrote it.
+        /// Of those bytes: a CLI only adds to a transcript, unless something else rewrote it. Of its steps for Antigravity, whose file
+        /// is rewritten.
         let digest: Data
 
         init(session: String, bytes: Int, digest: Data) { (self.session, self.bytes, self.digest) = (session, bytes, digest) }

@@ -12,7 +12,7 @@ struct AgentConversationFile: Equatable, Sendable {
         case .claude:
             store = ProjectMemory.configDirectory(home: home, environment: environment) + "/projects"
         case .codex:
-            store = environment["CODEX_HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? home + "/.codex"
+            store = Self.codexHome(home: home, environment: environment)
         default: return nil
         }
         self.agent = agent
@@ -34,19 +34,28 @@ struct AgentConversationFile: Equatable, Sendable {
                 return Self.fileNotFound(error) ? false : nil
             }
         }
-        var readable = true
-        for directory in ["sessions", "archived_sessions"] {
-            let root = URL(fileURLWithPath: store).appendingPathComponent(directory)
-            let entries = files.enumerator(at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) { _, error in
-                if !Self.fileNotFound(error) { readable = false }
-                return true
-            }
-            while let file = entries?.nextObject() as? URL {
-                let name = file.lastPathComponent.lowercased()
-                if name.hasPrefix("rollout-"), name.hasSuffix("-" + session + ".jsonl") { return true }
-            }
+        return try? ["sessions", "archived_sessions"].contains {
+            try Self.rollout(of: session, under: URL(fileURLWithPath: store).appendingPathComponent($0)) != nil
         }
-        return readable ? false : nil
+    }
+
+    static func codexHome(home: String, environment: [String: String]) -> String {
+        environment["CODEX_HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? home + "/.codex"
+    }
+
+    /// The file of Codex's thread `session` under `root`; throws when none is found and a folder there can't be read.
+    static func rollout(of session: String, under root: URL) throws -> URL? {
+        var unreadable: Error?
+        let entries = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) { _, error in
+            if !fileNotFound(error) { unreadable = error }
+            return true
+        }
+        while let file = entries?.nextObject() as? URL {
+            let name = file.lastPathComponent.lowercased()
+            if name.hasPrefix("rollout-"), name.hasSuffix("-" + session.lowercased() + ".jsonl") { return file }
+        }
+        if let unreadable { throw unreadable }
+        return nil
     }
 
     private static func fileNotFound(_ error: Error) -> Bool {

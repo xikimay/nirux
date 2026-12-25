@@ -2296,6 +2296,114 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
         }
     }
 
+    /// As above for the two other agents. What tells a session left is Claude's to test.
+    func testACodexOrAntigravitySessionComesBackIntoItsOwnCLI() throws {
+        for (agent, resume) in [(CodingAgent.codex, "codex resume"), (.agy, "agy --conversation")] {
+            let printer = AgentPrinter(folder: try temporaryFolder("nirux-returned")), command = try printer.command(named: agent.rawValue)
+            try withTask(agent, workerCommand: { _ in command }) { harness, task, cloud, worker in
+                let shell = harness.shell, folder = URL(fileURLWithPath: task.cwd), session = UUID().uuidString.lowercased()
+                let kept = CloudConversation(agent: agent, cwd: task.cwd, home: harness.home, environment: [:])
+                func conversation(_ words: String...) throws -> NiruxCloud.Session {
+                    let transcript = try agent == .agy ? ConversationFiles.packed(session, words) : ConversationFiles.rollout(session, words)
+                    return .init(id: session, transcript: transcript, memory: [:], archive: nil)
+                }
+                func say(_ said: NiruxCloud.Session) throws { for write in try kept.writes(said, sent: [:]) { try write.install() } }
+                /// What each conversation here says, the machine's first.
+                @MainActor func words() throws -> [String] {
+                    guard agent == .codex else {
+                        let folder = AgyConversation.folder(home: harness.home)
+                        return try ([session] + task.cloudAside.conversations).map { try ConversationFiles.steps(folder.appendingPathComponent($0 + ".db")).joined(separator: ", ") }
+                    }
+                    let root = URL(fileURLWithPath: harness.home + "/.codex/sessions")
+                    return try ([session] + task.cloudAside.conversations).map { id in
+                        let file = try XCTUnwrap(AgentConversationFile.rollout(of: id, under: root))
+                        return ["Here", "Since", "On the machine"].filter { (try? String(contentsOf: file, encoding: .utf8).contains($0)) == true }.joined(separator: ", ")
+                    }
+                }
+                shell.cloudJournalCenter.retryDelay = 0
+                (cloud.keepsAgyThreads, cloud.copies) = (true, (1, "mac", "mac"))
+                try show(task, true)
+                sync(harness, until: "its thread") { task.cloudJournal?.line.taskID != nil }
+                let copied = try conversation("Here")
+                task.cloudJournal?.copy = .init(number: 1, left: .init(
+                    held: try kept.held(copied), code: .init(commit: nil, head: nil, content: try CloudSnapshot.digest(of: folder)), notes: [:]
+                ))
+                try say(conversation("Here", "Since"))
+
+                let pty = try XCTUnwrap(task.columns.first?.pty), front = try XCTUnwrap(pty.foregroundProcess(snapshot: harness.shownReading()))
+                pty.sendRaw("half a prompt")
+                harness.waitUntil("the draft") { pty.hasPromptDraft }
+                cloud.copies = (2, "machine", "cloud")
+                shell.hearDeparture(of: try XCTUnwrap(task.cloudJournal?.line.key))
+                sync(harness, until: "why it waits") { shell.cloudCopyLine(task)?.detail == "Quit \(agent.name) here: words may be at its prompt" }
+                XCTAssertEqual(harness.terminalRestarts, [])
+                pty.sendRaw("\r")
+                for state in ["working", "idle"] {
+                    try printer.say(AgentPrinter.status("state=\(state)" + (agent == .agy ? ":app=antigravity" : ":app=codex")))
+                    harness.waitUntil("it says \(state)") { pty.programStatus(of: front)?.state.rawValue == state }
+                }
+                sync(harness, until: "it stopped here") { task.cloudTask?.departure != nil && shell.cloudMoves[task.id] == nil }
+                harness.waitUntil("it is gone") { pty.foregroundProcess(snapshot: harness.shownReading())?.name != agent.rawValue }
+                XCTAssertTrue(shell.cloudLine(task)?.explanation?.contains("Its \(agent.name) stopped here") == true)
+                shell.saveState()
+                XCTAssertEqual(Persistence.load()?.workspaces.first { $0.id == task.id }?.cloudTask, task.cloudTask)
+
+                // As in a window that isn't Nirux's.
+                let open = agent == .agy ? AgyConversation.folder(home: harness.home).appendingPathComponent(session + ".db")
+                    : try XCTUnwrap(AgentConversationFile.rollout(of: session, under: URL(fileURLWithPath: harness.home + "/.codex/sessions")))
+                let holder = try ConversationFiles.hold(open)
+                addTeardownBlock { kill(holder, SIGKILL) }
+                shell.resumeHere(task)
+                harness.waitUntil("why it can't come back yet") { shell.cloudMoves[task.id] == nil }
+                let row = shell.cloudLine(task)
+                XCTAssertEqual(row?.headline, "Couldn’t come back")
+                XCTAssertEqual(row?.detail, "\(agent.name) still has this conversation open (process \(holder)). Quit it, then try again.")
+                XCTAssertEqual(cloud.copies?.owner, "cloud", "the session goes on on the server, asked nothing")
+                kill(holder, SIGKILL)
+                harness.waitUntil("it quit") { OpenFiles.holders(of: open.path).isEmpty }
+
+                let machine = try rolloutFolder(), theirs = try conversation("Here", "On the machine")
+                try Data("theirs\n".utf8).write(to: machine.appendingPathComponent("notes.md"))
+                cloud.returned = ["id": session, "transcript": theirs.transcript, "memory": [:],
+                                  "code": ["kind": "folder", "archive": try CloudSnapshot.archive(machine).base64EncodedString()]]
+                harness.restartedAgent = worker.command(named: agent.rawValue)
+                shell.resumeHere(task)
+                harness.waitUntil("the session back") { shell.cloudMoves[task.id] == nil }
+                XCTAssertNil(task.cloudTask, task.cloudTask?.failure ?? "")
+                XCTAssertTrue(try XCTUnwrap(harness.terminalRestarts.last).contains(session))
+                XCTAssertTrue(try XCTUnwrap(harness.terminalRestarts.last).hasPrefix("command \(agent.rawValue) "))
+                XCTAssertEqual(try words(), ["Here, On the machine", "Here, Since"])
+                XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("notes.md"), encoding: .utf8), "theirs\n")
+                XCTAssertEqual(task.cloudJournal?.copy.left?.held, try kept.held(theirs), "the next copy follows the machine's")
+                let aside = try XCTUnwrap(task.cloudAside.conversations.first)
+                shell.resumeHere(task)
+                XCTAssertTrue(try XCTUnwrap(harness.alertDetails.last).contains("\(resume) \(aside)"))
+            }
+        }
+    }
+
+    /// An older CLI than the machine's may refuse the conversation: it ends at once, and its terminal says why.
+    func testACLIThatEndsAtOnceOnceBackSaysSoOnItsRow() throws {
+        try withCopiedTask(direct: true) { harness, task, cloud, _, end in
+            let shell = harness.shell, column = try XCTUnwrap(task.columns.first), session = try XCTUnwrap(column.agentUUID)
+            shell.cloudJournalCenter.copies.server = Self.server
+            try end("one")
+            sync(harness, until: "a copy") { task.cloudJournal?.copy.number == 1 }
+            cloud.copies = (2, "machine", "cloud")
+            try end("two")
+            sync(harness, until: "it stopped here") { task.cloudTask?.departure != nil && shell.cloudMoves[task.id] == nil }
+            let machine = try rolloutFolder()
+            cloud.returned = ["id": session, "transcript": "theirs\n", "memory": [:],
+                              "code": ["kind": "folder", "archive": try CloudSnapshot.archive(machine).base64EncodedString()]]
+            harness.restartedAgent = "echo 'made by a newer version'; false"
+            shell.resumeHere(task)
+            harness.waitUntil("its row says so") { column.shellLaunch?.didNotStart == true }
+            XCTAssertNil(task.cloudTask, "its files and conversation are here")
+            XCTAssertEqual(harness.terminalRestarts.count, 2, "tried once")
+            XCTAssertTrue(try XCTUnwrap(column.shellLaunch?.command).contains(session), "Start again tries the same conversation")
+        }
+    }
+
     func testAPollThatSaysTheSessionLeftTakesNoMessage() throws {
         try withCopiedTask(direct: true) { harness, task, cloud, _, end in
             harness.shell.cloudJournalCenter.copies.server = Self.server
