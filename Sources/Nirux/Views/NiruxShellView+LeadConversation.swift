@@ -64,7 +64,7 @@ final class LeadConversations {
             return line.after(.agent(.said(Self.movedNotice)))
         }
 
-        init(destination: NiruxShellView.LeadDestination, thread: LeadShareConsent.Thread, withdrawal: Withdrawal) {
+        init(destination: NiruxShellView.LeadDestination, thread: LeadShareConsent.SharedThread, withdrawal: Withdrawal) {
             self.destination = destination
             scope = thread.scope
             line = thread.line.key
@@ -248,7 +248,7 @@ extension NiruxShellView {
 
     private func startLeadThread(
         _ approval: LeadConversations.Approval, of lead: WorkspaceState, on phone: NiruxCloud.Device, client: NiruxCloudClient
-    ) async throws -> LeadShareConsent.Thread {
+    ) async throws -> LeadShareConsent.SharedThread {
         let center = cloudJournalCenter
         let (server, generation, line) = (approval.server, approval.generation, UUID())
         guard let space = cloudSpace(of: lead) else { throw CancellationError() }
@@ -276,7 +276,7 @@ extension NiruxShellView {
         )
     }
 
-    private func attach(_ thread: LeadShareConsent.Thread, to lead: WorkspaceState, at destination: LeadDestination) {
+    private func attach(_ thread: LeadShareConsent.SharedThread, to lead: WorkspaceState, at destination: LeadDestination) {
         let shares = cloudJournalCenter.leads
         let access = thread.scope.access
         guard let withdrawal = shares.withdrawals[access.generation] else { return }

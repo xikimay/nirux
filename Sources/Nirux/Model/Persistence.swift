@@ -375,7 +375,7 @@ struct LiveScreenConsent: Codable, Equatable {
 /// The user's yes to one paired iPhone writing to a space's Lead, until they turn it off.
 struct LeadShareConsent: Codable, Equatable {
     /// The thread the server holds for it, which the iPhone keeps from one run of the Lead to the next.
-    struct Thread: Codable, Equatable {
+    struct SharedThread: Codable, Equatable {
         let scope: NiruxCloud.LeadScope
         /// As read back (`Line.readBack`).
         var line: NiruxCloud.Line
@@ -389,7 +389,7 @@ struct LeadShareConsent: Codable, Equatable {
     /// The pairing as Settings names it.
     var label: String
     /// Nil until the server holds one.
-    var thread: Thread?
+    var thread: SharedThread?
 }
 
 struct PersistedSettings: Codable {
