@@ -158,12 +158,18 @@ final class CloudConversationTests: XCTestCase {
         // As a killed agy leaves it: its last words only in the log beside the file.
         try sqlite(database, "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; INSERT INTO steps VALUES (9, 1, 'Only in the log');",
                    ".shell mkdir '\(home)/left'; cp '\(database.path)' '\(database.path)-wal' '\(home)/left'")
-        let folder = database.deletingLastPathComponent()
+        let folder = database.deletingLastPathComponent(), log = URL(fileURLWithPath: database.path + "-wal")
         try FileManager.default.removeItem(at: folder)
         try FileManager.default.moveItem(atPath: home + "/left", toPath: folder.path)
+        let left = try Data(contentsOf: log)
         XCTAssertEqual(try steps().last, "Only in the log")
         try install(packed("Here", "On the machine", "And more"), agy)
         XCTAssertEqual(try steps(), ["Here", "On the machine", "And more"])
+
+        try FileManager.default.removeItem(at: database)
+        try left.write(to: log)
+        try install(packed("Here", "Again"), agy)
+        XCTAssertEqual(try steps(), ["Here", "Again"], "nor what the log of a removed file held")
     }
 
     func testAnAntigravityConversationThatCantBeReplacedStaysWhole() throws {

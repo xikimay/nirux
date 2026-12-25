@@ -55,6 +55,8 @@ enum AgyConversation {
         let folder = file.deletingLastPathComponent(), making = folder.appendingPathComponent(".nirux-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: making) }
         try fill(making)
+        // Why: SQLite would replay into it the log of a file of that name since removed.
+        for log in ["-wal", "-shm"] { try? FileManager.default.removeItem(atPath: file.path + log) }
         try FileManager.default.moveItem(at: making, to: file)
     }
 
