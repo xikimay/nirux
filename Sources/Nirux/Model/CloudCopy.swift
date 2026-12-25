@@ -35,6 +35,9 @@ struct CloudCopy: Equatable, Sendable {
         let code: CloudSnapshot.Taken
         /// Each memory note's digest.
         let notes: [String: String]
+        /// The conversation that holds it here, when that isn't the one of its id.
+        var here: String?
+        var local: String { here ?? held.session }
     }
 
     let sent: NiruxCloud.SessionCopy

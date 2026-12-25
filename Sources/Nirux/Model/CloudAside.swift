@@ -42,16 +42,18 @@ extension CloudTask {
     ) throws -> CloudTask {
         guard let departure else { return self }
         let kept = CloudConversation(agent: agent, cwd: cwd, home: home, environment: environment), left = departure.left
-        let said = try kept.setAside(session.id, since: [left.held, kept.held(session)], alsoIn: departure.folder)
-        let another = departure.conversation.flatMap { $0 == session.id ? nil : $0 }
+        let here = session.id == left.held.session ? left.local : session.id, id = try kept.id(of: session, over: here)
+        let said = try kept.setAside(here, since: [left.held, kept.held(session)], alsoIn: departure.folder)
+        let another = departure.conversation.flatMap { $0 == here ? nil : $0 }
         var task = self
-        task.departure?.aside.add(CloudAside(conversations: said + [another].compactMap { $0 }, agent: agent))
+        task.departure?.aside.add(CloudAside(conversations: (said + [another].compactMap(\.self)).filter { $0 != id }, agent: agent))
+        task.sessionID = id
         // Why: once that copy's return began, the files here may already be the machine's. A later copy starts over.
         guard restoreTarget == nil || departure.returning != number else { return task }
         let (now, code) = try left.code.head == nil
             ? CloudAside.folder(URL(fileURLWithPath: cwd).resolvingSymlinksInPath(), since: left.code)
             : CloudAside.repository(cwd, since: left.code, known: taken.content, title: title)
-        (task.sessionID, task.taken, task.restoreTarget) = (session.id, now, nil)
+        (task.taken, task.restoreTarget) = (now, nil)
         task.departure?.returning = number
         task.departure?.aside.add(CloudAside(code: [code].compactMap { $0 }))
         return task

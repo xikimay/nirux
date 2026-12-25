@@ -2538,7 +2538,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
                     let transcript = try agent == .agy ? ConversationFiles.packed(session, words) : ConversationFiles.rollout(session, words)
                     return .init(id: session, transcript: transcript, memory: [:], archive: nil)
                 }
-                func say(_ said: NiruxCloud.Session) throws { for write in try kept.writes(said, sent: [:]) { try write.install() } }
+                func say(_ said: NiruxCloud.Session) throws { for write in try kept.writes(said, as: session, sent: [:]) { try write.install() } }
                 /// What each conversation here says, the machine's first.
                 @MainActor func words() throws -> [String] {
                     guard agent == .codex else {
@@ -2546,7 +2546,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
                         return try ([session] + task.cloudAside.conversations).map { try ConversationFiles.steps(folder.appendingPathComponent($0 + ".db")).joined(separator: ", ") }
                     }
                     let root = URL(fileURLWithPath: codexHome + "/sessions")
-                    return try ([session] + task.cloudAside.conversations).map { id in
+                    return try ([XCTUnwrap(task.cloudJournal?.copy.left?.local)] + task.cloudAside.conversations).map { id in
                         let file = try XCTUnwrap(AgentConversationFile.rollout(of: id, under: root))
                         return ["Here", "Since", "On the machine"].filter { (try? String(contentsOf: file, encoding: .utf8).contains($0)) == true }.joined(separator: ", ")
                     }
@@ -2601,23 +2601,29 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
                 try Data("theirs\n".utf8).write(to: machine.appendingPathComponent("notes.md"))
                 cloud.returned = ["id": session, "transcript": theirs.transcript, "memory": [:],
                                   "code": ["kind": "folder", "archive": try CloudSnapshot.archive(machine).base64EncodedString()]]
-                harness.restartedAgent = worker.command(named: agent.rawValue, arguments: [agent == .agy ? "--conversation" : "resume", session])
+                let id = try kept.id(of: theirs, over: session)
+                harness.restartedAgent = worker.command(named: agent.rawValue, arguments: [agent == .agy ? "--conversation" : "resume", id])
                 shell.resumeHere(task)
                 harness.waitUntil("the session back") { shell.cloudMoves[task.id] == nil }
                 XCTAssertNil(task.cloudTask, task.cloudTask?.failure ?? "")
-                XCTAssertTrue(try XCTUnwrap(harness.terminalRestarts.last).contains(session))
+                XCTAssertTrue(try XCTUnwrap(harness.terminalRestarts.last).contains(id))
                 XCTAssertTrue(try XCTUnwrap(harness.terminalRestarts.last).hasPrefix("command \(agent.rawValue) "))
                 XCTAssertTrue(try XCTUnwrap(harness.terminalRestarts.last).contains("chosen-model"), "on the model it ran on")
                 XCTAssertEqual(try words(), ["Here, On the machine", "Here, Since"])
                 harness.waitUntil("its CLI in front") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == agent.rawValue }
                 shell.saveState()
                 let saved = try XCTUnwrap(Persistence.load()?.workspaces.first { $0.id == task.id }?.columns.first)
-                XCTAssertEqual(agent == .agy ? saved.agySessionID : saved.codexSessionID, session, "a relaunch finds it before its next turn")
+                XCTAssertEqual(agent == .agy ? saved.agySessionID : saved.codexSessionID, id, "a relaunch finds it before its next turn")
                 XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("notes.md"), encoding: .utf8), "theirs\n")
                 XCTAssertEqual(task.cloudJournal?.copy.left?.held, try kept.held(theirs), "the next copy follows the machine's")
                 let aside = try XCTUnwrap(task.cloudAside.conversations.first)
                 shell.resumeHere(task)
                 XCTAssertTrue(try XCTUnwrap(harness.alertDetails.last).contains("\(resume) \(aside)"))
+
+                cloud.copies = (3, "machine", "cloud")
+                shell.hearDeparture(of: try XCTUnwrap(task.cloudJournal?.line.key))
+                sync(harness, until: "it left again") { task.cloudTask?.departure != nil && shell.cloudMoves[task.id] == nil }
+                XCTAssertEqual(task.cloudTask?.sessionID, id, "the one it was here")
             }
         }
     }

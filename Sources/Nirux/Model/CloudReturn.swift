@@ -36,15 +36,13 @@ struct CloudReturn: Sendable {
         taken = online.taken
         retry = online.restoreTarget != nil
         let kept = CloudConversation(agent: online.agent, cwd: cwd, home: home, environment: environment), held = try kept.held(session)
-        conversation = try kept.writes(session, sent: online.memorySent)
-        let (id, departure) = (session.id, online.departure)
+        conversation = try kept.writes(session, as: online.sessionID, sent: online.memorySent)
+        let (id, departure) = (online.sessionID, online.departure)
         requireReplaceable = {
             guard let departure else { return }
             try kept.requireClosed(id)
-            let said = try kept.setAside(id, since: [departure.left.held, held], alsoIn: departure.folder)
-            guard said.allSatisfy(departure.aside.conversations.contains) else {
-                throw CloudTask.Failure("More was said here meanwhile. Try again: it will be kept apart first.")
-            }
+            let said = try kept.setAside(id, since: [departure.left.held, held], alsoIn: departure.folder).filter { $0 != id }
+            guard try kept.id(of: session, over: id) == id, said.allSatisfy(departure.aside.conversations.contains) else { throw Self.saidMore }
         }
         switch online.transport {
         case .repository where online.departure != nil:
@@ -74,7 +72,7 @@ struct CloudReturn: Sendable {
         }
         left = CloudCopy.Left(
             held: held, code: code.taken(on: online.taken.localBranch, as: target),
-            notes: session.memory.mapValues(CloudTask.digest)
+            notes: session.memory.mapValues(CloudTask.digest), here: online.sessionID == session.id ? nil : online.sessionID
         )
         do {
             guard online.restoreTarget == nil || online.restoreTarget == target else { throw CloudTask.Failure("The returned files changed during recovery.") }
@@ -85,6 +83,7 @@ struct CloudReturn: Sendable {
         }
     }
 
+    static let saidMore = CloudTask.Failure("More was said here meanwhile. Try again: it will be kept apart first.")
     private static let noCode = CloudTask.Failure("The server sent no files for this task.")
 
     private static func archive(of session: NiruxCloud.Session) throws -> Data {

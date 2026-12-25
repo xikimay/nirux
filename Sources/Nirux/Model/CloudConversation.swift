@@ -15,11 +15,21 @@ struct CloudConversation: Sendable {
                          digest: AgyConversation.digest(of: Self.packed(session), session: session.id) ?? Data())
     }
 
-    /// What puts `session` where the CLI reads it. `sent`: as `CloudTask.conversationWrites` takes it.
-    func writes(_ session: NiruxCloud.Session, sent: [String: String]) throws -> [CloudTask.Write] {
+    /// The id `session` goes by here, where `here` held it.
+    /// Why: Codex shows a conversation from an index that only reads on, so a file rewritten under it still shows what it said before.
+    func id(of session: NiruxCloud.Session, over here: String) throws -> String {
+        guard agent == .codex else { return session.id }
+        guard let file = try rollout(of: here) else { return here }
+        let said = try Self.named(session.id, Data(contentsOf: file), before: here), theirs = Data(session.transcript.utf8)
+        return Self.goesOn(theirs, from: said) || Self.goesOn(said, from: theirs) ? here : UUID(naming: theirs).uuidString.lowercased()
+    }
+
+    /// What puts `session` where the CLI reads it, as `id`. `sent`: as `CloudTask.conversationWrites` takes it.
+    func writes(_ session: NiruxCloud.Session, as id: String, sent: [String: String]) throws -> [CloudTask.Write] {
         switch agent {
         case .codex:
-            return [.init(url: try rollout(for: session), data: Data(session.transcript.utf8))]
+            let transcript = Self.named(id, Data(session.transcript.utf8), before: session.id)
+            return [.init(url: try rollout(for: session, as: id), data: transcript, put: Self.grow)]
         case .agy:
             return [.init(url: try database(of: session.id), data: try Self.packed(session)) { try AgyConversation.install($0, in: $1) }]
         default:
@@ -37,12 +47,17 @@ struct CloudConversation: Sendable {
         }
     }
 
-    /// The conversations that hold what this Mac said in `session` after each of `helds`, whole, each under an id of its own.
+    /// The conversations that hold what this Mac said in `session` after each of `helds`, whole. Codex's is `session` itself, which
+    /// stays as it is; the others get an id of their own.
     /// `folder`: where Claude Code kept it when that isn't the task's own.
     func setAside(_ session: String, since helds: [CloudCopy.Held], alsoIn folder: String?) throws -> [String] {
         switch agent {
         case .codex:
-            return try rollout(of: session).flatMap { try Self.setAside($0, session, since: helds) }.map { [$0] } ?? []
+            guard let said = try rollout(of: session).map({ try Data(contentsOf: $0) }) else { return [] }
+            let isSaid = helds.allSatisfy { held in
+                CloudAside.isSaid(in: Self.named(held.session, said, before: session), since: [held]) { $0["type"] as? String == "response_item" }
+            }
+            return isSaid ? [session] : []
         case .agy:
             let file = try database(of: session)
             guard FileManager.default.fileExists(atPath: file.path), let digest = try AgyConversation.digest(of: file),
@@ -77,16 +92,16 @@ struct CloudConversation: Sendable {
     }
 
     /// The file it is in, or the one Codex would have given it here.
-    private func rollout(for session: NiruxCloud.Session) throws -> URL {
+    private func rollout(for session: NiruxCloud.Session, as id: String) throws -> URL {
         let line = Data(session.transcript.utf8.prefix { $0 != UInt8(ascii: "\n") })
         guard let meta = line.withUnsafeBytes(TranscriptSearch.object)?["payload"] as? [String: Any], meta["id"] as? String == session.id,
               let began = (meta["timestamp"] as? String).flatMap(TranscriptSearch.date)
         else { throw CloudTask.Failure("The server sent another Codex conversation than the one it named.") }
-        if let file = try rollout(of: session.id) { return file }
+        if let file = try rollout(of: id) { return file }
         let name = DateFormatter()
         name.locale = Locale(identifier: "en_US_POSIX")
         name.dateFormat = "yyyy/MM/dd/'rollout-'yyyy-MM-dd'T'HH-mm-ss'-'"
-        return rollouts.appendingPathComponent(name.string(from: began) + session.id + ".jsonl")
+        return rollouts.appendingPathComponent(name.string(from: began) + id + ".jsonl")
     }
 
     private static func packed(_ session: NiruxCloud.Session) throws -> Data {
@@ -97,25 +112,27 @@ struct CloudConversation: Sendable {
     }
 
     private static func requireClosed(_ file: URL, agent: CodingAgent) throws {
-        let holders = OpenFiles.holders(of: file.path)
-        if let holder = holders.first(where: { agent != .codex || OpenFiles.hasTerminal($0) }) {
-            throw CloudTask.Failure("\(agent.name) still has this conversation open (process \(holder)). Quit it, then try again.")
-        }
-        // Why: Codex's background server keeps a conversation open after its terminal closed, and reads a replaced file again.
-        guard let server = holders.first, CodexTurnEnd.last(inRolloutAt: file.path) == nil else { return }
-        throw CloudTask.Failure("Codex still works in this conversation in the background (process \(server)). Let it finish or quit it, then try again.")
+        let holders = OpenFiles.holders(of: file.path), program = holders.first(where: OpenFiles.hasTerminal)
+        guard let holder = program ?? holders.first else { return }
+        // Why: Codex's background server lets go of a conversation a minute after the last window that shows it closed.
+        let ask = agent == .codex && program == nil ? "Close it wherever it is open, wait a minute" : "Quit it"
+        throw CloudTask.Failure("\(agent.name) still has this conversation open (process \(holder)). \(ask), then try again.")
     }
 
-    private static func setAside(_ rollout: URL, _ session: String, since helds: [CloudCopy.Held]) throws -> String? {
-        let said = try Data(contentsOf: rollout)
-        guard CloudAside.isSaid(in: said, since: helds, where: { $0["type"] as? String == "response_item" }) else { return nil }
-        let id = UUID(naming: said).uuidString.lowercased(), end = said.firstIndex(of: UInt8(ascii: "\n")) ?? said.endIndex
-        let name = rollout.lastPathComponent.dropLast(session.count + ".jsonl".count) + id + ".jsonl"
-        let copy = rollout.deletingLastPathComponent().appendingPathComponent(String(name))
-        // Why: one kept before may have gone on since.
-        guard !FileManager.default.fileExists(atPath: copy.path) else { return id }
-        let meta = String(decoding: said[..<end], as: UTF8.self).replacingOccurrences(of: "\"\(session)\"", with: "\"\(id)\"")
-        try (Data(meta.utf8) + said[end...]).write(to: copy, options: .atomic)
-        return id
+    /// Codex's conversation `before`, under `id`.
+    private static func named(_ id: String, _ rollout: Data, before: String) -> Data {
+        let end = rollout.firstIndex(of: UInt8(ascii: "\n")) ?? rollout.endIndex
+        let meta = String(decoding: rollout[..<end], as: UTF8.self).replacingOccurrences(of: "\"\(before)\"", with: "\"\(id)\"")
+        return Data(meta.utf8) + rollout[end...]
+    }
+
+    private static func goesOn(_ rollout: Data, from start: Data) -> Bool { rollout.prefix(start.count) == start }
+
+    /// Adds to the conversation in `file`, and never changes what it says.
+    private static func grow(_ rollout: Data, _ file: URL) throws {
+        let said = FileManager.default.fileExists(atPath: file.path) ? try Data(contentsOf: file) : Data()
+        guard !goesOn(said, from: rollout) else { return }
+        guard goesOn(rollout, from: said) else { throw CloudReturn.saidMore }
+        try rollout.write(to: file, options: .atomic)
     }
 }

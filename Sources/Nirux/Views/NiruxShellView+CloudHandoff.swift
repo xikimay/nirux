@@ -404,10 +404,10 @@ extension NiruxShellView {
                     if let program = program(in: column, snapshot: ProcessSnapshot()) {
                         throw CloudTask.Failure("\(program) runs in this session’s terminal. Stop it, then try again.")
                     }
-                    let kept = CloudConversation(agent: online.agent, cwd: cwd, home: home, environment: environment)
+                    let kept = CloudConversation(agent: online.agent, cwd: cwd, home: home, environment: environment), conversation = online.sessionID
                     try await Self.detached {
                         try CloudAside.requireBranch(of: departure.left.code, in: cwd)
-                        try kept.requireClosed(departure.left.held.session)
+                        try kept.requireClosed(conversation)
                     }
                 } else if online.restoreTarget == nil {
                     guard try await Self.detached({ try CloudSnapshot.isUnchanged(since: original, in: cwd) }) else { throw CloudSnapshot.changedHere }
@@ -640,7 +640,7 @@ extension NiruxShellView {
         guard !cloudHolds(task), !resumingTasks.contains(task.id), !task.isInactive,
               let journal = task.cloudJournal, let agent = CodingAgent(rawValue: journal.agent.rawValue), let left = journal.copy.oldest else { return }
         var online = CloudTask(
-            id: journal.line.taskID, server: journal.server, sessionID: left.held.session, branch: nil, taken: left.code, memorySent: left.notes,
+            id: journal.line.taskID, server: journal.server, sessionID: left.local, branch: nil, taken: left.code, memorySent: left.notes,
             copiedAgent: agent, departure: .init(left: left)
         )
         let key = journal.line.key, ran = cloudWorkerID(of: task, online: online)
@@ -869,7 +869,10 @@ extension NiruxShellView {
     }
 
     private func restartOwnedTask(_ task: WorkspaceState, online: CloudTask, column: ColumnState, uuid: String) async throws -> Bool {
-        guard await resumeLocally(task, agent: online.agent, column: column, uuid: uuid, sessionID: online.sessionID) else { return false }
+        let resumed = await resumeLocally(
+            task, agent: online.agent, column: column, uuid: uuid, sessionID: online.sessionID, after: online.departure?.left.local
+        )
+        guard resumed else { return false }
         // Clear ownership and retain the deletion lease in the same durable write.
         if let cleanup = CloudBranchCleanup(task: online, cwd: task.cwd), !pendingCloudCleanups.contains(cleanup) {
             pendingCloudCleanups.append(cleanup)
@@ -901,9 +904,11 @@ extension NiruxShellView {
     }
 
     /// `agent` resumes `sessionID` in the worker's terminal; false when it
-    /// couldn't start there.
-    private func resumeLocally(_ task: WorkspaceState, agent: CodingAgent, column: ColumnState, uuid: String, sessionID: String) async -> Bool {
-        let model = sessionLedger.session(agent: agent, sessionID: sessionID)?.agentModel
+    /// couldn't start there. `previous`: the conversation it goes on from.
+    private func resumeLocally(
+        _ task: WorkspaceState, agent: CodingAgent, column: ColumnState, uuid: String, sessionID: String, after previous: String?
+    ) async -> Bool {
+        let model = [sessionID, previous].compactMap { id in id.flatMap { sessionLedger.session(agent: agent, sessionID: $0)?.agentModel } }.first
         guard let launch = Self.launch(of: agent, resume: .session(sessionID), model: model, in: task) else { return false }
         let command = freshAgentCommand(launch, in: task, column: column, launchDirectory: task.cwd, worktreeBranch: task.gitBranch)
         let foreground = column.pty?.foregroundProcess(snapshot: ProcessSnapshot())?.instance
