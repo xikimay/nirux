@@ -40,29 +40,30 @@ enum AgyConversation {
 
     /// The conversation that holds all of `file`, whose steps come to `digest`, under an id of its own.
     static func copyAside(_ file: URL, digest: Data) throws -> String {
-        let id = UUID(naming: digest).uuidString.lowercased(), folder = file.deletingLastPathComponent()
-        let copy = folder.appendingPathComponent(id + ".db")
+        let id = UUID(naming: digest).uuidString.lowercased()
+        let copy = file.deletingLastPathComponent().appendingPathComponent(id + ".db")
         guard !FileManager.default.fileExists(atPath: copy.path) else { return id }
-        let making = folder.appendingPathComponent(".nirux-" + UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: making) }
-        try snapshot(file, to: making)
-        try opened(making) { try run("UPDATE trajectory_meta SET cascade_id = ?", [id], in: $0) }
-        try FileManager.default.moveItem(at: making, to: copy)
+        try create(copy) { making in
+            try snapshot(file, to: making)
+            try opened(making) { try run("UPDATE trajectory_meta SET cascade_id = ?", [id], in: $0) }
+        }
         return id
+    }
+
+    /// Makes `file` whole, or not at all.
+    private static func create(_ file: URL, _ fill: (URL) throws -> Void) throws {
+        let folder = file.deletingLastPathComponent(), making = folder.appendingPathComponent(".nirux-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: making) }
+        try fill(making)
+        try FileManager.default.moveItem(at: making, to: file)
     }
 
     /// Puts `packed` in `file` through SQLite's own backup. Why: over a replaced file, the `-wal` beside it brings the old
     /// conversation back. `patience`: how long another program may keep writing there.
     static func install(_ packed: Data, in file: URL, patience: TimeInterval = 10) throws {
-        let isNew = !FileManager.default.fileExists(atPath: file.path)
-        try unpacked(packed) { snapshot in
-            if isNew { FileManager.default.createFile(atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600]) }
-            do {
-                try opened(file) { here in try opened(snapshot) { try backUp($0, to: here, by: Date().addingTimeInterval(patience)) } }
-            } catch {
-                if isNew { try? FileManager.default.removeItem(at: file) }
-                throw error
-            }
+        try unpacked(packed) { theirs in
+            guard FileManager.default.fileExists(atPath: file.path) else { return try create(file) { try snapshot(theirs, to: $0) } }
+            try opened(file) { here in try opened(theirs) { try backUp($0, to: here, by: Date().addingTimeInterval(patience)) } }
         }
     }
 

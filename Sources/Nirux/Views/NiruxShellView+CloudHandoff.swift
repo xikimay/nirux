@@ -367,8 +367,9 @@ extension NiruxShellView {
         updateSidebar()
         let cwd = task.cwd
         let home = sideEffects.homeDirectory()
-        // Why: the CLI reads its conversations where this terminal's variables say.
-        let environment = ProcessInfo.processInfo.environment.merging(task.terminalEnvironment(agentUUID: uuid)) { _, launch in launch }
+        // Why: Codex reads its conversations where this terminal's variables say. Claude's notes go back to the folder they left from.
+        let environment = ProcessInfo.processInfo.environment
+            .merging(online.agent == .codex ? task.terminalEnvironment(agentUUID: uuid) : [:]) { _, launch in launch }
         Task { [self] in
             defer {
                 cloudMoves.removeValue(forKey: task.id)
@@ -660,7 +661,8 @@ extension NiruxShellView {
             return
         }
         online.workerID = column?.agentUUID
-        let ids = [column?.agentUUID, ran].compactMap(\.self)
+        // Why: a terminal where nothing runs may have held another session, long ago.
+        let ids = [worker?.uuid, ran].compactMap(\.self)
         if agent == .claude {
             let conversations = ids.compactMap { try? claudeConversation(of: task, agentUUID: $0).get() }
             online.departure?.conversation = conversations.first?.sessionID
@@ -901,7 +903,8 @@ extension NiruxShellView {
     /// `agent` resumes `sessionID` in the worker's terminal; false when it
     /// couldn't start there.
     private func resumeLocally(_ task: WorkspaceState, agent: CodingAgent, column: ColumnState, uuid: String, sessionID: String) async -> Bool {
-        guard let launch = Self.launch(of: agent, resume: .session(sessionID), in: task) else { return false }
+        let model = sessionLedger.session(agent: agent, sessionID: sessionID)?.agentModel
+        guard let launch = Self.launch(of: agent, resume: .session(sessionID), model: model, in: task) else { return false }
         let command = freshAgentCommand(launch, in: task, column: column, launchDirectory: task.cwd, worktreeBranch: task.gitBranch)
         let foreground = column.pty?.foregroundProcess(snapshot: ProcessSnapshot())?.instance
         guard let pty = column.pty, foreground == nil || foreground?.pid == pty.shellPID else { return false }

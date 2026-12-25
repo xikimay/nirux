@@ -2552,6 +2552,10 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
                     }
                 }
                 shell.cloudJournalCenter.retryDelay = 0
+                var record = AgentSessionRecord(schemaVersion: 1, agent: agent, sessionID: session,
+                                                startedAt: 1, lastStartAt: 1, lastActivityAt: 1, status: .idle, hasConversation: true)
+                record.agentModel = "chosen-model"
+                shell.sessionLedger.importSession(record, spaceID: task.profileID)
                 (cloud.keepsAgyThreads, cloud.copies) = (true, (1, "mac", "mac"))
                 try show(task, true)
                 sync(harness, until: "its thread") { task.cloudJournal?.line.taskID != nil }
@@ -2603,6 +2607,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
                 XCTAssertNil(task.cloudTask, task.cloudTask?.failure ?? "")
                 XCTAssertTrue(try XCTUnwrap(harness.terminalRestarts.last).contains(session))
                 XCTAssertTrue(try XCTUnwrap(harness.terminalRestarts.last).hasPrefix("command \(agent.rawValue) "))
+                XCTAssertTrue(try XCTUnwrap(harness.terminalRestarts.last).contains("chosen-model"), "on the model it ran on")
                 XCTAssertEqual(try words(), ["Here, On the machine", "Here, Since"])
                 harness.waitUntil("its CLI in front") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == agent.rawValue }
                 shell.saveState()
@@ -2623,6 +2628,12 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             (cloud.version, cloud.keepsAgyThreads, cloud.copies) = (7, true, (2, "machine", "cloud"))
             try show(task, true)
             sync(harness, until: "its thread") { task.cloudJournal?.line.taskID != nil && task.cloudJournal?.questionOwner != nil }
+            let other = UUID().uuidString
+            var earlier = AgentSessionRecord(schemaVersion: 1, agent: .agy, sessionID: UUID().uuidString.lowercased(),
+                                             startedAt: 1, lastStartAt: 1, lastActivityAt: 1, status: .idle, hasConversation: true)
+            (earlier.workspaceID, earlier.agentUUID) = (task.id, other)
+            shell.sessionLedger.importSession(earlier, spaceID: task.profileID)
+            task.addColumn(agentUUID: other)
             task.cloudJournal?.copy = .init(number: 1, left: .init(
                 held: .init(session: session, bytes: 0, digest: Data()), code: .init(commit: nil, head: nil, content: ""), notes: [:]
             ))
@@ -2633,6 +2644,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             shell.hearDeparture(of: try XCTUnwrap(task.cloudJournal?.line.key))
             sync(harness, until: "it is known to have left") { task.cloudTask?.departure != nil && shell.cloudMoves[task.id] == nil }
             XCTAssertEqual(task.cloudTask?.sessionID, session)
+            XCTAssertNil(task.cloudTask?.departure?.conversation, "the one of the other terminal is over")
             XCTAssertEqual(harness.terminalRestarts, [], "Claude is the user's")
         }
     }
