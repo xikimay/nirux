@@ -76,7 +76,7 @@ jobs:
       - run: scripts/check-core-boundary.sh
         timeout-minutes: 10
       - name: Test repository checks and performance reports
-        run: /usr/bin/python3 -B -m unittest -v scripts/test_check_implicit_state.py scripts/test_performance_report.py
+        run: /usr/bin/python3 -B -m unittest -v scripts/test_check_implicit_state.py scripts/test_ios_simulator.py scripts/test_performance_report.py
       - run: scripts/check-implicit-state.sh
       - name: Test canary runner
         run: /usr/bin/python3 -B -m unittest discover -s scripts/canary -v
