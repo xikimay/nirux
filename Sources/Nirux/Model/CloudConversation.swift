@@ -15,13 +15,15 @@ struct CloudConversation: Sendable {
                          digest: AgyConversation.digest(of: Self.packed(session), session: session.id) ?? Data())
     }
 
-    /// The id `session` goes by here, where `here` held it.
+    /// The id `session` goes by here, where `here` held it: a new one for Codex once more was said here than the machine knows.
     /// Why: Codex shows a conversation from an index that only reads on, so a file rewritten under it still shows what it said before.
     func id(of session: NiruxCloud.Session, over here: String) throws -> String {
         guard agent == .codex else { return session.id }
         guard let file = try rollout(of: here) else { return here }
         let said = try Self.named(session.id, Data(contentsOf: file), before: here), theirs = Data(session.transcript.utf8)
-        return Self.goesOn(theirs, from: said) || Self.goesOn(said, from: theirs) ? here : UUID(naming: theirs).uuidString.lowercased()
+        let isSame = Self.goesOn(theirs, from: said)
+            || Self.goesOn(said, from: theirs) && !Self.isSaid(in: said, since: .init(session: session.id, transcript: theirs))
+        return isSame ? here : UUID(naming: theirs).uuidString.lowercased()
     }
 
     /// What puts `session` where the CLI reads it, as `id`. `sent`: as `CloudTask.conversationWrites` takes it.
@@ -54,10 +56,7 @@ struct CloudConversation: Sendable {
         switch agent {
         case .codex:
             guard let said = try rollout(of: session).map({ try Data(contentsOf: $0) }) else { return [] }
-            let isSaid = helds.allSatisfy { held in
-                CloudAside.isSaid(in: Self.named(held.session, said, before: session), since: [held]) { $0["type"] as? String == "response_item" }
-            }
-            return isSaid ? [session] : []
+            return helds.allSatisfy { Self.isSaid(in: Self.named($0.session, said, before: session), since: $0) } ? [session] : []
         case .agy:
             let file = try database(of: session)
             guard FileManager.default.fileExists(atPath: file.path), let digest = try AgyConversation.digest(of: file),
@@ -127,6 +126,10 @@ struct CloudConversation: Sendable {
     }
 
     private static func goesOn(_ rollout: Data, from start: Data) -> Bool { rollout.prefix(start.count) == start }
+
+    private static func isSaid(in rollout: Data, since held: CloudCopy.Held) -> Bool {
+        CloudAside.isSaid(in: rollout, since: [held]) { $0["type"] as? String == "response_item" }
+    }
 
     /// Adds to the conversation in `file`, and never changes what it says.
     private static func grow(_ rollout: Data, _ file: URL) throws {

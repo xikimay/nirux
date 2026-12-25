@@ -52,9 +52,12 @@ final class CloudConversationTests: XCTestCase {
         try Data(here.utf8).write(to: file)
         XCTAssertThrowsError(try late.forEach { try $0.install() })
         XCTAssertEqual(try codex.setAside(session, since: [held], alsoIn: nil), [session])
-        XCTAssertEqual(try codex.id(of: theirs(copied), over: session), session, "it has all the machine says")
+        XCTAssertNotEqual(try codex.id(of: theirs(copied), over: session), session, "the files here go back to what the machine knows")
+        try Data((copied + context).utf8).write(to: file)
+        XCTAssertEqual(try codex.id(of: theirs(copied), over: session), session, "nothing was said")
         try install(copied, codex)
-        XCTAssertEqual(try rollouts(), [file])
+        XCTAssertEqual(try rollouts().map { try String(contentsOf: $0, encoding: .utf8) }, [copied + context])
+        try Data(here.utf8).write(to: file)
 
         let machine = theirs(rollout("Here", "On the machine, about \(session)")), id = try codex.id(of: machine, over: session)
         for _ in ["back", "tried again"] { try install(machine.transcript, codex) }
@@ -140,9 +143,9 @@ final class CloudConversationTests: XCTestCase {
         let reopened = try XCTUnwrap(rollouts().first { $0.lastPathComponent.contains(once) })
         try Data((both + message("More")).utf8).write(to: reopened)
         task = try settingAside()
-        XCTAssertEqual(task.departure?.aside, CloudAside(), "it is in the session that reopens")
+        XCTAssertEqual(task.departure?.aside, CloudAside(conversations: [once], agent: .codex))
         try prepared().apply()
-        XCTAssertEqual(try Set(texts()), [copied + message("Since"), both + message("More")])
+        XCTAssertEqual(try Set(texts()), [copied + message("Since"), both + message("More"), both.replacingOccurrences(of: once, with: task.sessionID)])
     }
 
     func testAnArchivedThreadIsFoundThenLeftAlone() throws {

@@ -878,6 +878,8 @@ extension NiruxShellView {
             pendingCloudCleanups.append(cleanup)
         }
         if let aside = online.departure?.aside { task.cloudAside.add(aside) }
+        // Why: a session the server lost reopens the conversation an earlier try had set apart.
+        task.cloudAside.conversations.removeAll { $0 == online.sessionID }
         try record(nil, for: task)
         retryCloudCleanups()
         if online.transport == .repository {
@@ -919,6 +921,13 @@ extension NiruxShellView {
         ) else { return false }
         prepareSessionResume(launch, in: column)
         column.follow(agent, startedBy: command, sessionID: sessionID)
+        // Why: Codex says its id only once a turn runs, and a machine may take the session again before.
+        if let previous, previous != sessionID, var record = sessionLedger.session(agent: agent, sessionID: previous) {
+            let now = Date().timeIntervalSince1970
+            (record.sessionID, record.agentUUID, record.transcriptPath) = (sessionID, uuid, nil)
+            (record.lastActivityAt, record.endedAt) = (now, now)
+            sessionLedger.importSession(record, spaceID: task.profileID)
+        }
         return true
     }
 

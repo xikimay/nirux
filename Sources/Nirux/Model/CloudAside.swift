@@ -16,7 +16,7 @@ struct CloudAside: Codable, Equatable, Sendable {
         agents = agent == .claude || conversations.isEmpty ? nil : Dictionary(conversations.map { ($0, agent) }) { first, _ in first }
     }
 
-    var isEmpty: Bool { self == CloudAside() }
+    var isEmpty: Bool { code.isEmpty && conversations.isEmpty }
 
     mutating func add(_ other: CloudAside) {
         for name in other.code where !code.contains(name) { code.append(name) }

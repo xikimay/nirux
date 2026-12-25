@@ -2555,6 +2555,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
                 var record = AgentSessionRecord(schemaVersion: 1, agent: agent, sessionID: session,
                                                 startedAt: 1, lastStartAt: 1, lastActivityAt: 1, status: .idle, hasConversation: true)
                 record.agentModel = "chosen-model"
+                (record.workspaceID, record.agentUUID) = (task.id, task.columns.first?.agentUUID)
                 shell.sessionLedger.importSession(record, spaceID: task.profileID)
                 (cloud.keepsAgyThreads, cloud.copies) = (true, (1, "mac", "mac"))
                 try show(task, true)
@@ -2611,6 +2612,9 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
                 XCTAssertTrue(try XCTUnwrap(harness.terminalRestarts.last).contains("chosen-model"), "on the model it ran on")
                 XCTAssertEqual(try words(), ["Here, On the machine", "Here, Since"])
                 harness.waitUntil("its CLI in front") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == agent.rawValue }
+                let latest = shell.previousSession(of: task, agentUUID: try XCTUnwrap(task.columns.first?.agentUUID), agent: agent)
+                XCTAssertEqual(latest?.sessionID, id, "the one it leaves from next, even with no turn here")
+                XCTAssertEqual(latest?.agentModel, "chosen-model")
                 shell.saveState()
                 let saved = try XCTUnwrap(Persistence.load()?.workspaces.first { $0.id == task.id }?.columns.first)
                 XCTAssertEqual(agent == .agy ? saved.agySessionID : saved.codexSessionID, id, "a relaunch finds it before its next turn")
@@ -2633,6 +2637,13 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
                 harness.waitUntil("the server’s answer") { shell.cloudMoves[task.id] == nil }
                 XCTAssertEqual(shell.cloudLine(task)?.action, "Restart \(agent.name)", task.cloudTask?.failure ?? "")
                 XCTAssertEqual(task.cloudTask?.sessionID, id, "the one this Mac has")
+
+                task.cloudTask?.departure?.aside = CloudAside(conversations: [id], agent: agent)
+                harness.restartedAgent = worker.command(named: agent.rawValue, arguments: [agent == .agy ? "--conversation" : "resume", id])
+                shell.resumeHere(task)
+                harness.waitUntil("the session here") { shell.cloudMoves[task.id] == nil }
+                XCTAssertNil(task.cloudTask, task.cloudTask?.failure ?? "")
+                XCTAssertNil(shell.cloudAsideLine(task), "nothing but the one that runs")
             }
         }
     }
