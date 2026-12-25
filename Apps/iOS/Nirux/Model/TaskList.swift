@@ -731,6 +731,9 @@ final class TaskList {
             return isCurrent(activation) ? String(localized: "Photo upload failed. \(why)") : Self.interrupted
         }
         guard isCurrent(activation), visits[task.id] == visit else { return Self.interrupted }
+        // Why: the photos can take long enough for the session to be stopped or asked back.
+        let now = tasks.first { $0.id == task.id } ?? task
+        if let closing = now.closing(digests[task.id], status: LiveTask.status(in: journal(of: now)) ?? Self.status(now)) { return closing.reason }
         let ids = pictures.map(\.id)
         switch target {
         case .message:

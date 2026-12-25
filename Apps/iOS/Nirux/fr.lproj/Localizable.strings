@@ -127,6 +127,7 @@
 "Stop" = "Arrêter";
 "Stop “%@”?" = "Arrêter « %@ » ?";
 "Stops the agent now. You can message it later." = "L’agent s’arrête tout de suite. Tu pourras lui écrire plus tard.";
+"Stops the agent now. You can’t message it after that. If the session began on your Mac, Resume Here brings it back there." = "L’agent s’arrête tout de suite. Tu ne pourras plus lui écrire ensuite. Si la session vient de ton Mac, Resume Here l’y ramène.";
 
 "Sending answer…" = "Envoi de la réponse…";
 "Sending reply…" = "Envoi de la réponse…";
@@ -151,6 +152,10 @@
 "Answer on your Mac" = "Réponds sur le Mac";
 "Session stopped" = "Session arrêtée";
 "Resume on your Mac." = "Relance-la sur le Mac.";
+"Going back to your Mac" = "Retour sur ton Mac";
+"This session takes no messages while it goes back to your Mac." = "Cette session ne reçoit pas de messages pendant son retour sur ton Mac.";
+"Takes no more messages" = "Ne reçoit plus de messages";
+"This session takes no more messages. If it began on your Mac, Resume Here brings it back there." = "Cette session ne reçoit plus de messages. Si elle vient de ton Mac, Resume Here l’y ramène.";
 "Stopped on Mac" = "Arrêtée sur le Mac";
 "Working on your Mac" = "En cours sur le Mac";
 "No open question" = "Aucune question en attente";
@@ -401,6 +406,7 @@
 "Your Mac left a newer copy. Try again to go on from it." = "Ton Mac a laissé une copie plus récente. Réessaie pour repartir d’elle.";
 "Continue on %@" = "Reprendre sur %@";
 "Continue on…" = "Reprendre sur…";
+"The session couldn’t go back to the Mac: %@" = "La session n’a pas pu revenir sur le Mac : %@";
 "Messages waiting for your Mac go along. On your Mac, Resume Here brings the session back." = "Les messages qui attendent ton Mac partent avec. Sur ton Mac, Resume Here ramène la session.";
 
 "Cancel" = "Annuler";
