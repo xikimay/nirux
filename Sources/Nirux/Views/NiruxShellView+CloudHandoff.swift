@@ -909,6 +909,7 @@ extension NiruxShellView {
             CloudWorker(column: column, uuid: uuid, foreground: foreground, sessionID: sessionID, transcript: URL(fileURLWithPath: "/")),
             of: task, running: command, starting: true
         ) else { return false }
+        prepareSessionResume(launch, in: column)
         column.follow(agent, startedBy: command, sessionID: sessionID)
         return true
     }

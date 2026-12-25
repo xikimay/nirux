@@ -21,6 +21,8 @@ struct CloudReturn: Sendable {
     private let taken: CloudSnapshot.Taken
     private let code: Code
     private let conversation: [CloudTask.Write]
+    /// Refuses while a program here runs the conversation, or once more was said in it than what is kept apart.
+    private let requireReplaceable: @Sendable () throws -> Void
     private let retry: Bool
     /// What is installed, the same on a retry: a commit, a HEAD and a tree, a folder's digest.
     let target: String
@@ -35,6 +37,15 @@ struct CloudReturn: Sendable {
         retry = online.restoreTarget != nil
         let kept = CloudConversation(agent: online.agent, cwd: cwd, home: home, environment: environment), held = try kept.held(session)
         conversation = try kept.writes(session, sent: online.memorySent)
+        let (id, departure) = (session.id, online.departure)
+        requireReplaceable = {
+            guard let departure else { return }
+            try kept.requireClosed(id)
+            let said = try kept.setAside(id, since: [departure.left.held, held], alsoIn: departure.folder)
+            guard said.allSatisfy(departure.aside.conversations.contains) else {
+                throw CloudTask.Failure("More was said here meanwhile. Try again: it will be kept apart first.")
+            }
+        }
         switch online.transport {
         case .repository where online.departure != nil:
             guard case .repository(let url, let base, let branch, let head, let tree, let pack)? = session.code else { throw Self.noCode }
@@ -65,9 +76,12 @@ struct CloudReturn: Sendable {
             held: held, code: code.taken(on: online.taken.localBranch, as: target),
             notes: session.memory.mapValues(CloudTask.digest)
         )
-        guard online.restoreTarget == nil || online.restoreTarget == target else {
+        do {
+            guard online.restoreTarget == nil || online.restoreTarget == target else { throw CloudTask.Failure("The returned files changed during recovery.") }
+            try requireReplaceable()
+        } catch {
             discard()
-            throw CloudTask.Failure("The returned files changed during recovery.")
+            throw error
         }
     }
 
@@ -102,6 +116,7 @@ struct CloudReturn: Sendable {
             try CloudSnapshot.applyReturn(head: head, tree: tree, taken: taken, in: folder.path, retry: retry)
         case .folder(let stage): try CloudSnapshot.installFolder(stage, into: folder, taken: taken, retry: retry)
         }
+        try requireReplaceable()
         for write in conversation { try write.install() }
     }
 }

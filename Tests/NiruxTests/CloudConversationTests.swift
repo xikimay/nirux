@@ -57,42 +57,50 @@ final class CloudConversationTests: XCTestCase {
         XCTAssertEqual(CloudAside(conversations: [id], agent: .codex).commands, ["codex resume \(id)"])
     }
 
-    /// Opened in another window once the first check passed.
+    /// In another window, once Resume Here began.
     @MainActor
-    func testWordsSaidWhileItCameBackAreKeptAtTheNextTry() throws {
-        let folder = home + "/task", url = URL(fileURLWithPath: folder), copied = rollout("Here")
+    func testWhatIsSaidWhileItComesBackIsKeptToo() throws {
+        let folder = home + "/task", url = URL(fileURLWithPath: folder), notes = url.appendingPathComponent("notes.md"), copied = rollout("Here")
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        try Data("theirs".utf8).write(to: notes)
         let theirs = NiruxCloud.Session(id: session, transcript: rollout("Here", "On the machine"), memory: [:], archive: nil,
                                         code: .folder(archive: try CloudSnapshot.archive(url)))
+        try Data("mine".utf8).write(to: notes)
         let left = CloudCopy.Left(held: .init(session: session, transcript: Data(copied.utf8)),
                                   code: .init(commit: nil, head: nil, content: try CloudSnapshot.digest(of: url)), notes: [:])
         var task = CloudTask(id: "task_7", server: try XCTUnwrap(URL(string: "https://nirux.example.com")), sessionID: session, branch: nil,
                              taken: left.code, memorySent: [:], copiedAgent: .codex, departure: .init(left: left))
         func settingAside() throws -> CloudTask { try task.settingAside(for: theirs, number: 2, title: "", cwd: folder, home: home, environment: [:]) }
-        func bringBack() throws {
-            let back = try CloudReturn(session: theirs, online: task, cwd: folder, home: home, environment: [:])
-            defer { back.discard() }
-            task.restoreTarget = back.target
-            try back.apply()
-        }
+        func prepared() throws -> CloudReturn { try CloudReturn(session: theirs, online: task, cwd: folder, home: home, environment: [:]) }
         try install(copied, codex)
         let file = try XCTUnwrap(rollouts().first)
         task = try settingAside()
         XCTAssertEqual(task.departure?.aside, CloudAside())
 
-        try Data((copied + message("Meanwhile")).utf8).write(to: file)
+        try Data((copied + message("First")).utf8).write(to: file)
+        XCTAssertThrowsError(try prepared()) { XCTAssertTrue($0.localizedDescription.hasPrefix("More was said here"), $0.localizedDescription) }
+        task = try settingAside()
         let terminal = try ConversationFiles.hold(file)
         addTeardownBlock { kill(terminal, SIGKILL) }
-        XCTAssertThrowsError(try bringBack())
+        XCTAssertThrowsError(try prepared()) { XCTAssertTrue($0.localizedDescription.hasPrefix("Codex still has"), $0.localizedDescription) }
+        XCTAssertEqual(try String(contentsOf: notes, encoding: .utf8), "mine", "nor are the files replaced")
         kill(terminal, SIGKILL)
         waitUntil("it quit") { OpenFiles.holders(of: file.path).isEmpty }
+
+        let cut = try prepared()
+        task.restoreTarget = cut.target
+        try Data((copied + message("Second")).utf8).write(to: file)
+        XCTAssertThrowsError(try cut.apply())
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), copied + message("Second"))
         task = try settingAside()
-        try bringBack()
+        try prepared().apply()
 
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), theirs.transcript)
-        let id = try XCTUnwrap(task.departure?.aside.conversations.first)
-        let kept = try XCTUnwrap(rollouts().first { $0.lastPathComponent.hasSuffix("-\(id).jsonl") })
-        XCTAssertEqual(try String(contentsOf: kept, encoding: .utf8), meta(id) + message("Here") + message("Meanwhile"))
+        XCTAssertEqual(try String(contentsOf: notes, encoding: .utf8), "theirs")
+        let kept = try XCTUnwrap(task.departure?.aside.conversations).map { id in
+            try String(contentsOf: XCTUnwrap(rollouts().first { $0.lastPathComponent.hasSuffix("-\(id).jsonl") }), encoding: .utf8).dropFirst(meta(id).count)
+        }
+        XCTAssertEqual(kept, ["First", "Second"].map { Substring(message("Here") + message($0)) })
         XCTAssertEqual(try settingAside(), task, "what came back isn't this Mac's")
     }
 
@@ -135,10 +143,9 @@ final class CloudConversationTests: XCTestCase {
 
         let terminal = try ConversationFiles.hold(file)
         addTeardownBlock { kill(terminal, SIGKILL) }
-        for refused in [{ try self.codex.requireClosed(self.session) }, { try self.install(self.rollout("Here"), self.codex) }] {
-            XCTAssertThrowsError(try refused()) { XCTAssertTrue($0.localizedDescription.hasPrefix("Codex still has this conversation open (process "), $0.localizedDescription) }
+        XCTAssertThrowsError(try codex.requireClosed(session)) {
+            XCTAssertTrue($0.localizedDescription.hasPrefix("Codex still has this conversation open (process "), $0.localizedDescription)
         }
-        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), rollout("Here", "On the machine"))
     }
 
     // MARK: - Antigravity
@@ -163,7 +170,10 @@ final class CloudConversationTests: XCTestCase {
         try install(packed("Here"), agy)
         for (transcript, reason) in [("not packed", "can’t read"), (Data("words".utf8).base64EncodedString(), "gunzip"),
                                      (try packed("Elsewhere", id: UUID().uuidString.lowercased()), "another Antigravity conversation")] {
-            XCTAssertThrowsError(try agy.held(theirs(transcript))) { XCTAssertTrue($0.localizedDescription.contains(reason), $0.localizedDescription) }
+            XCTAssertThrowsError(try agy.held(theirs(transcript))) {
+                XCTAssertTrue($0.localizedDescription.contains(reason), $0.localizedDescription)
+                XCTAssertTrue($0 is CloudTask.Failure, "not that the files here changed")
+            }
         }
         try sqlite(database, "PRAGMA journal_mode=WAL")
         let writer = try sqliteWriting(database)
@@ -172,7 +182,6 @@ final class CloudConversationTests: XCTestCase {
             XCTAssertTrue($0.localizedDescription.contains("keeps writing"), $0.localizedDescription)
         }
         XCTAssertThrowsError(try agy.requireClosed(session)) { XCTAssertTrue($0.localizedDescription.hasPrefix("Antigravity still has this conversation open"), $0.localizedDescription) }
-        XCTAssertThrowsError(try install(packed("On the machine"), agy))
         writer.terminate()
         writer.waitUntilExit()
         XCTAssertEqual(try steps(), ["Here"])

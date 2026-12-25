@@ -85,7 +85,12 @@ enum AgyConversation {
         try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: stage) }
         let file = stage.appendingPathComponent("conversation.db")
-        try CloudSnapshot.run("/bin/sh", ["-c", #"exec /usr/bin/gunzip -c > "$0""#, file.path], in: "/", input: packed)
+        do {
+            try CloudSnapshot.run("/bin/sh", ["-c", #"exec /usr/bin/gunzip -c > "$0""#, file.path], in: "/", input: packed)
+        } catch {
+            // Why: `CloudSnapshot`'s own says the files here changed.
+            throw CloudTask.Failure(error.localizedDescription)
+        }
         return try body(file)
     }
 

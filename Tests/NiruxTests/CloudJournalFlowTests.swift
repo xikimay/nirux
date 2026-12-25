@@ -2597,13 +2597,17 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
                 try Data("theirs\n".utf8).write(to: machine.appendingPathComponent("notes.md"))
                 cloud.returned = ["id": session, "transcript": theirs.transcript, "memory": [:],
                                   "code": ["kind": "folder", "archive": try CloudSnapshot.archive(machine).base64EncodedString()]]
-                harness.restartedAgent = worker.command(named: agent.rawValue)
+                harness.restartedAgent = worker.command(named: agent.rawValue, arguments: [agent == .agy ? "--conversation" : "resume", session])
                 shell.resumeHere(task)
                 harness.waitUntil("the session back") { shell.cloudMoves[task.id] == nil }
                 XCTAssertNil(task.cloudTask, task.cloudTask?.failure ?? "")
                 XCTAssertTrue(try XCTUnwrap(harness.terminalRestarts.last).contains(session))
                 XCTAssertTrue(try XCTUnwrap(harness.terminalRestarts.last).hasPrefix("command \(agent.rawValue) "))
                 XCTAssertEqual(try words(), ["Here, On the machine", "Here, Since"])
+                harness.waitUntil("its CLI in front") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == agent.rawValue }
+                shell.saveState()
+                let saved = try XCTUnwrap(Persistence.load()?.workspaces.first { $0.id == task.id }?.columns.first)
+                XCTAssertEqual(agent == .agy ? saved.agySessionID : saved.codexSessionID, session, "a relaunch finds it before its next turn")
                 XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("notes.md"), encoding: .utf8), "theirs\n")
                 XCTAssertEqual(task.cloudJournal?.copy.left?.held, try kept.held(theirs), "the next copy follows the machine's")
                 let aside = try XCTUnwrap(task.cloudAside.conversations.first)

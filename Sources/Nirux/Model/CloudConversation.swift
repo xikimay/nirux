@@ -19,16 +19,9 @@ struct CloudConversation: Sendable {
     func writes(_ session: NiruxCloud.Session, sent: [String: String]) throws -> [CloudTask.Write] {
         switch agent {
         case .codex:
-            let file = try rollout(for: session)
-            return [.init(url: file, data: Data(session.transcript.utf8)) {
-                try Self.requireClosed($1, agent: .codex)
-                try $0.write(to: $1, options: .atomic)
-            }]
+            return [.init(url: try rollout(for: session), data: Data(session.transcript.utf8))]
         case .agy:
-            return [.init(url: try database(of: session.id), data: try Self.packed(session)) {
-                try Self.requireClosed($1, agent: .agy)
-                try AgyConversation.install($0, in: $1)
-            }]
+            return [.init(url: try database(of: session.id), data: try Self.packed(session)) { try AgyConversation.install($0, in: $1) }]
         default:
             let memory = ProjectMemory.locate(folder: cwd, home: home, environment: environment).directory
             return try CloudTask.conversationWrites(session, projectFolder: claudeFolder, memory: memory, sent: sent)
