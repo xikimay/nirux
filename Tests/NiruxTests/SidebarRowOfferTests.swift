@@ -123,6 +123,7 @@ final class SidebarRowOfferTests: XCTestCase {
         let failed = task([column(), held], pr: pullRequest(.open, ci: "FAILURE"))
         XCTAssertEqual(layout(failed).sentence?.whole, "Checks failed · #39 · " + line)
         XCTAssertEqual(layout(failed).mark, .error)
+        XCTAssertEqual(layout(task([held], pr: pullRequest(.merged))).sentence?.whole, "Merged · #39 · " + line)
 
         var lead = task([column()])
         lead.isLead = true

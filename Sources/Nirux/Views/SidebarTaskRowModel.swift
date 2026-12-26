@@ -260,7 +260,8 @@ extension WorkspaceInfo {
             summary.saysWake = true
             return summary
         }
-        if let waiting = columns.lazy.compactMap(\.waitingMessages).first { return row(.blocked, waiting.line, .neutral) }
+        let saysMerged = !isResident && pullRequest?.mark == .merged
+        if !saysMerged, let waiting = columns.lazy.compactMap(\.waitingMessages).first { return row(.blocked, waiting.line, .neutral) }
         if columns.contains(where: { $0.attention == .finished }) {
             if let turnStatusLine { return row(.finished, "Done · " + turnStatusLine, .neutral) }
             return row(.idle, "Done", .neutral)
@@ -268,7 +269,7 @@ extension WorkspaceInfo {
         // Its work over, what it still holds.
         if let workLeft { return row(.idle, workLeft, .neutral) }
         // A kept agent goes on after its pull request merged.
-        if let pullRequest, !(isResident && pullRequest.mark == .merged) { return row(pullRequest.mark, pullRequest.status) }
+        if let pullRequest, saysMerged || pullRequest.mark != .merged { return row(pullRequest.mark, pullRequest.status) }
         // At rest with no wake noted, it never wakes by itself.
         if isResident { return row(.idle, Self.noWakeLine, .neutral) }
         if let current = currentPlanStep {
