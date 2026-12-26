@@ -32,9 +32,12 @@ struct ChecksAsk: Codable, Equatable, Sendable {
         guard pullRequest.state == .open else { return "The pull request whose checks you waited for isn't open any more. " + summary }
         guard pullRequest.headRefOid == head || pullRequest.headRefOid != shownHead else { return nil }
         let checks = pullRequest.checks + pullRequest.hiddenChecks
-        guard !checks.isEmpty else { return readAt - askedAt < Self.emptyLimit ? nil : "No check started. " + summary }
+        guard !checks.isEmpty else {
+            // A later push's may still come.
+            return pullRequest.headRefOid == head && readAt - askedAt >= Self.emptyLimit ? "No check started. " + summary : nil
+        }
         let standings = Set(checks.map(CIStatusTool.standing))
-        let ends = checks.compactMap { $0.completedAt.flatMap { try? Date($0, strategy: .iso8601).timeIntervalSince1970 } }
+        let ends = checks.compactMap { ($0.completedAt ?? $0.startedAt).flatMap { try? Date($0, strategy: .iso8601).timeIntervalSince1970 } }
         guard standings.isDisjoint(with: CIStatusTool.Standing.awaited), readAt - max(askedAt, ends.max() ?? 0) >= Self.settle
         else { return nil }
         return "The checks you waited for ended. " + summary

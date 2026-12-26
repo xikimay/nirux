@@ -120,10 +120,11 @@ to do.
 - **Asking:** `ci_status` with `wait`, on a pull request whose checks are
   pending, hands the wait to the app and answers at once. The ask
   (`ChecksAsk`) sits in the pull request's entry, so it outlives a relaunch.
-- **Asked again** for the same commit (a script, a subagent), the call waits
-  itself, for the same end. A call that says how the checks ended takes the
-  ask back; still pending, Nirux keeps it. Where Nirux can't tell the agent,
-  the call waits, as it did.
+  Where Nirux can't tell the agent, the call waits, as it did.
+- **Nothing takes an ask back,** a later push's replaces it: a script or a
+  subagent calls with its agent's identity, and one that read the end may not
+  pass it on. An agent that read it itself hears it once more, which costs
+  less than one never woken.
 - **Who:** any agent of a workspace whose prompt takes Mission messages
   (Claude Code, Codex, Antigravity), a Lead included, about a pull request a
   workspace is on, whether or not the space follows its pull requests.
@@ -132,8 +133,8 @@ to do.
   after 3 hours, that Nirux hasn't seen them end (one never does, GitHub
   can't be read, no workspace is on the pull request any more, or it merged
   under a checkout with uncommitted changes, which Nirux doesn't read as
-  merged). Only an agent whose column closed, or in another conversation, is
-  told nothing.
+  merged). Told nothing: an agent whose column closed, whose task was
+  archived, or in another conversation (promoted to Lead, it gets a prompt).
 - **When they ended:** no check of the pull request's head runs or waits for a
   runner, those a label's skipped run hides included, and the last one ended
   30 s before the read: GitHub lists a job that needs others only once those

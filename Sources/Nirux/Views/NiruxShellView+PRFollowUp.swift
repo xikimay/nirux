@@ -102,6 +102,15 @@ extension NiruxShellView {
         for workspace in followed { followUpPullRequest(of: workspace, snapshot: snapshot) }
     }
 
+    /// Merged or closed, its rounds go to the task's thread, once every agent
+    /// that waits for its checks heard of it.
+    func forgetEndedPullRequest(of workspace: WorkspaceState) {
+        guard let pullRequest = workspace.prInfo, pullRequest.state != .open,
+              let entry = prFollowUpCenter.file.value.pullRequests[pullRequest.url], entry.asks.isEmpty else { return }
+        if keepsThread(workspace) { recordThread(TaskThread.followUpEvents(entry, url: pullRequest.url), of: workspace) }
+        prFollowUpCenter.file.update { $0.pullRequests[pullRequest.url] = nil }
+    }
+
     /// After each read of a task's pull request or its feedback, and each
     /// turn end: runs the decision (`PRFollowUp`), and types the round it
     /// gives once the checkout, read now, says go. Without an agent to
@@ -110,13 +119,7 @@ extension NiruxShellView {
         guard let pullRequest = workspace.prInfo, !pullRequest.url.isEmpty else { return }
         let center = prFollowUpCenter
         tellAskers(snapshot: given)
-        guard pullRequest.state == .open else {
-            if let entry = center.file.value.pullRequests[pullRequest.url], entry.asks.isEmpty {
-                if keepsThread(workspace) { recordThread(TaskThread.followUpEvents(entry, url: pullRequest.url), of: workspace) }
-                center.file.update { $0.pullRequests[pullRequest.url] = nil }
-            }
-            return
-        }
+        guard pullRequest.state == .open else { return forgetEndedPullRequest(of: workspace) }
         guard isFollowedTask(workspace) else { return }
         let now = Date().timeIntervalSince1970
         let snapshot = given ?? ProcessSnapshot()

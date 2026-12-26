@@ -124,6 +124,12 @@ final class ChecksAskFlowTests: XCTestCase {
             try hook(.stop)
             harness.waitUntil("the closed line") { claude.input.contains("isn't open any more. PR #7 (closed)") }
             XCTAssertNil(entry())
+
+            XCTAssertTrue(try ask(Self.second))
+            task.isInactive = true
+            shell.tellAskers()
+            XCTAssertEqual(entry()?.asks, [], "archived, its agent rests")
+            XCTAssertFalse(try ask(Self.second))
         }
     }
 }

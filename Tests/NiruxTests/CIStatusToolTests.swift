@@ -313,42 +313,6 @@ final class CIStatusToolTests: XCTestCase {
         XCTAssertEqual(app.asked.withLock { $0 }.count, 2)
     }
 
-    /// Asked again for the same commit, the call itself waits. What it says of
-    /// how they ended, Nirux is not to say too; still pending, Nirux is.
-    func testTheCallThatSaysHowTheChecksEndedTakesTheAskBack() throws {
-        let app = try startApp()
-        let ask = ChecksAsk(
-            workspaceID: "task", agentUUID: "agent-1", sessionID: nil, head: Self.head, shownHead: nil, askedAt: Date().timeIntervalSince1970 - 60
-        )
-        var store = PRFollowUpStore()
-        store.pullRequests["\(Self.repository)/pull/52"] = PRFollowUp.Entry(asks: [ask])
-        store.save(to: app.context.stateDirectory.appendingPathComponent(PRFollowUpStore.fileName))
-        let running = Self.pullRequest([Self.check("core", run: 7, status: "IN_PROGRESS")])
-        let ended = Self.pullRequest([Self.check("core", run: 7, conclusion: "SUCCESS")])
-        let timedOut = Calls()
-        XCTAssertEqual(call(["wait": 45], World(pullRequests: [running]), timedOut, context: app.context).text, """
-            PR #52 (open) at aaaaaaa: 1 running.
-            Nirux still writes one line at your prompt when these checks end: end your turn, don't wait for them awake.
-            Running: Tests / core
-            """)
-        XCTAssertEqual(timedOut.sleeps, [30, 15])
-        func takenBack() -> Int { app.asked.withLock { $0 }.filter { $0.argumentObject["head"] == nil }.count }
-        for unsaid in [running, Self.pullRequest([])] {
-            _ = call([:], World(pullRequests: [unsaid]), context: app.context)
-            XCTAssertEqual(takenBack(), 0, "nothing said of how they ended")
-        }
-        _ = call([:], World(pullRequests: [ended]), context: app.context)
-        XCTAssertEqual(takenBack(), 1)
-        let calls = Calls()
-        XCTAssertEqual(call(["wait": 45], World(pullRequests: [running, ended]), calls, context: app.context).text, """
-            PR #52 (open) at aaaaaaa: 1 passed.
-            Passed: Tests / core
-            """)
-        XCTAssertEqual(calls.sleeps, [30])
-        XCTAssertEqual(takenBack(), 2)
-        XCTAssertEqual(app.asked.withLock { $0 }.count, 2)
-    }
-
     func testTheCallWaitsWhereNiruxCantTellTheAgent() throws {
         let app = try startApp(refusing: true)
         let calls = Calls()

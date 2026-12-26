@@ -109,9 +109,8 @@ enum CIStatusTool {
                     ],
                     "wait": [
                         "type": "integer", "minimum": 0, "maximum": maxWait,
-                        "description": "Above 0, Nirux tells you when the pending checks end. Where it can't, and when you ask again "
-                            + "for the same commit, the call itself waits, at most this many seconds (\(maxWait) at most). "
-                            + "Default 0: read once."
+                        "description": "Above 0, Nirux tells you when the pending checks end. Where it can't, the call itself waits, "
+                            + "at most this many seconds (\(maxWait) at most). Default 0: read once."
                     ]
                 ],
                 "additionalProperties": false
@@ -155,11 +154,9 @@ enum CIStatusTool {
         let gap = { (pullRequest: PRInfo) in
             headGap(localHead, pullRequest, pushed: { checkout?.branchName.flatMap { effects.pushed(folder, $0) } }, holds: { effects.holds(folder, $0) })
         }
-        let calledAt = Date().timeIntervalSince1970
-        let asked = ask(about: pullRequest, context: context)
         let head = if case .pushed(let pushed)? = gap(pullRequest) { pushed } else { pullRequest.headRefOid }
         var taken: String?
-        if wait > 0, isAwaited(pullRequest, settling: true, gap: gap), let head, head != asked?.head {
+        if wait > 0, isAwaited(pullRequest, settling: true, gap: gap), let head {
             taken = tellApp([
                 "url": pullRequest.url, "head": head, "shownHead": pullRequest.headRefOid,
                 "branch": first.isCheckouts ? checkout?.branchName : nil
@@ -167,28 +164,13 @@ enum CIStatusTool {
         }
         var readAt: TimeInterval = 0
         var failure: String?
-        // Asked again, it waits for what Nirux waits for.
-        let goesOn = { (pullRequest: PRInfo) in
-            asked.map { $0.line(pullRequest, readAt: calledAt + readAt) == nil }
-                ?? isAwaited(pullRequest, settling: elapsed < settleTime, gap: gap)
-        }
-        while taken == nil, elapsed < TimeInterval(wait), goesOn(pullRequest) {
+        while taken == nil, elapsed < TimeInterval(wait), isAwaited(pullRequest, settling: elapsed < settleTime, gap: gap) {
             effects.sleep(min(pollInterval, TimeInterval(wait) - elapsed))
             switch view(pullRequest.number, checkout: checkout, in: folder, gh: effects.gh) {
             case .success(let next):
                 (pullRequest, readAt, failure) = (next.pullRequest, elapsed, nil)
             case .failure(let refusal):
                 failure = refusal.text
-            }
-        }
-        if taken == nil, asked != nil {
-            if goesOn(pullRequest) {
-                taken = "Nirux still writes one line at your prompt when these checks end: end your turn, don't wait for them awake."
-            } else {
-                // Said here: not to be said again. Not past the call's limit.
-                var context = context
-                context.leadTimeout = 5
-                _ = tellApp(["url": pullRequest.url], context: context)
             }
         }
         let text = report(
@@ -199,19 +181,13 @@ enum CIStatusTool {
         return .init(text: text.count > maxLength ? String(text.prefix(maxLength)) + "\n… (cut)" : text, isError: false)
     }
 
-    /// Hands the wait to the running Nirux, or, without a head, takes it back
-    /// (`noteChecksAsk`): what it answers; nil when it can't tell this agent.
+    /// Hands the wait to the running Nirux (`noteChecksAsk`): what it
+    /// answers; nil when it can't tell this agent.
     private static func tellApp(_ arguments: [String: String?], context: NiruxMCPServer.Context) -> String? {
         guard context.isLead || context.isWorkspaceAgent,
               case .answered(let response)? = NiruxMCPServer.send(name, arguments.compactMapValues { $0 }, context: context),
               !response.isError else { return nil }
         return response.text
-    }
-
-    /// What Nirux is to tell this agent of `pullRequest`.
-    private static func ask(about pullRequest: PRInfo, context: NiruxMCPServer.Context) -> ChecksAsk? {
-        PRFollowUpStore.load(from: context.stateDirectory.appendingPathComponent(PRFollowUpStore.fileName))
-            .pullRequests[pullRequest.url]?.asks.first { $0.agentUUID == context.nonEmpty("NIRUX_AGENT_UUID") }
     }
 
     /// A pull request, and whether it is the checkout's branch's.

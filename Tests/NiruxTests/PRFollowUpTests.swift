@@ -86,6 +86,11 @@ final class PRFollowUpTests: XCTestCase {
         XCTAssertNil(try line([justEnded]))
         XCTAssertNotNil(try line([justEnded], after: 700))
         XCTAssertNil(try line([passed], after: 10))
+        // A commit status has no end, only its own time.
+        let status = ["__typename": "StatusContext", "context": "ci/deploy", "state": "SUCCESS",
+                      "startedAt": Date(timeIntervalSince1970: now + 590).ISO8601Format()]
+        XCTAssertNil(try line([status]))
+        XCTAssertNotNil(try line([status], after: 700))
 
         // A label's run that skips every job hides no check.
         var skip = checkRun("test", conclusion: "SKIPPED", run: 8)
@@ -101,6 +106,7 @@ final class PRFollowUpTests: XCTestCase {
         XCTAssertNil(try line([], after: 60))
         XCTAssertEqual(try line([], after: ChecksAsk.emptyLimit),
                        "No check started. PR #52 (open) at aaaaaaa: no checks yet.")
+        XCTAssertNil(try line([], head: pushed), "a push since: its checks are to come")
         let closed = try XCTUnwrap(PRDetect.pullRequestInfo(from: ["number": 52, "state": "CLOSED", "headRefOid": head]))
         XCTAssertEqual(ask().line(closed, readAt: now + 5),
                        "The pull request whose checks you waited for isn't open any more. PR #52 (closed) at aaaaaaa: no checks yet.")

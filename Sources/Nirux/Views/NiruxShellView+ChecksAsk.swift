@@ -3,39 +3,36 @@ import AppKit
 // MARK: - An agent that waits for its checks (ChecksAsk)
 
 extension NiruxShellView {
-    /// ci_status called with `wait` hands the wait over, or, without a head,
-    /// takes it back.
+    /// ci_status called with `wait` hands the wait over.
     func noteChecksAsk(_ request: LeadChannel.Request, answer: LeadAnswer) {
         let arguments = request.argumentObject
-        guard let url = LeadTools.string(arguments, "url"),
-              let caller = workspaces.first(where: { $0.id == request.workspaceID && !$0.isClosing }),
+        guard let url = LeadTools.string(arguments, "url"), let head = GitHub.objectID(arguments["head"]),
+              let caller = asker(request.workspaceID),
               let column = caller.columns.first(where: { $0.agentUUID == request.agentUUID })
         else { return answer("Nirux can't tell which agent asks, or about what.", true) }
-        let now = Date().timeIntervalSince1970
-        func setAsk(_ ask: ChecksAsk?) {
-            prFollowUpCenter.updateEntry(url, space: caller.profileID, now: now, open: openPullRequests) { entry in
-                entry.asks = entry.asks.filter { $0.agentUUID != request.agentUUID } + (ask.map { [$0] } ?? [])
-            }
-        }
-        guard let head = GitHub.objectID(arguments["head"]) else {
-            setAsk(nil)
-            return answer("Taken back.", false)
-        }
         let snapshot = ProcessSnapshot()
         let process = column.pty?.foregroundProcess(snapshot: snapshot)
         guard process?.interactiveAgent?.receivesMissionMessages == true, !column.runsUnprovableCodex(snapshot: snapshot)
         else { return answer("Nirux can't write to this agent's prompt.", true) }
         // One just opened isn't read yet: its branch says whose it is.
         let branch = LeadTools.string(arguments, "branch")
-        guard reader(of: url) != nil || (!caller.isInactive && branch != nil && caller.gitBranch == branch)
+        guard reader(of: url) != nil || (branch != nil && caller.gitBranch == branch)
         else { return answer("No workspace of Nirux's is on that pull request.", true) }
-        setAsk(ChecksAsk(
+        let ask = ChecksAsk(
             workspaceID: caller.id, agentUUID: request.agentUUID, sessionID: conversation(of: column, foreground: process),
-            head: head, shownHead: GitHub.objectID(arguments["shownHead"]), askedAt: now
-        ))
+            head: head, shownHead: GitHub.objectID(arguments["shownHead"]), askedAt: Date().timeIntervalSince1970
+        )
+        prFollowUpCenter.updateEntry(url, space: caller.profileID, now: ask.askedAt, open: openPullRequests) { entry in
+            entry.asks = entry.asks.filter { $0.agentUUID != ask.agentUUID } + [ask]
+        }
         answer("Nirux writes one line at your prompt when these checks end, passed or failed. Go on with other work, or end your "
             + "turn now, on a statement, not a question: don't wait for them awake."
             + (isOverBudget(caller) ? " Your task is past its space's week budget: the line waits until the user lets it go on." : ""), false)
+    }
+
+    /// Archived, a task's agent rests.
+    private func asker(_ workspaceID: String) -> WorkspaceState? {
+        workspaces.first { $0.id == workspaceID && !$0.isInactive && !$0.isClosing }
     }
 
     /// The workspace whose read of the pull request is the latest.
@@ -81,8 +78,7 @@ extension NiruxShellView {
             let reader = reader(of: url)
             let isQueued = reader?.prInfo.map { $0.state == .open && mergeQueueHolds($0) } ?? false
             for ask in entry.asks {
-                guard let asker = workspaces.first(where: { $0.id == ask.workspaceID && !$0.isClosing }),
-                      let column = asker.columns.first(where: { $0.agentUUID == ask.agentUUID }) else {
+                guard let asker = asker(ask.workspaceID), let column = asker.columns.first(where: { $0.agentUUID == ask.agentUUID }) else {
                     end(ask, of: url, now: now)
                     continue
                 }
@@ -104,6 +100,7 @@ extension NiruxShellView {
                 Self.followUpLogger.log("checks ask: \(line, privacy: .public)")
                 tellProposer(NewTask.MissionParent(workspaceID: ask.workspaceID, agentUUID: ask.agentUUID), line)
             }
+            if let reader { forgetEndedPullRequest(of: reader) }
         }
     }
 
