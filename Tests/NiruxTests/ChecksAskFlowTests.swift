@@ -14,6 +14,7 @@ final class ChecksAskFlowTests: XCTestCase {
     private final class GitHubAnswer {
         var conclusion = ""
         var head = ChecksAskFlowTests.first
+        var state = "OPEN"
     }
 
     func testAnAgentIsToldHowItsChecksEndedOnceItsTurnIsOver() throws {
@@ -51,7 +52,7 @@ final class ChecksAskFlowTests: XCTestCase {
                     "conclusion": answer.conclusion, "detailsUrl": "https://github.com/acme/widgets/actions/runs/7/job/1"
                 ]
                 done(.success(context: context, info: PRDetect.pullRequestInfo(from: [
-                    "number": 7, "state": "OPEN", "url": Self.url, "headRefOid": answer.head, "statusCheckRollup": [check]
+                    "number": 7, "state": answer.state, "url": Self.url, "headRefOid": answer.head, "statusCheckRollup": [check]
                 ])))
             }
             // A read starts once the one in flight is over.
@@ -61,10 +62,18 @@ final class ChecksAskFlowTests: XCTestCase {
                     return done()
                 }
             }
-            @MainActor func ask(_ head: String, about url: String = ChecksAskFlowTests.url, branch: String? = nil) throws -> Bool {
-                var arguments = ["url": url, "head": head]
+            /// Asks, as if a minute ago: past the settle.
+            @MainActor func ask(_ head: String, branch: String? = nil) throws -> Bool {
+                var arguments = ["url": Self.url, "head": head]
                 arguments["branch"] = branch
-                return try !harness.callLeadTool(CIStatusTool.name, arguments, from: task, agentUUID: agent).isError
+                guard try !harness.callLeadTool(CIStatusTool.name, arguments, from: task, agentUUID: agent).isError else { return false }
+                shell.prFollowUpCenter.file.update { store in
+                    store.pullRequests[Self.url]?.asks = [ChecksAsk(
+                        workspaceID: task.id, agentUUID: agent, sessionID: agent, head: head, shownHead: task.prInfo?.headRefOid,
+                        askedAt: Date().timeIntervalSince1970 - 60
+                    )]
+                }
+                return true
             }
             @MainActor func entry() -> PRFollowUp.Entry? { shell.prFollowUpCenter.file.value.pullRequests[Self.url] }
 
@@ -95,6 +104,26 @@ final class ChecksAskFlowTests: XCTestCase {
             }
             XCTAssertEqual(entry()?.userFailures, [PRFollowUp.failureSignature(try XCTUnwrap(task.prInfo))])
             XCTAssertEqual(claude.input.components(separatedBy: "The checks you waited for").count - 1, 2)
+
+            // A pull request no workspace reads any more, then one closed: told so.
+            try hook(.userPromptSubmit)
+            XCTAssertTrue(try ask(Self.second))
+            try hook(.stop)
+            let last = try XCTUnwrap(task.prInfo)
+            task.prInfo = nil
+            harness.waitUntil("the line on a pull request nobody reads") {
+                shell.sweepChecksAsks(now: Date().timeIntervalSince1970 + ChecksWatch.pendingLimit)
+                return claude.input.contains("no workspace is on \(Self.url) any more.")
+            }
+            task.prInfo = last
+            try hook(.userPromptSubmit)
+            XCTAssertTrue(try ask(Self.second))
+            answer.state = "CLOSED"
+            read(until: "the closed pull request") { task.prInfo?.state == .closed }
+            XCTAssertEqual(entry()?.asks.count, 1, "kept until its turn is over")
+            try hook(.stop)
+            harness.waitUntil("the closed line") { claude.input.contains("isn't open any more. PR #7 (closed)") }
+            XCTAssertNil(entry())
         }
     }
 }

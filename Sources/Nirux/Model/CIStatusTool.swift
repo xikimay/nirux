@@ -155,13 +155,19 @@ enum CIStatusTool {
         let gap = { (pullRequest: PRInfo) in
             headGap(localHead, pullRequest, pushed: { checkout?.branchName.flatMap { effects.pushed(folder, $0) } }, holds: { effects.holds(folder, $0) })
         }
-        let awaitedHead = { (pullRequest: PRInfo) in
-            if case .pushed(let head)? = gap(pullRequest) { head } else { pullRequest.headRefOid }
-        }
+        // One waits at a time: Nirux, else this call, which then says itself
+        // how the checks ended.
+        let asked = ask(about: pullRequest, context: context)
+        let waits = wait > 0 && isAwaited(pullRequest, settling: true, gap: gap)
+        let head = if case .pushed(let pushed)? = gap(pullRequest) { pushed } else { pullRequest.headRefOid }
         var taken: String?
-        if wait > 0, isAwaited(pullRequest, settling: true, gap: gap), let head = awaitedHead(pullRequest),
-           !hasAsked(pullRequest, head: head, context: context) {
-            taken = ask(pullRequest, head: head, branch: first.isCheckouts ? checkout?.branchName : nil, context: context)
+        if waits, let head, head != asked?.head {
+            taken = tellApp([
+                "url": pullRequest.url, "head": head, "shownHead": pullRequest.headRefOid,
+                "branch": first.isCheckouts ? checkout?.branchName : nil
+            ], context: context)
+        } else if let asked, waits || asked.line(pullRequest, readAt: Date().timeIntervalSince1970) != nil {
+            _ = tellApp(["url": pullRequest.url], context: context)
         }
         var readAt: TimeInterval = 0
         var failure: String?
@@ -174,10 +180,6 @@ enum CIStatusTool {
                 failure = refusal.text
             }
         }
-        if !isAwaited(pullRequest, settling: false, gap: gap), let head = pullRequest.headRefOid,
-           hasAsked(pullRequest, head: head, context: context) {
-            _ = ask(pullRequest, head: head, seen: true, context: context)
-        }
         let text = report(
             pullRequest, gap: gap(pullRequest), taken: taken, waited: wait > 0 ? Int(elapsed.rounded()) : nil,
             stale: failure.map { (age: Int((elapsed - readAt).rounded()), failure: $0) },
@@ -186,24 +188,19 @@ enum CIStatusTool {
         return .init(text: text.count > maxLength ? String(text.prefix(maxLength)) + "\n… (cut)" : text, isError: false)
     }
 
-    /// Has the running Nirux tell this agent how the checks of `head` end
-    /// (`ChecksAsk`), or, `seen`, forget it: what it answers, nil when it can't.
-    private static func ask(
-        _ pullRequest: PRInfo, head: String, branch: String? = nil, seen: Bool = false, context: NiruxMCPServer.Context
-    ) -> String? {
-        guard context.isLead || context.isWorkspaceAgent else { return nil }
-        var arguments: [String: Any] = ["url": pullRequest.url, "head": head, "seen": seen]
-        arguments["branch"] = branch
-        guard case .answered(let response)? = NiruxMCPServer.send(name, arguments, context: context), !response.isError else { return nil }
+    /// Hands the wait to the running Nirux, or, without a head, takes it back
+    /// (`noteChecksAsk`): what it answers; nil when it can't tell this agent.
+    private static func tellApp(_ arguments: [String: String?], context: NiruxMCPServer.Context) -> String? {
+        guard context.isLead || context.isWorkspaceAgent,
+              case .answered(let response)? = NiruxMCPServer.send(name, arguments.compactMapValues { $0 }, context: context),
+              !response.isError else { return nil }
         return response.text
     }
 
-    /// Whether Nirux is to tell this agent how the checks of `head` end.
-    private static func hasAsked(_ pullRequest: PRInfo, head: String, context: NiruxMCPServer.Context) -> Bool {
-        let store = PRFollowUpStore.load(from: context.stateDirectory.appendingPathComponent(PRFollowUpStore.fileName))
-        return store.pullRequests[pullRequest.url]?.asks.contains {
-            $0.agentUUID == context.nonEmpty("NIRUX_AGENT_UUID") && $0.head == head
-        } ?? false
+    /// What Nirux is to tell this agent of `pullRequest`.
+    private static func ask(about pullRequest: PRInfo, context: NiruxMCPServer.Context) -> ChecksAsk? {
+        PRFollowUpStore.load(from: context.stateDirectory.appendingPathComponent(PRFollowUpStore.fileName))
+            .pullRequests[pullRequest.url]?.asks.first { $0.agentUUID == context.nonEmpty("NIRUX_AGENT_UUID") }
     }
 
     /// A pull request, and whether it is the checkout's branch's.
@@ -239,11 +236,13 @@ enum CIStatusTool {
     }
 
     private static func pullRequest(from candidate: [String: Any]) -> PRInfo? {
-        PRDetect.pullRequestInfo(from: candidate) { checks in
-            guard GitHub.objectID(candidate["headRefOid"]) != nil, let url = candidate["url"] as? String,
-                  let repository = CIFailure.pullRequest(url: url)?.repository else { return GitHub.latest(checks) }
-            return reportedChecks(checks, repository: repository.lowercased())
-        }
+        PRDetect.pullRequestInfo(from: candidate) { reportedChecks($0, of: candidate) }
+    }
+
+    static func reportedChecks(_ checks: [GitHub.Check], of candidate: [String: Any]) -> [GitHub.Check] {
+        guard GitHub.objectID(candidate["headRefOid"]) != nil, let url = candidate["url"] as? String,
+              let repository = CIFailure.pullRequest(url: url)?.repository else { return GitHub.latest(checks) }
+        return reportedChecks(checks, repository: repository.lowercased())
     }
 
     /// A label can start a separate run that skips every job. The rollup
@@ -383,7 +382,7 @@ enum CIStatusTool {
 
     /// "PR #7 (open) at abc1234: 1 failed, 12 passed."
     static func summary(_ pullRequest: PRInfo) -> String {
-        let standings = pullRequest.checks.map(standing)
+        let standings = (pullRequest.checks + pullRequest.hiddenChecks).map(standing)
         let counts = Standing.allCases.compactMap { standing in
             let count = standings.filter { $0 == standing }.count
             return count == 0 ? nil : "\(count) \(standing.word)"

@@ -1230,7 +1230,7 @@ extension NiruxShellView {
             mergeQueueDidChange(projectID: key.projectID)
             answer("Started the " + cadence.title + " merge queue for " + settings.repository + " with "
                 + numbers.map { "#\($0)" }.joined(separator: ", ") + ". Stop is available on the Board and status bar. "
-                + "A line comes to you when it ends or stops: don't wait for it awake." + left, false)
+                + "A line comes to you when it ends, or stops by itself: don't wait for it awake." + left, false)
         }
     }
 }

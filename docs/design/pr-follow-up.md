@@ -119,25 +119,29 @@ to do.
 
 - **Asking:** `ci_status` with `wait`, on a pull request whose checks are
   pending, hands the wait to the app and answers at once. The ask
-  (`ChecksAsk`) sits in the pull request's entry, for the commit just pushed
-  when GitHub doesn't show it yet. Asked again for the same commit (a script,
-  a subagent), or where Nirux can't tell the agent, the call waits itself, as
-  it did.
+  (`ChecksAsk`) sits in the pull request's entry, so it outlives a relaunch.
+- **One waits at a time.** Asked again for the same commit (a script, a
+  subagent), the call takes the ask back and waits itself; so does a call
+  that shows how the checks ended. Where Nirux can't tell the agent, the call
+  waits, as it did.
 - **Who:** any agent of a workspace whose prompt takes Mission messages
   (Claude Code, Codex, Antigravity), a Lead included, about a pull request a
   workspace is on, whether or not the space follows its pull requests.
-- **Told once,** when every check of that commit ended, passed or failed. GitHub
-  lists a job that needs others only once those ended: the last one must
-  have ended 30 s before the read. Without a check after 5 minutes, or with
-  one still pending after 3 hours, it is told so rather than left asleep.
-- **Held** while the asker's turn goes on, while its task is past its week
-  budget, and while a merge queue holds the pull request.
-- **Dropped** when the pull request moves to another commit, merges or closes,
-  when the asker is gone, when the agent reads the ended checks itself, and
-  after a day.
-- **Never two messages for one failure:** a CI round, which goes once the
-  failing workflow is over, takes the ask of its agent; no round goes on a
-  failure the task's agent was told of.
+- **Every ask ends in one line:** how the checks ended, passed or failed; that
+  there are none after 5 minutes, or some still pending after 3 hours; that
+  the pull request merged or closed; that no workspace is on it any more. Only
+  an agent that is gone, or in another conversation, is told nothing.
+- **When they ended:** no check of the pull request's head runs or waits for a
+  runner, those a label's skipped run hides included, and the last one ended
+  30 s before the read: GitHub lists a job that needs others only once those
+  ended. The commit just pushed counts, not the head GitHub still shows; a
+  head that moved since is waited for in turn.
+- **Held,** on disk, until the agent can take it: its turn over and its prompt
+  free, its task within its week budget, and no merge queue holding the pull
+  request.
+- **One message for one failure:** a CI round goes once the failing workflow is
+  over, as without an ask, and ends the ask of its agent; no round goes on a
+  failure its agent was told of.
 - Its pull request is read as one a merge wait follows, away from Nirux and
   on battery too.
 

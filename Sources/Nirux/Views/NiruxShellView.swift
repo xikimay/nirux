@@ -762,6 +762,7 @@ final class NiruxShellView: NSView {
         refreshGitAndPullRequests()
         refreshProductEvidence()
         sweepMergeWaits(now: now)
+        sweepChecksAsks(now: now)
         checkMissionWaits(snapshot: snapshot, now: now)
         refreshMetadata(snapshot: snapshot)
         refreshPinnedTaskThread()

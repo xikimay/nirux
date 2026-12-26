@@ -257,7 +257,7 @@ final class CIStatusToolTests: XCTestCase {
         let state = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-ci-status-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
         let asked = OSAllocatedUnfairLock(initialState: [LeadChannel.Request]())
-        let app = Thread {
+        let answerRequests: @Sendable () -> Void = {
             while !Thread.current.isCancelled {
                 for request in LeadChannel.takeRequests(stateDirectory: state) {
                     asked.withLock { $0.append(request) }
@@ -266,6 +266,7 @@ final class CIStatusToolTests: XCTestCase {
                 Thread.sleep(forTimeInterval: 0.01)
             }
         }
+        let app = Thread(block: answerRequests)
         app.start()
         addTeardownBlock {
             app.cancel()
@@ -293,7 +294,7 @@ final class CIStatusToolTests: XCTestCase {
         let request = try XCTUnwrap(app.asked.withLock { $0 }.first)
         XCTAssertEqual(request.tool, CIStatusTool.name)
         XCTAssertEqual(request.argumentObject as NSDictionary, [
-            "url": "\(Self.repository)/pull/52", "head": Self.head, "branch": Self.branch, "seen": false
+            "url": "\(Self.repository)/pull/52", "head": Self.head, "shownHead": Self.head, "branch": Self.branch
         ])
 
         // Just pushed: the checks to come are the pushed commit's.
@@ -302,7 +303,9 @@ final class CIStatusToolTests: XCTestCase {
         pushed.ancestors = [Self.head]
         pushed.pushed = Self.pushed
         XCTAssertTrue(call(["wait": 45], pushed, context: app.context).text.contains("\nNoted.\n"))
-        XCTAssertEqual(app.asked.withLock { $0 }.last?.argumentObject["head"] as? String, Self.pushed)
+        let last = app.asked.withLock { $0 }.last?.argumentObject
+        XCTAssertEqual(last?["head"] as? String, Self.pushed)
+        XCTAssertEqual(last?["shownHead"] as? String, Self.head)
 
         // Read once, and with nothing pending: nothing to take over.
         _ = call([:], running, context: app.context)
@@ -310,23 +313,33 @@ final class CIStatusToolTests: XCTestCase {
         XCTAssertEqual(app.asked.withLock { $0 }.count, 2)
     }
 
-    /// Asked again for the same commit, the call waits; the agent then
-    /// knows how the checks ended, and Nirux is not to say it again.
-    func testAskedAgainTheCallWaitsAndTakesTheAskBack() throws {
+    /// Asked again for the same commit, the call itself waits, and Nirux is
+    /// not to say it too; nor what a plain read showed.
+    func testTheCallThatSaysHowTheChecksEndedTakesTheAskBack() throws {
         let app = try startApp()
-        let ask = ChecksAsk(workspaceID: "task", agentUUID: "agent-1", head: Self.head, askedAt: 0)
+        let ask = ChecksAsk(
+            workspaceID: "task", agentUUID: "agent-1", sessionID: nil, head: Self.head, shownHead: nil, askedAt: Date().timeIntervalSince1970 - 60
+        )
         var store = PRFollowUpStore()
         store.pullRequests["\(Self.repository)/pull/52"] = PRFollowUp.Entry(asks: [ask])
         store.save(to: app.context.stateDirectory.appendingPathComponent(PRFollowUpStore.fileName))
         let running = Self.pullRequest([Self.check("core", run: 7, status: "IN_PROGRESS")])
         let ended = Self.pullRequest([Self.check("core", run: 7, conclusion: "SUCCESS")])
+        func takenBack() -> Int { app.asked.withLock { $0 }.filter { $0.argumentObject["head"] == nil }.count }
+        for unsaid in [running, Self.pullRequest([])] {
+            _ = call([:], World(pullRequests: [unsaid]), context: app.context)
+            XCTAssertEqual(takenBack(), 0, "nothing said of how they ended")
+        }
+        _ = call([:], World(pullRequests: [ended]), context: app.context)
+        XCTAssertEqual(takenBack(), 1)
         let calls = Calls()
         XCTAssertEqual(call(["wait": 45], World(pullRequests: [running, ended]), calls, context: app.context).text, """
             PR #52 (open) at aaaaaaa: 1 passed.
             Passed: Tests / core
             """)
         XCTAssertEqual(calls.sleeps, [30])
-        XCTAssertEqual(app.asked.withLock { $0 }.map { $0.argumentObject["seen"] as? Bool }, [true])
+        XCTAssertEqual(takenBack(), 2)
+        XCTAssertEqual(app.asked.withLock { $0 }.count, 2)
     }
 
     func testTheCallWaitsWhereNiruxCantTellTheAgent() throws {

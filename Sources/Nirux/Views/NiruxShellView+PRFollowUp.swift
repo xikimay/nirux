@@ -55,9 +55,13 @@ final class PRFollowUpCenter {
     /// counts (Claude gets it if someone presses Enter), but no turn of the
     /// agent is its, so it neither holds other tasks nor is judged.
     func noteTyped(_ typed: NiruxShellView.TypedMessage, round: PRFollowUp.Round, url: String, now: TimeInterval) {
-        guard typed != .sent else { return }
         file.update { store in
             store.update(url, now: now) { entry in
+                guard typed != .sent else {
+                    // One message for one failure.
+                    if round.kind == .ci { entry.asks.removeAll { $0.agentUUID == round.agent } }
+                    return
+                }
                 guard let last = entry.rounds.indices.last, entry.rounds[last].typedAt == round.typedAt else { return }
                 guard typed != .left else { return entry.cancelRound() }
                 entry.rounds[last].endedAt = entry.rounds[last].endedAt ?? now
@@ -104,14 +108,14 @@ extension NiruxShellView {
     func followUpPullRequest(of workspace: WorkspaceState, snapshot given: ProcessSnapshot? = nil) {
         guard let pullRequest = workspace.prInfo, !pullRequest.url.isEmpty else { return }
         let center = prFollowUpCenter
+        tellAskers(of: pullRequest, readIn: workspace, snapshot: given)
         guard pullRequest.state == .open else {
-            if let entry = center.file.value.pullRequests[pullRequest.url] {
+            if let entry = center.file.value.pullRequests[pullRequest.url], entry.asks.isEmpty {
                 if keepsThread(workspace) { recordThread(TaskThread.followUpEvents(entry, url: pullRequest.url), of: workspace) }
                 center.file.update { $0.pullRequests[pullRequest.url] = nil }
             }
             return
         }
-        tellAskers(of: pullRequest, readIn: workspace, snapshot: given)
         guard isFollowedTask(workspace) else { return }
         let now = Date().timeIntervalSince1970
         let snapshot = given ?? ProcessSnapshot()

@@ -1,45 +1,43 @@
 import Foundation
 
 /// An agent that waits for a pull request's checks with its turn over:
-/// ci_status noted it (`CIStatusTool.ask`), and Nirux tells it at its prompt
-/// how the checks of `head` ended (docs/design/pr-follow-up.md, "An agent
-/// that waits for its checks"). Kept in the pull request's entry
-/// (`PRFollowUp.Entry.asks`).
+/// ci_status noted it, and Nirux types one line at its prompt when they
+/// ended (docs/design/pr-follow-up.md, "An agent that waits for its
+/// checks"). Kept in the pull request's entry (`PRFollowUp.Entry.asks`).
 struct ChecksAsk: Codable, Equatable, Sendable {
     let workspaceID: String
     let agentUUID: String
+    /// Its Claude's conversation: another one never asked.
+    let sessionID: String?
+    /// The commit whose checks it waits for.
     let head: String
+    /// The head GitHub showed then: the one before a push it shows late.
+    let shownHead: String?
     let askedAt: TimeInterval
 
-    enum Step: Equatable {
-        case wait
-        /// The pull request moved on to another head, or a day passed.
-        case drop
-        case tell(String)
-    }
-
-    /// GitHub lists a job that needs others only once they ended: checks
-    /// that all just ended may not be all of them.
+    /// GitHub lists a job that needs others only once they ended, and a
+    /// push's workflows after its first statuses.
     static let settle: TimeInterval = 30
     /// Without a check by then, the repository may run none.
     static let emptyLimit: TimeInterval = 5 * 60
-    static let lifetime = MissionEventCLI.instructionLifetime
 
-    /// What a read of its pull request started at `readAt` says to do.
-    func step(_ pullRequest: PRInfo, readAt: TimeInterval) -> Step {
+    /// What to tell it after a read of its pull request started at `readAt`;
+    /// nil: nothing yet. A head that moved since is waited for in turn.
+    func line(_ pullRequest: PRInfo, readAt: TimeInterval) -> String? {
         let waited = readAt - askedAt
-        guard waited >= 0 else { return .wait }
-        guard waited < Self.lifetime else { return .drop }
-        // GitHub shows a push late.
-        guard pullRequest.headRefOid == head else { return waited < CIStatusTool.settleTime ? .wait : .drop }
-        let standings = Set(pullRequest.checks.map(CIStatusTool.standing))
-        guard !standings.isEmpty, standings.isDisjoint(with: CIStatusTool.Standing.awaited) else {
-            guard waited >= (standings.isEmpty ? Self.emptyLimit : ChecksWatch.pendingLimit) else { return .wait }
-            return .tell("The checks you waited for still haven't ended. " + CIStatusTool.summary(pullRequest))
+        let summary = CIStatusTool.summary(pullRequest)
+        guard waited >= 0 else { return nil }
+        guard pullRequest.state == .open else { return "The pull request whose checks you waited for isn't open any more. " + summary }
+        let checks = pullRequest.checks + pullRequest.hiddenChecks
+        let standings = Set(checks.map(CIStatusTool.standing))
+        let isPushed = pullRequest.headRefOid == head || pullRequest.headRefOid != shownHead
+        guard isPushed, !standings.isEmpty, standings.isDisjoint(with: CIStatusTool.Standing.awaited) else {
+            let limit = isPushed && standings.isEmpty ? Self.emptyLimit : ChecksWatch.pendingLimit
+            return waited < limit ? nil : "The checks you waited for still haven't ended. " + summary
         }
-        let lastEnd = pullRequest.checks.compactMap { $0.completedAt.flatMap { try? Date($0, strategy: .iso8601) } }.max()
-        if let lastEnd, readAt - lastEnd.timeIntervalSince1970 < Self.settle { return .wait }
-        return .tell("The checks you waited for ended. " + CIStatusTool.summary(pullRequest)
-            + (standings.isSubset(of: [.passed, .skipped]) ? "" : " ci_status says why."))
+        let ends = checks.compactMap { $0.completedAt.flatMap { try? Date($0, strategy: .iso8601).timeIntervalSince1970 } }
+        guard readAt - max(askedAt, ends.max() ?? 0) >= Self.settle else { return nil }
+        return "The checks you waited for ended. " + summary
+            + (standings.isSubset(of: [.passed, .skipped]) ? "" : " ci_status says why.")
     }
 }

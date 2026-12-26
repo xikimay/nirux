@@ -3,39 +3,43 @@ import AppKit
 // MARK: - An agent that waits for its checks (ChecksAsk)
 
 extension NiruxShellView {
-    /// ci_status called with `wait` hands the wait over, or, `seen`, takes it
-    /// back: the agent read itself how the checks ended.
+    /// ci_status called with `wait` hands the wait over, or, without a head,
+    /// takes it back.
     func noteChecksAsk(_ request: LeadChannel.Request, answer: LeadAnswer) {
         let arguments = request.argumentObject
-        guard let caller = workspaces.first(where: { $0.id == request.workspaceID && !$0.isClosing }),
-              let column = caller.columns.first(where: { $0.agentUUID == request.agentUUID }),
-              let url = LeadTools.string(arguments, "url"), let head = GitHub.objectID(arguments["head"])
+        guard let url = LeadTools.string(arguments, "url"),
+              let caller = workspaces.first(where: { $0.id == request.workspaceID && !$0.isClosing }),
+              let column = caller.columns.first(where: { $0.agentUUID == request.agentUUID })
         else { return answer("Nirux can't tell which agent asks, or about what.", true) }
         let now = Date().timeIntervalSince1970
-        let ask = ChecksAsk(workspaceID: caller.id, agentUUID: request.agentUUID, head: head, askedAt: now)
-        func replaceAsk(with new: [ChecksAsk]) {
+        func setAsk(_ ask: ChecksAsk?) {
             prFollowUpCenter.updateEntry(url, space: caller.profileID, now: now, open: openPullRequests) { entry in
-                entry.asks = entry.asks.filter { $0.agentUUID != ask.agentUUID } + new
+                entry.asks = entry.asks.filter { $0.agentUUID != request.agentUUID } + (ask.map { [$0] } ?? [])
             }
         }
-        if arguments["seen"] as? Bool == true {
-            replaceAsk(with: [])
+        guard let head = GitHub.objectID(arguments["head"]) else {
+            setAsk(nil)
             return answer("Taken back.", false)
         }
         let snapshot = ProcessSnapshot()
-        guard column.pty?.foregroundProcess(snapshot: snapshot)?.interactiveAgent?.receivesMissionMessages == true,
-              !column.runsUnprovableCodex(snapshot: snapshot)
+        let process = column.pty?.foregroundProcess(snapshot: snapshot)
+        guard process?.interactiveAgent?.receivesMissionMessages == true, !column.runsUnprovableCodex(snapshot: snapshot)
         else { return answer("Nirux can't write to this agent's prompt.", true) }
         // One just opened isn't read yet: its branch says whose it is.
         let branch = LeadTools.string(arguments, "branch")
-        guard workspaces.contains(where: { workspace in
-            !workspace.isInactive && !workspace.isClosing
-                && (workspace.prInfo?.url == url || (workspace === caller && branch != nil && workspace.gitBranch == branch))
-        }) else { return answer("No workspace of Nirux's is on that pull request.", true) }
-        replaceAsk(with: [ask])
+        guard isRead(url) || (!caller.isInactive && branch != nil && caller.gitBranch == branch)
+        else { return answer("No workspace of Nirux's is on that pull request.", true) }
+        setAsk(ChecksAsk(
+            workspaceID: caller.id, agentUUID: request.agentUUID, sessionID: column.persistedClaudeRestore(foregroundProcess: process)?.sessionID,
+            head: head, shownHead: GitHub.objectID(arguments["shownHead"]), askedAt: now
+        ))
         answer("Nirux writes one line at your prompt when these checks end, passed or failed. Go on with other work, or end your "
             + "turn now, on a statement, not a question: don't wait for them awake."
             + (isOverBudget(caller) ? " Your task is past its space's week budget: the line waits until the user lets it go on." : ""), false)
+    }
+
+    private func isRead(_ url: String) -> Bool {
+        workspaces.contains { !$0.isInactive && !$0.isClosing && $0.prInfo?.url == url }
     }
 
     /// The workspaces whose pull request an agent waits on, read as while
@@ -50,48 +54,59 @@ extension NiruxShellView {
     }
 
     /// Tells the agents that wait for the checks of `pullRequest` how they
-    /// ended, each once. Held while its turn goes on, past its budget, and
-    /// while a merge queue holds the pull request: the queue drops one whose
-    /// agent works.
+    /// ended. A merge queue drops a pull request whose agent works: held
+    /// while one has it.
     func tellAskers(of pullRequest: PRInfo, readIn workspace: WorkspaceState, snapshot given: ProcessSnapshot?) {
         guard let asks = prFollowUpCenter.file.value.pullRequests[pullRequest.url]?.asks, !asks.isEmpty,
-              let readAt = workspace.pullRequestReadAt
+              let readAt = workspace.pullRequestReadAt, pullRequest.state != .open || !mergeQueueHolds(pullRequest)
         else { return }
-        let now = Date().timeIntervalSince1970
         let snapshot = given ?? ProcessSnapshot()
+        let signature = PRFollowUp.failureSignature(pullRequest)
+        let followed = pullRequestAgent(in: workspace, snapshot: snapshot).flatMap { workspace.columns[safe: $0.columnIndex]?.agentUUID }
         for ask in asks {
-            let asker = workspaces.first { $0.id == ask.workspaceID && !$0.isClosing }
-            let column = asker?.columns.first { $0.agentUUID == ask.agentUUID }
-            var words: String?
-            if let asker, let column {
-                switch ask.step(pullRequest, readAt: readAt) {
-                case .wait: continue
-                case .drop: break
-                case .tell(let text):
-                    guard !mergeQueueHolds(pullRequest), !isOverBudget(asker), isTurnOver(in: column, snapshot: snapshot, now: now)
-                    else { continue }
-                    words = text
-                }
+            guard let line = ask.line(pullRequest, readAt: readAt), tell(ask, of: pullRequest.url, line, snapshot: snapshot),
+                  ask.agentUUID == followed, !signature.isEmpty else { continue }
+            // One message for one failure: no round takes it too.
+            prFollowUpCenter.file.update { store in
+                store.update(pullRequest.url, now: Date().timeIntervalSince1970) { $0.userFailures.append(signature) }
             }
-            let signature = PRFollowUp.failureSignature(pullRequest)
-            prFollowUpCenter.updateEntry(pullRequest.url, space: workspace.profileID, now: now, open: openPullRequests) { entry in
-                entry.asks.removeAll { $0 == ask }
-                // One message for one failure: no round takes it too.
-                if words != nil, asker === workspace, !signature.isEmpty, !entry.userFailures.contains(signature) {
-                    entry.userFailures.append(signature)
-                }
-            }
-            Self.followUpLogger.log("#\(pullRequest.number, privacy: .public) checks ask: \(words ?? "dropped", privacy: .public)")
-            if let words { tellProposer(NewTask.MissionParent(workspaceID: ask.workspaceID, agentUUID: ask.agentUUID), words) }
         }
     }
 
-    /// Its agent runs, its turn over. What else holds its prompt (a draft, a
-    /// dialog) holds the line as any notice.
-    private func isTurnOver(in column: ColumnState, snapshot: ProcessSnapshot, now: TimeInterval) -> Bool {
-        guard let pty = column.pty, let agent = pty.foregroundProcess(snapshot: snapshot)?.interactiveAgent else { return false }
-        let refusal = agent == .codex ? column.codexMissionRefusal(runningSince: now, snapshot: snapshot)
-            : pty.missionPromptRefusal(runningSince: now, snapshot: snapshot, agent: agent, now: now)
-        return refusal != .working && refusal != .verdict
+    /// Each heartbeat, and away from Nirux too: an agent whose pull request
+    /// no workspace reads any more (its task closed, its checkout on another
+    /// branch) isn't left waiting.
+    func sweepChecksAsks(now: TimeInterval) {
+        for (url, entry) in prFollowUpCenter.file.value.pullRequests where !entry.asks.isEmpty && !isRead(url) {
+            for ask in entry.asks where now - ask.askedAt >= ChecksWatch.pendingLimit {
+                _ = tell(ask, of: url, "Nirux didn't see the checks you waited for end: no workspace is on \(url) any more.", snapshot: ProcessSnapshot())
+            }
+        }
+    }
+
+    /// Ends `ask` on `line`; false while the asker can't take it: past its
+    /// budget, its turn going on, its prompt not free. One that is gone, or
+    /// in another conversation, is told nothing.
+    private func tell(_ ask: ChecksAsk, of url: String, _ line: String, snapshot: ProcessSnapshot) -> Bool {
+        let now = Date().timeIntervalSince1970
+        let asker = workspaces.first { $0.id == ask.workspaceID && !$0.isClosing }
+        if let asker, let column = asker.columns.first(where: { $0.agentUUID == ask.agentUUID }) {
+            guard !isOverBudget(asker), let pty = column.pty, let agent = pty.foregroundProcess(snapshot: snapshot)?.interactiveAgent
+            else { return false }
+            let refusal = agent == .codex ? column.codexMissionRefusal(runningSince: now, snapshot: snapshot)
+                : pty.missionPromptRefusal(runningSince: now, snapshot: snapshot, agent: agent, now: now)
+            guard refusal == nil else { return false }
+        }
+        prFollowUpCenter.file.update { store in
+            store.update(url, now: now) { entry in entry.asks.removeAll { $0 == ask } }
+        }
+        Self.followUpLogger.log("checks ask: \(line, privacy: .public)")
+        var notice = LeadNotice(
+            workspaceID: ask.workspaceID, agentUUID: ask.agentUUID, text: "\(MissionPromptText.prefix) \(line)", queuedAt: now
+        )
+        notice.forSessionID = ask.sessionID
+        pendingLeadNotices.append(notice)
+        typeLeadNotices()
+        return true
     }
 }

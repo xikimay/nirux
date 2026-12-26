@@ -118,6 +118,7 @@ extension NiruxShellView {
         // Pull requests, the ones a merge wait follows among them, away too.
         refreshPullRequestsAway()
         sweepMergeWaits(now: now)
+        sweepChecksAsks(now: now)
     }
 
     /// What the column's row shows of a stuck agent.

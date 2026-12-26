@@ -200,8 +200,6 @@ enum PRFollowUp {
                 let round = Round(kind: kind, head: head, typedAt: facts.now, items: items, agent: facts.agent)
                 entry.rounds.append(round)
                 entry.handedFeedback += items
-                // The round tells its agent of the failure.
-                if kind == .ci { entry.asks.removeAll { $0.agentUUID == facts.agent } }
                 return .type(round, prompt: prompt + " (Nirux follow-up, round \(entry.rounds.count) of \(maxRounds).)")
             }
         }
