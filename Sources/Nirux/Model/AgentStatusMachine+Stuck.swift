@@ -71,7 +71,7 @@ extension AgentStatusMachine {
         guard let foreground, foreground.interactiveAgent == .claude,
               turnFailure.failedAt >= foreground.instance.startedAt,
               turnFailure.emitter.map(ownsEmitter) ?? true else { return .notClaude }
-        guard turnFailure.isResumable || turnFailure.signedInSince else { return .needsFix }
+        guard turnFailure.isResumable || turnFailure.signInHeardAt != nil else { return .needsFix }
         // Any dialog still listed may be on screen, where typed text
         // answers it instead of reaching the prompt.
         guard pendingDialogs.isEmpty, !hookWorking, turnStartedAt == nil else { return .notAtPrompt }
@@ -79,8 +79,9 @@ extension AgentStatusMachine {
         if let sent = turnFailure.resumeSentAt, (0..<Self.resumeRetryDelay).contains(now - sent) { return .alreadySent }
         // Text typed at the prompt since it last emptied — during the turn
         // or after — is a draft: `continue` would join it, and Enter would
-        // send it. Keys that answered a dialog aren't.
-        let emptiedAt = max(boxEmptiedAt ?? 0, turnFailure.resumeKeystrokeAt ?? 0)
+        // send it. Keys that answered a dialog aren't, nor those of a
+        // sign-in, whose box the screen shows empty (`agentResumeRefusal`).
+        let emptiedAt = max(boxEmptiedAt ?? 0, turnFailure.resumeKeystrokeAt ?? 0, turnFailure.signInHeardAt ?? 0)
         guard lastDraftInputAt <= emptiedAt else { return .userTyped }
         return nil
     }

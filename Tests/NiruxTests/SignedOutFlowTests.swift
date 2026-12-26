@@ -58,7 +58,7 @@ final class SignedOutFlowTests: XCTestCase {
                 (hooks.onSignedOut, hooks.onSignedIn) = (nil, nil)
                 (notifier.deliver, notifier.withdraw, notifier.isAvailable) = (deliver, withdraw, isAvailable)
             }
-            hooks.onSignedOut = { shell.agentSignedOut(in: $0, column: $1) }
+            hooks.onSignedOut = { shell.agentSignedOut(in: $0, column: $1, alerts: $2) }
             hooks.onSignedIn = { shell.claudeSignedIn(at: $0) }
             notifier.isAvailable = true
             notifier.deliver = { banners.posted.append($0) }
@@ -216,6 +216,50 @@ final class SignedOutFlowTests: XCTestCase {
             tried.hear(.userPromptSubmit)
             tried.hear(.stop)
             XCTAssertEqual(banners.withdrawn, withdrawn, "it said so once")
+
+            // Its turn began before the other failed.
+            tried.fail()
+            tried.hear(.userPromptSubmit)
+            failed.fail()
+            tried.hear(.stop)
+            XCTAssertFalse(failed.pty.waitsToGoOn)
+            XCTAssertEqual(banners.withdrawn, withdrawn, "one still stands stopped")
+
+            // Tried too soon, then again.
+            tried.fail()
+            tried.hear(.userPromptSubmit)
+            tried.hear(.stopFailure, error: "server_error")
+            failed.fail()
+            tried.hear(.userPromptSubmit)
+            tried.hear(.stop)
+            XCTAssertTrue(failed.pty.waitsToGoOn)
+        }
+    }
+
+    func testARequestUnderWayAtTheSignInGoesOnOnceMore() throws {
+        try run { harness, banners in
+            let (signsIn, late) = (try agent("Taxes", in: harness), try agent("Moving", in: harness))
+            late.hear(.userPromptSubmit)
+            signsIn.fail()
+            signsIn.hear(.notification, notification: "auth_success")
+            late.hear(.stopFailure, error: "authentication_failed")
+            XCTAssertTrue(late.pty.waitsToGoOn)
+            XCTAssertEqual(banners.posted.count, 1, "no news of a sign-out")
+            late.fail()
+            XCTAssertFalse(late.pty.waitsToGoOn)
+            XCTAssertEqual(banners.posted.count, 2)
+        }
+    }
+
+    func testAKeyTypedSinceTheSignInHoldsItsAgent() throws {
+        try run { harness, _ in
+            let agent = try agent("Taxes", in: harness)
+            agent.fail()
+            agent.pty.sendRaw("/login\r")
+            agent.hear(.notification, notification: "auth_success")
+            XCTAssertNil(refusal(agent))
+            agent.pty.sendRaw("x")
+            XCTAssertEqual(refusal(agent), .userTyped, "not drawn yet")
         }
     }
 
@@ -224,6 +268,11 @@ final class SignedOutFlowTests: XCTestCase {
             let (archived, other) = (try agent("Taxes", in: harness), try agent("Moving", in: harness)), start = Date().timeIntervalSince1970
             archived.fail()
             archived.task.isInactive = true
+            var alerts = 0
+            archived.column.onAgentAttention = { _ in alerts += 1 }
+            archived.fail()
+            XCTAssertEqual(alerts, 1, "its own")
+            XCTAssertEqual(banners.posted.count, 1)
             other.fail()
             XCTAssertEqual(banners.titles.last, NiruxShellView.signedOutTitle(tasks: 1))
             XCTAssertNotNil(banners.posted.last?.content.sound, "nothing else stands stopped")

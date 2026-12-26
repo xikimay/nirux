@@ -328,6 +328,9 @@ final class NiruxNotifier: NSObject, UNUserNotificationCenterDelegate {
     /// One of the same `identifier` takes the place of the last.
     private func post(_ content: UNMutableNotificationContent, as identifier: String = UUID().uuidString) {
         guard isAvailable else { return }
+        if let replaced = waitingForPermission?.first(where: { $0.identifier == identifier }) {
+            content.sound = content.sound ?? replaced.content.sound
+        }
         let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
         if waitingForPermission != nil {
             waitingForPermission?.removeAll { $0.identifier == identifier }

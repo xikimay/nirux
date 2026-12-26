@@ -75,9 +75,9 @@ final class AgentHookCenter {
     var onTurnStatus: ((WorkspaceState) -> Void)?
     /// A Claude's main turn ended in this column, at this time; failed: on an error.
     var onClaudeTurnEnd: ((WorkspaceState, ColumnState, TimeInterval, Bool) -> Void)?
-    /// A Claude's turn failed on Nirux's own login (`usesNiruxLogin`): it
-    /// alerts in place of the column.
-    var onSignedOut: ((WorkspaceState, ColumnState) -> Void)?
+    /// A Claude's turn failed on Nirux's own login (`usesNiruxLogin`), and
+    /// whether that alerts: in place of the column.
+    var onSignedOut: ((WorkspaceState, ColumnState, Bool) -> Void)?
     /// That login worked at this time.
     var onSignedIn: ((TimeInterval) -> Void)?
     /// A turn end got its verdict: its prompt, which Nirux leaves alone
@@ -307,12 +307,10 @@ final class AgentHookCenter {
         for request in outcome.abandonedApprovals {
             release(request, agentUUID: event.agentUUID)
         }
-        if outcome.firedAttention {
-            if let onSignedOut, event.name == .stopFailure, let failure = pty.agentTurnFailure, failure.isSignedOut, resolution.column.usesNiruxLogin(failure.emitter) {
-                onSignedOut(resolution.workspace, resolution.column)
-            } else {
-                resolution.column.notifyAgentAttention(reason: outcome.attention)
-            }
+        if let onSignedOut, event.name == .stopFailure, resolution.column.failedSignedOut {
+            onSignedOut(resolution.workspace, resolution.column, outcome.firedAttention)
+        } else if outcome.firedAttention {
+            resolution.column.notifyAgentAttention(reason: outcome.attention)
         }
         if event.kind == .claude, event.agentID == nil, resolution.column.usesNiruxLogin(event.emitterProcess),
            let time = signInTime(of: event, in: pty) { onSignedIn?(time) }

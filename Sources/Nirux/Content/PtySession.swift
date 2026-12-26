@@ -582,8 +582,8 @@ final class PtySession: @unchecked Sendable {
             ownsEmitter: { snapshot.ownsEmitter($0, foreground: foreground) },
             now: now
         )
-        guard agentTurnFailure?.isSignedOut == true, refusal == nil || refusal == .userTyped else { return refusal }
-        // Claude's sign-in screen fires no hook, and takes keys that leave no draft: only an empty box on screen tells.
+        guard refusal == nil, agentTurnFailure?.isSignedOut == true else { return refusal }
+        // Claude's sign-in screen fires no hook: only an empty box on screen tells.
         return promptShows(nil, of: foreground) ? nil : .notAtPrompt
     }
 
@@ -607,8 +607,8 @@ final class PtySession: @unchecked Sendable {
     /// See `AgentStatusMachine.takeSignInProof`.
     func takeSignInProof() -> TimeInterval? { state.machine.takeSignInProof() }
 
-    /// See `AgentTurnFailure.signedInSince`.
-    func noteSignedIn(at time: TimeInterval) { state.machine.noteSignedIn(at: time) }
+    /// See `AgentTurnFailure.signInHeardAt`.
+    func noteSignedIn(at time: TimeInterval, heardAt: TimeInterval) { state.machine.noteSignedIn(at: time, heardAt: heardAt) }
 
     func leaveCutTurnToUser() { state.machine.leaveCutTurnToUser() }
 

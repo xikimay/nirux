@@ -1,3 +1,4 @@
+import UserNotifications
 import XCTest
 @testable import Nirux
 
@@ -33,6 +34,20 @@ final class NiruxNotifierTests: XCTestCase {
             XCTAssertEqual(delivered.last, "after", "macOS shows or drops it")
             XCTAssertEqual(answers.count, 1)
         }
+    }
+
+    func testAnUpdateThatWaitsForThePermissionKeepsTheSound() {
+        let notifier = notifier { _ in }
+        var delivered: [UNNotificationRequest] = [], answer: (@MainActor @Sendable (Bool) -> Void)?
+        notifier.deliver = { delivered.append($0) }
+        notifier.authorize = { answer = $0 }
+        notifier.asksOnFirstNotification = {}
+        for (title, isUpdate) in [("1", false), ("2", true)] {
+            XCTAssertTrue(notifier.postSignedOut(workspaceID: "w", columnIndex: nil, title: title, body: "", isUpdate: isUpdate))
+        }
+        answer?(true)
+        XCTAssertEqual(delivered.map(\.content.title), ["2"])
+        XCTAssertNotNil(delivered.first?.content.sound)
     }
 
     func testAnInstallFromBeforePostsAtOnce() {

@@ -596,7 +596,7 @@ struct AgentStatusMachine {
         hookAgent = event.kind
         turnStartedAt = now
         hookTurnInFlight = true
-        if turnFailure?.isSignedOut == true { signInTriedAt = now }
+        if turnFailure?.isSignedOut == true || signInTriedAt != nil { signInTriedAt = now }
         turnFailure = nil
         if event.agentID == nil {
             settleQuietTurnEnd(isUserFocused: isUserFocused, outcome: &outcome)
@@ -2000,9 +2000,9 @@ struct AgentStatusMachine {
         return signInTriedAt
     }
 
-    mutating func noteSignedIn(at time: TimeInterval) {
+    mutating func noteSignedIn(at time: TimeInterval, heardAt: TimeInterval) {
         guard let turnFailure, turnFailure.isSignedOut, turnFailure.failedAt < time else { return }
-        self.turnFailure?.signedInSince = true
+        self.turnFailure?.signInHeardAt = heardAt
     }
 
     mutating func noteResumeTyped(byItself: Bool = false) {

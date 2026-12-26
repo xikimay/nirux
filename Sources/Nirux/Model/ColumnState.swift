@@ -935,7 +935,7 @@ final class ColumnState {
 
     /// Whether that login failed its last turn.
     var failedSignedOut: Bool {
-        pty?.agentTurnFailure.map { $0.isSignedOut && !$0.signedInSince && usesNiruxLogin($0.emitter) } ?? false
+        pty?.agentTurnFailure.map { $0.isSignedOut && $0.signInHeardAt == nil && usesNiruxLogin($0.emitter) } ?? false
     }
 
     /// The same, its `claude` still there.
