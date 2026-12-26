@@ -89,8 +89,10 @@ enum PRFollowUp {
         /// handed again.
         var handedFeedback: [String] = []
         /// Failures (`PRFollowUp.failureSignature`) the user's Why Failed
-        /// took.
+        /// took, or its agent was told of (`asks`).
         var userFailures: [String] = []
+        /// The agents told when its checks end.
+        var asks: [ChecksAsk] = []
         var stop: Stop?
         /// When it last changed (`PRFollowUpStore.update`).
         var updatedAt: TimeInterval = 0
@@ -198,6 +200,8 @@ enum PRFollowUp {
                 let round = Round(kind: kind, head: head, typedAt: facts.now, items: items, agent: facts.agent)
                 entry.rounds.append(round)
                 entry.handedFeedback += items
+                // The round tells its agent of the failure.
+                if kind == .ci { entry.asks.removeAll { $0.agentUUID == facts.agent } }
                 return .type(round, prompt: prompt + " (Nirux follow-up, round \(entry.rounds.count) of \(maxRounds).)")
             }
         }
@@ -391,6 +395,7 @@ extension PRFollowUp.Entry {
             rounds: values.lenient(.rounds, [LenientValue<PRFollowUp.Round>]()).map { $0.value ?? .unreadable },
             handedFeedback: values.lenient(.handedFeedback, []),
             userFailures: values.lenient(.userFailures, []),
+            asks: values.lenient(.asks, [LenientValue<ChecksAsk>]()).compactMap(\.value),
             stop: values.lenient(.stop, nil) ?? ((try? values.decodeNil(forKey: .stop)) == false ? .unreadable : nil),
             updatedAt: values.lenient(.updatedAt, 0)
         )

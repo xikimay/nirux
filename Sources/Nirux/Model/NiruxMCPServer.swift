@@ -37,7 +37,7 @@ enum NiruxMCPServer {
         answer you'd pick, or for access exactly what is needed and where. When Nirux's merge queue lands your pull \
         request, merge the base branch into yours only when it conflicts, the queue left it out of a red train, or you \
         build on what just landed: the queue lands it up to date. ci_status reads your pull request's CI and why it \
-        failed, and can wait for it: no gh polling.
+        failed. Never wait awake: call it with wait and end your turn.
         """
 
     /// Added for a task whose space lets its tasks manage spaces.
@@ -368,21 +368,13 @@ enum NiruxMCPServer {
         if let problem = LeadTools.problem(tool: name, arguments: arguments, subtask: !context.isLead) {
             return ToolResult(text: problem, isError: true)
         }
-        guard let workspaceID = context.nonEmpty("NIRUX_WORKSPACE_ID"), let agentUUID = context.nonEmpty("NIRUX_AGENT_UUID"),
-              let data = try? JSONSerialization.data(withJSONObject: arguments), let json = String(data: data, encoding: .utf8)
-        else { return ToolResult(text: "This terminal isn't one of Nirux's.", isError: true) }
-        let request = LeadChannel.Request(
-            id: UUID().uuidString, tool: name, arguments: json,
-            workspaceID: workspaceID, agentUUID: agentUUID, createdAt: Date().timeIntervalSince1970,
-            callerThreadID: ResidentTools.names.contains(name) ? callerThreadID : nil,
-            spaceID: context.workspaceSpaceID
-        )
-        let take = context.leadTimeout ?? LeadTools.takeTimeout
-        let work = context.leadTimeout ?? LeadTools.workTimeout(for: name)
-        switch LeadChannel.send(request, stateDirectory: context.stateDirectory, takeTimeout: take, workTimeout: work) {
+        switch send(name, arguments, context: context, callerThreadID: ResidentTools.names.contains(name) ? callerThreadID : nil) {
+        case nil:
+            return ToolResult(text: "This terminal isn't one of Nirux's.", isError: true)
         case .answered(let response):
             return ToolResult(text: response.text, isError: response.isError)
         case .notTaken:
+            let take = context.leadTimeout ?? LeadTools.takeTimeout
             return ToolResult(
                 text: "Nirux didn't take the call within \(Int(take)) seconds: it may be closed or busy. Nothing was done: "
                     + "try again later, or tell the user.",
@@ -397,6 +389,25 @@ enum NiruxMCPServer {
                 isError: true
             )
         }
+    }
+
+    /// Hands a call to the running app; nil in a terminal that isn't one of
+    /// Nirux's.
+    static func send(
+        _ tool: String, _ arguments: [String: Any], context: Context, callerThreadID: String? = nil
+    ) -> LeadChannel.Outcome? {
+        guard let workspaceID = context.nonEmpty("NIRUX_WORKSPACE_ID"), let agentUUID = context.nonEmpty("NIRUX_AGENT_UUID"),
+              let data = try? JSONSerialization.data(withJSONObject: arguments), let json = String(data: data, encoding: .utf8)
+        else { return nil }
+        let request = LeadChannel.Request(
+            id: UUID().uuidString, tool: tool, arguments: json,
+            workspaceID: workspaceID, agentUUID: agentUUID, createdAt: Date().timeIntervalSince1970,
+            callerThreadID: callerThreadID, spaceID: context.workspaceSpaceID
+        )
+        return LeadChannel.send(
+            request, stateDirectory: context.stateDirectory, takeTimeout: context.leadTimeout ?? LeadTools.takeTimeout,
+            workTimeout: context.leadTimeout ?? LeadTools.workTimeout(for: tool)
+        )
     }
 
     /// Calls `changed` with what changes `context`'s tools each time it

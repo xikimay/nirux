@@ -90,7 +90,8 @@ extension NiruxShellView {
 
     /// At each turn end: a round may go now, or one may have ended.
     func followUpPullRequests() {
-        let followed = workspaces.filter { $0.prInfo != nil && isFollowedTask($0) }
+        let asked = askedWorkspaceIDs
+        let followed = workspaces.filter { $0.prInfo != nil && (isFollowedTask($0) || asked.contains($0.id)) }
         guard !followed.isEmpty else { return }
         let snapshot = ProcessSnapshot()
         for workspace in followed { followUpPullRequest(of: workspace, snapshot: snapshot) }
@@ -110,6 +111,7 @@ extension NiruxShellView {
             }
             return
         }
+        tellAskers(of: pullRequest, readIn: workspace, snapshot: given)
         guard isFollowedTask(workspace) else { return }
         let now = Date().timeIntervalSince1970
         let snapshot = given ?? ProcessSnapshot()
@@ -179,7 +181,7 @@ extension NiruxShellView {
 
     /// The pull requests open in a workspace, followed or not: their entries
     /// outlive a quiet month.
-    private var openPullRequests: Set<String> {
+    var openPullRequests: Set<String> {
         Set(workspaces.compactMap { $0.isClosing || $0.prInfo?.state != .open ? nil : $0.prInfo?.url })
     }
 

@@ -11,6 +11,7 @@ extension NiruxShellView {
     typealias LeadAnswer = @MainActor (_ text: String, _ isError: Bool) -> Void
 
     func handleLeadRequest(_ request: LeadChannel.Request, answer: @escaping LeadAnswer) {
+        if request.tool == CIStatusTool.name { return noteChecksAsk(request, answer: answer) }
         if let caller = workspaces.first(where: { $0.id == request.workspaceID && !$0.isLead && !$0.isClosing }),
            caller.columns.contains(where: { $0.agentUUID == request.agentUUID }) {
             return handleTaskRequest(request, from: caller, answer: answer)
@@ -1228,7 +1229,8 @@ extension NiruxShellView {
             dismissedMergeQueueNotices.remove(key)
             mergeQueueDidChange(projectID: key.projectID)
             answer("Started the " + cadence.title + " merge queue for " + settings.repository + " with "
-                + numbers.map { "#\($0)" }.joined(separator: ", ") + ". Stop is available on the Board and status bar." + left, false)
+                + numbers.map { "#\($0)" }.joined(separator: ", ") + ". Stop is available on the Board and status bar. "
+                + "A line comes to you when it ends or stops: don't wait for it awake." + left, false)
         }
     }
 }

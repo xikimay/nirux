@@ -62,6 +62,53 @@ final class PRFollowUpTests: XCTestCase {
                          settledAt: settled ? now - endedAgo + 20 : nil)
     }
 
+    // MARK: - An agent that waits for its checks
+
+    func testAnAgentIsToldOnceTheChecksOfItsHeadEnded() throws {
+        let ask = ChecksAsk(workspaceID: "task", agentUUID: "agent-1", head: head, askedAt: now)
+        func step(_ rollup: [[String: Any]], after seconds: TimeInterval = 600, head: String? = nil) throws -> ChecksAsk.Step {
+            ask.step(try pullRequest(rollup: rollup, head: head), readAt: now + seconds)
+        }
+        let passed = checkRun("lint", conclusion: "SUCCESS")
+        let running = checkRun("test", conclusion: "", status: "IN_PROGRESS")
+        XCTAssertEqual(try step([passed]), .tell("The checks you waited for ended. PR #52 (open) at aaaaaaa: 1 passed."))
+        XCTAssertEqual(try step([passed] + red),
+                       .tell("The checks you waited for ended. PR #52 (open) at aaaaaaa: 1 failed, 1 passed. ci_status says why."))
+        XCTAssertEqual(try step([passed, running]), .wait)
+        XCTAssertEqual(try step([passed], after: -5), .wait, "a read from before the ask")
+
+        // A job that needs others is listed once they ended.
+        var justEnded = passed
+        justEnded["completedAt"] = Date(timeIntervalSince1970: now + 590).ISO8601Format()
+        XCTAssertEqual(try step([justEnded]), .wait)
+        XCTAssertNotEqual(try step([justEnded], after: 700), .wait)
+
+        // GitHub shows a push late; past that, the pull request moved on.
+        XCTAssertEqual(try step([passed], after: 5, head: pushed), .wait)
+        XCTAssertEqual(try step([passed], head: pushed), .drop)
+
+        // Never asleep for good: no check at all, or one that never ends.
+        XCTAssertEqual(try step([], after: 60), .wait)
+        XCTAssertEqual(try step([], after: ChecksAsk.emptyLimit),
+                       .tell("The checks you waited for still haven't ended. PR #52 (open) at aaaaaaa: no checks yet."))
+        XCTAssertEqual(try step([running], after: ChecksWatch.pendingLimit),
+                       .tell("The checks you waited for still haven't ended. PR #52 (open) at aaaaaaa: 1 running."))
+        XCTAssertEqual(try step([running], after: ChecksAsk.lifetime), .drop)
+    }
+
+    /// One message for one failure: a round that goes while other checks
+    /// still run is its agent's; another agent that asked is still told.
+    func testTheRoundOnAFailureTakesTheAskOfItsAgent() throws {
+        let others = checkRun("lint", conclusion: "", status: "IN_PROGRESS", run: 8, workflow: "Lint")
+        let asks = ["agent-1", "lead"].map { ChecksAsk(workspaceID: "task", agentUUID: $0, head: head, askedAt: now - 900) }
+        var entry = PRFollowUp.Entry(asks: asks)
+        XCTAssertNotNil(typed(PRFollowUp.next(&entry, facts(try pullRequest(rollup: red + [others])))))
+        XCTAssertEqual(entry.asks, [asks[1]])
+        entry = PRFollowUp.Entry(asks: asks)
+        XCTAssertNotNil(typed(PRFollowUp.next(&entry, facts(try pullRequest(mergeable: "CONFLICTING", rollup: red)))))
+        XCTAssertEqual(entry.asks, asks)
+    }
+
     // MARK: - Which round
 
     /// A conflicting pull request runs no pull_request workflow: the merge

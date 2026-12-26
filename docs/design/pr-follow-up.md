@@ -109,6 +109,38 @@ Each ends on "(Nirux follow-up, round n of 3.)".
   unreadable stop holds (while the head it names is the pull request's, else
   until it closes), an unreadable entry goes alone.
 
+## An agent that waits for its checks
+
+Added 2026-12-27. Agents waited for CI awake: four hours of a busy day, each
+wait's end reading a whole conversation again. An agent now asks to be told
+and ends its turn. Waking every idle agent at every green head was weighed
+and left out: it costs a turn each time, also for agents with nothing left
+to do.
+
+- **Asking:** `ci_status` with `wait`, on a pull request whose checks are
+  pending, hands the wait to the app and answers at once. The ask
+  (`ChecksAsk`) sits in the pull request's entry, for the commit just pushed
+  when GitHub doesn't show it yet. Asked again for the same commit (a script,
+  a subagent), or where Nirux can't tell the agent, the call waits itself, as
+  it did.
+- **Who:** any agent of a workspace whose prompt takes Mission messages
+  (Claude Code, Codex, Antigravity), a Lead included, about a pull request a
+  workspace is on, whether or not the space follows its pull requests.
+- **Told once,** when every check of that commit ended, passed or failed. GitHub
+  lists a job that needs others only once those ended: the last one must
+  have ended 30 s before the read. Without a check after 5 minutes, or with
+  one still pending after 3 hours, it is told so rather than left asleep.
+- **Held** while the asker's turn goes on, while its task is past its week
+  budget, and while a merge queue holds the pull request.
+- **Dropped** when the pull request moves to another commit, merges or closes,
+  when the asker is gone, when the agent reads the ended checks itself, and
+  after a day.
+- **Never two messages for one failure:** a CI round, which goes once the
+  failing workflow is over, takes the ask of its agent; no round goes on a
+  failure the task's agent was told of.
+- Its pull request is read as one a merge wait follows, away from Nirux and
+  on battery too.
+
 ## Wiring
 
 Each read of the pull request or of its feedback, and each turn end, runs
