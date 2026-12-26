@@ -2427,6 +2427,30 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
         }
     }
 
+    /// The Mac may sleep between the server's word and its reading.
+    func testTheServersWordDatesFromTheAsking() throws {
+        try withCopiedTask(direct: true) { harness, task, _, _, end in
+            let shell = harness.shell, copies = shell.cloudJournalCenter.copies
+            copies.server = Self.server
+            try end("one")
+            sync(harness, until: "a copy") { task.cloudJournal?.copy.number == 1 }
+            let line = try XCTUnwrap(task.cloudJournal?.line.key)
+            sync(harness, until: "no poll under way") { shell.cloudJournalCenter.mail[line]?.busy == false }
+            copies.heardHere[line] = nil
+            let transport = shell.sideEffects.cloudTransport
+            let asked = OSAllocatedUnfairLock<TimeInterval?>(initialState: nil)
+            shell.sideEffects.cloudTransport = { request in
+                if request.url?.path.hasSuffix("/direct/mac") == true {
+                    guard asked.withLock({ $0 }) == nil else { throw URLError(.timedOut) }
+                    asked.withLock { $0 = Date().timeIntervalSince1970 }
+                }
+                return try await transport(request)
+            }
+            sync(harness, until: "the server's word") { copies.heardHere[line] != nil }
+            XCTAssertLessThanOrEqual(try XCTUnwrap(copies.heardHere[line]), try XCTUnwrap(asked.withLock { $0 }))
+        }
+    }
+
     /// The machine went on from the first copy: this Mac's second turn is its own.
     func testAMachinesSessionStopsClaudeHereAndResumeHereKeepsThisMacsWorkApart() throws {
         try withCopiedTask(direct: true) { harness, task, cloud, _, end in

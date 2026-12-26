@@ -701,7 +701,12 @@ struct AgentStatusMachine {
         if saidByTranscript { readEnters = Array((readEnters + [enter]).suffix(Self.promptMemory)) }
         lastUserPromptAt = hook.at
         if niruxSubmitKeys.contains(enter) {
-            if enter != goingOnKey { lastPromptByNiruxAt = hook.at }
+            let readAt = readAt ?? hook.at
+            if enter != goingOnKey {
+                lastPromptByNiruxAt = hook.at
+            } else if let sent = promptsRead.last(where: { $0.at < readAt })?.sentByUserAt {
+                noteRead(at: readAt, sentByUserAt: sent)
+            }
         } else {
             lastPromptByUserAt = hook.at
             noteRead(at: readAt ?? hook.at, sentByUserAt: hook.at)

@@ -236,6 +236,8 @@ extension NiruxShellView {
         guard mode == .send || !task.isLead && holding == nil else { return }
         let capability = mode.map { NiruxCloud.DirectTarget(target: binding.target, mode: $0) }
         let mail: NiruxCloud.DirectMail
+        // The Mac may sleep before the answer is read.
+        let askedAt = Date().timeIntervalSince1970
         do {
             mail = try await client.directMail(id, line: line, offering: capability, turn: box.name(of: turn), holding: holding)
         } catch {
@@ -246,7 +248,7 @@ extension NiruxShellView {
         }
         if let holding, mail.holdEnded { box.discardHold(holding) }
         if let copy = mail.copy, copy.hasLeft(after: task.cloudJournal?.copy.number ?? 0) { return hearDeparture(of: line) }
-        cloudJournalCenter.copies.heardHere[line] = Date().timeIntervalSince1970
+        cloudJournalCenter.copies.heardHere[line] = askedAt
         if let stop = mail.stop, let turn {
             guard try await client.takeInterrupt(stop, in: id, line: line) else { return }
             // Granted once, as a message is.

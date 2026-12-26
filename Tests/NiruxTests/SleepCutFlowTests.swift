@@ -38,11 +38,13 @@ final class SleepCutFlowTests: XCTestCase {
         var isScreenOn = true
         var network = NetworkAnswer.answers
         var lookups = 0
+        var lookupTime = Duration.zero
 
         @MainActor init(_ shell: NiruxShellView) {
             shell.sideEffects.isScreenOn = { self.isScreenOn }
             shell.sideEffects.askNetwork = {
                 self.lookups += 1
+                try? await Task.sleep(for: self.lookupTime)
                 return self.network
             }
         }
@@ -69,9 +71,11 @@ final class SleepCutFlowTests: XCTestCase {
         return cut
     }
 
+    private static let step = 1.5 * NiruxShellView.sleepCutSpacing
+
     /// The nth check since `start`, each past the last one's spacing.
-    private func check(_ nth: Int, since start: TimeInterval, _ harness: UIFlowHarness) {
-        harness.shell.resumeSleepCuts(snapshot: ProcessSnapshot(), now: start + Double(nth) * NiruxShellView.sleepCutSpacing)
+    private func check(_ nth: Double, since start: TimeInterval, _ harness: UIFlowHarness) {
+        harness.shell.resumeSleepCuts(snapshot: ProcessSnapshot(), now: start + nth * Self.step)
         harness.waitUntil("the check over") { !harness.shell.sleepCutPace.isAsking }
     }
 
@@ -95,7 +99,7 @@ final class SleepCutFlowTests: XCTestCase {
             mac.network = .answers
             check(2, since: start, harness)
             XCTAssertEqual([first.wentOn, second.wentOn].filter { $0 }.count, 1)
-            shell.resumeSleepCuts(snapshot: ProcessSnapshot(), now: start + 2 * NiruxShellView.sleepCutSpacing + 1)
+            shell.resumeSleepCuts(snapshot: ProcessSnapshot(), now: start + 2 * Self.step + 1)
             XCTAssertEqual(mac.lookups, 2, "too soon for the next")
             check(3, since: start, harness)
             for cut in [first, second] {
@@ -109,6 +113,17 @@ final class SleepCutFlowTests: XCTestCase {
             first.failTurn()
             check(101, since: start, harness)
             XCTAssertTrue(first.wentOn, "cut again, it goes on again")
+        }
+    }
+
+    func testASlowLookupUsesUpNoneOfTheSpacing() throws {
+        try UIFlowHarness.run { harness in
+            let mac = Mac(harness.shell)
+            _ = try cut("Taxes", in: harness)
+            let start = Date().timeIntervalSince1970
+            mac.lookupTime = .milliseconds(200)
+            check(1, since: start, harness)
+            XCTAssertGreaterThanOrEqual(harness.shell.sleepCutPace.askedAt, start + Self.step + 0.2)
         }
     }
 
@@ -190,8 +205,11 @@ final class SleepCutFlowTests: XCTestCase {
             let cut = try cut("Health", in: harness)
             let start = Date().timeIntervalSince1970
             let column = try XCTUnwrap(cut.task.columns.first { $0.pty === cut.pty })
-            cut.task.talkTurn = AgentTalkTurn(startedAt: start - 60, agentUUID: column.agentUUID, inputAt: nil)
+            cut.task.talkTurn = AgentTalkTurn(startedAt: start - 60, agentUUID: column.agentUUID, inputAt: cut.pty.lastUserInputAt)
+            check(0, since: start, harness)
+            XCTAssertFalse(cut.wentOn, "its end isn't heard yet")
             shell.agentTurnEnded(in: cut.task, column: column, at: start, failed: true)
+            XCTAssertNil(cut.task.talkTurn)
             check(1, since: start, harness)
             XCTAssertFalse(cut.wentOn)
 
@@ -199,6 +217,13 @@ final class SleepCutFlowTests: XCTestCase {
             shell.agentTurnEnded(in: cut.task, column: column, at: start, failed: true)
             check(2, since: start, harness)
             XCTAssertTrue(cut.wentOn, "a turn of its own")
+
+            cut.task.talkTurn = AgentTalkTurn(startedAt: start - 60, agentUUID: column.agentUUID, inputAt: cut.pty.lastUserInputAt)
+            cut.pty.sendRaw("go\r")
+            cut.failTurn()
+            shell.agentTurnEnded(in: cut.task, column: column, at: start, failed: true)
+            check(3, since: start, harness)
+            XCTAssertTrue(cut.wentOn, "the user's, sent since")
         }
     }
 
@@ -210,19 +235,22 @@ final class SleepCutFlowTests: XCTestCase {
             let launched = try cut("Taxes", in: harness), typed = try cut("Moving", in: harness)
             typed.pty.sendRaw("go\r")
             typed.failTurn()
+            let sent = try XCTUnwrap(typed.pty.userPromptRead(by: .infinity)?.sentAt)
             let told = try cut("Garden", in: harness)
             told.pty.sendRaw("go\r", typedByNirux: true)
             told.failTurn()
             let cuts = [(launched, AgentStatusMachine.PromptTyper.nobody), (typed, .user), (told, .nirux)]
             for (cut, typer) in cuts { XCTAssertEqual(cut.pty.agentLastPromptTyper, typer) }
             let start = Date().timeIntervalSince1970
-            for nth in 1...cuts.count { check(nth, since: start, harness) }
+            for nth in 1...cuts.count { check(Double(nth), since: start, harness) }
             for (cut, typer) in cuts {
                 XCTAssertTrue(cut.wentOn)
                 cut.startTurn()
                 XCTAssertNil(cut.pty.agentTurnFailure)
                 XCTAssertEqual(cut.pty.agentLastPromptTyper, typer)
             }
+            XCTAssertEqual(typed.pty.userPromptRead(by: .infinity)?.sentAt, sent, "its answer is still the user's prompt's")
+            XCTAssertNil(told.pty.userPromptRead(by: .infinity))
         }
     }
 
@@ -319,6 +347,7 @@ final class SleepCutFlowTests: XCTestCase {
             check(2, since: start, harness)
             XCTAssertTrue(cut.wentOn)
             XCTAssertEqual(cut.task.wokeAt.count, 1)
+            XCTAssertNotNil(cut.task.columns.first { $0.pty === cut.pty }?.wakeTurn, "its last words are the wake's")
         }
     }
 }

@@ -37,8 +37,11 @@ extension NiruxShellView {
         // The Mac slept again: the checks before it say nothing of this network.
         if !(0..<Self.unresolvedChecksLast).contains(sinceAsked) { sleepCutPace.unresolved = 0 }
         (sleepCutPace.askedAt, sleepCutPace.isAsking) = (now, true)
+        let began = Date()
         Task { [weak self] in
             let answer = await self?.sideEffects.askNetwork()
+            // The spacing runs from the answer: a lookup may be slow after a wake.
+            self?.sleepCutPace.askedAt += Date().timeIntervalSince(began)
             self?.sleepCutPace.isAsking = false
             if let answer { self?.resumeFirstSleepCut(on: answer) }
         }
@@ -50,9 +53,10 @@ extension NiruxShellView {
         // The hooks, the user or the lid may have moved meanwhile.
         guard AgentHookCenter.shared.drain(), sideEffects.isScreenOn() else { return }
         let (snapshot, now) = (readsProcesses(), Date().timeIntervalSince1970)
-        guard let (task, pty) = firstSleepCut(snapshot: snapshot, now: now),
-              pty.resumeFailedTurn(snapshot: snapshot, now: now, byItself: true) == nil else { return }
+        guard let (task, column) = firstSleepCut(snapshot: snapshot, now: now),
+              column.pty?.resumeFailedTurn(snapshot: snapshot, now: now, byItself: true) == nil else { return }
         if task.isResident {
+            column.wakeWent(at: now)
             task.wokeAt = AgentWake(at: now, reason: "The Mac slept").counted(in: task.wokeAt, at: now, timeZone: .current)
             saveState()
         }
@@ -60,16 +64,20 @@ extension NiruxShellView {
     }
 
     /// The first cut turn Nirux may send on now.
-    private func firstSleepCut(snapshot: ProcessSnapshot, now: TimeInterval) -> (task: WorkspaceState, pty: PtySession)? {
+    private func firstSleepCut(snapshot: ProcessSnapshot, now: TimeInterval) -> (task: WorkspaceState, column: ColumnState)? {
         for task in workspaces {
-            let cut = task.columns.compactMap(\.pty).filter(\.waitsAfterSleep)
+            let cut = task.columns.filter { $0.pty?.waitsAfterSleep == true }
             guard !cut.isEmpty, !task.isClosing, !resumingTasks.contains(task.id), cloudMoves[task.id] == nil else { continue }
             guard mayGoOnByItself(task) else {
-                cut.forEach { $0.leaveSleepCutToUser() }
+                cut.forEach { $0.pty?.leaveSleepCutToUser() }
                 continue
             }
             guard !isHeld(task, now: now), isKnownHere(task, now: now) else { continue }
-            if let pty = cut.first(where: { $0.goesOnAfterSleep(snapshot: snapshot, now: now) }) { return (task, pty) }
+            // One an agent's message started becomes the user's once its end is heard (`agentTurnEnded`).
+            if let column = cut.first(where: { column in
+                column.pty?.goesOnAfterSleep(snapshot: snapshot, now: now) == true
+                    && column.agentUUID.map { isTalkTurn(of: task, agentUUID: $0) } != true
+            }) { return (task, column) }
         }
         return nil
     }
