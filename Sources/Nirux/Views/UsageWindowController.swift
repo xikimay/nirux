@@ -8,7 +8,7 @@ final class UsageWindowController: NSWindowController {
     let headline = UsageLayout.label("", Theme.Font.display, Theme.Color.textPrimary, wraps: true)
     let chart = UsageWeekChart()
     let breakdown = UsageRowsView()
-    let details = UsageButton(title: "Details", kind: .secondary, size: .small, focusable: true)
+    let details = NiruxKeyButton(title: "Details", kind: .secondary, size: .small, focusable: true)
     private let counts = UsageLayout.label("", wraps: true)
     private var showsDetails = false
     private let history = UsageLayout.column(spacing: Theme.Space.md)

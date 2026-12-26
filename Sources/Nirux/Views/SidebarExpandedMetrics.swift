@@ -1,21 +1,20 @@
 import AppKit
 
 enum SidebarExpandedMetrics {
-    // Top to bottom: the space picker, the Plan and Tasks headers and the cards;
-    // the Archived row at the bottom, its list above it.
-    static let topPadding = Theme.Space.md
-    static let pickerHeight: CGFloat = 32
+    // Under the header (`SidebarHeader`), top to bottom: Product, Board and Knowledge, the Lead, the Plan and
+    // Tasks headers and the cards; the Archived row at the bottom, its list above it.
+    static let topPadding: CGFloat = 2
     static let pickerDotSize: CGFloat = 10
-    static let pickerBottomGap = Theme.Space.md
     static let tasksHeaderHeight: CGFloat = 26
     static let headerButtonSize: CGFloat = 20
     static let onboardingCardGap: CGFloat = 8
     /// The least room between the last card and the archived block.
     static let archivedGap = Theme.Space.md
-    static let archivedRowHeight: CGFloat = 30
-    /// The navigator rows: Board under the space's header, History at the
-    /// bottom; as tall as the Archived row.
-    static let navigatorRowHeight: CGFloat = 30
+    static let archivedRowHeight = navigatorRowHeight
+    /// The navigator rows: Product, Board and Knowledge under the header,
+    /// History at the bottom.
+    static let navigatorRowHeight: CGFloat = 28
+    static let navigatorsBottomGap = Theme.Space.sm
     static let navigatorGap = Theme.Space.xs
     /// Between the archived list and the Archived row under it.
     static let archivedListGap: CGFloat = 6
@@ -60,7 +59,7 @@ enum SidebarExpandedMetrics {
     static let menuButtonHeight: CGFloat = 16
 
     /// Between the Lead's row and the first header, and between the plan and Tasks.
-    static let leadGap = Theme.Space.xs
+    static let leadGap: CGFloat = 10
 
     // The Lead and the kept agents of a space that keeps some: one pane of
     // glass, a line each, its character before its name (docs/kept-agents.md).

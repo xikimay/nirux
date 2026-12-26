@@ -158,7 +158,7 @@ extension NiruxShellView {
         let requests = waitingRequests(requested, approvalHolds: approvalHolds, foregroundProcesses: foregroundProcesses)
         let onScreen = activeWorkspace.flatMap { $0.columns[safe: $0.focusedIndex] }?.id
         requestsState.requests = requests.filter { $0.columnID != onScreen }
-        sidebar.shortcuts.show(requests)
+        sidebar.header.show(requests)
         sidebar.update(profiles: profileInfos, workspaces: infos)
         updateCommandBar(task: infos.first { $0.index == activeWSIndex }, waitingCount: requestsState.requests.count)
         refreshRequestPanels()

@@ -214,6 +214,7 @@ extension SidebarView {
         indicator.isHidden = true
         contentDocumentView.addSubview(indicator)
         dragInsertionView = indicator
+        followScroll()
 
         NSCursor.closedHand.set()
     }
@@ -323,5 +324,6 @@ extension SidebarView {
             )
         }
         if rebuildSkippedDuringDrag { rebuildContent() }
+        followScroll()
     }
 }

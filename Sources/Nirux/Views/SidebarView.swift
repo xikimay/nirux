@@ -388,8 +388,8 @@ final class SidebarView: NSView {
     /// actually changes — not on every periodic refresh, which would yank
     /// the viewport back while the user is dragging the scroller.
     var lastFollowedActiveIndex: Int = Int.min
-    /// `NSEvent.timestamp` of the release that last made an Allow / Deny /
-    /// Resume act (see `isLeftoverPress`).
+    /// `NSEvent.timestamp` of the click that last moved the rows or made one
+    /// of their buttons act (see `isLeftoverPress`).
     var lastButtonActionAt: TimeInterval = -.infinity
     /// The row a single press landed on, and when: the double-click's
     /// second press renames it, wherever the rows moved meanwhile.
@@ -405,7 +405,6 @@ final class SidebarView: NSView {
     var approvalButtonViews: [String: SidebarBadgeView] = [:]
     /// Kept across rebuilds: see `refreshApprovalArming`.
     var approvalButtonArming: [String: SidebarApprovalButtonArming] = [:]
-    var spacePickerHoverView: NSView?
     var newTaskButton: SidebarBadgeView?
     var planAddButton: SidebarBadgeView?
     var archivedRowHoverView: NSView?
@@ -433,13 +432,14 @@ final class SidebarView: NSView {
 
     static let accentColor: NSColor = Theme.SidebarColor.accent
 
-    let shortcuts = SidebarShortcuts()
+    let header = SidebarHeader()
+    /// Over the rows, at the end of the list the open row went past.
+    let wayBackButton = SidebarCapsuleButton(title: "", kind: .floating, focusable: true)
     /// Scrollable container for the cards.
     let contentScrollView = SidebarScrollView()
-    // A constant viewport keeps the same document point under the pointer as shortcuts change.
     var listFrame: NSRect {
         var frame = bounds
-        if isExpanded { frame.size.height = max(0, frame.height - SidebarShortcuts.height) }
+        if isExpanded { frame.size.height = max(0, frame.height - SidebarHeader.height) }
         return frame
     }
     let contentDocumentView = NSView()
@@ -476,9 +476,18 @@ final class SidebarView: NSView {
         contentScrollView.onScrollerStyleChange = { [weak self] in self?.updateScrollerVisibility() }
         updateScrollerVisibility()
         addSubview(contentScrollView)
-        addSubview(shortcuts)
-        shortcuts.onCoverageChange = { [weak self] in self?.listScrolled() }
-        shortcuts.onReveal = { [weak self] in self?.revealActiveRow() }
+        // In the list's own view: a wheel turned over it still scrolls.
+        contentScrollView.addSubview(wayBackButton)
+        wayBackButton.isHidden = true
+        wayBackButton.target = self
+        wayBackButton.action = #selector(wayBackPressed)
+        addSubview(header)
+        header.onCoverageChange = { [weak self] in
+            self?.noteRowsMoved()
+            self?.listScrolled()
+        }
+        header.spaceButton.target = self
+        header.spaceButton.action = #selector(showSpacePicker)
         contentScrollView.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(
             self, selector: #selector(listScrolled), name: NSView.boundsDidChangeNotification, object: contentScrollView.contentView
@@ -503,8 +512,17 @@ final class SidebarView: NSView {
 
     @objc private func listScrolled() {
         restartApprovalArming()
-        updateShortcuts()
+        followScroll()
     }
+
+    @objc private func wayBackPressed() {
+        noteRowsMoved()
+        header.closeRequests()
+        revealActiveRow()
+    }
+
+    /// The second press of the double-click that did it isn't for the row now under the pointer (`isLeftoverPress`).
+    private func noteRowsMoved() { lastButtonActionAt = ProcessInfo.processInfo.systemUptime }
 
     override func layout() {
         super.layout()
@@ -521,8 +539,8 @@ final class SidebarView: NSView {
     /// goes: the rail scrolls by itself, without scrollers.
     func updateScrollerVisibility() {
         contentScrollView.isHidden = !isExpanded
-        shortcuts.isHidden = !isExpanded
-        if !isExpanded { shortcuts.closeRequests() }
+        header.isHidden = !isExpanded
+        if !isExpanded { header.closeRequests() }
         if contentScrollView.frame != listFrame {
             isTilingScrollView = true
             contentScrollView.frame = listFrame
@@ -572,10 +590,14 @@ final class SidebarView: NSView {
         }
         lastProfiles = profiles
         lastInfos = workspaces
+        if spacesChanged { header.show(profiles.first(where: \.isActive), waiting: spacesWaitingElsewhere) }
         // Another task on screen gives the list back to its own feature.
         if let featureFold, featureFold.onScreen != onScreenTaskID { self.featureFold = nil }
         // What was typed goes into the space it was typed in, the rows now another space's.
-        if spaceChanged { finishComposing() }
+        if spaceChanged {
+            finishComposing()
+            header.closeRequests()
+        }
         if spacesChanged { NotificationCenter.default.post(name: Self.spacesDidChangeNotification, object: self) }
         // The 2s heartbeat calls this even when nothing visible changed.
         // Rebuilding then is not just wasted work: it tears down every
@@ -920,7 +942,7 @@ final class SidebarView: NSView {
                 applyUnderline(to: label)
                 hoveredLabel = label
             }
-        case .spacePicker, .newTask, .planAdd, .archivedToggle, .product, .board, .knowledge, .history, .doneYesterday, .finishedToggle, .finishedClose, .featureFold,
+        case .newTask, .planAdd, .archivedToggle, .product, .board, .knowledge, .history, .doneYesterday, .finishedToggle, .finishedClose, .featureFold,
              .planCompose:
             clearHover()
             setHoverTarget(Self.hoverTarget(of: area.region))
@@ -986,16 +1008,17 @@ final class SidebarView: NSView {
 
     var visibleList: NSRect {
         var visible = contentScrollView.documentVisibleRect
-        visible.size.height = max(0, visible.height - shortcuts.coveredHeight)
+        visible.size.height = max(0, visible.height - header.coveredHeight)
         return visible
     }
 
-    func isShown(_ point: NSPoint) -> Bool { visibleList.contains(point) }
+    func isShown(_ point: NSPoint) -> Bool {
+        visibleList.contains(point)
+            && (wayBackButton.isHidden || !wayBackButton.frame.contains(contentScrollView.convert(point, from: contentDocumentView)))
+    }
 
     private func handleHit(_ region: SidebarHitRegion, event: NSEvent) {
         switch region {
-        case .spacePicker:
-            showSpacePicker()
         case .newTask:
             newTaskPressed()
         case .planAdd:
@@ -1069,12 +1092,9 @@ final class SidebarView: NSView {
 
     /// Pops the space picker's menu up under the picker, left-aligned with
     /// it, as a pull-down does.
-    func showSpacePicker() {
-        guard let frame = hitAreas.first(where: { if case .spacePicker = $0.region { true } else { false } })?.frame
-        else { return }
-        spacePickerMenu().popUp(
-            positioning: nil, at: NSPoint(x: frame.minX, y: frame.minY - Theme.Space.xs), in: contentDocumentView
-        )
+    @objc func showSpacePicker() {
+        let frame = header.spaceButton.frame
+        spacePickerMenu().popUp(positioning: nil, at: NSPoint(x: frame.minX, y: frame.minY - Theme.Space.xs), in: header)
     }
 
     /// Posted when `lastProfiles` changes: the menu bar's Space menu
@@ -1090,9 +1110,9 @@ final class SidebarView: NSView {
         notePointer(.menu)
         // Right-click on the space picker mirrors its left-click menu —
         // every region that advertises a menu answers both buttons.
+        if isExpanded, header.spaceButton.frame.contains(header.convert(event.locationInWindow, from: nil)) { return spacePickerMenu() }
         let docLocation = contentDocumentView.convert(event.locationInWindow, from: nil)
         switch hitArea(at: docLocation)?.region {
-        case .spacePicker?: return spacePickerMenu()
         case .planLine(let id)?, .planStart(let id)?, .featureFold(let id)?, .planCompose(let id)?: return planLineMenu(id)
         // A task's own step keeps its task's menu.
         case .planCheck(let id)? where cardIndex(at: docLocation) == nil: return planLineMenu(id)
@@ -1343,7 +1363,7 @@ final class SidebarView: NSView {
             case .workspace(let workspaceIndex), .workspaceMenu(let workspaceIndex),
                  .actionBlock(let workspaceIndex), .offer(let workspaceIndex, _, _), .talkChoice(let workspaceIndex, _, _):
                 return MenuTarget(workspaceIndex: workspaceIndex, columnIndex: nil)
-            case .spacePicker, .newTask, .planAdd, .archivedToggle, .product, .board, .knowledge, .history, .doneYesterday, .finishedToggle, .finishedClose, .inert,
+            case .newTask, .planAdd, .archivedToggle, .product, .board, .knowledge, .history, .doneYesterday, .finishedToggle, .finishedClose, .inert,
                  .link, .catchUp,
                  .featureFold, .planStart,
                  .planCheck, .planCompose, .planLine:
