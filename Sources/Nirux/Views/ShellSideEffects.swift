@@ -115,6 +115,22 @@ struct ShellSideEffects {
         column.launch(command, agent: launch.agent, sessionID: launch.sessionID)
     }
 
+    /// Off in a dark wake, which ends within seconds and would cut a turn again.
+    var isScreenOn: @MainActor () -> Bool = { CGDisplayIsAsleep(CGMainDisplayID()) == 0 }
+
+    /// Whether the network answers: a DNS lookup of Claude's API, which sends
+    /// nothing of the user's.
+    var askNetwork: @MainActor (_ done: @escaping @MainActor @Sendable (Bool) -> Void) -> Void = { done in
+        NiruxShellView.offMain({
+            var hints = addrinfo()
+            hints.ai_flags = AI_ADDRCONFIG
+            hints.ai_socktype = SOCK_STREAM
+            var found: UnsafeMutablePointer<addrinfo>?
+            defer { found.map(freeaddrinfo) }
+            return getaddrinfo("api.anthropic.com", "443", &hints, &found) == 0
+        }, then: done)
+    }
+
     /// Tells a terminal the display it is on (see `TerminalDisplayID`).
     var sendTerminalDisplay: @MainActor (_ session: InMemoryTerminalSession, _ display: CGDirectDisplayID) -> Void = {
         TerminalDisplayID.send($1, to: $0)

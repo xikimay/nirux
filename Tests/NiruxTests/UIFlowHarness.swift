@@ -257,6 +257,7 @@ final class UIFlowHarness {
                 preferences: URL(fileURLWithPath: root + "/managed-preferences"), settings: URL(fileURLWithPath: root + "/managed")
             )
         }
+        shell.sideEffects.askNetwork = { $0(false) }
         shell.sideEffects.openURL = { [weak self] url in self?.openedURLs.append(url) }
         shell.sideEffects.comeToFront = {}
         shell.sideEffects.rerunFailedJobs = { run in "Run \(run.id) of \(run.repository): refused by the flow test" }

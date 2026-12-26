@@ -588,6 +588,7 @@ final class PtySession: @unchecked Sendable {
     /// typed only when `agentResumeRefusal` allows it. Returns the refusal
     /// otherwise.
     func resumeFailedTurn(snapshot: ProcessSnapshot, now: TimeInterval) -> AgentResumeRefusal? {
+        state.recordPendingTerminalInput()
         let foreground = foregroundProcess(snapshot: snapshot)
         if let refusal = agentResumeRefusal(foreground: foreground, snapshot: snapshot, now: now) { return refusal }
         guard let input = TypedPromptSanitizer.terminalInput(for: "continue") else { return .notStopped }
@@ -595,6 +596,16 @@ final class PtySession: @unchecked Sendable {
         sendRaw(input)
         state.machine.noteResumeTyped()
         return nil
+    }
+
+    /// Whether Nirux may send on by itself the turn the Mac's sleep cut: once
+    /// per cut, where Resume could, and with no offer of Claude's on screen,
+    /// which Enter would accept.
+    func goesOnAfterSleep(snapshot: ProcessSnapshot, now: TimeInterval) -> Bool {
+        guard let failure = agentTurnFailure, failure.cutBySleep, failure.resumeSentAt == nil, offerMayDraw(for: now) == 0 else { return false }
+        let foreground = foregroundProcess(snapshot: snapshot)
+        return agentResumeRefusal(foreground: foreground, snapshot: snapshot, now: now) == nil
+            && !saysItShowsADialog(foreground) && !showsClaudeOffer(of: foreground)
     }
 
     // MARK: Branch Review comments (docs/design/branch-review.md, section 6.2)
