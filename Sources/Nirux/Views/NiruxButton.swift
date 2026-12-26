@@ -1,14 +1,14 @@
 import AppKit
 
 /// The glass interface's one button (docs/design/glass-interface.md): a
-/// capsule in two sizes and five kinds. Primary for the one action a view
+/// capsule in two sizes and six kinds. Primary for the one action a view
 /// is for, secondary beside it, quiet for what can wait, danger for what
-/// can't be undone, glass on glass chrome (macOS 26's own glass bezel; the
-/// secondary look on macOS 14 and 15). Never amber: amber is an agent
-/// waiting for the user. Nothing uses it yet.
+/// can't be undone, floating over what scrolls (it hides what it covers),
+/// glass on glass chrome (macOS 26's own glass bezel; the secondary look on
+/// macOS 14 and 15). Never amber: amber is an agent waiting for the user.
 class NiruxButton: NSButton {
     enum Kind: CaseIterable, Sendable {
-        case primary, secondary, quiet, danger, glass
+        case primary, secondary, quiet, danger, floating, glass
     }
 
     enum Size: Sendable {
@@ -111,6 +111,11 @@ class NiruxButton: NSButton {
                 fill: [NSColor.clear, Theme.Color.fillHover, Theme.Color.fillPressed][step],
                 text: step == 0 ? Theme.Color.textSecondary : Theme.Color.textPrimary
             )
+        case .floating:
+            look = Look(
+                fill: Theme.Color.tint(Theme.Color.textPrimary, [0.17, 0.22, 0.27][step], over: Theme.Color.raised),
+                text: Theme.Color.textPrimary, border: Theme.Color.line
+            )
         case .danger:
             look = Look(fill: Theme.Color.error.withAlphaComponent([0.14, 0.2, 0.26][step]), text: Theme.Color.error)
         }
@@ -182,11 +187,23 @@ class NiruxButton: NSButton {
     /// (its action already sent) or elsewhere.
     var pressEnded: (() -> Void)?
 
+    /// Its action pops a menu up: on the press, as the system's pull-downs
+    /// do, and not by the click that brings Nirux forward.
+    var opensMenu = false
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { !opensMenu && super.acceptsFirstMouse(for: event) }
+
     /// The tracking loop of a press eats the pointer's exit: after it, the
     /// hover follows where the pointer is.
     override func mouseDown(with event: NSEvent) {
         if let acceptsPress, !acceptsPress(event) { return }
-        super.mouseDown(with: event)
+        if opensMenu {
+            isPressed = true
+            sendAction(action, to: target)
+            isPressed = false
+        } else {
+            super.mouseDown(with: event)
+        }
         pressEnded?()
         guard let window else { return isHovered = false }
         isHovered = bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
@@ -240,9 +257,18 @@ class NiruxButton: NSButton {
         titleColor = look.text
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
+        paragraph.lineBreakMode = .byTruncatingTail
         attributedTitle = NSAttributedString(string: title, attributes: [
             .font: size.font, .foregroundColor: look.text, .paragraphStyle: paragraph,
         ])
+    }
+}
+
+/// Return presses it too: for a place where no default button takes Return.
+class NiruxKeyButton: NiruxButton {
+    override func keyDown(with event: NSEvent) {
+        guard event.pressesControl else { return super.keyDown(with: event) }
+        if !event.isARepeat { performClick(nil) }
     }
 }
 

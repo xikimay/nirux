@@ -600,8 +600,6 @@ struct SidebarHitArea {
 }
 
 enum SidebarHitRegion {
-    /// The space picker at the top: its menu switches spaces.
-    case spacePicker
     /// The "+" of the Tasks header.
     case newTask
     /// The "+" of the Plan header: a to-do or a feature.
@@ -722,7 +720,6 @@ enum WorkspaceSidebarAction {
 /// Hover highlight target in the sidebar. Links have their own dedicated
 /// hover treatment; this covers the rest.
 enum SidebarHoverTarget: Hashable {
-    case spacePicker
     /// A feature's row: its "+" shows, lit with the pointer on it.
     case feature(String, onPlus: Bool)
     case newTask
@@ -743,7 +740,7 @@ enum SidebarHoverTarget: Hashable {
     /// whole card lit. Nil for targets outside the workspace list.
     var workspaceIndex: Int? {
         switch self {
-        case .spacePicker, .feature, .newTask, .planAdd, .archivedToggle, .finishedToggle, .finishedClose, .product, .board, .knowledge, .history: return nil
+        case .feature, .newTask, .planAdd, .archivedToggle, .finishedToggle, .finishedClose, .product, .board, .knowledge, .history: return nil
         case .workspaceCard(let index), .menuBadge(let index): return index
         case .columnRow(let workspaceIndex, _), .approvalButton(let workspaceIndex, _): return workspaceIndex
         }

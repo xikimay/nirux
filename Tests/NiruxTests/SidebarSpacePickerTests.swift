@@ -64,20 +64,39 @@ final class SidebarSpacePickerTests: XCTestCase {
     func testPickerSaysAnotherSpaceWaits() throws {
         let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 260, height: 600))
         sidebar.isExpanded = true
-        func pickerValue() throws -> String? {
-            try XCTUnwrap(sidebar.contentDocumentView.subviews.lazy.compactMap { $0 as? SidebarSectionToggleView }.first {
-                $0.accessibilityLabel() == "Space"
-            }).accessibilityValue() as? String
+        let window = NSWindow(contentRect: sidebar.frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = sidebar
+        func picker() throws -> [String?] {
+            let elements = try XCTUnwrap(NiruxApp.accessibilitySnapshot(of: window)["elements"] as? [[String: Any]])
+            let space = try XCTUnwrap(elements.first { $0["label"] as? String == "Space" })
+            return ["role", "value"].map { space[$0] as? String }
         }
 
         sidebar.update(profiles: spaces, workspaces: [])
-        XCTAssertEqual(try pickerValue(), "General. An agent waits for you in client")
+        XCTAssertEqual(try picker(), ["AXMenuButton", "General. An agent waits for you in client"], "as the canary reads it")
+        XCTAssertFalse(sidebar.header.waitsElsewhere.isHidden)
 
         var calm = spaces
         calm[0] = space(WorkspaceProfile.defaultID, isActive: true, attention: .waiting)
         calm[1] = space("client")
         sidebar.update(profiles: calm, workspaces: [])
-        XCTAssertEqual(try pickerValue(), "General")
+        XCTAssertEqual(try picker(), ["AXMenuButton", "General"])
+        XCTAssertTrue(sidebar.header.waitsElsewhere.isHidden)
+
+        let button = sidebar.header.spaceButton
+        XCTAssertTrue(button.opensMenu)
+        XCTAssertTrue(button.target === sidebar)
+        XCTAssertEqual(button.action, #selector(SidebarView.showSpacePicker))
+        let middle = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+        let click = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .rightMouseDown, location: middle, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 0, clickCount: 1, pressure: 1
+        ))
+        XCTAssertEqual(sidebar.menu(for: click)?.items.first?.title, "General")
+
+        sidebar.isExpanded = false
+        XCTAssertTrue(sidebar.header.isHidden)
     }
 
     /// The menu bar's Space menu hears of every change to the spaces, so

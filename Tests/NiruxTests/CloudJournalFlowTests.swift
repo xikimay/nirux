@@ -1199,7 +1199,7 @@ extension CloudJournalFlowTests {
                 let shell = harness.shell
                 let first = try XCTUnwrap(shell.cloudJournalCenter.leads.active[lead.profileID])
                 let created = cloud.requests.count
-                cloud.leadTask = "task_fiction00002"
+                cloud.onCreate = { [unowned cloud] in cloud.leadTask = "task_fiction00002" }
                 if agent == .claude {
                     cloud.closed = first.scope.task
                 } else {

@@ -36,7 +36,7 @@ final class RequestFlowTests: XCTestCase {
             let shown = try XCTUnwrap(here.columns.first)
             let other = try XCTUnwrap(there.columns.first)
             let sidebar = shell.sidebar
-            let shortcuts = sidebar.shortcuts
+            let header = sidebar.header
             shell.quickSwitch.agentWait = { column, _, _, _ in
                 if column === shown { return AgentWait(reason: .question("Ship?"), since: 1) }
                 if column === other { return AgentWait(reason: .permission(tool: "Bash", summary: "npm test"), since: 2) }
@@ -44,7 +44,7 @@ final class RequestFlowTests: XCTestCase {
             }
             shell.updateSidebar()
             harness.waitUntil("sidebar opens") { sidebar.isExpanded }
-            XCTAssertEqual(shortcuts.requests.map(\.columnID), [shown.id, other.id])
+            XCTAssertEqual(header.requests.map(\.columnID), [shown.id, other.id])
             XCTAssertEqual(shell.requestsState.requests.map(\.columnID), [other.id])
             let order = sidebar.lastInfos.map(\.id)
             var plan = Plan()
@@ -55,21 +55,21 @@ final class RequestFlowTests: XCTestCase {
             sidebar.renderNow()
             if !sidebar.foldedFeatures.contains("feature") { sidebar.toggleFeature("feature") }
             XCTAssertTrue(sidebar.foldedFeatures.contains("feature"))
-            XCTAssertEqual(shortcuts.requestButton.accessibilityLabel(), "2 requests")
+            XCTAssertEqual(header.requestButton.accessibilityLabel(), "2 requests need you")
             sidebar.onPermissionDecision = { _, _, _, _ in XCTFail("Opening a request cannot answer it") }
-            XCTAssertTrue(shortcuts.requestButton.accessibilityPerformPress())
-            let list = try XCTUnwrap(shortcuts.list.documentView)
+            XCTAssertTrue(header.requestButton.accessibilityPerformPress())
+            let list = try XCTUnwrap(header.list.documentView)
             let button = try XCTUnwrap(list.subviews.last as? NSButton)
             XCTAssertTrue(button.accessibilityLabel()?.contains("npm test") == true)
             button.performClick(nil)
             XCTAssertIdentical(shell.activeWorkspace, there)
-            XCTAssertTrue(shortcuts.list.isHidden)
+            XCTAssertTrue(header.list.isHidden)
             shell.updateSidebar()
-            XCTAssertEqual(shortcuts.requests.count, 2)
+            XCTAssertEqual(header.requests.count, 2)
             XCTAssertEqual(shell.requestsState.requests.map(\.columnID), [shown.id])
             shell.quickSwitch.agentWait = { _, _, _, _ in nil }
             shell.updateSidebar()
-            XCTAssertTrue(shortcuts.requestButton.isHidden)
+            XCTAssertTrue(header.requestButton.isHidden)
             XCTAssertEqual(sidebar.lastInfos.map(\.id), order)
         }
     }

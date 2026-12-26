@@ -131,8 +131,9 @@ the window's edge.
 ## Button
 
 `NiruxButton` is the one button: a capsule, 24 or 20 pt, primary (a light
-slab for the one action a view is for), secondary, quiet, danger, and glass
-(macOS 26's own glass bezel; the secondary look on 14 and 15). It is never
+slab for the one action a view is for), secondary, quiet, danger, floating
+(an opaque one, over rows that scroll), and glass (macOS 26's own glass
+bezel; the secondary look on 14 and 15). It is never
 amber. A click leaves the keyboard where it was unless the button is created
 `focusable` (a sheet's, Settings' buttons). For the rows (3.4): the sidebar's
 drawn Allow / Deny / Yes / No take their colours from `NiruxButton.look` and
@@ -148,6 +149,11 @@ ready check, the merge sweep, the birth) and changes what frames them. Since
 2026-12-25 a row is a title and one sentence
 ([spaces.md](spaces.md#interface)):
 
+- **Header (`SidebarHeader`):** the space's name and the amber count of
+  requests stay over the list, behind quiet `NiruxButton`s, and a thin line
+  shows once rows are scrolled past. The count opens its requests over the
+  rows and moves none. The way back to the open row is a floating button on
+  the list, shown while less than one row of it is in sight.
 - **State icons:** each row's mark is its `StateIcon` at 14 pt, centred where
   the dot was, so the text doesn't move; a wait's reason comes from the
   column the row opens on, as on the rail. Checks that run show an arc that
