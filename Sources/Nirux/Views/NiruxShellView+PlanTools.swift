@@ -26,8 +26,6 @@ extension NiruxShellView {
                     return Plan.Task(workspaceID: workspace.id, title: workspace.title)
                 }
                 answer(saying(try updatePlanStarting(store, inSpace: space.id) { try $0.add(arguments, task: task, newID: Self.newPlanID, at: now) }), false)
-            case PlanTools.sortProposals:
-                answer(saying(try updatePlanStarting(store, inSpace: space.id) { try $0.sort(arguments, by: .lead) }), false)
             default:
                 answer(saying(try updatePlanStarting(store, inSpace: space.id) { try $0.check(arguments, by: .lead, at: now) }), false)
             }

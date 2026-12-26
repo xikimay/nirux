@@ -146,15 +146,10 @@ final class TitleBarReadout: NSTitlebarAccessoryViewController, NSPopoverDelegat
         show()
     }
 
-    /// The room the title bar leaves changed (the window's width, or the
-    /// Lead island came, went or changed its words): the readout says what
-    /// fits. The room is the window's width less `reservedWidth` and what
-    /// the toolbar's other items ask for.
-    func fit() {
-        let room = capsule.window.map { window in
-            let others = (window.toolbar?.items ?? []).filter { $0.itemIdentifier != CommandBarToolbar.barItemID }
-            return window.frame.width - Self.reservedWidth - others.reduce(0) { $0 + max(0, $1.view?.intrinsicContentSize.width ?? 0) }
-        } ?? .greatestFiniteMagnitude
+    /// The readout says what fits in the window's width less
+    /// `reservedWidth`.
+    private func fit() {
+        let room = capsule.window.map { $0.frame.width - Self.reservedWidth } ?? .greatestFiniteMagnitude
         guard room != self.room else { return }
         self.room = room
         show()

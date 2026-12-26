@@ -451,14 +451,13 @@ final class SidebarPlanTests: XCTestCase {
         XCTAssertNotEqual(try items { if case .planCheck("u1") = $0 { true } else { false } }, ["Make It a Task…", "Delete"], "a task's own step keeps its task's menu")
     }
 
-    /// Delete names what goes with the line besides it: the Lead's proposals under it, the sessions waiting for it.
+    /// Delete names what goes with the line besides it: the sessions waiting for it.
     func testDeleteNamesWhatGoesWithTheLine() throws {
         var plan = Plan()
         try plan.add(Plan.Line(id: "t", kind: .todo, title: "Call the printer", by: .user, at: 1), to: .top)
-        try plan.propose(Plan.Line(id: "q", kind: .step, title: "Ask for the quote", by: .lead, at: 1), to: .under("t"))
         try plan.add(Plan.Line(id: "s", kind: .session, title: "Print the flyers", by: .lead, at: 1, after: "t"), to: .top)
         let taken = try XCTUnwrap(plan.removal(of: "t"))
-        XCTAssertEqual(NiruxShellView.removalText(taken), "The Lead's proposal under it goes too. “Print the flyers” waits for it: then for your Start instead.")
+        XCTAssertEqual(NiruxShellView.removalText(taken), "“Print the flyers” waits for it: then for your Start instead.")
     }
 
     /// A dragged line can go first or after any block of a feature or of the plan's own lines, a feature among the
@@ -774,21 +773,18 @@ final class SidebarPlanTests: XCTestCase {
         XCTAssertEqual(started, ["p1"])
     }
 
-    /// While the Lead island shows, the Lead's open lines leave its row; a checked one, which the island doesn't list,
-    /// stays.
-    func testTheIslandTakesTheLeadsLinesFromItsRow() throws {
-        let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 700))
-        sidebar.isExpanded = true
-        var plan = try plan()
-        try plan.add(Plan.Line(id: "z", kind: .lead, title: "Close the old tasks", by: .lead, at: 1), to: .top)
-        try plan.check("z", by: .lead, at: 2)
-        sidebar.plan = plan
-        sidebar.update(profiles: [], workspaces: rows)
-        XCTAssertTrue(labels(sidebar).map(\.text).contains("Run the noon train"))
-        sidebar.leadLinesInIsland = true
-        sidebar.update(profiles: [], workspaces: rows)
-        XCTAssertFalse(labels(sidebar).map(\.text).contains("Run the noon train"))
-        XCTAssertTrue(labels(sidebar).map(\.text).contains("Close the old tasks"))
+    /// A step's mark is a ring of its own: neither a to-do's box nor a planned session's dashed ring.
+    func testAStepHasItsOwnMark() {
+        func drawn(_ kind: Plan.Line.Kind) -> Data? {
+            let mark = SidebarPlanMark(kind: kind, isChecked: false)
+            mark.frame = NSRect(x: 0, y: 0, width: 12, height: 12)
+            guard let bitmap = mark.bitmapImageRepForCachingDisplay(in: mark.bounds) else { return nil }
+            mark.cacheDisplay(in: mark.bounds, to: bitmap)
+            return bitmap.bitmapData.map { Data(bytes: $0, count: bitmap.bytesPerRow * bitmap.pixelsHigh) }
+        }
+        XCTAssertNotNil(drawn(.step))
+        XCTAssertNotEqual(drawn(.step), drawn(.todo))
+        XCTAssertNotEqual(drawn(.step), drawn(.session))
     }
 
     /// One feature is open: the on-screen task's, or the one the user opened or folded while that task was on screen;
