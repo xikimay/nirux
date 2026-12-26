@@ -12,7 +12,6 @@ struct ColumnInfo: Hashable {
     let agentStatus: AgentStatus
     let isEditor: Bool
     let editorFileName: String?
-    var isPlanning = false
     var isProjectBoard = false
     var isBranchReview = false
     /// Active editor tab has unsaved changes — rendered as a dirty dot
@@ -93,7 +92,6 @@ struct ColumnInfo: Hashable {
             && lhs.agentStatus == rhs.agentStatus
             && lhs.isEditor == rhs.isEditor
             && lhs.editorFileName == rhs.editorFileName
-            && lhs.isPlanning == rhs.isPlanning
             && lhs.isProjectBoard == rhs.isProjectBoard
             && lhs.isBranchReview == rhs.isBranchReview
             && lhs.editorIsDirty == rhs.editorIsDirty
@@ -125,7 +123,6 @@ struct ColumnInfo: Hashable {
         hasher.combine(agentStatus)
         hasher.combine(isEditor)
         hasher.combine(editorFileName)
-        hasher.combine(isPlanning)
         hasher.combine(isProjectBoard)
         hasher.combine(isBranchReview)
         hasher.combine(editorIsDirty)
@@ -254,11 +251,7 @@ struct SidebarMissionQuestion: Hashable {
         }
     }
 
-    /// What its task's row says once it waits on the user: the question
-    /// itself, on the status line and on the card's.
-    var needsYouLine: String { "Needs you · \(needsYouDetail)" }
-
-    /// The question, cleaned, on that line.
+    /// The question, cleaned, where one line says it.
     var needsYouDetail: String { AgentText.clean(text, maxLength: 300) ?? "a question" }
 
     /// The popover's line under the question.
@@ -541,9 +534,6 @@ struct WorkspaceInfo: Hashable {
     var runsAProgram: Bool {
         columns.contains { column in column.agentLabel == nil && column.processName.map { !Shell.isShell($0) } == true }
     }
-    /// One line in the day plan's list: set where the list is built (SidebarView+Plan), when it fits (`fitsOnOneLine`).
-    var showsPlanLine = false
-    var showsBlocker = false
     /// In no feature of a day plan that has some (SidebarView+Plan): on screen, its card offers Move to….
     var offersFeatures = false
     /// Its steps in the day plan, in order.

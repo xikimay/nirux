@@ -27,14 +27,14 @@ struct StateIcon: Hashable, Sendable {
         case blocked
         /// A turn ended and the user hasn't looked yet: a grey check.
         case finished
-        /// Nothing goes on: a grey ring, filled up to its station.
+        /// Nothing goes on: a small grey dot.
         case idle
     }
 
     typealias Reason = AgentInputReason
 
     var kind: Kind
-    /// How many of the four stations the ring shows, 0 to 4: the station a
+    /// How many of the four stations a ring shows, 0 to 4: the station a
     /// task is at counts, so a task at Code shows a quarter.
     private(set) var stage: Int
 
@@ -127,7 +127,7 @@ struct StateIcon: Hashable, Sendable {
     var accessibilityText: String {
         let stations = ["Code", "Reviews", "Checks", "Merge"]
         switch kind {
-        case .working where stage > 0, .idle where stage > 0, .waiting where stage > 0:
+        case .working where stage > 0, .waiting where stage > 0:
             return "\(stateText), at \(stations[stage - 1])"
         default:
             return stateText
@@ -195,16 +195,15 @@ struct StateIcon: Hashable, Sendable {
             // Dimmed only to let a station's fill stand out.
             strokeRing(context, color: color, alpha: stage > 0 ? 0.45 : 1)
             arc()
-        case .idle where stage > 0:
-            strokeRing(context, color: color, alpha: 0.45)
-            arc()
         case .waiting:
             strokeRing(context, color: color, dashed: true)
             arc()
+        // At rest, the label is all there is.
+        case .idle: break
         case .merged:
             context.setFillColor(color.cgColor)
             context.fillEllipse(in: CGRect(x: 1, y: 1, width: 14, height: 14))
-        case .idle, .asking, .readyToMerge, .finished, .blocked, .needsYou, .error:
+        case .asking, .readyToMerge, .finished, .blocked, .needsYou, .error:
             strokeRing(context, color: color)
         }
     }
@@ -308,8 +307,8 @@ struct StateIcon: Hashable, Sendable {
             strokeRing(context, color: color, alpha: stage > 0 ? 0.45 : 1)
             pie()
         case .idle:
-            strokeRing(context, color: color)
-            pie()
+            context.setFillColor(color.cgColor)
+            context.fillEllipse(in: CGRect(x: 5.15, y: 5.15, width: 5.7, height: 5.7))
         case .waiting:
             strokeRing(context, color: color, dashed: true)
             pie()

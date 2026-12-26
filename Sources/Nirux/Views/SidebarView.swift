@@ -208,16 +208,6 @@ final class SidebarView: NSView {
     /// Called synchronously while the preview is still attached to its window.
     var onOpenTaskThread: ((_ workspaceID: String, _ card: TaskPreviewCard) -> Void)?
     var lastInfos: [WorkspaceInfo] = []
-    private var openBlockID: String?
-
-    func toggleBlock(_ id: String) {
-        openBlockID = openBlockID == id ? nil : id
-        renderNow()
-        if openBlockID != nil, let frame = builtRows().first(where: { $0.id == id })?.frame {
-            scrollToRow(frame)
-        }
-    }
-
     /// The space's day plan while it is on (SidebarView+Plan).
     var plan: Plan? {
         didSet { if plan == nil { finishComposing() } }
@@ -568,9 +558,6 @@ final class SidebarView: NSView {
             // Another space's list, or none: nothing to bring into view.
             revealsInactiveSectionOnNextBuild = false
         }
-        if let id = openBlockID, spaceChanged || workspaces.first(where: { $0.id == id })?.rowSummary.mark != .blocked {
-            openBlockID = nil
-        }
         let spacesChanged = profiles != lastProfiles
         // Before the rows change: what happened to them, in the same space.
         if spaceChanged {
@@ -744,7 +731,6 @@ final class SidebarView: NSView {
         hasher.combine(lastProfiles)
         hasher.combine(lastInfos)
         hasher.combine(isExpanded)
-        hasher.combine(openBlockID)
         hasher.combine(isInactiveSectionCollapsed)
         hasher.combine(onboardingChecklist)
         // The rail draws no card.
@@ -816,11 +802,7 @@ final class SidebarView: NSView {
     }
 
     var displayedWorkspaceInfos: [WorkspaceInfo] {
-        var rows = lastInfos.filter { !$0.isInactive } + lastInfos.filter { $0.isInactive }
-        if let openBlockID, let index = rows.firstIndex(where: { $0.id == openBlockID }) {
-            rows[index].showsBlocker = true
-        }
-        return rows
+        lastInfos.filter { !$0.isInactive } + lastInfos.filter { $0.isInactive }
     }
 
     /// The space's Lead, above the Tasks header (docs/design/spaces.md).
@@ -1080,9 +1062,6 @@ final class SidebarView: NSView {
             } else if url.hasPrefix(Self.moveToFeatureActionPrefix) {
                 featureMenu(moving: String(url.dropFirst(Self.moveToFeatureActionPrefix.count)))
                     .popUp(positioning: nil, at: convert(event.locationInWindow, from: nil), in: self)
-            } else if url.hasPrefix(Self.blockPrefix) {
-                lastButtonActionAt = event.timestamp
-                toggleBlock(String(url.dropFirst(Self.blockPrefix.count)))
             } else if url.hasPrefix(Self.sessionPullsPrefix) {
                 let id = String(url.dropFirst(Self.sessionPullsPrefix.count))
                 openSessionPulls(id)
@@ -1524,7 +1503,6 @@ final class SidebarView: NSView {
         if let index = currentIndex(ofWorkspace: id) { onWorkspaceAction?(.sessionPullRequests, index) }
     }
 
-    static let blockPrefix = "action:show-block:"
     static let sessionPullsPrefix = "action:session-pulls:"
 
     static func prFeedbackActionURL(workspaceID: String) -> String {

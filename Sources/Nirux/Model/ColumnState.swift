@@ -877,13 +877,6 @@ final class ColumnState {
         claudeSessionTracker.prepareResume(sessionID: sessionID)
     }
 
-    private var planningSession: (process: ProcessInstance, id: String)?
-
-    func isPlanning(in foreground: ForegroundProcess?) -> Bool {
-        guard let planningSession, let foreground, foreground.instance == planningSession.process else { return false }
-        return claudeSessionTracker.boundSessionID(for: foreground.instance) == planningSession.id
-    }
-
     /// Whether a Claude hook event comes from this column's own `claude`
     /// (see ClaudeSessionTracker) — and bind the session it reports.
     func admitClaudeHook(
@@ -916,9 +909,6 @@ final class ColumnState {
            let sessionID = event.sessionID,
            let foregroundProcess,
            claudeSessionTracker.boundSessionID(for: foregroundProcess.instance) == sessionID {
-            if event.name == .sessionEnd || event.name == .sessionStart || event.permissionMode != nil {
-                planningSession = event.name != .sessionEnd && event.permissionMode == "plan" ? (foregroundProcess.instance, sessionID) : nil
-            }
             if let path = event.transcriptPath.flatMap(AgentHookEvent.validTranscriptPath) {
                 followClaudeTranscript(at: path, sessionID: sessionID, process: foregroundProcess.instance)
             }

@@ -91,7 +91,7 @@ final class QuotaHandoffTests: XCTestCase {
             let button = try XCTUnwrap(result.buttons[SidebarHoverTarget.handoffButtonKey(offer: offer)])
             XCTAssertLessThanOrEqual(button.fittingWidth, 200, "“\(offer.button)” is cut")
             XCTAssertGreaterThanOrEqual(button.frame.minX, 30)
-            let height = SidebarExpandedMetrics.height(of: .handoff(offer), width: 200, textWidth: 200)
+            let height = SidebarExpandedMetrics.height(of: .handoff(offer), width: 200)
             XCTAssertEqual(button.frame.minY, 100 - height, accuracy: 0.5)
         }
         func region(_ step: SidebarHandoffOffer.Step, index: Int = 0) -> SidebarHitRegion {

@@ -37,7 +37,7 @@ The character says how the agent is:
 
 <img src="images/kept-agents-states.png" width="268" alt="The agents' pane: the Lead's star at work, then an agent asleep until Dec 12, one working, one asking a question with its buttons, one awake, one whose wake failed, one whose wake waits">
 
-A line stays one line, the name and how it ends, while the agent sleeps or works. It opens to what a task's row shows (its goal, its status line, its links and buttons) when you select it, when it asks, and when something waits for you: a wake that waits or failed, a step of yours, a pull request.
+A line stays one line, the name and how it ends, while the agent sleeps or works. It opens to what a task's row shows (its sentence, its goal, its links and buttons) when you select it, when it asks, and when something waits for you: a wake that waits or failed, a step of yours, a pull request.
 
 <img src="images/kept-agents-selected.png" width="268" alt="The same pane with the sleeping agent selected: its line open on its goal, its next wake and its terminal">
 
@@ -73,7 +73,7 @@ A kept agent can ask Nirux to wake it later with its `wake_me` tool: a date and 
 - If you set `CODEX_HOME` only in the terminal shell, Wake Now can miss the saved conversation file after Codex exits and start a fresh thread.
 - Antigravity cannot take wakes. Its row names it if it occupies the terminal where a wake belongs.
 
-Asleep, the wake's line shows on the selected row, on up to four lines. A wake that waits takes up to two lines on any row; a failed one, which waits for you, up to four. Hovering the line, or the day at the end of a closed one, shows it whole.
+Asleep, the wake's line shows on the selected row, whole. A wake that waits or failed takes up to three lines on any row. Hovering the line, or the day at the end of a closed one, shows it whole.
 
 <img src="images/kept-agents-wakes.png" width="268" alt="Four agents whose wake is due: one over budget and one past 30 wakes today, in amber with Continue under them; one whose Claude is closed, with Wake Now; one whose prompt is busy"> <img src="images/kept-agents-no-wake.png" width="268" alt="A selected agent with no wake: its goal, then “No wake noted”">
 

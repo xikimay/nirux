@@ -182,6 +182,11 @@ final class SidebarCardStateTests: XCTestCase {
         )
         XCTAssertFalse(workspace([column()], isInactive: true, blocker: "API access").showsCompactRow, "blocked")
         XCTAssertFalse(workspace([column()]).showsCompactRow, "active section")
+        var other = workspace([column()], isInactive: true)
+        other.pullSummary = SessionPullRequests.Summary(
+            count: 2, references: [], taskIssues: [], currentIssue: nil, otherIssue: .init(reference: nil, status: .failed, cached: false)
+        )
+        XCTAssertFalse(other.showsCompactRow, "another of its pull requests failed")
 
         let row = workspace([column()], isInactive: true)
         let result = SidebarWorkspaceCardRenderer(workspace: row, sidebarWidth: 260, yOffset: 500).render()
@@ -212,8 +217,8 @@ final class SidebarCardStateTests: XCTestCase {
     }
 
     /// A restored agent's chip, on the selected row, is its Resume button:
-    /// after every launch the rows keep their size, the parked ones their
-    /// single line, and another row says "Paused".
+    /// after every launch the parked rows keep their single line, and the
+    /// others say "Paused".
     func testRestoredAgentResumesFromItsChip() throws {
         let deferred = SidebarDeferredAgent(agent: .codex, summary: "codex session", columnID: UUID())
         let resting = ColumnInfo(
@@ -228,6 +233,14 @@ final class SidebarCardStateTests: XCTestCase {
         XCTAssertEqual(SidebarColumnChip(resting).style, .resume)
         XCTAssertTrue(workspace([resting], isInactive: true).showsCompactRow)
 
+        // A kept agent cut mid-turn: showing its column doesn't resume it, so its one chip stays.
+        var cut = column()
+        cut.deferredAgent = SidebarDeferredAgent(agent: .claude, summary: "claude session", columnID: UUID(), goesOn: true)
+        var kept = workspace([cut], isActive: true)
+        kept.isResident = true
+        let areas = SidebarWorkspaceCardRenderer(workspace: kept, sidebarWidth: 260, yOffset: 500).render().hitAreas
+        XCTAssertTrue(areas.contains { if case .deferredAgentResume = $0.region { true } else { false } })
+
         let result = SidebarWorkspaceCardRenderer(workspace: card, sidebarWidth: 260, yOffset: 500).render()
         let resume = try XCTUnwrap(result.hitAreas.first {
             if case .deferredAgentResume(1, 2, deferred.columnID) = $0.region { return true }
@@ -239,7 +252,7 @@ final class SidebarCardStateTests: XCTestCase {
         XCTAssertFalse(icon.frame.intersects(resume.frame), "the icon focuses the column, as the row did")
         XCTAssertEqual(
             500 - result.bottomY,
-            SidebarExpandedMetrics.workspaceHeight(for: workspace([column(0), column(2)], isActive: true), sidebarWidth: 260, now: Date())
+            SidebarExpandedMetrics.workspaceHeight(for: card, sidebarWidth: 260, now: Date())
         )
     }
 
@@ -256,20 +269,20 @@ final class SidebarCardStateTests: XCTestCase {
     // MARK: - Chips
 
     func testChipsWrapInsteadOfOverflowing() {
-        let one = workspace([column(0)], isActive: true)
+        let two = workspace((0..<2).map { column($0, status: .working) }, isActive: true)
         let many = workspace((0..<9).map { column($0, status: .working) }, isActive: true)
-        let oneHeight = SidebarExpandedMetrics.workspaceHeight(for: one, sidebarWidth: 260, now: Date())
-        let manyLayout = SidebarCardLayout(workspace: many, sidebarWidth: 260, now: Date())
-        XCTAssertGreaterThan(manyLayout.chipRows.count, 1)
-        XCTAssertEqual(
-            manyLayout.height - oneHeight,
-            CGFloat(manyLayout.chipRows.count - 1) * (SidebarExpandedMetrics.chipHeight + SidebarExpandedMetrics.chipGap)
-        )
+        func strips(_ info: WorkspaceInfo) -> Int {
+            SidebarCardLayout(workspace: info, sidebarWidth: 260, now: Date()).pieces.count { if case .strip = $0.content { true } else { false } }
+        }
+        XCTAssertEqual(strips(two), 1)
+        XCTAssertGreaterThan(strips(many), 1)
         let result = SidebarWorkspaceCardRenderer(workspace: many, sidebarWidth: 260, yOffset: 500).render()
         let chips = result.hitAreas.filter { if case .column = $0.region { return true }; return false }
         XCTAssertEqual(chips.count, 9, "every column keeps its click")
         let maxX = 260 - SidebarExpandedMetrics.workspaceInsetX
         XCTAssertTrue(chips.allSatisfy { $0.frame.maxX <= maxX }, "inside the card")
+        XCTAssertEqual(500 - result.bottomY, SidebarExpandedMetrics.workspaceHeight(for: many, sidebarWidth: 260, now: Date()))
+        XCTAssertTrue(chips.allSatisfy { $0.frame.minY >= result.bottomY })
     }
 
     // MARK: - "⋯"
@@ -306,7 +319,7 @@ final class SidebarCardStateTests: XCTestCase {
         sidebar.update(profiles: [], workspaces: [info])
         let badge = try XCTUnwrap(sidebar.menuBadgeViews[1])
         let time = try XCTUnwrap(sidebar.trailingLabels[1])
-        let title = try XCTUnwrap(sidebar.expandedViews.compactMap { $0 as? NSTextField }.first { $0.stringValue == titled })
+        let title = try XCTUnwrap(sidebar.expandedViews.compactMap { $0 as? NSTextField }.first { $0.stringValue.hasPrefix("Export the") })
         XCTAssertEqual(badge.frame.maxX, time.frame.maxX, accuracy: 0.5, "over the time")
         XCTAssertEqual(title.frame.maxX, time.frame.minX - Theme.Space.sm, accuracy: 0.5, "the title runs up to the time")
         XCTAssertTrue(title.toolTip?.contains("Last activity 10m ago") == true, "and says it")
@@ -356,22 +369,5 @@ final class SidebarCardStateTests: XCTestCase {
             return nil
         }
         XCTAssertEqual(cards, [1])
-    }
-
-    /// The approval request's lines are never cut: the rendered field holds
-    /// a full line.
-    func testFullRequestLineFitsItsField() throws {
-        var request = AgentPermissionRequest(
-            toolName: "Bash", summary: "x", key: "k", agentID: nil, sessionID: "lead", requestedAt: 0
-        )
-        let text = String(repeating: "W", count: SidebarExpandedMetrics.approvalCharactersPerLine * 2)
-        request.approval = PermissionApprovalTicket(requestID: "r", deadline: 100, text: text)
-        let approval = try XCTUnwrap(SidebarPermissionApproval(request, now: 1))
-        var asking = column(status: .needsAttention, reason: .permission(tool: "Bash", summary: "x"))
-        asking.permissionApproval = approval
-        let result = SidebarWorkspaceCardRenderer(workspace: workspace([asking]), sidebarWidth: 260, yOffset: 500).render()
-        let field = try XCTUnwrap(result.views.compactMap { $0 as? NSTextField }.first { $0.stringValue.hasPrefix("WWW") })
-        let needed = try XCTUnwrap(field.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: 1000, height: field.frame.height)))
-        XCTAssertLessThanOrEqual(needed.width, field.frame.width)
     }
 }

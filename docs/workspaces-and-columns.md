@@ -4,25 +4,23 @@ Every shortcut mentioned here is also listed in [Keyboard shortcuts](keyboard-sh
 
 ## The sidebar
 
-Each workspace is a row of two lines: its title and time, then one status line. Before the title, its state icon, the same one the folded rail, the command bar and the requests show: an amber disc while an agent waits for you (a command or a question), a red "!" for an error, a green ring while an agent works, a grey check once a turn has ended, a grey ring while its pull request's checks run (an arc that turns while the window is in sight, dashes with Reduce motion or on an archived task), a green ring with a check once they pass, a violet disc once merged, a struck grey ring for a blocker, a grey "?" while the agent asks the one that started it. The selected row lies on a pane of glass. Under the space's name, **Board** opens the space's Board, and reads open (its symbol in blue) while the Board's column is on screen; at the bottom, **History** opens `Session History…`. Each shows once it has something: Board once the space has a task or its Lead, History once the space has a session. The status line shows the first of these that applies:
+Each workspace is a row: its title and time, then one sentence that says where it stands. At rest, with nothing going on, the row is its title alone. Before the title, its state icon, the same one the folded rail, the command bar and the requests show: an amber disc while an agent waits for you (a command or a question), a red "!" for an error, a green ring while an agent works, a grey check once a turn has ended, a grey ring while its pull request's checks run (an arc that turns while the window is in sight, dashes with Reduce motion or on an archived task), a green ring with a check once they pass, a violet disc once merged, a struck grey ring for a blocker, a grey "?" while the agent asks the one that started it, a small grey dot at rest. Two grounds stand out: amber, the task waits for you, with what it asks and the buttons that answer; light, the workspace on screen. Under the space's name, **Board** opens the space's Board, and reads open (its symbol in blue) while the Board's column is on screen; at the bottom, **History** opens `Session History…`. Each shows once it has something: Board once the space has a task or its Lead, History once the space has a session. The sentence is the first of these that applies:
 
-| Status line | When |
+| Sentence | When |
 | --- | --- |
-| `Needs you · npm run migrate` (amber) | an agent is waiting for you, here for a permission |
-| `#39 · checks failed` (red) | the checks of its [pull request](pull-requests.md) failed, and no agent is working |
+| `Needs you · claude wants to run` (amber) | an agent is waiting for you, here for the command under it |
 | `Asking <parent>` | the agent is waiting for an answer from the agent that started it ([Mission handoffs](missions.md)) |
-| `Working` | an agent is working |
+| `Working · #39`, `Write the page · 4/5` | an agent is working, with its pull request or its step in the day plan |
+| `Checks failed · #39` (red) | the checks of its [pull request](pull-requests.md) failed, and no agent is working |
+| `Paused · Resume` | its agent hasn't resumed since Nirux started |
 | `Blocked · waits for #212` | the blocker noted in the workspace's context |
-| `#39 · checks passed`, `Ready to merge` | the state of its pull request |
-| `fix pushed, CI green` | where the last Claude Code turn left the task, in about 20 characters, with **Show a one-line status per task** on (Settings › Notifications) |
-| `Next · …` | the next step noted in the workspace's context |
-| the branch or folder | nothing else to say |
+| `Over budget` | the task spent its space's week budget |
+| `Ready to merge · #39`, `Checks running · #39` | the state of its pull request |
+| `Done · fix pushed, CI green` | where the last Claude Code turn left the task, in about 20 characters, with **Show a one-line status per task** on (Settings › Notifications) |
 
-A status line or a goal with no room for all its words ends after a whole word, then `…`: point at it to read the rest. A long word, such as a file's name, is cut inside, and so is a line that ends on a link. What stops a task (it waits for you, an error, a blocker) takes up to four lines first. A line that opens on the pull request number its badge already shows goes on without it.
+A sentence with no room for all its words ends after a whole word, then `…`: point at it to read the rest. What stops a task (it waits for you, an error, a blocker) takes up to three lines first. Point at a title for the rest: the goal, the branch, the next step, the last status.
 
-<img src="images/row-lines-after.png" width="260" alt="Five task rows: three finished turns with a short line each, one under its goal cut after a whole word, a blocker on four lines that ends after a whole word, and a day plan step cut after a whole word.">
-
-The row of the workspace on screen also lists its columns, its changes and its pull request's links.
+The row of the workspace on screen says it all: its whole title and sentence, its goal, its columns when it has several, its changes, its pull request's links and its product task, its steps, its next step and its branch.
 
 In a row's `⋯` menu:
 
@@ -52,7 +50,7 @@ The editor opens files in tabs, with a file tree, a search across the workspace,
 
 #### The front editor
 
-What an agent shows, a terminal's file link, a search result, the palette's Open Editor and a diff of the changes open in the front editor: a full editor column that comes to the centre in front of the row. The row stays where it was and dims behind it, sharp. Opened by an agent, it leaves the keyboard where you were typing, and while you type it waits behind a pill at the top of the row ("README.md ⌘Y") instead of coming up over you. For a task that isn't on screen, the view stays where it is and the pill waits on the task's row in the sidebar: a click on the row brings the front editor up. Opened by you, it takes the keyboard. `Cmd+Y`, `Esc` in it (when no find field, suggestion or selection takes it) or a click on the row sends it back as it is, its history, scroll and selection kept, and `Cmd+Y` brings it up again, so you can switch between it and your terminals. A click on the row gives the column you clicked the keyboard. A double-click on its header, or Keep in Row in its ⋯ menu, puts it in the row after the column it came from, with what it shows and anything unsaved as its tabs; the same on an editor of the row (Bring to Centre) brings that one up as the front editor, its tabs becoming its history. It isn't restored at launch, even one brought up from the row, nor is its history: keep it in the row to find it again.
+What an agent shows, a terminal's file link, a search result, the palette's Open Editor and a diff of the changes open in the front editor: a full editor column that comes to the centre in front of the row. The row stays where it was and dims behind it, sharp. Opened by an agent, it leaves the keyboard where you were typing, and while you type it waits behind a pill at the top of the row ("README.md ⌘Y") instead of coming up over you. For a task that isn't on screen, the view stays where it is and the tooltip of the task's row in the sidebar names the file: a click on the row brings the front editor up. Opened by you, it takes the keyboard. `Cmd+Y`, `Esc` in it (when no find field, suggestion or selection takes it) or a click on the row sends it back as it is, its history, scroll and selection kept, and `Cmd+Y` brings it up again, so you can switch between it and your terminals. A click on the row gives the column you clicked the keyboard. A double-click on its header, or Keep in Row in its ⋯ menu, puts it in the row after the column it came from, with what it shows and anything unsaved as its tabs; the same on an editor of the row (Bring to Centre) brings that one up as the front editor, its tabs becoming its history. It isn't restored at launch, even one brought up from the row, nor is its history: keep it in the row to find it again.
 
 The front editor has no tabs: it keeps the last ten things it showed in the task (files, lines shown, drafts, diffs), more while some hold unsaved edits or after Bring to Centre brought more tabs, until the next thing shown. Each comes back as it was on screen: rendered or source, its diff, scrolled and selected where you left it, its lines highlighted where edits above them moved them. ‹ and › in its header, or `Ctrl+-` and `Ctrl+Shift+-` while it has the keyboard, go back and forward through them (in a terminal, `Ctrl+-` stays the shell's undo), and its ⋯ menu lists them, the latest first. Something new shown while you are back drops the ones ahead, as in a browser, except one with unsaved edits, which stays until you save or discard it; the header says Unsaved. `Cmd+W` takes out the one on screen and shows the one before it; its file closes once nothing else in the history shows it, asking first about unsaved edits. An editor column restored in the row keeps opening files itself while you work in it.
 

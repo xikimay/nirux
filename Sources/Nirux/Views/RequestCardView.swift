@@ -88,8 +88,6 @@ final class RequestCardView: NSView {
     private static let gap = Theme.Space.sm
     private static let headerHeight: CGFloat = 18
     typealias Metrics = SidebarExpandedMetrics
-    /// One character of the command's font: the box's lines are cut by it.
-    private static let characterWidth = ("0" as NSString).size(withAttributes: [.font: Metrics.approvalFont]).width
 
     /// A click on an answer, with its button to anchor what it opens (Reply…).
     var onAnswer: ((RequestChoice, NSView) -> Void)?
@@ -347,8 +345,7 @@ final class RequestCardView: NSView {
         var y = top
         if !box.isHidden, case .permission(let approval)? = request?.kind {
             let metrics = Metrics.self
-            let perLine = Int((inner - 2 * metrics.approvalBoxPaddingX - 4) / max(Self.characterWidth, 1))
-            let lines = SidebarExpandedMetrics.approvalLines(approval.text, perLine: perLine)
+            let lines = metrics.approvalLines(approval.text, width: inner)
             // Measuring leaves the box as it is.
             if apply, lines != commandLines {
                 commandLines = lines

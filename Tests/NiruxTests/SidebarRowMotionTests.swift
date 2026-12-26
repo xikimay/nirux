@@ -2,8 +2,8 @@ import AppKit
 import XCTest
 @testable import Nirux
 
-/// Living rows: the line of light under a task whose agent works, and the
-/// check its mark draws when a turn ends.
+/// Living rows: the check a task's mark draws when its agent's turn ends,
+/// and the cards a rebuild takes back.
 @MainActor
 final class SidebarRowMotionTests: XCTestCase {
     private func column(_ status: AgentStatus = .idle, reason: AgentAttentionReason? = nil) -> ColumnInfo {
@@ -37,10 +37,6 @@ final class SidebarRowMotionTests: XCTestCase {
         ).render().views
     }
 
-    private func lines(in views: [NSView]) -> [NSView] {
-        views.filter { $0.identifier == SidebarWorkspaceCardRenderer.workingLineID }
-    }
-
     private func checks(in views: [NSView]) -> [NSView] {
         views.filter { $0.identifier == SidebarWorkspaceCardRenderer.turnEndCheckID }
     }
@@ -63,49 +59,6 @@ final class SidebarRowMotionTests: XCTestCase {
     private func checkStart(in sidebar: SidebarView) -> CFTimeInterval? {
         checks(in: sidebar.expandedViews).first?.layer?.sublayers?.first?
             .animation(forKey: SidebarWorkspaceCardRenderer.checkDrawKey)?.beginTime
-    }
-
-    // MARK: - The working line
-
-    /// One thin line along the bottom of a working row, running for as
-    /// long as the agent works, in step with every other row's and under
-    /// the lights' frame rate; the dot itself stands still.
-    func testAWorkingRowRunsALineOfLight() throws {
-        let rendered = SidebarWorkspaceCardRenderer(
-            workspace: row([column(.working)]), sidebarWidth: 260, yOffset: 500, now: now
-        ).render()
-        let line = try XCTUnwrap(lines(in: rendered.views).first)
-        XCTAssertEqual(lines(in: rendered.views).count, 1)
-        let band = try XCTUnwrap(line.layer?.sublayers?.first)
-        let run = try XCTUnwrap(band.animation(forKey: SidebarWorkspaceCardRenderer.workingLineKey))
-        XCTAssertEqual(run.repeatCount, .infinity)
-        XCTAssertEqual(run.preferredFrameRateRange.maximum, 15, "no more frames than the lights ask for")
-        // Timed from the clock: wherever the row is rebuilt, its pass
-        // began when the clock's did.
-        let pass = SidebarWorkspaceCardRenderer.workingLineDuration
-        XCTAssertEqual(run.beginTime, now - now.truncatingRemainder(dividingBy: pass), accuracy: 0.001)
-        XCTAssertEqual(run.timeOffset, 0)
-        // The band rests out of sight, and what leaves the line is cut.
-        XCTAssertLessThanOrEqual(band.frame.maxX, 0)
-        XCTAssertEqual(line.layer?.masksToBounds, true)
-        let rowFrame = try XCTUnwrap(rendered.hitAreas.last?.frame)
-        XCTAssertTrue(rowFrame.contains(line.frame), "inside the row")
-        XCTAssertLessThan(line.frame.minY - rowFrame.minY, 3, "along its bottom edge")
-        XCTAssertLessThanOrEqual(line.frame.height, 2, "thin")
-        XCTAssertTrue(rendered.views.allSatisfy { $0.layer?.animation(forKey: "breathe") == nil }, "one movement, not two")
-
-        XCTAssertEqual(lines(in: views(row([column(.working)], isLead: true))).count, 1, "the Lead's row too")
-        XCTAssertTrue(views(row([column(.working)], isLead: true)).allSatisfy { $0.layer?.animation(forKey: "breathe") == nil })
-    }
-
-    /// No line without work, nor while rows may not move; a row that
-    /// needs the user says so, even while another of its columns works.
-    func testNoLineWithoutWorkOrWithoutMovement() {
-        XCTAssertEqual(lines(in: views(row([column()]))).count, 0)
-        let waiting = row([column(.needsAttention, reason: permission), column(.working)])
-        XCTAssertEqual(waiting.rowSummary.mark, .needsYou)
-        XCTAssertEqual(lines(in: views(waiting)).count, 0)
-        XCTAssertEqual(lines(in: views(row([column(.working)]), animates: false)).count, 0)
     }
 
     // MARK: - The turn end's check
@@ -321,16 +274,6 @@ final class SidebarRowMotionTests: XCTestCase {
         XCTAssertEqual(checks(in: still.expandedViews).count, 0)
     }
 
-    /// The working rows' lines come and go with `animates`.
-    func testTheSidebarsLinesFollowAnimates() {
-        let sidebar = sidebar([row([column(.working)])])
-        XCTAssertEqual(lines(in: sidebar.expandedViews).count, 1)
-        sidebar.animates = false
-        XCTAssertEqual(lines(in: sidebar.expandedViews).count, 0)
-        sidebar.animates = true
-        XCTAssertEqual(lines(in: sidebar.expandedViews).count, 1)
-    }
-
     // MARK: - Cards taken back
 
     /// What views show, in their order: kind, place, text, tooltip, what
@@ -353,15 +296,20 @@ final class SidebarRowMotionTests: XCTestCase {
 
     /// A rebuild takes back each card whose row, clock, width and motion
     /// read the same: moved where the list puts it now, in the views' order
-    /// a build from nothing has (VoiceOver reads it), its line of light
-    /// running on, drawn as that build draws it.
+    /// a build from nothing has (VoiceOver reads it), its ring of checks
+    /// turning on, drawn as that build draws it.
     func testARebuildTakesBackTheCardsThatStayTheSame() throws {
         let clock = Clock()
-        let rows = [row([column(.working)], id: "a"), row([column()], id: "b", index: 1), row([column()], id: "c", index: 2)]
+        let checks = row([column()], id: "a", pullRequest: PRInfo(
+            number: 39, state: .open, isDraft: false, ciStatus: "PENDING", checks: [], reviewDecision: nil, mergeable: nil,
+            url: "https://example.test/pull/39", additions: nil, deletions: nil, changedFiles: nil
+        ))
+        let rows = [checks, row([column()], id: "b", index: 1), row([column()], id: "c", index: 2)]
         let sidebar = sidebar(rows, clock: clock)
+        func ring() -> NSView? { sidebar.expandedViews.first { $0.identifier == SidebarWorkspaceCardRenderer.checksRingID } }
         let cards = try (0..<3).map { try XCTUnwrap(sidebar.cardHoverViews[$0]) }
         let lowestTop = cards[2].frame.maxY
-        let line = try XCTUnwrap(lines(in: sidebar.expandedViews).first)
+        let turning = try XCTUnwrap(ring())
 
         let selected = [rows[0], row([column()], id: "b", index: 1, isActive: true), rows[2]]
         clock.time += 1
@@ -370,8 +318,8 @@ final class SidebarRowMotionTests: XCTestCase {
         XCTAssertFalse(sidebar.cardHoverViews[1] === cards[1], "its row changed")
         XCTAssertTrue(sidebar.cardHoverViews[2] === cards[2])
         XCTAssertLessThan(cards[2].frame.maxY, lowestTop, "under a taller row")
-        XCTAssertTrue(lines(in: sidebar.expandedViews).first === line)
-        XCTAssertNotNil(line.layer?.sublayers?.first?.animation(forKey: SidebarWorkspaceCardRenderer.workingLineKey))
+        XCTAssertTrue(ring() === turning)
+        XCTAssertNotNil(turning.layer?.sublayers?.first?.animation(forKey: SidebarWorkspaceCardRenderer.checksRingKey))
         XCTAssertEqual(drawn(sidebar), drawn(self.sidebar(selected, clock: clock)))
     }
 

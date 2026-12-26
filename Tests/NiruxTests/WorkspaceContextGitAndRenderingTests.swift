@@ -563,7 +563,7 @@ extension WorkspaceContextTests {
             purpose: "Explain why this exists",
             summary: "Persistence is complete"
         )
-        XCTAssertEqual(height(workspace) - height(makeWorkspaceInfo()), SidebarExpandedMetrics.statusRowHeight)
+        XCTAssertEqual(height(workspace) - height(makeWorkspaceInfo()), SidebarExpandedMetrics.pieceGap + SidebarExpandedMetrics.sentenceLineHeight)
 
         let labels = render(workspace).views.compactMap { $0 as? NSTextField }
         let title = try XCTUnwrap(labels.first { $0.stringValue == "context" })
@@ -582,11 +582,11 @@ extension WorkspaceContextTests {
         let labels = render(workspace).views.compactMap { $0 as? NSTextField }
         let title = try XCTUnwrap(labels.first { $0.stringValue == "context" })
         XCTAssertEqual(title.toolTip, "context\nSub-task of “Parent task”\nPhase: Active\nNo activity yet")
-        XCTAssertEqual(title.accessibilityLabel(), "context, selected, Sub-task of “Parent task”")
+        XCTAssertEqual(title.accessibilityLabel(), "context, selected, Sub-task of “Parent task”, No activity yet")
     }
 
-    /// The blocker is the status line's, in grey (amber is the user's, red
-    /// what broke); the selected row prints the next step under it. The
+    /// The blocker is the sentence, in grey (amber is the user's, red what
+    /// broke); the open row prints the next step under it. The
     /// title's tooltip has both, whole.
     func testSidebarContextRowSaysTheBlockerOnItsStatusLine() throws {
         let workspace = makeWorkspaceInfo(
@@ -597,19 +597,14 @@ extension WorkspaceContextTests {
         let status = try XCTUnwrap(labels.first { $0.stringValue == "Blocked · Waiting for API access" })
         XCTAssertEqual(
             status.attributedStringValue.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor,
-            Theme.SidebarColor.textSecondary
+            Theme.SidebarColor.textOnPane
         )
         XCTAssertTrue(labels.contains { $0.stringValue.hasPrefix("Next") && $0.stringValue.hasSuffix("Retry the deployment") })
-        XCTAssertEqual(
-            height(workspace) - height(makeWorkspaceInfo()),
-            SidebarExpandedMetrics.actionBlockHeight([.next("Retry the deployment")], width: 224, textWidth: 208)
-                + status.frame.height - SidebarExpandedMetrics.statusRowHeight
-        )
         let title = try XCTUnwrap(labels.first { $0.stringValue == "context" })
         XCTAssertTrue(title.toolTip?.contains("Blocker: Waiting for API access\nNext: Retry the deployment") == true)
     }
 
-    func testSelectedRowShowsItsNextStepOnceBelowTheChip() throws {
+    func testTheOpenRowShowsItsNextStepOnce() throws {
         let workspace = makeWorkspaceInfo(nextStep: "Retry the deployment")
         let labels = render(workspace).views.compactMap { $0 as? NSTextField }
 

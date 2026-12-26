@@ -18,7 +18,7 @@ extension SidebarView {
     /// were.
     func planRows(_ activeInfos: [WorkspaceInfo], leadRow: Bool) -> (plan: [PlanRow], tasks: [PlanRow], lead: [PlanRow], inFeature: Set<String>) {
         guard let plan else { return ([], activeInfos.map(PlanRow.workspace), [], []) }
-        // Each row's summary, read once: its dot, its fold, its line.
+        // Each row's summary, read once: its dot, its fold.
         let summaries = Dictionary(activeInfos.map { ($0.id, $0.rowSummary) }, uniquingKeysWith: { first, _ in first })
         let dots = Dictionary(
             activeInfos.compactMap { info in summaries[info.id].map { (info.id, info.featureDot($0)) } }, uniquingKeysWith: { first, _ in first }
@@ -30,7 +30,6 @@ extension SidebarView {
             var info = info
             info.inFeature = inFeature
             info.offersFeatures = hasFeatures && !inFeature && !info.isNested
-            info.showsPlanLine = summaries[info.id].map(info.fitsOnOneLine) ?? false
             return .workspace(info)
         }
         func entryRows(_ entry: Plan.Listing.Entry) -> [PlanRow] {

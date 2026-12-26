@@ -218,7 +218,7 @@ final class UsageDisplayTests: XCTestCase {
         XCTAssertTrue(lines.contains("Past 280k of context: 98%"))
     }
 
-    @MainActor func testOnlyABlockingBudgetTakesTitleSpace() throws {
+    @MainActor func testOnlyASpentBudgetIsSaidOnTheRow() throws {
         func usage(subagents: Int) throws -> SidebarTaskUsage {
             let session = UsageSession(
                 key: UsageSessionKey(.claude, "s"), attribution: UsageAttribution(spaceID: "space", taskID: "task"), contextTokens: 90_000,
@@ -249,7 +249,8 @@ final class UsageDisplayTests: XCTestCase {
         XCTAssertEqual(title.frame.width, labels(under).first { $0.stringValue == "check-video" }?.frame.width)
         var blocked = capped
         blocked.budget = 1
-        XCTAssertTrue(labels(blocked).contains { $0.stringValue == "⚠︎ Budget" })
+        XCTAssertTrue(labels(blocked).contains { $0.stringValue == "Over budget" })
+        XCTAssertFalse(labels(capped).contains { $0.stringValue == "Over budget" })
     }
 
     func testARowSaysWhyItSpendsAndKeepsItsSharesInTheTooltip() throws {

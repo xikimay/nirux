@@ -34,6 +34,8 @@ struct SidebarStatusLine: Hashable {
     var action: Action?
     /// The end of `text` that is the link ("Clean up"); nil: all of it.
     var linkText: String?
+    /// The end of `text` its tone doesn't colour: a failed pull request's number.
+    var greyEnd: String?
     /// What the line can't hold, for its tooltip.
     var detail: String?
 
@@ -73,26 +75,12 @@ struct SidebarRowSummary: Hashable {
         case age(String)
         /// How long the working agent's turn has run.
         case turn(String)
-        /// The pull request a "Ready to merge" or "Merged" line doesn't name.
-        case pullRequest(Int)
 
         var text: String {
             switch self {
             case .age(let text), .turn(let text): return text
-            case .pullRequest(let number): return "#\(number)"
             }
         }
-    }
-
-    /// A block under the row that has the status whole, over what answers
-    /// it: the line itself then stays short.
-    enum Block: Hashable {
-        /// Allow / Deny, the command in its box: the line keeps to one
-        /// line.
-        case request
-        /// A turn's question over its buttons, a dialog's over its
-        /// options: the line says "Needs you · a question".
-        case question(String)
     }
 
     let mark: SidebarRowMark
@@ -102,54 +90,55 @@ struct SidebarRowSummary: Hashable {
     /// user, broke, or may be going in circles. Nil: the workspace's
     /// focused column.
     var focusColumn: Int?
-    /// The block that says the status whole, if one does.
-    var saidBelow: Block?
-    /// The line is the task's current step in the day plan: an unselected row draws its steps' bar before it.
+    /// What the line says over a block that has the status whole: "Needs you · claude wants to run".
+    var overBlock: String?
+    /// The line is the task's current step in the day plan.
     var isPlanStep = false
     /// The line is a kept agent's wake (`WorkspaceInfo.wake`).
     var saysWake = false
+    /// Nothing goes on, waits or came out of it: a row is its title alone.
+    var isAtRest = false
 
-    /// The status where no bar shows (the command bar, the catch-up card): a step worked on says Working.
+    /// The status outside the rows (the command bar, the catch-up card): a step worked on says Working.
     var statusAlone: String { isPlanStep && mark == .working ? "Working · " + status.text : status.words }
 
-    /// What the status line prints: the status, or less under a block that
-    /// has it whole. `status.text` stays what the row says where no block
-    /// follows (the catch-up card, a tooltip).
-    var lineText: String {
-        if case .question(let text) = saidBelow { return text }
-        return status.text
+    /// How many lines the sentence may take before "…": what stops a task,
+    /// and an agent that may be going in circles, is read; the open row says
+    /// it whole.
+    func lineLimit(isOpen: Bool) -> Int {
+        if isOpen { return 10 }
+        if [.needsYou, .error, .blocked, .asking].contains(mark) || saysWake || focusColumn != nil || status.linkText != nil { return 3 }
+        return 1
     }
 
-    /// How many lines the status may take before "…". What stops a task
-    /// is read whole (four lines): it waits on the user, something broke,
-    /// a blocker; and so is the selected row's line. Any other row gets
-    /// two. A branch, a line that ends on a link ("Merged · Clean up") and
-    /// a line its block repeats keep to one.
-    func statusLineLimit(isSelected: Bool) -> Int {
-        if case .pasteCloudAnswer = status.action { return 4 }
-        if status.tone == .branch || status.linkText != nil || saidBelow != nil { return 1 }
-        return isSelected || [.needsYou, .error, .blocked].contains(mark) ? 4 : 2
-    }
+    /// The row's sentence. `status.text` stays what it says where no block follows (the catch-up card, a tooltip).
+    var sentence: String { overBlock ?? status.text }
 }
 
 @MainActor
 extension WorkspaceInfo {
     /// Needs you, then broken, then a Mission question the parent may still
     /// answer, then work (in the same grey, that the agent may be going in
-    /// circles: it doesn't ask the user either), then an agent to resume,
-    /// then the blocker (grey: it doesn't ask the user), then a finished
-    /// turn, then the pull request, then the next step, then where the
-    /// task stands, else the branch.
-    var rowSummary: SidebarRowSummary { rowSummary(includesNextStep: true) }
+    /// circles: it doesn't ask the user either), then a pull request's
+    /// failure, then the user's step, then an agent to resume, then the
+    /// blocker (grey: it doesn't ask the user), then a budget spent, then a
+    /// finished turn, then the pull request, then the next step, then where
+    /// the task stands, else the branch.
+    var rowSummary: SidebarRowSummary { rowSummary(now: Date()) }
 
-    func rowSummary(includesNextStep: Bool, now: Date = Date()) -> SidebarRowSummary {
+    func rowSummary(now: Date) -> SidebarRowSummary {
         let age = lastActivityAt.map { SidebarRowSummary.Trailing.age(SidebarView.cardAge(since: $0, now: now)) }
+        func row(_ mark: SidebarRowMark, _ status: SidebarStatusLine) -> SidebarRowSummary {
+            SidebarRowSummary(mark: mark, status: status, trailing: age)
+        }
         func row(_ mark: SidebarRowMark, _ text: String, _ tone: SidebarStatusLine.Tone,
-                 _ action: SidebarStatusLine.Action? = nil, linkText: String? = nil,
-                 trailing: SidebarRowSummary.Trailing? = nil) -> SidebarRowSummary {
-            SidebarRowSummary(
-                mark: mark, status: SidebarStatusLine(text: text, tone: tone, action: action, linkText: linkText), trailing: trailing ?? age
-            )
+                 _ action: SidebarStatusLine.Action? = nil, linkText: String? = nil) -> SidebarRowSummary {
+            row(mark, SidebarStatusLine(text: text, tone: tone, action: action, linkText: linkText))
+        }
+        func atRest(_ text: String, _ tone: SidebarStatusLine.Tone = .neutral) -> SidebarRowSummary {
+            var summary = row(.idle, text, tone)
+            summary.isAtRest = true
+            return summary
         }
 
         if let waitingTask {
@@ -158,9 +147,7 @@ extension WorkspaceInfo {
         }
         if let cloud {
             if let answer = cloud.answer { return row(cloud.mark, cloud.text, cloud.tone, .pasteCloudAnswer(answer), linkText: cloud.detail) }
-            return SidebarRowSummary(
-                mark: cloud.mark, status: SidebarStatusLine(text: cloud.text, tone: cloud.tone, detail: cloud.explanation), trailing: age
-            )
+            return row(cloud.mark, SidebarStatusLine(text: cloud.text, tone: cloud.tone, detail: cloud.explanation))
         }
         let step = agentStep
         if case .needsYou(let waiting, let words, let isHandedOff)? = step {
@@ -170,19 +157,12 @@ extension WorkspaceInfo {
             }
             let context = ["Needs you", concurrentWork && problem != nil ? "working" : nil, problem]
                 .compactMap { $0 }.joined(separator: " · ")
-            var summary: SidebarRowSummary
-            if isHandedOff {
-                // The question itself: a click on it opens the reply popover.
-                summary = row(.needsYou, "\(context) · \(words)", .needsYou, .missionQuestion(columnIndex: waiting.index))
-            } else {
-                summary = row(.needsYou, "\(context) · \(words)", .needsYou)
-                // Its block has it whole: the command in its box, the
-                // question over its buttons.
-                if waiting.permissionApproval != nil {
-                    summary.saidBelow = .request
-                } else if waiting.turnQuestion != nil || waiting.dialog != nil {
-                    summary.saidBelow = .question(problem == nil ? "Needs you · a question" : context)
-                }
+            // A question handed to the user opens the reply popover.
+            var summary = row(.needsYou, "\(context) · \(words)", .needsYou, isHandedOff ? .missionQuestion(columnIndex: waiting.index) : nil)
+            if let approval = waiting.permissionApproval, !isHandedOff {
+                summary.overBlock = "\(context) · \(askerName(waiting)) \(RequestChoices.permissionVerb(toolName: approval.toolName))"
+            } else if isHandedOff || waiting.turnQuestion != nil || waiting.dialog != nil {
+                summary.overBlock = problem == nil ? "Needs you · a question" : context
             }
             summary.focusColumn = waiting.index
             return summary
@@ -214,14 +194,18 @@ extension WorkspaceInfo {
             // time, and a click on the row brings it up.
             let circling = circlingColumn
             let quiet = working.lazy.compactMap(\.quietFor).first.map { "Working · no word for \($0)" }
-            let activity = circling?.circling?.statusText ?? quiet ?? followUp?.roundText
+            let activity = circling?.circling?.statusText ?? quiet
             let problem = prInfo?.problem
             let step = problem == nil && activity == nil ? currentPlanStep.flatMap { $0.isForUser ? nil : $0.title } : nil
-            let words = problem.map { "Working · " + $0 } ?? activity ?? step ?? "Working"
-            let detail = circling?.circling?.detail ?? (problem == nil ? nil : followUp?.roundText)
+            // Its place among the plan's steps, else the pull request it works on.
+            let place = planSteps.count > 1 ? planSteps.firstIndex { !$0.isDone } : nil
+            let rank = place.map { " · \($0 + 1)/\(planSteps.count)" } ?? ""
+            let onStep: String? = step.map { $0 + rank }
+            let onPullRequest: String? = prInfo.flatMap { $0.state == .open ? "Working" + $0.sentenceEnd : nil }
+            let words = problem.map { "Working · " + $0 } ?? activity ?? onStep ?? onPullRequest ?? "Working"
             return SidebarRowSummary(
                 mark: .working,
-                status: SidebarStatusLine(text: words, tone: .neutral, detail: detail),
+                status: SidebarStatusLine(text: words, tone: .neutral, detail: circling?.circling?.detail ?? followUp?.roundText),
                 trailing: (circling.map { [$0] } ?? working).compactMap(\.elapsedDisplay).first.map { .turn($0) } ?? age,
                 focusColumn: circling?.index,
                 isPlanStep: step != nil
@@ -229,23 +213,11 @@ extension WorkspaceInfo {
         }
         if let prInfo, let problem = prInfo.problem {
             let flaky = prInfo.mergeable != "CONFLICTING" && ciFlakyReason != nil ? " · likely flaky" : ""
-            return row(.error, "#\(prInfo.number) · \(problem)" + flaky, .error)
+            let end = prInfo.sentenceEnd + flaky
+            return row(.error, SidebarStatusLine(text: Self.sentence(problem) + end, tone: .error, greyEnd: end))
         }
         if case .answered(let answered)? = step {
             return row(.asking, SidebarWorkspaceCardRenderer.answeredText(answered), .neutral)
-        }
-        // A restored agent that hasn't resumed: selecting the row resumes it
-        // too. A kept agent still at rest (it asked the user, its cut turn waits, or it can't start here) shows as it did.
-        if let paused = columns.first(where: { $0.deferredAgent.map { !isResident || $0.choosesMode } == true }),
-           let agent = paused.deferredAgent {
-            return SidebarRowSummary(
-                mark: .idle,
-                status: SidebarStatusLine(
-                    text: "Paused · Resume", tone: .neutral,
-                    action: .resume(columnIndex: paused.index, columnID: agent.columnID), linkText: "Resume"
-                ),
-                trailing: age
-            )
         }
         // A step for the user stops the agent, until its pull request merged or closed.
         if let current = currentPlanStep, current.isForUser, prInfo.map({ $0.state == .open }) ?? true {
@@ -253,11 +225,26 @@ extension WorkspaceInfo {
             summary.isPlanStep = true
             return summary
         }
+        let pullRequest = prInfo.flatMap(pullRequestLine)
+        // A restored agent that hasn't resumed. Opening the row resumes it,
+        // so a pull request says more, unless its Resume asks something
+        // first. A kept agent still at rest (it asked the user, its cut turn
+        // waits, or it can't start here) shows as it did.
+        if let paused = columns.first(where: { $0.deferredAgent.map { $0.choosesMode || (!isResident && pullRequest == nil) } == true }),
+           let agent = paused.deferredAgent {
+            let words = agent.choosesMode ? "Paused · \(agent.agent.productName) asks before it starts · Resume" : "Paused · Resume"
+            return row(.idle, words, .neutral, .resume(columnIndex: paused.index, columnID: agent.columnID), linkText: "Resume")
+        }
         if let blocker = blockerText {
             return row(.blocked, "Blocked · \(blocker)", .neutral)
         }
-        let pullRequest = prInfo.flatMap { pullRequestRow($0, age: age) }
-        if let pullRequest, [.readyToMerge, .checksRunning].contains(pullRequest.mark) { return pullRequest }
+        // It stops there until the user chooses; the icon says the rest: where its pull request stands, a turn unread.
+        if usage?.isOverBudget == true, talk?.consent == nil, wake == nil {
+            let isUnread = columns.contains { $0.attention == .finished }
+            let mark = pullRequest.flatMap { $0.mark == .idle ? nil : $0.mark } ?? (isUnread ? .finished : .blocked)
+            return row(mark, mark == .merged ? "Merged · over budget" : "Over budget", .neutral)
+        }
+        if let pullRequest, [.readyToMerge, .checksRunning].contains(pullRequest.mark) { return row(pullRequest.mark, pullRequest.status) }
         // Its question to another agent waits on the user, or on that agent;
         // a wake of its own that needs the user says so first.
         let wakeNeedsYou = switch wake?.state { case .failed?, .held?: true; default: false }
@@ -279,30 +266,25 @@ extension WorkspaceInfo {
             return summary
         }
         if columns.contains(where: { $0.attention == .finished }) {
-            if let turnStatusLine { return row(.finished, turnStatusLine, .neutral) }
+            if let turnStatusLine { return row(.finished, "Done · " + turnStatusLine, .neutral) }
             guard gitBranch != nil else { return row(.idle, "Done", .neutral) }
             return row(.idle, "Done · See changes", .neutral, .seeChanges, linkText: "See changes")
         }
         // Its work over, what it still holds.
         if let workLeft { return row(.idle, workLeft, .neutral) }
         // A kept agent goes on after its pull request merged.
-        if let pullRequest, !(isResident && pullRequest.mark == .merged) { return pullRequest }
+        if let pullRequest, !(isResident && pullRequest.mark == .merged) { return row(pullRequest.mark, pullRequest.status) }
         // At rest with no wake noted, it never wakes by itself.
         if isResident { return row(.idle, Self.noWakeLine, .neutral) }
-        // The plan's step says itself on every row; the Lead's next step only where asked.
         if let current = currentPlanStep {
-            var summary = row(.idle, Self.nextStepLine(current.title), .neutral)
+            var summary = atRest(Self.nextStepLine(current.title))
             summary.isPlanStep = true
             return summary
         }
-        if includesNextStep, let next = nextStepText {
-            return row(.idle, Self.nextStepLine(next), .neutral)
-        }
-        if let statusLine {
-            return row(.idle, statusLine, .neutral)
-        }
+        if let next = nextStepText { return atRest(Self.nextStepLine(next)) }
+        if let statusLine { return atRest(statusLine) }
         let place = gitBranch ?? columns.first(where: \.isFocused)?.abbreviatedCwd ?? columns.first?.abbreviatedCwd
-        return row(.idle, place ?? "No activity yet", place == nil ? .neutral : .branch)
+        return place.map { atRest($0, .branch) } ?? atRest("No activity yet")
     }
 
     static let noWakeLine = "No wake noted"
@@ -389,44 +371,35 @@ extension WorkspaceInfo {
     /// recomputes after a push doesn't count, or the line would flicker), no
     /// review asked for or asking for changes, and no feedback waiting to
     /// be dealt with.
-    private func pullRequestRow(_ pullRequest: PRInfo, age: SidebarRowSummary.Trailing?) -> SidebarRowSummary? {
-        let number = SidebarRowSummary.Trailing.pullRequest(pullRequest.number)
-        func row(_ mark: SidebarRowMark, _ text: String, _ action: SidebarStatusLine.Action?,
-                 trailing: SidebarRowSummary.Trailing?, linkText: String? = nil) -> SidebarRowSummary {
-            SidebarRowSummary(
-                mark: mark, status: SidebarStatusLine(text: text, tone: .neutral, action: action, linkText: linkText),
-                trailing: trailing
-            )
+    private func pullRequestLine(_ pullRequest: PRInfo) -> (mark: SidebarRowMark, status: SidebarStatusLine)? {
+        func line(_ mark: SidebarRowMark, _ words: String) -> (SidebarRowMark, SidebarStatusLine) {
+            (mark, SidebarStatusLine(text: words + pullRequest.sentenceEnd, tone: .neutral))
         }
         switch pullRequest.state {
         case .merged:
-            let merged = ["Merged", shipping?.words].compactMap { $0 }.joined(separator: " · ")
+            var (mark, status) = line(.merged, "Merged")
             switch mergedCleanup {
-            case .available?: return row(.merged, "\(merged) · Clean up", .cleanUp, trailing: number, linkText: "Clean up")
-            case .inProgress?: return row(.merged, "Merged · cleaning up…", nil, trailing: number)
-            case nil: return row(.merged, merged, nil, trailing: number)
+            case .available?:
+                let words = [status.text, shipping?.words, "Clean up"].compactMap { $0 }.joined(separator: " · ")
+                status = SidebarStatusLine(text: words, tone: .neutral, action: .cleanUp, linkText: "Clean up")
+            case .inProgress?: status = SidebarStatusLine(text: "Merged · cleaning up…", tone: .neutral)
+            case nil: status = SidebarStatusLine(text: [status.text, shipping?.words].compactMap { $0 }.joined(separator: " · "), tone: .neutral)
             }
+            return (mark, status)
         case .open:
-            if pullRequest.ciStatus == "PENDING" { return row(.checksRunning, "#\(pullRequest.number) · checks running", nil, trailing: age) }
-            if pullRequest.isDraft { return row(.idle, "#\(pullRequest.number) · draft", nil, trailing: age) }
-            switch pullRequest.ciStatus {
-            case "SUCCESS"?:
-                let offersTrains = currentBoardProgress?.offersTrains == true
-                let boardAllowsMerge = currentBoardProgress.map {
-                    $0.mergeStep == .ready || ($0.readyApartFromLocalReviews && pullRequest.mergeStateIsReady(offersTrains: offersTrains))
-                } ?? true
-                guard boardAllowsMerge, pullRequest.isReadyToMerge(hasFeedback: prFeedback != nil, offersTrains: offersTrains) else {
-                    let reason: String
-                    if let review = pullRequest.reviewRequest(hasFeedback: prFeedback != nil) { reason = review.text.lowercased() }
-                    else if pullRequest.mergeStateStatus == "BLOCKED" { reason = "merge blocked by GitHub" }
-                    else if pullRequest.autoMerges { reason = "auto-merge enabled" }
-                    else { reason = "checks passed" }
-                    return row(.idle, "#\(pullRequest.number) · " + reason, nil, trailing: age)
-                }
-                return row(.readyToMerge, "Ready to merge", nil, trailing: number)
-            default:
-                return row(.idle, "#\(pullRequest.number) · open", nil, trailing: age)
+            if pullRequest.ciStatus == "PENDING" { return line(.checksRunning, "Checks running") }
+            if pullRequest.isDraft { return line(.idle, "Draft") }
+            guard pullRequest.ciStatus == "SUCCESS" else { return line(.idle, "Open") }
+            let offersTrains = currentBoardProgress?.offersTrains == true
+            let boardAllowsMerge = currentBoardProgress.map {
+                $0.mergeStep == .ready || ($0.readyApartFromLocalReviews && pullRequest.mergeStateIsReady(offersTrains: offersTrains))
+            } ?? true
+            if boardAllowsMerge, pullRequest.isReadyToMerge(hasFeedback: prFeedback != nil, offersTrains: offersTrains) {
+                return line(.readyToMerge, "Ready to merge")
             }
+            if let review = pullRequest.reviewRequest(hasFeedback: prFeedback != nil) { return line(.idle, review.text) }
+            if pullRequest.mergeStateStatus == "BLOCKED" { return line(.idle, "Merge blocked by GitHub") }
+            return line(.idle, pullRequest.autoMerges ? "Auto-merge enabled" : "Checks passed")
         default:
             return nil
         }
@@ -434,6 +407,9 @@ extension WorkspaceInfo {
 }
 
 extension PRInfo {
+    /// Which pull request, after what a sentence says of it.
+    var sentenceEnd: String { " · #\(number)" }
+
     var problem: String? {
         guard state == .open else { return nil }
         if mergeable == "CONFLICTING" { return "conflict" }
@@ -473,39 +449,6 @@ struct SidebarBoardProgress: Hashable {
     var offersTrains = false
 }
 
-enum SidebarTaskStep: String {
-    case plan = "Plan", code = "Code", review = "Review", checks = "Checks", ready = "Ready", merged = "Merged"
-
-    @MainActor init(_ workspace: WorkspaceInfo) {
-        let pr = workspace.prInfo
-        let board = workspace.currentBoardProgress
-        let working = workspace.columns.filter { $0.agentStatus == .working }
-        let planning = working.isEmpty
-            ? workspace.columns.first { $0.index == workspace.focusedColumn }?.isPlanning == true
-            : working.allSatisfy(\.isPlanning)
-        let coding: Self = planning ? .plan : .code
-        if pr?.state == .merged {
-            self = .merged
-            return
-        }
-        switch board?.station {
-        case .code: self = coding
-        case .reviews: self = .review
-        case .checks: self = .checks
-        case .merge:
-            if let mergeStep = board?.mergeStep { self = mergeStep }
-            else if pr?.isDraft == true { self = coding }
-            else if pr?.requiresReview == true || workspace.prFeedback != nil { self = .review }
-            else { self = .checks }
-        case nil:
-            if let pr, pr.state == .open {
-                if pr.isReadyToMerge(hasFeedback: workspace.prFeedback != nil, offersTrains: false) { self = .ready }
-                else if pr.isDraft { self = coding }
-                else if ["PENDING", "FAILURE"].contains(pr.ciStatus) { self = .checks }
-                else { self = .review }
-            } else {
-                self = workspace.phase == .review || workspace.reviewBadges?.counted.isEmpty == false ? .review : coding
-            }
-        }
-    }
+enum SidebarTaskStep {
+    case ready, merged
 }

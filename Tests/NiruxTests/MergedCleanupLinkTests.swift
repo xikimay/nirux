@@ -28,8 +28,8 @@ final class MergedCleanupLinkTests: XCTestCase {
             mainCheckout.prInfo = pullRequest(state: .merged)
             shell.updateSidebar()
             XCTAssertEqual(cleanupTexts(in: shell.sidebar), [], "merged, but in the main checkout")
-            let steps = shell.sidebar.expandedViews.compactMap { ($0 as? SidebarBadgeView)?.accessibilityLabel() }
-            XCTAssertEqual(steps.filter { $0 == "Merged #7" }.count, 2, "both cards show the merged PR")
+            let sentences = shell.sidebar.expandedViews.compactMap { ($0 as? NSTextField)?.stringValue }
+            XCTAssertEqual(sentences.filter { $0 == "Merged · #7" }.count, 2, "both cards show the merged PR")
 
             shell.focusColumnByIndex(0)
             waitForGitContext(of: worktreeWorkspace, at: harness.worktree, shell: shell, harness: harness)
@@ -39,7 +39,7 @@ final class MergedCleanupLinkTests: XCTestCase {
 
             worktreeWorkspace.prInfo = pullRequest(state: .merged)
             shell.updateSidebar()
-            XCTAssertEqual(cleanupTexts(in: shell.sidebar), ["Merged · Clean up"])
+            XCTAssertEqual(cleanupTexts(in: shell.sidebar), ["Merged · #7 · Clean up"])
 
             let worktreeIndex = try XCTUnwrap(shell.workspaces.firstIndex { $0 === worktreeWorkspace })
             let link = try XCTUnwrap(cleanupLink(in: shell.sidebar))
@@ -47,7 +47,7 @@ final class MergedCleanupLinkTests: XCTestCase {
             XCTAssertEqual(url, SidebarView.cleanupActionURL(workspaceIndex: worktreeIndex))
 
             try click(link.frame, in: shell.sidebar, window: harness.window)
-            XCTAssertEqual(cleanupTexts(in: shell.sidebar), ["cleaning up…"], "its badge says Merged")
+            XCTAssertEqual(cleanupTexts(in: shell.sidebar), ["Merged · cleaning up…"])
             XCTAssertNil(cleanupLink(in: shell.sidebar), "a second click does nothing")
             // No GitHub remote: the checks refuse, and nothing goes.
             harness.waitUntil("the clean-up verdict") { !harness.alerts.isEmpty && shell.worktreeCleanupsInFlight.isEmpty }
