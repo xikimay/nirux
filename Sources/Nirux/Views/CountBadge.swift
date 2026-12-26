@@ -1,19 +1,23 @@
 import AppKit
 
-/// How many agents wait for the user: an amber disc with the count. Amber,
+/// How many agents wait for the user: an amber capsule with the count. Amber,
 /// because that is all it says.
 final class CountBadge: NSView {
     static let height: CGFloat = 18
     private let label = NSTextField(labelWithString: "")
+    private let words: (Int) -> String
+    private let padding: CGFloat
 
     var count = 0 {
-        didSet { label.stringValue = "\(count)" }
+        didSet { label.stringValue = words(count) }
     }
 
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
+    init(fill: NSColor = Theme.Color.waiting, padding: CGFloat = 5, words: @escaping (Int) -> String = { "\($0)" }) {
+        self.words = words
+        self.padding = padding
+        super.init(frame: .zero)
         wantsLayer = true
-        layer?.backgroundColor = Theme.Color.waiting.cgColor
+        layer?.backgroundColor = fill.cgColor
         label.font = Theme.Font.captionEmphasized
         label.textColor = Theme.Color.canvas
         label.alignment = .center
@@ -27,7 +31,7 @@ final class CountBadge: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    var fittingWidth: CGFloat { max(Self.height, ceil(label.attributedStringValue.size().width) + 10) }
+    var fittingWidth: CGFloat { max(Self.height, ceil(label.attributedStringValue.size().width) + 2 * padding) }
 
     override func layout() {
         super.layout()

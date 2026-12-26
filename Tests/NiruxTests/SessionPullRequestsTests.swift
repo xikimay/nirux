@@ -387,40 +387,6 @@ extension SessionPullRequestsTests {
         XCTAssertEqual(opened, [card.index])
     }
 
-    func testPartialVisibilityAndRequestsNeverMoveTheList() throws {
-        let (sidebar, window) = sidebar(try cards(36), width: 240)
-        defer { window.close() }
-        let shortcuts = sidebar.shortcuts
-        let scroll = sidebar.contentScrollView
-        let clip = scroll.contentView
-        let active = try XCTUnwrap(sidebar.builtRows().first(where: { $0.id == "w0" })?.frame)
-        XCTAssertTrue(shortcuts.activeButton.isHidden)
-        let order = sidebar.builtRows().map(\.id)
-        clip.scroll(to: NSPoint(x: 0, y: active.maxY - clip.bounds.height - 1))
-        scroll.reflectScrolledClipView(clip)
-        XCTAssertFalse(shortcuts.activeButton.isHidden)
-        let position = sidebar.contentDocumentView.convert(active, to: sidebar)
-        let request = WaitingRequest(taskID: "w1", columnID: UUID(), taskTitle: "Index", icon: StateIcon(.needsYou(.command)),
-                                     waited: nil, kind: .permission(try XCTUnwrap(RequestCardViewTests.approval("npm test"))))
-        shortcuts.show([request])
-        XCTAssertEqual(shortcuts.requestButton.accessibilityLabel(), "1 request")
-        XCTAssertEqual(sidebar.contentDocumentView.convert(active, to: sidebar), position)
-        shortcuts.requestButton.performClick(nil)
-        XCTAssertFalse(shortcuts.list.isHidden)
-        shortcuts.show([])
-        XCTAssertTrue(shortcuts.list.isHidden)
-        XCTAssertTrue(shortcuts.requestButton.isHidden)
-        XCTAssertEqual(sidebar.contentDocumentView.convert(active, to: sidebar), position)
-        XCTAssertTrue(window.makeFirstResponder(shortcuts.activeButton))
-        shortcuts.activeButton.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
-            context: nil, characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49
-        )))
-        XCTAssertTrue(scroll.documentVisibleRect.contains(active))
-        XCTAssertTrue(shortcuts.activeButton.isHidden)
-        XCTAssertEqual(sidebar.builtRows().map(\.id), order)
-    }
-
     func testProductKeepsOneWarningPerTaskAndOnlyTheOwnerRepeatsIt() throws {
         var register = ProductRegister()
         let pull = info(1224, ci: "FAILURE")

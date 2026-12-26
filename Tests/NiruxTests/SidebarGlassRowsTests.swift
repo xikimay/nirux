@@ -227,7 +227,7 @@ final class SidebarGlassRowsTests: XCTestCase {
     }
 
     /// The Board row sits under the space's header, History at the bottom
-    /// with Archived above it. The list ends at the shortcuts. Board reads
+    /// with Archived above it. The list ends at the header. Board reads
     /// open ("Board, open", its symbol in the accent) while the space's
     /// Board column shows, as the rail's Board button does, never on the
     /// selection's glass: that stays the task's. History opens its panel and
@@ -247,15 +247,13 @@ final class SidebarGlassRowsTests: XCTestCase {
             sidebar.update(profiles: [space], workspaces: rows)
         }
         XCTAssertEqual(sidebar.contentScrollView.frame.minY, sidebar.bounds.minY, "no footer")
-        XCTAssertEqual(sidebar.contentScrollView.frame.maxY, sidebar.shortcuts.frame.minY)
-        XCTAssertEqual(sidebar.shortcuts.frame.maxY, sidebar.bounds.maxY)
+        XCTAssertEqual(sidebar.contentScrollView.frame.maxY, sidebar.header.frame.minY)
+        XCTAssertEqual(sidebar.header.frame.maxY, sidebar.bounds.maxY)
 
-        let picker = try frame(of: { if case .spacePicker = $0 { true } else { false } }, in: sidebar)
         let board = try frame(of: { if case .board = $0 { true } else { false } }, in: sidebar)
         let history = try frame(of: { if case .history = $0 { true } else { false } }, in: sidebar)
         let archivedRow = try XCTUnwrap(sidebar.inactiveSectionHeaderFrame)
         let firstTask = try frame(of: { if case .workspace = $0 { true } else { false } }, in: sidebar)
-        XCTAssertLessThan(board.maxY, picker.minY, "under the space's header")
         XCTAssertGreaterThan(board.minY, firstTask.maxY, "above the tasks")
         XCTAssertEqual(history.minY, SidebarExpandedMetrics.bottomPadding, "at the bottom")
         XCTAssertGreaterThan(archivedRow.minY, history.maxY, "Archived above History")

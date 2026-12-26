@@ -12,7 +12,7 @@ final class NiruxButtonTests: XCTestCase {
 
     /// No button is ever amber, in any state: amber is an agent waiting for
     /// the user. Hover and press show; a disabled title greys out.
-    func testNoButtonIsAmberAndItsStatesShow() {
+    func testNoButtonIsAmberAndItsStatesShow() throws {
         let amber = rgb(Theme.Color.waiting)
         for kind in NiruxButton.Kind.allCases {
             var fills: [CGFloat] = []
@@ -20,7 +20,7 @@ final class NiruxButtonTests: XCTestCase {
                 let look = NiruxButton.look(kind, hovered: hovered, pressed: pressed, enabled: true)
                 XCTAssertNotEqual(rgb(look.fill), amber, "\(kind)")
                 XCTAssertNotEqual(rgb(look.text), amber, "\(kind)")
-                fills.append(look.fill.alphaComponent)
+                fills.append(try XCTUnwrap(rgb(Theme.Color.tint(look.fill, look.fill.alphaComponent, over: Theme.Color.canvas)).first))
             }
             if kind == .primary {
                 XCTAssertGreaterThan(fills[0], fills[1], "hover softens the primary")
@@ -102,6 +102,23 @@ final class NiruxButtonTests: XCTestCase {
             XCTAssertFalse(glass.isBordered)
             XCTAssertEqual(glass.layer?.backgroundColor, button.layer?.backgroundColor)
         }
+    }
+
+    /// A menu's button acts on the press and leaves the release to the menu; the click that brings Nirux forward opens none.
+    func testAMenuOpensOnThePress() throws {
+        final class Target: NSObject {
+            var presses = 0
+            @objc func press(_ sender: Any?) { presses += 1 }
+        }
+        let target = Target()
+        let button = NiruxButton(title: "Space", kind: .quiet, target: target, action: #selector(Target.press(_:)))
+        XCTAssertTrue(button.acceptsFirstMouse(for: nil))
+        button.opensMenu = true
+        XCTAssertFalse(button.acceptsFirstMouse(for: nil))
+        button.mouseDown(with: try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+        )))
+        XCTAssertEqual(target.presses, 1)
     }
 
     /// An accessibility press acts once and says so; disabled or without an
