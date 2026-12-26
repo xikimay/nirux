@@ -194,6 +194,47 @@ final class SidebarRowOfferTests: XCTestCase {
         XCTAssertEqual(chosen, ["ws freshStart"], "it works again: a fresh start would end its turn")
     }
 
+    /// Many hand their callback the same kinds of values: each reaches its own, with the column it was read in.
+    func testEachActionReachesItsOwnCallback() throws {
+        var held = column(1), restored = column(1), heavy = column(1), handed = task([column()])
+        held.waitingMessages = SidebarWaitingMessages(count: 2, since: 500, refusal: .noPromptYet, offersTypeNow: true, now: 800)
+        let agent = SidebarDeferredAgent(agent: .claude, summary: "claude session", columnID: UUID())
+        restored.deferredAgent = agent
+        heavy.contextOffer = ContextOffer(reason: .heavy, contextTokens: 312_000, lastResponseAt: 1)
+        let plans = PlanFixture.standings([.init(.claude, used: 100), .init(.codex, used: 10)], now: 1_791_036_000)
+        handed.handoff = SidebarHandoffOffer(workspaceID: "ws", handoff: try XCTUnwrap(QuotaHandoff(from: .claude, standings: plans)), step: .now)
+        let failed = SidebarStuckState.stoppedOnError(kind: "overloaded", detail: "Overloaded", failedAt: 5, resume: .offered)
+        let rows: [(WorkspaceInfo, String)] = [
+            (task([column(1, stuck: failed)]), "resume the turn 4 1 5.0"),
+            (task([column(1, stuck: .silent(duration: "12m", since: 100, interruptible: true))]), "interrupt 4 1 100.0"),
+            (task([held]), "type now 4 1 500.0"),
+            (task([column(1, stuck: .didNotStart(agent: .claude))]), "start again 4 1"),
+            (task([column(1, stuck: .waitsOnStartup(agent: .claude))]), "show startup 4 1"),
+            (task([restored]), "resume the agent 4 1 \(agent.columnID)"),
+            (task([heavy]), "context 4 1 compact"),
+            (handed, "hand off 4 ws"),
+            (task([column()], pr: pullRequest(.open, ci: "FAILURE")), "open 4 https://ci.test/8"),
+        ]
+        for (row, callback) in rows {
+            let sidebar = sidebar(row)
+            var reached: [String] = []
+            sidebar.onAgentResume = { reached.append("resume the turn \($0) \($1) \($2)") }
+            sidebar.onAgentInterrupt = { reached.append("interrupt \($0) \($1) \($2)") }
+            sidebar.onMissionTypeNow = { reached.append("type now \($0) \($1) \($2)") }
+            sidebar.onStartAgain = { reached.append("start again \($0) \($1)") }
+            sidebar.onShowStartup = { reached.append("show startup \($0) \($1)") }
+            sidebar.onDeferredAgentResume = { reached.append("resume the agent \($0) \($1) \($2)") }
+            sidebar.onContextOffer = { reached.append("context \($0) \($1) \($2)") }
+            sidebar.onWorkspaceAction = { action, index in
+                guard case .continueWithOtherAgent(let offer) = action else { return reached.append("\(action)") }
+                reached.append("hand off \(index) \(offer.workspaceID)")
+            }
+            sidebar.onWorkspaceURLClicked = { reached.append("open \($0) \($1)") }
+            sidebar.perform(try XCTUnwrap(row.offers(now: Date()).first?.choices.first?.action), inWorkspace: "ws")
+            XCTAssertEqual(reached, [callback])
+        }
+    }
+
     func testOnlyASingleArmedClickReleasedOnTheSameButtonActs() {
         func region(_ action: SidebarRowAction?, task: String = "ws", index: Int = 4) -> SidebarHitRegion {
             .offer(workspaceIndex: index, workspaceID: task, action: action)
