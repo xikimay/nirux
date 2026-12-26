@@ -833,7 +833,7 @@ final class AgentWakeFlowTests: XCTestCase {
             XCTAssertNotNil(task.wake)
             let row = try row(of: task, in: shell)
             XCTAssertEqual(row.rowSummary.status.text, "Wake is due · Claude is closed")
-            XCTAssertTrue(row.cardActions.contains(.wake(.closed(.claude))))
+            XCTAssertEqual(row.choice(.wake)?.title, NiruxShellView.wakeNowTitle)
             XCTAssertNotEqual(row.characterState, .asleep)
             // Its day's wakes spent: Wake Now still, never a Continue that would start Claude here unnamed.
             task.wokeAt = Array(repeating: Date().timeIntervalSince1970, count: AgentWake.dailyCap)
@@ -841,12 +841,12 @@ final class AgentWakeFlowTests: XCTestCase {
             shell.sidebar.isExpanded = true
             let spent = try self.row(of: task, in: shell)
             XCTAssertEqual(spent.rowSummary.status.text, "Wake is due · Claude is closed")
-            XCTAssertEqual(spent.cardActions.filter { if case .wake = $0 { true } else { false } }, [.wake(.closed(.claude))])
+            XCTAssertEqual(spent.choice(.wake)?.title, NiruxShellView.wakeNowTitle)
 
             let claude = AgentStandIn()
             defer { claude.remove() }
             harness.restartedAgent = claude.command()
-            let button = SidebarHitRegion.wakeOffer(workspaceIndex: spent.index, workspaceID: task.id)
+            let button = SidebarHitRegion.offer(workspaceIndex: spent.index, workspaceID: task.id, action: .wake)
             harness.waitUntil("Wake Now, armed, pressed") { shell.sidebar.pressApprovalButton(button) }
             harness.waitUntil("claude started") { harness.terminalRestarts.last?.contains("The user wakes you now.") == true }
             harness.waitUntil("the wake spent") { task.wake == nil }
@@ -885,7 +885,7 @@ final class AgentWakeFlowTests: XCTestCase {
             task.wake = AgentWake(at: now - 1, reason: "renewal", agentUUID: UUID().uuidString)
             let row = try row(of: task, in: shell)
             XCTAssertEqual(row.rowSummary.status.text, "Wake is due · Claude is closed")
-            XCTAssertFalse(row.cardActions.contains(.wake(.pastDailyCap)))
+            XCTAssertEqual(row.choice(.wake)?.title, NiruxShellView.wakeNowTitle)
         }
     }
 
@@ -1030,7 +1030,7 @@ final class AgentWakeFlowTests: XCTestCase {
             let held = try row(of: task, in: shell)
             XCTAssertEqual(held.rowSummary.status.text, "Needs you · over budget")
             XCTAssertEqual(held.rowSummary.mark, .needsYou)
-            XCTAssertTrue(held.cardActions.contains { if case .budget(let offer) = $0 { offer.choices.contains(.keepGoing) } else { false } })
+            XCTAssertNotNil(held.choice(.budget(.keepGoing)))
 
             shell.takeBudgetChoice(.keepGoing, workspaceID: task.id)
             shell.checkAgentWakes(now: now)
@@ -1058,7 +1058,7 @@ final class AgentWakeFlowTests: XCTestCase {
             let held = try row(of: task, in: shell)
             XCTAssertEqual(held.rowSummary.status.text, "Needs you · \(AgentWake.dailyCap) wakes today")
             XCTAssertEqual(held.rowSummary.mark, .needsYou)
-            XCTAssertTrue(held.cardActions.contains(.wake(.pastDailyCap)))
+            XCTAssertEqual(held.choice(.wake)?.title, SidebarWakeOffer.pastDailyCap.button)
             // Its menu lets it go; Cancel Wake is for a wake it noted.
             @MainActor func menu() throws -> [String] {
                 shell.sidebar.workspaceActionMenu(workspaceIndex: try row(of: task, in: shell).index, columnIndex: nil).items.map(\.title)
@@ -1074,7 +1074,7 @@ final class AgentWakeFlowTests: XCTestCase {
             XCTAssertEqual(try row(of: task, in: shell).rowSummary.status.text, "Needs you · \(AgentWake.dailyCap) wakes today", "before its next wake")
             task.wake = nil
 
-            let button = SidebarHitRegion.wakeOffer(workspaceIndex: held.index, workspaceID: task.id)
+            let button = SidebarHitRegion.offer(workspaceIndex: held.index, workspaceID: task.id, action: .wake)
             harness.waitUntil("Continue, armed, pressed") { shell.sidebar.pressApprovalButton(button) }
             harness.waitUntil("its conversation resumed") { !column.isAwaitingResume }
             XCTAssertEqual(shell.pendingLeadNotices.map(\.text), ["[Nirux Mission] " + RelaunchResume.continueText])
@@ -1356,7 +1356,7 @@ final class AgentWakeFlowTests: XCTestCase {
             XCTAssertEqual(held.rowSummary.status.text, "Needs you · over budget")
             XCTAssertEqual(held.rowSummary.mark, .needsYou)
             XCTAssertEqual(held.characterState, .asking)
-            XCTAssertTrue(held.cardActions.contains { if case .budget(let offer) = $0 { offer.choices.contains(.keepGoing) } else { false } })
+            XCTAssertNotNil(held.choice(.budget(.keepGoing)))
             XCTAssertFalse(kept.claude.input.contains("[Nirux]"))
 
             shell.wakeNow(kept.task)
@@ -1483,10 +1483,10 @@ final class AgentWakeFlowTests: XCTestCase {
             let held = try row(of: kept.task, in: shell)
             XCTAssertEqual(held.rowSummary.status.text, "Needs you · \(AgentWake.dailyCap) wakes today")
             XCTAssertEqual(held.rowSummary.mark, .needsYou)
-            XCTAssertTrue(held.cardActions.contains(.wake(.pastDailyCap)))
+            XCTAssertEqual(held.choice(.wake)?.title, SidebarWakeOffer.pastDailyCap.button)
             XCTAssertFalse(kept.claude.input.contains("[Nirux]"))
 
-            let button = SidebarHitRegion.wakeOffer(workspaceIndex: held.index, workspaceID: kept.task.id)
+            let button = SidebarHitRegion.offer(workspaceIndex: held.index, workspaceID: kept.task.id, action: .wake)
             harness.waitUntil("Continue, armed, pressed") { shell.sidebar.pressApprovalButton(button) }
             harness.waitUntil("the wake in its prompt") { kept.claude.input.contains("[Nirux] The user wakes you now.") }
             XCTAssertNil(kept.task.wake)

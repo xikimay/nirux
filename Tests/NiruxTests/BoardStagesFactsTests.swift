@@ -192,7 +192,7 @@ final class BoardStagesFactsTests: XCTestCase {
 
     func testALineSaysWhereItsWorkIsOnDiskAndHowItsAgentGoesOn() {
         let stopped = BoardStages.Resume(kind: .afterError, column: UUID(), failedAt: 700, blocked: "Resuming…")
-        var reading = BoardStages.TaskReading(activity: .failed("Stopped on an API error"))
+        var reading = BoardStages.TaskReading(activity: .failed("Stopped · API error"))
         reading.resume = stopped
         let rows = [
             row(workspaces: ["task"]),

@@ -600,8 +600,8 @@ New flow, built on the guarded typing `tell` already uses
     taken out of the brief since), a fourth one waiting, a rule holding
     `<!--` or `-->`. Its answer asks the Lead to say it in one line of its
     reply, so the user hears it where they talk to it.
-  - **Shown:** "Rule proposed · Review" (or "2 rules proposed") on the Lead's
-    row, grey: nothing waits on it, so no amber, notification, sound or
+  - **Shown:** "Rule proposed" (or "2 rules proposed") on the Lead's row,
+    Review at its right, grey: nothing waits on it, so no amber, notification, sound or
     focus. Rules, bricks and broken proofs share that one line: "3 proposals"
     for rules and bricks together, a broken proof before any of them; Review
     is then a menu of what waits. For bricks it opens
@@ -680,7 +680,7 @@ Mockups were validated in the design session. What changes:
   (grep found nothing, a test is false). It never alerts or interrupts the
   agent; Settings › Agents turns it off. A blocker says
   "Blocked · …" in grey after needs you, broken (failed checks too), asking,
-  working and "Paused · Resume", before a finished turn and the pull request;
+  working and "Paused", before a finished turn and the pull request;
   the open row prints its next step below its details. INACTIVE becomes an
   "Archived" row at the bottom, unfolding its list above it. The bottom dot switcher and Activity go. This
   replaces the three-line cards of the October visual system.
@@ -693,8 +693,9 @@ Mockups were validated in the design session. What changes:
   and its shortcut, but for the isolated browser, cookies and checkpoints (the
   palette's alone). Board, Lead and Session History show once they have
   something. ⌃⌘B opens the Board.
-- **Card menu:** state actions first (Review Branch, failed CI, Clean Up once
-  merged), then an Organize submenu, then Rename, the context and Close.
+- **Card menu:** what the row offers first (Resume, the budget's choices…),
+  then state actions (Review Branch, failed CI, Clean Up once merged), an
+  Organize submenu, Rename, the context and Close.
 - **Space Settings:** one window with tabs (General, Defaults, Safety, Lead,
   Brief, Memory, Board, Templates) instead of five separate panels; since the glass
   interface's 4.1, the space's panes of the one Settings window

@@ -12,7 +12,7 @@ Each workspace is a row: its title and time, then one sentence that says where i
 | `Asking <parent>` | the agent is waiting for an answer from the agent that started it ([Mission handoffs](missions.md)) |
 | `Working · #39`, `Write the page · 4/5` | an agent is working, with its pull request or its step in the day plan |
 | `Checks failed · #39` (red) | the checks of its [pull request](pull-requests.md) failed, and no agent is working |
-| `Paused · Resume` | its agent hasn't resumed since Nirux started |
+| `Paused` | its agent hasn't resumed since Nirux started |
 | `Blocked · waits for #212` | the blocker noted in the workspace's context |
 | `Over budget` | the task spent its space's week budget |
 | `Ready to merge · #39`, `Checks running · #39` | the state of its pull request |
@@ -22,7 +22,9 @@ A sentence with no room for all its words ends after a whole word, then `…`: p
 
 The row of the workspace on screen says it all: its whole title and sentence, its goal, its columns when it has several, its changes, its pull request's links and its product task, its steps, its next step and its branch.
 
-In a row's `⋯` menu:
+At the right of the sentence is the one button for what stays stopped until you choose: **Resume** after an API error, **Interrupt** for a silent turn, **Type it now** for a message that waits, **Review** on the Lead's row. When there are several choices, or a long one, it reads **Choose…** and opens them as a menu, each with why it is offered: past the space's budget, what the task used, the limit, and what **Continue** and **Fresh start** do. What can wait shows as a blue link there while the pointer is over the row: **See check**, **Clean up**, **Resume**, **See changes**. A row that waits for you has its answers under the request instead.
+
+A row's `⋯` menu, or a right click, has all of these too, then:
 
 - `Rename Workspace` changes the title. A double-click on the row does too.
 - `Edit Context…` holds notes on the work: purpose, phase, latest summary, next step, blocker. They are saved with the workspace.

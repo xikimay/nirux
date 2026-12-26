@@ -164,7 +164,7 @@ extension NiruxShellView {
         case .open(let workspaceID):
             // As its row would: the column that asks or broke. It goes
             // from the card once on screen.
-            let column = sidebar.displayedWorkspaceInfos.first { $0.id == workspaceID }?.rowSummary.focusColumn
+            let column = sidebar.displayedWorkspaceInfos.first { $0.id == workspaceID }?.clickedColumn
             focusWorkspace(id: workspaceID, column: column)
         case .space(let profileID):
             selectProfile(profileID)

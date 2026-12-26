@@ -9,16 +9,29 @@ struct SidebarWorkspaceCardRenderResult {
     let cardHoverView: NSView
     /// The "⋯" action badge — brightens while directly hovered.
     let menuBadge: SidebarBadgeView?
-    /// The title row's time, which the "⋯" takes the place of while the pointer is over the row.
-    let trailingLabel: NSView?
+    let hover: SidebarRowHover
     /// A glass line's character.
     let character: AgentCharacterView?
     /// Initially-clear backing view per column chip (keyed by column index)
     /// for the chip hover highlight.
     let columnHoverViews: [Int: NSView]
-    /// Allow / Deny and Resume buttons, keyed like `SidebarHoverTarget`'s
-    /// button keys.
+    /// The armed buttons, keyed like `SidebarHoverTarget`'s button keys.
     let approvalButtons: [String: SidebarBadgeView]
+}
+
+/// What changes in a row while the pointer is over it: its "⋯" and the link of what it offers show,
+/// where its time and the end of its sentence give way.
+@MainActor
+struct SidebarRowHover {
+    var badges: [SidebarBadgeView] = []
+    var atRest: [NSView] = []
+    var underPointer: [NSView] = []
+
+    func apply(_ on: Bool) {
+        badges.forEach { $0.isCardHovered = on }
+        atRest.forEach { $0.isHidden = on }
+        underPointer.forEach { $0.isHidden = !on }
+    }
 }
 
 /// Draws a `SidebarCardLayout`. Two grounds, two meanings: light, the row on
@@ -58,7 +71,7 @@ final class SidebarWorkspaceCardRenderer {
     private var views: [NSView] = []
     private var hitAreas: [SidebarHitArea] = []
     private var menuBadge: SidebarBadgeView?
-    private var titleTrailing: NSView?
+    private var hover = SidebarRowHover()
     private var character: AgentCharacterView?
     private var columnHoverViews: [Int: NSView] = [:]
     private var approvalButtons: [String: SidebarBadgeView] = [:]
@@ -134,7 +147,7 @@ final class SidebarWorkspaceCardRenderer {
             hitAreas: hitAreas,
             cardHoverView: cardHover,
             menuBadge: menuBadge,
-            trailingLabel: titleTrailing,
+            hover: hover,
             character: character,
             columnHoverViews: columnHoverViews,
             approvalButtons: approvalButtons
@@ -177,11 +190,10 @@ final class SidebarWorkspaceCardRenderer {
         }
 
         // The "⋯" shows over the time while the pointer is over the row.
-        let menu = menuButton(frame: NSRect(
+        menuButton(frame: NSRect(
             x: layout.maxX - Metrics.menuButtonWidth, y: midY - Metrics.menuButtonHeight / 2,
             width: Metrics.menuButtonWidth, height: Metrics.menuButtonHeight
         ))
-        var titleEnd = menu.frame.minX
         if let end = layout.end {
             let label = NSTextField.sidebarLine(end.text, lineBreakMode: .byClipping)
             let size = NSSize(width: SidebarCardLayout.width(of: end), height: ceil(label.fittingSize.height))
@@ -189,35 +201,43 @@ final class SidebarWorkspaceCardRenderer {
             label.toolTip = end.toolTip
             label.setAccessibilityLabel(end.spoken)
             append(label)
-            titleTrailing = label
-            titleEnd = min(titleEnd, label.frame.minX)
+            hover.atRest.append(label)
         }
 
-        let dotRoom = layout.showsNewDot ? Self.newDotGap + Self.newDotSide : 0
-        let title = SidebarWrappedText.label(layout.title.text, lineHeight: Metrics.titleRowHeight, maxLines: layout.title.count)
-        title.frame = NSRect(
-            x: layout.textX, y: top - layout.title.height,
-            width: max(0, titleEnd - Theme.Space.sm - dotRoom - layout.textX), height: layout.title.height
-        )
-        // The time hides under the "⋯" while the pointer is over the row: the title says it too.
-        title.toolTip = [titleToolTip(), layout.end?.toolTip].compactMap { $0 }.joined(separator: "\n")
-        title.setAccessibilityLabel(spokenTitle())
-        append(title)
+        let title = titleLabel(layout.title, top: top)
+        if let hovered = layout.hoveredTitle {
+            showUnderPointer(titleLabel(hovered.lines, top: top), insteadOf: title)
+            buildCorner(hovered.corner, maxX: layout.maxX - Metrics.menuButtonWidth, top: midY + Metrics.buttonHeight / 2)
+        }
         guard layout.showsNewDot else { return }
-        let dot = NSImageView(image: SidebarRenderer.dot(Theme.SidebarColor.accent, diameter: Self.newDotSide))
+        let dot = NSImageView(image: SidebarRenderer.dot(Theme.SidebarColor.accent, diameter: Metrics.newDotSide))
         dot.identifier = Self.newDotID
         dot.setAccessibilityElement(false)
         dot.frame = NSRect(
-            x: min(title.frame.maxX, title.frame.minX + ceil(title.fittingSize.width)) + Self.newDotGap, y: midY - Self.newDotSide / 2,
-            width: Self.newDotSide, height: Self.newDotSide
+            x: min(title.frame.maxX, title.frame.minX + ceil(title.fittingSize.width)) + Metrics.newDotGap, y: midY - Metrics.newDotSide / 2,
+            width: Metrics.newDotSide, height: Metrics.newDotSide
         )
         append(dot)
     }
 
+    private func titleLabel(_ lines: SidebarCardLayout.Lines, top: CGFloat) -> NSTextField {
+        let label = SidebarWrappedText.label(lines.text, lineHeight: lines.lineHeight, maxLines: lines.count)
+        label.frame = NSRect(x: layout.textX, y: top - lines.height, width: lines.width, height: lines.height)
+        // The time hides under the "⋯" while the pointer is over the row: the title says it too.
+        label.toolTip = [titleToolTip(), layout.end?.toolTip].compactMap { $0 }.joined(separator: "\n")
+        label.setAccessibilityLabel(spokenTitle())
+        append(label)
+        return label
+    }
+
+    private func showUnderPointer(_ beside: NSView, insteadOf atRest: NSView) {
+        beside.isHidden = true
+        hover.atRest.append(atRest)
+        hover.underPointer.append(beside)
+    }
+
     /// After a kept agent's name: its last wake did something the user hasn't opened its row on.
     static let newDotID = NSUserInterfaceItemIdentifier("nirux.sidebar.agentNews")
-    private static let newDotSide: CGFloat = 6
-    private static let newDotGap: CGFloat = 8
 
     /// The title, then what no other line of the row says aloud: the state of one with no sentence.
     private func spokenTitle() -> String {
@@ -251,7 +271,7 @@ final class SidebarWorkspaceCardRenderer {
         if let pulls = workspace.pullSummary { lines.append("Pull requests: \(pulls.detail)") }
         let status = layout.summary.status
         if layout.sentence == nil, !layout.summary.isAtRest { lines.append(status.words) }
-        if layout.sentence == nil || status.linkText != "Resume" { lines += workspace.columns.compactMap(\.deferredAgent?.tooltip) }
+        lines += workspace.columns.compactMap(\.deferredAgent?.tooltip)
         if let blocker = workspace.blockerText { lines.append("Blocker: \(blocker)") }
         if let next = workspace.nextStepText { lines.append("Next: \(next)") }
         if let held = workspace.heldMessages { lines.append(held.line) }
@@ -520,7 +540,9 @@ final class SidebarWorkspaceCardRenderer {
 
     private func build(_ piece: SidebarCardLayout.Piece, top: CGFloat) {
         switch piece.content {
-        case .sentence(let lines): buildSentence(lines, top: top)
+        case .sentence(let sentence):
+            buildSentence(sentence, top: top)
+            if let corner = sentence.corner { buildCorner(corner, maxX: layout.maxX, top: top - sentence.cornerTop) }
         case .words(let lines): append(label(lines, top: top))
         case .action(let action):
             let before = views.count
@@ -543,44 +565,61 @@ final class SidebarWorkspaceCardRenderer {
     /// Whole for VoiceOver and the tooltip, cut or not.
     private func label(_ lines: SidebarCardLayout.Lines, top: CGFloat) -> NSTextField {
         let label = SidebarWrappedText.label(lines.text, lineHeight: lines.lineHeight, maxLines: lines.count)
-        label.frame = NSRect(x: layout.textX, y: top - lines.height, width: layout.textWidth, height: lines.height)
+        label.frame = NSRect(x: layout.textX, y: top - lines.height, width: lines.width, height: lines.height)
         label.toolTip = lines.whole
         if lines.isCut { label.setAccessibilityLabel(lines.whole) }
         return label
     }
 
     /// The sentence. One that does something (a Mission question's popover,
-    /// Clean up) is a link as wide as its words; any other is the row's,
-    /// where one clicks to switch rows.
-    private func buildSentence(_ lines: SidebarCardLayout.Lines, top: CGFloat) {
+    /// an answer to paste) is a link as wide as its words; any other is the
+    /// row's, where one clicks to switch rows.
+    private func buildSentence(_ sentence: SidebarCardLayout.Sentence, top: CGFloat) {
         let status = layout.summary.status
-        let label = self.label(lines, top: top)
-        label.toolTip = statusToolTip(status)
+        let label = self.label(sentence.lines, top: top)
+        label.toolTip = [statusToolTip(status, words: sentence.lines.whole), sentence.explanation].compactMap(\.self).joined(separator: "\n")
         if let question = shownQuestion(status) { Self.describe(label, question: question) }
         append(label)
         arrive(label, after: 0, on: .fellAsleep, rising: 5)
-        guard let action = status.action else { return }
-        let url: String
-        switch action {
-        case .missionQuestion(let columnIndex):
-            url = SidebarView.missionQuestionActionURL(workspaceIndex: workspace.index, columnIndex: columnIndex)
-        case .cleanUp:
-            url = SidebarView.cleanupActionURL(workspaceIndex: workspace.index)
-        case let .resume(columnIndex, columnID):
-            url = SidebarView.resumeActionURL(workspaceIndex: workspace.index, columnIndex: columnIndex, columnID: columnID)
-        case .pasteCloudAnswer(let answer):
-            url = answer.url
-        case .seeChanges:
-            url = SidebarView.seeChangesActionURL(workspaceIndex: workspace.index)
+        if let hovered = sentence.hovered {
+            let beside = self.label(hovered, top: top)
+            beside.toolTip = label.toolTip
+            append(beside)
+            showUnderPointer(beside, insteadOf: label)
         }
-        // Over the link's words only ("Clean up"), else the whole text.
+        guard let action = status.action else { return }
+        let url = switch action {
+        case .missionQuestion(let columnIndex): SidebarView.missionQuestionActionURL(workspaceIndex: workspace.index, columnIndex: columnIndex)
+        case .pasteCloudAnswer(let answer): answer.url
+        }
+        // Over the link's words only ("Paste it"), else the whole text.
         let text = label.attributedStringValue
-        let link = status.linkText.map { (text.string as NSString).range(of: $0, options: [.backwards, .anchored]) }
+        let link = status.linkText.map { (text.string as NSString).range(of: $0, options: .backwards) }
         let words = link.flatMap { $0.location == NSNotFound ? nil : $0 } ?? NSRange(location: 0, length: text.length)
-        for line in SidebarWrappedText.frames(of: words, in: text, width: label.frame.width, maxLines: lines.count) {
+        for line in SidebarWrappedText.frames(of: words, in: text, width: label.frame.width, maxLines: sentence.lines.count) {
             let frame = NSRect(x: label.frame.minX + line.minX, y: label.frame.maxY - line.maxY, width: line.width, height: line.height)
             hitAreas.append(SidebarHitArea(frame: frame.insetBy(dx: -4, dy: -2), region: .link(url: url, label: label)))
         }
+    }
+
+    /// What the row offers, armed and hovered like Allow / Deny.
+    private func buildCorner(_ corner: SidebarCardLayout.Corner, maxX: CGFloat, top: CGFloat) {
+        let button = corner.isNeeded ? SidebarActionButton.secondary(corner.title, label: "\(corner.title): \(workspace.title)")
+            : SidebarActionButton.link(corner.title, label: "\(corner.title): \(workspace.title)")
+        button.toolTip = corner.toolTip
+        let overhang = corner.isNeeded ? 0 : Metrics.cornerLinkPaddingX - Metrics.labelInset
+        button.frame = NSRect(x: maxX + overhang - corner.width, y: top - Metrics.buttonHeight, width: corner.width, height: Metrics.buttonHeight)
+        if corner.hidesUntilHover {
+            button.hidesUntilHover = true
+            hover.badges.append(button)
+        }
+        let before = views.count
+        append(button)
+        arriveOneAfterAnother(views[before...])
+        let region = SidebarHitRegion.offer(workspaceIndex: workspace.index, workspaceID: workspace.id, action: corner.action)
+        if let key = SidebarView.armedButtonKey(for: region) { approvalButtons[key] = button }
+        // Before the "⋯" just above it, whose area is larger than its dots.
+        hitAreas.insert(SidebarHitArea(frame: button.frame, region: region), at: 0)
     }
 
     /// The Mission question the sentence shows, asked or answered.
@@ -591,25 +630,16 @@ final class SidebarWorkspaceCardRenderer {
         return layout.mark == .asking ? WorkspaceInfo.questionColumn(in: workspace.columns)?.missionQuestion : nil
     }
 
-    /// What the line can't hold: the pull request, what Clean up does,
-    /// what the agent waits on. A Mission question's: `describe`.
-    private func statusToolTip(_ status: SidebarStatusLine) -> String {
+    /// What the line can't hold: what the agent waits on. A Mission question's: `describe`.
+    private func statusToolTip(_ status: SidebarStatusLine, words: String) -> String {
         switch status.action {
         case .missionQuestion?:
             return status.text
-        case .resume?:
-            let agent = workspace.columns.lazy.compactMap(\.deferredAgent).first
-            return agent?.tooltip ?? status.text
-        case .cleanUp?:
-            return "Clean Up Worktree…: checks, then asks before deleting this worktree’s folder and "
-                + "local branch and closing the workspaces open in it. The remote branch is kept."
         case .pasteCloudAnswer?:
             return "Paste the answer into Claude’s prompt. Press Enter in the terminal when ready."
-        case .seeChanges?:
-            return "See changes: what this task changed since its branch left the base branch, committed or not, in the editor."
         case nil:
             let asking = workspace.columns.first { $0.attention == .waiting } ?? workspace.columns.first { $0.attention == .error }
-            return [status.text, status.detail ?? asking?.attentionToolTip].compactMap { $0 }.joined(separator: "\n")
+            return [words, status.detail ?? asking?.attentionToolTip].compactMap { $0 }.joined(separator: "\n")
         }
     }
 
@@ -670,10 +700,6 @@ final class SidebarWorkspaceCardRenderer {
             label.toolTip = chip.toolTip
             label.setAccessibilityLabel(chip.accessibilityLabel)
             append(label)
-            if let deferred = chip.column.deferredAgent {
-                hitAreas += buildResumeChip(deferred, columnIndex: chip.column.index, frame: frame)
-                continue
-            }
             // A focused column that waits or broke keeps a sign of focus.
             if chip.column.isFocused, [.waiting, .error].contains(chip.style) {
                 background.layer?.borderWidth = 1
@@ -686,35 +712,6 @@ final class SidebarWorkspaceCardRenderer {
         }
     }
 
-    /// A restored agent that hasn't resumed: "Resume" starts it here,
-    /// armed and hovered like Allow / Deny; its icon focuses the column, as
-    /// the row did around the button.
-    private func buildResumeChip(_ deferred: SidebarDeferredAgent, columnIndex: Int, frame: NSRect) -> [SidebarHitArea] {
-        let iconWidth = Metrics.chipPaddingX + 12 + Theme.Space.xs / 2
-        let (icon, resume) = frame.divided(atDistance: iconWidth, from: .minXEdge)
-        let button = SidebarBadgeView(text: "", textColor: .clear, fillColor: .clear, font: Theme.Font.caption)
-        button.frame = resume
-        button.cornerRadius = Theme.Radius.chip
-        button.hoverFillColor = Theme.SidebarColor.accent.withAlphaComponent(0.14)
-        button.toolTip = deferred.tooltip
-        button.setAccessibilityElement(true)
-        button.setAccessibilityRole(.button)
-        button.setAccessibilityLabel("Resume \(deferred.agent.rawValue) here")
-        views.last?.setAccessibilityElement(false)
-        append(button)
-        approvalButtons[SidebarHoverTarget.deferredResumeButtonKey(columnID: deferred.columnID)] = button
-        return [
-            SidebarHitArea(
-                frame: NSRect(x: resume.minX, y: resume.minY - 2, width: resume.width + Metrics.chipGap / 2, height: resume.height + 4),
-                region: .deferredAgentResume(workspaceIndex: workspace.index, columnIndex: columnIndex, columnID: deferred.columnID)
-            ),
-            SidebarHitArea(
-                frame: NSRect(x: icon.minX - Metrics.chipGap / 2, y: icon.minY - 2, width: icon.width + Metrics.chipGap / 2, height: icon.height + 4),
-                region: .column(workspaceIndex: workspace.index, columnIndex: columnIndex)
-            )
-        ]
-    }
-
     // MARK: - What it asks or offers
 
     private func buildAction(_ action: SidebarCardAction, top: CGFloat) {
@@ -725,51 +722,8 @@ final class SidebarWorkspaceCardRenderer {
             add(SidebarApprovalBlockRenderer(
                 approval: approval, workspaceIndex: workspace.index, columnIndex: columnIndex, x: x, width: width, top: top
             ).render())
-        case let .resume(columnIndex, kind, detail, failedAt, resume):
-            add(SidebarResumeBlockRenderer(
-                kind: kind, detail: detail, failedAt: failedAt, resume: resume,
-                workspaceIndex: workspace.index, columnIndex: columnIndex, x: x, width: width, top: top
-            ).render())
-        case let .interrupt(columnIndex, since):
-            add(SidebarInterruptBlockRenderer(
-                since: since, workspaceIndex: workspace.index, columnIndex: columnIndex, x: x, width: width, top: top
-            ).render())
-        case let .budget(offer):
-            add(SidebarBudgetBlockRenderer(offer: offer, workspaceIndex: workspace.index, x: x, width: width, top: top).render())
-        case let .handoff(offer):
-            add(SidebarHandoffBlockRenderer(
-                offer: offer, title: workspace.title, workspaceIndex: workspace.index, x: x, width: width, top: top, now: date
-            ).render())
-        case let .cloud(offer):
-            add(SidebarButtonRow.render(
-                SidebarActionButton.secondary(offer.action, symbol: "icloud.and.arrow.down", label: "\(offer.action): \(workspace.title), \(offer.place)"),
-                key: SidebarHoverTarget.cloudButtonKey(offer: offer), region: .cloudAction(workspaceIndex: workspace.index, offer: offer),
-                workspaceIndex: workspace.index, x: x, width: width, top: top
-            ) { y, width in
-                let place = textLabel(offer.place, font: Theme.Font.caption, color: Theme.SidebarColor.textOnPane)
-                place.lineBreakMode = .byTruncatingMiddle
-                place.frame = NSRect(x: x, y: y - 1, width: max(0, width), height: Metrics.actionLineHeight + 2)
-                return place
-            })
-        case let .wake(offer):
-            add(SidebarButtonRow.render(
-                SidebarActionButton.secondary(offer.button, label: offer.accessibilityLabel(of: workspace.title)),
-                key: SidebarHoverTarget.wakeOfferButtonKey(workspaceID: workspace.id),
-                region: .wakeOffer(workspaceIndex: workspace.index, workspaceID: workspace.id),
-                workspaceIndex: workspace.index, x: x, width: width, top: top
-            ) { y, width in
-                let line = textLabel(offer.caption, font: Theme.Font.caption, color: Theme.SidebarColor.textOnPane)
-                line.lineBreakMode = .byTruncatingTail
-                line.toolTip = offer.toolTip
-                line.frame = NSRect(x: x, y: y - 1, width: max(0, width), height: Metrics.actionLineHeight + 2)
-                return line
-            })
         case let .talk(consent):
             add(SidebarTalkBlockRenderer(consent: consent, workspaceIndex: workspace.index, x: x, width: width, top: top).render())
-        case let .contextOffer(columnIndex, offer):
-            add(SidebarContextOfferBlockRenderer(
-                offer: offer, workspaceIndex: workspace.index, columnIndex: columnIndex, x: x, width: width, top: top
-            ).render())
         case let .turnQuestion(columnIndex, question):
             add(SidebarTurnQuestionBlockRenderer(
                 question: question, workspaceIndex: workspace.index, columnIndex: columnIndex, x: x, width: width, top: top
@@ -782,8 +736,6 @@ final class SidebarWorkspaceCardRenderer {
             add(SidebarDialogBlockRenderer(
                 dialog: dialog, workspaceIndex: workspace.index, columnIndex: columnIndex, x: x, width: width, top: top
             ).render())
-        case let .cleanup(offer, number):
-            buildCleanup(offer, pullRequest: number, top: top)
         case let .missionQuestion(columnIndex, question):
             let label = wrappedActionLine(Self.missionQuestionText(question), maxLines: Metrics.missionQuestionMaxLines, top: top)
             append(label)
@@ -800,31 +752,6 @@ final class SidebarWorkspaceCardRenderer {
             let label = wrappedActionLine(Self.nextText(text), maxLines: Metrics.nextStepMaxLines, top: top)
             label.toolTip = "Next: \(text)"
             append(label)
-        case let .startAgain(columnIndex, agent):
-            launchLine(
-                "\(agent.rawValue) didn't start", link: "Start again", tooltip: SidebarStuckState.didNotStart(agent: agent).tooltip,
-                url: SidebarView.startAgainActionURL(workspaceIndex: workspace.index, columnIndex: columnIndex), top: top
-            )
-        case let .showStartup(columnIndex, agent):
-            launchLine(
-                "\(agent.rawValue) waits on your shell's startup", link: "Show", tooltip: SidebarStuckState.waitsOnStartup(agent: agent).tooltip,
-                url: SidebarView.showStartupActionURL(workspaceIndex: workspace.index, columnIndex: columnIndex), top: top
-            )
-        case .leadRecovery(let issue):
-            let label = NSTextField.sidebarLine(Self.actionText(issue.title, link: issue.action))
-            label.toolTip = issue.title + " · " + issue.action
-            label.setAccessibilityLabel(label.toolTip)
-            label.frame = NSRect(x: layout.textX, y: top - Metrics.actionLineHeight,
-                                 width: layout.textWidth, height: Metrics.actionLineHeight)
-            append(label)
-            hitAreas.append(SidebarHitArea(frame: label.frame, region: .link(
-                url: SidebarView.leadRecoveryURL(issue, workspaceID: workspace.id), label: label
-            )))
-        case .leadReview(let review):
-            launchLine(
-                review.title ?? "", link: "Review", tooltip: review.toolTip(dailyPassNote: workspace.dailyPassNote),
-                url: SidebarView.leadReviewActionURL(spaceID: workspace.profileID), top: top
-            )
         case .moveToFeature:
             let label = NSTextField.sidebarLine(Self.actionText("In no feature", link: "Move to…"))
             label.toolTip = "Puts the task in one of the day plan's features."
@@ -838,17 +765,6 @@ final class SidebarWorkspaceCardRenderer {
                 frame: label.frame.insetBy(dx: -2, dy: -2),
                 region: .link(url: SidebarView.moveToFeatureActionURL(workspaceID: workspace.id), label: label)
             ))
-        case .dailyPass(let note):
-            let label = NSTextField.sidebarLine(NSAttributedString(string: note, attributes: [
-                .font: Theme.Font.caption, .foregroundColor: Theme.SidebarColor.textOnPane
-            ]))
-            label.toolTip = "What the Lead's daily pass read of the space's day. Its reply in its terminal says what it proposes, "
-                + "and why."
-            label.frame = NSRect(
-                x: layout.textX, y: top - Metrics.actionLineHeight,
-                width: layout.textWidth, height: Metrics.actionLineHeight
-            )
-            append(label)
         case .frontPill(let file):
             let label = NSTextField.sidebarLine(NSAttributedString(string: file + "  " + NiruxShortcuts.frontEditor.chord.display, attributes: [
                 .font: Theme.Font.captionEmphasized, .foregroundColor: Theme.SidebarColor.accent
@@ -869,54 +785,7 @@ final class SidebarWorkspaceCardRenderer {
                 width: layout.textWidth, height: Metrics.actionLineHeight
             )
             append(label)
-        case let .waitingMessages(columnIndex, waiting):
-            let label = wrappedActionLine(Self.waitingText(waiting), maxLines: Metrics.waitingMessagesMaxLines, top: top)
-            label.toolTip = waiting.tooltip
-            label.setAccessibilityLabel(waiting.line)
-            append(label)
-            // First, and only over the line: the button's area reaches into it.
-            hitAreas.append(SidebarHitArea(
-                frame: label.frame.insetBy(dx: -2, dy: waiting.offersTypeNow ? 0 : -2),
-                region: .column(workspaceIndex: workspace.index, columnIndex: columnIndex)
-            ))
-            if waiting.offersTypeNow { buildTypeNow(waiting, columnIndex: columnIndex, top: label.frame.minY) }
         }
-    }
-
-    /// Under a row of waiting messages: "If its prompt is empty", then
-    /// Type it now at the trailing edge, a button as Interrupt is.
-    private func buildTypeNow(_ waiting: SidebarWaitingMessages, columnIndex: Int, top: CGFloat) {
-        let button = SidebarActionButton.secondary(
-            "Type it now", symbol: Theme.Symbol.typeNow, label: "Type it now: type one waiting message into claude"
-        )
-        button.toolTip = SidebarWaitingMessages.typeNowAdvice
-        let x = layout.textX
-        add(SidebarButtonRow.render(
-            button,
-            key: SidebarHoverTarget.typeNowButtonKey(workspaceIndex: workspace.index, columnIndex: columnIndex, since: waiting.since),
-            region: .missionTypeNow(workspaceIndex: workspace.index, columnIndex: columnIndex, since: waiting.since),
-            workspaceIndex: workspace.index, x: x, width: layout.maxX - x, top: top
-        ) { y, width in
-            let hint = NSTextField(labelWithString: "If its prompt is empty")
-            hint.font = Theme.Font.caption
-            hint.textColor = Theme.SidebarColor.textOnPane
-            hint.lineBreakMode = .byTruncatingTail
-            hint.toolTip = SidebarWaitingMessages.typeNowAdvice
-            hint.frame = NSRect(x: x, y: y - 1, width: max(0, width), height: Metrics.actionLineHeight + 2)
-            return hint
-        })
-    }
-
-    /// "<title> · <link>" on one line, all of it
-    /// clicking `url`.
-    private func launchLine(_ title: String, link: String, tooltip: String, url: String, top: CGFloat) {
-        let label = NSTextField.sidebarLine(Self.actionText(title, link: link))
-        label.toolTip = tooltip
-        label.setAccessibilityLabel(title + ", " + link.lowercased())
-        label.frame = NSRect(x: layout.textX, y: top - Metrics.actionLineHeight,
-                             width: layout.textWidth, height: Metrics.actionLineHeight)
-        append(label)
-        hitAreas.append(SidebarHitArea(frame: label.frame, region: .link(url: url, label: label)))
     }
 
     /// A line that wraps: as tall as
@@ -929,7 +798,7 @@ final class SidebarWorkspaceCardRenderer {
         return label
     }
 
-    /// "3 bricks proposed · Review": grey, the link in the accent.
+    /// "In no feature · Move to…": grey, the link in the accent.
     private static func actionText(_ title: String, link: String) -> NSAttributedString {
         let font = Theme.Font.caption
         let result = NSMutableAttributedString(string: title + " · ", attributes: [
@@ -975,10 +844,6 @@ final class SidebarWorkspaceCardRenderer {
         }
     }
 
-    static func waitingText(_ waiting: SidebarWaitingMessages) -> NSAttributedString {
-        NSAttributedString(string: waiting.line, attributes: [.font: Theme.Font.caption, .foregroundColor: Theme.SidebarColor.textOnPane])
-    }
-
     static func nextText(_ text: String) -> NSAttributedString {
         let font = Theme.Font.caption
         let result = NSMutableAttributedString(string: "Next", attributes: [
@@ -991,35 +856,6 @@ final class SidebarWorkspaceCardRenderer {
         return result
     }
 
-    /// "PR merged", then "Clean up": the ⋯ menu's "Clean Up Worktree…",
-    /// with the same checks and confirmation. "Cleaning up…" while one
-    /// runs, which does nothing.
-    private func buildCleanup(_ offer: MergedCleanupOffer, pullRequest number: Int, top: CGFloat) {
-        let rowY = top - Metrics.actionLineHeight
-        let merged = textLabel("PR merged", font: Theme.Font.caption, color: Theme.SidebarColor.textOnPane)
-        merged.toolTip = "Pull request #\(number) merged"
-        merged.frame = NSRect(x: layout.textX, y: rowY, width: merged.fittingSize.width, height: Metrics.actionLineHeight)
-        append(merged)
-        let link: NSTextField
-        switch offer {
-        case .available:
-            link = textLabel("Clean up", font: Theme.Font.caption, color: Theme.SidebarColor.accent)
-            link.toolTip = "Clean Up Worktree…: checks, then asks before deleting this worktree’s folder and "
-                + "local branch and closing the workspaces open in it. The remote branch is kept."
-        case .inProgress:
-            link = textLabel("Cleaning up…", font: Theme.Font.caption, color: Theme.SidebarColor.textOnPane)
-        }
-        let width = link.fittingSize.width
-        link.alignment = .right
-        link.frame = NSRect(x: layout.maxX - width, y: rowY, width: width, height: Metrics.actionLineHeight)
-        append(link)
-        guard offer == .available else { return }
-        hitAreas.append(SidebarHitArea(
-            frame: link.frame.insetBy(dx: -2, dy: -2),
-            region: .link(url: SidebarView.cleanupActionURL(workspaceIndex: workspace.index), label: link)
-        ))
-    }
-
     private func add(_ block: SidebarApprovalBlockRenderer.Result) {
         views += block.views
         hitAreas += block.hitAreas
@@ -1030,7 +866,7 @@ final class SidebarWorkspaceCardRenderer {
 
     /// "⋯": the workspace menu, shown while the pointer is over the row; it
     /// answers clicks either way.
-    private func menuButton(frame: NSRect) -> SidebarBadgeView {
+    private func menuButton(frame: NSRect) {
         let badge = SidebarBadgeView(text: "", textColor: Theme.SidebarColor.textOnPane, fillColor: .clear, font: Theme.Font.caption)
         badge.frame = frame
         badge.symbolName = Theme.Symbol.more
@@ -1042,17 +878,9 @@ final class SidebarWorkspaceCardRenderer {
         badge.setAccessibilityRole(.button)
         badge.setAccessibilityLabel("Workspace actions")
         menuBadge = badge
+        hover.badges.append(badge)
         append(badge)
         hitAreas.append(SidebarHitArea(frame: frame.insetBy(dx: -4, dy: -2), region: .workspaceMenu(workspace.index)))
-        return badge
-    }
-
-    private func textLabel(_ text: String, font: NSFont, color: NSColor) -> NSTextField {
-        let label = NSTextField(labelWithString: text)
-        label.font = font
-        label.textColor = color
-        label.lineBreakMode = .byTruncatingTail
-        return label
     }
 
     private func append(_ view: NSView) {
@@ -1096,9 +924,11 @@ enum SidebarActionButton {
         configured(looking(.primary, title), label: label)
     }
 
-    static func secondary(_ title: String, symbol: String? = nil, label: String) -> SidebarBadgeView {
-        let button = looking(.secondary, title)
-        button.symbolName = symbol
+    static func secondary(_ title: String, label: String) -> SidebarBadgeView { configured(looking(.secondary, title), label: label) }
+
+    /// "Clean up", at the right of a row's sentence.
+    static func link(_ title: String, label: String) -> SidebarBadgeView {
+        let button = looking(.quiet, title, ink: Theme.SidebarColor.accent, font: SidebarCardLayout.Corner.font(isNeeded: false))
         return configured(button, label: label)
     }
 
@@ -1108,10 +938,12 @@ enum SidebarActionButton {
     }
 
     /// A drawn button in `kind`'s look, at rest and under the pointer.
-    private static func looking(_ kind: NiruxButton.Kind, _ title: String, ink: NSColor? = nil) -> SidebarBadgeView {
+    private static func looking(
+        _ kind: NiruxButton.Kind, _ title: String, ink: NSColor? = nil, font: NSFont = NiruxButton.Size.small.font
+    ) -> SidebarBadgeView {
         let rest = NiruxButton.look(kind, hovered: false, pressed: false, enabled: true)
         let hover = NiruxButton.look(kind, hovered: true, pressed: false, enabled: true)
-        let button = SidebarBadgeView(text: title, textColor: ink ?? rest.text, fillColor: rest.fill, font: NiruxButton.Size.small.font)
+        let button = SidebarBadgeView(text: title, textColor: ink ?? rest.text, fillColor: rest.fill, font: font)
         button.borderColor = rest.border
         button.hoverFillColor = hover.fill
         button.hoverTextColor = hover.text
@@ -1131,12 +963,14 @@ enum SidebarActionButton {
 
 extension SidebarWorkspaceCardRenderer {
     /// What a card draws from the wall clock, as it draws it: its age, its
-    /// question's wait, its idle spend and, selected, when its reviews ran.
+    /// question's wait, its idle spend, when its plan's limit falls and,
+    /// selected, when its reviews ran.
     /// Drawn again with the same clock and inputs, a card draws the same.
     struct Clock: Equatable {
         let age: String?
         let wait: String?
         let idle: String?
+        let handoff: String?
         let reviewsRan: String?
 
         @MainActor
@@ -1144,6 +978,7 @@ extension SidebarWorkspaceCardRenderer {
             age = workspace.lastActivityAt.map { SidebarView.cardAge(since: $0, now: date) }
             wait = WorkspaceInfo.questionColumn(in: workspace.columns)?.missionQuestion?.waitAge(now: date)
             idle = workspace.usage?.idleLine(now: date.timeIntervalSince1970)
+            handoff = workspace.handoff?.caption(now: date.timeIntervalSince1970, calendar: .current)
             reviewsRan = workspace.isActive ? workspace.reviewBadges.map { SidebarReviewBadgesRow.toolTip($0, now: date) } : nil
         }
     }

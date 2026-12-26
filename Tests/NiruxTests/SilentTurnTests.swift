@@ -459,30 +459,11 @@ final class SilentTurnTests: XCTestCase {
 
     func testInterruptIsOfferedUnderTheRowAndClicksOnlyForItsSilence() throws {
         let info = workspace([column(.silent(duration: "4h45m", since: 100, interruptible: true))])
-        XCTAssertEqual(info.cardActions, [.interrupt(columnIndex: 0, since: 100)])
         let result = SidebarWorkspaceCardRenderer(workspace: info, sidebarWidth: 260, yOffset: 800).render()
-        let region = SidebarHitRegion.agentInterrupt(workspaceIndex: 0, columnIndex: 0, since: 100)
-        XCTAssertTrue(result.hitAreas.contains {
-            if case .agentInterrupt(0, 0, 100) = $0.region { return true }
-            return false
-        })
-        XCTAssertEqual(
-            Array(result.approvalButtons.keys), [SidebarHoverTarget.interruptButtonKey(workspaceIndex: 0, columnIndex: 0, since: 100)],
-            "armed and hovered like Resume"
-        )
-        XCTAssertEqual(800 - result.bottomY, SidebarExpandedMetrics.workspaceHeight(for: info, sidebarWidth: 260, now: Date()), accuracy: 0.5)
-
-        func click(released: SidebarHitRegion?, count: Int = 1) -> SidebarInterruptClick? {
-            SidebarView.interruptClick(SidebarButtonClick(
-                pressed: region, released: released, clickCount: count, armedAtPress: true, armedAtRelease: true
-            ))
-        }
-        XCTAssertEqual(click(released: region), SidebarInterruptClick(workspaceIndex: 0, columnIndex: 0, since: 100))
-        XCTAssertNil(click(released: .agentInterrupt(workspaceIndex: 0, columnIndex: 0, since: 900)), "another silence came there")
-        XCTAssertNil(click(released: region, count: 2))
+        XCTAssertEqual(result.offer, SidebarOfferClick(workspaceID: "ws", action: .interrupt(columnIndex: 0, since: 100)))
 
         let refused = workspace([column(.silent(duration: "4h45m", since: 100, interruptible: false))])
-        XCTAssertEqual(refused.cardActions, [], "no button that can't press Esc")
+        XCTAssertEqual(refused.choices, [], "no button that can't press Esc")
     }
 
     /// Esc, once, and only into the silence the button showed: never Enter.

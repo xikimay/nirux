@@ -23,11 +23,10 @@ extension ColumnInfo {
     /// push"), for the cause the chip shows.
     var attentionToolTip: String? { winningCause?.toolTip }
 
-    /// The cause the chip shows, as a phrase after the agent's name
-    /// ("needs permission", "stopped on an API error") and its specifics
-    /// ("Bash: git push"): the collapsed rail's tooltip.
-    var attentionSummary: (headline: String, detail: String?)? {
-        winningCause.map { ($0.headline, $0.detail) }
+    /// The cause the chip shows ("Needs permission", "Stopped · API error")
+    /// and its specifics ("Bash: git push").
+    var attentionSummary: (sentence: String, detail: String?)? {
+        winningCause.map { ($0.sentence, $0.detail) }
     }
 
     private var winningCause: AttentionCause? {
@@ -39,7 +38,7 @@ extension ColumnInfo {
         let signal: AttentionSignal
         let label: String
         let toolTip: String?
-        let headline: String
+        let sentence: String
         let detail: String?
     }
 
@@ -51,7 +50,7 @@ extension ColumnInfo {
         if let stuck {
             causes.append(AttentionCause(
                 signal: stuck.isFailure ? .error : .waiting, label: stuck.chipLabel, toolTip: stuck.tooltip,
-                headline: stuck.headline, detail: stuck.detail
+                sentence: stuck.sentence, detail: stuck.detail
             ))
         }
         if let approval = permissionApproval {
@@ -59,7 +58,7 @@ extension ColumnInfo {
             causes.append(AttentionCause(
                 signal: .waiting, label: isPlan ? "plan" : "permission",
                 toolTip: "needs permission — \(approval.toolName): \(approval.text)",
-                headline: isPlan ? "needs plan approval" : "needs permission",
+                sentence: isPlan ? "Needs plan approval" : "Needs permission",
                 // A heredoc, a plan: one line.
                 detail: AgentText.clean(isPlan ? approval.text : "\(approval.toolName): \(approval.text)", maxLength: 300)
             ))
@@ -70,13 +69,13 @@ extension ColumnInfo {
         if let openDialog, !(waitsOnParent && openDialog.isTurnEnd) {
             causes.append(AttentionCause(
                 signal: openDialog.signal, label: openDialog.chipLabel, toolTip: openDialog.toolTip,
-                headline: openDialog.headline, detail: openDialog.cleanDetailLine
+                sentence: openDialog.sentence, detail: openDialog.cleanDetailLine
             ))
         }
         if let question = missionQuestion, question.handOff != nil {
             causes.append(AttentionCause(
                 signal: .waiting, label: "question", toolTip: "needs you — a question: \(question.text)",
-                headline: "needs you · a question", detail: AgentText.clean(question.text, maxLength: 300)
+                sentence: "Needs you · a question", detail: AgentText.clean(question.text, maxLength: 300)
             ))
         }
         if agentStatus == .needsAttention, !(waitsOnParent && attentionReason?.isTurnEnd == true) {
@@ -84,7 +83,7 @@ extension ColumnInfo {
             causes.append(AttentionCause(
                 signal: signal, label: attentionReason?.chipLabel ?? (signal == .waiting ? "needs you" : "done"),
                 toolTip: attentionReason?.toolTip,
-                headline: attentionReason?.headline ?? (signal == .waiting ? "needs you" : "finished its turn"),
+                sentence: attentionReason?.sentence ?? (signal == .waiting ? "Needs you" : "Finished its turn"),
                 detail: attentionReason?.cleanDetailLine
             ))
         }
@@ -93,6 +92,12 @@ extension ColumnInfo {
 }
 
 extension AgentAttentionReason {
+    /// `headline` without the agent's name before it.
+    var sentence: String {
+        if case .apiError = self { return "Stopped · API error" }
+        return headline.capitalizedFirst
+    }
+
     /// "needs permission — Bash: git push": a chip's tooltip.
     var toolTip: String {
         [headline, cleanDetailLine].compactMap { $0 }.joined(separator: " — ")
@@ -134,6 +139,12 @@ extension SidebarStuckState {
         }
     }
 
+    /// `headline` without the agent's name before it.
+    var sentence: String {
+        if case .stoppedOnError(let kind, let detail, _, _) = self { return AgentAttentionReason.apiError(kind: kind, detail: detail).sentence }
+        return headline.capitalizedFirst
+    }
+
     /// The dialog's or the error's specifics.
     var detail: String? {
         switch self {
@@ -147,8 +158,7 @@ extension SidebarStuckState {
         }
     }
 
-    /// Short enough for a chip, the rest in the tooltip (and the Resume
-    /// block).
+    /// Short enough for a chip, the rest in the tooltip.
     var chipLabel: String {
         switch self {
         case .waiting(_, let duration): return "waiting \(duration)"
@@ -197,12 +207,13 @@ extension WorkspaceInfo {
     /// One line in the archived list: parked work that asks nothing, offers
     /// no clean-up and isn't on screen.
     var showsCompactRow: Bool {
-        isInactive && isQuietOffScreen && !cardActions.contains { !$0.isQuiet } && cardState != .working
+        isInactive && isQuietOffScreen && !cardActions.contains(where: \.asks) && cardState != .working
     }
 
-    /// Not on screen, and no wait, failure (another pull request's too), blocker or clean-up.
+    /// Not on screen, and no wait, failure (another pull request's too), blocker, held message or clean-up.
     private var isQuietOffScreen: Bool {
         !isActive && mergedCleanup == nil && blockerText == nil && pullSummary?.otherIssue == nil && ![.waiting, .error].contains(cardState)
+            && columns.allSatisfy { $0.waitingMessages == nil }
     }
 
     /// Every column at its prompt, asking nothing (`ColumnInfo.isAtRest`).
@@ -214,18 +225,14 @@ extension WorkspaceInfo {
         return columns.count { SidebarRenderer.columnName($0) == name } > 1 ? "\(name) (column \(column.index + 1))" : name
     }
 
-    /// What a row stacks under its sentence, top to bottom. "Clean up" and
-    /// a Mission question are the sentence's when it says them; when it says
-    /// something else first they get a line here, so every question opens
-    /// and every clean-up shows.
+    /// What a row stacks under its sentence, top to bottom. A Mission
+    /// question is the sentence's when it says it; when it says something
+    /// else first it gets a line here, so every question opens.
     var cardActions: [SidebarCardAction] { cardActions(rowSummary) }
 
     /// `cardActions`, its row's `summary` already read.
     func cardActions(_ summary: SidebarRowSummary) -> [SidebarCardAction] {
         var actions: [SidebarCardAction] = []
-        if let cloud, let action = cloud.action {
-            actions.append(.cloud(SidebarCloudOffer(workspaceID: id, action: action, place: "on " + cloud.place)))
-        }
         let questionShown: Int? = if case .missionQuestion(let columnIndex)? = summary.status.action {
             columnIndex
         } else {
@@ -234,19 +241,6 @@ extension WorkspaceInfo {
         for column in columns {
             if let approval = column.permissionApproval {
                 actions.append(.approval(columnIndex: column.index, agent: askerName(column), approval))
-            }
-            if case let .stoppedOnError(kind, detail, failedAt, resume)? = column.stuck {
-                actions.append(.resume(
-                    columnIndex: column.index, kind: kind, detail: detail, failedAt: failedAt, resume: resume
-                ))
-            }
-            if case let .silent(_, since, true)? = column.stuck {
-                actions.append(.interrupt(columnIndex: column.index, since: since))
-            }
-            switch column.stuck {
-            case .didNotStart(let agent)?: actions.append(.startAgain(columnIndex: column.index, agent: agent))
-            case .waitsOnStartup(let agent)?: actions.append(.showStartup(columnIndex: column.index, agent: agent))
-            default: break
             }
             // A Mission question comes before a turn's question block, which
             // may ask it again.
@@ -263,33 +257,8 @@ extension WorkspaceInfo {
             if let dialog = column.dialog {
                 actions.append(.dialog(columnIndex: column.index, dialog))
             }
-            if let waiting = column.waitingMessages {
-                actions.append(.waitingMessages(columnIndex: column.index, waiting))
-            }
-            if let offer = column.contextOffer {
-                actions.append(.contextOffer(columnIndex: column.index, offer))
-            }
         }
-        // Only a task's usage has a budget (`taskUsage(of:)`).
-        if let usage, usage.isOverBudget, let budget = usage.budget {
-            actions.append(.budget(SidebarBudgetOffer(
-                workspaceID: id, budget: budget, choices: agentsRest ? BudgetChoice.allCases : [.keepGoing, .close]
-            )))
-        }
-        if let handoff { actions.append(.handoff(handoff)) }
-        if let offer = wake.flatMap({ SidebarWakeOffer($0.state) }) { actions.append(.wake(offer)) }
         if let consent = talk?.consent { actions.append(.talk(consent)) }
-        if isLead, let leadLaunchIssue { actions.append(.leadRecovery(leadLaunchIssue)) }
-        // One line for both: what waits comes first, its tooltip has the note.
-        if isLead, !leadReview.kinds.isEmpty {
-            actions.append(.leadReview(leadReview))
-        } else if isLead, let dailyPassNote {
-            actions.append(.dailyPass(dailyPassNote))
-        }
-        // The sentence says "Merged · Clean up" unless something comes first: then a line of its own keeps it.
-        if let mergedCleanup, let prInfo, summary.mark != .merged || isLead || usage?.isOverBudget == true {
-            actions.append(.cleanup(mergedCleanup, pullRequest: prInfo.number))
-        }
         guard isActive else { return actions }
         // A task with an open day plan step lists its steps instead.
         if currentPlanStep == nil, let nextStepText { actions.append(.next(nextStepText)) }
@@ -304,19 +273,6 @@ extension WorkspaceInfo {
 enum SidebarCardAction: Hashable {
     /// Allow / Deny a permission request.
     case approval(columnIndex: Int, agent: String, SidebarPermissionApproval)
-    /// Resume an agent whose turn failed on an API error.
-    case resume(
-        columnIndex: Int, kind: String?, detail: String?, failedAt: TimeInterval, resume: SidebarStuckState.Resume
-    )
-    /// Interrupt an agent whose turn went silent: Esc, never Enter.
-    case interrupt(columnIndex: Int, since: TimeInterval)
-    /// Run once more the launch of an agent that didn't start.
-    case startAgain(columnIndex: Int, agent: CodingAgent)
-    /// Bring forward the terminal of a launch still in its shell's startup files.
-    case showStartup(columnIndex: Int, agent: CodingAgent)
-    /// "Clean up" a merged pull request's worktree, when the status line
-    /// says something else.
-    case cleanup(MergedCleanupOffer, pullRequest: Int)
     /// The next step, on the selected row.
     case next(String)
     /// A Mission question its parent may still answer, or its answer, which
@@ -331,32 +287,11 @@ enum SidebarCardAction: Hashable {
     /// What a question dialog asks and offers: read here, answered in the
     /// terminal, where a click on it leads.
     case dialog(columnIndex: Int, AgentDialog)
-    /// The Lead's row: broken proofs and what it proposed wait for the
-    /// user; a click shows the oldest, or a menu of the kinds.
-    case leadReview(LeadReview)
-    /// The Lead's row: what its last daily pass read, for a day.
-    case dailyPass(String)
-    case leadRecovery(LeadLaunchIssue)
-    /// Mission messages that wait too long for an agent's prompt: a click
-    /// shows its column.
-    case waitingMessages(columnIndex: Int, SidebarWaitingMessages)
     /// The Lead's messages held until other tasks' pull requests merge.
     case heldMessages(SidebarHeldMessages)
     /// What an agent opened in the task's front editor while the user was
     /// busy: a click on the row brings it up.
     case frontPill(String)
-    /// A Claude column at rest whose context costs to go on with: Compact
-    /// or Fresh start, never imposed.
-    case contextOffer(columnIndex: Int, ContextOffer)
-    /// A task Nirux Cloud holds: Resume Here, or what its failure leaves to do.
-    case cloud(SidebarCloudOffer)
-    /// A task past its space's budget (D4): Continue, Fresh start or
-    /// Close…; its follow-ups wait meanwhile.
-    case budget(SidebarBudgetOffer)
-    /// Going on with the other agent at a plan limit.
-    case handoff(SidebarHandoffOffer)
-    /// What a kept agent's due wake offers the user to press.
-    case wake(SidebarWakeOffer)
     /// A kept agent's first question to another, over Not Now and Allow.
     case talk(SidebarTalkConsent)
     /// A task in no feature of the day plan: Move to… lists the features.
@@ -370,15 +305,11 @@ enum SidebarCardAction: Hashable {
         }
     }
 
-    /// Information rather than something to do: an archived row keeps its
-    /// one line over it.
-    var isQuiet: Bool {
+    /// The user answers it under the sentence.
+    var asks: Bool {
         switch self {
-        case .next, .leadReview, .dailyPass, .heldMessages, .frontPill, .leadRecovery, .contextOffer, .budget, .cloud, .moveToFeature, .wake,
-             .handoff, .missionQuestion:
-            return true
-        case .approval, .resume, .interrupt, .startAgain, .showStartup, .cleanup, .turnQuestion, .dialog, .waitingMessages, .missionRecommendation, .talk:
-            return false
+        case .approval, .turnQuestion, .dialog, .missionRecommendation, .talk: true
+        case .missionQuestion, .next, .heldMessages, .frontPill, .moveToFeature: false
         }
     }
 }

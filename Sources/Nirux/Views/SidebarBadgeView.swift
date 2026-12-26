@@ -27,6 +27,7 @@ final class SidebarBadgeView: NSView {
     var isCardHovered = false {
         didSet { if oldValue != isCardHovered { needsDisplay = true } }
     }
+    var isDrawn: Bool { !hidesUntilHover || isCardHovered || isHovered }
     /// VoiceOver's press: whether it acted. Clicks go through the
     /// sidebar's hit areas.
     var onPress: (() -> Bool)?
@@ -61,7 +62,7 @@ final class SidebarBadgeView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        guard !hidesUntilHover || isCardHovered || isHovered else { return }
+        guard isDrawn else { return }
         let rect = bounds.integral.insetBy(dx: 0.5, dy: 0.5)
         let path = NSBezierPath(roundedRect: rect, xRadius: cornerRadius, yRadius: cornerRadius)
         (isHovered ? (hoverFillColor ?? fillColor) : fillColor).setFill()

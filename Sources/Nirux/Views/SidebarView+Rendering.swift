@@ -352,7 +352,7 @@ extension SidebarView {
         hitAreas.removeAll()
         cardHoverViews.removeAll()
         menuBadgeViews.removeAll()
-        trailingLabels.removeAll()
+        rowHovers.removeAll()
         characterViews.removeAll()
         columnHoverViews.removeAll()
         approvalButtonViews.removeAll()
@@ -1022,7 +1022,7 @@ extension SidebarView {
         if let key { builtCards[workspace.id] = BuiltCard(key: key, top: yOffset, result: result) }
         hitAreas.append(contentsOf: result.hitAreas)
         cardHoverViews[workspace.index] = result.cardHoverView
-        trailingLabels[workspace.index] = result.trailingLabel
+        rowHovers[workspace.index] = result.hover
         characterViews[workspace.id] = result.character
         if let badge = result.menuBadge {
             menuBadgeViews[workspace.index] = badge
@@ -1105,7 +1105,7 @@ extension SidebarWorkspaceCardRenderResult {
             hitAreas: hitAreas.map { SidebarHitArea(frame: $0.frame.offsetBy(dx: 0, dy: dy), region: $0.region) },
             cardHoverView: cardHoverView,
             menuBadge: menuBadge,
-            trailingLabel: trailingLabel,
+            hover: hover,
             character: character,
             columnHoverViews: columnHoverViews,
             approvalButtons: approvalButtons

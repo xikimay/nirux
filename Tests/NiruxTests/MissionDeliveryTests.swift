@@ -1076,19 +1076,19 @@ final class MissionDeliveryTests: XCTestCase {
 
     // MARK: - Card row
 
-    private func column(_ question: SidebarMissionQuestion?) -> ColumnInfo {
+    private func column(_ question: SidebarMissionQuestion?, _ status: AgentStatus = .idle) -> ColumnInfo {
         var info = ColumnInfo(
             index: 0, processName: "claude", abbreviatedCwd: nil, isFocused: false, isWebView: false,
-            webTitle: nil, terminalTitle: nil, agentStatus: .idle, isEditor: false, editorFileName: nil
+            webTitle: nil, terminalTitle: nil, agentStatus: status, isEditor: false, editorFileName: nil
         )
         info.missionQuestion = question
         return info
     }
 
-    private func workspace(_ columns: [ColumnInfo], index: Int = 0) -> WorkspaceInfo {
+    private func workspace(_ columns: [ColumnInfo], index: Int = 0, isInactive: Bool = false) -> WorkspaceInfo {
         WorkspaceInfo(
             id: "ws-\(index)", index: index, title: "Date filter API", profileID: WorkspaceProfile.defaultID,
-            isInactive: false, columnCount: columns.count, focusedColumn: 0, gitBranch: "feat/date-filter",
+            isInactive: isInactive, columnCount: columns.count, focusedColumn: 0, gitBranch: "feat/date-filter",
             notification: nil, isActive: false, columns: columns, prInfo: nil, diffStats: nil, purpose: nil,
             nextStep: nil, blocker: nil, phase: .active, lastSummary: nil, lastActivityAt: nil
         )
@@ -1191,71 +1191,35 @@ final class MissionDeliveryTests: XCTestCase {
         info.waitingMessages = waiting
         var lead = workspace([info], index: 2)
         lead.isLead = true
-        XCTAssertEqual(lead.cardActions, [.waitingMessages(columnIndex: 0, waiting)])
-        XCTAssertFalse(SidebarCardAction.waitingMessages(columnIndex: 0, waiting).isQuiet, "it may wait on the user")
+        XCTAssertEqual(SidebarCardLayout(workspace: lead, sidebarWidth: 260, now: Date()).sentence?.whole, waiting.line)
+        XCTAssertEqual(lead.rowSummary.status.text, waiting.line, "the rail and the command bar too")
+        XCTAssertEqual(lead.choices, [])
+        XCTAssertFalse(workspace([info], isInactive: true).showsCompactRow, "it may wait on the user")
+
+        // Behind what its agent does, still said.
+        info = column(nil, .working)
+        info.waitingMessages = waiting
+        let label = try XCTUnwrap(SidebarWorkspaceCardRenderer(workspace: workspace([info], index: 2), sidebarWidth: 260, yOffset: 600).render()
+            .views.lazy.compactMap { $0 as? NSTextField }.first { $0.stringValue.hasPrefix("Working · ") })
+        XCTAssertEqual(label.stringValue, "Working · " + waiting.line)
+        XCTAssertTrue(label.toolTip?.contains(waiting.tooltip) == true)
 
         let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 260, height: 600))
-        sidebar.isExpanded = true
         sidebar.update(profiles: [], workspaces: [lead])
-        sidebar.layoutSubtreeIfNeeded()
-        let label = try XCTUnwrap(sidebar.expandedViews.lazy.compactMap { $0 as? NSTextField }.first {
-            $0.stringValue == waiting.line
-        })
-        XCTAssertEqual(label.frame.height, 2 * SidebarExpandedMetrics.actionLineHeight, "its reason wraps to a second line")
-        XCTAssertEqual(SidebarExpandedMetrics.height(
-            of: .waitingMessages(columnIndex: 0, waiting), width: label.frame.width
-        ), label.frame.height, "and the card counts it")
-        XCTAssertEqual(label.toolTip, waiting.tooltip)
-        let frame = try XCTUnwrap(label.superview).convert(label.frame, to: sidebar.contentDocumentView)
-        XCTAssertTrue(sidebar.hitAreas.contains { area in
-            guard case .column(let workspaceIndex, let columnIndex) = area.region else { return false }
-            return workspaceIndex == 2 && columnIndex == 0 && area.frame.intersects(frame)
-        })
+        var clicked: [[Int]] = []
+        sidebar.onColumnClicked = { clicked.append([$0, $1]) }
+        sidebar.clickRow(2)
+        XCTAssertEqual(clicked, [[2, 0]], "a click shows its terminal")
     }
 
-    /// Messages a `claude` with no prompt yet holds, which would take one on
-    /// the user's word, get Type it now under their line, a button as
-    /// Interrupt is: it clicks only for those messages, the line still shows
-    /// the column, and the card counts both.
-    @MainActor func testMessagesHeldByAClaudeWithNoPromptOfferTypeItNow() throws {
+    /// Messages a `claude` with no prompt yet holds, which would take one on the user's word, get Type it now.
+    @MainActor func testMessagesHeldByAClaudeWithNoPromptOfferTypeItNow() {
         let waiting = SidebarWaitingMessages(count: 1, since: 500, refusal: .noPromptYet, offersTypeNow: true, now: 800)
         XCTAssertTrue(waiting.tooltip.hasSuffix(SidebarWaitingMessages.typeNowAdvice))
         var info = column(nil)
         info.waitingMessages = waiting
-        let card = workspace([info], index: 2)
-        let result = SidebarWorkspaceCardRenderer(workspace: card, sidebarWidth: 260, yOffset: 800).render()
-        let region = SidebarHitRegion.missionTypeNow(workspaceIndex: 2, columnIndex: 0, since: 500)
-        XCTAssertTrue(result.hitAreas.contains {
-            if case .missionTypeNow(2, 0, 500) = $0.region { return true }
-            return false
-        })
-        let line = try XCTUnwrap(result.views.first { ($0 as? NSTextField)?.stringValue == waiting.line })
-        XCTAssertTrue(result.hitAreas.contains { area in
-            guard case .column(2, 0) = area.region else { return false }
-            return area.frame.intersects(line.frame)
-        }, "the line shows its terminal, to look first")
-        XCTAssertEqual(
-            Array(result.approvalButtons.keys), [SidebarHoverTarget.typeNowButtonKey(workspaceIndex: 2, columnIndex: 0, since: 500)],
-            "armed and hovered like Interrupt"
-        )
-        let button = try XCTUnwrap(result.hitAreas.first { if case .missionTypeNow(2, 0, 500) = $0.region { true } else { false } })
-        let overButton = NSPoint(x: button.frame.midX, y: line.frame.minY + 1)
-        XCTAssertTrue(button.frame.contains(overButton))
-        guard case .column(2, 0)? = result.hitAreas.first(where: { $0.frame.contains(overButton) })?.region else {
-            return XCTFail("the line's bottom shows the terminal, though the button's area reaches into it")
-        }
-        XCTAssertEqual(800 - result.bottomY, SidebarExpandedMetrics.workspaceHeight(for: card, sidebarWidth: 260, now: Date()), accuracy: 0.5)
-        XCTAssertEqual(SidebarExpandedMetrics.height(of: .waitingMessages(columnIndex: 0, waiting), width: 1_000),
-                       SidebarExpandedMetrics.actionLineHeight + SidebarExpandedMetrics.buttonHeight, "the line, then the button's row")
-
-        func click(released: SidebarHitRegion?, count: Int = 1) -> SidebarTypeNowClick? {
-            SidebarView.typeNowClick(SidebarButtonClick(
-                pressed: region, released: released, clickCount: count, armedAtPress: true, armedAtRelease: true
-            ))
-        }
-        XCTAssertEqual(click(released: region), SidebarTypeNowClick(workspaceIndex: 2, columnIndex: 0, since: 500))
-        XCTAssertNil(click(released: .missionTypeNow(workspaceIndex: 2, columnIndex: 0, since: 900)), "other messages came there")
-        XCTAssertNil(click(released: region, count: 2))
+        let result = SidebarWorkspaceCardRenderer(workspace: workspace([info], index: 2), sidebarWidth: 260, yOffset: 800).render()
+        XCTAssertEqual(result.offer?.action, .typeNow(columnIndex: 0, since: 500))
     }
 
     // MARK: - Popover
