@@ -91,7 +91,7 @@ final class SidebarTaskRowTests: XCTestCase {
         XCTAssertEqual(needsYou.rowSummary.mark, .needsYou)
         XCTAssertEqual(status(workspace([question])), "Needs you · One date or a range?")
         XCTAssertEqual(status(workspace([column(0, .needsAttention, reason: .question(nil))])), "Needs you · a question")
-        XCTAssertEqual(workspace([working, failed]).rowSummary.status, SidebarStatusLine(text: "Stopped on an API error", tone: .error))
+        XCTAssertEqual(workspace([working, failed]).rowSummary.status, SidebarStatusLine(text: "Stopped · API error", tone: .error))
         XCTAssertEqual(workspace([working, asking]).rowSummary.status.text, "Asking the Lead", "it ended its turn to wait")
         var answered = asking
         answered.missionQuestion?.isAnswered = true
@@ -143,7 +143,7 @@ final class SidebarTaskRowTests: XCTestCase {
         let finished = column(0, .needsAttention, reason: .turnFinished)
         XCTAssertEqual(status(workspace([question], blocker: blocker)), "Needs you · Which?")
         XCTAssertEqual(status(workspace([column(0, .needsAttention, reason: .apiError(kind: nil, detail: nil))], blocker: blocker)),
-                       "Stopped on an API error")
+                       "Stopped · API error")
         XCTAssertEqual(status(workspace([column(0, .working), asking], blocker: blocker)), "Asking the Lead")
         XCTAssertEqual(status(workspace([column(0, .working)], blocker: blocker)), "Working")
         XCTAssertEqual(status(workspace([column()], pr: pullRequest(ci: "FAILURE"), blocker: blocker)), "Checks failed · #39")

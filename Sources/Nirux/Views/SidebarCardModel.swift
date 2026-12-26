@@ -23,11 +23,10 @@ extension ColumnInfo {
     /// push"), for the cause the chip shows.
     var attentionToolTip: String? { winningCause?.toolTip }
 
-    /// The cause the chip shows, as a phrase after the agent's name
-    /// ("needs permission", "stopped on an API error") and its specifics
-    /// ("Bash: git push"): the collapsed rail's tooltip.
-    var attentionSummary: (headline: String, detail: String?)? {
-        winningCause.map { ($0.headline, $0.detail) }
+    /// The cause the chip shows ("Needs permission", "Stopped · API error")
+    /// and its specifics ("Bash: git push").
+    var attentionSummary: (sentence: String, detail: String?)? {
+        winningCause.map { ($0.sentence, $0.detail) }
     }
 
     private var winningCause: AttentionCause? {
@@ -39,7 +38,7 @@ extension ColumnInfo {
         let signal: AttentionSignal
         let label: String
         let toolTip: String?
-        let headline: String
+        let sentence: String
         let detail: String?
     }
 
@@ -51,7 +50,7 @@ extension ColumnInfo {
         if let stuck {
             causes.append(AttentionCause(
                 signal: stuck.isFailure ? .error : .waiting, label: stuck.chipLabel, toolTip: stuck.tooltip,
-                headline: stuck.headline, detail: stuck.detail
+                sentence: stuck.sentence, detail: stuck.detail
             ))
         }
         if let approval = permissionApproval {
@@ -59,7 +58,7 @@ extension ColumnInfo {
             causes.append(AttentionCause(
                 signal: .waiting, label: isPlan ? "plan" : "permission",
                 toolTip: "needs permission — \(approval.toolName): \(approval.text)",
-                headline: isPlan ? "needs plan approval" : "needs permission",
+                sentence: isPlan ? "Needs plan approval" : "Needs permission",
                 // A heredoc, a plan: one line.
                 detail: AgentText.clean(isPlan ? approval.text : "\(approval.toolName): \(approval.text)", maxLength: 300)
             ))
@@ -70,13 +69,13 @@ extension ColumnInfo {
         if let openDialog, !(waitsOnParent && openDialog.isTurnEnd) {
             causes.append(AttentionCause(
                 signal: openDialog.signal, label: openDialog.chipLabel, toolTip: openDialog.toolTip,
-                headline: openDialog.headline, detail: openDialog.cleanDetailLine
+                sentence: openDialog.sentence, detail: openDialog.cleanDetailLine
             ))
         }
         if let question = missionQuestion, question.handOff != nil {
             causes.append(AttentionCause(
                 signal: .waiting, label: "question", toolTip: "needs you — a question: \(question.text)",
-                headline: "needs you · a question", detail: AgentText.clean(question.text, maxLength: 300)
+                sentence: "Needs you · a question", detail: AgentText.clean(question.text, maxLength: 300)
             ))
         }
         if agentStatus == .needsAttention, !(waitsOnParent && attentionReason?.isTurnEnd == true) {
@@ -84,7 +83,7 @@ extension ColumnInfo {
             causes.append(AttentionCause(
                 signal: signal, label: attentionReason?.chipLabel ?? (signal == .waiting ? "needs you" : "done"),
                 toolTip: attentionReason?.toolTip,
-                headline: attentionReason?.headline ?? (signal == .waiting ? "needs you" : "finished its turn"),
+                sentence: attentionReason?.sentence ?? (signal == .waiting ? "Needs you" : "Finished its turn"),
                 detail: attentionReason?.cleanDetailLine
             ))
         }
@@ -93,6 +92,12 @@ extension ColumnInfo {
 }
 
 extension AgentAttentionReason {
+    /// `headline` without the agent's name before it.
+    var sentence: String {
+        if case .apiError = self { return "Stopped · API error" }
+        return headline.capitalizedFirst
+    }
+
     /// "needs permission — Bash: git push": a chip's tooltip.
     var toolTip: String {
         [headline, cleanDetailLine].compactMap { $0 }.joined(separator: " — ")
@@ -132,6 +137,12 @@ extension SidebarStuckState {
         case .waitsOnStartup: return "waits on your shell's startup"
         case .silent(let duration, _, _): return "silent for \(duration)"
         }
+    }
+
+    /// `headline` without the agent's name before it.
+    var sentence: String {
+        if case .stoppedOnError(let kind, let detail, _, _) = self { return AgentAttentionReason.apiError(kind: kind, detail: detail).sentence }
+        return headline.capitalizedFirst
     }
 
     /// The dialog's or the error's specifics.

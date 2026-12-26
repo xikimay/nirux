@@ -167,11 +167,8 @@ extension WorkspaceInfo {
             return summary
         }
         if case .broken(let broken, let sentence)? = step {
-            var summary = row(.error, sentence, .error)
-            if case .stoppedOnError(_, _, _, let resume)? = broken.stuck {
-                let end = resume.status.map { " · " + $0 }
-                summary = row(.error, SidebarStatusLine(text: "Stopped · API error" + (end ?? ""), tone: .error, greyEnd: end))
-            }
+            let end: String? = if case .stoppedOnError(_, _, _, let resume)? = broken.stuck { resume.status.map { " · " + $0 } } else { nil }
+            var summary = row(.error, SidebarStatusLine(text: sentence + (end ?? ""), tone: .error, greyEnd: end))
             summary.focusColumn = broken.index
             return summary
         }
@@ -300,7 +297,7 @@ extension WorkspaceInfo {
         /// a Mission question come to the user is its own question, which a
         /// click answers.
         case needsYou(ColumnInfo, words: String, isHandedOff: Bool)
-        /// A column stopped: "Stopped on an API error".
+        /// A column stopped: "Stopped · API error".
         case broken(ColumnInfo, sentence: String)
         /// A column asked the agent that started it, which hasn't answered.
         case asking(ColumnInfo, SidebarMissionQuestion)
@@ -319,8 +316,8 @@ extension WorkspaceInfo {
             }
             return .needsYou(waiting, words: Self.needsYouDetail(waiting), isHandedOff: false)
         }
-        if let broken = columns.first(where: { $0.attention == .error }), let headline = broken.attentionSummary?.headline {
-            return .broken(broken, sentence: headline.capitalizedFirst)
+        if let broken = columns.first(where: { $0.attention == .error }), let sentence = broken.attentionSummary?.sentence {
+            return .broken(broken, sentence: sentence)
         }
         let question = Self.questionColumn(in: columns)
         if let asking = question, let pending = asking.missionQuestion, !pending.isAnswered {
