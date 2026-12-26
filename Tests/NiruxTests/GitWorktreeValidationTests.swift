@@ -1,3 +1,4 @@
+import os
 import XCTest
 @testable import Nirux
 
@@ -363,6 +364,62 @@ final class GitWorktreeValidationTests: XCTestCase {
         XCTAssertEqual(result.path, root + "/repo.feat-hooked")
         XCTAssertEqual(result.error, "hook failed")
         XCTAssertEqual(GitWorktree.currentBranch(at: root + "/repo.feat-hooked"), "feat/hooked")
+    }
+
+    /// The hook holds a creation with its `commondir` empty, as git leaves
+    /// it for a moment: a second creation then dies in git, unless it waits.
+    @MainActor
+    func testACreationWaitsForTheOneUnderWayInItsRepository() throws {
+        let repo = try XCTUnwrap(repo), root = try XCTUnwrap(root)
+        let linked = try XCTUnwrap(GitWorktree.create(branch: "feat/linked", repoRoot: repo).path)
+        let head = try gitOutput(["rev-parse", "HEAD"], at: repo)
+        let hooks = root + "/hooks", held = root + "/held"
+        try FileManager.default.createDirectory(atPath: hooks, withIntermediateDirectories: true)
+        try """
+        #!/bin/sh
+        mkdir '\(held)' 2>/dev/null || exit 0
+        entry=$(git rev-parse --absolute-git-dir)
+        : > "$entry/commondir"
+        touch '\(held)/ready'
+        while [ -d '\(held)' ] && [ ! -e '\(held)/release' ]; do sleep 0.02; done
+        echo ../.. > "$entry/commondir"
+
+        """.write(toFile: hooks + "/post-checkout", atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hooks + "/post-checkout")
+        try git(["config", "core.hooksPath", hooks], at: repo)
+
+        func create(_ branch: String) -> @Sendable () -> String? {
+            { GitWorktree.create(branch: branch, repoRoot: linked).error }
+        }
+        func bringBack(_ name: String) -> @Sendable () -> String? {
+            {
+                let outcome = AgentSessionResume.recreateWorktree(at: root + "/" + name, ref: head, mainCheckout: repo)
+                return outcome == .done ? nil : "\(outcome)"
+            }
+        }
+        let lock = GitWorktree.creationLock(for: repo)
+        for creations in [[create("feat/a"), bringBack("b")], [bringBack("c"), create("feat/d")]] {
+            let answers = OSAllocatedUnfairLock(initialState: [Int: String]())
+            func start(_ index: Int) {
+                let creation = creations[index]
+                DispatchQueue.global().async {
+                    let error = creation()
+                    answers.withLock { $0[index] = error ?? "created" }
+                }
+            }
+            start(0)
+            waitUntil("the first creation held", timeout: .gitWork) { FileManager.default.fileExists(atPath: held + "/ready") }
+            let isFree = lock.try()
+            if isFree { lock.unlock() }
+            start(1)
+            if isFree {
+                waitUntil("the second one, which nothing holds back", timeout: .gitWork) { answers.withLock { $0[1] != nil } }
+            }
+            try "".write(toFile: held + "/release", atomically: true, encoding: .utf8)
+            waitUntil("both creations", timeout: .gitWork) { answers.withLock { $0.count == 2 } }
+            XCTAssertEqual(answers.withLock { $0 }, [0: "created", 1: "created"])
+            try FileManager.default.removeItem(atPath: held)
+        }
     }
 
     func testAFailedCheckoutLeavesNoBranchBehind() throws {

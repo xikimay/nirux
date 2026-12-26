@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 struct GitResult {
     let status: Int32
@@ -13,6 +14,20 @@ enum GitWorktree {
         let main = URL(fileURLWithPath: mainCheckout)
         let suffix = branch.replacingOccurrences(of: "/", with: "-")
         return main.deletingLastPathComponent().appendingPathComponent(main.lastPathComponent + "." + suffix).path
+    }
+
+    private static let creationLocks = OSAllocatedUnfairLock(initialState: [String: NSLock]())
+
+    /// Held while a worktree is created in the repository of `checkout`: a
+    /// git that lists its worktrees dies on one another git is still adding
+    /// ("failed to read …/commondir"), and our reads take that for none.
+    static func creationLock(for checkout: String) -> NSLock {
+        let repository = GitRepositoryLayout.resolve(worktreeRoot: checkout).commonDirectory ?? checkout.realPath ?? checkout
+        return creationLocks.withLock { locks in
+            let lock = locks[repository] ?? NSLock()
+            locks[repository] = lock
+            return lock
+        }
     }
 
     /// Create a worktree for the given branch. Auto-detects existing vs new branch.
@@ -55,6 +70,9 @@ enum GitWorktree {
         guard isValidBranchName(branch, repoRoot: repoRoot) else {
             return (nil, "Invalid branch name: \(branch)")
         }
+        let creation = creationLock(for: repoRoot)
+        creation.lock()
+        defer { creation.unlock() }
         var startCommit: String?
         if let startPoint {
             let start = newBranchStart(branch, from: startPoint, repoRoot: repoRoot)
