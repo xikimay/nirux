@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 struct GitResult {
     let status: Int32
@@ -13,6 +14,24 @@ enum GitWorktree {
         let main = URL(fileURLWithPath: mainCheckout)
         let suffix = branch.replacingOccurrences(of: "/", with: "-")
         return main.deletingLastPathComponent().appendingPathComponent(main.lastPathComponent + "." + suffix).path
+    }
+
+    private static let creationLocks = OSAllocatedUnfairLock(initialState: [String: NSLock]())
+    /// The wait behind another creation's checkout and hook: shorter than
+    /// `start_task`'s (`LeadTools.workTimeout`), so the Lead hears why.
+    static let creationPatience: TimeInterval = 240
+    static let creationUnderWay = "Another worktree is still being created in this repository. Try again once it opens."
+
+    /// Held while a worktree is created in the repository of `checkout`: a
+    /// git that lists its worktrees dies on one another git is still adding
+    /// ("failed to read …/commondir"), and our reads take that for none.
+    static func creationLock(for checkout: String) -> NSLock {
+        let repository = GitRepositoryLayout.resolve(worktreeRoot: checkout).commonDirectory ?? checkout.realPath ?? checkout
+        return creationLocks.withLock { locks in
+            let lock = locks[repository] ?? NSLock()
+            locks[repository] = lock
+            return lock
+        }
     }
 
     /// Create a worktree for the given branch. Auto-detects existing vs new branch.
@@ -55,6 +74,13 @@ enum GitWorktree {
         guard isValidBranchName(branch, repoRoot: repoRoot) else {
             return (nil, "Invalid branch name: \(branch)")
         }
+        // Before the wait: HEAD may move meanwhile.
+        let head = commitID(of: "HEAD", in: repoRoot)
+        let startPoint = startPoint.map { commitID(of: $0, in: repoRoot) ?? $0 }
+        let newBranchStartPoint = newBranchStartPoint.map { commitID(of: $0, in: repoRoot) ?? $0 }
+        let creation = creationLock(for: repoRoot)
+        guard creation.lock(before: Date(timeIntervalSinceNow: creationPatience)) else { return (nil, creationUnderWay) }
+        defer { creation.unlock() }
         var startCommit: String?
         if let startPoint {
             let start = newBranchStart(branch, from: startPoint, repoRoot: repoRoot)
@@ -120,7 +146,10 @@ enum GitWorktree {
             startCommit = commit
             args = ["worktree", "add", "--quiet", "--no-track", "-b", branch, worktreePath, commit]
         } else {
-            args = ["worktree", "add", "--quiet", "-b", branch, worktreePath]
+            // HEAD by name unless it moved: git gives a branch started from a
+            // commit no upstream (`branch.autoSetupMerge`).
+            let moved = head.flatMap { $0 == commitID(of: "HEAD", in: repoRoot) ? nil : $0 }
+            args = ["worktree", "add", "--quiet", "-b", branch, worktreePath] + (moved.map { [$0] } ?? [])
         }
 
         func checkout(at path: String) -> FolderIdentity {

@@ -9,8 +9,7 @@ final class SessionResumeState {
     var inFlight: Set<String> = []
 
     /// One serial queue per repository: a Resume plans, and brings its
-    /// worktree back, after the one before it in the same repository. Two
-    /// `git worktree add` on one path break each other inside git, and a
+    /// worktree back, after the one before it in the same repository: a
     /// plan made meanwhile would open a folder still being checked out.
     /// Other repositories don't wait.
     private var queues: [String: DispatchQueue] = [:]
