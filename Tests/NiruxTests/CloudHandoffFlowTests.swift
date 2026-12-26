@@ -480,7 +480,9 @@ final class CloudHandoffFlowTests: XCTestCase {
             cloud.holdsOn = true
             harness.restartedAgent = worker.command(named: "claude")
             harness.shell.resumeHere(task)
-            harness.waitUntil("asked back") { task.cloudTask?.returning == true }
+            harness.waitUntil("asked back, no reading on its way") {
+                task.cloudTask?.returning == true && !harness.shell.cloudStatusesRefreshing && !harness.shell.cloudNewsReading
+            }
             let reading = harness.shell.cloudJournalRead[id]
             cloud.written.append(asks("p2"))
             var refreshed = false
