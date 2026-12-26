@@ -33,6 +33,7 @@ FileManager.default NiruxCore/Sources/NiruxCore/PrivateFileWrite.swift 1
 FileManager.default NiruxCore/Sources/NiruxCore/QuotaReadingLog.swift 1
 FileManager.default NiruxCore/Sources/NiruxCore/TaskThread+Store.swift 2
 FileManager.default NiruxCore/Sources/nirux-changelog/main.swift 1
+FileManager.default NiruxCore/Sources/nirux-friction/FrictionTool.swift 1
 NSHomeDirectory() NiruxCore/Sources/NiruxCore/String+Path.swift 1
 NSHomeDirectory() NiruxCore/Sources/NiruxCore/UsageLedger.swift 1
 Task NiruxCore/Sources/NiruxCore/ChangelogStore.swift 1

@@ -57,6 +57,10 @@ NIRUX_HISTORY_BENCH=1 NIRUX_PERF_BENCH=1 swift test -c release \
 
 Give a changed workload a new name to keep comparisons meaningful.
 
+## Looking for what slows agent sessions down
+
+`scripts/session-friction.sh [yyyy-mm-dd] [space folder]` reads a day's transcripts of a Nirux space (Claude Code and Codex, sub-agents included) and prints what took the time and the tokens: slow commands, the same command run again, failures, large outputs, compactions, answers cut short, the Mac's sleep. It only reads, and asks no model. The `session-friction` skill (`.claude/skills/`) checks the costliest causes and proposes fixes.
+
 ## NiruxCore
 
 Put policy that only needs core types in `NiruxCore/Sources/NiruxCore` and its Swift Testing cases in `NiruxCore/Tests/NiruxCoreTests`. AppKit and Ghostty adapters stay in the app. Policies that still depend on app models can live in `Sources/Nirux/Model` and use the core API through the app’s re-export.
