@@ -40,11 +40,12 @@ final class KeepFactFlowTests: XCTestCase {
 
         /// As ⌘V does, once the program asked for bracketed pastes or not.
         func paste(_ text: String, bracketed: Bool) throws {
-            pty.terminalSession.receive("\u{1B}[?2004" + (bracketed ? "h" : "l"))
-            let (before, received) = (pty.typedInput, standIn.input.count)
+            // The terminal answers which mode it is in, once it is.
+            pty.terminalSession.receive("\u{1B}[?2004" + (bracketed ? "h" : "l") + "\u{1B}[?2004$p")
+            harness.waitUntil("the mode") { standIn.input.hasSuffix("\u{1B}[?2004;\(bracketed ? 1 : 2)$y") }
             XCTAssertTrue(try XCTUnwrap(task.columns.first?.terminalView).pasteWithProtection(text: text))
-            harness.waitUntil("the paste") { standIn.input.count >= received + text.count + (bracketed ? 12 : 0) && pty.typedInput != before }
-            XCTAssertEqual(standIn.input.hasSuffix("\u{1B}[201~"), bracketed)
+            let pasted = bracketed ? "\u{1B}[200~\(text)\u{1B}[201~" : "$y" + text
+            harness.waitUntil("the paste") { standIn.input.hasSuffix(pasted) }
         }
 
         /// A line of Claude's transcript, said by a person unless `origin` says otherwise.
