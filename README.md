@@ -4,7 +4,7 @@ Run coding agents in parallel on your Mac. Each task in a repository gets its ow
 
 **[Download for macOS 14+](https://github.com/xikimay/nirux/releases/download/nightly/Nirux.app.zip)** · [Windows preview](Apps/Windows/README.md) · [Documentation](docs/README.md) · [Build from source](docs/development.md#build-test-run)
 
-![Nirux on macOS with Swift tests beside the code they cover](docs/images/nirux.png)
+![Nirux on macOS: the tasks, one of them waiting for an answer, then the open task’s terminal with its tests beside the code they cover](docs/images/nirux.png)
 
 ## Install
 

@@ -662,8 +662,9 @@ New flow, built on the guarded typing `tell` already uses
 Mockups were validated in the design session. What changes:
 
 - **Sidebar:** a space picker at the top (name, task count, amber when an agent
-  waits; ⌥⌘1…⌥⌘9, since ⌘1…⌘9 focus columns), the Lead row, then each task: a state
-  mark, its title, its time, and one sentence that says where it stands
+  waits; ⌥⌘1…⌥⌘9, since ⌘1…⌘9 focus columns), which stays over the rows with
+  how many requests wait for the user, in every space; the Lead row, then each
+  task: a state mark, its title, its time, and one sentence that says where it stands
   ("Checks failed · #1361"). At rest, the title alone. Amber behind a row and
   in its sentence: it waits for the user, with what it asks; red words: it
   broke; no other colour. A light ground: the row on screen, which adds the

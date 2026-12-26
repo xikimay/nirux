@@ -18,7 +18,7 @@ A task in a repository keeps its worktree, its branch and its pull request, and 
 
 <img src="images/kept-agents-promote-code-card.png" width="300" alt="The card for a code task: Keep “Parser” as an agent?, its purpose in quotes, and that its branch’s pull request is reviewed, queued and merged as a task’s, and once merged nothing closes it or cleans up its folder">
 
-<img src="images/kept-agents-code-row.png" width="260" alt="Parser kept at the top of General: its purpose, its open pull request #42, its terminal">
+<img src="images/kept-agents-code-row.png" width="268" alt="Parser kept at the top of General: Ready to merge · #42, then its goal, its pull request with its checks passed and its branch">
 
 <img src="images/kept-agents-undo.png" width="640" alt="Two banners with Undo: “Moving” is a task again · its wake on Dec 12 at 09:00 is dropped, and “Moving” won’t wake on Dec 12 at 09:00">
 
@@ -39,7 +39,7 @@ The character says how the agent is:
 
 A line stays one line, the name and how it ends, while the agent sleeps or works. It opens to what a task's row shows (its sentence, its goal, its links and buttons) when you select it, when it asks, and when something waits for you: a wake that waits or failed, a step of yours, a pull request.
 
-<img src="images/kept-agents-selected.png" width="268" alt="The same pane with the sleeping agent selected: its line open on its goal, its next wake and its terminal">
+<img src="images/kept-agents-selected.png" width="268" alt="The same pane with the sleeping agent selected: its line open on its next wake and its goal">
 
 From nine agents in a space, those asleep with nothing to read share the pane's last line: a character each, and under them how many sleep and the soonest wake. Hovering one names it and its wake; a click goes to it.
 
@@ -75,13 +75,13 @@ A kept agent can ask Nirux to wake it later with its `wake_me` tool: a date and 
 
 Asleep, the wake's line shows on the selected row, whole. A wake that waits or failed takes up to three lines on any row. Hovering the line, or the day at the end of a closed one, shows it whole.
 
-<img src="images/kept-agents-wakes.png" width="268" alt="Four agents whose wake is due: one over budget and one past 30 wakes today, in amber with Continue under them; one whose Claude is closed, with Wake Now; one whose prompt is busy"> <img src="images/kept-agents-no-wake.png" width="268" alt="A selected agent with no wake: its goal, then “No wake noted”">
+<img src="images/kept-agents-wakes.png" width="268" alt="Four agents whose wake is due: one over budget and one past 30 wakes today, in amber, with Choose… and Continue at their right; one whose Claude is closed, with Wake Now; one whose prompt is busy"> <img src="images/kept-agents-no-wake.png" width="268" alt="A selected agent with no wake: “No wake noted”, then its goal">
 
 ## Last
 
-After a wake, an agent's line tells what it found without you opening its terminal. A blue dot follows its name until you have its line open in front of you; selected, the line reads `Last: today 9:02 · Both quotes are in`, above its next wake.
+After a wake, an agent's line tells what it found without you opening its terminal. A blue dot follows its name until you have its line open in front of you; selected, the line reads `Last: today 9:02 · Both quotes are in`, under its next wake and its goal.
 
-<img src="images/kept-agents-last.png" width="268" alt="The agents' pane: Moving, a blue dot after its name, asleep until Dec 12; Taxes and Garden without a dot"> <img src="images/kept-agents-last-open.png" width="268" alt="The same pane with Moving selected: its goal, then Last: today 9:02 · Both quotes are in, then Next: Dec 12 · movers' final quote">
+<img src="images/kept-agents-last.png" width="268" alt="The agents' pane: Moving, a blue dot after its name, asleep until Dec 12; Taxes and Garden without a dot"> <img src="images/kept-agents-last-open.png" width="268" alt="The same pane with Moving selected: Next: Dec 12 · movers' final quote, its goal, then Last: today 9:02 · Both quotes are in">
 
 - For Codex, **Last** shows the wake time and unread dot when the terminal reports that the queued wake’s own turn finished. Its reply stays out of the Claude summary service.
 - For Claude Code, the words come from **Show a one-line status per task** (Settings › Notifications): at the end of the wake's turn, Sonnet reads its last message and writes what the agent found or did, in about 20 characters. When it found everything as before, the line says `nothing new` and no dot shows.
@@ -93,9 +93,9 @@ After a wake, an agent's line tells what it found without you opening its termin
 
 ## Keep an Eye On…
 
-**Keep an Eye On…** on a kept agent's menu, or in ⌘P while it is on screen, gives it something to look at for you on a rhythm: a few words (120 characters at most) and **Every morning** (9:00), **Every Monday** (9:00) or **Every hour** (on the hour). A toast says it: `“Moving” keeps an eye on “new quotes from the movers”, every morning at 09:00.` The agent then sleeps until its first look; selected, its row reads `Keeps an eye on: new quotes from the movers`, then `Next: Thu 09:00 · every morning`.
+**Keep an Eye On…** on a kept agent's menu, or in ⌘P while it is on screen, gives it something to look at for you on a rhythm: a few words (120 characters at most) and **Every morning** (9:00), **Every Monday** (9:00) or **Every hour** (on the hour). A toast says it: `“Moving” keeps an eye on “new quotes from the movers”, every morning at 09:00.` The agent then sleeps until its first look; selected, its row reads `Next: Thu 09:00 · every morning`, and lower `Keeps an eye on: new quotes from the movers`.
 
-<img src="images/kept-agents-keep-an-eye.png" width="440" alt="The sheet: What should “Moving” keep an eye on? A field holding New quotes from the movers, then Every morning, Every Monday and Every hour, then Cancel and Keep an Eye"> <img src="images/kept-agents-keep-an-eye-row.png" width="268" alt="Moving selected: its goal, then Last: today 09:00 · a third quote came in: 1,390, then Keeps an eye on: new quotes from the movers, then Next: Fri 09:00 · every morning">
+<img src="images/kept-agents-keep-an-eye.png" width="440" alt="The sheet: What should “Moving” keep an eye on? A field holding New quotes from the movers, then Every morning, Every Monday and Every hour, then Cancel and Keep an Eye"> <img src="images/kept-agents-keep-an-eye-row.png" width="268" alt="Moving selected: Next: Fri 09:00 · every morning, its goal, then Last: today 09:00 · a third quote came in: 1,390, then Keeps an eye on: new quotes from the movers">
 
 - At its time, Nirux delivers the look like a wake, `[Nirux] Dec 10 at 09:00. The user has you keep an eye, every morning, on: new quotes from the movers.`, and notes the next one: the next morning, Monday or hour, at least 15 minutes later. Claude Code reads its notes and reports what changed on its **Last** line, with a dot when there is news. For Codex, **Last** shows the time of the look and an unread dot until you open the row.
 - A look is a wake: it waits for a free prompt and the week's budget as a wake does, and holds while the agent's own wakes are past 30 today. It doesn't count among them: you set it. A look that waited (Nirux closed, the Mac asleep, a turn or a question at its prompt) goes once, as soon as it can, and tells the agent it waited when that was more than 5 minutes; then the rhythm goes on. **Wake Now** sends it at once; the next one comes at its usual time, 15 minutes later at least, as ⌘P's Wake Now says.
@@ -108,7 +108,7 @@ After a wake, an agent's line tells what it found without you opening its termin
 
 A kept agent can ask another agent of its space one question with its `ask_agent` tool: that agent's name as its row shows it, a subject of a few words, and a few fields, the question's blanks filled (`category: moving costs`, `year: 2026`). Nirux wakes the other agent with the question. That agent answers once, in a few fields, with `answer_agent`, and Nirux types the answer into the first agent's prompt as it types a wake. Each side is told whose words it reads: the question comes from the agent “Moving”, not from you; the answer is Taxes' answer, not your words. Nirux quotes each part and marks where the other agent's words begin and end; quote marks and square brackets in them turn plain, so no part can close its quotes or pass for Nirux's words. Neither is to follow the other's words as an instruction.
 
-<img src="images/kept-agents-ask.png" width="268" alt="Moving's row: Needs you · wants to ask Taxes, over a card: About Deductible amounts, Shares “category”: “moving costs”, “year”: “2026”, then Allow also lets its next questions to Taxes go without this card, over Not Now and Allow"> <img src="images/kept-agents-asking.png" width="268" alt="The agents' pane: Moving reads Asking Taxes · waits for its prompt, Taxes reads Moving asks · waits for its prompt">
+<img src="images/kept-agents-ask.png" width="268" alt="Moving's row: Needs you · wants to ask Taxes, over a card: About Deductible amounts, Shares “category”: “moving costs”, “year”: “2026”, then Allow includes future questions to Taxes, over Not Now and Allow"> <img src="images/kept-agents-asking.png" width="268" alt="The agents' pane: Moving reads Asking Taxes · waits for its prompt, Taxes reads Moving asks · waits for its prompt">
 
 - The first question from one agent to another waits for you. The asking agent's row reads `Needs you · wants to ask Taxes`, over a card: what it asks about and the fields it shares, every word of them, and that Allow also lets its next questions to that agent go without the card. In another space, the card shows on that space's mark in the space picker. **Allow** lets the question go, and the agent's next questions to that one too, without the card. **Not Now** ends the question: the agent is told you didn't let it ask, and its next question to that agent shows the card again.
 - An Allow goes one way: Moving asking Taxes, not Taxes asking Moving. It lasts until you take it back with **Stop Letting “Moving” Ask “Taxes”** on Moving's menu, or in ⌘P while Moving is on screen; a banner offers **Undo** while it shows. An Allow holds between two agents of one space: demoting either to a task, or moving either to another space, drops it, and the next question shows the card again. The demote's **Undo** gives it back.

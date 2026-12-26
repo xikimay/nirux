@@ -6,7 +6,7 @@ A space holds the work of one product or client. A task is a workspace that Niru
 
 **Space › New Space…** gives a space a name, a color and the repositories or folders its work lives in, one of them the default. A repository belongs to one space, and its worktrees open there whatever space is on screen.
 
-The space picker at the top of the sidebar lists every space with its task count, amber while an agent there is waiting for you. `Option+Cmd+1…9` go to the first nine spaces, `Option+Cmd+Left` and `Option+Cmd+Right` to the previous and next.
+The space picker at the top of the sidebar lists every space with its task count, amber while an agent there is waiting for you; an amber dot beside the space's name says that one waits in another space. `Option+Cmd+1…9` go to the first nine spaces, `Option+Cmd+Left` and `Option+Cmd+Right` to the previous and next.
 
 **General** is the space every install starts with. It has no repository, comes first in every list and can't be deleted. A deleted space's workspaces move there.
 

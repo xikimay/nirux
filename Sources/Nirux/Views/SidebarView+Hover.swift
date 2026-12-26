@@ -27,9 +27,6 @@ extension SidebarView {
         switch target {
         case .workspaceCard:
             break
-        case .spacePicker:
-            spacePickerHoverView?.layer?.backgroundColor =
-                on ? Theme.Color.fillHover.cgColor : NSColor.clear.cgColor
         case .archivedToggle:
             archivedRowHoverView?.layer?.backgroundColor =
                 on ? Theme.Color.fillHover.cgColor : NSColor.clear.cgColor
@@ -69,7 +66,6 @@ extension SidebarView {
     /// The hover target of a region that lights as a whole.
     static func hoverTarget(of region: SidebarHitRegion) -> SidebarHoverTarget? {
         switch region {
-        case .spacePicker: return .spacePicker
         case .newTask: return .newTask
         case .planAdd: return .planAdd
         case .featureFold(let id): return .feature(id, onPlus: false)
@@ -120,7 +116,7 @@ extension SidebarView {
         }
         guard let area else { return }
         switch area.region {
-        case .spacePicker, .newTask, .planAdd, .archivedToggle, .product, .board, .knowledge, .history, .doneYesterday, .finishedToggle, .finishedClose, .featureFold,
+        case .newTask, .planAdd, .archivedToggle, .product, .board, .knowledge, .history, .doneYesterday, .finishedToggle, .finishedClose, .featureFold,
              .planCompose:
             setHoverTarget(Self.hoverTarget(of: area.region))
         case .planCheck:

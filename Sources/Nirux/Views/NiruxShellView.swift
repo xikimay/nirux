@@ -617,7 +617,7 @@ final class NiruxShellView: NSView {
             return takeTaskOutOfFeature(workspaceID, inSpace: activeProfileID)
         }
         sidebar.onShowArchived = { [weak self] in self?.showArchivedTasks() }
-        sidebar.shortcuts.onOpen = { [weak self] request in
+        sidebar.header.onOpen = { [weak self] request in
             self?.beginRequestWalk()
             self?.goToRequest(request)
             self?.sidebar.revealActiveRow()

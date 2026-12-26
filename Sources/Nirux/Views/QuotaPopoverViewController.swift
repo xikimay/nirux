@@ -17,7 +17,7 @@ final class QuotaPopoverViewController: NSViewController {
     private var burnActions: [(String, QuotaBurnRow.Action)] = []
 
     override func loadView() {
-        let usage = UsageButton(title: "Usage…", kind: .secondary, focusable: true, target: self, action: #selector(showUsage))
+        let usage = NiruxKeyButton(title: "Usage…", kind: .secondary, focusable: true, target: self, action: #selector(showUsage))
         usage.toolTip = "Open Token Usage (⇧⌘U)"
         usage.setAccessibilityHelp(usage.toolTip)
         let header = UsageLayout.row([verdictTitle, NSView(), usage])
@@ -98,7 +98,7 @@ final class QuotaPopoverViewController: NSViewController {
         value.toolTip = task.toolTip
         var buttons = UsageLayout.row([])
         for (index, action) in row.actions.enumerated() {
-            let button = UsageButton(
+            let button = NiruxKeyButton(
                 title: action.title, kind: index == 0 ? .primary : .secondary, focusable: true,
                 target: self, action: #selector(takeBurnAction(_:))
             )
