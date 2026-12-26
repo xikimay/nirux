@@ -77,7 +77,7 @@ final class KeepFactFlowTests: XCTestCase {
             let task = try XCTUnwrap(harness.shell.workspaces.first { $0.title == "Atelier" })
             let column = try XCTUnwrap(task.columns.first)
             let pty = try XCTUnwrap(column.pty)
-            let transcripts = [name, subagent].compactMap(\.self).map(URL(fileURLWithPath: harness.home).appendingPathComponent)
+            let transcripts = [name, subagent].compactMap { $0 }.map { URL(fileURLWithPath: harness.home).appendingPathComponent($0) }
             for file in transcripts { try Data().write(to: file) }
             let transcript = transcripts[0]
             let standIn = AgentStandIn()

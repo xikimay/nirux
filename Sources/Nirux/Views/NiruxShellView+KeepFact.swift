@@ -37,7 +37,7 @@ extension NiruxShellView {
         }
         let snapshot = ProcessSnapshot()
         let foreground = column.pty?.foregroundProcess(snapshot: snapshot)
-        let transcript = foreground.flatMap { transcript(of: column, agent: $0, thread: request.callerThreadID, snapshot: snapshot) }
+        let transcript = foreground.flatMap { callingTranscript(of: column, agent: $0, thread: request.callerThreadID, snapshot: snapshot) }
         let input = column.pty?.typedInput
         let author = foreground?.agent?.productName ?? "An agent"
         let (task, agentUUID, spaceID, folder) = (caller.id, request.agentUUID, caller.profileID, caller.cwd)
@@ -95,7 +95,7 @@ extension NiruxShellView {
 
     /// The transcript of the conversation the user types in, when that is
     /// the one that calls: a Codex subagent's own holds what it was told.
-    private func transcript(
+    private func callingTranscript(
         of column: ColumnState, agent: ForegroundProcess, thread: String?, snapshot: ProcessSnapshot
     ) -> KeepFactTool.Transcript? {
         switch agent.agent {

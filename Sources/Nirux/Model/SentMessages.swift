@@ -27,7 +27,7 @@ struct SentMessageParser: TranscriptLineParser {
     }
 
     private static func claude(_ line: Data) -> SentMessage? {
-        guard line.range(of: Data(#""origin":{"#.utf8)) != nil, let object = object(line) else { return nil }
+        guard line.range(of: Data(#""origin":{"#.utf8)) != nil, let object = Self.object(line) else { return nil }
         let attachment = object["attachment"] as? [String: Any]
         guard ((object["origin"] ?? attachment?["origin"]) as? [String: Any])?["kind"] as? String == "human" else { return nil }
         let content = (object["message"] as? [String: Any])?["content"] ?? attachment?["prompt"]
