@@ -64,7 +64,7 @@ private struct BoardLeadSession {
             if case .stoppedOnError(_, _, _, let resume) = stuck {
                 advice = resume.status ?? "Use Resume in the sidebar or continue in its terminal."
             }
-            return .init(state: .failed, text: sentence(stuck.headline), detail: [stuck.detail, advice].compactMap { $0 }.joined(separator: "\n"))
+            return .init(state: .failed, text: stuck.sentence, detail: [stuck.detail, advice].compactMap { $0 }.joined(separator: "\n"))
         }
         if agent == .codex, let foreground {
             guard let report = column.pty?.codexStatus(of: foreground.instance) else { return .init(state: .idle, text: "Status unknown") }
@@ -79,13 +79,13 @@ private struct BoardLeadSession {
         }
         if agent == .agy, let wait = column.pty?.agentBlockedWait(now: now, waitThreshold: nil, foreground: foreground) {
             if wait.reason.isFailure {
-                return .init(state: .failed, text: sentence(wait.reason.headline), detail: failureDetail(wait.reason.cleanDetailLine))
+                return .init(state: .failed, text: wait.reason.sentence, detail: failureDetail(wait.reason.cleanDetailLine))
             }
             return .init(state: .needsYou, text: "Needs you", detail: wait.reason.toolTip, reason: StateIcon.Reason(wait.reason) ?? .question)
         }
         switch info.attention {
         case .error where agent != .claude:
-            return .init(state: .failed, text: info.attentionSummary.map { sentence($0.headline) } ?? "Stopped",
+            return .init(state: .failed, text: info.attentionSummary?.sentence ?? "Stopped",
                          detail: failureDetail(info.attentionSummary?.detail))
         case .waiting:
             return .init(state: .needsYou, text: "Needs you", detail: info.attentionToolTip, reason: WorkspaceInfo.waitReason(of: info))
@@ -97,8 +97,6 @@ private struct BoardLeadSession {
     private static func failureDetail(_ message: String?) -> String {
         [message, "Open its terminal to continue."].compactMap { $0 }.joined(separator: "\n")
     }
-
-    private static func sentence(_ phrase: String) -> String { phrase.prefix(1).uppercased() + phrase.dropFirst() }
 
     static func header(sessions: [Self], routes: [String: [String]]) -> BoardStagesView.Lead {
         let candidates = sessions.filter { routes.isEmpty || routes[$0.agentUUID] != nil }

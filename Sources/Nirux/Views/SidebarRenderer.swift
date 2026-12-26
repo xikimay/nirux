@@ -336,6 +336,23 @@ enum SidebarWrappedText {
         return leftOutWidth > width / 2 ? nil : fitting.run
     }
 
+    /// Where a label `width` wide prints `range` of its text: a frame per line, down from its top left corner.
+    static func frames(of range: NSRange, in text: NSAttributedString, width: CGFloat, maxLines: Int) -> [NSRect] {
+        let storage = NSTextStorage(attributedString: text)
+        let manager = NSLayoutManager()
+        let container = NSTextContainer(size: NSSize(width: width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = SidebarExpandedMetrics.labelInset
+        container.maximumNumberOfLines = maxLines
+        manager.addTextContainer(container)
+        storage.addLayoutManager(manager)
+        var frames: [NSRect] = []
+        manager.enumerateEnclosingRects(
+            forGlyphRange: manager.glyphRange(forCharacterRange: range, actualCharacterRange: nil),
+            withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0), in: container
+        ) { frame, _ in frames.append(frame) }
+        return frames
+    }
+
     static func label(_ text: NSAttributedString, lineHeight: CGFloat, maxLines: Int, indent: CGFloat = 0) -> NSTextField {
         let label = NSTextField(labelWithAttributedString: wrapping(text, lineHeight: lineHeight, indent: indent))
         label.maximumNumberOfLines = maxLines

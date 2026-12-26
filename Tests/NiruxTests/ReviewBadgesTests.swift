@@ -249,23 +249,16 @@ final class ReviewBadgesTests: XCTestCase {
         XCTAssertEqual(malformed.title, "w")
     }
 
-    /// The selected card shows the passes under its chips; the others keep
-    /// two lines.
-    func testSelectedCardShowsTheRow() throws {
+    /// The open row shows the passes among its links; another row doesn't.
+    func testTheOpenRowShowsThePasses() throws {
         let badges = ReviewBadges(
             runs: [.codeReview: ReviewRun(head: "aaa", at: 0), .premortem: ReviewRun(head: "old1234567", at: 0)],
             head: "aaa"
         )
         let workspace = makeWorkspaceInfo(reviewBadges: badges)
-        XCTAssertEqual(
-            SidebarExpandedMetrics.workspaceHeight(for: workspace, sidebarWidth: 260, now: Date())
-                - SidebarExpandedMetrics.workspaceHeight(for: makeWorkspaceInfo(), sidebarWidth: 260, now: Date()),
-            SidebarExpandedMetrics.actionBlockHeight([.reviewBadges(badges)], width: 224, textWidth: 208)
-        )
-
         let labels = SidebarWorkspaceCardRenderer(workspace: workspace, sidebarWidth: 260, yOffset: 400)
             .render().views.compactMap { $0 as? NSTextField }
-        let row = try XCTUnwrap(labels.first { $0.stringValue == "CR ✓  PM ✓  CS ·  ADV ·" })
+        let row = try XCTUnwrap(labels.first { $0.stringValue == "CR ✓  PM ↻  CS ·  ADV ·" })
         let toolTip = try XCTUnwrap(row.toolTip)
         XCTAssertTrue(toolTip.contains("Premortem: ran"))
         XCTAssertTrue(toolTip.contains("on old1234, not the current HEAD"))

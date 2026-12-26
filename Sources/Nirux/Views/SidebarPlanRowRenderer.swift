@@ -351,6 +351,11 @@ final class SidebarPlanMark: NSView {
 extension SidebarPlanRowRenderer {
     static let stepHeight: CGFloat = 18
 
+    static func stepsHeight(_ steps: [SidebarPlanStep]) -> CGFloat {
+        let open = steps.count { !$0.isDone }
+        return CGFloat(open + (open < steps.count ? 1 : 0)) * stepHeight
+    }
+
     /// The selected row's steps: "✓ N done", then each open one, the current first.
     @MainActor
     static func stepViews(
@@ -361,7 +366,7 @@ extension SidebarPlanRowRenderer {
         var y = top
         let done = steps.filter(\.isDone).count
         if done > 0 {
-            let label = Self.label("✓ \(done) done", font: Theme.Font.caption, color: Theme.SidebarColor.textSecondary)
+            let label = Self.label("✓ \(done) done", font: Theme.Font.caption, color: Theme.SidebarColor.textOnPane)
             label.setAccessibilityLabel("\(done) steps done")
             label.frame = NSRect(x: x, y: y - stepHeight + 2, width: max(0, maxX - x), height: 14)
             views.append(label)
@@ -394,7 +399,7 @@ extension SidebarPlanRowRenderer {
                 right = chip.frame.minX - Theme.Space.xs
             }
             let label = Self.label(step.title, font: isCurrent ? Theme.Font.bodyMedium : Theme.Font.body,
-                                   color: isCurrent ? Theme.Color.textPrimary : Theme.SidebarColor.textSecondary)
+                                   color: isCurrent ? Theme.Color.textPrimary : Theme.SidebarColor.textOnPane)
             let textX = x + 10 + Theme.Space.sm
             label.frame = NSRect(x: textX, y: y - stepHeight + 2, width: max(0, right - textX), height: 15)
             label.toolTip = step.title
@@ -403,61 +408,6 @@ extension SidebarPlanRowRenderer {
             y -= stepHeight
         }
         return (views, hitAreas)
-    }
-}
-
-/// One segment per step of a task's line: done ones in violet, the current one in green while its agent works
-/// (amber when it is the user's), the rest grey.
-final class SidebarSegmentBar: NSView {
-    static let maxWidth: CGFloat = 48
-    static let gap: CGFloat = 2
-
-    let steps: [SidebarPlanStep]
-    let agentWorks: Bool
-
-    static func width(count: Int) -> CGFloat {
-        min(maxWidth, CGFloat(count) * 10)
-    }
-
-    init(steps: [SidebarPlanStep], agentWorks: Bool) {
-        self.steps = steps
-        self.agentWorks = agentWorks
-        super.init(frame: .zero)
-        setAccessibilityElement(true)
-        setAccessibilityRole(.progressIndicator)
-        setAccessibilityLabel(Self.spoken(steps))
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { nil }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    /// "2 of 5 steps done, the current one yours".
-    static func spoken(_ steps: [SidebarPlanStep]) -> String {
-        let done = "\(steps.filter(\.isDone).count) of \(steps.count) steps done"
-        return steps.first { !$0.isDone }?.isForUser == true ? done + ", the current one yours" : done
-    }
-
-    /// Each segment's span: the gap narrows, then goes, so any count fits the bar.
-    static func spans(count: Int, width: CGFloat) -> [(x: CGFloat, width: CGFloat)] {
-        guard count > 0 else { return [] }
-        let gap = count > 1 ? max(0, min(Self.gap, (width - CGFloat(count)) / CGFloat(count - 1))) : 0
-        let segment = (width - gap * CGFloat(count - 1)) / CGFloat(count)
-        return (0..<count).map { (CGFloat($0) * (segment + gap), segment) }
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let current = steps.firstIndex { !$0.isDone }
-        for (index, span) in Self.spans(count: steps.count, width: bounds.width).enumerated() {
-            let step = steps[index]
-            let color: NSColor = step.isDone ? Theme.SidebarColor.done
-                : index == current ? (step.isForUser ? Theme.SidebarColor.waiting : agentWorks ? Theme.Color.working : Theme.SidebarColor.textSecondary)
-                : Theme.Color.textSecondary
-            color.setFill()
-            let radius = min(bounds.height, span.width) / 2
-            NSBezierPath(roundedRect: NSRect(x: span.x, y: 0, width: span.width, height: bounds.height), xRadius: radius, yRadius: radius).fill()
-        }
     }
 }
 

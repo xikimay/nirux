@@ -255,7 +255,7 @@ The server takes an archive of at most 24 MB (32 MiB in base64), and Cloudflare 
 
 ### Where the task stands
 
-While the server holds the task, its row says so before anything else, with a **Resume Here** button under it: "On Nirux Cloud", and what its Claude does there (working, needs you, idle, stopped), read from the server every 30 seconds. Its terminal is covered with the same, and Resume Here and Open Nirux Cloud: typing there would start a second copy. While a task moves, the row and the terminal say the step: packing, stopping Claude here, sending, asking for it back, what the server's Claude does meanwhile, bringing back the files, restarting Claude.
+While the server holds the task, its row says so before anything else, with a **Resume Here** button at its right: "On Nirux Cloud", and what its Claude does there (working, needs you, idle, stopped), read from the server every 30 seconds. Its terminal is covered with the same, and Resume Here and Open Nirux Cloud: typing there would start a second copy. While a task moves, the row and the terminal say the step: packing, stopping Claude here, sending, asking for it back, what the server's Claude does meanwhile, bringing back the files, restarting Claude.
 
 On servers advertising `liveMac`, a status change, a handoff or a new wait also triggers a refresh over the existing HTTP API. The Mac listens on one read-only WebSocket per server for up to 16 tasks sent online. It uses its own Access service token over WSS, refuses redirects and picks up after the last journal entry read. Regular checks continue in the foreground and background, including for older servers and tasks beyond the limit. Removing the service token ends the subscription on the next check.
 

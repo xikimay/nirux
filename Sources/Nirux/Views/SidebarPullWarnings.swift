@@ -6,8 +6,6 @@ struct SidebarPullWarnings {
         let label: String
     }
 
-    private var seen = Set<String>()
-
     static func rows(_ tasks: [SessionPullRequests.Task], infos: [WorkspaceInfo], at date: Date) -> [Row] {
         let summaries = infos.compactMap(\.pullSummary)
         let listed = Set(summaries.flatMap(\.references))
@@ -24,20 +22,6 @@ struct SidebarPullWarnings {
             return issues[reference].map { Row(reference: reference, label: "\(reference) · \($0)") }
         }
     }
-
-    /// Without Product the first linked row left after folding carries the task's warning.
-    mutating func markFirst(_ info: WorkspaceInfo) -> WorkspaceInfo {
-        var row = info
-        for issue in info.pullSummary?.taskIssues ?? [] {
-            if let reference = issue.reference, seen.insert(reference).inserted { row.pullSummary?.otherIssue = issue }
-        }
-        return row
-    }
-
-    mutating func markFirst(_ row: SidebarView.PlanRow) -> SidebarView.PlanRow {
-        guard case .workspace(let info) = row else { return row }
-        return .workspace(markFirst(info))
-    }
 }
 
 extension SidebarView {
@@ -52,8 +36,8 @@ extension SidebarView {
     func pullWarningButton(_ warnings: [SidebarPullWarnings.Row]) -> SidebarButton? {
         guard let first = warnings.first else { return nil }
         let button = SidebarButton()
-        let title = warnings.count == 1 ? first.reference : String(warnings.count)
-        button.show(title + " !", color: Theme.SidebarColor.error,
+        let title = warnings.count == 1 ? first.label : "\(warnings.count) pull requests"
+        button.show(title, color: Theme.SidebarColor.error,
                     label: "Product pull requests, " + warnings.map(\.label).joined(separator: ", "))
         button.press = { [weak self, weak button] in
             guard let self, let button else { return }

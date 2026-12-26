@@ -858,45 +858,14 @@ final class LazyRestoreTests: XCTestCase {
         XCTAssertEqual(title(String(repeating: "a", count: 200))?.count, DeferredAgentLaunch.maxTitleLength)
     }
 
-    func testRowAndNoticeSayWhatTheColumnHolds() throws {
+    func testTheChipSaysWhatTheColumnHolds() {
         let agent = SidebarDeferredAgent(agent: .claude, summary: "claude session", columnID: UUID())
         let info = ColumnInfo(
             index: 1, processName: nil, abbreviatedCwd: nil, isFocused: false, isWebView: false, webTitle: nil,
             terminalTitle: nil, agentStatus: .idle, isEditor: false, editorFileName: nil, deferredAgent: agent
         )
-        XCTAssertEqual(SidebarColumnChip(info).text.string.replacingOccurrences(of: "\u{FFFC}", with: ""), "Resume")
+        XCTAssertEqual(SidebarColumnChip(info).text.string.replacingOccurrences(of: "\u{FFFC}", with: ""), "Paused")
         XCTAssertTrue(SidebarColumnChip(info).toolTip.hasPrefix("claude · paused"))
-        let workspace = WorkspaceInfo(
-            id: "ws", index: 2, title: "t", profileID: WorkspaceProfile.defaultID, isInactive: false, columnCount: 1,
-            focusedColumn: 0, gitBranch: nil, notification: nil, isActive: true, columns: [info], prInfo: nil,
-            diffStats: nil, purpose: nil, nextStep: nil, blocker: nil, phase: .active, lastSummary: nil,
-            lastActivityAt: nil
-        )
-        let card = SidebarWorkspaceCardRenderer(workspace: workspace, sidebarWidth: 260, yOffset: 800).render()
-        let regions = card.hitAreas.map(\.region)
-        let resume = regions.firstIndex {
-            if case .deferredAgentResume(2, 1, agent.columnID) = $0 { return true }
-            return false
-        }
-        let cardHit = regions.firstIndex {
-            if case .workspace(2) = $0 { return true }
-            return false
-        }
-        let icon = try XCTUnwrap(card.hitAreas.first { if case .column(2, 1) = $0.region { return true }; return false })
-        XCTAssertFalse(icon.frame.intersects(card.hitAreas[try XCTUnwrap(resume)].frame), "its icon focuses the column")
-        XCTAssertLessThan(try XCTUnwrap(resume), try XCTUnwrap(cardHit), "the button takes the click before its card")
-        XCTAssertEqual(Array(card.approvalButtons.keys), [SidebarHoverTarget.deferredResumeButtonKey(columnID: agent.columnID)])
-
-        let pressed = SidebarHitRegion.deferredAgentResume(workspaceIndex: 2, columnIndex: 1, columnID: agent.columnID)
-        let other = SidebarHitRegion.deferredAgentResume(workspaceIndex: 2, columnIndex: 1, columnID: UUID())
-        func click(_ released: SidebarHitRegion?) -> SidebarDeferredResumeClick? {
-            SidebarView.deferredResumeClick(SidebarButtonClick(
-                pressed: pressed, released: released, clickCount: 1, armedAtPress: true, armedAtRelease: true
-            ))
-        }
-        XCTAssertEqual(click(pressed), SidebarDeferredResumeClick(workspaceIndex: 2, columnIndex: 1, columnID: agent.columnID))
-        XCTAssertNil(click(other), "released on another column's button")
-        XCTAssertNil(click(.column(workspaceIndex: 2, columnIndex: 1)))
     }
 
     // MARK: - Around a waiting agent

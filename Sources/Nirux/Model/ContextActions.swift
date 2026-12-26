@@ -20,7 +20,7 @@ enum ContextOfferAction: Equatable {
     }
 }
 
-/// What a task past its budget offers on its card (`SidebarCardAction.budget`).
+/// What a task past its budget offers (`WorkspaceInfo.budgetChoices`).
 enum BudgetChoice: String, Hashable, Sendable, CaseIterable {
     /// Its budget no longer holds it for 7 days: no warning, no pause.
     case keepGoing
@@ -35,6 +35,15 @@ enum BudgetChoice: String, Hashable, Sendable, CaseIterable {
         case .keepGoing: "Continue"
         case .freshStart: "Fresh start"
         case .close: "Close…"
+        }
+    }
+
+    /// What it changes, under its title in a menu.
+    var detail: String? {
+        switch self {
+        case .keepGoing: "Lifts the limit for 7 days"
+        case .freshStart: "Also opens a new conversation with a handover"
+        case .close: nil
         }
     }
 

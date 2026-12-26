@@ -127,7 +127,7 @@ extension NiruxShellView {
                 actions.append(.compactAtTurnEnd(column: column.id))
             }
         }
-        for case .budget(let offer) in info?.cardActions ?? [] { actions += offer.choices.map { .budget($0) } }
+        actions += (info?.budgetChoices ?? []).map { .budget($0) }
         // As many as a popover row holds.
         return Array(actions.prefix(Self.burnActions))
     }

@@ -28,8 +28,7 @@ final class UsageDisplayTests: XCTestCase {
         XCTAssertEqual(UsageText.codexWindows(limits, now: now + 61).map(\.name), ["7d"])
     }
 
-    /// Under the column, never imposed: why, then Compact and Fresh start,
-    /// which arm like Allow / Deny and click only for that offer.
+    /// Never imposed: a link under the pointer, that opens its two choices; Compact alone where Nirux can't hand the work over.
     @MainActor func testAHeavyClaudeColumnOffersACompactionOrAFreshStart() throws {
         let offer = ContextOffer(reason: .heavy, contextTokens: 312_000, lastResponseAt: 100)
         var column = ColumnInfo(
@@ -46,38 +45,16 @@ final class UsageDisplayTests: XCTestCase {
             )
         }
         let info = card(column)
-        XCTAssertEqual(info.cardActions, [.contextOffer(columnIndex: 0, offer)])
+        XCTAssertEqual(info.choices.map(\.action), [ContextOffer.Choice.compact, .freshStart].map {
+            .context(columnIndex: 0, lastResponseAt: 100, $0)
+        })
         XCTAssertEqual(offer.text, "Each message rereads 312k")
         XCTAssertEqual(
             ContextOffer(reason: .cold, contextTokens: 160_000, lastResponseAt: 100).text, "Cache expired: 160k to write again"
         )
 
-        let result = SidebarWorkspaceCardRenderer(workspace: info, sidebarWidth: 260, yOffset: 800).render()
-        let keys = [ContextOffer.Choice.compact, .freshStart].map {
-            SidebarHoverTarget.contextOfferButtonKey(workspaceIndex: 0, columnIndex: 0, offer: offer, choice: $0)
-        }
-        XCTAssertEqual(Set(result.approvalButtons.keys), Set(keys))
-        XCTAssertEqual(800 - result.bottomY, SidebarExpandedMetrics.workspaceHeight(for: info, sidebarWidth: 260, now: Date()), accuracy: 0.5)
-
-        let compact = SidebarHitRegion.contextOffer(workspaceIndex: 0, columnIndex: 0, offer: offer, choice: .compact)
-        func click(_ released: SidebarHitRegion?, count: Int = 1) -> SidebarContextOfferClick? {
-            SidebarView.contextOfferClick(SidebarButtonClick(
-                pressed: compact, released: released, clickCount: count, armedAtPress: true, armedAtRelease: true
-            ))
-        }
-        XCTAssertEqual(click(compact), SidebarContextOfferClick(workspaceIndex: 0, columnIndex: 0, choice: .compact))
-        XCTAssertNil(click(.contextOffer(workspaceIndex: 0, columnIndex: 0, offer: offer, choice: .freshStart)), "released on the other")
-        var later = offer
-        later.lastResponseAt = 200
-        XCTAssertNil(click(.contextOffer(workspaceIndex: 0, columnIndex: 0, offer: later, choice: .compact)), "another response came")
-        XCTAssertNil(click(compact, count: 2))
-
-        // Where Nirux can't hand the work over: Compact alone.
         column.contextOffer = ContextOffer(reason: .heavy, contextTokens: 312_000, lastResponseAt: 100, choices: [.compact])
-        XCTAssertEqual(
-            Array(SidebarWorkspaceCardRenderer(workspace: card(column), sidebarWidth: 260, yOffset: 800).render().approvalButtons.keys),
-            [SidebarHoverTarget.contextOfferButtonKey(workspaceIndex: 0, columnIndex: 0, offer: column.contextOffer!, choice: .compact)]
-        )
+        XCTAssertEqual(card(column).choices.map(\.title), ["Compact"])
     }
 
     @MainActor func testAColumnIsAtRestOnlyAtItsPromptAskingNothing() throws {
@@ -218,7 +195,7 @@ final class UsageDisplayTests: XCTestCase {
         XCTAssertTrue(lines.contains("Past 280k of context: 98%"))
     }
 
-    @MainActor func testOnlyABlockingBudgetTakesTitleSpace() throws {
+    @MainActor func testOnlyASpentBudgetIsSaidOnTheRow() throws {
         func usage(subagents: Int) throws -> SidebarTaskUsage {
             let session = UsageSession(
                 key: UsageSessionKey(.claude, "s"), attribution: UsageAttribution(spaceID: "space", taskID: "task"), contextTokens: 90_000,
@@ -249,7 +226,8 @@ final class UsageDisplayTests: XCTestCase {
         XCTAssertEqual(title.frame.width, labels(under).first { $0.stringValue == "check-video" }?.frame.width)
         var blocked = capped
         blocked.budget = 1
-        XCTAssertTrue(labels(blocked).contains { $0.stringValue == "⚠︎ Budget" })
+        XCTAssertTrue(labels(blocked).contains { $0.stringValue == "Over budget" })
+        XCTAssertFalse(labels(capped).contains { $0.stringValue == "Over budget" })
     }
 
     func testARowSaysWhyItSpendsAndKeepsItsSharesInTheTooltip() throws {
@@ -285,59 +263,17 @@ final class UsageDisplayTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(SidebarTaskUsage(report, taskID: "task")).isOverBudget, "no budget")
     }
 
-    /// Past its budget, a task's card offers Continue, Fresh start (only
-    /// while its columns rest) and Close…; they arm like Allow / Deny and
-    /// click only for that task, budget and choice.
+    /// Past its budget, a task offers Continue, Fresh start (only while its columns rest) and Close…, and says what each changes.
     @MainActor func testATaskPastItsBudgetOffersAChoice() throws {
-        let offer = SidebarBudgetOffer(workspaceID: "ws", budget: 25_000_000, choices: BudgetChoice.allCases)
         let info = overBudgetTask([column(.idle)])
-        XCTAssertEqual(info.cardActions, [.budget(offer)])
-        let result = SidebarWorkspaceCardRenderer(workspace: info, sidebarWidth: 260, yOffset: 800).render()
-        XCTAssertEqual(Set(result.approvalButtons.keys), Set(BudgetChoice.allCases.map {
-            SidebarHoverTarget.budgetChoiceButtonKey(offer: offer, choice: $0)
-        }))
-        XCTAssertEqual(800 - result.bottomY, SidebarExpandedMetrics.workspaceHeight(for: info, sidebarWidth: 260, now: Date()), accuracy: 0.5)
-        XCTAssertEqual(overBudgetTask([column(.working)]).cardActions, [
-            .budget(SidebarBudgetOffer(workspaceID: "ws", budget: 25_000_000, choices: [.keepGoing, .close]))
-        ], "no Fresh start mid-turn")
-
-        let keepGoing = SidebarHitRegion.budgetChoice(workspaceIndex: 0, offer: offer, choice: .keepGoing)
-        func click(_ released: SidebarHitRegion?) -> SidebarBudgetClick? {
-            SidebarView.budgetChoiceClick(SidebarButtonClick(
-                pressed: keepGoing, released: released, clickCount: 1, armedAtPress: true, armedAtRelease: true
-            ))
-        }
-        XCTAssertEqual(click(keepGoing), SidebarBudgetClick(workspaceID: "ws", choice: .keepGoing))
-        XCTAssertNil(click(.budgetChoice(workspaceIndex: 0, offer: offer, choice: .close)), "released on another")
-        let other = SidebarBudgetOffer(workspaceID: "other", budget: 25_000_000, choices: BudgetChoice.allCases)
-        XCTAssertNil(click(.budgetChoice(workspaceIndex: 0, offer: other, choice: .keepGoing)), "another task's, at the same place")
-        XCTAssertNotEqual(
-            SidebarHoverTarget.budgetChoiceButtonKey(offer: offer, choice: .keepGoing),
-            SidebarHoverTarget.budgetChoiceButtonKey(offer: other, choice: .keepGoing),
-            "another task's row moved there: not armed"
-        )
+        let offer = try XCTUnwrap(info.offers(now: Date()).first)
+        XCTAssertEqual(offer.choices.map(\.action), BudgetChoice.allCases.map { .budget($0) })
+        XCTAssertEqual(offer.heading, "26M used in 7 days · 25M limit")
+        XCTAssertEqual(offer.choices.first?.detail, "Lifts the limit for 7 days")
+        XCTAssertEqual(overBudgetTask([column(.working)]).choices.map(\.action), [.budget(.keepGoing), .budget(.close)], "no Fresh start mid-turn")
         var unbudgeted = info
         unbudgeted.usage = SidebarTaskUsage(UsageReport(sessions: [overBudgetSession], now: now), taskID: "ws")
-        XCTAssertEqual(unbudgeted.cardActions, [], "no budget, no choice")
-    }
-
-    /// VoiceOver's press on a budget choice, once armed, hands the shell its
-    /// task's id and the choice.
-    @MainActor func testABudgetChoicePressReachesItsTask() throws {
-        let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 260, height: 800))
-        let window = NSWindow(contentRect: sidebar.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = sidebar
-        sidebar.isExpanded = true
-        sidebar.update(profiles: [], workspaces: [overBudgetTask([column(.idle)], isActive: true)])
-        var chosen: [String] = []
-        sidebar.onBudgetChoice = { chosen.append("\($0) \($1.rawValue)") }
-        let button = try XCTUnwrap(NiruxApp.pressTarget(label: BudgetChoice.keepGoing.accessibilityLabel, in: [window]))
-        XCTAssertFalse(button.accessibilityPerformPress(), "not armed yet")
-        let offer = SidebarBudgetOffer(workspaceID: "ws", budget: 25_000_000, choices: BudgetChoice.allCases)
-        waitUntil("armed") { sidebar.isApprovalButtonArmed(SidebarHoverTarget.budgetChoiceButtonKey(offer: offer, choice: .keepGoing)) }
-        XCTAssertTrue(button.accessibilityPerformPress())
-        XCTAssertEqual(chosen, ["ws keepGoing"])
+        XCTAssertEqual(unbudgeted.choices, [], "no budget, no choice")
     }
 
     /// Continue on the card outlives a relaunch; a task that never chose it

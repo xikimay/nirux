@@ -217,7 +217,6 @@ extension NiruxShellView {
             agentStatus: agentStatus,
             isEditor: col.isEditor,
             editorFileName: editorFile,
-            isPlanning: col.isPlanning(in: foregroundProcess),
             isProjectBoard: col.isProjectBoard,
             isBranchReview: col.isBranchReview,
             editorIsDirty: col.editorColumn?.isDirty ?? false,

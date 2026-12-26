@@ -2,8 +2,8 @@ import AppKit
 import XCTest
 @testable import Nirux
 
-/// How a stuck agent reads on its workspace card: the badge on its row, the
-/// Resume block under a failed turn, and the click that resumes it.
+/// How a stuck agent reads on its workspace card: the badge on its row, and
+/// Resume beside a failed turn.
 @MainActor
 final class StuckAgentSidebarTests: XCTestCase {
     private func column(
@@ -34,28 +34,9 @@ final class StuckAgentSidebarTests: XCTestCase {
         views.compactMap { ($0 as? NSTextField)?.stringValue }
     }
 
-    private struct ResumeRegion: Equatable {
-        let workspace: Int
-        let column: Int
-        let failedAt: TimeInterval
-    }
-
-    private func resumeRegions(_ hitAreas: [SidebarHitArea]) -> [ResumeRegion] {
-        hitAreas.compactMap {
-            if case let .agentResume(workspace, column, failedAt) = $0.region {
-                return ResumeRegion(workspace: workspace, column: column, failedAt: failedAt)
-            }
-            return nil
-        }
-    }
-
     /// The chip's words, without its icon.
     private func chipText(_ column: ColumnInfo) -> String {
         SidebarColumnChip(column).text.string.replacingOccurrences(of: "\u{FFFC}", with: "")
-    }
-
-    private func height(_ info: WorkspaceInfo) -> CGFloat {
-        SidebarExpandedMetrics.workspaceHeight(for: info, sidebarWidth: 260, now: Date())
     }
 
     func testChipSaysWhyTheAgentIsStuckWhateverItsStatus() {
@@ -79,49 +60,12 @@ final class StuckAgentSidebarTests: XCTestCase {
         )
     }
 
-    func testCardGrowsByTheResumeBlockOnly() {
-        let plain = height(workspace([column(nil)]))
-        let stopped = height(workspace([column(failed(.offered))]))
-        XCTAssertEqual(
-            stopped - plain,
-            SidebarExpandedMetrics.actionBlockHeight([
-                .resume(columnIndex: 1, kind: "rate_limit", detail: nil, failedAt: 1_005, resume: .offered)
-            ], width: 224, textWidth: 208)
-        )
-        let waiting = column(.waiting(.question(nil), duration: "12m"))
-        XCTAssertEqual(height(workspace([waiting])), plain)
-    }
-
     func testFailedTurnOffersResume() throws {
         let info = workspace([column(failed(.offered))])
         let result = SidebarWorkspaceCardRenderer(workspace: info, sidebarWidth: 260, yOffset: 800).render()
-
-        XCTAssertEqual(resumeRegions(result.hitAreas), [ResumeRegion(workspace: 2, column: 1, failedAt: 1_005)])
-        let error = try XCTUnwrap(result.views.compactMap { $0 as? NSTextField }.first { $0.stringValue.hasSuffix("rate_limit") })
-        XCTAssertEqual(error.toolTip, "rate_limit — API Error: 429", "the whole error, as the terminal showed it")
-        XCTAssertEqual(
-            Array(result.approvalButtons.keys),
-            [SidebarHoverTarget.resumeButtonKey(workspaceIndex: 2, columnIndex: 1, failedAt: 1_005)],
-            "armed and hovered like Allow / Deny"
-        )
-        let resumeHit = try XCTUnwrap(result.hitAreas.firstIndex {
-            if case .agentResume = $0.region { return true }
-            return false
-        })
-        let blockHit = try XCTUnwrap(result.hitAreas.firstIndex {
-            if case .actionBlock(2) = $0.region { return true }
-            return false
-        })
-        let workspaceHit = try XCTUnwrap(result.hitAreas.firstIndex {
-            if case .workspace = $0.region { return true }
-            return false
-        })
-        XCTAssertLessThan(resumeHit, blockHit)
-        XCTAssertLessThan(blockHit, workspaceHit, "the block swallows clicks meant for what was there")
-        XCTAssertEqual(
-            800 - result.bottomY, height(info), accuracy: 0.5,
-            "layout matches the metrics the scroll view is sized with"
-        )
+        XCTAssertEqual(result.offer, SidebarOfferClick(workspaceID: "ws", action: .resumeTurn(columnIndex: 1, failedAt: 1_005)))
+        let sentence = try XCTUnwrap(result.views.compactMap { $0 as? NSTextField }.first { $0.stringValue == "Stopped · API error" })
+        XCTAssertTrue(sentence.toolTip?.contains("rate_limit: API Error: 429") == true, "the whole error, as the terminal showed it")
     }
 
     func testNoResumeButtonUnlessOffered() {
@@ -132,44 +76,10 @@ final class StuckAgentSidebarTests: XCTestCase {
             (.unavailable, "Resume once claude is back at its prompt"),
             (.underLauncher, "Under a launcher: go on from the terminal")
         ] {
-            let result = SidebarWorkspaceCardRenderer(
-                workspace: workspace([column(failed(resume))]), sidebarWidth: 260, yOffset: 800
-            ).render()
-            XCTAssertTrue(resumeRegions(result.hitAreas).isEmpty, text)
-            XCTAssertTrue(result.approvalButtons.isEmpty, text)
-            XCTAssertTrue(labels(result.views).contains(text))
+            let info = workspace([column(failed(resume))])
+            XCTAssertEqual(info.choices, [], text)
+            XCTAssertEqual(info.rowSummary.status.text, "Stopped · API error · " + text)
         }
-    }
-
-    func testOnlyASingleClickReleasedOnTheSameResumeResumes() {
-        let resume = SidebarHitRegion.agentResume(workspaceIndex: 2, columnIndex: 1, failedAt: 1_005)
-        let laterFailure = SidebarHitRegion.agentResume(workspaceIndex: 2, columnIndex: 1, failedAt: 2_000)
-        func resumes(
-            _ released: SidebarHitRegion?, clicks: Int = 1, armedAtPress: Bool = true, armedAtRelease: Bool = true
-        ) -> Bool {
-            SidebarView.resumeClick(SidebarButtonClick(
-                pressed: resume, released: released, clickCount: clicks,
-                armedAtPress: armedAtPress, armedAtRelease: armedAtRelease
-            )) != nil
-        }
-        XCTAssertTrue(resumes(resume))
-        XCTAssertFalse(resumes(laterFailure), "a failure the button didn't show")
-        XCTAssertFalse(resumes(.actionBlock(workspaceIndex: 2)))
-        XCTAssertFalse(resumes(nil))
-        XCTAssertFalse(resumes(resume, clicks: 2))
-        XCTAssertFalse(resumes(resume, armedAtPress: false))
-        XCTAssertFalse(resumes(resume, armedAtRelease: false))
-        XCTAssertNil(SidebarView.approvalClickDecision(SidebarButtonClick(
-            pressed: resume, released: resume, clickCount: 1, armedAtPress: true, armedAtRelease: true
-        )), "Resume is no permission decision")
-        XCTAssertEqual(
-            SidebarView.armedButtonKey(for: resume),
-            SidebarHoverTarget.resumeButtonKey(workspaceIndex: 2, columnIndex: 1, failedAt: 1_005)
-        )
-        XCTAssertNotEqual(
-            SidebarView.armedButtonKey(for: resume), SidebarView.armedButtonKey(for: laterFailure),
-            "another failure's button at the same place arms again"
-        )
     }
 
     func testAgentExitOverlayOffersResumeAndDismiss() {

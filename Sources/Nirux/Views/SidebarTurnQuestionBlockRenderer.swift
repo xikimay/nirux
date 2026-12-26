@@ -64,7 +64,7 @@ enum SidebarQuestionText {
     static func choices(_ choices: [TurnEndChoice]) -> Items {
         items(choices.map { choice in
             (choice.marker ?? "•", NSAttributedString(string: AgentText.withoutMarks(choice.text), attributes: [
-                .font: Metrics.questionFont, .foregroundColor: Theme.SidebarColor.textSecondary,
+                .font: Metrics.questionFont, .foregroundColor: Theme.SidebarColor.textOnPane,
             ]))
         })
     }
@@ -83,7 +83,7 @@ enum SidebarQuestionText {
         let whole = items(numbered.map { option in
             let text = label(option.label)
             text.append(NSAttributedString(string: option.meaning, attributes: [
-                .font: Metrics.questionFont, .foregroundColor: Theme.SidebarColor.textSecondary,
+                .font: Metrics.questionFont, .foregroundColor: Theme.SidebarColor.textOnPane,
             ]))
             return (option.marker, text)
         })
@@ -92,7 +92,7 @@ enum SidebarQuestionText {
     }
 
     private static func items(_ items: [(marker: String, text: NSAttributedString)]) -> Items {
-        let marker: [NSAttributedString.Key: Any] = [.font: Metrics.questionFont, .foregroundColor: Theme.SidebarColor.textSecondary]
+        let marker: [NSAttributedString.Key: Any] = [.font: Metrics.questionFont, .foregroundColor: Theme.SidebarColor.textOnPane]
         let widest = items.map { ceil(($0.marker as NSString).size(withAttributes: marker).width) }.max() ?? 0
         let texts = items.map { item in
             let text = NSMutableAttributedString(string: item.marker + "\t", attributes: marker)
@@ -106,8 +106,8 @@ enum SidebarQuestionText {
 /// The block of a card whose Claude ended its turn on a question: the
 /// choices the message lists next to it, the question whole, then on a
 /// line of their own Reply…, and No and Yes when a plain yes or no answers
-/// it (macOS order, the yes last at the right edge). At the left of that
-/// line, a quiet Dismiss puts the question aside: it stays on the card
+/// it (macOS order, the yes last at the right edge). At their left, a
+/// quiet Dismiss puts the question aside: it stays on the card
 /// until answered otherwise, and not every turn that asks needs an answer.
 /// The buttons arm like Allow / Deny: "yes" can start a merge or a push.
 @MainActor
@@ -120,9 +120,38 @@ struct SidebarTurnQuestionBlockRenderer {
     let width: CGFloat
     let top: CGFloat
 
+    /// Their words and order: `RequestChoices`, as the inbox's.
+    private static func answerButtons(_ question: SidebarTurnQuestion) -> [(answer: SidebarTurnAnswer, button: SidebarBadgeView)] {
+        RequestChoices.turn(question).compactMap { choice in
+            guard case .turn(let answer) = choice.choice else { return nil }
+            let button = choice.role == .primary
+                ? SidebarActionButton.primary(choice.title, label: choice.accessibilityLabel)
+                : SidebarActionButton.secondary(choice.title, label: choice.accessibilityLabel)
+            button.frame.size = NSSize(width: max(button.fittingWidth, answer == .reply ? 0 : 38), height: SidebarExpandedMetrics.buttonHeight)
+            return (answer, button)
+        }
+    }
+
+    private static func dismissButton(_ question: SidebarTurnQuestion) -> SidebarBadgeView {
+        let choice = RequestChoices.dismiss(question)
+        let button = SidebarActionButton.quiet(choice.title, label: choice.accessibilityLabel)
+        button.toolTip = choice.toolTip
+        button.frame.size = NSSize(width: button.fittingWidth, height: SidebarExpandedMetrics.buttonHeight)
+        return button
+    }
+
+    /// The buttons' line, or two: Dismiss goes under the answers where a narrow row can't hold them all.
+    static func buttonsHeight(_ question: SidebarTurnQuestion, width: CGFloat) -> CGFloat {
+        let metrics = SidebarExpandedMetrics.self
+        let answers = answerButtons(question).reduce(0) { $0 + $1.button.frame.width + metrics.buttonGap }
+        return dismissButton(question).frame.width - metrics.buttonPaddingX + metrics.labelInset + answers <= width
+            ? metrics.buttonHeight : 2 * metrics.buttonHeight + metrics.buttonGap
+    }
+
     func render() -> SidebarApprovalBlockRenderer.Result {
         let metrics = SidebarExpandedMetrics.self
-        let height = metrics.turnQuestionBlockHeight(for: question, width: width)
+        let bottom = top - metrics.turnQuestionBlockHeight(for: question, width: width)
+        let buttonsHeight = Self.buttonsHeight(question, width: width)
         var views: [NSView] = []
         var hitAreas: [SidebarHitArea] = []
         var buttons: [String: SidebarBadgeView] = [:]
@@ -139,17 +168,9 @@ struct SidebarTurnQuestionBlockRenderer {
         asked.setAccessibilityLabel("Claude asks: \(question.text)")
         views.append(asked)
 
-        // Their words and order: `RequestChoices`, as the inbox's.
-        let answers: [(SidebarTurnAnswer, SidebarBadgeView)] = RequestChoices.turn(question).compactMap { choice in
-            guard case .turn(let answer) = choice.choice else { return nil }
-            return (answer, choice.role == .primary
-                ? SidebarActionButton.primary(choice.title, label: choice.accessibilityLabel)
-                : SidebarActionButton.secondary(choice.title, label: choice.accessibilityLabel))
-        }
         var right = x + width
-        for (answer, button) in answers.reversed() {
-            let buttonWidth = max(button.fittingWidth, answer == .reply ? 0 : 44)
-            button.frame = NSRect(x: right - buttonWidth, y: top - height, width: buttonWidth, height: metrics.buttonHeight)
+        for (answer, button) in Self.answerButtons(question).reversed() {
+            button.frame.origin = NSPoint(x: right - button.frame.width, y: bottom + buttonsHeight - metrics.buttonHeight)
             right = button.frame.minX - metrics.buttonGap
             views.append(button)
             let region = SidebarHitRegion.turnAnswer(
@@ -159,12 +180,8 @@ struct SidebarTurnQuestionBlockRenderer {
             hitAreas.append(SidebarHitArea(frame: button.frame.insetBy(dx: -3, dy: -3), region: region))
         }
         // Its word starts where the question's lines do.
-        let dismissChoice = RequestChoices.dismiss(question)
-        let dismiss = SidebarActionButton.quiet(dismissChoice.title, label: dismissChoice.accessibilityLabel)
-        dismiss.toolTip = dismissChoice.toolTip
-        dismiss.frame = NSRect(
-            x: x + 2 - metrics.buttonPaddingX, y: top - height, width: dismiss.fittingWidth, height: metrics.buttonHeight
-        )
+        let dismiss = Self.dismissButton(question)
+        dismiss.frame.origin = NSPoint(x: x + metrics.labelInset - metrics.buttonPaddingX, y: bottom)
         views.append(dismiss)
         let region = SidebarHitRegion.turnAnswer(
             workspaceIndex: workspaceIndex, columnIndex: columnIndex, question: question, answer: .dismiss
@@ -173,8 +190,8 @@ struct SidebarTurnQuestionBlockRenderer {
         hitAreas.append(SidebarHitArea(frame: dismiss.frame.insetBy(dx: 0, dy: -3), region: region))
         // Between the buttons a click does nothing. On the question and its
         // choices it is the row's: it selects the task, as on any line.
-        let buttonsLine = NSRect(x: x, y: top - height - 3, width: width, height: metrics.buttonHeight + 6)
-        hitAreas.append(SidebarHitArea(frame: buttonsLine, region: .actionBlock(workspaceIndex: workspaceIndex)))
+        let buttonsArea = NSRect(x: x, y: bottom - 3, width: width, height: buttonsHeight + 6)
+        hitAreas.append(SidebarHitArea(frame: buttonsArea, region: .actionBlock(workspaceIndex: workspaceIndex)))
         return SidebarApprovalBlockRenderer.Result(views: views, hitAreas: hitAreas, buttons: buttons)
     }
 }
@@ -220,7 +237,7 @@ struct SidebarDialogBlockRenderer {
         }
         y -= metrics.actionRowGap
         let hint = NSTextField.sidebarLine(NSAttributedString(string: layout.hint, attributes: [
-            .font: Theme.Font.caption, .foregroundColor: Theme.SidebarColor.textSecondary,
+            .font: Theme.Font.caption, .foregroundColor: Theme.SidebarColor.textOnPane,
         ]))
         hint.frame = NSRect(x: x, y: y - metrics.actionLineHeight - 1, width: width, height: metrics.actionLineHeight + 2)
         views.append(hint)

@@ -1,9 +1,9 @@
 import AppKit
 
-/// The block under a Mission question that waits on the user, when its
-/// child recommends an answer: the recommendation under its heading (what
-/// the child needs, for an access question), then Reply…, and Accept when
-/// the user may send the recommendation as the answer. Both arm like
+/// The block of a Mission question that waits on the user: the question,
+/// what its child recommends under a heading (what it needs, for an access
+/// question), then Reply…, and Accept when the user may send the
+/// recommendation as the answer. Both arm like
 /// Allow / Deny: Accept answers for the user.
 @MainActor
 struct SidebarMissionRecommendationBlockRenderer {
@@ -22,7 +22,7 @@ struct SidebarMissionRecommendationBlockRenderer {
     /// "Recommended  <text>": the heading grey, the text as a question's.
     static func text(_ question: SidebarMissionQuestion) -> NSAttributedString {
         let text = NSMutableAttributedString(string: question.recommendationTitle, attributes: [
-            .font: Metrics.questionFont, .foregroundColor: Theme.SidebarColor.textSecondary,
+            .font: Metrics.questionFont, .foregroundColor: Theme.SidebarColor.textOnPane,
         ])
         text.append(SidebarColumnChip.spacer(6))
         text.append(NSAttributedString(string: question.recommendation ?? "", attributes: [
@@ -36,7 +36,8 @@ struct SidebarMissionRecommendationBlockRenderer {
     }
 
     static func height(of question: SidebarMissionQuestion, width: CGFloat) -> CGFloat {
-        textHeight(question, width: width) + Metrics.actionRowGap + Metrics.buttonHeight
+        let recommended = question.recommendation == nil ? 0 : textHeight(question, width: width) + Metrics.actionRowGap
+        return SidebarQuestionText.questionHeight(question.text, width: width) + Metrics.actionRowGap + recommended + Metrics.buttonHeight
     }
 
     /// Reply…, then Accept at the right edge when there is one and the
@@ -52,12 +53,18 @@ struct SidebarMissionRecommendationBlockRenderer {
 
     func render() -> SidebarApprovalBlockRenderer.Result {
         let height = Self.height(of: question, width: width)
-        let label = SidebarWrappedText.label(Self.text(question), lineHeight: Metrics.questionLineHeight, maxLines: Self.maxLines)
-        let textHeight = Self.textHeight(question, width: width)
-        label.frame = NSRect(x: x, y: top - textHeight, width: width, height: textHeight)
-        label.toolTip = question.recommendationLine
-        label.setAccessibilityLabel(question.recommendationLine)
-        var views: [NSView] = [label]
+        let asked = SidebarQuestionText.questionLabel(question.text)
+        let askedHeight = SidebarQuestionText.questionHeight(question.text, width: width)
+        asked.frame = NSRect(x: x, y: top - askedHeight, width: width, height: askedHeight)
+        var views: [NSView] = [asked]
+        if question.recommendation != nil {
+            let label = SidebarWrappedText.label(Self.text(question), lineHeight: Metrics.questionLineHeight, maxLines: Self.maxLines)
+            let textHeight = Self.textHeight(question, width: width)
+            label.frame = NSRect(x: x, y: asked.frame.minY - Metrics.actionRowGap - textHeight, width: width, height: textHeight)
+            label.toolTip = question.recommendationLine
+            label.setAccessibilityLabel(question.recommendationLine)
+            views.append(label)
+        }
         var hitAreas: [SidebarHitArea] = []
         var buttons: [String: SidebarBadgeView] = [:]
         var right = x + width

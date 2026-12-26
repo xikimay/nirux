@@ -248,36 +248,30 @@ final class PermissionApprovalSidebarTests: XCTestCase {
 
     func testRequestTextWrapsIntoExactLines() {
         let text = String(repeating: "abcdefgh", count: 20)
-        let lines = SidebarExpandedMetrics.approvalLines(text)
-        let perLine = SidebarExpandedMetrics.approvalCharactersPerLine
+        let lines = SidebarExpandedMetrics.approvalLines(text, width: 226)
         XCTAssertEqual(lines.joined(), text)
-        XCTAssertEqual(lines.count, (text.count + perLine - 1) / perLine)
-        XCTAssertTrue(lines.dropLast().allSatisfy { $0.count == SidebarExpandedMetrics.approvalCharactersPerLine })
-        XCTAssertEqual(SidebarExpandedMetrics.approvalLines("ls"), ["ls"])
+        XCTAssertEqual(lines.dropLast().map(\.count), [28, 28, 28, 28, 28])
+        XCTAssertEqual(SidebarExpandedMetrics.approvalLines("ls", width: 226), ["ls"])
     }
 
-    /// Every character of a full line fits the request's box: nothing is
-    /// clipped.
-    func testFullLineFitsTheExpandedSidebar() {
-        let metrics = SidebarExpandedMetrics.self
-        let line = String(repeating: "W", count: metrics.approvalCharactersPerLine)
-        let width = (line as NSString).size(withAttributes: [.font: metrics.approvalFont]).width
-        let card = 260 - (metrics.workspaceInsetX + metrics.cardPaddingX) * 2
-        XCTAssertLessThanOrEqual(width, card - metrics.approvalBoxPaddingX * 2)
+    /// Every character of a full line fits the request's box, as wide as
+    /// the sidebar lets it be: nothing is clipped.
+    func testAFullLineFitsItsBox() throws {
+        let text = try XCTUnwrap(approval(String(repeating: "W", count: 90)))
+        for width in [240, 260, 360] as [CGFloat] {
+            let views = SidebarWorkspaceCardRenderer(workspace: workspace([column(text)]), sidebarWidth: width, yOffset: 800).render().views
+            let label = try XCTUnwrap(views.compactMap { $0 as? NSTextField }.first { $0.stringValue.hasPrefix("WWW") })
+            XCTAssertLessThanOrEqual(label.fittingSize.width, label.frame.width, "\(width)")
+        }
     }
 
     func testCardGrowsByTheApprovalBlock() throws {
-        let block = try XCTUnwrap(approval(String(repeating: "x", count: 40)))
-        let plain = SidebarExpandedMetrics.workspaceHeight(for: workspace([column(nil)]), sidebarWidth: 260, now: Date())
-        let held = SidebarExpandedMetrics.workspaceHeight(for: workspace([column(block)]), sidebarWidth: 260, now: Date())
-        XCTAssertEqual(
-            held - plain,
-            SidebarExpandedMetrics.actionBlockHeight([.approval(columnIndex: 1, agent: "claude", block)], width: 224, textWidth: 208)
-        )
-        XCTAssertGreaterThan(
-            SidebarExpandedMetrics.approvalBlockHeight(for: block),
-            SidebarExpandedMetrics.approvalBlockHeight(for: try XCTUnwrap(approval("ls")))
-        )
+        func height(_ request: SidebarPermissionApproval?) -> CGFloat {
+            SidebarExpandedMetrics.workspaceHeight(for: workspace([column(request)]), sidebarWidth: 260, now: Date())
+        }
+        let short = try XCTUnwrap(approval("ls"))
+        XCTAssertGreaterThan(height(short), height(nil))
+        XCTAssertEqual(height(approval(String(repeating: "x", count: 40))) - height(short), SidebarExpandedMetrics.approvalLineHeight)
     }
 
     private struct DecisionRegion: Equatable {
@@ -310,11 +304,9 @@ final class PermissionApprovalSidebarTests: XCTestCase {
             DecisionRegion(workspace: 2, column: 1, requestID: requestID, behavior: .deny),
             DecisionRegion(workspace: 2, column: 1, requestID: requestID, behavior: .allow)
         ], "macOS order: Allow last")
-        XCTAssertTrue(labels(result.views).contains { $0.hasSuffix("claude wants to run") }, "who asks")
+        XCTAssertTrue(labels(result.views).contains("Needs you · claude wants to run"), "who asks")
         XCTAssertTrue(
-            labels(result.views).contains(
-                SidebarApprovalBlockRenderer.attributedLines(SidebarExpandedMetrics.approvalLines(text)).string
-            ),
+            labels(result.views).contains { $0.replacingOccurrences(of: "\n", with: "").replacingOccurrences(of: "\u{2423}", with: " ") == text },
             "the whole request, split only into lines"
         )
         // The rest of the block swallows clicks meant for what was there.
@@ -375,7 +367,7 @@ final class PermissionApprovalSidebarTests: XCTestCase {
     /// must not read as `old-js*`.
     func testSpacesAtLineBreaksStayVisible() {
         let text = "rm -rf ./dist/assets/old-js *"
-        let lines = SidebarExpandedMetrics.approvalLines(text)
+        let lines = SidebarExpandedMetrics.approvalLines(text, width: 226)
         XCTAssertEqual(lines, ["rm -rf ./dist/assets/old-js ", "*"])
         let shown = SidebarApprovalBlockRenderer.attributedLines(lines).string
         XCTAssertEqual(shown, "rm -rf ./dist/assets/old-js\u{2423}\n*")
@@ -385,7 +377,9 @@ final class PermissionApprovalSidebarTests: XCTestCase {
         let inner = SidebarApprovalBlockRenderer.attributedLines(["a b"]).string
         XCTAssertEqual(inner, "a b", "spaces inside a line stay plain")
         XCTAssertEqual(
-            SidebarApprovalBlockRenderer.attributedLines(SidebarExpandedMetrics.approvalLines("x" + String(repeating: "y", count: 26) + " z")).string,
+            SidebarApprovalBlockRenderer.attributedLines(
+                SidebarExpandedMetrics.approvalLines("x" + String(repeating: "y", count: 26) + " z", width: 226)
+            ).string,
             "x" + String(repeating: "y", count: 26) + "\u{2423}\nz"
         )
     }
@@ -460,28 +454,18 @@ final class PermissionApprovalSidebarTests: XCTestCase {
         XCTAssertEqual(decision?.columnIndex, 3)
     }
 
-    /// VoiceOver's press on Allow, Deny or a paused agent's Resume, found
-    /// as an assistive app finds it, acts as a single click on it does: not
-    /// before it is armed.
+    /// VoiceOver's press on Allow or Deny, found as an assistive app finds
+    /// it, acts as a single click on it does: not before it is armed.
     func testAVoiceOverPressActsAsAClick() throws {
         let block = try XCTUnwrap(approval("git push"))
-        let agent = SidebarDeferredAgent(agent: .claude, summary: "claude session", columnID: UUID())
-        let paused = ColumnInfo(
-            index: 0, processName: nil, abbreviatedCwd: nil, isFocused: false, isWebView: false, webTitle: nil,
-            terminalTitle: nil, agentStatus: .idle, isEditor: false, editorFileName: nil, deferredAgent: agent
-        )
         let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 260, height: 800))
         let window = NSWindow(contentRect: sidebar.frame, styleMask: [.borderless], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         window.contentView = sidebar
         sidebar.isExpanded = true
-        // Its columns' chips, Resume among them, show on the task on screen.
-        sidebar.update(profiles: [], workspaces: [workspace([paused, column(block)], isActive: true)])
+        sidebar.update(profiles: [], workspaces: [workspace([column(block)], isActive: true)])
         var decisions: [DecisionRegion] = []
         sidebar.onPermissionDecision = { decisions.append(DecisionRegion(workspace: $0, column: $1, requestID: $2, behavior: $3)) }
-        var resumed: [[AnyHashable]] = []
-        sidebar.onDeferredAgentResume = { resumed.append([$0, $1, $2]) }
-        let resume = try XCTUnwrap(NiruxApp.pressTarget(label: "Resume claude here", in: [window]))
         func button(_ behavior: PermissionApproval.Behavior) throws -> NSAccessibilityProtocol {
             let choice = try XCTUnwrap(RequestChoices.permission(block).first {
                 if case .permission(behavior) = $0.choice { true } else { false }
@@ -490,16 +474,11 @@ final class PermissionApprovalSidebarTests: XCTestCase {
         }
 
         XCTAssertFalse(try button(.allow).accessibilityPerformPress(), "not armed yet")
-        XCTAssertFalse(resume.accessibilityPerformPress())
         XCTAssertEqual(decisions, [])
-        XCTAssertEqual(resumed, [])
         let keys = [PermissionApproval.Behavior.allow, .deny].map { SidebarHoverTarget.approvalButtonKey(requestID: requestID, behavior: $0) }
-            + [SidebarHoverTarget.deferredResumeButtonKey(columnID: agent.columnID)]
         waitUntil("armed") { keys.allSatisfy { sidebar.isApprovalButtonArmed($0) } }
         XCTAssertTrue(try button(.allow).accessibilityPerformPress())
         XCTAssertTrue(try button(.deny).accessibilityPerformPress())
-        XCTAssertTrue(resume.accessibilityPerformPress())
-        XCTAssertEqual(resumed, [[2, 0, agent.columnID]])
         XCTAssertEqual(decisions, [
             DecisionRegion(workspace: 2, column: 1, requestID: requestID, behavior: .allow),
             DecisionRegion(workspace: 2, column: 1, requestID: requestID, behavior: .deny)

@@ -57,10 +57,10 @@ extension SidebarView {
 
         // The space's Lead, then its residents, go above the Tasks header
         // (docs/design/spaces.md).
-        var leadInfos = self.leadInfos
+        let leadInfos = self.leadInfos
         let sleepers = groupedSleepers
         groupedSleeperIDs = Set(sleepers.map(\.id))
-        var residentInfos = self.residentInfos.filter { !groupedSleeperIDs.contains($0.id) }
+        let residentInfos = self.residentInfos.filter { !groupedSleeperIDs.contains($0.id) }
         var planned = planRows(activeTaskInfos, leadRow: !leadInfos.isEmpty)
         let finished = Self.finishedSplit(planned.tasks, isUnfolded: showsFinished)
         planned.tasks = finished.kept
@@ -68,21 +68,12 @@ extension SidebarView {
         let finishedCount = finishedIDs.count
         let holdingWork = finished.finished.count { row in if case .workspace(let info) = row { info.workLeft != nil } else { false } }
         if finishedCount == 0 { showsFinished = false }
-        var shownFinished = showsFinished ? finished.finished : []
+        let shownFinished = showsFinished ? finished.finished : []
         inFeatureIDs = planned.inFeature
         let inactiveInfos = displayedWorkspaceInfos.filter { $0.isInactive }
-        var listedInactiveInfos = inactiveInfos.filter(listsWorkspace)
+        let listedInactiveInfos = inactiveInfos.filter(listsWorkspace)
         let activeProfile = lastProfiles.first(where: { $0.isActive })
         let hasProduct = onOpenProduct != nil && activeProfile != nil
-        if !hasProduct {
-            var fallback = SidebarPullWarnings()
-            leadInfos = leadInfos.map { fallback.markFirst($0) }
-            residentInfos = residentInfos.map { fallback.markFirst($0) }
-            planned.tasks = planned.tasks.map { fallback.markFirst($0) }
-            planned.plan = planned.plan.map { fallback.markFirst($0) }
-            shownFinished = shownFinished.map { fallback.markFirst($0) }
-            listedInactiveInfos = listedInactiveInfos.map { fallback.markFirst($0) }
-        }
         let catchUpHeight = catchUp.map { SidebarCatchUpCardRenderer.height(of: $0) + SidebarCatchUpCardRenderer.Metrics.gapBelow } ?? 0
         // At the width the clip shows for the list's height.
         let fitted = contentScrollView.documentWidth(frameSize: listFrame.size) { width in
@@ -361,7 +352,7 @@ extension SidebarView {
         hitAreas.removeAll()
         cardHoverViews.removeAll()
         menuBadgeViews.removeAll()
-        trailingLabels.removeAll()
+        rowHovers.removeAll()
         characterViews.removeAll()
         columnHoverViews.removeAll()
         approvalButtonViews.removeAll()
@@ -985,13 +976,13 @@ extension SidebarView {
         now.timeIntervalSince1970 - timestamp < 60 ? "now" : relativeAge(since: timestamp, now: now)
     }
 
-    /// Compact relative timestamp ("42s", "12m", "1h05", "3d"). Pure —
+    /// Compact relative timestamp ("42s", "12m", "5h", "3d"). Pure —
     /// nonisolated so tests (and any future non-view caller) can use it.
     nonisolated static func relativeAge(since timestamp: TimeInterval, now: Date = Date()) -> String {
         let seconds = max(0, Int(now.timeIntervalSince1970 - timestamp))
         if seconds < 60 { return "\(seconds)s" }
         if seconds < 3600 { return "\(seconds / 60)m" }
-        if seconds < 86400 { return "\(seconds / 3600)h\(String(format: "%02d", (seconds % 3600) / 60))" }
+        if seconds < 86400 { return "\(seconds / 3600)h" }
         return "\(seconds / 86400)d"
     }
 
@@ -1024,11 +1015,6 @@ extension SidebarView {
                 now: now,
                 date: date,
                 onOpenPulls: { [weak self, id = workspace.id] in self?.openSessionPulls(id) },
-                onToggleBlock: { [weak self, id = workspace.id] in self?.toggleBlock(id) },
-                onOpenTask: { [weak self, id = workspace.id] in
-                    guard let self, let index = lastInfos.first(where: { $0.id == id })?.index else { return }
-                    onWorkspaceClicked?(index)
-                },
                 onCheckStep: { [weak self] in self?.onCheckPlanLine?($0) }
             ).render()
             result.views.forEach(addExpandedView)
@@ -1036,7 +1022,7 @@ extension SidebarView {
         if let key { builtCards[workspace.id] = BuiltCard(key: key, top: yOffset, result: result) }
         hitAreas.append(contentsOf: result.hitAreas)
         cardHoverViews[workspace.index] = result.cardHoverView
-        trailingLabels[workspace.index] = result.trailingLabel
+        rowHovers[workspace.index] = result.hover
         characterViews[workspace.id] = result.character
         if let badge = result.menuBadge {
             menuBadgeViews[workspace.index] = badge
@@ -1119,7 +1105,7 @@ extension SidebarWorkspaceCardRenderResult {
             hitAreas: hitAreas.map { SidebarHitArea(frame: $0.frame.offsetBy(dx: 0, dy: dy), region: $0.region) },
             cardHoverView: cardHoverView,
             menuBadge: menuBadge,
-            trailingLabel: trailingLabel,
+            hover: hover,
             character: character,
             columnHoverViews: columnHoverViews,
             approvalButtons: approvalButtons

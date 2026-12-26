@@ -133,6 +133,7 @@ final class CloudStartsFlowTests: XCTestCase {
             try share(space.id, false)
             box.performClick(nil)
             sync(harness, until: "the withdrawal, with no task shown") { cloud.offers.last?["on"] as? Bool == false }
+            sync(harness, until: "nothing left to say there") { harness.shell.cloudJournalCenter.starts[self.server]?.pending == false }
             XCTAssertFalse(harness.shell.needsCloudStarts)
 
             box.performClick(nil)

@@ -750,16 +750,6 @@ final class SidebarPlanTests: XCTestCase {
         XCTAssertEqual(dots, [[.forUser, .resting, .open, .forUser, .failed]])
     }
 
-    /// Any count of steps fits the bar: the gap narrows, then goes.
-    func testTheBarFitsAnyCountOfSteps() throws {
-        let three = SidebarSegmentBar.spans(count: 3, width: 30)
-        XCTAssertEqual(three[1].x - (three[0].x + three[0].width), SidebarSegmentBar.gap, accuracy: 0.001)
-        let many = SidebarSegmentBar.spans(count: 40, width: SidebarSegmentBar.maxWidth)
-        XCTAssertTrue(many.allSatisfy { $0.width > 0 })
-        let last = try XCTUnwrap(many.last)
-        XCTAssertLessThanOrEqual(last.x + last.width, SidebarSegmentBar.maxWidth + 0.001)
-    }
-
     /// A planned session is a line, its title and Start, which hands the shell its id; VoiceOver says what it waits for
     /// while that line is unchecked.
     func testAPlannedSessionSaysWhatItWaitsForThenStarts() throws {
@@ -973,10 +963,9 @@ final class SidebarPlanTests: XCTestCase {
         XCTAssertEqual(labels(sidebar).map(\.text), before)
     }
 
-    /// In the plan's list, a task's row is one line, its sub-tasks' too, with its steps' bar in the time's place; it
-    /// opens on screen, once it says something in amber, or with something under its line. A planned session is a line
-    /// as tall: VoiceOver still says what it waits for.
-    func testThePlansTasksAndPlannedSessionsTakeOneLine() throws {
+    /// A task at rest is one line, a feature's, a sub-task's or another; it grows on screen, or once it says something.
+    /// A planned session is a line as tall: VoiceOver still says what it waits for.
+    func testTasksAtRestAndPlannedSessionsTakeOneLine() throws {
         var plan = try plan()
         try plan.add(Plan.Line(id: "s2", kind: .session, title: "Last", by: .lead, at: 1, workspaceID: "last"), to: .under("f1"))
         try plan.add(Plan.Line(id: "a", kind: .step, title: "Reproduce", by: .agent, at: 1), to: .under("s2"))
@@ -993,18 +982,15 @@ final class SidebarPlanTests: XCTestCase {
                 return info
             })
         }
-        func frame(_ id: String) -> NSRect? {
+        func height(_ id: String) -> CGFloat? {
             (sidebar.builtPlanRows + sidebar.builtTaskRows).first { built in
                 if case .workspace(let info) = built.row { info.id == id } else { false }
-            }?.frame
+            }?.frame.height
         }
-        func height(_ id: String) -> CGFloat? { frame(id)?.height }
         let oneLine = SidebarExpandedMetrics.compactRowHeight
         show(rows)
         XCTAssertEqual(height("fonts"), oneLine, "a feature's sub-task")
         XCTAssertEqual(height("last"), oneLine, "a feature's task at its agent's step")
-        let last = try XCTUnwrap(frame("last"))
-        XCTAssertTrue(sidebar.contentDocumentView.subviews.contains { $0 is SidebarSegmentBar && last.contains($0.frame) }, "with its steps' bar")
         let spoken = sidebar.contentDocumentView.subviews.compactMap { $0.accessibilityLabel() }
         XCTAssertTrue(spoken.contains("Last, Next · Reproduce"), "its title says its line")
         XCTAssertGreaterThan(try XCTUnwrap(height("export")), oneLine, "asking the user")
@@ -1021,10 +1007,6 @@ final class SidebarPlanTests: XCTestCase {
         handedBack[4].followUp = .stopped("checks keep failing")
         show(handedBack)
         XCTAssertGreaterThan(try XCTUnwrap(height("last")), oneLine, "its follow-up hands it to the user")
-        var offered = rows
-        offered[4].frontPill = "Unsaved draft"
-        show(offered)
-        XCTAssertGreaterThan(try XCTUnwrap(height("last")), oneLine, "something under its line")
         func agent(_ status: AgentStatus) -> ColumnInfo {
             ColumnInfo(
                 index: 0, processName: "claude", abbreviatedCwd: "~/app", isFocused: false, isWebView: false, webTitle: nil,
@@ -1065,7 +1047,6 @@ final class SidebarPlanTests: XCTestCase {
         idle.planSteps = [steps[0], steps[2]]
         XCTAssertEqual(idle.rowSummary.status, SidebarStatusLine(text: "Needs you · Check the render", tone: .needsYou))
         XCTAssertEqual(idle.rowSummary.mark, .needsYou)
-        XCTAssertTrue(idle.rowSummary(includesNextStep: false).isPlanStep, "a full row says its step too")
         XCTAssertTrue(idle.asksUser, "the fold, the rail and the archived list keep it")
         var merged = row("checkout", index: 1, pr: PRInfo(number: 7, state: .merged, isDraft: false, ciStatus: nil, checks: [], reviewDecision: nil,
                                                           mergeable: nil, url: "u", additions: nil, deletions: nil, changedFiles: nil))
@@ -1085,15 +1066,13 @@ final class SidebarPlanTests: XCTestCase {
         )
         working.planSteps = [steps[2]]
         XCTAssertEqual(working.rowSummary.status.text, "Working", "the user's step isn't the agent's")
-        XCTAssertGreaterThan(SidebarCardLayout(workspace: working, sidebarWidth: 300, now: Date()).segmentsWidth, 0, "the bar stays while it works")
+        working.planSteps = steps
+        XCTAssertEqual(working.rowSummary.status.text, "Fix the height · 2/3")
+        XCTAssertEqual(working.rowSummary.statusAlone, "Working · Fix the height · 2/3", "off the rows, that it works")
+        working.planSteps = [steps[1], steps[0]]
+        XCTAssertEqual(working.rowSummary.status.text, "Fix the height · 1/2", "its own place, a later step already done")
         working.planSteps = [steps[1]]
-        XCTAssertEqual(working.rowSummary.status.text, "Fix the height")
-        XCTAssertEqual(working.rowSummary.statusAlone, "Working · Fix the height", "where no bar shows")
-        working.planSteps = [SidebarPlanStep(title: "Cut the images at the bottom of each page so none spills over", isDone: false, isForUser: false)]
-        let long = SidebarCardLayout(workspace: working, sidebarWidth: 244, now: Date())
-        XCTAssertGreaterThan(long.segmentsWidth, 0)
-        XCTAssertFalse(long.statusBelowStep, "a long step keeps the bar beside the badge, as on its neighbours")
-
+        XCTAssertEqual(working.rowSummary.status.text, "Fix the height", "a step alone has no rank")
         var plan = Plan()
         try plan.add(Plan.Line(id: "s1", kind: .session, title: "Checkout", by: .lead, at: 1, workspaceID: "checkout"), to: .top)
         try plan.add(Plan.Line(id: "a", kind: .step, title: "Reproduce", by: .agent, at: 1), to: .under("s1"))

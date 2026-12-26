@@ -332,7 +332,7 @@ final class CatchUpTests: XCTestCase {
         XCTAssertEqual(asks.text, "Needs you · Merge #41 now?")
         let broken = SidebarCatchUp.row(for: info(.apiError(kind: nil, detail: nil), status: .needsAttention))
         XCTAssertEqual(broken.kind, .broken)
-        XCTAssertEqual(broken.text, "Stopped on an API error")
+        XCTAssertEqual(broken.text, "Stopped · API error")
         let working = SidebarCatchUp.row(for: info(nil, status: .working, line: "fix pushed"))
         XCTAssertEqual(working.kind, .working)
         XCTAssertEqual(working.text, "Working", "not the former turn's line")

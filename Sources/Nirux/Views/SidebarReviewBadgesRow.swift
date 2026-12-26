@@ -1,28 +1,17 @@
 import AppKit
 
-/// The selected card's review passes: `CR ✓  PM ✓  CS ·  ADV ·`. Green ran
-/// on HEAD, grey ran on an earlier commit, a dot never ran.
+/// The open row's review passes: `CR ✓  PM ↻  CS ·  ADV ·`. A check ran
+/// on HEAD, an arrow on an earlier commit, a dot never ran.
 @MainActor
 enum SidebarReviewBadgesRow {
-    static func label(_ badges: ReviewBadges, x: CGFloat, width: CGFloat, top: CGFloat, now: Date) -> NSTextField {
-        let label = NSTextField.sidebarLine(attributedText(badges))
-        label.toolTip = toolTip(badges, now: now)
-        label.frame = NSRect(
-            x: x,
-            y: top - SidebarExpandedMetrics.actionLineHeight,
-            width: width,
-            height: SidebarExpandedMetrics.actionLineHeight
-        )
-        return label
-    }
-
-    private static func attributedText(_ badges: ReviewBadges) -> NSAttributedString {
+    static func text(_ badges: ReviewBadges) -> NSAttributedString {
         let font = Theme.Font.caption
         let text = NSMutableAttributedString()
         for pass in ReviewPass.allCases {
             if text.length > 0 { text.append(NSAttributedString(string: "  ", attributes: [.font: font])) }
-            let mark = badges.runs[pass] == nil ? "·" : "✓"
-            let color = badges.isFresh(pass) ? Theme.SidebarColor.success : Theme.SidebarColor.textSecondary
+            let isFresh = badges.isFresh(pass)
+            let mark = isFresh ? "✓" : badges.runs[pass] == nil ? "·" : "↻"
+            let color = isFresh ? Theme.SidebarColor.success : Theme.SidebarColor.textSecondary
             text.append(NSAttributedString(
                 string: "\(pass.badge) \(mark)",
                 attributes: [.font: font, .foregroundColor: color]

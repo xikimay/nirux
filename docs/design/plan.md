@@ -162,20 +162,16 @@ over its own row stays; steps don't drag, archived tasks keep their own
 reorder, and a press that doesn't drag clicks the task as before, or opens or
 folds the feature.
 
-In the list, a task's row is one line, its sub-tasks' too: its mark, its
-title, and its time, or its steps' bar in the time's place; VoiceOver reads its
-title with its status. It opens as anywhere else while it is on screen, says
-something in amber or red, asks the agent that started it, may be going in
-circles or has gone quiet, or has something under its line (a button, an offer,
-a question).
+In the list, a task's row is the one it has anywhere else
+([spaces.md](spaces.md#interface)): one line at rest, where VoiceOver reads its
+title with its status.
 
-A task with steps has a bar of one segment per step (done in violet, the
-current one green while the agent works, amber when it is the user's), and its
-status is its current step (its first open step): "Next" becomes the first open step, "Working" the step worked on, and
+A task with steps says its current one (its first open step): "Next" becomes the first open step, "Working" the step worked on and
+its place ("Write the settings page · 4/5"), and
 a step for the user turns the row amber ("Needs you") until its pull request
 merges or closes. Selected, the row lists its steps under its line: "✓ N
 done", then each open one, the current one marked; the Lead's next step gives
-way to them. Where no bar shows (the command bar, the catch-up card, the hover
+way to them. Off the rows (the command bar, the catch-up card, the hover
 preview) a step worked on says "Working · …". A row stopped at the user's step
 asks the user as a question does for the sidebar (a fold, the rail, the
 archived list keep it); ⌘J and the waiting count stay with agents' questions

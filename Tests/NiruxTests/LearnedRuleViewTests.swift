@@ -31,6 +31,7 @@ final class LearnedRuleViewTests: XCTestCase {
         window.contentView = sidebar
         defer { window.close() }
         sidebar.isExpanded = true
+        sidebar.workspaceIndexForID = { id in id == "workspace-0" ? 0 : nil }
         var taken: [String] = []
         sidebar.leadReviewMenu = { space in
             let menu = NSMenu()
@@ -40,27 +41,15 @@ final class LearnedRuleViewTests: XCTestCase {
 
         let rules = LeadReview(rules: 2)
         let note = "Daily pass · 6 PRs, 2 rules proposed"
-        XCTAssertEqual(info(index: 0, isLead: true, review: rules, note: note).cardActions, [.leadReview(rules)])
-        XCTAssertEqual(info(index: 0, isLead: true, review: LeadReview(), note: note).cardActions, [.dailyPass(note)])
-        XCTAssertEqual(info(index: 1, isLead: false, review: rules).cardActions, [])
-        XCTAssertTrue(SidebarCardAction.leadReview(rules).isQuiet, "no agent waits on it: no separator, no amber")
+        XCTAssertEqual(info(index: 0, isLead: true, review: LeadReview(), note: note).offers(now: Date()).map(\.reason), [note])
+        XCTAssertEqual(info(index: 1, isLead: false, review: rules).choices, [])
 
         sidebar.update(profiles: [], workspaces: [info(index: 0, isLead: true, review: rules, note: note), info(index: 1, isLead: false, review: LeadReview())])
         sidebar.layoutSubtreeIfNeeded()
-        let url = SidebarView.leadReviewActionURL(spaceID: "space")
-        let area = try XCTUnwrap(sidebar.hitAreas.first { area in
-            if case .link(let target, _) = area.region { return target == url }
-            return false
-        })
-        guard case .link(_, let label) = area.region else { return XCTFail("not a link") }
-        XCTAssertEqual(label.stringValue, "2 rules proposed · Review")
+        let label = try XCTUnwrap(sidebar.expandedViews.lazy.compactMap { $0 as? NSTextField }.first { $0.stringValue == "2 rules proposed" })
         XCTAssertEqual(label.toolTip?.components(separatedBy: "\n").last, note)
-        sidebar.mouseDown(with: try XCTUnwrap(NSEvent.mouseEvent(
-            with: .leftMouseDown,
-            location: sidebar.contentDocumentView.convert(NSPoint(x: area.frame.midX, y: area.frame.midY), to: nil),
-            modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-            context: nil, eventNumber: 0, clickCount: 1, pressure: 0
-        )))
+        let review = try XCTUnwrap(sidebar.hitAreas.first { $0.offer?.action == .reviewProposals })
+        waitUntil("Review, armed, pressed") { sidebar.pressApprovalButton(review.region) }
         XCTAssertEqual(taken, ["space"])
     }
 

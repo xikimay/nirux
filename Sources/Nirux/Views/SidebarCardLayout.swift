@@ -1,11 +1,10 @@
 import AppKit
 
-/// A column chip on a card's third line: the column's icon, then what it
-/// is doing. Clicking it focuses the column; a restored agent's chip is its
-/// Resume button.
+/// A column's chip on the open row: its icon, then what it is doing.
+/// Clicking it focuses the column.
 @MainActor
 struct SidebarColumnChip {
-    enum Style { case plain, focused, waiting, error, resume }
+    enum Style { case plain, focused, waiting, error }
 
     let column: ColumnInfo
     let style: Style
@@ -34,7 +33,7 @@ struct SidebarColumnChip {
         if column.deferredAgent != nil {
             status = "paused"
             text.append(Self.spacer())
-            text.append(NSAttributedString(string: "Resume", attributes: [.font: font, .foregroundColor: color]))
+            text.append(NSAttributedString(string: "Paused", attributes: [.font: font, .foregroundColor: color]))
         } else if let attention, let label = column.attentionLabel {
             status = label
             text.append(Self.spacer())
@@ -61,7 +60,6 @@ struct SidebarColumnChip {
     }
 
     private static func style(of column: ColumnInfo) -> Style {
-        if column.deferredAgent != nil { return .resume }
         switch column.attention {
         case .waiting?: return .waiting
         case .error?: return .error
@@ -75,7 +73,6 @@ struct SidebarColumnChip {
         case .focused: return Theme.Color.textPrimary
         case .waiting: return Theme.SidebarColor.waiting
         case .error: return Theme.SidebarColor.error
-        case .resume: return Theme.SidebarColor.accent
         }
     }
 
@@ -85,7 +82,6 @@ struct SidebarColumnChip {
         case .focused: return Theme.Color.fillSelected
         case .waiting: return Theme.Color.tint(Theme.SidebarColor.waiting, 0.16)
         case .error: return Theme.Color.tint(Theme.SidebarColor.error, 0.15)
-        case .resume: return Theme.Color.tint(Theme.SidebarColor.accent, 0.16)
         }
     }
 
@@ -118,309 +114,432 @@ struct SidebarColumnChip {
     }
 }
 
-/// A link at the right end of a card's third line.
+/// A link of the open row's; with no `url`, words with a tooltip.
 @MainActor
 struct SidebarCardLink {
     let text: NSAttributedString
     let width: CGFloat
-    let url: String
+    let url: String?
     let toolTip: String
 
-    init(text: NSAttributedString, url: String, toolTip: String) {
+    init(text: NSAttributedString, url: String?, toolTip: String) {
         self.text = text
         width = ceil(text.size().width)
         self.url = url
         self.toolTip = toolTip
     }
+
+    /// On the amber, a green or a red is hard to read.
+    func inOneColour(_ color: NSColor) -> Self {
+        let text = NSMutableAttributedString(attributedString: text)
+        text.addAttribute(.foregroundColor, value: color, range: NSRange(location: 0, length: text.length))
+        return Self(text: text, url: url, toolTip: toolTip)
+    }
 }
 
-/// Shared by the row renderer and `SidebarExpandedMetrics.workspaceHeight`.
+/// What a row shows, and how tall it is: its title and the time, one
+/// sentence, what the user is asked, then the open row's details. Its
+/// height is the sum of what `SidebarWorkspaceCardRenderer` draws.
 @MainActor
 struct SidebarCardLayout {
     typealias Metrics = SidebarExpandedMetrics
 
-    struct ChipPlacement {
-        let chip: SidebarColumnChip
-        /// From the chip rows' left edge (`indentX`).
-        let x: CGFloat
+    /// Words as the row prints them: whole, or cut after a whole word past
+    /// `limit` lines.
+    struct Lines {
+        let text: NSAttributedString
+        let whole: String
+        let lineHeight: CGFloat
+        let count: Int
+        let width: CGFloat
+        var isCut: Bool { text.string != whole }
+        var height: CGFloat { CGFloat(count) * lineHeight }
+        /// Where its last line ends.
+        @MainActor var lastLineWidth: CGFloat {
+            SidebarWrappedText.frames(
+                of: NSRange(location: 0, length: text.length), in: SidebarWrappedText.wrapping(text, lineHeight: lineHeight), width: width, maxLines: count
+            ).last?.maxX ?? 0
+        }
+
+        @MainActor init(_ whole: NSAttributedString, lineHeight: CGFloat, limit: Int, width: CGFloat) {
+            text = SidebarWrappedText.cutAtWord(whole, width: width, lineHeight: lineHeight, maxLines: limit) ?? whole
+            self.whole = whole.string
+            self.lineHeight = lineHeight
+            self.width = width
+            count = SidebarWrappedText.lineCount(text, width: width, lineHeight: lineHeight, maxLines: limit)
+        }
+    }
+
+    /// The title line's right end: the time, or what a glass line does.
+    struct End {
+        let text: NSAttributedString
+        let toolTip: String?
+        let spoken: String?
+    }
+
+    /// The one button of what the row offers, at the right of its sentence's last line.
+    struct Corner {
+        let title: String
+        /// Nil: the menu of all it offers.
+        let action: SidebarRowAction?
+        let toolTip: String
+        /// Something waits for it: a button, always there. Else a link, under the pointer and on the open row.
+        let isNeeded: Bool
+        let hidesUntilHover: Bool
+
+        /// What is needed, else the first thing offered; several choices, or a name too long for the line, open the menu.
+        @MainActor init?(_ offers: [SidebarRowOffer], isOpen: Bool) {
+            let pressable = offers.filter { !$0.choices.isEmpty }
+            let needed = pressable.filter(\.isNeeded)
+            let shown = needed.isEmpty ? Array(pressable.prefix(1)) : needed
+            guard let first = shown.first?.choices.first else { return nil }
+            isNeeded = !needed.isEmpty
+            hidesUntilHover = needed.isEmpty && !isOpen
+            if shown.flatMap(\.choices).count == 1, Self.width(first.title, isNeeded: isNeeded) <= Metrics.cornerMaxWidth {
+                (title, action, toolTip) = (first.title, first.action, first.toolTip)
+            } else {
+                (title, action) = ("Choose…", nil)
+                toolTip = shown.compactMap { $0.heading ?? $0.reason }.joined(separator: "\n")
+            }
+        }
+
+        static func font(isNeeded: Bool) -> NSFont { isNeeded ? NiruxButton.Size.small.font : Theme.Font.bodyMedium }
+
+        @MainActor var width: CGFloat { Self.width(title, isNeeded: isNeeded) }
+
+        @MainActor private static func width(_ title: String, isNeeded: Bool) -> CGFloat {
+            ceil(title.size(withAttributes: [.font: font(isNeeded: isNeeded)]).width)
+                + 2 * (isNeeded ? Metrics.buttonPaddingX : Metrics.cornerLinkPaddingX)
+        }
+    }
+
+    struct Sentence {
+        let lines: Lines
+        /// While the pointer is over the row, where the corner's link needs the end of its last line.
+        var hovered: Lines?
+        var corner: Corner?
+        /// The corner's button has a line of its own, under the words.
+        var isOverCorner = false
+        /// The reason it gives, at length.
+        let explanation: String?
+
+        private var overhang: CGFloat { (Metrics.buttonHeight - lines.lineHeight) / 2 }
+        /// From the words' top down to the button's: centred on its line, unless that is under another it would touch.
+        var cornerTop: CGFloat {
+            let line = isOverCorner ? lines.height : lines.height - lines.lineHeight
+            return line > 0 && corner?.isNeeded == true ? line : line - overhang
+        }
+        var height: CGFloat { corner == nil ? lines.height : cornerTop + Metrics.buttonHeight - overhang }
+    }
+
+    struct Piece {
+        enum Content {
+            case sentence(Sentence)
+            case words(Lines)
+            case action(SidebarCardAction)
+            case steps
+            /// The columns' chips, and links at the line's end, or at its start with no chip.
+            case strip([SidebarColumnChip], [SidebarCardLink])
+        }
+
+        let content: Content
+        /// Above it.
+        let gap: CGFloat
+        let height: CGFloat
     }
 
     let workspace: WorkspaceInfo
     let sidebarWidth: CGFloat
-    /// One line: an archived row's, or the day plan's (`isPlanLine`).
+    /// An archived row that asks nothing: one line.
     let isCompact: Bool
-    /// A task in the day plan's list, on its title's line with its steps' bar.
-    let isPlanLine: Bool
-    let state: SidebarCardState
     let summary: SidebarRowSummary
+    let mark: SidebarRowMark
     /// The Lead's or a kept agent's glass character, where its line is one of the agents' pane.
     let figure: GlassFigure?
     let characterState: CharacterState
-    /// A kept agent's line with nothing to read or press: its name, and at its right its wake or that it works.
-    let isClosed: Bool
-    /// The selected row's columns line, right end, left to right: the
-    /// changes, PR feedback, the pull request, its checks. Empty on other
-    /// rows.
-    let links: [SidebarCardLink]
-    let chipRows: [[ChipPlacement]]
-    let actions: [SidebarCardAction]
-    let goal: String?
-    let step: SidebarTaskStep
-    let stepTitle: String
-    let stepWidth: CGFloat
-    /// The step's badge and the gap after it; 0 on a glass line, which shows none.
-    let stepSpace: CGFloat
-    /// The status line as the row prints it: whole, or cut after a whole word where it has no room.
-    let statusText: NSAttributedString
-    /// Every word of a status line the row prints cut, for VoiceOver; nil on a line printed whole.
-    let uncutStatus: String?
-    /// A kept agent's selected row, over its status: its last wake, then what it keeps an eye on.
-    let agentLines: [AgentLine]
-
-    /// Whole, or cut after a whole word past `limit` lines.
-    struct AgentLine {
-        static let limit = 2
-        let text: NSAttributedString
-        let whole: String
-        let isCut: Bool
-        let lineCount: Int
-
-        @MainActor init(_ whole: NSAttributedString, width: CGFloat) {
-            let cut = SidebarWrappedText.cutAtWord(whole, width: width, lineHeight: Metrics.statusRowHeight, maxLines: Self.limit)
-            text = cut ?? whole
-            self.whole = whole.string
-            isCut = cut != nil
-            lineCount = SidebarWrappedText.lineCount(text, width: width, lineHeight: Metrics.statusRowHeight, maxLines: Self.limit)
-        }
-    }
+    let title: Lines
+    /// While the pointer is over a closed row with no sentence: what can wait is left of its "⋯".
+    let hoveredTitle: (lines: Lines, corner: Corner)?
+    let end: End?
+    let pieces: [Piece]
     /// Its last wake's turn is over and its row wasn't opened since: a dot after its name.
     let showsNewDot: Bool
-    @MainActor struct Block {
-        let text: NSAttributedString
-        let textHeight: CGFloat
-        let height: CGFloat
-
-        init(_ cause: String, width: CGFloat, active: Bool) {
-            text = NSAttributedString(string: cause, attributes: [.font: Theme.Font.body, .foregroundColor: Theme.Color.textPrimary])
-            textHeight = SidebarWrappedText.height(text, width: width, lineHeight: Metrics.statusRowHeight, maxLines: .max)
-            height = textHeight + Theme.Space.sm * 3 + (active ? 0 : 26)
-        }
-    }
-
-    let block: Block?
-    let statusBelowStep: Bool
-    let statusLineLimit: Int
-    let statusLineCount: Int
-    /// The day plan steps' bar before the status line of an unselected row, or in the time's place on a plan line, with
-    /// its gap; 0 without.
-    let segmentsWidth: CGFloat
-    /// The selected row's steps under its status line: "✓ N done", then each open one.
-    let planStepLines: Int
+    /// Above the title and under the last line.
+    let paddingY: CGFloat
     let height: CGFloat
-    let pullLink: SidebarCardLink?
-    let pullOnTitle: Bool
-    let pullSpace: CGFloat
-
-    private static func pullLink(_ workspace: WorkspaceInfo) -> SidebarCardLink? {
-        guard let summary = workspace.pullSummary else { return nil }
-        let count = summary.count == 1 ? "1 PR" : "\(summary.count) PRs"
-        let reference = summary.currentIssue?.reference ?? summary.otherIssue?.reference ?? summary.references.first ?? count
-        let extra = summary.references.count > 1 ? " +\(summary.references.count - 1)" : ""
-        let issue = summary.currentIssue.map { "Current PR · " + $0.label }
-            ?? summary.otherIssue.map { "Other PR · " + $0.label }
-        let label = reference + extra + (issue == nil ? " ›" : " ! ›")
-        let detail = ["Session Pull Requests"] + summary.references + [count, issue].compactMap { $0 }
-        let text = NSAttributedString(string: label, attributes: [
-            .font: Theme.Font.captionEmphasized, .foregroundColor: issue == nil ? Theme.SidebarColor.accent : Theme.SidebarColor.error
-        ])
-        return SidebarCardLink(text: text, url: SidebarView.sessionPullsPrefix + workspace.id,
-                               toolTip: detail.joined(separator: ", "))
-    }
 
     init(workspace: WorkspaceInfo, sidebarWidth: CGFloat, now: Date) {
         self.workspace = workspace
         self.sidebarWidth = sidebarWidth
-        isPlanLine = workspace.showsPlanLine
-        isCompact = workspace.showsCompactRow || isPlanLine
-        state = workspace.cardState
-        let includesNextStep = isCompact || workspace.isLead
-        var summary = workspace.rowSummary(includesNextStep: includesNextStep, now: now)
-        // The selected row lists its steps: its line says what it said before them.
-        if workspace.isActive, summary.isPlanStep, summary.mark == .idle {
-            var plain = workspace
-            plain.planSteps = []
-            summary = plain.rowSummary(includesNextStep: includesNextStep, now: now)
-        }
+        let summary = workspace.rowSummary(now: now)
         self.summary = summary
+        isCompact = workspace.showsCompactRow
+        mark = !isCompact ? summary.mark : workspace.cardState == .done ? .merged : .idle
         figure = isCompact ? nil : workspace.figure
         characterState = workspace.characterState(summary: summary)
-        isClosed = figure != nil && !workspace.isLead && Self.isQuiet(workspace, summary: summary)
-        textX = figure == nil ? Metrics.textX : Metrics.glassTextX
-        paddingY = figure == nil ? Metrics.rowPaddingY : (Metrics.glassLineHeight - Metrics.titleRowHeight) / 2
-        titleGap = figure == nil ? Metrics.statusGap : Metrics.glassTitleGap
-        leadRowHeight = figure == nil ? Metrics.leadRowHeight : Metrics.glassLineHeight
-        goal = isCompact || workspace.isLead || isClosed ? nil : WorkspaceInfo.oneRunOfWords(workspace.purpose)
-        step = SidebarTaskStep(workspace)
-        let number = workspace.prInfo.flatMap { $0.state == .closed ? nil : $0.number }
-        stepTitle = step.rawValue + (number.map { " #\($0)" } ?? "")
-        // The Lead's row is one line, columns and all: ⌘1…⌘9 reach them.
-        let showsColumns = workspace.isActive && !isCompact && !workspace.isLead
-        // A row asking the user (an approval) keeps its full width: the
-        // request text is never cut.
-        nestIndent = workspace.cardActions.allSatisfy(\.keepsIndent) ? Metrics.nestIndent * CGFloat(workspace.nestDepth) : 0
-        let rowWidth = sidebarWidth - Metrics.workspaceInsetX - Metrics.cardPaddingX - textX - nestIndent
-        // Too wide for the line: the diff goes first, then the feedback; the
-        // pull request and its checks stay.
-        var links = showsColumns ? Self.links(for: workspace) : []
-        while links.count > 2, links.reduce(CGFloat(0), { $0 + $1.width }) + Self.linkGaps(links) > rowWidth {
-            links.removeFirst()
-        }
-        self.links = links
-        actions = isCompact ? [] : workspace.cardActions
-        let badgeWidth = ceil(stepTitle.size(withAttributes: [.font: Theme.Font.captionEmphasized]).width) + 2 * Metrics.buttonPaddingX
-        stepWidth = figure == nil ? min(badgeWidth, max(0, rowWidth)) : 0
-        stepSpace = figure == nil ? stepWidth + Theme.Space.xs : 0
-        let prefix = number.map { "#\($0) · " }
-        let blocked = summary.mark == .blocked
-        let cause = workspace.waitingTask?.line ?? workspace.blocker ?? summary.status.words
-        block = blocked && workspace.showsBlocker ? Block(cause, width: rowWidth, active: workspace.isActive) : nil
-        var phrase = block == nil ? summary.lineText : "Blocked"
-        if figure != nil {
-            // No badge says a glass line's step: its words stay whole.
-            if summary.status.tone == .branch { phrase = "" }
-        } else if summary.mark == .readyToMerge && step == .ready {
-            phrase = (workspace.pullSummary?.count ?? 0) > 1 ? "" : "Checks passed"
-        } else if summary.status.tone == .branch || (step == .merged && phrase == "Merged") { phrase = "" }
-        // The step's badge says Merged already: "in your build" alone. A link stays on the line it was found on.
-        else if step == .merged, summary.status.linkText == nil, phrase.hasPrefix("Merged · ") { phrase = String(phrase.dropFirst("Merged · ".count)) }
-        else if let prefix, phrase.hasPrefix(prefix) { phrase = String(phrase.dropFirst(prefix.count)) }
-        // A line that opens on the badge's number, and names no other, goes on without it.
-        else if let number, phrase.hasPrefix("#\(number)"), phrase.filter({ $0 == "#" }).count == 1 {
-            let rest = phrase.dropFirst("#\(number)".count)
-            let words = rest.drop { $0.separatesWords }
-            if words.startIndex != rest.startIndex, !words.isEmpty { phrase = String(words) }
-        }
-        // The selected row lists its steps, the current one marked.
-        if workspace.isActive, summary.isPlanStep, summary.mark == .working { phrase = "Working" }
-        let wholeStatus = SidebarWorkspaceCardRenderer.statusText(summary, shown: phrase)
-        // Working on a step, or waiting at the user's: the bar says which.
-        let showsBar = !workspace.planSteps.isEmpty && !workspace.isActive && !workspace.isLead && !isClosed
-            && (isPlanLine || !isCompact && (summary.isPlanStep || summary.mark == .working))
-        segmentsWidth = showsBar ? SidebarSegmentBar.width(count: workspace.planSteps.count) + Theme.Space.xs : 0
-        let doneSteps = workspace.planSteps.filter(\.isDone).count
-        planStepLines = workspace.isActive && !isCompact && !workspace.isLead && !workspace.planSteps.isEmpty
-            ? (doneSteps > 0 ? 1 : 0) + workspace.planSteps.count - doneSteps : 0
-        pullLink = Self.pullLink(workspace)
-        let available = rowWidth - stepSpace - segmentsWidth
-        pullSpace = pullLink.map { $0.width + Theme.Space.sm } ?? 0
-        // Never displace an action or shorten a status that fits without the link.
-        pullOnTitle = pullLink != nil && (isCompact || workspace.isLead || figure != nil || summary.status.action != nil
-            || available - pullSpace < ceil(wholeStatus.size().width))
-        let besideStep = available - (pullOnTitle ? 0 : pullSpace)
-        // The bar stays beside the badge, its step cut: the selected row lists it whole.
-        let circling = summary.mark == .working && workspace.circlingColumn != nil
-        statusBelowStep = figure == nil && segmentsWidth == 0 && summary.mark == .working && (workspace.isActive || circling)
-            && SidebarWrappedText.lineCount(wholeStatus, width: max(1, besideStep), lineHeight: Metrics.statusRowHeight, maxLines: 2) > 1
-        // A kept agent's wake is read whole too: its reason ends the line.
-        statusLineLimit = [.needsYou, .error, .blocked, .asking].contains(summary.mark) || summary.saysWake || circling
-            ? summary.statusLineLimit(isSelected: workspace.isActive) : 1
-        let statusWidth = max(1, statusBelowStep ? rowWidth : besideStep)
-        // A link is pressed on its words, and a branch is one word: the label cuts those.
-        let showsStatus = !isCompact && !workspace.isLead && !isClosed
-        let cutStatus = showsStatus && summary.status.linkText == nil && summary.status.tone != .branch
-            ? SidebarWrappedText.cutAtWord(wholeStatus, width: statusWidth, lineHeight: Metrics.statusRowHeight, maxLines: statusLineLimit)
-            : nil
-        statusText = cutStatus ?? wholeStatus
-        uncutStatus = cutStatus == nil ? nil : wholeStatus.string
-        let last = workspace.last.map { ($0.line, $0.words == nil ? Theme.SidebarColor.textSecondary : Theme.Color.textPrimary) }
-        let watch = workspace.watch.map { ($0, Theme.SidebarColor.textSecondary) }
-        agentLines = (workspace.isActive ? [last, watch] : []).compactMap { $0 }.map { line, color in
-            AgentLine(NSAttributedString(string: line, attributes: [.font: Theme.Font.body, .foregroundColor: color]), width: max(1, rowWidth))
-        }
         showsNewDot = workspace.last?.isNew == true && !workspace.isActive
-        // A glass line with nothing to say under its name has no blank line there.
-        statusLineCount = isClosed || (figure != nil && statusText.length == 0) ? 0
-            : isCompact || workspace.isLead || statusLineLimit == 1 ? 1 : SidebarWrappedText.lineCount(
-                statusText, width: statusWidth, lineHeight: Metrics.statusRowHeight, maxLines: statusLineLimit
-            )
-
-        let linksWidth = links.reduce(CGFloat(0)) { $0 + $1.width } + Self.linkGaps(links)
-        let firstRowWidth = rowWidth - (links.isEmpty ? 0 : linksWidth + Theme.Space.sm)
-        var rows: [[ChipPlacement]] = []
-        var row: [ChipPlacement] = []
-        var x: CGFloat = 0
-        for chip in (showsColumns ? workspace.columns : []).map(SidebarColumnChip.init) {
-            let available = rows.isEmpty ? firstRowWidth : rowWidth
-            // A first chip too wide for the space left of the links starts
-            // on the next line, never under them.
-            if x + chip.width > available, !row.isEmpty || (rows.isEmpty && available < rowWidth) {
-                rows.append(row)
-                row = []
-                x = 0
-            }
-            row.append(ChipPlacement(chip: chip, x: x))
-            x += chip.width + Metrics.chipGap
-        }
-        if !row.isEmpty { rows.append(row) }
-        chipRows = rows
-
-        // The block is as wide as the card's content; its lines of text
-        // start under the title.
-        let blockHeight = (block?.height ?? 0) + Metrics.actionBlockHeight(
-            actions, width: rowWidth + textX - Metrics.workspaceInsetX - Metrics.cardPaddingX, textWidth: rowWidth
+        let textX = (figure == nil ? Metrics.textX : Metrics.glassTextX) + Metrics.nestIndent * CGFloat(workspace.nestDepth)
+        self.textX = textX
+        let width = max(1, sidebarWidth - Metrics.workspaceInsetX - Metrics.cardPaddingX - textX)
+        // A ground of its own is lighter: so are its greys.
+        let ink = workspace.isActive || summary.mark == .needsYou ? Theme.SidebarColor.textOnPane : Theme.SidebarColor.textSecondary
+        pieces = isCompact ? [] : Self.pieces(workspace, summary: summary, isGlass: figure != nil, width: width, ink: ink, now: now)
+        end = figure == nil ? Self.timeEnd(workspace, summary: summary, isCompact: isCompact, ink: ink)
+            : Self.glassEnd(workspace, state: characterState, saysWork: Self.isQuiet(workspace, summary: summary, now: now))
+        let isAtRest = pieces.isEmpty && !workspace.isActive && figure == nil
+        let (font, color) = isCompact ? (Theme.Font.body, Theme.SidebarColor.textSecondary)
+            : isAtRest ? (Theme.Font.titleAtRest, Theme.SidebarColor.textSecondary) : (Theme.Font.title, Theme.Color.textPrimary)
+        let endWidth = max(Metrics.menuButtonWidth, end.map { Self.width(of: $0) } ?? 0) + (showsNewDot ? Metrics.newDotGap + Metrics.newDotSide : 0)
+        let name = NSAttributedString(string: workspace.title, attributes: [.font: font, .foregroundColor: color])
+        title = Lines(
+            name, lineHeight: Metrics.titleRowHeight, limit: workspace.isActive && !isCompact ? Metrics.openTitleMaxLines : 1,
+            width: max(1, width - endWidth - Theme.Space.sm)
         )
-        if isCompact {
-            self.height = Metrics.compactRowHeight
-        } else if workspace.isLead {
-            // A block ends a row's padding above its edge, as on a task row.
-            self.height = leadRowHeight + (blocked ? Metrics.statusRowHeight : 0) + blockHeight + (actions.isEmpty ? 0 : Metrics.rowPaddingY)
-        } else if isClosed {
-            self.height = Metrics.glassLineHeight
-        } else {
-            var height = paddingY * 2 + Metrics.titleRowHeight + titleGap
-                + CGFloat(statusLineCount + agentLines.reduce(0) { $0 + $1.lineCount } + (goal == nil ? 0 : 1) + (statusBelowStep ? 1 : 0))
-                * Metrics.statusRowHeight
-            if planStepLines > 0 { height += Metrics.columnsGap + CGFloat(planStepLines) * SidebarPlanRowRenderer.stepHeight }
-            let lineCount = CGFloat(max(rows.count, links.isEmpty ? 0 : 1))
-            if lineCount > 0 {
-                height += Metrics.columnsGap + lineCount * Metrics.chipHeight + (lineCount - 1) * Metrics.chipGap
-            }
-            self.height = height + blockHeight
+        let printsSentence = pieces.contains { if case .sentence = $0.content { true } else { false } }
+        let corner = printsSentence || isCompact || workspace.isActive || figure != nil ? nil : Corner(workspace.offers(now: now), isOpen: false)
+        hoveredTitle = corner.map { corner in
+            let left = max(1, width - Metrics.menuButtonWidth - corner.width - Theme.Space.sm)
+            return (Lines(name, lineHeight: Metrics.titleRowHeight, limit: 1, width: left), corner)
         }
+        let oneLine = figure == nil ? Metrics.compactRowHeight : Metrics.glassLineHeight
+        paddingY = isCompact || isAtRest || figure != nil ? (oneLine - Metrics.titleRowHeight) / 2 : Metrics.rowPaddingY
+        height = paddingY * 2 + title.height + pieces.reduce(0) { $0 + $1.gap + $1.height }
     }
 
-    /// A kept agent's line with nothing to read or press: not selected, asking nothing, offering nothing, and its
-    /// wake, if it has one, still ahead.
-    static func isQuiet(_ workspace: WorkspaceInfo, summary: SidebarRowSummary) -> Bool {
-        !workspace.isActive && workspace.cardActions.isEmpty && summary.status.action == nil
-            && [.idle, .finished, .working].contains(summary.mark) && workspace.talk == nil
+    var isAsking: Bool { !isCompact && mark == .needsYou }
+    /// As the row prints it; nil where its title says it all.
+    var sentence: Lines? { sentencePiece?.lines }
+    var corner: Corner? { sentencePiece?.corner ?? hoveredTitle?.corner }
+    private var sentencePiece: Sentence? {
+        pieces.lazy.compactMap { if case .sentence(let sentence) = $0.content { sentence } else { nil } }.first
+    }
+    /// Where the row's text starts: past its state mark, or its character.
+    let textX: CGFloat
+    /// A Mission child's row sits further right, under its parent's.
+    var nestIndent: CGFloat { Metrics.nestIndent * CGFloat(workspace.nestDepth) }
+    var cardX: CGFloat { Metrics.workspaceInsetX + nestIndent }
+    var cardWidth: CGFloat { sidebarWidth - Metrics.workspaceInsetX * 2 - nestIndent }
+    var maxX: CGFloat { cardX + cardWidth - Metrics.cardPaddingX }
+    var textWidth: CGFloat { max(1, maxX - textX) }
+
+    // MARK: - Under the title
+
+    private static func pieces(
+        _ workspace: WorkspaceInfo, summary: SidebarRowSummary, isGlass: Bool, width: CGFloat, ink: NSColor, now: Date
+    ) -> [Piece] {
+        var pieces: [Piece] = []
+        func add(_ content: Piece.Content, gap: CGFloat = Metrics.pieceGap, height: CGFloat) {
+            pieces.append(Piece(content: content, gap: gap, height: height))
+        }
+        func add(_ words: String, font: NSFont = Theme.Font.body, color: NSColor, lineHeight: CGFloat = Metrics.sentenceLineHeight, limit: Int) {
+            let lines = Lines(
+                NSAttributedString(string: words, attributes: [.font: font, .foregroundColor: color]),
+                lineHeight: lineHeight, limit: limit, width: width
+            )
+            add(.words(lines), height: lines.height)
+        }
+        func addCaption(_ words: String, font: NSFont = Theme.Font.caption, limit: Int = 1) {
+            add(words, font: font, color: ink, lineHeight: Metrics.actionLineHeight, limit: limit)
+        }
+        let isOpen = workspace.isActive
+        let actions = workspace.cardActions(summary)
+        let offers = workspace.offers(now: now)
+        let state = printsSentence(workspace, summary: summary, isGlass: isGlass, now: now) ? sentence(summary, ink: ink) : nil
+        // What the user is asked comes first: the menu has what else can be pressed.
+        let asks = actions.contains(where: \.asks)
+        // A sentence that is a link keeps its words under the pointer.
+        let beside = asks ? [] : isOpen || summary.status.action == nil ? offers : offers.filter(\.isNeeded)
+        let sentence = sentence(state, offers: beside, isOpen: isOpen, limit: summary.lineLimit, width: width, ink: ink)
+        if let sentence { add(.sentence(sentence), gap: Metrics.sentenceGap, height: sentence.height) }
+        for action in actions where !action.isDetail {
+            // The sentence names who asks first; another one is named here.
+            if case let .approval(_, agent, approval) = action {
+                let asker = "\(agent) \(RequestChoices.permissionVerb(toolName: approval.toolName))"
+                if !summary.sentence.hasSuffix(asker) { addCaption(asker) }
+            }
+            add(.action(action), height: Metrics.height(of: action, width: width))
+        }
+        for reason in offers.lazy.filter(\.choices.isEmpty).compactMap(\.reason)
+        where sentence?.lines.whole.localizedCaseInsensitiveContains(reason) != true {
+            addCaption(reason.capitalizedFirst, limit: 2)
+        }
+        let isDetailed = isOpen && !workspace.isLead
+        if isDetailed {
+            if summary.overBlock == nil, let goal = WorkspaceInfo.oneRunOfWords(workspace.purpose) { add(goal, color: ink, limit: 2) }
+            if summary.isAtRest, let standing = workspace.statusLine { add(standing, color: ink, limit: 2) }
+            if let last = workspace.last { add(last.line, color: last.words == nil ? ink : Theme.Color.textPrimary, limit: 2) }
+            if let watch = workspace.watch { add(watch, color: ink, limit: 2) }
+        }
+        for (chips, links) in strips(workspace, isAsking: summary.mark == .needsYou, width: width, now: now) {
+            add(.strip(chips, links), height: chips.isEmpty ? Metrics.sentenceLineHeight : Metrics.chipHeight)
+        }
+        if isDetailed, !workspace.planSteps.isEmpty {
+            add(.steps, height: SidebarPlanRowRenderer.stepsHeight(workspace.planSteps))
+        }
+        if isDetailed, let round = workspace.followUp?.roundText { addCaption(round) }
+        for action in actions where action.isDetail { add(.action(action), height: Metrics.height(of: action, width: width)) }
+        if isDetailed, let branch = workspace.gitBranch { addCaption(branch, font: Metrics.monoFont) }
+        return pieces
+    }
+
+    /// Not where the title says it all, nor on a glass line that says it at its right end.
+    private static func printsSentence(_ workspace: WorkspaceInfo, summary: SidebarRowSummary, isGlass: Bool, now: Date) -> Bool {
+        if summary.isAtRest || (isGlass && isQuiet(workspace, summary: summary, now: now)) { return false }
+        return !workspace.isLead || [.needsYou, .error, .asking, .blocked, .working].contains(summary.mark)
+    }
+
+    /// Its state, then the first reason of an offer it doesn't say. The corner's button has its last line's end, or
+    /// a line of its own rather than cost it words; a link that shows only under the pointer never moves the row.
+    private static func sentence(
+        _ state: NSAttributedString?, offers: [SidebarRowOffer], isOpen: Bool, limit: (Bool, Bool) -> Int, width: CGFloat, ink: NSColor
+    ) -> Sentence? {
+        let reason = offers.first {
+            guard $0.isNeeded || isOpen, let reason = $0.reason else { return false }
+            return state?.string.localizedCaseInsensitiveContains(reason) != true
+        }
+        let words = NSMutableAttributedString()
+        if let state { words.append(state) }
+        if let reason = reason?.reason {
+            words.append(NSAttributedString(
+                string: state == nil ? reason.capitalizedFirst : " · " + reason,
+                attributes: [.font: Theme.Font.body, .foregroundColor: ink]
+            ))
+        }
+        guard words.length > 0 else { return nil }
+        func lines(limit: Int, width: CGFloat) -> Lines { Lines(words, lineHeight: Metrics.sentenceLineHeight, limit: limit, width: width) }
+        let most = limit(isOpen, offers.contains(where: \.isNeeded))
+        let whole = lines(limit: most, width: width)
+        let corner = Corner(offers, isOpen: isOpen)
+        let explanation = (reason ?? offers.first(where: \.isNeeded))?.explanation
+        guard let corner, case let left = max(1, width - corner.width - Theme.Space.sm), whole.lastLineWidth > left else {
+            return Sentence(lines: whole, corner: corner, explanation: explanation)
+        }
+        guard !corner.hidesUntilHover else {
+            return Sentence(lines: whole, hovered: lines(limit: whole.count, width: left), corner: corner, explanation: explanation)
+        }
+        let beside = lines(limit: most, width: left)
+        let isWorse = beside.isCut || beside.count > whole.count + 1
+        return Sentence(lines: isWorse ? whole : beside, corner: corner, isOverCorner: isWorse, explanation: explanation)
+    }
+
+    /// One colour at most: amber, the user is waited for; red, it broke.
+    private static func sentence(_ summary: SidebarRowSummary, ink: NSColor) -> NSAttributedString {
+        let status = summary.status
+        let color: NSColor? = switch status.tone {
+        case .needsYou: Theme.SidebarColor.waiting
+        case .error: Theme.SidebarColor.error
+        case .neutral, .branch: nil
+        }
+        let text = NSMutableAttributedString(string: summary.sentence, attributes: [
+            .font: color == nil ? Theme.Font.body : Theme.Font.bodyMedium, .foregroundColor: color ?? ink
+        ])
+        for (end, color) in [(status.greyEnd, ink), (status.linkText, Theme.SidebarColor.accent)] {
+            guard let end, summary.sentence.hasSuffix(end) else { continue }
+            let range = NSRange(location: text.length - (end as NSString).length, length: (end as NSString).length)
+            text.addAttributes([.font: Theme.Font.body, .foregroundColor: color], range: range)
+        }
+        return text
+    }
+
+    /// A kept agent's line, or the Lead's, with nothing to read or press:
+    /// asking nothing, needing nothing, and its wake, if it has one, still
+    /// ahead. An agent's open line always says its sentence.
+    static func isQuiet(_ workspace: WorkspaceInfo, summary: SidebarRowSummary, now: Date) -> Bool {
+        (workspace.isLead || !workspace.isActive) && workspace.cardActions(summary).allSatisfy(\.isDetail)
+            && !workspace.offers(now: now).contains(where: \.isNeeded)
+            && summary.status.action == nil && [.idle, .finished, .working].contains(summary.mark) && workspace.talk == nil
             && (!summary.saysWake || workspace.wake?.state == .next)
     }
 
-    /// Where the row's text starts: past its state mark, or its character.
-    let textX: CGFloat
-    /// Above the title's line and under the row's last one: a glass line's name sits in the middle of its height.
-    let paddingY: CGFloat
-    let titleGap: CGFloat
-    let leadRowHeight: CGFloat
-    /// A Mission child's row sits further right, under its parent's.
-    let nestIndent: CGFloat
-    var cardX: CGFloat { Metrics.workspaceInsetX + nestIndent }
-    var cardWidth: CGFloat { sidebarWidth - Metrics.workspaceInsetX * 2 - nestIndent }
-    var contentX: CGFloat { cardX + Metrics.cardPaddingX }
-    var contentMaxX: CGFloat { cardX + cardWidth - Metrics.cardPaddingX }
-    /// Titles, status lines and chips start here, past the state mark.
-    var indentX: CGFloat { textX + nestIndent }
-
-    /// Between the feedback and the pull request, and the pull request and
-    /// its checks.
-    static func linkGaps(_ links: [SidebarCardLink]) -> CGFloat {
-        CGFloat(max(links.count - 1, 0)) * Theme.Space.xs
+    /// The open row's columns, when there are several, with the links beside them if one line holds both. The
+    /// Lead's has its session's pull requests alone; so has a closed row when one of them, for no product task, has
+    /// trouble: nothing else says it.
+    private static func strips(
+        _ workspace: WorkspaceInfo, isAsking: Bool, width: CGFloat, now: Date
+    ) -> [([SidebarColumnChip], [SidebarCardLink])] {
+        let isDetailed = workspace.isActive && !workspace.isLead
+        let shownLinks = isDetailed ? links(for: workspace, now: now)
+            : workspace.isActive || workspace.pullSummary?.otherIssue != nil ? [tasksLink(workspace)].compactMap(\.self) : []
+        // One column is what the row says.
+        let showsChips = isDetailed && workspace.columns.count > 1
+        let chips = lines(
+            showsChips ? workspace.columns.map(SidebarColumnChip.init) : [],
+            gap: Metrics.chipGap, width: width, \.width
+        )
+        let links = lines(
+            shownLinks.map { isAsking ? $0.inOneColour(Theme.SidebarColor.textOnPane) : $0 }, gap: Metrics.linkGap, width: width, \.width
+        )
+        if let last = chips.last, let first = links.first, links.count == 1,
+           Self.width(of: last, gap: Metrics.chipGap, \.width) + Theme.Space.sm + Self.width(of: first, gap: Metrics.linkGap, \.width) <= width {
+            return chips.dropLast().map { ($0, []) } + [(last, first)]
+        }
+        return chips.map { ($0, []) } + links.map { ([], $0) }
     }
 
-    /// The selected row's links: its changes (the diff opens in the
-    /// editor), then its pull request's feedback, number and checks.
-    private static func links(for workspace: WorkspaceInfo) -> [SidebarCardLink] {
+    /// `items` in order, on as few lines as `width` holds.
+    private static func lines<Item>(_ items: [Item], gap: CGFloat, width: CGFloat, _ itemWidth: (Item) -> CGFloat) -> [[Item]] {
+        items.reduce(into: [[Item]]()) { lines, item in
+            if let last = lines.last, Self.width(of: last + [item], gap: gap, itemWidth) <= width {
+                lines[lines.count - 1].append(item)
+            } else {
+                lines.append([item])
+            }
+        }
+    }
+
+    static func width<Item>(of line: [Item], gap: CGFloat, _ itemWidth: (Item) -> CGFloat) -> CGFloat {
+        line.reduce(0) { $0 + itemWidth($1) } + gap * CGFloat(max(line.count - 1, 0))
+    }
+
+    // MARK: - The title line's right end
+
+    static func width(of end: End) -> CGFloat { ceil(end.text.size().width) + 2 * Metrics.labelInset }
+
+    /// How long the turn has run, how long the task has waited or sat; an archived task's merged pull request.
+    private static func timeEnd(_ workspace: WorkspaceInfo, summary: SidebarRowSummary, isCompact: Bool, ink: NSColor) -> End? {
+        let color = ink == Theme.SidebarColor.textOnPane ? ink : Theme.SidebarColor.textTertiary
+        func end(_ words: String, _ toolTip: String) -> End {
+            End(text: NSAttributedString(string: words, attributes: [.font: Metrics.digitsFont, .foregroundColor: color]),
+                toolTip: toolTip, spoken: toolTip)
+        }
+        if isCompact, workspace.cardState == .done, let pullRequest = workspace.prInfo {
+            return end("#\(pullRequest.number)", SidebarRenderer.pullRequestToolTip(pullRequest))
+        }
+        guard !workspace.isLead else { return nil }
+        return switch summary.trailing {
+        case .turn(let text)?: end(text, "This turn has run \(text)")
+        case .age("now")?: end("now", "Last activity less than a minute ago")
+        case .age(let text)?: end(text, "Last activity \(text) ago")
+        case nil: nil
+        }
+    }
+
+    /// Asleep, a moon and the day it wakes; working, that it does, where nothing under its name says it.
+    private static func glassEnd(_ workspace: WorkspaceInfo, state: CharacterState, saysWork: Bool) -> End? {
+        let font = Metrics.digitsFont
+        switch state {
+        case .asleep:
+            guard let wake = workspace.wake, let when = wake.when else { return nil }
+            let text = NSMutableAttributedString()
+            if let moon = SidebarRenderer.symbol(Theme.Symbol.asleep, color: Theme.SidebarColor.textSecondary) {
+                text.append(SidebarColumnChip.attachment(moon, side: 9, font: font))
+                text.append(SidebarColumnChip.spacer(font: font))
+            }
+            text.append(NSAttributedString(string: when, attributes: [.font: font, .foregroundColor: Theme.SidebarColor.textSecondary]))
+            return End(text: text, toolTip: wake.line, spoken: "asleep until \(when)")
+        case .working where saysWork:
+            let text = NSAttributedString(string: "Working", attributes: [.font: font, .foregroundColor: Theme.SidebarColor.success])
+            return End(text: text, toolTip: nil, spoken: "working")
+        default:
+            return nil
+        }
+    }
+
+    // MARK: - The open row's links
+
+    /// Its changes (the diff opens in the editor), its pull request's
+    /// feedback, number and checks, its product tasks, its reviews.
+    private static func links(for workspace: WorkspaceInfo, now: Date) -> [SidebarCardLink] {
         var links: [SidebarCardLink] = []
         if let stats = workspace.diffStats {
             links.append(SidebarCardLink(
@@ -429,7 +548,18 @@ struct SidebarCardLayout {
                 toolTip: "\(SidebarRenderer.formatDiffStats(stats)) — show the diff"
             ))
         }
-        guard let pullRequest = workspace.prInfo else { return links }
+        if let pullRequest = workspace.prInfo { links += pullRequestLinks(pullRequest, of: workspace) }
+        if let tasks = tasksLink(workspace) { links.append(tasks) }
+        if let reviews = workspace.reviewBadges {
+            links.append(SidebarCardLink(
+                text: SidebarReviewBadgesRow.text(reviews), url: nil, toolTip: SidebarReviewBadgesRow.toolTip(reviews, now: now)
+            ))
+        }
+        return links
+    }
+
+    private static func pullRequestLinks(_ pullRequest: PRInfo, of workspace: WorkspaceInfo) -> [SidebarCardLink] {
+        var links: [SidebarCardLink] = []
         if let feedback = workspace.prFeedback {
             links.append(SidebarCardLink(
                 text: feedbackText(feedback),
@@ -438,7 +568,7 @@ struct SidebarCardLayout {
             ))
         }
         let (_, color) = SidebarRenderer.prStateDisplay(pullRequest)
-        let font = Theme.Font.mono
+        let font = Metrics.monoFont
         let number = NSMutableAttributedString()
         let symbol = pullRequest.state == .merged ? Theme.Symbol.merged : Theme.Symbol.pullRequest
         if let icon = SidebarRenderer.symbol(symbol, color: color) {
@@ -458,7 +588,7 @@ struct SidebarCardLayout {
             if let name = display.symbol, let icon = SidebarRenderer.symbol(name, color: display.color) {
                 // The failed check, else the PR's Checks tab, which lists
                 // running and finished runs.
-                let url = (ciStatus == "FAILURE" ? pullRequest.failedCheckUrl : nil) ?? "\(pullRequest.url)/checks"
+                let url = (ciStatus == "FAILURE" ? pullRequest.failedCheckUrl : nil) ?? pullRequest.checksPage
                 links.append(SidebarCardLink(
                     text: SidebarColumnChip.attachment(icon, side: 12, font: font),
                     url: SidebarView.openActionURL(workspaceIndex: workspace.index, url: url),
@@ -467,6 +597,22 @@ struct SidebarCardLayout {
             }
         }
         return links
+    }
+
+    /// The product tasks its session is for, else how many pull requests it
+    /// has: the session's list of them. The Product row says a task's
+    /// trouble; a pull request of no task has it said here, in their place.
+    private static func tasksLink(_ workspace: WorkspaceInfo) -> SidebarCardLink? {
+        guard let summary = workspace.pullSummary else { return nil }
+        let label = summary.references.first.map { $0 + (summary.references.count > 1 ? " +\(summary.references.count - 1)" : "") } ?? summary.countText
+        let text = (summary.otherIssue.map { "Other PR · " + $0.label } ?? label) + " ›"
+        return SidebarCardLink(
+            text: NSAttributedString(string: text, attributes: [
+                .font: Theme.Font.caption,
+                .foregroundColor: summary.otherIssue == nil ? Theme.SidebarColor.textOnPane : Theme.SidebarColor.error
+            ]),
+            url: SidebarView.sessionPullsPrefix + workspace.id, toolTip: "Session Pull Requests, " + summary.detail
+        )
     }
 
     private static func feedbackText(_ feedback: PRFeedback.Counts) -> NSAttributedString {
