@@ -25,16 +25,20 @@ struct SessionSource {
             guard let record = try? JSONDecoder().decode(Record.self, from: line) else { return }
             records[record.sessionID] = record
         }
+        /// The ledger doesn't see a long turn go on: its transcripts do.
+        func isRecent(_ path: String) -> Bool {
+            let changed = try? files.attributesOfItem(atPath: path)[.modificationDate] as? Date
+            return (changed?.timeIntervalSince1970 ?? 0) >= range.lowerBound
+        }
         let rollouts = paths(in: codexFolder, files)
+        let recentRollouts = rollouts.filter(isRecent)
         return records.values.filter { $0.startedAt < range.upperBound }
             .sorted { ($0.startedAt, $0.sessionID) < ($1.startedAt, $1.sessionID) }
             .compactMap { record in
                 let own = transcript(of: record, rollouts).flatMap { files.isReadableFile(atPath: $0) ? $0 : nil }
-                // The ledger doesn't see a long turn go on: its transcript does.
-                let changed = own.flatMap { try? files.attributesOfItem(atPath: $0)[.modificationDate] as? Date }?.timeIntervalSince1970 ?? 0
-                guard max(changed, record.lastActivityAt) >= range.lowerBound else { return nil }
-                return Self(id: shortID(of: record), title: record.workspaceTitle ?? "—", agent: record.agent,
-                            transcripts: own.map { [$0] + subagents(of: record, at: $0, rollouts, files) } ?? [])
+                let transcripts = own.map { [$0] + subagents(of: record, at: $0, recentRollouts, files) } ?? []
+                guard record.lastActivityAt >= range.lowerBound || transcripts.contains(where: isRecent) else { return nil }
+                return Self(id: shortID(of: record), title: record.workspaceTitle ?? "—", agent: record.agent, transcripts: transcripts)
             }
     }
 

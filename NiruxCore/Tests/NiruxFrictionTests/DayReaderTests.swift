@@ -49,7 +49,8 @@ struct DayReaderTests {
 
     @Test(arguments: [
         (hours: -11.0..<13.0, read: [-10.5, 2.0]), // Paris: two UTC dates.
-        (hours: -11.0..<14.0, read: [2.0]) // London, the clocks going back: three, the first and last barely.
+        (hours: -11.0..<14.0, read: [2.0]), // London, the clocks going back: three, the first and last barely.
+        (hours: 8.5..<14.1, read: [14.05]) // India, at 5:36: the last one just began.
     ])
     func aLocalDayIsReadWhateverItsUTCDates(hours: Range<Double>, read: [Double]) {
         var records = DayRecords(start + hours.lowerBound * 3_600..<start + hours.upperBound * 3_600)

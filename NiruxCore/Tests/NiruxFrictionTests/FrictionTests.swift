@@ -91,11 +91,14 @@ struct FrictionTests {
         let friction = friction([
             Transcript.call("a", "Read", ["file_path": "/f"], at: 0), Transcript.result("a", output, at: 1),
             Transcript.answer("1", at: 2), Transcript.answer("2", at: 3), Transcript.answer("3", at: 4),
-            Transcript.line(5, "system", ["subtype": "compact_boundary"]), Transcript.answer("4", at: 6)
+            Transcript.line(5, "system", ["subtype": "compact_boundary"]), Transcript.answer("4", at: 6),
+            Transcript.call("b", "WebFetch", at: 50_000), Transcript.result("b", output, at: 50_001),
+            Transcript.answer("5", at: 50_002), Transcript.answer("tomorrow", at: 50_500)
         ])
         let written = TokenCounts(cacheWrite: 10_000).weighted(model: "claude-opus-5-6")
         let read = TokenCounts(cacheRead: 10_000).weighted(model: "claude-opus-5-6")
         #expect(tokens(friction, .output, "reading files") == written + 2 * read)
+        #expect(tokens(friction, .output, "web") == written)
     }
 
     @Test func aContextSentAgainWholeIsALostCacheUnlessItWasCompacted() {
@@ -116,6 +119,11 @@ struct FrictionTests {
         #expect(tokens(friction, .context, "re-read past 200k") == TokenCounts(cacheRead: 50_000).weighted(model: "claude-opus-5-6"))
     }
 
+    @Test func aDayWithOnlyTheEndOfACommandIsActive() {
+        let day = Transcript.claude([Transcript.call("a", "Bash", ["command": "swift test"], at: -36_100), Transcript.result("a", at: -35_990)])
+        #expect(Friction(during: Transcript.day, sleeps: Spans([])).isActive(day))
+    }
+
     @Test func aCutLastsUntilTheNextAnswer() {
         let friction = friction([
             Transcript.prompt("go", at: 0), Transcript.line(10, "assistant", ["error": "authentication_failed"]),
@@ -126,7 +134,7 @@ struct FrictionTests {
 
     @Test func aCutWithNoAnswerAfterItLastsUntilTheDayEnds() {
         let friction = friction([Transcript.prompt("go", at: 50_000), Transcript.line(50_100, "assistant", ["error": "authentication_failed"])])
-        #expect(seconds(friction, .cut, "authentication_failed") == [400])
+        #expect(seconds(friction, .cut, "authentication_failed, not resumed") == [400])
     }
 
     @Test func anAnswerStartsAtTheLastInputWhateverTheFilesOrder() {
@@ -146,14 +154,15 @@ struct FrictionTests {
     }
 
     @Test func eachQuestionWaitsForAnAnswerAndAskedAgainIsTheSame() {
-        func ask(_ id: String, _ text: String, at seconds: TimeInterval) -> [String] {
-            [Transcript.call(id, "Bash", ["command": "nirux --mission ask --message \(text)"], at: seconds), Transcript.result(id, at: seconds)]
+        func ask(_ id: String, _ text: String, at seconds: TimeInterval, failed: Bool = false) -> [String] {
+            [Transcript.call(id, "Bash", ["command": "nirux --mission ask --message \(text)"], at: seconds),
+             Transcript.result(id, failed ? "Exit code 2" : "", at: seconds, failed: failed)]
         }
         let answer = "[Nirux Mission] Answer from \"Lead\": yes"
-        let friction = friction(ask("a", "one", at: 0) + ask("b", "one", at: 10) + ask("c", "two", at: 20) + [
+        let friction = friction(ask("z", "wrong", at: -10, failed: true) + ask("a", "one", at: 0) + ask("b", "one", at: 10) + ask("c", "two", at: 20) + [
             Transcript.prompt(answer, at: 100), Transcript.prompt(answer, at: 200), Transcript.prompt(answer, at: 300)
-        ])
-        #expect(seconds(friction, .waited, "Lead") == [100, 180])
+        ] + ask("d", "one", at: 400) + [Transcript.prompt(answer, at: 450)])
+        #expect(seconds(friction, .waited, "Lead") == [100, 180, 50])
     }
 
     @Test func aQuestionInTheSessionWaitsOnTheUserAndIsNoWork() {

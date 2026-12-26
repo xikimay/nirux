@@ -77,7 +77,8 @@ struct Friction {
                 see(.stopped, "past its \(limit.shortDuration) limit: \(family)", at: run.span.upperBound, for: [run.span])
             }
             if let output = run.output, output > Self.largeOutput {
-                see(.output, family, at: run.span.upperBound, tokens: answers.carried(output / Self.charactersPerToken, from: run.span.upperBound))
+                see(.output, family, at: run.span.upperBound, 
+                    tokens: answers.carried(output / Self.charactersPerToken, during: run.span.upperBound..<range.upperBound))
             }
         }
         for (command, runs) in CommandFamily.slowCommands(runs) where runs.count >= Self.repeats.runs {
@@ -100,7 +101,7 @@ struct Friction {
             let next = answers.next(after: cut.time)
             let end = next.map { answers.events[$0].timestamp } ?? max(cut.time, range.upperBound)
             let lost = answers.start(before: cut.time)..<end
-            if isToday(lost) { see(.cut, cut.reason, at: cut.time, for: [lost], answer: next) }
+            if isToday(lost) { see(.cut, next == nil ? "\(cut.reason), not resumed" : cut.reason, at: cut.time, for: [lost], answer: next) }
         }
         for wait in answers.waits where isToday(wait.asked..<wait.answered) { see(.waited, wait.from, at: wait.asked, for: wait.rests.ranges) }
         let asleep = working(answers).intersection(sleeps)
@@ -111,7 +112,8 @@ struct Friction {
     }
 
     func isActive(_ day: AgentDay) -> Bool {
-        day.prompts.contains { range.contains($0.time) } || day.answers.contains { range.contains($0.timestamp) }
+        (day.prompts.map(\.time) + day.answers.map(\.timestamp) + day.cuts.map(\.time)).contains(where: range.contains)
+            || (day.runs.map(\.span) + day.compactions).contains(where: isToday)
     }
 
     func isToday(_ span: Range<TimeInterval>) -> Bool { span.lowerBound < range.upperBound && span.upperBound >= range.lowerBound }
@@ -157,10 +159,10 @@ struct Answers {
             + day.compactions + day.cuts.map { start(before: $0.time)..<$0.time })
     }
 
-    /// What `tokens` cost once in the context at `time`: written once, then read by each answer until a compaction drops them.
-    func carried(_ tokens: Int, from time: TimeInterval) -> Double {
-        let end = day.compactions.first { $0.upperBound > time }?.upperBound ?? .infinity
-        let readers = events.filter { $0.timestamp > time && $0.timestamp < end }
+    /// What `tokens` cost once in the context at the start of `range`: written once, then read by each answer until a compaction drops them.
+    func carried(_ tokens: Int, during range: Range<TimeInterval>) -> Double {
+        let end = day.compactions.first { $0.upperBound > range.lowerBound }?.upperBound ?? .infinity
+        let readers = events.filter { $0.timestamp > range.lowerBound && $0.timestamp < min(end, range.upperBound) }
         guard let first = readers.first else { return 0 }
         let isHour = first.counts.hourCacheWrite > 0
         let written = TokenCounts(cacheWrite: tokens, hourCacheWrite: isHour ? tokens : 0).weighted(model: first.model)
@@ -184,13 +186,15 @@ struct Answers {
 
     /// From each question to the parent until its answer, without the work that other messages started in between.
     var waits: [(from: String, asked: TimeInterval, answered: TimeInterval, rests: Spans)] {
-        // Asked again in the same words, it is the same question.
-        var questions = Dictionary(day.runs.compactMap { run in CommandFamily.question(run).map { ($0, run.span.upperBound) } }, uniquingKeysWith: min)
-            .values.sorted()
+        var asks = day.runs.compactMap { run in CommandFamily.question(run).map { (text: $0, time: run.span.upperBound) } }.sorted { $0.time < $1.time }
+        var open: [(text: String, time: TimeInterval)] = []
         return day.prompts.sorted { $0.time < $1.time }.compactMap { prompt in
-            guard let sender = prompt.text.firstMatch(of: /Answer from (?:the )?"?([^":]+)"?:/)?.1,
-                  let asked = questions.first, asked < prompt.time else { return nil }
-            questions.removeFirst()
+            guard let sender = prompt.text.firstMatch(of: /Answer from (?:the )?"?([^":]+)"?:/)?.1 else { return nil }
+            // Asked again in the same words before its answer, it is the same question.
+            for ask in asks.prefix(while: { $0.time < prompt.time }) where !open.contains(where: { $0.text == ask.text }) { open.append(ask) }
+            asks.removeAll { $0.time < prompt.time }
+            guard let asked = open.first?.time else { return nil }
+            open.removeFirst()
             return (String(sender), asked, prompt.time, Spans([asked..<prompt.time]).subtracting(working))
         }
     }

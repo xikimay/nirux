@@ -75,7 +75,7 @@ struct DayRecords {
 
     init(_ range: Range<TimeInterval>) {
         self.range = range
-        dates = Set(stride(from: range.lowerBound, to: range.upperBound, by: 3600).map {
+        dates = Set((stride(from: range.lowerBound, to: range.upperBound, by: 3600) + [range.upperBound]).map {
             Date(timeIntervalSince1970: $0).formatted(.iso8601.year().month().day())
         }).map { Data("\"timestamp\":\"\($0)".utf8) }
     }

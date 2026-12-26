@@ -63,7 +63,7 @@ enum CommandFamily {
     static func asksUser(_ run: AgentDay.Run) -> Bool { run.commands.contains { $0.tool == "AskUserQuestion" } }
 
     /// Its question to the parent agent, as typed.
-    static func question(_ run: AgentDay.Run) -> String? { run.commands.first { $0.text.contains(/--mission['"]? ask\b/) }?.text }
+    static func question(_ run: AgentDay.Run) -> String? { run.commands.first { $0.failure == nil && $0.text.contains(/--mission['"]? ask\b/) }?.text }
 
     private static func slowFamily(_ command: AgentDay.Command) -> String? {
         slowTools[command.tool] ?? slow.first { runs($0.pattern, in: command) }?.name

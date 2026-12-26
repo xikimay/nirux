@@ -22,6 +22,7 @@ How to read the tables:
 - Times are local. Rows overlap: a command run again is also in its family's row. Never add rows up.
 - Tokens are Opus input tokens at list prices: a million is $4.
 - "Commands" is where the time went, not all of it lost. A test run is work; the same one fifteen times, or an agent held awake by a CI wait, may be friction.
+- "Not resumed" is a cut nobody answered that day, counted until the day ends: check that the session was still wanted.
 - "Failed, went on" is often on purpose: a test proven by breaking the code, a check still pending (`gh` exits 8).
 
 ## 2. Pick

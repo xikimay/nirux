@@ -8,14 +8,16 @@ struct FrictionReportTests {
     @Test func theDaysSessionsComeFromTheLedgersLastLines() throws {
         let folder = NSTemporaryDirectory() + UUID().uuidString
         defer { try? FileManager.default.removeItem(atPath: folder) }
-        try FileManager.default.createDirectory(atPath: folder + "/aaaa/subagents", withIntermediateDirectories: true)
+        for id in ["aaaa", "iiii"] { try FileManager.default.createDirectory(atPath: "\(folder)/\(id)/subagents", withIntermediateDirectories: true) }
         let answer = { Transcript.answer($0, at: 0, input: 1_000_000) + "\n" }
         for (name, text) in [
             "aaaa.jsonl": answer("1"), "aaaa/subagents/agent-1.jsonl": answer("2"), "rollout-2026-0000bbbb.jsonl": "",
-            "rollout-2026-eeee.jsonl": #"{"type":"session_meta","payload":{"session_id":"0000bbbb","id":"eeee"}}"#, "rollout-2026-ffff.jsonl": "", "gggg.jsonl": answer("3"), "hhhh.jsonl": ""
+            "rollout-2026-eeee.jsonl": #"{"type":"session_meta","payload":{"session_id":"0000bbbb","id":"eeee"}}"#, "rollout-2026-ffff.jsonl": "", "gggg.jsonl": answer("3"), "hhhh.jsonl": "",
+            "iiii.jsonl": "", "iiii/subagents/agent-1.jsonl": answer("4")
         ] {
             try Data(text.utf8).write(to: URL(fileURLWithPath: "\(folder)/\(name)"))
         }
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: start - 90_000)], ofItemAtPath: folder + "/iiii.jsonl")
         func line(_ id: String, _ agent: String, title: String, last: TimeInterval) -> String {
             """
             {"agent":"\(agent)","sessionID":"\(id)","workspaceTitle":"\(title)","transcriptPath":"\(folder)/\(id).jsonl",\
@@ -26,16 +28,16 @@ struct FrictionReportTests {
             line("aaaa", "claude", title: "Old name", last: -90_000), line("aaaa", "claude", title: "One | two", last: 0),
             line("0000bbbb", "codex", title: "Codex", last: 0), line("cccc", "antigravity", title: "Agy", last: 0),
             line("dddd", "claude", title: "Days ago", last: -90_000), line("gggg", "claude", title: "A long turn", last: -90_000),
-            line("hhhh", "claude", title: "Opened", last: 0)
+            line("hhhh", "claude", title: "Opened", last: 0), line("iiii", "claude", title: "Its sub-agent went on", last: -90_000)
         ].joined(separator: "\n")
 
         let sources = SessionSource.all(in: Data(ledger.utf8), during: Transcript.day, codexFolder: folder, files: .default)
-        #expect(sources.map(\.id).sorted() == ["0000bbbb", "aaaa", "cccc", "gggg", "hhhh"])
+        #expect(sources.map(\.id).sorted() == ["0000bbbb", "aaaa", "cccc", "gggg", "hhhh", "iiii"])
         let transcripts = Dictionary(uniqueKeysWithValues: sources.map { ($0.id, $0.transcripts.map { $0.dropFirst(folder.count + 1) }) })
-        #expect(transcripts == ["aaaa": ["aaaa.jsonl", "aaaa/subagents/agent-1.jsonl"], "0000bbbb": ["rollout-2026-0000bbbb.jsonl", "rollout-2026-eeee.jsonl"], "cccc": [], "gggg": ["gggg.jsonl"], "hhhh": ["hhhh.jsonl"]])
+        #expect(transcripts == ["aaaa": ["aaaa.jsonl", "aaaa/subagents/agent-1.jsonl"], "0000bbbb": ["rollout-2026-0000bbbb.jsonl", "rollout-2026-eeee.jsonl"], "cccc": [], "gggg": ["gggg.jsonl"], "hhhh": ["hhhh.jsonl"], "iiii": ["iiii.jsonl", "iiii/subagents/agent-1.jsonl"]])
 
         let report = FrictionReport(day: "2026-11-20", range: Transcript.day, sources: sources, sleep: SleepLog("")).text
-        #expect(report.contains("| One \\| two | aaaa | claude | 0s | 0s | 1 | 2.00M (67%) | 0 | 1: 1.00M (33%) |"))
+        #expect(report.contains("| One \\| two | aaaa | claude | 0s | 0s | 1 | 2.00M (50%) | 0 | 1: 1.00M (25%) |"))
         #expect(report.contains("| A long turn | gggg |"))
         #expect(!report.contains("Opened"))
         #expect(report.contains("| Agy | cccc | antigravity | **not read** |"))
