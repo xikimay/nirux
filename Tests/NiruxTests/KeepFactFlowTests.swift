@@ -61,7 +61,7 @@ final class KeepFactFlowTests: XCTestCase {
             try write(line, to: file)
         }
 
-        private var stamp: String { Date.ISO8601FormatStyle(includingFractionalSeconds: true).format(clock.withLock { $0 }) }
+        var stamp: String { Date.ISO8601FormatStyle(includingFractionalSeconds: true).format(clock.withLock { $0 }) }
 
         func send(_ message: String) throws {
             pass()
@@ -274,12 +274,38 @@ final class KeepFactFlowTests: XCTestCase {
             try chat.send(Self.asked + " /tmp" + label.path.replacingOccurrences(of: " ", with: "\\ "))
             XCTAssertTrue(try chat.keep(other).isError, "nor the end of another path")
             XCTAssertTrue(try chat.keep(["subject": "boîte", "file": "étiquette boîte.png"]).isError, "nor another file of that name")
+            try chat.send("Regarde \(label.path.replacingOccurrences(of: " ", with: "\\ "))")
+            try chat.send(Self.asked)
+            XCTAssertTrue(try chat.keep(other).isError, "nor one that another message names")
             XCTAssertEqual(chat.kept.count, 1)
             // As Finder drops it.
             try chat.send(Self.asked + " " + label.path.decomposedStringWithCanonicalMapping.replacingOccurrences(of: " ", with: "\\ "))
             let second = try chat.keep(other)
             XCTAssertFalse(second.isError, second.text)
             guard case .document("étiquette boîte.png", _)? = chat.kept.last?.proofs.last else { return XCTFail("\(chat.kept)") }
+        }
+    }
+
+    /// Claude stamps what was queued when it takes it in, long after its Enter.
+    func testARequestQueuedBehindAnotherWhileClaudeWorksIsKept() throws {
+        try withConversation { chat in
+            let queued = ["Lance les tests, s'il te plaît.", Self.asked]
+            for message in queued {
+                chat.pass()
+                chat.type(message)
+                chat.pty.sendRaw("\r")
+                try chat.write(["type": "queue-operation", "operation": "enqueue", "timestamp": chat.stamp, "content": message])
+            }
+            for message in queued {
+                chat.pass()
+                try chat.write([
+                    "type": "user", "message": ["role": "user", "content": message], "timestamp": chat.stamp, "origin": ["kind": "human"],
+                    "promptSource": "queued", "promptId": UUID().uuidString
+                ])
+            }
+            let answer = try chat.keep()
+            XCTAssertFalse(answer.isError, answer.text)
+            XCTAssertEqual(chat.kept.count, 1, answer.text)
         }
     }
 

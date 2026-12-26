@@ -243,7 +243,7 @@ struct KeepRequestTests {
     @Test func onlyWordsThatAskAreARequest() {
         let asking = ["Retiens ça", "Tu peux garder ça ?", "Idéalement enregistre ça", "Ajoute-le à la knowledge base", "N'oublie pas mon vélo",
                       "Garde aussi que la salle bleue est au premier", "Garde mes filtres en mémoire", "Remember this", "Please keep that in mind",
-                      "Can you remember that the filters are B7?", "Don't forget the filters", "Merk dir das", "Recuerda esto"]
+                      "Can you remember that the filters are B7?", "Don't forget the filters", "Merk dir das", "Recuerda esto", "Please also remember this"]
         for words in asking {
             var prompt = Prompt()
             prompt.type(words)
@@ -252,7 +252,8 @@ struct KeepRequestTests {
         }
         let others = ["Regarde les filtres", "Les filtres sont des K120/30 B7", "What about the filters?", "Fix the store page and keep going",
                       "Note the record is saved", "Ne retiens pas ça", "N'enregistre pas ça", "Don't keep this", "Do you remember the filters?",
-                      "Open the knowledge page", "Merk dir das nicht"]
+                      "Open the knowledge page", "Merk dir das nicht", "I remember that the port was 8080", "As you remember, it was B7",
+                      "We'll remember this trip"]
         for words in others {
             var prompt = Prompt()
             prompt.type(words)

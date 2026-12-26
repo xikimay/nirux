@@ -49,7 +49,7 @@ enum KeepPhrases {
         + "|guard[ae]r?|anot[ae]r?|conserva(r|re)?|registra(r|re)?|behalten?|speichern?|speichere|notieren?|salva(re)?|annota(re)?)"
 
     private static let keeping = compiled([
-        #"(?<!do you )\bremember\b"#, #"\bmemori[sz]\w*"#, #"\b(don't|do not|never) forget\b"#,
+        #"(?<!\b(do|did|if|as|when|what|where|how) you )(?<!\b(i|we|they)( still| only| vaguely|'ll|'d)? )\bremember\b"#, #"\bmemori[sz]\w*"#, #"\b(don't|do not|never) forget\b"#,
         #"\bret(iens|enez|enir|enons)\b"#, #"\bsouviens[- ]toi\b"#, #"\bsouvenez[- ]vous\b"#, #"\brappelle[- ]toi\b"#,
         #"\b(n')?oublie[sz]? (pas|jamais)\b"#,
         #"\brecuerd(a|e|en)(lo)?\b"#, #"\bno (te |lo )?olvid(es|e|en)\b"#,

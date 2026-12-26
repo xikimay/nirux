@@ -115,8 +115,8 @@ Nirux's yet.
 - A message asks once: a fact the user undid or retired is kept again, in
   other words either, only if they ask after that. An Undo leaves nothing of
   the fact, only when the message that asked for it was sent.
-- A picture pasted, or a picture or PDF whose path the user wrote (20 MB at
-  most), is copied under `documents/` by its content's hash, and removed
+- A picture pasted, or a picture or PDF whose path is in the message that
+  asks (20 MB at most), is copied under `documents/` by its content's hash, and removed
   with the last brick that names it.
 - What looks like a password or a key is refused.
 - No file brings a fact of the space: `memory_search` finds it, whole.

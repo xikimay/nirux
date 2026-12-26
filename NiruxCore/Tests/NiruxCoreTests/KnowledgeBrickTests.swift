@@ -291,7 +291,11 @@ struct KnowledgeBrickTests {
         let first = Self.fact()
         loaded.keep(first, now: 1)
         let second = Self.fact("The filters are K140/20 B9.", subject: "filters")
-        #expect(loaded.refusal(of: second, now: 2, macOS: 27, for: .keeping) == .alreadyAbout(first.id, sentence: first.sentence))
+        #expect(loaded.refusal(of: second, now: 2, macOS: 27, for: .keeping) == .alreadyAbout(first.id, sentence: first.sentence, .open))
+        guard case .alreadyAbout(first.id, _, .expired)? = loaded.refusal(of: second, now: 91 * 86_400, macOS: 27, for: .keeping) else {
+            Issue.record("agents no longer get the first")
+            return
+        }
         let changed = Self.fact("The filters are K140/20 B9.", subject: "filters", replaces: first.id)
         #expect(loaded.refusal(of: changed, now: 2, macOS: 27, for: .keeping) == nil)
         loaded.keep(changed, now: 2)
@@ -299,7 +303,7 @@ struct KnowledgeBrickTests {
         #expect(loaded.standing == 1)
         // One that waited meanwhile can't stand beside it.
         loaded.state.proposals = [BrickProposal(brick: second, proposedAt: 1, isRequested: true)]
-        #expect(loaded.refusal(of: second, now: 3, macOS: 27, for: .validation) == .alreadyAbout(changed.id, sentence: changed.sentence))
+        #expect(loaded.refusal(of: second, now: 3, macOS: 27, for: .validation) == .alreadyAbout(changed.id, sentence: changed.sentence, .open))
         #expect(ServedKnowledge.compile(loaded, now: 3, macOS: 27).bricks.isEmpty, "no file brings it")
     }
 
@@ -346,8 +350,11 @@ struct KnowledgeBrickTests {
         }
         loaded.keep(fact, now: 12, askedAt: 11.5)
         var replaced = loaded
-        replaced.keep(Self.fact("The filters are K140/20 B9.", replaces: fact.id), now: 13, askedAt: 12.5)
+        let newer = Self.fact("The filters are K140/20 B9.", replaces: fact.id)
+        replaced.keep(newer, now: 13, askedAt: 12.5)
         #expect(replaced.refusal(of: other, now: 14, macOS: 27, for: .keeping, askedAt: 11.5) == nil, "replaced, not taken back")
+        _ = replaced.close(newer.id, because: "Retired by you.", now: 14)
+        #expect(replaced.refusal(of: reworded, now: 15, macOS: 27, for: .keeping, askedAt: 11.5) == .takenBack, "nor is the first back")
         _ = loaded.close(fact.id, because: "Retired by you.", now: 13)
         #expect(loaded.refusal(of: reworded, now: 14, macOS: 27, for: .keeping, askedAt: 11.5) == .takenBack)
     }

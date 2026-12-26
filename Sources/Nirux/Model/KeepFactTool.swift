@@ -34,7 +34,7 @@ enum KeepFactTool {
                     + "\(KnowledgeBrick.maxQuoteLength) characters)."],
                 "replaces": ["type": "string", "description": "The brick (b-…) it replaces, when the user says a fact changed."],
                 "file": ["type": "string", "description": "The picture or PDF they gave that shows it, kept with it: its path as they wrote "
-                    + "it, or \"\(pastedPicture)\" for one they pasted."]
+                    + "it in that request, or \"\(pastedPicture)\" for one they pasted."]
             ],
             required: ["fact", "subject", "request"]
         )
@@ -98,7 +98,7 @@ enum KeepFactTool {
         let day = LearnedRules.dayText(Date(timeIntervalSince1970: at))
         let said = step == .keeping ? Proof.typed(quote: quote, day: day) : .said(quote: quote, day: day)
         guard let file = asked.file else { return .success(Evidence(step: step, quote: quote, at: at, proofs: [said], document: nil)) }
-        return document(file, givenIn: messages, folder: folder).map { data, proof in
+        return document(file, givenIn: messages, askedAt: at, folder: folder).map { data, proof in
             Evidence(step: step, quote: quote, at: at, proofs: [said, proof], document: data)
         }
     }
@@ -115,9 +115,10 @@ enum KeepFactTool {
         }
     }
 
-    /// The file the user named, or the last picture they pasted: never one they didn't give.
+    /// The file the message that asks names, or the last picture they pasted:
+    /// a path in another message may be another agent's.
     private static func document(
-        _ file: String, givenIn messages: [SentMessage], folder: String
+        _ file: String, givenIn messages: [SentMessage], askedAt: TimeInterval, folder: String
     ) -> Result<(Data, Proof), LeadTools.ArgumentProblem> {
         func read(_ path: String) -> Data? {
             RegularFileRead.read(URL(fileURLWithPath: path, relativeTo: URL(fileURLWithPath: folder)), maxBytes: KnowledgeStore.maxDocumentBytes).contents
@@ -133,8 +134,8 @@ enum KeepFactTool {
         } else {
             let path = (plain(file) as NSString).expandingTildeInPath
             let written = [plain(file), path, (path as NSString).abbreviatingWithTildeInPath]
-            guard messages.contains(where: { message in written.contains { names(plain(message.text), path: $0) } }) else {
-                return .failure(.init(message: "The user's last messages don't give \(file): leave file out, or pass the path as they wrote it."))
+            guard messages.contains(where: { message in message.at == askedAt && written.contains { names(plain(message.text), path: $0) } }) else {
+                return .failure(.init(message: "The message that asks doesn't give \(file): leave file out, or pass the path as the user wrote it there."))
             }
             given = (read(path), (path as NSString).lastPathComponent)
         }

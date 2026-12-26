@@ -9,10 +9,11 @@ struct SentMessageParser: TranscriptLineParser {
     private static let kept = KeepRequest.reach + 1
     var agent = CodingAgent.claude
     private(set) var messages: [SentMessage] = []
+    private var prompts = TranscriptPromptParser()
 
     mutating func consume(line: Data) {
         let message = switch agent {
-        case .claude: Self.claude(line)
+        case .claude: claude(line)
         case .codex: Self.codex(line)
         case .agy, .grok, .gemini, .opencode: SentMessage?.none
         }
@@ -21,12 +22,17 @@ struct SentMessageParser: TranscriptLineParser {
 
     /// `tailBytes`: how far back a message can be, past long tool results.
     static func messages(to agent: CodingAgent, transcriptAt path: String, tailBytes: Int = 64 << 20) -> [SentMessage] {
-        var reader = TranscriptLineReader(path: path, parser: Self(agent: agent), tailBytes: tailBytes, maxLineBytes: tailBytes)
+        var parser = Self()
+        parser.agent = agent
+        var reader = TranscriptLineReader(path: path, parser: parser, tailBytes: tailBytes, maxLineBytes: tailBytes)
         _ = reader.readAppended(budget: tailBytes)
-        return reader.parser.messages
+        return reader.parser.messages.sorted { $0.at < $1.at }
     }
 
-    private static func claude(_ line: Data) -> SentMessage? {
+    /// One queued while Claude worked was sent when it was submitted.
+    private mutating func claude(_ line: Data) -> SentMessage? {
+        prompts.consume(line: line)
+        let submittedAt = prompts.takePrompts().last?.submittedAt
         guard line.range(of: Data(#""origin":{"#.utf8)) != nil, let object = Self.object(line) else { return nil }
         let attachment = object["attachment"] as? [String: Any]
         guard ((object["origin"] ?? attachment?["origin"]) as? [String: Any])?["kind"] as? String == "human" else { return nil }
@@ -34,11 +40,11 @@ struct SentMessageParser: TranscriptLineParser {
         let sources = (content as? [[String: Any]] ?? []).filter { $0["type"] as? String == "image" }.compactMap { $0["source"] as? [String: Any] }
         let picture = (sources.last?["data"] as? String).flatMap { Data(base64Encoded: $0) }.map(SentMessage.Picture.data)
         let said = TranscriptSearch.message(in: object).flatMap { $0.role == .user ? $0 : nil }
-        guard let at = said?.timestamp ?? date(object["timestamp"]), said != nil || picture != nil else { return nil }
+        guard let at = submittedAt ?? (said?.timestamp ?? Self.date(object["timestamp"]))?.timeIntervalSince1970, said != nil || picture != nil else { return nil }
         let text = (said?.text ?? "").replacingOccurrences(
             of: #"(?s)<pasted_content\b[^>]*>.*?</pasted_content[^>]*>"#, with: "\n", options: .regularExpression
         )
-        return SentMessage(text: text, at: at.timeIntervalSince1970, picture: picture)
+        return SentMessage(text: text, at: at, picture: picture)
     }
 
     private static func codex(_ line: Data) -> SentMessage? {

@@ -109,7 +109,7 @@ extension NiruxShellView {
         case .validate:
             if let brick = loaded.pending.first(where: { $0.id == id })?.brick {
                 let refusal = loaded.refusal(of: brick, now: now, macOS: SpaceKnowledge.macOS, for: .validation)
-                if case .alreadyAbout(_, let sentence)? = refusal {
+                if case .alreadyAbout(_, let sentence, _)? = refusal {
                     throw ProjectMemory.WriteError.failed("“\(sentence)” stands on this subject already: retire it first, or dismiss this one.")
                 }
                 let anchor = SpaceKnowledge.anchor(key: brick.scope.anchor)
@@ -284,7 +284,10 @@ extension NiruxShellView {
         case .replacesUnknown(let id): return "No brick \(id) in this space to replace."
         case .replacesClosed(let id, let newer):
             return "\(id) no longer stands" + (newer.map { ": \($0) replaced it. Pass that one." } ?? ". Leave replaces out.")
-        case .alreadyAbout(let id, let sentence):
+        case .alreadyAbout(let id, let sentence, let status):
+            guard status.isServed else {
+                return "\(id) says it already, but agents no longer get it: it is \(status.title). “\(sentence)” Pass replaces: \(id) to keep it anew."
+            }
             return "\(id) stands on this subject already: “\(sentence)” Pass replaces: \(id) if the user says it changed, or name another subject."
         case .restsOnUnknown(let id): return "No brick \(id) in this space to rest on."
         case .restsOnNotServed(let id, let status): return "\(id) is \(status.title): a brick can rest only on bricks agents get."

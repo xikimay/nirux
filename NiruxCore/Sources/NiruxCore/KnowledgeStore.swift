@@ -258,7 +258,7 @@ extension KnowledgeStore.Loaded {
         /// It no longer stands: the one that took its place, if any.
         case replacesClosed(String, by: String?)
         /// One stands on the same subject, which `brick` doesn't replace.
-        case alreadyAbout(String, sentence: String)
+        case alreadyAbout(String, sentence: String, BrickStatus)
         /// A brick it rests on that the space doesn't hold, or doesn't serve.
         case restsOnUnknown(String)
         case restsOnNotServed(String, BrickStatus)
@@ -292,7 +292,7 @@ extension KnowledgeStore.Loaded {
         if step != .proposal, brick.scope.isSpace || step != .validation, let other = ordered.first(where: {
             $0.id != brick.replaces && $0.brick.scope == brick.scope && state(of: $0.id).closedAt == nil
                 && $0.brick.subject.compare(brick.subject, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
-        }) { return .alreadyAbout(other.id, sentence: other.brick.sentence) }
+        }), let status = status(of: other.id, now: now, macOS: macOS) { return .alreadyAbout(other.id, sentence: other.brick.sentence, status) }
         for base in brick.restsOn ?? [] {
             guard let status = status(of: base, now: now, macOS: macOS) else { return .restsOnUnknown(base) }
             guard status.isServed else { return .restsOnNotServed(base, status) }
@@ -324,7 +324,14 @@ extension KnowledgeStore.Loaded {
     /// again from it, in other words either.
     private func tookBack(whatWasAskedAt time: TimeInterval) -> Bool {
         state.undoneRequests?.contains(time) == true
-            || state.bricks.values.contains { $0.askedAt == time && $0.closedAt != nil && $0.replacedBy == nil }
+            || state.bricks.contains { $0.value.askedAt == time && !leavesOneStanding($0.key) }
+    }
+
+    /// Whether `id` stands, or the last of those that replaced it.
+    private func leavesOneStanding(_ id: String) -> Bool {
+        var (last, seen) = (id, Set<String>())
+        while seen.insert(last).inserted, let next = state(of: last).replacedBy { last = next }
+        return bricks[last] != nil && state(of: last).closedAt == nil
     }
 
     /// Makes `brick` stand, in the place of the one it replaces.
