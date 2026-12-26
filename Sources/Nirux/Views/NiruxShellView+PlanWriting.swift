@@ -75,7 +75,7 @@ extension NiruxShellView {
     }
 
     /// The user drags a task's row among the tasks in no feature: its line leaves the plan, or goes to the plan's end
-    /// when it holds more than itself (its steps, lines under it, the Lead's proposals, lines waiting for it).
+    /// when it holds more than itself (its steps, lines under it, lines waiting for it).
     func takeTaskOutOfFeature(_ workspaceID: String, inSpace spaceID: String) -> Bool {
         guard let store = planStore(ofSpace: spaceID) else {
             showTransientHint(Self.dayPlanIsOff)
@@ -84,7 +84,7 @@ extension NiruxShellView {
         do {
             try updatePlanShown(store, inSpace: spaceID) { plan in
                 guard let line = plan.line(ofWorkspace: workspaceID), let taken = plan.removal(of: line.id) else { return }
-                if taken.under.isEmpty, taken.proposals.isEmpty, taken.waiting.isEmpty {
+                if taken.under.isEmpty, taken.waiting.isEmpty {
                     try plan.remove(line.id, by: .user)
                 } else {
                     try plan.move(line.id, to: .top, index: nil, by: .user, at: Date().timeIntervalSince1970)
@@ -97,15 +97,14 @@ extension NiruxShellView {
         }
     }
 
-    /// The user deletes a line with what is under it. When it takes more than the line (the lines under it, the
-    /// Lead's proposals placed under them, the lines waiting for them), it asks first and names them; tasks keep
-    /// their rows, only their lines leave the plan.
+    /// The user deletes a line with what is under it. When it takes more than the line (the lines under it,
+    /// the lines waiting for them), it asks first and names them; tasks keep their rows, only their lines leave the plan.
     func deletePlanLine(_ id: String, inSpace spaceID: String) {
         guard let store = planStore(ofSpace: spaceID) else { return showTransientHint(Self.dayPlanIsOff) }
         let plan = store.load().plan
         guard let line = plan.line(id), let taken = plan.removal(of: id) else { return }
         if let held = heldLine(in: line, inSpace: spaceID) { return showTransientHint(held) }
-        guard !taken.under.isEmpty || !taken.proposals.isEmpty || !taken.waiting.isEmpty else { return removePlanLine(id, inSpace: spaceID) }
+        guard !taken.under.isEmpty || !taken.waiting.isEmpty else { return removePlanLine(id, inSpace: spaceID) }
         guard let window, window.attachedSheet == nil else {
             return showTransientHint("Close the sheet first: deleting “\(line.title)” asks before it takes more than the line.")
         }
@@ -123,7 +122,7 @@ extension NiruxShellView {
     }
 
     /// What goes with a deleted line, as its confirmation says it.
-    static func removalText(_ taken: (under: [Plan.Line], proposals: [Plan.Proposal], waiting: [Plan.Line])) -> String {
+    static func removalText(_ taken: (under: [Plan.Line], waiting: [Plan.Line])) -> String {
         let tasks = taken.under.count { $0.workspaceID != nil }
         var parts: [String] = []
         if !taken.under.isEmpty {
@@ -133,9 +132,6 @@ extension NiruxShellView {
             default: "They leave the day plan; the tasks keep their rows."
             }
             parts.append(under)
-        }
-        if !taken.proposals.isEmpty {
-            parts.append(taken.proposals.count == 1 ? "The Lead's proposal under it goes too." : "The Lead's \(taken.proposals.count) proposals under it go too.")
         }
         if !taken.waiting.isEmpty {
             let titles = taken.waiting.map { "“\($0.title)”" }

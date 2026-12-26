@@ -82,8 +82,7 @@ extension SidebarView {
             let end = composer.featureID.flatMap { featureEnds[$0] }
             rows.insert(.composer(composer, inFeature: end != nil), at: end ?? rows.endIndex)
         }
-        // The island lists the open ones; a checked line stays until the morning.
-        let leadLines = listing.leadLines.filter { !leadLinesInIsland || $0.isChecked }.map { PlanRow.plan(.leadLine($0)) }
+        let leadLines = listing.leadLines.map { PlanRow.plan(.leadLine($0)) }
         let others = activeInfos.filter { !$0.isNested && unsorted.contains($0.id) }.flatMap { info in
             (families[info.id] ?? []).map { listed($0, inFeature: false) } + (linesUnder[info.id] ?? [])
         }
