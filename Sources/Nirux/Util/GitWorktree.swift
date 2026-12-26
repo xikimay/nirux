@@ -146,7 +146,10 @@ enum GitWorktree {
             startCommit = commit
             args = ["worktree", "add", "--quiet", "--no-track", "-b", branch, worktreePath, commit]
         } else {
-            args = ["worktree", "add", "--quiet", "-b", branch, worktreePath] + (head.map { [$0] } ?? [])
+            // HEAD by name unless it moved: git gives a branch started from a
+            // commit no upstream (`branch.autoSetupMerge`).
+            let moved = head.flatMap { $0 == commitID(of: "HEAD", in: repoRoot) ? nil : $0 }
+            args = ["worktree", "add", "--quiet", "-b", branch, worktreePath] + (moved.map { [$0] } ?? [])
         }
 
         func checkout(at path: String) -> FolderIdentity {
