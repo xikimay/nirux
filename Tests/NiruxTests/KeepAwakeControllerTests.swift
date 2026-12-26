@@ -712,6 +712,17 @@ final class KeepAwakeShellTests: XCTestCase {
                 return task.prInfo?.ciStatus == "SUCCESS" && !controller.isAwaitingChecks
             })
 
+            // An agent that asked is told after one more read.
+            @MainActor func ask(at time: TimeInterval) {
+                let ask = ChecksAsk(workspaceID: task.id, agentUUID: "agent", sessionID: nil, head: "a", shownHead: nil, askedAt: time)
+                shell.prFollowUpCenter.file.update { $0.pullRequests["https://example.invalid/o/r/pull/7"] = PRFollowUp.Entry(asks: [ask]) }
+                shell.updateKeepAwake()
+            }
+            ask(at: Date().timeIntervalSince1970)
+            XCTAssertTrue(controller.isAwaitingChecks)
+            ask(at: Date().timeIntervalSince1970 - ChecksWatch.pendingLimit)
+            XCTAssertFalse(controller.isAwaitingChecks, "not for days")
+
             // A commit (it empties the pull request read), then its push: a read
             // still showing the old head, green, says nothing of the pushed one's checks.
             try UIFlowHarness.git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "fix"], at: repo)

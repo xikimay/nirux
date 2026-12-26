@@ -27,7 +27,7 @@ extension NiruxShellView {
         else { return answer("Nirux can't write to this agent's prompt.", true) }
         // One just opened isn't read yet: its branch says whose it is.
         let branch = LeadTools.string(arguments, "branch")
-        guard isRead(url) || (!caller.isInactive && branch != nil && caller.gitBranch == branch)
+        guard reader(of: url) != nil || (!caller.isInactive && branch != nil && caller.gitBranch == branch)
         else { return answer("No workspace of Nirux's is on that pull request.", true) }
         setAsk(ChecksAsk(
             workspaceID: caller.id, agentUUID: request.agentUUID, sessionID: column.persistedClaudeRestore(foregroundProcess: process)?.sessionID,
@@ -38,8 +38,10 @@ extension NiruxShellView {
             + (isOverBudget(caller) ? " Your task is past its space's week budget: the line waits until the user lets it go on." : ""), false)
     }
 
-    private func isRead(_ url: String) -> Bool {
-        workspaces.contains { !$0.isInactive && !$0.isClosing && $0.prInfo?.url == url }
+    /// The workspace whose read of the pull request is the latest.
+    private func reader(of url: String) -> WorkspaceState? {
+        workspaces.lazy.filter { !$0.isInactive && !$0.isClosing && $0.prInfo?.url == url }
+            .max { ($0.pullRequestReadAt ?? 0) < ($1.pullRequestReadAt ?? 0) }
     }
 
     /// The workspaces whose pull request an agent waits on, read as while
@@ -53,60 +55,62 @@ extension NiruxShellView {
         }.map(\.id))
     }
 
-    /// Tells the agents that wait for the checks of `pullRequest` how they
-    /// ended. A merge queue drops a pull request whose agent works: held
-    /// while one has it.
-    func tellAskers(of pullRequest: PRInfo, readIn workspace: WorkspaceState, snapshot given: ProcessSnapshot?) {
-        guard let asks = prFollowUpCenter.file.value.pullRequests[pullRequest.url]?.asks, !asks.isEmpty,
-              let readAt = workspace.pullRequestReadAt, pullRequest.state != .open || !mergeQueueHolds(pullRequest)
-        else { return }
+    /// Tells the agents that wait for checks how they ended: after each read,
+    /// at each turn end and heartbeat, away from Nirux too. A merge queue
+    /// drops a pull request whose agent works: held while one has it.
+    func tellAskers(snapshot given: ProcessSnapshot? = nil) {
+        let asked = prFollowUpCenter.file.value.pullRequests.filter { !$0.value.asks.isEmpty }
+        guard !asked.isEmpty else { return }
         let snapshot = given ?? ProcessSnapshot()
-        let signature = PRFollowUp.failureSignature(pullRequest)
-        let followed = pullRequestAgent(in: workspace, snapshot: snapshot).flatMap { workspace.columns[safe: $0.columnIndex]?.agentUUID }
-        for ask in asks {
-            guard let line = ask.line(pullRequest, readAt: readAt), tell(ask, of: pullRequest.url, line, snapshot: snapshot),
-                  ask.agentUUID == followed, !signature.isEmpty else { continue }
-            // One message for one failure: no round takes it too.
-            prFollowUpCenter.file.update { store in
-                store.update(pullRequest.url, now: Date().timeIntervalSince1970) { $0.userFailures.append(signature) }
-            }
-        }
-    }
-
-    /// Each heartbeat, and away from Nirux too: an agent whose pull request
-    /// no workspace reads any more (its task closed, its checkout on another
-    /// branch) isn't left waiting.
-    func sweepChecksAsks(now: TimeInterval) {
-        for (url, entry) in prFollowUpCenter.file.value.pullRequests where !entry.asks.isEmpty && !isRead(url) {
-            for ask in entry.asks where now - ask.askedAt >= ChecksWatch.pendingLimit {
-                _ = tell(ask, of: url, "Nirux didn't see the checks you waited for end: no workspace is on \(url) any more.", snapshot: ProcessSnapshot())
-            }
-        }
-    }
-
-    /// Ends `ask` on `line`; false while the asker can't take it: past its
-    /// budget, its turn going on, its prompt not free. One that is gone, or
-    /// in another conversation, is told nothing.
-    private func tell(_ ask: ChecksAsk, of url: String, _ line: String, snapshot: ProcessSnapshot) -> Bool {
         let now = Date().timeIntervalSince1970
-        let asker = workspaces.first { $0.id == ask.workspaceID && !$0.isClosing }
-        if let asker, let column = asker.columns.first(where: { $0.agentUUID == ask.agentUUID }) {
-            guard !isOverBudget(asker), let pty = column.pty, let agent = pty.foregroundProcess(snapshot: snapshot)?.interactiveAgent
-            else { return false }
-            let refusal = agent == .codex ? column.codexMissionRefusal(runningSince: now, snapshot: snapshot)
-                : pty.missionPromptRefusal(runningSince: now, snapshot: snapshot, agent: agent, now: now)
-            guard refusal == nil else { return false }
+        for (url, entry) in asked {
+            let reader = reader(of: url)
+            let pullRequest = reader?.prInfo
+            if let pullRequest, pullRequest.state == .open, mergeQueueHolds(pullRequest) { continue }
+            for ask in entry.asks {
+                let late = "Nirux hasn't seen the checks you waited for end: \(url). ci_status says where they stand."
+                guard let line = pullRequest.flatMap({ ask.line($0, readAt: reader?.pullRequestReadAt ?? 0) }) ?? (ask.isLate(at: now) ? late : nil),
+                      tell(ask, of: url, line, snapshot: snapshot, now: now), let reader, let pullRequest else { continue }
+                let followed = pullRequestAgent(in: reader, snapshot: snapshot).flatMap { reader.columns[safe: $0.columnIndex]?.agentUUID }
+                let signature = PRFollowUp.failureSignature(pullRequest)
+                guard ask.agentUUID == followed, !signature.isEmpty else { continue }
+                // One message for one failure: no round takes it too.
+                prFollowUpCenter.file.update { store in
+                    store.update(url, now: now) { $0.userFailures.append(signature) }
+                }
+            }
         }
-        prFollowUpCenter.file.update { store in
-            store.update(url, now: now) { entry in entry.asks.removeAll { $0 == ask } }
+    }
+
+    /// Types `line`, which ends `ask`, and returns whether it did: not while
+    /// the asker is past its budget or its prompt isn't free. One that is
+    /// gone, or in another conversation, is told nothing.
+    private func tell(_ ask: ChecksAsk, of url: String, _ line: String, snapshot: ProcessSnapshot, now: TimeInterval) -> Bool {
+        func endAsk() {
+            prFollowUpCenter.file.update { store in
+                store.update(url, now: now) { entry in entry.asks.removeAll { $0 == ask } }
+            }
         }
+        guard let asker = workspaces.first(where: { $0.id == ask.workspaceID && !$0.isClosing }),
+              let column = asker.columns.first(where: { $0.agentUUID == ask.agentUUID }) else {
+            endAsk()
+            return false
+        }
+        guard let pty = column.pty, let process = pty.foregroundProcess(snapshot: snapshot), let agent = process.interactiveAgent else {
+            // It may be on its way back: a relaunch, the user's own quit.
+            if ask.isLate(at: now) { endAsk() }
+            return false
+        }
+        if let session = ask.sessionID, !column.runs(process, inClaudeSession: session) {
+            endAsk()
+            return false
+        }
+        let refusal = agent == .codex ? column.codexMissionRefusal(runningSince: now, snapshot: snapshot)
+            : pty.missionPromptRefusal(runningSince: now, snapshot: snapshot, agent: agent, now: now)
+        guard refusal == nil, !isOverBudget(asker) else { return false }
+        endAsk()
         Self.followUpLogger.log("checks ask: \(line, privacy: .public)")
-        var notice = LeadNotice(
-            workspaceID: ask.workspaceID, agentUUID: ask.agentUUID, text: "\(MissionPromptText.prefix) \(line)", queuedAt: now
-        )
-        notice.forSessionID = ask.sessionID
-        pendingLeadNotices.append(notice)
-        typeLeadNotices()
+        tellProposer(NewTask.MissionParent(workspaceID: ask.workspaceID, agentUUID: ask.agentUUID), line)
         return true
     }
 }

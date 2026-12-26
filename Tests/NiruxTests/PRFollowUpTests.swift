@@ -97,13 +97,10 @@ final class PRFollowUpTests: XCTestCase {
         XCTAssertNil(try line([passed], head: pushed, shownHead: pushed))
         XCTAssertEqual(try line([passed], head: pushed), "The checks you waited for ended. PR #52 (open) at bbbbbbb: 1 passed.")
 
-        // Never left waiting: no check at all, one that never ends, a pull
-        // request merged or closed.
+        // Never left waiting: no check at all, a pull request merged or closed.
         XCTAssertNil(try line([], after: 60))
         XCTAssertEqual(try line([], after: ChecksAsk.emptyLimit),
-                       "The checks you waited for still haven't ended. PR #52 (open) at aaaaaaa: no checks yet.")
-        XCTAssertEqual(try line([running], after: ChecksWatch.pendingLimit),
-                       "The checks you waited for still haven't ended. PR #52 (open) at aaaaaaa: 1 running.")
+                       "No check started. PR #52 (open) at aaaaaaa: no checks yet.")
         let closed = try XCTUnwrap(PRDetect.pullRequestInfo(from: ["number": 52, "state": "CLOSED", "headRefOid": head]))
         XCTAssertEqual(ask().line(closed, readAt: now + 5),
                        "The pull request whose checks you waited for isn't open any more. PR #52 (closed) at aaaaaaa: no checks yet.")

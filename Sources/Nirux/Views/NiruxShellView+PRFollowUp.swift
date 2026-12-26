@@ -70,6 +70,8 @@ final class PRFollowUpCenter {
         }
     }
 
+    var asks: [ChecksAsk] { file.value.pullRequests.values.flatMap(\.asks) }
+
     /// Where a space's follow-up starts (`PRFollowUpStore.followedSince`),
     /// this launch kept as the first one of the follow-up if none was.
     func followedSince(space: String) -> TimeInterval? {
@@ -94,8 +96,7 @@ extension NiruxShellView {
 
     /// At each turn end: a round may go now, or one may have ended.
     func followUpPullRequests() {
-        let asked = askedWorkspaceIDs
-        let followed = workspaces.filter { $0.prInfo != nil && (isFollowedTask($0) || asked.contains($0.id)) }
+        let followed = workspaces.filter { $0.prInfo != nil && isFollowedTask($0) }
         guard !followed.isEmpty else { return }
         let snapshot = ProcessSnapshot()
         for workspace in followed { followUpPullRequest(of: workspace, snapshot: snapshot) }
@@ -108,7 +109,7 @@ extension NiruxShellView {
     func followUpPullRequest(of workspace: WorkspaceState, snapshot given: ProcessSnapshot? = nil) {
         guard let pullRequest = workspace.prInfo, !pullRequest.url.isEmpty else { return }
         let center = prFollowUpCenter
-        tellAskers(of: pullRequest, readIn: workspace, snapshot: given)
+        tellAskers(snapshot: given)
         guard pullRequest.state == .open else {
             if let entry = center.file.value.pullRequests[pullRequest.url], entry.asks.isEmpty {
                 if keepsThread(workspace) { recordThread(TaskThread.followUpEvents(entry, url: pullRequest.url), of: workspace) }

@@ -63,14 +63,14 @@ final class ChecksAskFlowTests: XCTestCase {
                 }
             }
             /// Asks, as if a minute ago: past the settle.
-            @MainActor func ask(_ head: String, branch: String? = nil) throws -> Bool {
+            @MainActor func ask(_ head: String, branch: String? = nil, ago: TimeInterval = 60) throws -> Bool {
                 var arguments = ["url": Self.url, "head": head]
                 arguments["branch"] = branch
                 guard try !harness.callLeadTool(CIStatusTool.name, arguments, from: task, agentUUID: agent).isError else { return false }
                 shell.prFollowUpCenter.file.update { store in
                     store.pullRequests[Self.url]?.asks = [ChecksAsk(
                         workspaceID: task.id, agentUUID: agent, sessionID: agent, head: head, shownHead: task.prInfo?.headRefOid,
-                        askedAt: Date().timeIntervalSince1970 - 60
+                        askedAt: Date().timeIntervalSince1970 - ago
                     )]
                 }
                 return true
@@ -105,15 +105,15 @@ final class ChecksAskFlowTests: XCTestCase {
             XCTAssertEqual(entry()?.userFailures, [PRFollowUp.failureSignature(try XCTUnwrap(task.prInfo))])
             XCTAssertEqual(claude.input.components(separatedBy: "The checks you waited for").count - 1, 2)
 
-            // A pull request no workspace reads any more, then one closed: told so.
+            // Nothing read of them for hours, then a pull request closed: told so.
             try hook(.userPromptSubmit)
-            XCTAssertTrue(try ask(Self.second))
-            try hook(.stop)
+            XCTAssertTrue(try ask(Self.second, ago: ChecksWatch.pendingLimit))
             let last = try XCTUnwrap(task.prInfo)
             task.prInfo = nil
-            harness.waitUntil("the line on a pull request nobody reads") {
-                shell.sweepChecksAsks(now: Date().timeIntervalSince1970 + ChecksWatch.pendingLimit)
-                return claude.input.contains("no workspace is on \(Self.url) any more.")
+            try hook(.stop)
+            harness.waitUntil("the late line") {
+                shell.tellAskers()
+                return claude.input.contains("Nirux hasn't seen the checks you waited for end: \(Self.url).")
             }
             task.prInfo = last
             try hook(.userPromptSubmit)

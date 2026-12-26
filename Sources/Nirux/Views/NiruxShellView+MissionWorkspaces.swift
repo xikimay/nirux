@@ -791,14 +791,9 @@ extension NiruxShellView {
                 withdrawLetter(notice.waitID, at: places[notice.waitID])
                 continue
             }
-            if let session = notice.forSessionID {
-                // The conversation its hooks name, else the one its launch
-                // line resumed: a fresh claude after a failed resume drops it.
-                let current = column.persistedClaudeRestore(foregroundProcess: process)?.sessionID
-                guard current.map({ $0 == session }) ?? process.arguments.contains(session) else {
-                    withdrawLetter(notice.waitID, at: places[notice.waitID])
-                    continue
-                }
+            if let session = notice.forSessionID, !column.runs(process, inClaudeSession: session) {
+                withdrawLetter(notice.waitID, at: places[notice.waitID])
+                continue
             }
             // Asked whatever agent runs: one that isn't its claude takes a
             // letter back, or leaves it to the claim being settled.

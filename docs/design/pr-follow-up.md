@@ -128,9 +128,10 @@ to do.
   (Claude Code, Codex, Antigravity), a Lead included, about a pull request a
   workspace is on, whether or not the space follows its pull requests.
 - **Every ask ends in one line:** how the checks ended, passed or failed; that
-  there are none after 5 minutes, or some still pending after 3 hours; that
-  the pull request merged or closed; that no workspace is on it any more. Only
-  an agent that is gone, or in another conversation, is told nothing.
+  none started after 5 minutes; that the pull request merged or closed; or,
+  after 3 hours, that Nirux hasn't seen them end (one never does, GitHub
+  can't be read, no workspace is on the pull request any more). Only an agent
+  that is gone, or in another conversation, is told nothing.
 - **When they ended:** no check of the pull request's head runs or waits for a
   runner, those a label's skipped run hides included, and the last one ended
   30 s before the read: GitHub lists a job that needs others only once those
@@ -143,7 +144,8 @@ to do.
   over, as without an ask, and ends the ask of its agent; no round goes on a
   failure its agent was told of.
 - Its pull request is read as one a merge wait follows, away from Nirux and
-  on battery too.
+  on battery too; the Mac stays awake for it as for running checks; a
+  relaunch resumes the agent as one a Mission message waits for.
 
 ## Wiring
 

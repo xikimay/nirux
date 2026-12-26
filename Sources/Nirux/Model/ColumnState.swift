@@ -1017,6 +1017,13 @@ final class ColumnState {
         claudeSessionTracker.restore(for: foregroundProcess)
     }
 
+    /// Whether `process`, this column's, runs the Claude conversation
+    /// `sessionID`: the one its hooks name, else the one its launch line
+    /// resumed. A fresh `claude` after a failed resume doesn't.
+    func runs(_ process: ForegroundProcess, inClaudeSession sessionID: String) -> Bool {
+        persistedClaudeRestore(foregroundProcess: process)?.sessionID.map { $0 == sessionID } ?? process.arguments.contains(sessionID)
+    }
+
     /// Drop Codex/Claude/agy session bindings whose process was replaced, so
     /// the next save cannot hand a dead session to its successor.
     func invalidateAgentSessionsIfProcessChanged(
