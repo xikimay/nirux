@@ -173,7 +173,7 @@ final class LeadChannelTests: XCTestCase {
         for name in LeadTools.names + [FlagKnowledgeTool.name, CIStatusTool.name] { XCTAssertEqual(allowed?.contains("mcp__nirux__\(name)"), true) }
         // Its wait can take minutes: answered apart, so pings and other calls go on.
         let ciStatus = try JSONSerialization.data(withJSONObject: [
-            "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": ["name": CIStatusTool.name, "arguments": ["wait": 600]]
+            "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": ["name": CIStatusTool.name, "arguments": ["wait": CIStatusTool.maxWait]]
         ])
         XCTAssertTrue(NiruxMCPServer.isSlowCall(ciStatus, context: context(lead: false, inWorkspace: false)))
     }
