@@ -60,9 +60,14 @@ final class SidebarHeaderTests: XCTestCase {
         XCTAssertEqual(under.maxY, sidebar.header.frame.minY - Theme.Space.sm, "where the row went")
         XCTAssertNil(sidebar.hitArea(at: sidebar.contentDocumentView.convert(NSPoint(x: under.midX, y: under.midY), from: sidebar)), "the row under it")
 
+        sidebar.approvalButtonViews = ["allow": SidebarBadgeView(text: "Allow", textColor: .white, fillColor: .clear, font: .systemFont(ofSize: 11))]
+        sidebar.refreshApprovalArming(now: 0)
+        sidebar.followScroll()
+        XCTAssertTrue(sidebar.isApprovalButtonArmed("allow"), "nothing moved")
         sidebar.workspaceDrag = SidebarWorkspaceDrag(workspaceID: "w20", title: "", rowFrame: .zero, groupRowFrames: [], position: 0, startPoint: .zero)
         sidebar.followScroll()
         XCTAssertTrue(button.isHidden, "a row dragged there sees where it lands")
+        XCTAssertFalse(sidebar.isApprovalButtonArmed("allow"), "a click meant for the way back would press it")
         sidebar.finishWorkspaceDrag()
         XCTAssertFalse(button.isHidden)
 

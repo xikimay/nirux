@@ -463,6 +463,11 @@ extension SidebarView {
         guard isExpanded else { return }
         header.place(in: bounds, isOverRows: contentDocumentView.frame.maxY - contentScrollView.documentVisibleRect.maxY > 0.5)
         let lost = isDraggingRow ? nil : lostRow
+        let covered = wayBackButton.isHidden ? nil : wayBackButton.frame
+        defer {
+            // A click meant for it must not land on an answer's button it covered.
+            if let covered, wayBackButton.isHidden || wayBackButton.frame != covered { restartApprovalArming() }
+        }
         wayBackButton.isHidden = lost == nil
         guard let lost else { return }
         let title = "\(lost.isAbove ? "↑" : "↓")  \(lost.title)"
