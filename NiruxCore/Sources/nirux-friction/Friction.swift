@@ -16,7 +16,8 @@ struct Friction {
     struct Sighting {
         var session: String
         var time: TimeInterval
-        var seconds: TimeInterval
+        /// The Mac's sleep taken out, except where it is the cause.
+        var spans: Spans
         /// What it cost, in Opus input tokens (`TokenCounts.weighted`).
         var tokens: Double
     }
@@ -33,29 +34,42 @@ struct Friction {
     static let shortestLimit: TimeInterval = 60
 
     private(set) var sightings: [Cause: [Sighting]] = [:]
+    /// The day: what ended in it counts.
+    let range: Range<TimeInterval>
     let sleeps: Spans
 
-    init(sleeps: Spans) { self.sleeps = sleeps }
+    init(during range: Range<TimeInterval>, sleeps: Spans) {
+        self.range = range
+        self.sleeps = sleeps
+    }
 
     mutating func add(_ day: AgentDay, session: String) {
         let answers = Answers(day)
-        func see(_ kind: Kind, _ what: String, at time: TimeInterval, for spans: [Range<TimeInterval>] = [], tokens: Double = 0) {
-            sightings[Cause(kind: kind, what: what), default: []]
-                .append(.init(session: session, time: time, seconds: awake(spans), tokens: tokens))
+        let today = Spans([range])
+        var paid: [Cause: Set<Int>] = [:]
+        /// `answer` handled it: several that it handles at once share its cost.
+        func see(
+            _ kind: Kind, _ what: String, at time: TimeInterval, for spans: [Range<TimeInterval>] = [], answer: Int? = nil, tokens: Double = 0
+        ) {
+            let cause = Cause(kind: kind, what: what)
+            let cost = answer.map { paid[cause, default: []].insert($0).inserted ? answers.cost($0) : 0 }
+            sightings[cause, default: []]
+                .append(.init(session: session, time: time, spans: Spans(spans).intersection(today).subtracting(sleeps), tokens: cost ?? tokens))
         }
 
-        for run in day.runs {
+        let runs = day.runs.filter { range.contains($0.span.upperBound) }
+        for run in runs where CommandFamily.asksUser(run) { see(.waited, "the user", at: run.span.lowerBound, for: [run.span]) }
+        for run in runs where !CommandFamily.asksUser(run) {
             let family = CommandFamily.name(run)
             let next = answers.next(after: run.span.upperBound)
-            let handled = next.map(answers.span)
             let slow = CommandFamily.slowName(run)
-            see(.command, slow ?? "others", at: run.span.lowerBound, for: [run.span], tokens: slow == nil ? 0 : next.map(answers.cost) ?? 0)
-            let failed = run.commands.filter { $0.failure != nil }
+            see(.command, slow ?? "others", at: run.span.lowerBound, for: [run.span], answer: slow == nil ? nil : next)
+            let culprit = CommandFamily.culprit(run)
             if let failure = run.failure {
-                see(.stopped, CommandFamily.failure(failed.last, orElse: failure), at: run.span.upperBound,
-                    for: [run.span] + [handled].compactMap { $0 }, tokens: next.map(answers.cost) ?? 0)
+                see(.stopped, CommandFamily.failure(culprit.map { run.commands[$0] }, orElse: failure), at: run.span.upperBound,
+                    for: [run.span] + [next.map(answers.span)].compactMap { $0 }, answer: next)
             }
-            for command in run.failure == nil ? failed : failed.dropLast() {
+            for (index, command) in run.commands.enumerated() where command.failure != nil && index != culprit {
                 see(.failed, CommandFamily.failure(command, orElse: ""), at: run.span.upperBound)
             }
             if let limit = run.commands.compactMap(\.passedLimit).max(), limit >= Self.shortestLimit {
@@ -65,41 +79,46 @@ struct Friction {
                 see(.output, family, at: run.span.upperBound, tokens: answers.carried(run.output / Self.charactersPerToken, from: run.span.upperBound))
             }
         }
-        for (command, runs) in CommandFamily.slowCommands(day.runs) where runs.count >= Self.repeats.runs {
+        for (command, runs) in CommandFamily.slowCommands(runs) where runs.count >= Self.repeats.runs {
             let again = runs.dropFirst()
-            guard awake(again.map(\.span)) >= Self.repeats.seconds else { continue }
+            guard Spans(again.map(\.span)).subtracting(sleeps).length >= Self.repeats.seconds else { continue }
             for run in again {
-                let tokens = answers.next(after: run.span.upperBound).map(answers.cost) ?? 0
-                see(.repeated, command, at: run.span.lowerBound, for: [run.span], tokens: tokens)
+                see(.repeated, command, at: run.span.lowerBound, for: [run.span], answer: answers.next(after: run.span.upperBound))
             }
         }
-        for time in day.compactions {
-            guard let next = answers.next(after: time) else { continue }
-            see(.context, "compacted", at: time, for: [answers.span(next)], tokens: answers.cost(next))
+        for compaction in day.compactions where range.contains(compaction.upperBound) {
+            let next = answers.next(after: compaction.upperBound)
+            see(.context, "compacted", at: compaction.upperBound, for: [compaction] + [next.map(answers.span)].compactMap { $0 }, answer: next)
         }
-        for cold in answers.coldWrites { see(.context, cold.what, at: cold.time, tokens: cold.tokens) }
-        for event in answers.events where event.counts.cacheRead > Self.heavyContext {
+        for cold in answers.coldWrites where range.contains(cold.time) { see(.context, cold.what, at: cold.time, tokens: cold.tokens) }
+        for event in answers.events where range.contains(event.timestamp) && event.counts.cacheRead > Self.heavyContext {
             let tokens = TokenCounts(cacheRead: event.counts.cacheRead - Self.heavyContext).weighted(model: event.model)
             see(.context, "re-read past \(Self.heavyContext / 1000)k", at: event.timestamp, tokens: tokens)
         }
-        for cut in day.cuts {
+        for cut in day.cuts where range.contains(cut.time) {
             let next = answers.next(after: cut.time)
             let end = next.map { answers.events[$0].timestamp } ?? cut.time
-            see(.cut, cut.reason, at: cut.time, for: [answers.start(before: cut.time)..<end], tokens: next.map(answers.cost) ?? 0)
+            see(.cut, cut.reason, at: cut.time, for: [answers.start(before: cut.time)..<end], answer: next)
         }
-        for wait in answers.waits { see(.waited, wait.from, at: wait.span.lowerBound, for: [wait.span]) }
-        let slept = Spans(answers.working).overlap(sleeps)
-        if slept > 0, let first = sleeps.ranges.first(where: { Spans([$0]).overlap(Spans(answers.working)) > 0 }) {
+        for wait in answers.waits where range.contains(wait.answered) { see(.waited, wait.from, at: wait.asked, for: wait.rests.ranges) }
+        let asleep = working(answers).intersection(sleeps)
+        if let first = asleep.ranges.first {
             sightings[Cause(kind: .asleep, what: "in the middle of a turn"), default: []]
-                .append(.init(session: session, time: first.lowerBound, seconds: slept, tokens: 0))
+                .append(.init(session: session, time: first.lowerBound, spans: asleep, tokens: 0))
         }
     }
 
-    /// Their time without the Mac's sleep.
-    func awake(_ ranges: [Range<TimeInterval>]) -> TimeInterval {
-        let spans = Spans(ranges)
-        return spans.length - spans.overlap(sleeps)
+    /// The day's part of an agent's turns, the Mac's sleep included.
+    func working(_ answers: Answers) -> Spans { answers.working.intersection(Spans([range])) }
+}
+
+extension [Friction.Sighting] {
+    /// What overlaps in a session counts once.
+    var seconds: TimeInterval {
+        Dictionary(grouping: self, by: \.session).values.reduce(0) { $0 + Spans($1.flatMap(\.spans.ranges)).length }
     }
+
+    var tokens: Double { reduce(0) { $0 + $1.tokens } }
 }
 
 /// An agent's answers, and what came between them.
@@ -125,13 +144,14 @@ struct Answers {
     func start(before time: TimeInterval) -> TimeInterval { inputs.last { $0 <= time } ?? time }
 
     /// The agent's turns: its answers and its commands.
-    var working: [Range<TimeInterval>] {
-        events.indices.map(span) + day.runs.map(\.span) + day.cuts.map { start(before: $0.time)..<$0.time }
+    var working: Spans {
+        Spans(events.indices.map(span) + day.runs.filter { !CommandFamily.asksUser($0) }.map(\.span)
+            + day.compactions + day.cuts.map { start(before: $0.time)..<$0.time })
     }
 
     /// What `tokens` cost once in the context at `time`: written once, then read by each answer until a compaction drops them.
     func carried(_ tokens: Int, from time: TimeInterval) -> Double {
-        let end = day.compactions.first { $0 > time } ?? .infinity
+        let end = day.compactions.first { $0.upperBound > time }?.upperBound ?? .infinity
         let readers = events.filter { $0.timestamp > time && $0.timestamp < end }
         guard let first = readers.first else { return 0 }
         let isHour = first.counts.hourCacheWrite > 0
@@ -142,24 +162,26 @@ struct Answers {
     /// The contexts sent again whole, with no compaction before them.
     var coldWrites: [(what: String, time: TimeInterval, tokens: Double)] {
         zip(events, events.dropFirst()).compactMap { last, event in
-            let counts = event.counts
-            guard counts.cacheWrite > Friction.coldWrite,
-                  !day.compactions.contains(where: { $0 > last.timestamp && $0 < event.timestamp }) else { return nil }
+            var sent = event.counts
+            (sent.output, sent.cacheRead) = (0, 0)
+            // Codex reports no cache writes: what it sends again is input.
+            if sent.cacheWrite > 0 { sent.input = 0 }
+            guard sent.context > Friction.coldWrite, last.contextTokens > Friction.coldWrite,
+                  !day.compactions.contains(where: { $0.upperBound > last.timestamp && $0.upperBound < event.timestamp }) else { return nil }
             let rest = event.timestamp - last.timestamp
             let when = rest < 300 ? "within 5 minutes" : rest < 3600 ? "after 5 minutes to 1 hour" : "after more than 1 hour"
-            let written = TokenCounts(cacheWrite: counts.cacheWrite, hourCacheWrite: counts.hourCacheWrite)
-            return ("cache lost \(when)", event.timestamp, written.weighted(model: event.model))
+            return ("cache lost \(when)", event.timestamp, sent.weighted(model: event.model))
         }
     }
 
-    /// The rests that a question of the agent's opened and a prompt ended.
-    var waits: [(from: String, span: Range<TimeInterval>)] {
-        zip([AgentDay.Prompt(time: -.infinity, text: "")] + day.prompts, day.prompts).compactMap { last, prompt in
-            let turn = day.runs.filter { $0.span.lowerBound > last.time && $0.span.upperBound <= prompt.time }
-            guard turn.contains(where: { $0.commands.contains(where: CommandFamily.asks) }) else { return nil }
-            let rested = max(turn.map(\.span.upperBound).max() ?? 0, events.last { $0.timestamp <= prompt.time }?.timestamp ?? 0)
-            let sender = prompt.text.firstMatch(of: /Answer from "([^"]+)"/).map { String($0.1) }
-            return (sender ?? "another message came first", rested..<prompt.time)
+    /// From each question to the parent until its answer, without the work that other messages started in between.
+    var waits: [(from: String, asked: TimeInterval, answered: TimeInterval, rests: Spans)] {
+        var questions = day.runs.filter(CommandFamily.asksParent).map(\.span.upperBound).sorted()
+        return day.prompts.sorted { $0.time < $1.time }.compactMap { prompt in
+            guard let sender = prompt.text.firstMatch(of: /Answer from (?:the )?"?([^":]+)"?:/)?.1,
+                  let asked = questions.first, asked < prompt.time else { return nil }
+            questions.removeAll { $0 < prompt.time }
+            return (String(sender), asked, prompt.time, Spans([asked..<prompt.time]).subtracting(working))
         }
     }
 }

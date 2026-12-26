@@ -7,17 +7,17 @@ struct FrictionTests {
     private let start = Transcript.start
 
     private func friction(_ lines: [String], sleeps: [Range<TimeInterval>] = []) -> Friction {
-        var friction = Friction(sleeps: Spans(sleeps.map { start + $0.lowerBound..<start + $0.upperBound }))
+        var friction = Friction(during: Transcript.day, sleeps: Spans(sleeps.map { start + $0.lowerBound..<start + $0.upperBound }))
         friction.add(Transcript.claude(lines), session: "s")
         return friction
     }
 
     private func seconds(_ friction: Friction, _ kind: Friction.Kind, _ what: String) -> [TimeInterval]? {
-        friction.sightings[.init(kind: kind, what: what)]?.map(\.seconds)
+        friction.sightings[.init(kind: kind, what: what)]?.map(\.spans.length)
     }
 
     private func tokens(_ friction: Friction, _ kind: Friction.Kind, _ what: String) -> Double? {
-        friction.sightings[.init(kind: kind, what: what)]?.map(\.tokens).reduce(0, +)
+        friction.sightings[.init(kind: kind, what: what)]?.tokens
     }
 
     @Test func theMacsSleepIsTakenOutOfACommandAndCountedOnce() {
@@ -27,8 +27,34 @@ struct FrictionTests {
     }
 
     @Test func aScriptWithSeveralSlowCommandsIsNamedAfterThemAll() {
-        let friction = friction(Transcript.script("a", from: 0, to: 10, commands: ["swift build", "cd /x && scripts/test-app.sh 'A'", "cat f"]))
-        #expect(seconds(friction, .command, "tests + build") == [10])
+        let friction = friction(Transcript.script("a", from: 0, to: 10, commands: ["A='b c' swift build", "cd /x && scripts/test-app.sh 'A'", "zsh -c 'sleep 5'", "cat f"]))
+        #expect(seconds(friction, .command, "tests + build + sleep") == [10])
+    }
+
+    @Test func readingATestsScriptIsNotRunningIt() {
+        let friction = friction(
+            Transcript.script("a", from: 0, to: 10, commands: ["cat scripts/test-app.sh; rg 'swift test' docs"])
+                + [Transcript.call("b", "Read", ["file_path": "scripts/test-app.sh"], at: 20), Transcript.result("b", at: 21)]
+        )
+        #expect(friction.sightings.keys.map(\.what) == ["others"])
+    }
+
+    @Test func callsMadeTogetherShareTheirTimeAndTheAnswerToThem() throws {
+        let friction = friction([
+            Transcript.call("a", "Bash", ["command": "swift test"], at: 0), Transcript.call("b", "Bash", ["command": "swift test -q"], at: 0),
+            Transcript.result("a", at: 50), Transcript.result("b", at: 60), Transcript.answer("1", at: 61, input: 1_000)
+        ])
+        let tests = try #require(friction.sightings[.init(kind: .command, what: "tests")])
+        #expect(tests.count == 2)
+        #expect(tests.seconds == 60)
+        #expect(tests.tokens == 1_000)
+    }
+
+    @Test func whatBeganBeforeTheDayCountsFromMidnight() {
+        let friction = friction([
+            Transcript.call("a", "Bash", ["command": "swift test"], at: -36_100), Transcript.result("a", at: -35_990)
+        ])
+        #expect(seconds(friction, .command, "tests") == [10])
     }
 
     @Test func aRepeatedCommandCountsAfterItsFirstRun() {
@@ -46,6 +72,16 @@ struct FrictionTests {
         #expect(tokens(friction, .stopped, "Error: edit 2 of 5: … not found") == 1_000)
     }
 
+    @Test func aFailureAScriptWentPastIsntWhatStoppedIt() {
+        let friction = friction(Transcript.script(
+            "a", from: 0, to: 20, commands: ["gh pr checks 1", "false"], failures: [0: "Exit code 8\npending", 1: "Exit code 1"],
+            report: "<error>ShellError: Command failed with exit code 1:</error>"
+        ) + Transcript.script("b", from: 30, to: 40, commands: ["gh pr checks 1"], failures: [0: "Exit code 8"], report: "<error>Error: no</error>"))
+        #expect(seconds(friction, .stopped, "false: Exit code 1") == [20])
+        #expect(seconds(friction, .stopped, "Error: no") == [10])
+        #expect(friction.sightings.filter { $0.key.kind == .failed }.mapValues(\.count) == [.init(kind: .failed, what: "gh: Exit code 8"): 2])
+    }
+
     @Test func aLargeOutputCostsEveryAnswerUntilTheNextCompaction() throws {
         let output = String(repeating: "x", count: 40_000)
         let friction = friction([
@@ -59,11 +95,16 @@ struct FrictionTests {
     }
 
     @Test func aContextSentAgainWholeIsALostCacheUnlessItWasCompacted() {
-        let first = Transcript.answer("1", at: 0)
-        let cold = Transcript.answer("2", at: 4_000, cacheWrite: 150_000)
-        let compacted = Transcript.line(3_999, "system", ["subtype": "compact_boundary"])
-        #expect(tokens(friction([first, cold]), .context, "cache lost after more than 1 hour") ?? 0 > 150_000)
-        #expect(tokens(friction([first, compacted, cold]), .context, "cache lost after more than 1 hour") == nil)
+        let last = Transcript.answer("1", at: -50_000, cacheRead: 150_000)
+        let cold = Transcript.answer("2", at: -30_000, input: 5, cacheWrite: 150_000)
+        let compacted = Transcript.line(-30_001, "system", ["subtype": "compact_boundary"])
+        let written = TokenCounts(cacheWrite: 150_000).weighted(model: "claude-opus-5-6")
+        #expect(tokens(friction([last, cold]), .context, "cache lost after more than 1 hour") == written)
+        #expect(tokens(friction([last, compacted, cold]), .context, "cache lost after more than 1 hour") == nil)
+        #expect(tokens(friction([Transcript.answer("1", at: -50_000), cold]), .context, "cache lost after more than 1 hour") == nil)
+        // Codex: no cache write.
+        let codex = Transcript.answer("2", at: -30_000, input: 150_000)
+        #expect(tokens(friction([last, codex]), .context, "cache lost after more than 1 hour") == 150_000)
     }
 
     @Test func onlyWhatIsReadPastTheHeavyContextCounts() {
@@ -81,16 +122,23 @@ struct FrictionTests {
 
     @Test func anAnswerStartsAtTheLastInputWhateverTheFilesOrder() {
         let day = Transcript.claude([Transcript.prompt("second", at: 100), Transcript.prompt("first", at: 0), Transcript.answer("1", at: 105)])
-        #expect(Answers(day).working == [start + 100..<start + 105])
+        #expect(Answers(day).working.ranges == [start + 100..<start + 105])
     }
 
-    @Test func aQuestionWaitsFromTheTurnsEndToItsAnswer() {
+    @Test func aQuestionWaitsForItsAnswerThroughOtherMessages() {
         let friction = friction([
             Transcript.call("a", "Bash", ["command": "\"$NIRUX_CLI_PATH\" --mission ask --kind decision"], at: 0), Transcript.result("a", at: 1),
-            Transcript.answer("1", at: 5), Transcript.prompt("[Nirux Mission] Answer from \"Lead\": yes", at: 65),
-            Transcript.answer("2", at: 70), Transcript.prompt("thanks", at: 500)
+            Transcript.answer("1", at: 5), Transcript.prompt("a task ended", at: 105), Transcript.answer("2", at: 125),
+            Transcript.line(225, "attachment", ["attachment": ["type": "queued_command", "prompt": "[Nirux Mission] Answer from the user: yes"]]),
+            Transcript.answer("3", at: 230), Transcript.prompt("[Nirux Mission] Answer from \"Lead\": late", at: 500)
         ])
-        #expect(seconds(friction, .waited, "Lead") == [60])
+        #expect(seconds(friction, .waited, "user") == [200])
         #expect(friction.sightings.keys.filter { $0.kind == .waited }.count == 1)
+    }
+
+    @Test func aQuestionInTheSessionWaitsOnTheUserAndIsNoWork() {
+        let friction = friction([Transcript.call("a", "AskUserQuestion", at: 0), Transcript.result("a", at: 2_400)], sleeps: [0..<100])
+        #expect(seconds(friction, .waited, "the user") == [2_300])
+        #expect(friction.sightings.count == 1)
     }
 }

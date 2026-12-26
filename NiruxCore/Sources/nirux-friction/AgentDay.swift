@@ -32,47 +32,66 @@ struct AgentDay {
         var reason: String
     }
 
+    // Each holds a little of what came before the day: what its first records follow.
     var runs: [Run] = []
     /// Each at the time it ended.
     var answers: [UsageEvent] = []
     /// When a prompt or a result came in: an answer starts at the last one before it.
     var inputs: [TimeInterval] = []
     var prompts: [Prompt] = []
-    var compactions: [TimeInterval] = []
+    var compactions: [Range<TimeInterval>] = []
     var cuts: [Cut] = []
+    /// Commands of scripts whose end the transcript doesn't tell.
+    var unplaced = 0
 }
 
 protocol AgentDayReader: TranscriptLineParser {
-    init(_ window: DayWindow)
+    init(_ records: DayRecords)
     var day: AgentDay { get }
 }
 
 extension AgentDayReader {
-    init() { self.init(DayWindow(0..<0)) }
+    init() { self.init(DayRecords(0..<0)) }
 
-    static func read(_ path: String, in window: DayWindow) -> AgentDay {
-        var reader = TranscriptLineReader(path: path, parser: Self(window))
+    static func read(_ path: String, during range: Range<TimeInterval>) -> AgentDay {
+        var reader = TranscriptLineReader(path: path, parser: Self(DayRecords(range)))
         while !reader.readAppended() {}
         return reader.parser.day
     }
 }
 
 /// Picks a day's records out of a transcript of weeks.
-struct DayWindow {
+struct DayRecords {
+    typealias Record = (line: Data, object: [String: Any], time: TimeInterval)
+
+    /// The lines before the day that are read with it.
+    static let context = 500
     let range: Range<TimeInterval>
     /// The UTC dates the day touches, as a record's timestamp starts: other lines aren't parsed.
     private let dates: [Data]
+    private var before: [Data] = []
 
     init(_ range: Range<TimeInterval>) {
         self.range = range
-        dates = Set([range.lowerBound, range.upperBound].map { Date(timeIntervalSince1970: $0).formatted(.iso8601.year().month().day()) })
-            .map { Data("\"timestamp\":\"\($0)".utf8) }
+        dates = Set(stride(from: range.lowerBound, to: range.upperBound, by: 3600).map {
+            Date(timeIntervalSince1970: $0).formatted(.iso8601.year().month().day())
+        }).map { Data("\"timestamp\":\"\($0)".utf8) }
     }
 
-    func record(_ line: Data) -> (object: [String: Any], time: TimeInterval)? {
-        guard dates.contains(where: line.contains),
-              let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
-              let time = (object["timestamp"] as? String).flatMap(ISO8601Timestamp.parse), range.contains(time) else { return nil }
-        return (object, time)
+    /// The records to read now that `line` came: none unless it is of the day.
+    mutating func next(_ line: Data) -> [Record] {
+        guard dates.contains(where: line.contains), let record = Self.record(line), range.contains(record.time) else {
+            before.append(line)
+            if before.count > Self.context { before.removeFirst() }
+            return []
+        }
+        defer { before = [] }
+        return before.compactMap(Self.record).filter { $0.time < range.lowerBound } + [record]
+    }
+
+    private static func record(_ line: Data) -> Record? {
+        guard let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
+              let time = (object["timestamp"] as? String).flatMap(ISO8601Timestamp.parse) else { return nil }
+        return (line, object, time)
     }
 }

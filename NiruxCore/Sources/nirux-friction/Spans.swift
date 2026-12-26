@@ -13,9 +13,16 @@ struct Spans {
 
     var length: TimeInterval { ranges.reduce(0) { $0 + $1.upperBound - $1.lowerBound } }
 
-    func overlap(_ other: Spans) -> TimeInterval {
-        ranges.reduce(0) { total, range in
-            other.ranges.reduce(total) { $0 + max(0, min(range.upperBound, $1.upperBound) - max(range.lowerBound, $1.lowerBound)) }
-        }
+    func intersection(_ other: Spans) -> Spans {
+        Spans(ranges.flatMap { range in other.ranges.filter(range.overlaps).map(range.clamped) })
+    }
+
+    func subtracting(_ other: Spans) -> Spans {
+        Spans(ranges.flatMap { range in
+            let holes = other.ranges.filter(range.overlaps)
+            let starts = [range.lowerBound] + holes.map(\.upperBound)
+            let ends = holes.map(\.lowerBound) + [range.upperBound]
+            return zip(starts, ends).compactMap { $0 < $1 ? $0..<$1 : nil }
+        })
     }
 }

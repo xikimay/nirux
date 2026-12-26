@@ -6,15 +6,15 @@ struct FrictionReport {
     static let rows = 25
 
     let day: String
-    let window: DayWindow
+    let range: Range<TimeInterval>
     let sources: [SessionSource]
-    let sleeps: Spans
+    let sleep: SleepLog
 
     var text: String {
-        var friction = Friction(sleeps: sleeps)
+        var friction = Friction(during: range, sleeps: sleep.spans)
         var sessions: [(source: SessionSource, days: [AgentDay])] = []
         for source in sources {
-            let days = source.days(in: window)
+            let days = source.days(during: range)
             for day in days { friction.add(day, session: source.id) }
             sessions.append((source, days))
         }
@@ -22,8 +22,8 @@ struct FrictionReport {
         let causes = friction.sightings
         return [
             "# Friction on \(day)",
-            "Tokens are Opus input tokens, at list prices ($4 a million). Rows overlap: don't add them up. "
-                + "The Mac slept \(sleeps.overlap(Spans([window.range])).shortDuration); its sleep is only in the \"Mac asleep\" rows.",
+            ["Tokens are Opus input tokens, at list prices ($4 a million). Rows overlap: don't add them up.", slept, unplaced(sessions.flatMap(\.days))]
+                .compactMap { $0 }.joined(separator: " "),
             table(["Session", "Id", "Agent", "Worked", "In commands", "Answers", "Tokens", "Compactions", "Sub-agents"],
                   sessions.map { sessionRow($0.source, $0.days, friction, total) }),
             "## By time",
@@ -39,10 +39,11 @@ struct FrictionReport {
         guard let main = days.first else {
             return [source.title, source.id, source.agent, "**not read**", "", "", "", "", ""]
         }
+        let commands = main.runs.filter { range.contains($0.span.upperBound) && !CommandFamily.asksUser($0) }.map(\.span)
         return [
-            source.title, source.id, source.agent, friction.awake(Answers(main).working).shortDuration,
-            friction.awake(main.runs.map(\.span)).shortDuration, "\(main.answers.count)",
-            share(days.map(tokens).reduce(0, +), of: total), "\(main.compactions.count)", subagents(days.dropFirst().map(tokens).filter { $0 > 0 }, total)
+            source.title, source.id, source.agent, friction.working(Answers(main)).subtracting(sleep.spans).length.shortDuration,
+            Spans(commands).subtracting(sleep.spans).length.shortDuration, "\(main.answers.filter { range.contains($0.timestamp) }.count)",
+            share(days.map(tokens).reduce(0, +), of: total), "\(main.compactions.filter { range.contains($0.upperBound) }.count)", subagents(days.dropFirst().map(tokens).filter { $0 > 0 }, total)
         ]
     }
 
@@ -50,17 +51,26 @@ struct FrictionReport {
         tokens.isEmpty ? "" : "\(tokens.count): \(share(tokens.reduce(0, +), of: total))"
     }
 
-    private func rows(_ causes: [Friction.Cause: [Friction.Sighting]], by cost: KeyPath<Friction.Sighting, Double>, _ total: Double) -> [[String]] {
-        func sum(_ sightings: [Friction.Sighting], _ cost: KeyPath<Friction.Sighting, Double>) -> Double {
-            sightings.reduce(0) { $0 + $1[keyPath: cost] }
+    private var slept: String {
+        guard let start = sleep.start, start <= range.lowerBound else {
+            return "The Mac's sleep that day isn't known, its log starts later: times include it."
         }
-        return causes.filter { sum($0.value, cost) > 0 }
-            .sorted { (sum($0.value, cost), $1.key.what) > (sum($1.value, cost), $0.key.what) }
+        return "The Mac slept \(sleep.spans.intersection(Spans([range])).length.shortDuration); its sleep is only in the \"Mac asleep\" rows."
+    }
+
+    private func unplaced(_ days: [AgentDay]) -> String? {
+        let count = days.reduce(0) { $0 + $1.unplaced }
+        return count == 0 ? nil : "\(count) commands are in no row: their script's end wasn't found."
+    }
+
+    private func rows(_ causes: [Friction.Cause: [Friction.Sighting]], by cost: KeyPath<[Friction.Sighting], Double>, _ total: Double) -> [[String]] {
+        causes.filter { $0.value[keyPath: cost] > 0 }
+            .sorted { ($0.value[keyPath: cost], $1.key.what) > ($1.value[keyPath: cost], $0.key.what) }
             .prefix(Self.rows)
             .map { cause, sightings in
-                let worst = sightings.sorted { $0[keyPath: cost] > $1[keyPath: cost] }.prefix(3).map { "\($0.session) \(clock($0.time))" }
+                let worst = sightings.sorted { [$0][keyPath: cost] > [$1][keyPath: cost] }.prefix(3).map { "\($0.session) \(clock($0.time))" }
                 return [
-                    sum(sightings, \.seconds).shortDuration, "\(sightings.count)", share(sum(sightings, \.tokens), of: total),
+                    sightings.seconds.shortDuration, "\(sightings.count)", share(sightings.tokens, of: total),
                     cause.kind.rawValue, cause.what, worst.joined(separator: ", ")
                 ]
             }
@@ -74,7 +84,7 @@ struct FrictionReport {
     }
 
     private func tokens(_ day: AgentDay) -> Double {
-        day.answers.reduce(0) { $0 + $1.counts.weighted(model: $1.model) }
+        day.answers.filter { range.contains($0.timestamp) }.reduce(0) { $0 + $1.counts.weighted(model: $1.model) }
     }
 
     private func share(_ tokens: Double, of total: Double) -> String {

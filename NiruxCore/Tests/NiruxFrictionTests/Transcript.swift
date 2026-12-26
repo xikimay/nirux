@@ -4,10 +4,10 @@ import Foundation
 /// Invented transcript lines, at seconds after 2026-11-20 10:00 UTC.
 enum Transcript {
     static let start: TimeInterval = 1_795_168_800
-    static let window = DayWindow(start - 36_000..<start + 50_400)
+    static let day = start - 36_000..<start + 50_400
 
     static func claude(_ lines: [String]) -> AgentDay {
-        read(lines, with: ClaudeDayReader(window))
+        read(lines, with: ClaudeDayReader(DayRecords(day)))
     }
 
     static func read(_ lines: [String], with reader: some AgentDayReader) -> AgentDay {
@@ -49,7 +49,8 @@ enum Transcript {
 
     /// A script sent at `start` whose end a Poll brings, with the commands Claude Code then says it ran.
     static func script(
-        _ id: String, from start: TimeInterval, to end: TimeInterval, commands: [String], report: String = "<result>0</result>"
+        _ id: String, from start: TimeInterval, to end: TimeInterval, commands: [String], failures: [Int: String] = [:],
+        stamped: TimeInterval = 0, report: String = "<result>0</result>"
     ) -> [String] {
         let length = Int((end - start) * 1000)
         let event = "<event nonce=\"n\" kind=\"repl-eval\" at=\"\(stamp(end))\" eval=\"1\" ms=\"\(length)\" status=\"settled\">\(report)</event>"
@@ -57,7 +58,10 @@ enum Transcript {
             call(id, "REPL", at: start), result(id, "(dispatched #1)", at: start, detail: ["asyncDispatched": true]),
             call("\(id)-poll", "Poll", at: start)
         ] + commands.enumerated().flatMap { index, command in
-            [call("\(id)-\(index)", "Bash", ["command": command], at: end, scripted: true), result("\(id)-\(index)", at: end, scripted: true)]
+            [
+                call("\(id)-\(index)", "Bash", ["command": command], at: end + stamped, scripted: true),
+                result("\(id)-\(index)", failures[index] ?? "", at: end + stamped, scripted: true, failed: failures[index] != nil)
+            ]
         } + [result("\(id)-poll", event, at: end)]
     }
 

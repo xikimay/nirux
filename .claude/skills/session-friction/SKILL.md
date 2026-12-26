@@ -30,7 +30,7 @@ Take the five to eight costliest causes, by time and by tokens. Add a cheap one 
 
 ## 3. Check each one
 
-Look at its worst sightings in the transcript, in `~/.claude/projects/*/<id>*.jsonl` (Codex: `~/.codex/sessions/`). Its times are UTC:
+Look at its worst sightings in the transcript, in `~/.claude/projects/*/<id>*.jsonl` (Codex: `~/.codex/sessions/*/*/*/*<id>.jsonl`). Its times are UTC:
 
 ```bash
 jq -r 'select(.timestamp >= "2026-12-25T02:15" and .timestamp < "2026-12-25T02:36")

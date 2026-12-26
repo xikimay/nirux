@@ -28,9 +28,14 @@ struct SessionSource {
         return records.values.filter { $0.startedAt < range.upperBound && $0.lastActivityAt >= range.lowerBound }
             .sorted { ($0.startedAt, $0.sessionID) < ($1.startedAt, $1.sessionID) }
             .map { record in
-                Self(id: String(record.sessionID.prefix(8)), title: record.workspaceTitle ?? "—", agent: record.agent,
+                Self(id: shortID(of: record), title: record.workspaceTitle ?? "—", agent: record.agent,
                      transcripts: transcripts(of: record, codexFolder: codexFolder, files: files))
             }
+    }
+
+    /// A Codex id starts with its time: sessions started together share it.
+    private static func shortID(of record: Record) -> String {
+        String(record.agent == "codex" ? record.sessionID.suffix(8) : record.sessionID.prefix(8))
     }
 
     private static func transcripts(of record: Record, codexFolder: String, files: FileManager) -> [String] {
@@ -41,28 +46,44 @@ struct SessionSource {
             let subagents = (files.enumerator(atPath: String(folder))?.allObjects as? [String] ?? []).filter { $0.hasSuffix(".jsonl") }
             return [path] + subagents.sorted().map { "\(folder)/\($0)" }
         case "codex":
-            let rollouts = files.enumerator(atPath: codexFolder)?.allObjects as? [String] ?? []
-            return rollouts.filter { $0.hasSuffix("-\(record.sessionID).jsonl") }.map { "\(codexFolder)/\($0)" }
+            let rollouts = (files.enumerator(atPath: codexFolder)?.allObjects as? [String] ?? []).filter { $0.hasSuffix(".jsonl") }.sorted()
+            let own = rollouts.filter { $0.hasSuffix("-\(record.sessionID).jsonl") }
+            // A subagent's first line names the session it works for.
+            let mark = Data("\"session_id\":\"\(record.sessionID)\"".utf8)
+            let subagents = own.isEmpty ? [] : rollouts.filter { rollout in
+                !own.contains(rollout) && (try? FileHandle(forReadingFrom: URL(fileURLWithPath: "\(codexFolder)/\(rollout)")).read(upToCount: 4096))?.contains(mark) == true
+            }
+            return (own + subagents).map { "\(codexFolder)/\($0)" }
         default:
             return []
         }
     }
 
-    func days(in window: DayWindow) -> [AgentDay] {
-        transcripts.map { agent == "codex" ? CodexDayReader.read($0, in: window) : ClaudeDayReader.read($0, in: window) }
+    func days(during range: Range<TimeInterval>) -> [AgentDay] {
+        transcripts.map { agent == "codex" ? CodexDayReader.read($0, during: range) : ClaudeDayReader.read($0, during: range) }
     }
 }
 
-enum MacSleep {
-    /// `2026-12-25 12:03:30 +0100 Sleep … 184 secs`, as `pmset -g log` writes them.
-    static func spans(in log: String) -> Spans {
+/// The Mac's sleep, as `pmset -g log` tells it.
+struct SleepLog {
+    let spans: Spans
+    /// Where the log begins: it keeps about a week. Nil when it is empty.
+    let start: TimeInterval?
+
+    /// `text` holds the log's first line and its Sleep lines: `2026-12-25 12:03:30 +0100 Sleep … 184 secs`.
+    init(_ text: String) {
         let format = Date.ParseStrategy(
             format: "\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits) \(timeZone: .iso8601(.short))",
             timeZone: .gmt
         )
-        return Spans(log.split(separator: "\n").compactMap { line in
-            guard let match = line.firstMatch(of: /^(\S+ \S+ \S+) Sleep\s.*?\s(\d+) secs/), let seconds = TimeInterval(match.2),
-                  let start = try? Date(String(match.1), strategy: format).timeIntervalSince1970 else { return nil }
+        func time(_ line: Substring) -> TimeInterval? {
+            line.prefixMatch(of: /\S+ \S+ \S+/).flatMap { try? Date(String($0.output), strategy: format).timeIntervalSince1970 }
+        }
+        let lines = text.split(separator: "\n")
+        start = lines.first.flatMap(time)
+        spans = Spans(lines.compactMap { line in
+            guard let match = line.firstMatch(of: /^\S+ \S+ \S+ Sleep\s.*?\s(\d+) secs/), let seconds = TimeInterval(match.1),
+                  let start = time(line) else { return nil }
             return start..<start + seconds
         })
     }

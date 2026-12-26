@@ -3,37 +3,53 @@ import NiruxCore
 
 /// Reads a Claude Code transcript, a session's or a subagent's.
 struct ClaudeDayReader: AgentDayReader {
-    private let window: DayWindow
+    private var records: DayRecords
     private var usage = ClaudeTranscriptUsageParser.recordingEvents(subagentID: "")
     private var read = AgentDay()
     private var calls: [String: (command: AgentDay.Command, time: TimeInterval)] = [:]
-    /// The calls made inside scripts, by the time Claude Code stamped them: when it reported their script.
+    /// The calls made inside scripts, by the time Claude Code stamped them: about when it reported their script.
     private var scripted: [TimeInterval: [String]] = [:]
 
-    init(_ window: DayWindow) { self.window = window }
+    init(_ records: DayRecords) { self.records = records }
 
     var day: AgentDay {
         var day = read
         day.answers = usage.events
-        for index in day.runs.indices {
-            let end = day.runs[index].span.upperBound
-            let ids = scripted.filter { abs($0.key - end) < 0.01 }.sorted { $0.key < $1.key }.flatMap(\.value)
-            // A script that times out is itself among them.
-            day.runs[index].commands += ids.compactMap { calls[$0]?.command }.filter { $0.tool != "REPL" }
+        for (time, ids) in scripted.sorted(by: { $0.key < $1.key }) {
+            // A script that times out is itself among its calls.
+            let commands = ids.compactMap { calls[$0]?.command }.filter { $0.tool != "REPL" }
+            let scripts = read.runs.indices.filter { read.runs[$0].commands.isEmpty }
+            if let nearest = scripts.min(by: { distance(to: time, $0) < distance(to: time, $1) }), distance(to: time, nearest) < 10 {
+                day.runs[nearest].commands += commands
+            } else {
+                day.unplaced += commands.count
+            }
         }
         return day
     }
 
+    private func distance(to time: TimeInterval, _ run: Int) -> TimeInterval { abs(read.runs[run].span.upperBound - time) }
+
     mutating func consume(line: Data) {
-        guard let (object, time) = window.record(line) else { return }
-        usage.consume(line: line)
-        switch object["type"] as? String {
-        case "assistant": readCalls(object, at: time)
-        case "user": readResults(object, at: time)
-        case "attachment": read.inputs.append(time)
-        case "system" where object["subtype"] as? String == "compact_boundary": read.compactions.append(time)
-        default: break
+        for (line, object, time) in records.next(line) {
+            usage.consume(line: line)
+            switch object["type"] as? String {
+            case "assistant": readCalls(object, at: time)
+            case "user": readResults(object, at: time)
+            case "attachment": readAttachment(object, at: time)
+            case "system" where object["subtype"] as? String == "compact_boundary":
+                let length = (object["compactMetadata"] as? [String: Any])?["durationMs"] as? Double ?? 0
+                read.compactions.append(time - length / 1000..<time)
+            default: break
+            }
         }
+    }
+
+    /// A message a hook brought in while the agent worked comes as an attachment.
+    private mutating func readAttachment(_ object: [String: Any], at time: TimeInterval) {
+        read.inputs.append(time)
+        guard let prompt = (object["attachment"] as? [String: Any])?["prompt"] as? String else { return }
+        read.prompts.append(.init(time: time, text: prompt))
     }
 
     private mutating func readCalls(_ object: [String: Any], at time: TimeInterval) {
@@ -43,7 +59,8 @@ struct ClaudeDayReader: AgentDayReader {
         for part in Self.parts(object) where part["type"] as? String == "tool_use" {
             guard let id = part["id"] as? String, let tool = part["name"] as? String else { continue }
             let input = part["input"] as? [String: Any] ?? [:]
-            let text = ["command", "file_path", "skill", "pattern"].lazy.compactMap { input[$0] as? String }.first ?? ""
+            let text = ["command", "file_path", "pattern"].lazy.compactMap { input[$0] as? String }.first
+                ?? ["skill", "args"].compactMap { input[$0] as? String }.joined(separator: " ")
             calls[id] = (.init(tool: tool, text: text), time)
             if object["isVirtual"] as? Bool == true { scripted[time, default: []].append(id) }
         }
@@ -80,7 +97,7 @@ struct ClaudeDayReader: AgentDayReader {
             let fields = Dictionary(tag.matches(of: /(\w+)="([^"]*)"/).map { (String($0.1), String($0.2)) }) { first, _ in first }
             guard fields["kind"] == "repl-eval", fields["status"] == "settled", let length = fields["ms"].flatMap(Double.init),
                   let end = fields["at"].flatMap(ISO8601Timestamp.parse) else { return nil }
-            let failure = event.range(of: "<error>").map { String(event[$0.upperBound...].prefix(400)) }
+            let failure = event.components(separatedBy: "<error>").dropFirst().first?.components(separatedBy: "</error>").first
             return .init(span: end - length / 1000..<end, commands: [], output: event.count, failure: failure)
         }
     }

@@ -2,25 +2,29 @@ import Foundation
 
 /// Names what a command is for, so the day's many spellings of one thing add up.
 enum CommandFamily {
-    /// The first of these a command matches names it. Each pattern reads the tool's name, a space, then its command.
+    /// Where a command starts in a shell line: not a file's name or a searched word.
+    private static let start = #"(?:^|[;&|(\n]|\b(?:if|while|until|do|then|else|time|exec|env|timeout \S+)\s|\b(?:zsh|bash|sh)(?:\s+-\w+|\s+pipefail)*\s+['"])\s*(?:\w+=(?:'[^']*'|"[^"]*"|[^\s;'"])*\s+)*"#
+    /// The first of these a shell command matches names it.
     private static let slow: [(name: String, pattern: String)] = [
-        ("CI wait", #"__ci_status|\bgh (pr checks|run (watch|view|list|rerun))|\bgh pr view .*statusCheckRollup"#),
-        ("tests", #"scripts/(test-|run-tests|canary)|\bswift test\b|\bxctest\b|\bnode --test\b|\b(pnpm|npm) .*\b(test|check)\b|unittest|pytest"#),
-        ("build", #"\bswift build\b|\bxcodebuild\b|scripts/(bundle|build-|check-core-boundary)|\bdocker build\b|\b(pnpm|npm) (run )?build\b"#),
-        ("review or sub-agent", #"^(Skill|Agent) "#),
-        ("sleep", #"\bsleep [0-9]"#)
+        ("CI wait", #"gh (?:pr checks|run (?:watch|view|list|rerun))\b|gh pr view [^;&|]*statusCheckRollup|\S*scripts/watch-ci-failure"#),
+        ("tests", #"\S*scripts/(?:test-|run-tests|canary)|swift test\b|xcrun xctest\b|node [^;&|]*--test\b|(?:pnpm|npm) [^;&|]*\b(?:test|check)\b|\S*python3? [^;&|]*(?:unittest|pytest)|pytest\b"#),
+        ("build", #"swift build\b|xcodebuild\b|\S*scripts/(?:bundle|build-|check-core-boundary)|docker build\b|(?:pnpm|npm) [^;&|]*\bbuild\b"#),
+        ("sleep", #"sleep [0-9]"#)
     ]
-    private static let reading = #"^(Read|Grep|Glob) |^Bash (.*[;&(] *)?(cat|sed -n|head|tail|grep|rg|git( -C \S+)? (diff|show|log|grep)) "#
+    private static let slowTools = ["mcp__nirux__ci_status": "CI wait", "Skill": "review or sub-agent", "Agent": "review or sub-agent"]
+    private static let families = ["CI wait", "tests", "build", "review or sub-agent", "sleep"]
+    private static let readingTools: Set = ["Read", "Grep", "Glob"]
+    private static let reading = #"(?:cat|sed -n|head|tail|grep|rg|git(?: -C \S+)? (?:diff|show|log|grep)) "#
 
     /// The slow families of its commands, together: a script's time can't be split between them.
     static func slowName(_ run: AgentDay.Run) -> String? {
-        let found = slow.map(\.name).filter { name in run.commands.contains { slowFamily($0) == name } }
-        return found.isEmpty ? nil : found.joined(separator: " + ")
+        let found = Set(run.commands.compactMap(slowFamily))
+        return found.isEmpty ? nil : families.filter(found.contains).joined(separator: " + ")
     }
 
     static func name(_ run: AgentDay.Run) -> String {
         if let slow = slowName(run) { return slow }
-        if run.commands.contains(where: { matches($0, reading) }) { return "reading files" }
+        if run.commands.contains(where: { readingTools.contains($0.tool) || runs(reading, in: $0) }) { return "reading files" }
         return (run.commands.first { $0.tool == "Bash" } ?? run.commands.first).map(program) ?? "script"
     }
 
@@ -43,16 +47,26 @@ enum CommandFamily {
         return command.map { "\(program($0)): \(line)" } ?? line
     }
 
-    static func asks(_ command: AgentDay.Command) -> Bool {
-        command.tool == "AskUserQuestion" || command.text.contains(/--mission['"]? ask\b/)
+    /// The command whose failure ended its script, when one did: a script goes on past the failures it expects.
+    static func culprit(_ run: AgentDay.Run) -> Int? {
+        guard let error = run.failure else { return nil }
+        return run.commands.lastIndex { command in
+            guard let line = command.failure?.prefix(while: { !$0.isNewline }), !line.isEmpty else { return false }
+            return error.localizedCaseInsensitiveContains(line)
+        }
     }
+
+    /// Whether it held a question to the user until they answered.
+    static func asksUser(_ run: AgentDay.Run) -> Bool { run.commands.contains { $0.tool == "AskUserQuestion" } }
+
+    static func asksParent(_ run: AgentDay.Run) -> Bool { run.commands.contains { $0.text.contains(/--mission['"]? ask\b/) } }
 
     private static func slowFamily(_ command: AgentDay.Command) -> String? {
-        slow.first { matches(command, $0.pattern) }?.name
+        slowTools[command.tool] ?? slow.first { runs($0.pattern, in: command) }?.name
     }
 
-    private static func matches(_ command: AgentDay.Command, _ pattern: String) -> Bool {
-        "\(command.tool) \(command.text)".range(of: pattern, options: .regularExpression) != nil
+    private static func runs(_ pattern: String, in command: AgentDay.Command) -> Bool {
+        command.tool == "Bash" && command.text.range(of: start + "(?:\(pattern))", options: .regularExpression) != nil
     }
 
     private static func program(_ command: AgentDay.Command) -> String {

@@ -11,7 +11,7 @@ day="${1:-$(date -v-1d +%Y-%m-%d)}"
 space="${2:-$(dirname "${NIRUX_PROJECT_BRIEF:?Give the space folder: the one that holds sessions.jsonl.}")}"
 sleeps=$(mktemp)
 trap 'rm -f "$sleeps"' EXIT
-pmset -g log | grep -E '^[^ ]+ [^ ]+ [^ ]+ Sleep' > "$sleeps" || true
+pmset -g log | awk '/^[0-9]+-/ && (!found++ || $4 == "Sleep")' > "$sleeps"
 
 swift build --package-path NiruxCore --product nirux-friction >&2
 "$(swift build --package-path NiruxCore --show-bin-path)/nirux-friction" "$day" "$space" "${CODEX_HOME:-$HOME/.codex}/sessions" "$sleeps"
