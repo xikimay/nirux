@@ -1191,8 +1191,7 @@ final class MissionDeliveryTests: XCTestCase {
         info.waitingMessages = waiting
         var lead = workspace([info], index: 2)
         lead.isLead = true
-        XCTAssertEqual(lead.rowSummary.status.text, waiting.line)
-        XCTAssertEqual(lead.rowSummary.focusColumn, 0, "a click shows its terminal")
+        XCTAssertEqual(SidebarCardLayout(workspace: lead, sidebarWidth: 260, now: Date()).sentence?.whole, waiting.line)
         XCTAssertEqual(lead.choices, [])
         XCTAssertFalse(workspace([info], isInactive: true).showsCompactRow, "it may wait on the user")
 
@@ -1203,6 +1202,13 @@ final class MissionDeliveryTests: XCTestCase {
             .views.lazy.compactMap { $0 as? NSTextField }.first { $0.stringValue.hasPrefix("Working · ") })
         XCTAssertEqual(label.stringValue, "Working · " + waiting.line)
         XCTAssertTrue(label.toolTip?.contains(waiting.tooltip) == true)
+
+        let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 260, height: 600))
+        sidebar.update(profiles: [], workspaces: [lead])
+        var clicked: [[Int]] = []
+        sidebar.onColumnClicked = { clicked.append([$0, $1]) }
+        sidebar.clickRow(2)
+        XCTAssertEqual(clicked, [[2, 0]], "a click shows its terminal")
     }
 
     /// Messages a `claude` with no prompt yet holds, which would take one on the user's word, get Type it now.

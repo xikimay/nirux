@@ -24,7 +24,7 @@ The row of the workspace on screen says it all: its whole title and sentence, it
 
 At the right of the sentence is the one button for what stays stopped until you choose: **Resume** after an API error, **Interrupt** for a silent turn, **Type it now** for a message that waits, **Review** on the Lead's row. When there are several choices, or a long one, it reads **Choose…** and opens them as a menu, each with why it is offered: past the space's budget, what the task used, the limit, and what **Continue** and **Fresh start** do. What can wait shows as a blue link there while the pointer is over the row: **See check**, **Clean up**, **Resume**, **See changes**. A row that waits for you has its answers under the request instead.
 
-A row's `⋯` menu, or a right click, opens with all it offers, then has:
+A row's `⋯` menu, or a right click, has all of these too, then:
 
 - `Rename Workspace` changes the title. A double-click on the row does too.
 - `Edit Context…` holds notes on the work: purpose, phase, latest summary, next step, blocker. They are saved with the workspace.

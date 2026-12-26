@@ -147,8 +147,7 @@ extension SidebarStuckState {
         }
     }
 
-    /// Short enough for a chip, the rest in the tooltip (and the Resume
-    /// block).
+    /// Short enough for a chip, the rest in the tooltip.
     var chipLabel: String {
         switch self {
         case .waiting(_, let duration): return "waiting \(duration)"

@@ -99,6 +99,8 @@ final class QuotaHandoffTests: XCTestCase {
         XCTAssertEqual(corner(.atTurnEnd)?.title, "Choose…")
         XCTAssertEqual(row(.atTurnEnd).choices.map(\.title), ["Continue with Codex at turn end"])
         XCTAssertEqual(row(.retry).offers(now: Date()).first?.reason, "Codex didn’t start")
+        let clocks = [0, 8 * 86_400].map { SidebarWorkspaceCardRenderer.Clock(row(.now), at: Date(timeIntervalSince1970: now - $0)) }
+        XCTAssertNotEqual(clocks[0], clocks[1], "its reset says its day: the row draws again")
     }
 
     func testAQueuedHandoffWaitsStartsOrGivesWay() {

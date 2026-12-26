@@ -75,6 +75,12 @@ final class SidebarRowOfferTests: XCTestCase {
         XCTAssertEqual(layout(task([column()], pr: pullRequest(.open, ci: "FAILURE"))).corner?.action, .seeCheck(url: "https://ci.test/8"))
         XCTAssertEqual(layout(task([finished])).corner?.action, .seeChanges)
         XCTAssertNil(layout(task([column(0, .working)])).corner)
+        var lead = task([finished])
+        lead.isLead = true
+        XCTAssertNil(layout(lead).corner)
+        var asking = column(0, .working)
+        asking.missionQuestion = SidebarMissionQuestion(questionID: "q", parentTitle: "Lead", text: "Which version?", handOff: nil, askedAt: 0)
+        XCTAssertNil(layout(task([asking], pr: pullRequest(.open, ci: "FAILURE"))).corner, "the sentence opens its question")
     }
 
     /// What the button is for is said, once.
@@ -100,6 +106,39 @@ final class SidebarRowOfferTests: XCTestCase {
         XCTAssertTrue(titles(sidebar(info).workspaceActionMenu(workspaceIndex: 4, columnIndex: nil)).contains("Continue"))
     }
 
+    /// With nothing to press, no menu has it: the row says it, under what it asks and beside what is urgent.
+    func testWhatHasNoButtonIsSaid() {
+        func words(_ info: WorkspaceInfo) -> [String] {
+            SidebarWorkspaceCardRenderer(workspace: info, sidebarWidth: 260, yOffset: 500).render().views.compactMap { ($0 as? NSTextField)?.stringValue }
+        }
+        var held = column(1)
+        held.waitingMessages = SidebarWaitingMessages(count: 1, since: 500, refusal: .draft, now: 800)
+        let line = held.waitingMessages!.line
+        var asking = column(0, .needsAttention, reason: .turnFinished)
+        asking.turnQuestion = SidebarTurnQuestion(text: "Merge it?", turnEndedAt: 1, isYesNo: true, columnID: UUID())
+        XCTAssertTrue(words(task([asking, held])).contains(line))
+
+        let failed = task([column(), held], pr: pullRequest(.open, ci: "FAILURE"))
+        XCTAssertEqual(layout(failed).sentence?.whole, "Checks failed · #39 · " + line)
+        XCTAssertEqual(layout(failed).mark, .error)
+
+        var lead = task([column()])
+        lead.isLead = true
+        lead.leadLaunchIssue = .olderOptions
+        lead.dailyPassNote = "Daily pass · 6 PRs"
+        XCTAssertEqual(words(lead).filter { [LeadLaunchIssue.olderOptions.title, "Daily pass · 6 PRs"].contains($0) }.count, 2, "\(words(lead))")
+    }
+
+    /// Changes to see can wait: a kept agent whose wake ended goes back to its one line.
+    func testAKeptAgentStaysOnOneLineOverWhatCanWait() {
+        var agent = task([finished])
+        agent.isResident = true
+        agent.character = AgentCharacter(shape: .drop, light: .sky)
+        agent.wake = SidebarWake(state: .next, line: "Next: Dec 26 · renewal", when: "Dec 26", at: 1)
+        XCTAssertFalse(agent.offers(now: Date()).isEmpty)
+        XCTAssertNil(layout(agent).sentence)
+    }
+
     func testTheMenusHoldAllTheRowOffers() throws {
         let info = task([column()], pr: pullRequest(.merged), cleanup: .available, overBudget: true)
         let sidebar = sidebar(info)
@@ -110,6 +149,19 @@ final class SidebarRowOfferTests: XCTestCase {
         XCTAssertEqual(all.prefix(5), ["9.0M used in 7 days · 1.0M limit", "Continue", "Fresh start", "Close…", "—"])
         XCTAssertTrue(all.contains("Clean Up Worktree…"))
         XCTAssertFalse(all.contains("Clean up"), "once")
+    }
+
+    func testAMenuNamesTheColumnOfAChoice() {
+        func heavy(_ index: Int) -> ColumnInfo {
+            var info = column(index)
+            info.contextOffer = ContextOffer(reason: .heavy, contextTokens: 312_000, lastResponseAt: 1)
+            return info
+        }
+        let info = task([heavy(0), heavy(1)])
+        XCTAssertEqual(titles(sidebar(info).offersMenu(of: info)), [
+            "claude (column 1) · Each message rereads 312k", "Compact", "Fresh start", "—",
+            "claude (column 2) · Each message rereads 312k", "Compact", "Fresh start"
+        ])
     }
 
     /// The store changes under an open menu: its line does nothing once the row offers something else.
@@ -183,14 +235,32 @@ final class SidebarRowOfferTests: XCTestCase {
         let hover = try XCTUnwrap(sidebar.rowHovers[4])
         let link = try XCTUnwrap(sidebar.approvalButtonViews.values.first)
         let atRest = try XCTUnwrap(hover.atRest.last as? NSTextField), beside = try XCTUnwrap(hover.underPointer.first as? NSTextField)
-        XCTAssertFalse(link.isCardHovered)
+        XCTAssertFalse(link.isDrawn)
         XCTAssertEqual([atRest.isHidden, beside.isHidden], [false, true])
         sidebar.setHoverTarget(.workspaceCard(4))
-        XCTAssertTrue(link.isCardHovered)
+        XCTAssertTrue(link.isDrawn)
         XCTAssertEqual([atRest.isHidden, beside.isHidden], [true, false])
         XCTAssertLessThanOrEqual(beside.frame.maxX, link.frame.minX)
         XCTAssertEqual(beside.frame.height, atRest.frame.height, "the rows under it stay")
         sidebar.setHoverTarget(nil)
         XCTAssertEqual([atRest.isHidden, beside.isHidden], [false, true])
+    }
+
+    /// A row that is its title alone has the link beside it, left of the "⋯".
+    func testATitleAloneMakesRoomForItsLink() throws {
+        var heavy = column()
+        heavy.contextOffer = ContextOffer(reason: .heavy, contextTokens: 312_000, lastResponseAt: 1)
+        let info = task([heavy]), sidebar = sidebar(info)
+        XCTAssertEqual(layout(info).height, layout(task([column()])).height)
+        let hover = try XCTUnwrap(sidebar.rowHovers[4])
+        let link = try XCTUnwrap(sidebar.approvalButtonViews.values.first), menu = try XCTUnwrap(sidebar.menuBadgeViews[4])
+        let title = try XCTUnwrap(hover.underPointer.first as? NSTextField)
+        XCTAssertEqual(title.stringValue, info.title)
+        XCTAssertLessThanOrEqual(title.frame.maxX, link.frame.minX)
+        XCTAssertLessThanOrEqual(link.frame.maxX - SidebarExpandedMetrics.cornerLinkPaddingX, menu.frame.minX)
+        XCTAssertEqual(link.frame.midY, title.frame.midY, accuracy: 1)
+        XCTAssertFalse(link.isDrawn)
+        sidebar.setHoverTarget(.workspaceCard(4))
+        XCTAssertTrue(link.isDrawn)
     }
 }

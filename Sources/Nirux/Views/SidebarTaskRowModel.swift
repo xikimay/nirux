@@ -208,11 +208,6 @@ extension WorkspaceInfo {
                 isPlanStep: step != nil
             )
         }
-        if let held = columns.first(where: { $0.waitingMessages != nil }), let waiting = held.waitingMessages {
-            var summary = row(.blocked, waiting.line, .neutral)
-            summary.focusColumn = held.index
-            return summary
-        }
         if let prInfo, let problem = prInfo.problem {
             let flaky = prInfo.mergeable != "CONFLICTING" && ciFlakyReason != nil ? " · likely flaky" : ""
             let end = prInfo.sentenceEnd + flaky

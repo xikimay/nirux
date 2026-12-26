@@ -29,7 +29,7 @@ enum SidebarRowAction: Hashable {
     /// The row's "⋯" menu has an item of its own for it.
     var hasMenuItem: Bool {
         switch self {
-        case .cloud, .wake, .recoverLead, .cleanUp: true
+        case .wake, .recoverLead, .cleanUp: true
         default: false
         }
     }
@@ -51,7 +51,7 @@ struct SidebarRowOffer: Hashable {
     var isNeeded = true
     /// Follows the sentence, unless the sentence says it.
     var reason: String?
-    /// Over its choices in a menu, where the reason says less.
+    /// Over its choices in a menu, where the reason alone says less.
     var heading: String?
     /// The reason at length, in the sentence's tooltip.
     var explanation: String?
@@ -72,18 +72,23 @@ extension WorkspaceInfo {
     func offers(now: Date) -> [SidebarRowOffer] {
         typealias Choice = SidebarRowOffer.Choice
         var offers: [SidebarRowOffer] = []
+        func heading(_ column: ColumnInfo, _ reason: String?) -> String? {
+            columns.count > 1 ? reason.map { "\(askerName(column)) · \($0)" } : nil
+        }
         if let cloud, let action = cloud.action {
             offers.append(SidebarRowOffer(choices: [Choice(action: .cloud(action), title: action, toolTip: cloud.explanation ?? "On \(cloud.place)")]))
         }
         for column in columns {
             if let stuck = column.stuck, let choice = Self.choice(for: stuck, columnIndex: column.index) {
-                offers.append(SidebarRowOffer(choices: [choice], reason: stuck.reason))
+                offers.append(SidebarRowOffer(choices: [choice], reason: stuck.reason, heading: heading(column, stuck.reason)))
             }
             if let waiting = column.waitingMessages {
                 let typeNow = Choice(
                     action: .typeNow(columnIndex: column.index, since: waiting.since), title: "Type it now", toolTip: SidebarWaitingMessages.typeNowAdvice
                 )
-                offers.append(SidebarRowOffer(choices: waiting.offersTypeNow ? [typeNow] : [], reason: waiting.line, explanation: waiting.tooltip))
+                offers.append(SidebarRowOffer(
+                    choices: waiting.offersTypeNow ? [typeNow] : [], reason: waiting.line, heading: heading(column, waiting.line), explanation: waiting.tooltip
+                ))
             }
         }
         // Showing its column resumes it, unless its Resume asks something first.
@@ -138,10 +143,10 @@ extension WorkspaceInfo {
                         title: $0.title, toolTip: $0.accessibilityLabel, detail: $0.detail
                     )
                 },
-                isNeeded: false, reason: context.text
+                isNeeded: false, reason: context.text, heading: heading(column, context.text)
             ))
         }
-        if gitBranch != nil, columns.contains(where: { $0.attention == .finished }) {
+        if !isLead, gitBranch != nil, columns.contains(where: { $0.attention == .finished }) {
             offers.append(SidebarRowOffer(choices: [Choice(
                 action: .seeChanges, title: "See changes",
                 toolTip: "What this task changed since its branch left the base branch, committed or not, in the editor."

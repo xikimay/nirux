@@ -1185,11 +1185,7 @@ final class SidebarView: NSView {
                 menu.addClosureItem(title: "Resume with…") { act(.resumeWith) }
                 if offersTaskEffort?(workspaceIndex) == true { menu.addItem(effortItem(current: taskEffort?(workspaceIndex), act: act)) }
             }
-            switch cloudOffer?(workspaceIndex) {
-            case .sendOnline?: menu.addClosureItem(title: Self.sendOnlineTitle) { act(.sendOnline) }
-            case .resumeHere?: menu.addClosureItem(title: Self.resumeHereTitle) { act(.resumeHere) }
-            default: break
-            }
+            if case .sendOnline? = cloudOffer?(workspaceIndex) { menu.addClosureItem(title: Self.sendOnlineTitle) { act(.sendOnline) } }
             if offersLeadPromotion?(workspaceIndex) == true {
                 menu.addClosureItem(title: NiruxShellView.promoteToLeadTitle) { act(.promoteToLead) }
             }
@@ -1262,7 +1258,6 @@ final class SidebarView: NSView {
     static let contextTitle = "Edit Context…"
     static let newSubtaskTitle = "New Sub-task…"
     static let sendOnlineTitle = "Send Online…"
-    static let resumeHereTitle = "Resume Here"
     static let turnOffLeadTitle = "Turn Off Lead…"
     static let addRuleTitle = "Add Rule to Brief…"
     static let dismissQuestionTitle = "Dismiss Question"

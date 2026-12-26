@@ -258,6 +258,8 @@ struct SidebarCardLayout {
     let figure: GlassFigure?
     let characterState: CharacterState
     let title: Lines
+    /// While the pointer is over a row that is its title alone: what can wait is left of its "⋯".
+    let hoveredTitle: (lines: Lines, corner: Corner)?
     let end: End?
     let pieces: [Piece]
     /// Its last wake's turn is over and its row wasn't opened since: a dot after its name.
@@ -288,11 +290,16 @@ struct SidebarCardLayout {
         let (font, color) = isCompact ? (Theme.Font.body, Theme.SidebarColor.textSecondary)
             : isAtRest ? (Theme.Font.titleAtRest, Theme.SidebarColor.textSecondary) : (Theme.Font.title, Theme.Color.textPrimary)
         let endWidth = max(Metrics.menuButtonWidth, end.map { Self.width(of: $0) } ?? 0) + (showsNewDot ? Metrics.newDotGap + Metrics.newDotSide : 0)
+        let name = NSAttributedString(string: workspace.title, attributes: [.font: font, .foregroundColor: color])
         title = Lines(
-            NSAttributedString(string: workspace.title, attributes: [.font: font, .foregroundColor: color]),
-            lineHeight: Metrics.titleRowHeight, limit: workspace.isActive && !isCompact ? Metrics.openTitleMaxLines : 1,
+            name, lineHeight: Metrics.titleRowHeight, limit: workspace.isActive && !isCompact ? Metrics.openTitleMaxLines : 1,
             width: max(1, width - endWidth - Theme.Space.sm)
         )
+        let corner = isAtRest && !isCompact ? Corner(workspace.offers(now: now), isOpen: false) : nil
+        hoveredTitle = corner.map { corner in
+            let left = max(1, width - Metrics.menuButtonWidth - corner.width - Theme.Space.sm)
+            return (Lines(name, lineHeight: Metrics.titleRowHeight, limit: 1, width: left), corner)
+        }
         let oneLine = figure == nil ? Metrics.compactRowHeight : Metrics.glassLineHeight
         paddingY = isCompact || isAtRest || figure != nil ? (oneLine - Metrics.titleRowHeight) / 2 : Metrics.rowPaddingY
         height = paddingY * 2 + title.height + pieces.reduce(0) { $0 + $1.gap + $1.height }
@@ -301,7 +308,7 @@ struct SidebarCardLayout {
     var isAsking: Bool { !isCompact && mark == .needsYou }
     /// As the row prints it; nil where its title says it all.
     var sentence: Lines? { sentencePiece?.lines }
-    var corner: Corner? { sentencePiece?.corner }
+    var corner: Corner? { sentencePiece?.corner ?? hoveredTitle?.corner }
     private var sentencePiece: Sentence? {
         pieces.lazy.compactMap { if case .sentence(let sentence) = $0.content { sentence } else { nil } }.first
     }
@@ -335,12 +342,14 @@ struct SidebarCardLayout {
         }
         let isOpen = workspace.isActive
         let actions = workspace.cardActions(summary)
-        // What the user is asked comes first: the menu has the rest.
-        let offers = actions.contains(where: \.asks) ? [] : workspace.offers(now: now)
+        let offers = workspace.offers(now: now)
         let state = printsSentence(workspace, summary: summary, isGlass: isGlass, now: now) ? sentence(summary, ink: ink) : nil
-        if let sentence = sentence(state, offers: offers, isOpen: isOpen, limit: summary.lineLimit, width: width, ink: ink) {
-            add(.sentence(sentence), gap: Metrics.sentenceGap, height: sentence.height)
-        }
+        // What the user is asked comes first: the menu has what else can be pressed.
+        let asks = actions.contains(where: \.asks)
+        // A sentence that is a link keeps its words under the pointer.
+        let beside = asks ? [] : summary.status.action == nil ? offers : offers.filter(\.isNeeded)
+        let sentence = sentence(state, offers: beside, isOpen: isOpen, limit: summary.lineLimit, width: width, ink: ink)
+        if let sentence { add(.sentence(sentence), gap: Metrics.sentenceGap, height: sentence.height) }
         for action in actions where !action.isDetail {
             // The sentence names who asks first; another one is named here.
             if case let .approval(_, agent, approval) = action {
@@ -348,6 +357,10 @@ struct SidebarCardLayout {
                 if !summary.sentence.hasSuffix(asker) { addCaption(asker) }
             }
             add(.action(action), height: Metrics.height(of: action, width: width))
+        }
+        for reason in offers.lazy.filter(\.choices.isEmpty).compactMap(\.reason)
+        where sentence?.lines.whole.localizedCaseInsensitiveContains(reason) != true {
+            addCaption(reason.capitalizedFirst, limit: 2)
         }
         let isDetailed = isOpen && !workspace.isLead
         if isDetailed {
@@ -428,10 +441,11 @@ struct SidebarCardLayout {
     }
 
     /// A kept agent's line, or the Lead's, with nothing to read or press:
-    /// asking nothing, offering nothing, and its wake, if it has one, still
+    /// asking nothing, needing nothing, and its wake, if it has one, still
     /// ahead. An agent's open line always says its sentence.
     static func isQuiet(_ workspace: WorkspaceInfo, summary: SidebarRowSummary, now: Date) -> Bool {
-        (workspace.isLead || !workspace.isActive) && workspace.cardActions(summary).allSatisfy(\.isDetail) && workspace.offers(now: now).isEmpty
+        (workspace.isLead || !workspace.isActive) && workspace.cardActions(summary).allSatisfy(\.isDetail)
+            && !workspace.offers(now: now).contains(where: \.isNeeded)
             && summary.status.action == nil && [.idle, .finished, .working].contains(summary.mark) && workspace.talk == nil
             && (!summary.saysWake || workspace.wake?.state == .next)
     }

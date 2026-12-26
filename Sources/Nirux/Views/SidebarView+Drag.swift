@@ -189,11 +189,11 @@ extension SidebarView {
     }
 
     /// A click on a row: the workspace, on the column that waits on the
-    /// user or broke when another row was selected (its chips only show
-    /// once it is), else on its focused column.
+    /// user, broke or holds messages when another row was selected (its
+    /// chips only show once it is), else on its focused column.
     func clickRow(_ workspaceIndex: Int) {
         if let info = lastInfos.first(where: { $0.index == workspaceIndex }), !info.isActive,
-           let column = info.rowSummary.focusColumn {
+           let column = info.rowSummary.focusColumn ?? info.columns.first(where: { $0.waitingMessages != nil })?.index {
             onColumnClicked?(workspaceIndex, column)
         } else {
             onWorkspaceClicked?(workspaceIndex)

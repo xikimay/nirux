@@ -204,12 +204,11 @@ final class SidebarWorkspaceCardRenderer {
             hover.atRest.append(label)
         }
 
-        let title = SidebarWrappedText.label(layout.title.text, lineHeight: Metrics.titleRowHeight, maxLines: layout.title.count)
-        title.frame = NSRect(x: layout.textX, y: top - layout.title.height, width: layout.title.width, height: layout.title.height)
-        // The time hides under the "⋯" while the pointer is over the row: the title says it too.
-        title.toolTip = [titleToolTip(), layout.end?.toolTip].compactMap { $0 }.joined(separator: "\n")
-        title.setAccessibilityLabel(spokenTitle())
-        append(title)
+        let title = titleLabel(layout.title, top: top)
+        if let hovered = layout.hoveredTitle {
+            showUnderPointer(titleLabel(hovered.lines, top: top), insteadOf: title)
+            buildCorner(hovered.corner, maxX: layout.maxX - Metrics.menuButtonWidth, top: midY + Metrics.buttonHeight / 2)
+        }
         guard layout.showsNewDot else { return }
         let dot = NSImageView(image: SidebarRenderer.dot(Theme.SidebarColor.accent, diameter: Metrics.newDotSide))
         dot.identifier = Self.newDotID
@@ -219,6 +218,22 @@ final class SidebarWorkspaceCardRenderer {
             width: Metrics.newDotSide, height: Metrics.newDotSide
         )
         append(dot)
+    }
+
+    private func titleLabel(_ lines: SidebarCardLayout.Lines, top: CGFloat) -> NSTextField {
+        let label = SidebarWrappedText.label(lines.text, lineHeight: lines.lineHeight, maxLines: lines.count)
+        label.frame = NSRect(x: layout.textX, y: top - lines.height, width: lines.width, height: lines.height)
+        // The time hides under the "⋯" while the pointer is over the row: the title says it too.
+        label.toolTip = [titleToolTip(), layout.end?.toolTip].compactMap { $0 }.joined(separator: "\n")
+        label.setAccessibilityLabel(spokenTitle())
+        append(label)
+        return label
+    }
+
+    private func showUnderPointer(_ beside: NSView, insteadOf atRest: NSView) {
+        beside.isHidden = true
+        hover.atRest.append(atRest)
+        hover.underPointer.append(beside)
     }
 
     /// After a kept agent's name: its last wake did something the user hasn't opened its row on.
@@ -527,7 +542,7 @@ final class SidebarWorkspaceCardRenderer {
         switch piece.content {
         case .sentence(let sentence):
             buildSentence(sentence, top: top)
-            if let corner = sentence.corner { buildCorner(corner, top: top - sentence.cornerTop) }
+            if let corner = sentence.corner { buildCorner(corner, maxX: layout.maxX, top: top - sentence.cornerTop) }
         case .words(let lines): append(label(lines, top: top))
         case .action(let action):
             let before = views.count
@@ -569,10 +584,8 @@ final class SidebarWorkspaceCardRenderer {
         if let hovered = sentence.hovered {
             let beside = self.label(hovered, top: top)
             beside.toolTip = label.toolTip
-            beside.isHidden = true
             append(beside)
-            hover.atRest.append(label)
-            hover.underPointer.append(beside)
+            showUnderPointer(beside, insteadOf: label)
         }
         guard let action = status.action else { return }
         let url = switch action {
@@ -590,12 +603,12 @@ final class SidebarWorkspaceCardRenderer {
     }
 
     /// What the row offers, armed and hovered like Allow / Deny.
-    private func buildCorner(_ corner: SidebarCardLayout.Corner, top: CGFloat) {
+    private func buildCorner(_ corner: SidebarCardLayout.Corner, maxX: CGFloat, top: CGFloat) {
         let button = corner.isNeeded ? SidebarActionButton.secondary(corner.title, label: "\(corner.title): \(workspace.title)")
             : SidebarActionButton.link(corner.title, label: "\(corner.title): \(workspace.title)")
         button.toolTip = corner.toolTip
-        let maxX = layout.maxX + (corner.isNeeded ? 0 : Metrics.cornerLinkPaddingX - Metrics.labelInset)
-        button.frame = NSRect(x: maxX - corner.width, y: top - Metrics.buttonHeight, width: corner.width, height: Metrics.buttonHeight)
+        let overhang = corner.isNeeded ? 0 : Metrics.cornerLinkPaddingX - Metrics.labelInset
+        button.frame = NSRect(x: maxX + overhang - corner.width, y: top - Metrics.buttonHeight, width: corner.width, height: Metrics.buttonHeight)
         if corner.hidesUntilHover {
             button.hidesUntilHover = true
             hover.badges.append(button)
@@ -785,7 +798,7 @@ final class SidebarWorkspaceCardRenderer {
         return label
     }
 
-    /// "3 bricks proposed · Review": grey, the link in the accent.
+    /// "In no feature · Move to…": grey, the link in the accent.
     private static func actionText(_ title: String, link: String) -> NSAttributedString {
         let font = Theme.Font.caption
         let result = NSMutableAttributedString(string: title + " · ", attributes: [
@@ -870,14 +883,6 @@ final class SidebarWorkspaceCardRenderer {
         hitAreas.append(SidebarHitArea(frame: frame.insetBy(dx: -4, dy: -2), region: .workspaceMenu(workspace.index)))
     }
 
-    private func textLabel(_ text: String, font: NSFont, color: NSColor) -> NSTextField {
-        let label = NSTextField(labelWithString: text)
-        label.font = font
-        label.textColor = color
-        label.lineBreakMode = .byTruncatingTail
-        return label
-    }
-
     private func append(_ view: NSView) {
         views.append(view)
     }
@@ -958,12 +963,14 @@ enum SidebarActionButton {
 
 extension SidebarWorkspaceCardRenderer {
     /// What a card draws from the wall clock, as it draws it: its age, its
-    /// question's wait, its idle spend and, selected, when its reviews ran.
+    /// question's wait, its idle spend, when its plan's limit falls and,
+    /// selected, when its reviews ran.
     /// Drawn again with the same clock and inputs, a card draws the same.
     struct Clock: Equatable {
         let age: String?
         let wait: String?
         let idle: String?
+        let handoff: String?
         let reviewsRan: String?
 
         @MainActor
@@ -971,6 +978,7 @@ extension SidebarWorkspaceCardRenderer {
             age = workspace.lastActivityAt.map { SidebarView.cardAge(since: $0, now: date) }
             wait = WorkspaceInfo.questionColumn(in: workspace.columns)?.missionQuestion?.waitAge(now: date)
             idle = workspace.usage?.idleLine(now: date.timeIntervalSince1970)
+            handoff = workspace.handoff?.caption(now: date.timeIntervalSince1970, calendar: .current)
             reviewsRan = workspace.isActive ? workspace.reviewBadges.map { SidebarReviewBadgesRow.toolTip($0, now: date) } : nil
         }
     }
