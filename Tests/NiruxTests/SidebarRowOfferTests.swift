@@ -80,7 +80,9 @@ final class SidebarRowOfferTests: XCTestCase {
         XCTAssertNil(layout(lead).corner)
         var asking = column(0, .working)
         asking.missionQuestion = SidebarMissionQuestion(questionID: "q", parentTitle: "Lead", text: "Which version?", handOff: nil, askedAt: 0)
-        XCTAssertNil(layout(task([asking], pr: pullRequest(.open, ci: "FAILURE"))).corner, "the sentence opens its question")
+        let failed = pullRequest(.open, ci: "FAILURE")
+        XCTAssertNil(layout(task([asking], pr: failed)).corner, "the sentence opens its question")
+        XCTAssertEqual(layout(task([asking], pr: failed, isOpen: true)).corner?.title, "See check")
     }
 
     /// What the button is for is said, once.
@@ -235,10 +237,13 @@ final class SidebarRowOfferTests: XCTestCase {
         let hover = try XCTUnwrap(sidebar.rowHovers[4])
         let link = try XCTUnwrap(sidebar.approvalButtonViews.values.first)
         let atRest = try XCTUnwrap(hover.atRest.last as? NSTextField), beside = try XCTUnwrap(hover.underPointer.first as? NSTextField)
+        func isPressed() -> Bool { sidebar.pressedArea(at: NSPoint(x: link.frame.midX, y: link.frame.midY))?.offer != nil }
         XCTAssertFalse(link.isDrawn)
+        XCTAssertFalse(isPressed(), "a click before any hover is the row's")
         XCTAssertEqual([atRest.isHidden, beside.isHidden], [false, true])
         sidebar.setHoverTarget(.workspaceCard(4))
         XCTAssertTrue(link.isDrawn)
+        XCTAssertTrue(isPressed())
         XCTAssertEqual([atRest.isHidden, beside.isHidden], [true, false])
         XCTAssertLessThanOrEqual(beside.frame.maxX, link.frame.minX)
         XCTAssertEqual(beside.frame.height, atRest.frame.height, "the rows under it stay")
@@ -252,6 +257,11 @@ final class SidebarRowOfferTests: XCTestCase {
         heavy.contextOffer = ContextOffer(reason: .heavy, contextTokens: 312_000, lastResponseAt: 1)
         let info = task([heavy]), sidebar = sidebar(info)
         XCTAssertEqual(layout(info).height, layout(task([column()])).height)
+        var troubled = info
+        troubled.pullSummary = .init(
+            count: 2, references: ["P-9"], taskIssues: [], currentIssue: nil, otherIssue: .init(reference: "#7", status: .failed, cached: false)
+        )
+        XCTAssertEqual(layout(troubled).corner?.title, "Choose…", "over the line of another pull request too")
         let hover = try XCTUnwrap(sidebar.rowHovers[4])
         let link = try XCTUnwrap(sidebar.approvalButtonViews.values.first), menu = try XCTUnwrap(sidebar.menuBadgeViews[4])
         let title = try XCTUnwrap(hover.underPointer.first as? NSTextField)

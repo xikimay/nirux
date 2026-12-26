@@ -258,7 +258,7 @@ struct SidebarCardLayout {
     let figure: GlassFigure?
     let characterState: CharacterState
     let title: Lines
-    /// While the pointer is over a row that is its title alone: what can wait is left of its "⋯".
+    /// While the pointer is over a closed row with no sentence: what can wait is left of its "⋯".
     let hoveredTitle: (lines: Lines, corner: Corner)?
     let end: End?
     let pieces: [Piece]
@@ -295,7 +295,8 @@ struct SidebarCardLayout {
             name, lineHeight: Metrics.titleRowHeight, limit: workspace.isActive && !isCompact ? Metrics.openTitleMaxLines : 1,
             width: max(1, width - endWidth - Theme.Space.sm)
         )
-        let corner = isAtRest && !isCompact ? Corner(workspace.offers(now: now), isOpen: false) : nil
+        let printsSentence = pieces.contains { if case .sentence = $0.content { true } else { false } }
+        let corner = printsSentence || isCompact || workspace.isActive || figure != nil ? nil : Corner(workspace.offers(now: now), isOpen: false)
         hoveredTitle = corner.map { corner in
             let left = max(1, width - Metrics.menuButtonWidth - corner.width - Theme.Space.sm)
             return (Lines(name, lineHeight: Metrics.titleRowHeight, limit: 1, width: left), corner)
@@ -347,7 +348,7 @@ struct SidebarCardLayout {
         // What the user is asked comes first: the menu has what else can be pressed.
         let asks = actions.contains(where: \.asks)
         // A sentence that is a link keeps its words under the pointer.
-        let beside = asks ? [] : summary.status.action == nil ? offers : offers.filter(\.isNeeded)
+        let beside = asks ? [] : isOpen || summary.status.action == nil ? offers : offers.filter(\.isNeeded)
         let sentence = sentence(state, offers: beside, isOpen: isOpen, limit: summary.lineLimit, width: width, ink: ink)
         if let sentence { add(.sentence(sentence), gap: Metrics.sentenceGap, height: sentence.height) }
         for action in actions where !action.isDetail {

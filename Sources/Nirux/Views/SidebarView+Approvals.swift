@@ -185,8 +185,7 @@ extension SidebarView {
     /// loop also keeps the press from moving the window.
     func trackApprovalClick(_ region: SidebarHitRegion, event: NSEvent) {
         guard let key = Self.armedButtonKey(for: region) else { return }
-        // The click that brings the app forward comes before any hover.
-        let armedAtPress = isApprovalButtonArmed(key) && approvalButtonViews[key]?.isDrawn == true
+        let armedAtPress = isApprovalButtonArmed(key)
         guard event.clickCount == 1, armedAtPress, let window else { return }
         while true {
             guard let next = window.nextEvent(

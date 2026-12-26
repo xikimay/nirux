@@ -1192,6 +1192,7 @@ final class MissionDeliveryTests: XCTestCase {
         var lead = workspace([info], index: 2)
         lead.isLead = true
         XCTAssertEqual(SidebarCardLayout(workspace: lead, sidebarWidth: 260, now: Date()).sentence?.whole, waiting.line)
+        XCTAssertEqual(lead.rowSummary.status.text, waiting.line, "the rail and the command bar too")
         XCTAssertEqual(lead.choices, [])
         XCTAssertFalse(workspace([info], isInactive: true).showsCompactRow, "it may wait on the user")
 

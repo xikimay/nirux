@@ -840,7 +840,7 @@ final class SidebarView: NSView {
             onWorkspaceAction?(.rename, first.workspaceIndex)
             return
         }
-        if let area = hitArea(at: docLocation) {
+        if let area = pressedArea(at: docLocation) {
             // The catch-up card just came, went or changed: what is under
             // the pointer moved (see `catchUpChangedAt`).
             guard clock() - catchUpChangedAt >= Self.catchUpArming else { return }
@@ -974,6 +974,14 @@ final class SidebarView: NSView {
     func hitArea(at point: NSPoint) -> SidebarHitArea? {
         guard isShown(point) else { return nil }
         return hitAreas.first { $0.frame.contains(point) }
+    }
+
+    /// Passes through a row's link that isn't drawn: the click that brings the app forward comes before any hover.
+    func pressedArea(at point: NSPoint) -> SidebarHitArea? {
+        guard isShown(point) else { return nil }
+        return hitAreas.first { area in
+            area.frame.contains(point) && Self.armedButtonKey(for: area.region).flatMap { approvalButtonViews[$0] }?.isDrawn != false
+        }
     }
 
     var visibleList: NSRect {
@@ -1185,7 +1193,12 @@ final class SidebarView: NSView {
                 menu.addClosureItem(title: "Resume with…") { act(.resumeWith) }
                 if offersTaskEffort?(workspaceIndex) == true { menu.addItem(effortItem(current: taskEffort?(workspaceIndex), act: act)) }
             }
-            if case .sendOnline? = cloudOffer?(workspaceIndex) { menu.addClosureItem(title: Self.sendOnlineTitle) { act(.sendOnline) } }
+            switch cloudOffer?(workspaceIndex) {
+            case .sendOnline?: menu.addClosureItem(title: Self.sendOnlineTitle) { act(.sendOnline) }
+            // The row's own menu starts with it.
+            case .resumeHere? where columnIndex != nil: menu.addClosureItem(title: Self.resumeHereTitle) { act(.resumeHere) }
+            default: break
+            }
             if offersLeadPromotion?(workspaceIndex) == true {
                 menu.addClosureItem(title: NiruxShellView.promoteToLeadTitle) { act(.promoteToLead) }
             }
@@ -1258,6 +1271,7 @@ final class SidebarView: NSView {
     static let contextTitle = "Edit Context…"
     static let newSubtaskTitle = "New Sub-task…"
     static let sendOnlineTitle = "Send Online…"
+    static let resumeHereTitle = "Resume Here"
     static let turnOffLeadTitle = "Turn Off Lead…"
     static let addRuleTitle = "Add Rule to Brief…"
     static let dismissQuestionTitle = "Dismiss Question"

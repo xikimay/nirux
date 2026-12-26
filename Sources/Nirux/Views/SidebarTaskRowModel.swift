@@ -114,9 +114,9 @@ extension WorkspaceInfo {
     /// answer, then work (in the same grey, that the agent may be going in
     /// circles: it doesn't ask the user either), then a pull request's
     /// failure, then the user's step, then an agent to resume, then the
-    /// blocker (grey: it doesn't ask the user), then a budget spent, then a
-    /// finished turn, then the pull request, then the next step, then where
-    /// the task stands, else the branch.
+    /// blocker (grey: it doesn't ask the user), then a budget spent, then
+    /// messages it holds, then a finished turn, then the pull request, then
+    /// the next step, then where the task stands, else the branch.
     var rowSummary: SidebarRowSummary { rowSummary(now: Date()) }
 
     func rowSummary(now: Date) -> SidebarRowSummary {
@@ -260,6 +260,7 @@ extension WorkspaceInfo {
             summary.saysWake = true
             return summary
         }
+        if let waiting = columns.lazy.compactMap(\.waitingMessages).first { return row(.blocked, waiting.line, .neutral) }
         if columns.contains(where: { $0.attention == .finished }) {
             if let turnStatusLine { return row(.finished, "Done · " + turnStatusLine, .neutral) }
             return row(.idle, "Done", .neutral)
@@ -279,6 +280,12 @@ extension WorkspaceInfo {
         if let statusLine { return atRest(statusLine) }
         let place = gitBranch ?? columns.first(where: \.isFocused)?.abbreviatedCwd ?? columns.first?.abbreviatedCwd
         return place.map { atRest($0, .branch) } ?? atRest("No activity yet")
+    }
+
+    /// Where a click on the row goes, on another workspace: the column that
+    /// waits on the user, broke or holds messages. Nil: its focused one.
+    var clickedColumn: Int? {
+        rowSummary.focusColumn ?? columns.first { $0.waitingMessages != nil }?.index
     }
 
     static let noWakeLine = "No wake noted"
