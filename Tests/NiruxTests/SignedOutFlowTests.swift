@@ -233,6 +233,28 @@ final class SignedOutFlowTests: XCTestCase {
             tried.hear(.userPromptSubmit)
             tried.hear(.stop)
             XCTAssertTrue(failed.pty.waitsToGoOn)
+
+            // Its turn began before the one that says it, and failed since.
+            tried.fail()
+            failed.hear(.userPromptSubmit)
+            tried.hear(.userPromptSubmit)
+            failed.hear(.stopFailure, error: "authentication_failed")
+            tried.hear(.stop)
+            XCTAssertTrue(failed.pty.waitsToGoOn)
+        }
+    }
+
+    func testAClaudeGoneHoldsNoAlertUp() throws {
+        try run { harness, banners in
+            let (tried, gone) = (try agent("Taxes", in: harness), try agent("Moving", in: harness))
+            tried.fail()
+            tried.hear(.userPromptSubmit)
+            gone.fail()
+            harness.shell.readsProcesses = { ProcessSnapshot(entries: [
+                .init(pid: 1, parentPID: 0, processGroupID: 1, terminalForegroundProcessGroupID: 0, name: "launchd", startedAt: 0, arguments: [])
+            ]) }
+            tried.hear(.stop)
+            XCTAssertEqual(banners.withdrawn, 1)
         }
     }
 
@@ -248,6 +270,48 @@ final class SignedOutFlowTests: XCTestCase {
             late.fail()
             XCTAssertFalse(late.pty.waitsToGoOn)
             XCTAssertEqual(banners.posted.count, 2)
+
+            // An older proof heard later forgets nothing.
+            signsIn.fail()
+            signsIn.hear(.userPromptSubmit)
+            late.hear(.userPromptSubmit)
+            late.hear(.notification, notification: "auth_success")
+            signsIn.hear(.stop)
+            late.hear(.stopFailure, error: "authentication_failed")
+            XCTAssertTrue(late.pty.waitsToGoOn)
+        }
+    }
+
+    func testARequestUnderWayAtTheSignInAlertsWhereTheUserResumes() throws {
+        try run { harness, banners in
+            let (signsIn, late) = (try agent("Taxes", in: harness), try agent("Moving", in: harness))
+            harness.shell.changeSpaceDefaults(spaceID: late.task.profileID) { $0.resumeWorkOnRelaunch = false }
+            var alerts = 0
+            late.column.onAgentAttention = { _ in alerts += 1 }
+            late.hear(.userPromptSubmit)
+            signsIn.hear(.notification, notification: "auth_success")
+            late.hear(.stopFailure, error: "authentication_failed")
+            XCTAssertEqual(alerts, 1)
+            XCTAssertEqual(banners.posted.count, 0)
+            XCTAssertNil(refusal(late))
+
+            // Beside one signed out again.
+            late.hear(.userPromptSubmit)
+            signsIn.hear(.notification, notification: "auth_success")
+            signsIn.fail()
+            late.hear(.stopFailure, error: "authentication_failed")
+            XCTAssertEqual(alerts, 2)
+            XCTAssertEqual(banners.posted.count, 1)
+
+            // A kept agent's message started its turn.
+            harness.shell.changeSpaceDefaults(spaceID: late.task.profileID) { $0.resumeWorkOnRelaunch = true }
+            late.hear(.userPromptSubmit)
+            signsIn.hear(.notification, notification: "auth_success")
+            late.task.talkTurn = AgentTalkTurn(
+                startedAt: Date().timeIntervalSince1970, agentUUID: try XCTUnwrap(late.column.agentUUID), inputAt: late.pty.lastUserInputAt
+            )
+            late.hear(.stopFailure, error: "authentication_failed")
+            XCTAssertEqual(alerts, 3)
         }
     }
 

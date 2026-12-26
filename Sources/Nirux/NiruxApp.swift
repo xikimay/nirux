@@ -266,7 +266,8 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
         hooks.applySidebarApprovals(enabled: NiruxShellView.currentSidebarApprovalsEnabled())
         hooks.turnEndClassifier = Self.turnEndClassifier(enabled: Self.currentAlertOnlyWhenClaudeAsks())
         hooks.turnStatusWriter = Self.turnStatusWriter(enabled: Self.currentShowTurnStatus())
-        applyCITriage(enabled: Self.currentTriageCIFailures(), readsFinalMessages: hooks.readsFinalMessages)
+        applyCITriage(enabled: Self.currentTriageCIFailures())
+        Self.publishAccountMarker(readsFinalMessages: hooks.readsFinalMessages)
         hooks.onTurnEndSettled = { [weak shellView] in
             // Not inside the drain that may have settled it.
             DispatchQueue.main.async { shellView?.turnEndSettled() }

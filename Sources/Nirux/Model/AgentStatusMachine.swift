@@ -2001,7 +2001,8 @@ struct AgentStatusMachine {
     }
 
     mutating func noteSignedIn(at time: TimeInterval, heardAt: TimeInterval) {
-        guard let turnFailure, turnFailure.isSignedOut, turnFailure.failedAt < time else { return }
+        // A turn begun before kept the login it began with.
+        guard let turnFailure, turnFailure.isSignedOut, (lastPromptAt ?? turnFailure.failedAt) < time else { return }
         self.turnFailure?.signInHeardAt = heardAt
     }
 

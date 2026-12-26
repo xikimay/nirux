@@ -925,7 +925,7 @@ extension NiruxApp {
             hooks.turnStatusWriter = Self.turnStatusWriter(enabled: status)
             shell?.setTurnStatus(enabled: status)
         }
-        Self.publishAccountMarker(readsFinalMessages: hooks.readsFinalMessages, triagesCI: Self.currentTriageCIFailures())
+        Self.publishAccountMarker(readsFinalMessages: hooks.readsFinalMessages)
         shell?.withdrawTurnReadingOffer()
     }
 
@@ -965,7 +965,7 @@ extension NiruxApp {
     @objc func settingsTriageCIFailuresChanged(_ sender: NSButton) {
         let enabled = sender.state == .on
         guard saveSetting(revert: Self.toggledBack(sender), { $0.triageCIFailures = enabled }) else { return }
-        applyCITriage(enabled: enabled, readsFinalMessages: AgentHookCenter.shared.readsFinalMessages)
+        applyCITriage(enabled: enabled)
     }
 
     @objc func settingsWarnQuotaForecastChanged(_ sender: NSButton) {
@@ -977,11 +977,10 @@ extension NiruxApp {
         PersistedSettings.effective(Persistence.load()?.settings).triageCIFailures
     }
 
-    /// The triage on or off in the shell, the model's setup checked ahead
-    /// of the first failure, and the marker hook receivers read.
-    func applyCITriage(enabled: Bool, readsFinalMessages: Bool) {
+    /// The triage on or off in the shell, and the model's setup checked
+    /// ahead of the first failure.
+    func applyCITriage(enabled: Bool) {
         shell?.setCITriage(enabled: enabled)
-        Self.publishAccountMarker(readsFinalMessages: readsFinalMessages, triagesCI: enabled)
         if enabled { Self.prepareCITriageModel() }
     }
 
@@ -1003,14 +1002,10 @@ extension NiruxApp {
         enabled && ProcessInstance.running(pid: getpid()) != nil ? makeTurnStatusWriter() : nil
     }
 
-    /// The marker of this Nirux while an option needs what hook receivers
-    /// know of the agent's account (`TurnEndMarker`); none otherwise.
-    static func publishAccountMarker(readsFinalMessages: Bool, triagesCI: Bool) {
-        let me = ProcessInstance.running(pid: getpid())
-        guard let me, readsFinalMessages || triagesCI else {
-            TurnEndMarker.withdraw(app: me)
-            return
-        }
+    /// Has hook receivers tell which agents run on Nirux's own login
+    /// (`TurnEndMarker`).
+    static func publishAccountMarker(readsFinalMessages: Bool) {
+        guard let me = ProcessInstance.running(pid: getpid()) else { return }
         TurnEndMarker.publish(
             app: me, environment: ProcessInfo.processInfo.environment, readsFinalMessages: readsFinalMessages
         )

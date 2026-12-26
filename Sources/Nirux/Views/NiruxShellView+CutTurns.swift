@@ -85,7 +85,7 @@ extension NiruxShellView {
 
     /// Otherwise its cut turns are the user's for good: turning the switch on
     /// days later, or opening an archived task, starts nothing.
-    private func mayGoOnByItself(_ task: WorkspaceState) -> Bool {
+    func mayGoOnByItself(_ task: WorkspaceState) -> Bool {
         !task.isInactive && task.cloudTask == nil && SpaceDefaultsStore.defaults(forSpace: task.profileID).resumesWorkOnRelaunch
             && task.cloudJournal.map { cloudJournalCenter.copies.departed.contains($0.line.key) } != true
     }
