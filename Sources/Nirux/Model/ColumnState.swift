@@ -920,22 +920,28 @@ final class ColumnState {
     /// -p` uses, as its hooks last said (`AgentHookEvent.onNiruxAccount`),
     /// of which process (another `claude` in the column starts unknown)
     /// and from which folder.
-    private var claudeAccount: (process: ProcessInstance, onNiruxAccount: Bool, cwd: String?)?
+    /// `emitter`: the `claude` that said so, under its launcher when one is in front.
+    private var claudeAccount: (process: ProcessInstance, emitter: ProcessInstance, onNiruxAccount: Bool, cwd: String?)?
 
-    func noteClaudeAccount(onNiruxAccount: Bool, of process: ProcessInstance, cwd: String?) {
-        claudeAccount = (process, onNiruxAccount, cwd)
+    func noteClaudeAccount(onNiruxAccount: Bool, of process: ProcessInstance, emitter: ProcessInstance? = nil, cwd: String?) {
+        claudeAccount = (process, emitter ?? process, onNiruxAccount, cwd)
     }
 
-    /// Whether `process` is the column's `claude`, on the login Nirux's own
-    /// `claude -p` uses.
-    func usesNiruxLogin(_ process: ProcessInstance?) -> Bool {
-        claudeAccount.map { $0.onNiruxAccount && $0.process == process } ?? false
+    /// Whether `emitter`, which sent a hook, is the column's `claude` on the
+    /// login Nirux's own `claude -p` uses.
+    func usesNiruxLogin(_ emitter: ProcessInstance?) -> Bool {
+        claudeAccount.map { $0.onNiruxAccount && $0.emitter == emitter } ?? false
     }
 
-    /// Whether that login failed the turn of the `claude` in front.
+    /// Whether that login failed its last turn.
+    var failedSignedOut: Bool {
+        pty?.agentTurnFailure.map { $0.isSignedOut && !$0.signedInSince && usesNiruxLogin($0.emitter) } ?? false
+    }
+
+    /// The same, its `claude` still there.
     func isSignedOut(snapshot: ProcessSnapshot) -> Bool {
-        guard let failure = pty?.agentTurnFailure, failure.isSignedOut, !failure.signedInSince, usesNiruxLogin(failure.emitter) else { return false }
-        return pty?.foregroundProcess(snapshot: snapshot)?.instance == failure.emitter
+        guard failedSignedOut, let pty, let emitter = pty.agentTurnFailure?.emitter else { return false }
+        return snapshot.isEmpty || pty.foregroundProcess(snapshot: snapshot).map { snapshot.ownsEmitter(emitter, foreground: $0) } ?? false
     }
 
     /// What the `claude` in front said, when it works in `repositoryRoot`

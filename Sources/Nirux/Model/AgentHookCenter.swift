@@ -221,7 +221,7 @@ final class AgentHookCenter {
                 }
                 if isFromOwnClaude, event.reportsAccount, let onNiruxAccount = event.onNiruxAccount, let foregroundProcess {
                     resolution.column.noteClaudeAccount(
-                        onNiruxAccount: onNiruxAccount, of: foregroundProcess.instance, cwd: event.cwd
+                        onNiruxAccount: onNiruxAccount, of: foregroundProcess.instance, emitter: event.emitterProcess, cwd: event.cwd
                     )
                 }
                 if event.name == .stop, !Self.keepsFinalMessage(readsFinalMessages: true, foreground: foregroundProcess) {
@@ -308,7 +308,7 @@ final class AgentHookCenter {
             release(request, agentUUID: event.agentUUID)
         }
         if outcome.firedAttention {
-            if let onSignedOut, let failure = pty.agentTurnFailure, failure.isSignedOut, resolution.column.usesNiruxLogin(failure.emitter) {
+            if let onSignedOut, event.name == .stopFailure, let failure = pty.agentTurnFailure, failure.isSignedOut, resolution.column.usesNiruxLogin(failure.emitter) {
                 onSignedOut(resolution.workspace, resolution.column)
             } else {
                 resolution.column.notifyAgentAttention(reason: outcome.attention)
@@ -443,12 +443,13 @@ final class AgentHookCenter {
         }
     }
 
-    /// When the login of the `claude` that sent `event` is known to have
-    /// worked: it says the user signed in, or its turn ended well, and began then.
+    /// When `event` proves the user signed in: its `claude` says so, or had
+    /// failed signed out and ended well the turn begun then. Not any turn's
+    /// end: another `claude` may still hold a login that worked.
     private func signInTime(of event: AgentHookEvent, in pty: PtySession) -> TimeInterval? {
         switch event.name {
         case .notification: event.notificationType == "auth_success" ? event.timestamp : nil
-        case .stop: pty.isCurrentTurnEnd(event.timestamp) ? pty.agentLastPromptAt : nil
+        case .stop: pty.isCurrentTurnEnd(event.timestamp) ? pty.takeSignInProof() : nil
         default: nil
         }
     }

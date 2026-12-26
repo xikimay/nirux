@@ -604,6 +604,9 @@ final class PtySession: @unchecked Sendable {
 
     var waitsToGoOn: Bool { agentTurnFailure?.waitsToGoOn == true }
 
+    /// See `AgentStatusMachine.takeSignInProof`.
+    func takeSignInProof() -> TimeInterval? { state.machine.takeSignInProof() }
+
     /// See `AgentTurnFailure.signedInSince`.
     func noteSignedIn(at time: TimeInterval) { state.machine.noteSignedIn(at: time) }
 

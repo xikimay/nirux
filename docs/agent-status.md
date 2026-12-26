@@ -84,7 +84,7 @@ Codex and Antigravity don’t say that sleep cut a turn, so Nirux leaves theirs 
 
 One login serves all your Claude Code agents, so a sign-out stops each of them at its next request. Nirux alerts once for all, `Claude is signed out: 3 tasks stopped`, and keeps the count up to date without another sound.
 
-Sign in yourself, with `/login` in one of them or anywhere else. Nirux never signs in for you, never types into a sign-in menu and reads no credential. It knows you are signed in when Claude Code says so in a Nirux terminal, or when an agent on that login starts and ends a turn without the error. It then types `continue` for the agents that had stopped, under the rules of [After the Mac sleeps](#after-the-mac-sleeps), and only where the terminal shows Claude Code’s empty prompt. Where the space’s **Resume work on relaunch** is off, their rows offer **Resume** instead.
+Sign in yourself, with `/login` in one of them or anywhere else. Nirux never signs in for you, never types into a sign-in menu and reads no credential. It knows you are signed in when Claude Code says so in a Nirux terminal, or when one of the stopped agents ends a turn well once you send it on. It then types `continue` for the agents that had stopped, under the rules of [After the Mac sleeps](#after-the-mac-sleeps), and only where the terminal shows Claude Code’s empty prompt. Where the space’s **Resume work on relaunch** is off, their rows offer **Resume** instead.
 
 - An agent on a login of its own (an API key, another configuration folder) alerts for itself and waits for you.
 - Codex and Antigravity have their own logins and tell Nirux nothing of a sign-out: theirs stay yours to send on.

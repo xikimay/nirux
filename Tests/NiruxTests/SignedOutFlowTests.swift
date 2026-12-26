@@ -23,11 +23,11 @@ final class SignedOutFlowTests: XCTestCase {
 
         var wentOn: Bool { pty.agentTurnFailure?.resumeSentAt != nil }
 
-        func hear(_ name: AgentHookEvent.Name, notification: String? = nil, error: String? = nil) {
+        func hear(_ name: AgentHookEvent.Name, notification: String? = nil, error: String? = nil, agentID: String? = nil, isUserFocused: Bool = false) {
             AgentHookCenter.shared.apply(
-                AgentHookEvent(kind: .claude, name: name, sessionID: "s", emitterProcess: claude.instance, notificationType: notification,
-                               errorKind: error, timestamp: Date().timeIntervalSince1970),
-                to: .init(workspace: task, column: column, columnIndex: 0, isUserFocused: false, approvalHold: .never)
+                AgentHookEvent(kind: .claude, name: name, sessionID: "s", emitterProcess: claude.instance, agentID: agentID,
+                               notificationType: notification, errorKind: error, timestamp: Date().timeIntervalSince1970),
+                to: .init(workspace: task, column: column, columnIndex: 0, isUserFocused: isUserFocused, approvalHold: .never)
             )
         }
 
@@ -72,7 +72,9 @@ final class SignedOutFlowTests: XCTestCase {
     private func agent(_ title: String, onNiruxLogin: Bool = true, in harness: UIFlowHarness) throws -> Agent {
         let folder = harness.home + "/Nirux Tasks/" + title
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        harness.shell.addWorkspace(title: title, cwd: folder, profileID: WorkspaceProfile.defaultID, taskFolder: folder)
+        if !harness.shell.workspaces.contains(where: { $0.title == title }) {
+            harness.shell.addWorkspace(title: title, cwd: folder, profileID: WorkspaceProfile.defaultID, taskFolder: folder)
+        }
         let task = try XCTUnwrap(harness.shell.workspaces.first { $0.title == title })
         let printer = AgentPrinter(folder: try temporaryFolder("nirux-signed-out"))
         let agentUUID = UUID().uuidString
@@ -108,6 +110,43 @@ final class SignedOutFlowTests: XCTestCase {
             agents[1].fail()
             XCTAssertEqual(banners.titles.last, NiruxShellView.signedOutTitle(tasks: 1), "another sign-out")
             XCTAssertNotNil(banners.posted.last?.content.sound)
+            XCTAssertNotNil(agents[1].task.notification)
+
+            // The user watches the first one stop.
+            agents[1].hear(.notification, notification: "auth_success")
+            agents[2].hear(.userPromptSubmit)
+            agents[2].hear(.stopFailure, error: "authentication_failed", isUserFocused: true)
+            agents[0].fail()
+            XCTAssertEqual(banners.titles.last, NiruxShellView.signedOutTitle(tasks: 2))
+            XCTAssertNotNil(banners.posted.last?.content.sound)
+
+            // Other alerts stay their own.
+            var alerts = 0
+            agents[2].column.onAgentAttention = { _ in alerts += 1 }
+            agents[2].hear(.notification, notification: "permission_prompt", agentID: "sub")
+            XCTAssertEqual(alerts, 1)
+        }
+    }
+
+    func testTwoAgentsOfOneTaskAlertOnce() throws {
+        try run { harness, banners in
+            let first = try agent("Taxes", in: harness), second = try agent("Taxes", in: harness)
+            XCTAssertTrue(first.task === second.task)
+            for agent in [first, second] { agent.fail() }
+            XCTAssertEqual(banners.posted.map { $0.content.sound != nil }, [true, false])
+            XCTAssertEqual(banners.titles.last, NiruxShellView.signedOutTitle(tasks: 1))
+        }
+    }
+
+    /// A process table that couldn't be read hides no one.
+    func testASignInCountsWithoutTheProcessTable() throws {
+        try run { harness, banners in
+            let agents = [try agent("Taxes", in: harness), try agent("Moving", in: harness)]
+            harness.shell.readsProcesses = { ProcessSnapshot(entries: []) }
+            for agent in agents { agent.fail() }
+            XCTAssertEqual(banners.titles.last, NiruxShellView.signedOutTitle(tasks: 2))
+            agents[0].hear(.notification, notification: "auth_success")
+            XCTAssertTrue(agents.allSatisfy(\.pty.waitsToGoOn))
         }
     }
 
@@ -126,6 +165,9 @@ final class SignedOutFlowTests: XCTestCase {
             own.hear(.notification, notification: "auth_success")
             XCTAssertFalse(own.pty.waitsToGoOn)
             XCTAssertTrue(other.pty.waitsToGoOn)
+
+            own.column.noteClaudeAccount(onNiruxAccount: true, of: other.claude.instance, emitter: own.claude.instance, cwd: nil)
+            XCTAssertTrue(own.column.failedSignedOut, "under its launcher")
         }
     }
 
@@ -151,19 +193,47 @@ final class SignedOutFlowTests: XCTestCase {
         }
     }
 
-    /// Signed in outside Nirux: the first agent that works again says it.
-    func testATurnThatWorksSaysTheUserSignedIn() throws {
-        try run { harness, _ in
-            let failed = try agent("Taxes", in: harness), works = try agent("Moving", in: harness), start = Date().timeIntervalSince1970
+    /// Signed in outside Nirux: the first of them the user sends on says it.
+    func testOneThatWorksAgainSaysTheUserSignedIn() throws {
+        try run { harness, banners in
+            let (tried, failed) = (try agent("Taxes", in: harness), try agent("Garden", in: harness))
+            let works = try agent("Moving", in: harness), start = Date().timeIntervalSince1970
+            for agent in [tried, failed] { agent.fail() }
             works.hear(.userPromptSubmit)
-            failed.fail()
             works.hear(.stop)
             check(1, since: start, harness)
-            XCTAssertFalse(failed.wentOn, "a turn begun before the sign-out")
-            works.hear(.userPromptSubmit)
-            works.hear(.stop)
+            XCTAssertFalse(failed.wentOn, "it may still hold the login the others lost")
+
+            tried.fail()
+            XCTAssertFalse(failed.pty.waitsToGoOn, "still signed out")
+            tried.hear(.userPromptSubmit)
+            tried.hear(.stop)
             check(2, since: start, harness)
             XCTAssertTrue(failed.wentOn)
+
+            failed.fail()
+            let withdrawn = banners.withdrawn
+            tried.hear(.userPromptSubmit)
+            tried.hear(.stop)
+            XCTAssertEqual(banners.withdrawn, withdrawn, "it said so once")
+        }
+    }
+
+    func testAnArchivedTaskStaysTheUsers() throws {
+        try run { harness, banners in
+            let (archived, other) = (try agent("Taxes", in: harness), try agent("Moving", in: harness)), start = Date().timeIntervalSince1970
+            archived.fail()
+            archived.task.isInactive = true
+            other.fail()
+            XCTAssertEqual(banners.titles.last, NiruxShellView.signedOutTitle(tasks: 1))
+            XCTAssertNotNil(banners.posted.last?.content.sound, "nothing else stands stopped")
+            other.hear(.notification, notification: "auth_success")
+            for nth in [1.0, 2] { check(nth, since: start, harness) }
+            archived.task.isInactive = false
+            other.hear(.notification, notification: "auth_success")
+            check(3, since: start, harness)
+            XCTAssertTrue(other.wentOn)
+            XCTAssertFalse(archived.wentOn)
         }
     }
 
