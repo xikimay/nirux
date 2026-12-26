@@ -1985,6 +1985,12 @@ struct AgentStatusMachine {
         turnFailure?.resumeSentAt = now
     }
 
+    /// Whether its cut turn may go on without the user: no Esc since its
+    /// prompt, and the Mac slept (`sleptAt`) since the last one Nirux sent on.
+    func mayGoOnAfterSleep(at sleptAt: TimeInterval) -> Bool {
+        turnInterruptedAt <= lastPromptAt ?? 0 && goingOnKey.map { sleptAt > $0 } ?? true
+    }
+
     mutating func leaveSleepCutToUser() {
         turnFailure?.cutBySleep = false
     }

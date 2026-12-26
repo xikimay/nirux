@@ -71,7 +71,8 @@ Plain terminals start as usual.
 Closing the lid or an empty battery cuts the replies Claude Code was writing. Once the Mac is awake again, Nirux types `continue` for each agent Claude Code says was cut that way:
 
 - It waits until a screen is on and the network answers. A Mac that wakes for a few seconds with its lid closed starts nothing. The network check looks up the address of `api.anthropic.com` and sends nothing else. On a network that never answers that lookup (behind some proxies), Nirux goes on after three checks in a row.
-- Agents go on one after the other, at least 5 seconds apart, once per cut.
+- Agents go on one after the other, at least 5 seconds apart, once per sleep: one that stops again before the next sleep waits for you.
+- A turn you pressed Esc in stays yours to resume.
 - The rules of **Resume** hold: an empty prompt, no dialog, no draft of yours. Otherwise the row keeps its **Resume** button.
 - It follows the space’s **Resume work on relaunch** (Space Settings › Defaults), and leaves archived tasks and tasks on Nirux Cloud alone. A reply held that way stays yours to resume, even if you turn the setting on or reopen the task later.
 - A task that left a copy of its session on Nirux Cloud waits until the server says the session is still on this Mac.

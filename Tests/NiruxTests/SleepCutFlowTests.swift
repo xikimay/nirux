@@ -18,6 +18,8 @@ final class SleepCutFlowTests: XCTestCase {
 
         @MainActor func startTurn() { hear(.userPromptSubmit) }
 
+        @MainActor func endTurn() { hear(.stop) }
+
         /// A turn starts, then fails on a server error.
         @MainActor func failTurn(bySleep: Bool = true) {
             startTurn()
@@ -41,9 +43,12 @@ final class SleepCutFlowTests: XCTestCase {
         var network = NetworkAnswer.answers
         var lookups = 0
         var lookupTime = Duration.zero
+        /// Nil: asleep again before each check.
+        var sleptAt: TimeInterval?
 
         @MainActor init(_ shell: NiruxShellView) {
             shell.sideEffects.isScreenOn = { self.isScreenOn }
+            shell.sideEffects.sleptAt = { self.sleptAt ?? Date().timeIntervalSince1970 }
             shell.sideEffects.askNetwork = {
                 self.lookups += 1
                 try? await Task.sleep(for: self.lookupTime)
@@ -154,6 +159,71 @@ final class SleepCutFlowTests: XCTestCase {
             XCTAssertFalse(cut.wentOn, "never three in a row")
             check(1002, since: start, harness)
             XCTAssertTrue(cut.wentOn)
+        }
+    }
+
+    func testOneSleepSendsATurnOnOnce() throws {
+        try UIFlowHarness.run { harness in
+            let mac = Mac(harness.shell)
+            let cut = try cut("Taxes", in: harness)
+            let start = Date().timeIntervalSince1970
+            mac.sleptAt = start - 60
+            check(1, since: start, harness)
+            XCTAssertTrue(cut.wentOn)
+
+            cut.failTurn()
+            check(2, since: start, harness)
+            XCTAssertFalse(cut.wentOn, "no sleep since")
+            XCTAssertNotNil(cut.pty.agentTurnFailure, "Resume is still offered")
+            mac.sleptAt = Date().timeIntervalSince1970
+            check(3, since: start, harness)
+            XCTAssertTrue(cut.wentOn)
+
+            // Claude started this one by itself.
+            mac.sleptAt = nil
+            cut.startTurn()
+            cut.endTurn()
+            cut.fail(bySleep: true)
+            check(4, since: start, harness)
+            XCTAssertTrue(cut.wentOn)
+        }
+    }
+
+    func testAnEscLeavesACutTurnToTheUser() throws {
+        try UIFlowHarness.run { harness in
+            _ = Mac(harness.shell)
+            let cut = try cut("Taxes", in: harness)
+            let start = Date().timeIntervalSince1970
+            cut.pty.sendRaw("\u{1B}")
+            check(1, since: start, harness)
+            XCTAssertFalse(cut.wentOn, "after the failure")
+
+            cut.pty.sendRaw("\r")
+            cut.startTurn()
+            cut.pty.sendRaw("\u{1B}")
+            cut.fail(bySleep: true)
+            check(2, since: start, harness)
+            XCTAssertFalse(cut.wentOn, "before it")
+
+            cut.pty.sendRaw("\r")
+            cut.failTurn()
+            check(3, since: start, harness)
+            XCTAssertTrue(cut.wentOn, "a turn since")
+        }
+    }
+
+    func testResumeAndTheWakeSendOneContinue() throws {
+        try UIFlowHarness.run { harness in
+            _ = Mac(harness.shell)
+            let cut = try cut("Taxes", in: harness), start = Date().timeIntervalSince1970
+            check(1, since: start, harness)
+            XCTAssertEqual(cut.pty.resumeFailedTurn(snapshot: ProcessSnapshot(), now: start + Self.step + 1), .alreadySent)
+
+            cut.failTurn()
+            XCTAssertNil(cut.pty.resumeFailedTurn(snapshot: ProcessSnapshot(), now: start + 2 * Self.step))
+            check(3, since: start, harness)
+            harness.waitUntil("both typed") { cut.claude.input.components(separatedBy: "continue").count >= 3 }
+            XCTAssertEqual(cut.claude.input.components(separatedBy: "continue").count, 3)
         }
     }
 

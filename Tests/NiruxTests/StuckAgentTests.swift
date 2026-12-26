@@ -515,6 +515,18 @@ final class StuckAgentTests: XCTestCase {
         XCTAssertEqual(bare?.detail, "API Error: 529 Overloaded")
     }
 
+    func testATurnNiruxInterruptedStaysStoppedAfterASleep() {
+        startTurn()
+        machine.noteInterruptSent(now: t0 + 3)
+        for focused in [false, true] {
+            _ = apply(event(.stopFailure, at: 5, errorKind: "server_error"), focused: focused)
+            XCTAssertNotEqual(machine.state, .working, "nor does a relaunch send it on")
+        }
+        XCTAssertFalse(machine.mayGoOnAfterSleep(at: .infinity))
+        _ = apply(event(.userPromptSubmit, at: 6))
+        XCTAssertTrue(machine.mayGoOnAfterSleep(at: .infinity))
+    }
+
     func testOnlyAReplyTheMacsSleepCutReadsAsCutBySleep() {
         func cutBySleep(_ error: String, _ message: String, hook: String = "StopFailure") -> Bool? {
             AgentHookEvent(

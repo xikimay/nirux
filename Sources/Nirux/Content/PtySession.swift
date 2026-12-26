@@ -606,8 +606,8 @@ final class PtySession: @unchecked Sendable {
 
     /// Whether Nirux may send that turn on by itself: where Resume could, and
     /// with no offer of Claude's on screen, which Enter would accept.
-    func goesOnAfterSleep(snapshot: ProcessSnapshot, now: TimeInterval) -> Bool {
-        guard waitsAfterSleep, offerMayDraw(for: now) == 0 else { return false }
+    func goesOnAfterSleep(at sleptAt: TimeInterval, snapshot: ProcessSnapshot, now: TimeInterval) -> Bool {
+        guard waitsAfterSleep, state.machine.mayGoOnAfterSleep(at: sleptAt), offerMayDraw(for: now) == 0 else { return false }
         let foreground = foregroundProcess(snapshot: snapshot)
         return agentResumeRefusal(foreground: foreground, snapshot: snapshot, now: now) == nil
             && !saysItShowsADialog(foreground) && !showsClaudeOffer(of: foreground)
