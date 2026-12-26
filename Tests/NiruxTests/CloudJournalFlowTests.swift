@@ -2447,6 +2447,9 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             cloud.copies = (2, "machine", "cloud")
             try write("here\n", to: "here.md", in: folder)
             try end(said("two"))
+            sync(harness, until: "Claude is stopping here") { shell.cloudMoves[task.id] != nil }
+            // Why: on a busy Mac, another heartbeat comes before the task that stops it runs.
+            shell.syncCloudJournals(snapshot: harness.shownReading())
             sync(harness, until: "Claude stopped here") { task.cloudTask?.departure != nil && shell.cloudMoves[task.id] == nil }
             XCTAssertEqual(harness.terminalRestarts, [NiruxShellView.onlineNotice(Self.server)])
             XCTAssertNil(task.cloudJournal?.conversation)
