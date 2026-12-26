@@ -154,6 +154,18 @@ final class SidebarRowOfferTests: XCTestCase {
         XCTAssertFalse(all.contains("Clean up"), "once")
     }
 
+    func testEveryMenuOfATaskOnlineBringsItBack() {
+        var online = task([column(), column(1)])
+        online.cloud = SidebarCloudLine(mark: .error, place: "nirux.example.com", headline: "Couldn’t come back", action: "Retry")
+        let sidebar = sidebar(online)
+        sidebar.cloudOffer = { _ in .resumeHere }
+        func offered(_ column: Int?) -> [String] {
+            titles(sidebar.workspaceActionMenu(workspaceIndex: 4, columnIndex: column)).filter { ["Retry", "Resume Here"].contains($0) }
+        }
+        XCTAssertEqual(offered(nil), ["Retry"])
+        XCTAssertEqual(offered(1), ["Resume Here"])
+    }
+
     func testAMenuNamesTheColumnOfAChoice() {
         func heavy(_ index: Int) -> ColumnInfo {
             var info = column(index)
