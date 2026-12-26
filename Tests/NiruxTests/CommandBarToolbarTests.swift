@@ -37,15 +37,15 @@ final class CommandBarToolbarTests: XCTestCase {
         return (window, toolbar, readout)
     }
 
-    /// An empty unified toolbar with the bar as its centred item (the Lead
-    /// island joins it when it shows), which asks macOS 26 for none of its own
-    /// glass; the bar takes the strip's width within its bounds.
+    /// An empty unified toolbar with the bar as its centred item, which asks
+    /// macOS 26 for none of its own glass; the bar takes the strip's width
+    /// within its bounds.
     func testTheBarIsTheToolbarsCentredItem() throws {
         let (window, toolbar, _) = window()
         defer { window.close() }
         XCTAssertTrue(window.toolbar === toolbar.toolbar)
         XCTAssertEqual(window.toolbarStyle, .unified)
-        XCTAssertEqual(toolbar.toolbar.centeredItemIdentifiers, [CommandBarToolbar.islandItemID, CommandBarToolbar.barItemID])
+        XCTAssertEqual(toolbar.toolbar.centeredItemIdentifiers, [CommandBarToolbar.barItemID])
         let item = try XCTUnwrap(toolbar.toolbar.items.first { $0.itemIdentifier == CommandBarToolbar.barItemID })
         XCTAssertTrue(item.view === toolbar.bar)
         XCTAssertFalse(item.isBordered, "no bordered background behind the bar's own glass")
@@ -159,34 +159,6 @@ final class CommandBarToolbarTests: XCTestCase {
         frameView.layoutSubtreeIfNeeded()
         XCTAssertEqual(readout.capsule.content.density, .balances)
         XCTAssertEqual(readout.capsule.content.agents.map(\.name), ["Claude", "Codex", "agy"])
-        try assertTheBarKeepsItsRoom(toolbar, beside: readout, in: window)
-    }
-
-    /// The Lead island keeps its place beside the bar: the readout gives it
-    /// the room its names took, and takes it back once the island goes.
-    func testTheReadoutGivesWayToTheLeadIsland() throws {
-        let (window, toolbar, shown) = window(width: 900, indicators: true)
-        defer { window.close() }
-        let readout = try XCTUnwrap(shown)
-        let frameView = try XCTUnwrap(window.contentView?.superview)
-        XCTAssertEqual(readout.capsule.content.density, .balances)
-        // Toolbars of one identifier share their items: none is left for the next window.
-        defer { toolbar.showIsland(nil) }
-        let lead = LeadIslandView.Content(now: "Ship the rounding fix", toDos: 2, proposed: 1)
-        toolbar.showIsland(lead)
-        readout.fit()
-        frameView.layoutSubtreeIfNeeded()
-        XCTAssertNil(readout.capsule.content.agents.last?.name)
-        XCTAssertTrue(toolbar.showIsland(lead), "the island is in view")
-        try assertTheBarKeepsItsRoom(toolbar, beside: readout, in: window)
-        XCTAssertLessThanOrEqual(
-            toolbar.island.convert(toolbar.island.bounds, to: nil).maxX, toolbar.bar.convert(toolbar.bar.bounds, to: nil).minX
-        )
-
-        toolbar.showIsland(nil)
-        readout.fit()
-        frameView.layoutSubtreeIfNeeded()
-        XCTAssertEqual(readout.capsule.content.density, .balances)
         try assertTheBarKeepsItsRoom(toolbar, beside: readout, in: window)
     }
 

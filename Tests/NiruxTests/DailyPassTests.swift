@@ -281,7 +281,7 @@ final class DailyPassTests: XCTestCase {
         )
     }
 
-    func testCarriedAndCompletedLinesAloneCallForMorningTriage() {
+    func testCarriedAndCompletedLinesAloneCallForAPass() {
         var facts = DailyPass.Facts(spaceName: "Export", window: window, findings: [], repositories: [], triagedRuns: [],
                                     flakyTests: [], missions: [], proposals: [], briefRules: [])
         XCTAssertFalse(facts.needsPass)
@@ -289,7 +289,7 @@ final class DailyPassTests: XCTestCase {
         XCTAssertTrue(facts.needsPass)
         let digest = DailyPass.digest(facts).text
         XCTAssertTrue(digest.contains(facts.planLines.joined(separator: "\n")))
-        XCTAssertTrue(digest.contains("morning triage"))
+        XCTAssertTrue(digest.contains("what to close or carry forward"))
     }
 
     /// What an agent flagged in its environment is news once (what stays

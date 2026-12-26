@@ -1,7 +1,7 @@
 import Foundation
 
-// The tools' side of the plan: a call's arguments in, one answer out. The Lead's read_plan, add_to_plan,
-// check_plan_line and sort_proposals, and task_steps for a task's agent, which reaches its own session's line only.
+// The tools' side of the plan: a call's arguments in, one answer out. The Lead's read_plan, add_to_plan and
+// check_plan_line, and task_steps for a task's agent, which reaches its own session's line only.
 extension Plan {
     public struct Problem: Error, Equatable, Sendable, CustomStringConvertible {
         public let description: String
@@ -31,10 +31,6 @@ extension Plan {
         let kind = Line.Kind(rawValue: ToolArguments.string(arguments, "kind") ?? "")
         guard [Line.Kind.todo, .lead, .session, .step].contains(kind) else { throw Problem("kind must be todo, lead, session or step.") }
         guard task == nil || kind == .session || kind == .step else { throw Problem("task goes with a session or a step.") }
-        let proposes = try ToolArguments.flag(arguments, "propose")
-        guard !proposes || kind != .session || task == nil else {
-            throw Problem("Propose new work only: put a running task's line in the plan without propose.")
-        }
         if kind == .session, let task, let line = line(ofWorkspace: task.workspaceID) {
             throw Problem("\(task.title) is in the plan already, as \(line.id): only the user moves lines.")
         }
@@ -49,9 +45,6 @@ extension Plan {
         var place = under.map(Place.under)
             ?? feature.map { .feature(title: $0, id: next.feature(titled: $0)?.id ?? next.unusedID(newID, besides: [id])) } ?? .top
         if kind == .step, under == nil, feature == nil, let task {
-            if proposes, next.line(ofWorkspace: task.workspaceID) == nil {
-                throw Problem("\(task.title) has no line in the plan yet: add it first, as a session with task.")
-            }
             place = .under(try next.lineID(of: task, at: now, newID: newID, besides: [id]))
         }
         let line = Line(
@@ -60,11 +53,9 @@ extension Plan {
             isForUser: try ToolArguments.flag(arguments, "for_user"),
             workspaceID: kind == .session ? task?.workspaceID : nil, after: try Self.lineID(arguments, "after")
         )
-        if proposes { try next.propose(line, to: place) } else { try next.add(line, to: place) }
+        try next.add(line, to: place)
         self = next
-        return proposes
-            ? "Proposed \(id) for \(name(of: place)): the user takes or drops it."
-            : "Added \(id) at the end of \(name(of: place))."
+        return "Added \(id) at the end of \(name(of: place))."
     }
 
     /// check_plan_line.
@@ -73,24 +64,6 @@ extension Plan {
         let done = try ToolArguments.flag(arguments, "done", default: true)
         try check(id, done, by: author, at: now)
         return (done ? "Checked" : "Unchecked") + " “\(line(id)?.title ?? id)”."
-    }
-
-    /// sort_proposals: all of it, or nothing when one can't be taken or dropped.
-    public mutating func sort(_ arguments: [String: Any], by author: Author) throws -> String {
-        let takes = try Self.ids(arguments, "take")
-        let drops = try Self.ids(arguments, "drop")
-        guard !takes.isEmpty || !drops.isEmpty else { throw Problem("take or drop must list proposals' ids, as read_plan shows them.") }
-        guard Set(takes).isDisjoint(with: drops) else { throw Problem("A proposal is taken or dropped, not both.") }
-        let titles = Dictionary(proposals.map { ($0.id, $0.line.title) }) { first, _ in first }
-        var next = self
-        for id in takes { try next.take(id, by: author) }
-        for id in drops { try next.drop(id, by: author) }
-        self = next
-        let named = { (ids: [String]) in ids.map { "“\(titles[$0] ?? $0)”" }.joined(separator: ", ") }
-        return [
-            takes.isEmpty ? nil : "Took \(named(takes)), each at the end of its place.",
-            drops.isEmpty ? nil : "Dropped \(named(drops)).",
-        ].compactMap { $0 }.joined(separator: " ")
     }
 
     /// task_steps: checks, then adds, then answers the task's steps. `tasks` as for read_plan.
@@ -121,10 +94,6 @@ extension Plan {
     public func text(yesterday: [DayLine] = [], history: [DayLine] = [], tasks: (String) -> String?) -> String {
         var rows = lines.flatMap { describe($0, under: nil, depth: 0, tasks: tasks) }
         if rows.isEmpty { rows = ["The plan is empty."] }
-        if !proposals.isEmpty {
-            rows.append("Proposed, for the user to take or drop:")
-            rows += proposals.map { "- " + row($0.line, under: nil, tasks: tasks, extra: ["for " + name(of: $0.place)]) }
-        }
         for (heading, lines) in [("Done Yesterday", yesterday), ("Plan history (last 30 days)", history)] where !lines.isEmpty {
             rows.append(heading)
             for entry in lines {
@@ -178,19 +147,15 @@ extension Plan {
         return id
     }
 
-    /// An id no line or proposal of the plan has, from `newID`.
+    /// An id no line of the plan has, from `newID`.
     public func freshID(_ newID: () -> String) -> String {
         unusedID(newID)
     }
 
     private func unusedID(_ newID: () -> String, besides taken: Set<String> = []) -> String {
-        let proposed = Set(proposals.flatMap { proposal -> [String] in
-            if case .feature(_, let id) = proposal.place { return [proposal.id, id] }
-            return [proposal.id]
-        })
         while true {
             let id = newID()
-            if !id.isEmpty, !taken.contains(id), !proposed.contains(id), line(id) == nil { return id }
+            if !id.isEmpty, !taken.contains(id), line(id) == nil { return id }
         }
     }
 
@@ -211,12 +176,6 @@ extension Plan {
         guard let value = arguments[key], !(value is NSNull) else { return nil }
         guard value is String else { throw Problem("\(key) must be a line's id, as read_plan shows it.") }
         return ToolArguments.string(arguments, key)
-    }
-
-    /// Lines' ids, each once, in order.
-    private static func ids(_ arguments: [String: Any], _ key: String) throws -> [String] {
-        var seen = Set<String>()
-        return try ToolArguments.texts(arguments, key, limit: maxTitleLength).filter { seen.insert($0).inserted }
     }
 
     private static func source(_ arguments: [String: Any]) throws -> Source? {

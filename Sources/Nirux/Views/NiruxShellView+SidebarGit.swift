@@ -152,7 +152,6 @@ extension NiruxShellView {
         sidebar.catchUp = sidebarCatchUp(infos: infos)
         sidebar.navigation = sidebarNavigation
         sidebar.showPlan(reading, inSpace: activeProfileID)
-        refreshLeadIsland(plan: reading?.saved)
         // The sidebar includes the wait on screen. Only ⌘J and its inbox skip it.
         let requested = Self.requestedAgents(in: waitingQueue(snapshot: snapshot, now: now), onScreen: nil)
         let requests = waitingRequests(requested, approvalHolds: approvalHolds, foregroundProcesses: foregroundProcesses)

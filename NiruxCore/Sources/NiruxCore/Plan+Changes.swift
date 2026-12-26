@@ -6,12 +6,11 @@ import Foundation
 // the plan as it was.
 extension Plan {
     public enum Change: String, Sendable {
-        case add, move, check, link, remove, propose, take
+        case add, move, check, link, remove
     }
 
     public enum Refusal: Error, Equatable, Sendable, CustomStringConvertible {
         case noLine(String)
-        case noProposal(String)
         case takenID(String)
         case noTitle
         /// Under a line of that kind, or outside any line for nil.
@@ -25,7 +24,6 @@ extension Plan {
         public var description: String {
             switch self {
             case .noLine(let id): "No line \(id) in the plan."
-            case .noProposal(let id): "No proposal \(id)."
             case .takenID(let id): "The plan already has a line \(id)."
             case .noTitle: "A line needs a title."
             case .misplaced(let kind, let parent):
@@ -35,8 +33,6 @@ extension Plan {
             case .notAllowed(.link): "Only the user, the Lead or Nirux starts a session."
             case .notAllowed(.move): "Only the user moves a line."
             case .notAllowed(.remove): "Only the user removes a line."
-            case .notAllowed(.propose): "Only the Lead proposes lines."
-            case .notAllowed(.take): "Only the user, or the Lead on their word, takes or drops a proposal."
             case .isFeature(let id): "\(id) is a feature: check or start its lines instead."
             case .fieldsDontFitKind: "Only a session has a workspace, only a planned one waits for a line, and only a step is for the user."
             case .linked(let workspaceID): "Workspace \(workspaceID) already has its line in the plan."
@@ -98,7 +94,7 @@ extension Plan {
         guard Self.fits(line.kind, under: parent?.kind) else { throw Refusal.misplaced(line.kind, under: parent?.kind) }
         guard Self.may(author, .link, line, under: parent) else { throw Refusal.notAllowed(.link) }
         if let linked = line.workspaceID { throw Refusal.linked(linked) }
-        guard !carries(workspaceID) else { throw Refusal.linked(workspaceID) }
+        guard self.line(ofWorkspace: workspaceID) == nil else { throw Refusal.linked(workspaceID) }
         if line.kind == .todo {
             line.children = line.children.map { child in
                 var child = child
@@ -122,26 +118,21 @@ extension Plan {
         lines[path: path].workspaceID = nil
     }
 
-    /// What `remove` takes with a line besides itself: the lines it holds, the Lead's proposals placed under them,
-    /// and the lines that wait for them, which wait for the user's go instead.
-    public func removal(of id: String) -> (under: [Line], proposals: [Proposal], waiting: [Line])? {
+    /// What `remove` takes with a line besides itself: the lines it holds, and the lines that wait for them, which
+    /// wait for the user's go instead.
+    public func removal(of id: String) -> (under: [Line], waiting: [Line])? {
         guard let line = line(id) else { return nil }
         let gone = Set(([line] + line.descendants).map(\.id))
-        let proposals = proposals.filter { if case .under(let parent) = $0.place { gone.contains(parent) } else { false } }
         let waiting = lines.flattened.filter { $0.after.map(gone.contains) == true && !gone.contains($0.id) }
-        return (line.descendants, proposals, waiting)
+        return (line.descendants, waiting)
     }
 
-    /// Removes a line with what it holds and the proposals placed under them; what waited for them waits for the
-    /// user's go instead.
+    /// Removes a line with what it holds; what waited for them waits for the user's go instead.
     public mutating func remove(_ id: String, by author: Author) throws {
         guard author == .user else { throw Refusal.notAllowed(.remove) }
         guard let path = lines.path(to: id) else { throw Refusal.noLine(id) }
         let gone = Set([lines.remove(at: path)].flattened.map(\.id))
-        let stopWaiting = { (line: inout Line) in if let after = line.after, gone.contains(after) { line.after = nil } }
-        lines.updateEach(stopWaiting)
-        proposals.removeAll { if case .under(let parent) = $0.place { gone.contains(parent) } else { false } }
-        proposals.indices.forEach { stopWaiting(&proposals[$0].line) }
+        lines.updateEach { line in if let after = line.after, gone.contains(after) { line.after = nil } }
     }
 
     /// The user looked at the line: its dot and those of the lines under it go.
@@ -149,34 +140,6 @@ extension Plan {
         guard let path = lines.path(to: id) else { return }
         lines[path: path].isUnseen = false
         lines[path: path].children.indices.forEach { lines[path: path].children[$0].isUnseen = false }
-    }
-
-    public mutating func propose(_ line: Line, to place: Place) throws {
-        guard line.origin.by == .lead else { throw Refusal.notAllowed(.propose) }
-        try validate(line)
-        var trial = self
-        try trial.put(line, in: place, by: .lead, at: line.origin.at, change: .add)
-        proposals.append(Proposal(line: line, place: place))
-    }
-
-    /// Adds the proposal's line at the end of its place, still the Lead's and with its source.
-    public mutating func take(_ id: String, by author: Author) throws {
-        let proposal = try dropping(id, by: author)
-        try update {
-            $0.proposals.removeAll { $0.id == id }
-            try $0.add(proposal.line, to: proposal.place)
-        }
-    }
-
-    public mutating func drop(_ id: String, by author: Author) throws {
-        _ = try dropping(id, by: author)
-        proposals.removeAll { $0.id == id }
-    }
-
-    private func dropping(_ id: String, by author: Author) throws -> Proposal {
-        guard author == .user || author == .lead else { throw Refusal.notAllowed(.take) }
-        guard let proposal = proposals.first(where: { $0.id == id }) else { throw Refusal.noProposal(id) }
-        return proposal
     }
 
     private mutating func update(_ body: (inout Plan) throws -> Void) throws {
@@ -189,8 +152,8 @@ extension Plan {
         guard !line.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Refusal.noTitle }
         guard line.workspaceID == nil || line.kind == .session, line.after == nil || line.isPlanned, !line.isForUser || line.kind == .step
         else { throw Refusal.fieldsDontFitKind }
-        guard self.line(line.id) == nil, !proposals.contains(where: { $0.id == line.id }) else { throw Refusal.takenID(line.id) }
-        if let workspaceID = line.workspaceID, carries(workspaceID) { throw Refusal.linked(workspaceID) }
+        guard self.line(line.id) == nil else { throw Refusal.takenID(line.id) }
+        if let workspaceID = line.workspaceID, self.line(ofWorkspace: workspaceID) != nil { throw Refusal.linked(workspaceID) }
         if let after = line.after {
             guard let awaited = self.line(after) else { throw Refusal.noLine(after) }
             guard awaited.kind != .feature else { throw Refusal.isFeature(after) }
@@ -200,11 +163,6 @@ extension Plan {
     /// Matched without case or surrounding spaces.
     func feature(titled title: String) -> Line? {
         lines.first { $0.kind == .feature && $0.title.matches(title) }
-    }
-
-    /// A line or a proposal has this workspace already.
-    private func carries(_ workspaceID: String) -> Bool {
-        line(ofWorkspace: workspaceID) != nil || proposals.contains { $0.line.workspaceID == workspaceID }
     }
 
     private func parent(at path: [Int]) -> Line? {
