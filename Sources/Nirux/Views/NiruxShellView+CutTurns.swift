@@ -1,10 +1,10 @@
 import AppKit
 import NiruxCore
 
-// MARK: - Turns the Mac's sleep cut
+// MARK: - Turns the Mac's sleep or a sign-out cut
 
-/// The pace of `resumeSleepCuts`.
-struct SleepCutPace {
+/// The pace of `resumeCutTurns`.
+struct CutTurnPace {
     var askedAt: TimeInterval = 0
     var isAsking = false
     /// Checks in a row on a network that didn't resolve Claude's API: behind
@@ -21,61 +21,62 @@ enum NetworkAnswer {
 extension NiruxShellView {
     /// Between two agents sent on: after a wake, they don't all call Claude
     /// at the same second.
-    static let sleepCutSpacing: TimeInterval = 5
+    static let cutTurnSpacing: TimeInterval = 5
     static let unresolvedChecksBeforeGoing = 3
     private static let unresolvedChecksLast: TimeInterval = 120
     /// The server is asked every few seconds.
     private static let heardHereLasts: TimeInterval = 30
 
-    /// Sends on, one at a time, the agents whose turn the Mac's sleep cut, as
-    /// Resume does, in the spaces whose "Resume work after a relaunch" is on:
-    /// once a screen is on and the network answers.
-    func resumeSleepCuts(snapshot: ProcessSnapshot, now: TimeInterval = Date().timeIntervalSince1970) {
-        let sinceAsked = now - sleepCutPace.askedAt
-        guard !sleepCutPace.isAsking, !(0..<Self.sleepCutSpacing).contains(sinceAsked) else { return }
-        guard sideEffects.isScreenOn(), firstSleepCut(snapshot: snapshot, now: now) != nil else { return sleepCutPace.unresolved = 0 }
+    /// Sends on, one at a time, the agents whose turn the Mac's sleep cut, or
+    /// a sign-out the user has ended since, as Resume does, in the spaces
+    /// whose "Resume work after a relaunch" is on: once a screen is on and
+    /// the network answers.
+    func resumeCutTurns(snapshot: ProcessSnapshot, now: TimeInterval = Date().timeIntervalSince1970) {
+        let sinceAsked = now - cutTurnPace.askedAt
+        guard !cutTurnPace.isAsking, !(0..<Self.cutTurnSpacing).contains(sinceAsked) else { return }
+        guard sideEffects.isScreenOn(), firstCutTurn(snapshot: snapshot, now: now) != nil else { return cutTurnPace.unresolved = 0 }
         // The Mac slept again: the checks before it say nothing of this network.
-        if !(0..<Self.unresolvedChecksLast).contains(sinceAsked) { sleepCutPace.unresolved = 0 }
-        (sleepCutPace.askedAt, sleepCutPace.isAsking) = (now, true)
+        if !(0..<Self.unresolvedChecksLast).contains(sinceAsked) { cutTurnPace.unresolved = 0 }
+        (cutTurnPace.askedAt, cutTurnPace.isAsking) = (now, true)
         let began = Date()
         Task { [weak self] in
             let answer = await self?.sideEffects.askNetwork()
             // The spacing runs from the answer: a lookup may be slow after a wake.
-            self?.sleepCutPace.askedAt += Date().timeIntervalSince(began)
-            self?.sleepCutPace.isAsking = false
-            if let answer { self?.resumeFirstSleepCut(on: answer) }
+            self?.cutTurnPace.askedAt += Date().timeIntervalSince(began)
+            self?.cutTurnPace.isAsking = false
+            if let answer { self?.resumeFirstCutTurn(on: answer) }
         }
     }
 
-    private func resumeFirstSleepCut(on network: NetworkAnswer) {
-        sleepCutPace.unresolved = network == .connected ? sleepCutPace.unresolved + 1 : 0
-        guard network == .answers || sleepCutPace.unresolved >= Self.unresolvedChecksBeforeGoing else { return }
+    private func resumeFirstCutTurn(on network: NetworkAnswer) {
+        cutTurnPace.unresolved = network == .connected ? cutTurnPace.unresolved + 1 : 0
+        guard network == .answers || cutTurnPace.unresolved >= Self.unresolvedChecksBeforeGoing else { return }
         // The hooks, the user or the lid may have moved meanwhile.
         guard AgentHookCenter.shared.drain(), sideEffects.isScreenOn() else { return }
         let (snapshot, now) = (readsProcesses(), Date().timeIntervalSince1970)
-        guard let (task, column) = firstSleepCut(snapshot: snapshot, now: now),
+        guard let (task, column) = firstCutTurn(snapshot: snapshot, now: now),
               column.pty?.resumeFailedTurn(snapshot: snapshot, now: now, byItself: true) == nil else { return }
         if task.isResident {
             column.wakeWent(at: now)
-            task.wokeAt = AgentWake(at: now, reason: "The Mac slept").counted(in: task.wokeAt, at: now, timeZone: .current)
+            task.wokeAt = AgentWake(at: now, reason: "Its turn was cut").counted(in: task.wokeAt, at: now, timeZone: .current)
             saveState()
         }
         updateSidebar(snapshot: snapshot)
     }
 
     /// The first cut turn Nirux may send on now.
-    private func firstSleepCut(snapshot: ProcessSnapshot, now: TimeInterval) -> (task: WorkspaceState, column: ColumnState)? {
+    private func firstCutTurn(snapshot: ProcessSnapshot, now: TimeInterval) -> (task: WorkspaceState, column: ColumnState)? {
         for task in workspaces {
-            let cut = task.columns.filter { $0.pty?.waitsAfterSleep == true }
+            let cut = task.columns.filter { $0.pty?.waitsToGoOn == true }
             guard !cut.isEmpty, !task.isClosing, !resumingTasks.contains(task.id), cloudMoves[task.id] == nil else { continue }
             guard mayGoOnByItself(task) else {
-                cut.forEach { $0.pty?.leaveSleepCutToUser() }
+                cut.forEach { $0.pty?.leaveCutTurnToUser() }
                 continue
             }
             guard !isHeld(task, now: now), isKnownHere(task, now: now) else { continue }
             // One an agent's message started becomes the user's once its end is heard (`agentTurnEnded`).
             if let column = cut.first(where: { column in
-                column.pty?.goesOnAfterSleep(snapshot: snapshot, now: now) == true
+                column.pty?.goesOnByItself(snapshot: snapshot, now: now) == true
                     && column.agentUUID.map { isTalkTurn(of: task, agentUUID: $0) } != true
             }) { return (task, column) }
         }

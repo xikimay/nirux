@@ -225,7 +225,8 @@ final class NiruxShellView: NSView {
     var stuckAgentWaitThreshold: TimeInterval? = NiruxShellView.stuckWaitThreshold(
         minutes: NiruxShellView.currentStuckAgentMinutes()
     )
-    var sleepCutPace = SleepCutPace()
+    var cutTurnPace = CutTurnPace()
+    var signedOutAlert = SignedOutAlert()
     /// Keeps stuck-agent alerts going while the heartbeat is stopped.
     var stuckWatchTimer: Timer?
     /// Reads of Claude's transcript, half a second apart, before an Esc
@@ -768,7 +769,7 @@ final class NiruxShellView: NSView {
         checkMissionWaits(snapshot: snapshot, now: now)
         refreshMetadata(snapshot: snapshot)
         refreshPinnedTaskThread()
-        resumeSleepCuts(snapshot: snapshot, now: now)
+        resumeCutTurns(snapshot: snapshot, now: now)
         if heartbeatTick % 30 == 1 { retryCloudCleanups() }
         if heartbeatTick % 15 == 2 { refreshCloudStatuses() }
         syncCloudJournals(snapshot: snapshot)

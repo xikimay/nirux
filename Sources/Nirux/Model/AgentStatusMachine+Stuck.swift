@@ -71,7 +71,7 @@ extension AgentStatusMachine {
         guard let foreground, foreground.interactiveAgent == .claude,
               turnFailure.failedAt >= foreground.instance.startedAt,
               turnFailure.emitter.map(ownsEmitter) ?? true else { return .notClaude }
-        guard turnFailure.isResumable else { return .needsFix }
+        guard turnFailure.isResumable || turnFailure.signedInSince else { return .needsFix }
         // Any dialog still listed may be on screen, where typed text
         // answers it instead of reaching the prompt.
         guard pendingDialogs.isEmpty, !hookWorking, turnStartedAt == nil else { return .notAtPrompt }

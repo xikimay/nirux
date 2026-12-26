@@ -275,6 +275,8 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
         hooks.onClaudeTurnEnd = { [weak shellView] task, column, endedAt, failed in
             shellView?.agentTurnEnded(in: task, column: column, at: endedAt, failed: failed)
         }
+        hooks.onSignedOut = { [weak shellView] task, column in shellView?.agentSignedOut(in: task, column: column) }
+        hooks.onSignedIn = { [weak shellView] time in shellView?.claudeSignedIn(at: time) }
         hooks.onTurnDone = { [weak shellView] resolution, endedAt in
             shellView?.agentTurnDone(in: resolution.column, endedAt: endedAt)
         }

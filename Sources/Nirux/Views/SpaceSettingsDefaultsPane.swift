@@ -539,7 +539,7 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         let relaunch = switchRow(
             relaunchSwitch, action: #selector(relaunchChanged(_:)), title: "Resume work on relaunch",
             hint: "Restarts the Lead, active tasks and tasks with pending Mission messages. "
-                + "Also continues Claude replies cut off when your Mac slept."
+                + "Also continues Claude replies cut off when your Mac slept or Claude was signed out."
         )
         let planLimit = switchRow(
             planLimitSwitch, action: #selector(planLimitChanged(_:)), title: "Continue with the other agent at a plan limit",

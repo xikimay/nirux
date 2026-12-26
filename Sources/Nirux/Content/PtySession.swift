@@ -577,11 +577,14 @@ final class PtySession: @unchecked Sendable {
     ) -> AgentResumeRefusal? {
         guard !hasExited, let foreground else { return .notClaude }
         readTranscriptPrompts()
-        return state.machine.resumeRefusal(
+        let refusal = state.machine.resumeRefusal(
             foreground: foreground,
             ownsEmitter: { snapshot.ownsEmitter($0, foreground: foreground) },
             now: now
         )
+        guard agentTurnFailure?.isSignedOut == true, refusal == nil || refusal == .userTyped else { return refusal }
+        // Claude's sign-in screen fires no hook, and takes keys that leave no draft: only an empty box on screen tells.
+        return promptShows(nil, of: foreground) ? nil : .notAtPrompt
     }
 
     /// Resume a turn that failed on an API error: `continue` and Enter,
@@ -599,15 +602,17 @@ final class PtySession: @unchecked Sendable {
         return nil
     }
 
-    /// A turn the Mac's sleep cut, that Nirux hasn't sent on yet.
-    var waitsAfterSleep: Bool { agentTurnFailure.map { $0.cutBySleep && $0.resumeSentAt == nil } ?? false }
+    var waitsToGoOn: Bool { agentTurnFailure?.waitsToGoOn == true }
 
-    func leaveSleepCutToUser() { state.machine.leaveSleepCutToUser() }
+    /// See `AgentTurnFailure.signedInSince`.
+    func noteSignedIn(at time: TimeInterval) { state.machine.noteSignedIn(at: time) }
+
+    func leaveCutTurnToUser() { state.machine.leaveCutTurnToUser() }
 
     /// Whether Nirux may send that turn on by itself: where Resume could, and
     /// with no offer of Claude's on screen, which Enter would accept.
-    func goesOnAfterSleep(snapshot: ProcessSnapshot, now: TimeInterval) -> Bool {
-        guard waitsAfterSleep, offerMayDraw(for: now) == 0 else { return false }
+    func goesOnByItself(snapshot: ProcessSnapshot, now: TimeInterval) -> Bool {
+        guard waitsToGoOn, offerMayDraw(for: now) == 0 else { return false }
         let foreground = foregroundProcess(snapshot: snapshot)
         return agentResumeRefusal(foreground: foreground, snapshot: snapshot, now: now) == nil
             && !saysItShowsADialog(foreground) && !showsClaudeOffer(of: foreground)

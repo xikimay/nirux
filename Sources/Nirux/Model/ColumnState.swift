@@ -926,6 +926,18 @@ final class ColumnState {
         claudeAccount = (process, onNiruxAccount, cwd)
     }
 
+    /// Whether `process` is the column's `claude`, on the login Nirux's own
+    /// `claude -p` uses.
+    func usesNiruxLogin(_ process: ProcessInstance?) -> Bool {
+        claudeAccount.map { $0.onNiruxAccount && $0.process == process } ?? false
+    }
+
+    /// Whether that login failed the turn of the `claude` in front.
+    func isSignedOut(snapshot: ProcessSnapshot) -> Bool {
+        guard let failure = pty?.agentTurnFailure, failure.isSignedOut, !failure.signedInSince, usesNiruxLogin(failure.emitter) else { return false }
+        return pty?.foregroundProcess(snapshot: snapshot)?.instance == failure.emitter
+    }
+
     /// What the `claude` in front said, when it works in `repositoryRoot`
     /// (a `claude` of another project says nothing of this one). Nil: none
     /// in front, one that hasn't said, or one working elsewhere. It fails

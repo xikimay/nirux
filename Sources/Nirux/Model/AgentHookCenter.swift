@@ -75,6 +75,11 @@ final class AgentHookCenter {
     var onTurnStatus: ((WorkspaceState) -> Void)?
     /// A Claude's main turn ended in this column, at this time; failed: on an error.
     var onClaudeTurnEnd: ((WorkspaceState, ColumnState, TimeInterval, Bool) -> Void)?
+    /// A Claude's turn failed on Nirux's own login (`usesNiruxLogin`): it
+    /// alerts in place of the column.
+    var onSignedOut: ((WorkspaceState, ColumnState) -> Void)?
+    /// That login worked at this time.
+    var onSignedIn: ((TimeInterval) -> Void)?
     /// A turn end got its verdict: its prompt, which Nirux leaves alone
     /// meanwhile (`AgentStatusMachine.awaitsAnyVerdict`), may take the
     /// messages waiting for it.
@@ -303,8 +308,14 @@ final class AgentHookCenter {
             release(request, agentUUID: event.agentUUID)
         }
         if outcome.firedAttention {
-            resolution.column.notifyAgentAttention(reason: outcome.attention)
+            if let onSignedOut, let failure = pty.agentTurnFailure, failure.isSignedOut, resolution.column.usesNiruxLogin(failure.emitter) {
+                onSignedOut(resolution.workspace, resolution.column)
+            } else {
+                resolution.column.notifyAgentAttention(reason: outcome.attention)
+            }
         }
+        if event.kind == .claude, event.agentID == nil, resolution.column.usesNiruxLogin(event.emitterProcess),
+           let time = signInTime(of: event, in: pty) { onSignedIn?(time) }
         // (Read only for an event that ends a turn.)
         settleTurnEnd(
             of: event, outcome: outcome, in: resolution,
@@ -429,6 +440,16 @@ final class AgentHookCenter {
             // Turned off meanwhile: no words.
             guard let self, let workspace, workspace.wakeTurnEnded(wokeAt: wokeAt, self.turnStatusWriter == nil ? nil : found) else { return }
             self.onTurnStatus?(workspace)
+        }
+    }
+
+    /// When the login of the `claude` that sent `event` is known to have
+    /// worked: it says the user signed in, or its turn ended well, and began then.
+    private func signInTime(of event: AgentHookEvent, in pty: PtySession) -> TimeInterval? {
+        switch event.name {
+        case .notification: event.notificationType == "auth_success" ? event.timestamp : nil
+        case .stop: pty.isCurrentTurnEnd(event.timestamp) ? pty.agentLastPromptAt : nil
+        default: nil
         }
     }
 

@@ -1985,8 +1985,13 @@ struct AgentStatusMachine {
         turnFailure?.resumeSentAt = now
     }
 
-    mutating func leaveSleepCutToUser() {
-        turnFailure?.cutBySleep = false
+    mutating func leaveCutTurnToUser() {
+        turnFailure?.leftToUser = true
+    }
+
+    mutating func noteSignedIn(at time: TimeInterval) {
+        guard let turnFailure, turnFailure.isSignedOut, turnFailure.failedAt < time else { return }
+        self.turnFailure?.signedInSince = true
     }
 
     mutating func noteResumeTyped(byItself: Bool = false) {
