@@ -1,6 +1,5 @@
 import AppKit
 import NiruxCore
-import os
 import XCTest
 @testable import Nirux
 
@@ -120,9 +119,23 @@ final class SleepCutFlowTests: XCTestCase {
             let cut = try cut("Taxes", in: harness)
             let start = Date().timeIntervalSince1970
             mac.network = .connected
-            for nth in 1..<NiruxShellView.unresolvedChecksBeforeGoing { check(nth, since: start, harness) }
-            XCTAssertFalse(cut.wentOn)
-            check(NiruxShellView.unresolvedChecksBeforeGoing, since: start, harness)
+            check(1, since: start, harness)
+            check(2, since: start, harness)
+            mac.network = .offline
+            check(3, since: start, harness)
+            mac.network = .connected
+            check(4, since: start, harness)
+            check(5, since: start, harness)
+            mac.isScreenOn = false
+            check(6, since: start, harness)
+            mac.isScreenOn = true
+            check(7, since: start, harness)
+            check(8, since: start, harness)
+            // It slept in between.
+            check(1000, since: start, harness)
+            check(1001, since: start, harness)
+            XCTAssertFalse(cut.wentOn, "never three in a row")
+            check(1002, since: start, harness)
             XCTAssertTrue(cut.wentOn)
         }
     }
@@ -169,9 +182,8 @@ final class SleepCutFlowTests: XCTestCase {
         }
     }
 
-    /// Sent on, it could ask other agents: its turn answered one's question,
-    /// which has heard it failed.
-    func testATurnAnotherAgentsQuestionStartedStaysTheUsers() throws {
+    /// Sent on, it could ask other agents, which such a turn may not.
+    func testATurnAnotherAgentsMessageStartedStaysTheUsers() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             _ = Mac(shell)
@@ -195,25 +207,29 @@ final class SleepCutFlowTests: XCTestCase {
     func testGoingOnDoesNotPassForTheUsersWords() throws {
         try UIFlowHarness.run { harness in
             _ = Mac(harness.shell)
-            let given = try cut("Taxes", in: harness), typed = try cut("Moving", in: harness)
+            let launched = try cut("Taxes", in: harness), typed = try cut("Moving", in: harness)
             typed.pty.sendRaw("go\r")
             typed.failTurn()
-            XCTAssertEqual(typed.pty.agentLastPromptTyper, .user)
+            let told = try cut("Garden", in: harness)
+            told.pty.sendRaw("go\r", typedByNirux: true)
+            told.failTurn()
+            let cuts = [(launched, AgentStatusMachine.PromptTyper.nobody), (typed, .user), (told, .nirux)]
+            for (cut, typer) in cuts { XCTAssertEqual(cut.pty.agentLastPromptTyper, typer) }
             let start = Date().timeIntervalSince1970
-            for nth in 1...2 { check(nth, since: start, harness) }
-            for cut in [given, typed] {
+            for nth in 1...cuts.count { check(nth, since: start, harness) }
+            for (cut, typer) in cuts {
                 XCTAssertTrue(cut.wentOn)
                 cut.startTurn()
+                XCTAssertNil(cut.pty.agentTurnFailure)
+                XCTAssertEqual(cut.pty.agentLastPromptTyper, typer)
             }
-            XCTAssertEqual(given.pty.agentLastPromptTyper, .nirux)
-            XCTAssertEqual(typed.pty.agentLastPromptTyper, .user)
         }
     }
 
     func testASessionThatMayHaveGoneOnOnAMachineWaitsForTheServersWord() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
-            _ = Mac(shell)
+            let mac = Mac(shell)
             let cut = try cut("Taxes", in: harness), other = try self.cut("Moving", in: harness)
             let start = Date().timeIntervalSince1970
             let server = try XCTUnwrap(URL(string: "https://nirux.example.com")), key = UUID()
@@ -223,25 +239,39 @@ final class SleepCutFlowTests: XCTestCase {
                 held: .init(session: "s", bytes: 1, digest: Data()), code: .init(commit: nil, head: nil, content: ""), notes: [:]
             ))
             cut.task.cloudJournal = journal
-            let answer = OSAllocatedUnfairLock<String?>(initialState: nil)
-            shell.sideEffects.cloudToken = { _ in .init(clientID: "test", clientSecret: "test") }
-            shell.sideEffects.cloudTransport = { request in
-                guard let owner = answer.withLock({ $0 }), let url = request.url,
-                      let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil) else { throw URLError(.timedOut) }
-                return (Data(#"{"copy":{"owner":"\#(owner)","number":1,"by":"mac"}}"#.utf8), response)
-            }
+            let copies = shell.cloudJournalCenter.copies
 
+            copies.heardHere[key] = start - 3600
             check(1, since: start, harness)
-            XCTAssertFalse(cut.wentOn, "the server didn't answer")
+            XCTAssertFalse(cut.wentOn, "heard before the Mac slept")
             XCTAssertTrue(other.wentOn, "it holds no other")
-            answer.withLock { $0 = "mac" }
             check(2, since: start, harness)
-            XCTAssertTrue(cut.wentOn, "still here")
-            cut.failTurn()
-            answer.withLock { $0 = "cloud" }
+            XCTAssertEqual(mac.lookups, 1, "nothing to ask the network for")
+            copies.heardHere[key] = start
             check(3, since: start, harness)
-            XCTAssertFalse(cut.wentOn, "it goes on there")
-            XCTAssertTrue(shell.cloudJournalCenter.copies.departed.contains(key))
+            XCTAssertTrue(cut.wentOn, "still here")
+
+            cut.failTurn()
+            shell.hearDeparture(of: key)
+            check(4, since: start, harness)
+            XCTAssertFalse(cut.wentOn)
+            XCTAssertFalse(cut.pty.waitsAfterSleep, "it goes on there")
+        }
+    }
+
+    /// Clicked after the wake, it may still fail and leave the task here.
+    func testAMoveOnlineOnlyHoldsACutTurn() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            _ = Mac(shell)
+            let cut = try cut("Taxes", in: harness)
+            let start = Date().timeIntervalSince1970
+            shell.cloudMoves[cut.task.id] = .init(direction: .returning, step: "")
+            check(1, since: start, harness)
+            XCTAssertFalse(cut.wentOn)
+            shell.cloudMoves[cut.task.id] = nil
+            check(2, since: start, harness)
+            XCTAssertTrue(cut.wentOn)
         }
     }
 

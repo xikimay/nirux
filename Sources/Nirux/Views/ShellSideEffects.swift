@@ -117,7 +117,7 @@ struct ShellSideEffects {
     }
 
     /// Off in a dark wake, which ends within seconds and would cut a turn again.
-    var isScreenOn: @MainActor () -> Bool = { CGDisplayIsAsleep(CGMainDisplayID()) == 0 }
+    var isScreenOn: @MainActor () -> Bool = { CGDisplayIsActive(CGMainDisplayID()) != 0 && CGDisplayIsAsleep(CGMainDisplayID()) == 0 }
 
     /// Asks with a DNS lookup of Claude's API, which sends nothing of the user's.
     var askNetwork: @MainActor () async -> NetworkAnswer = {

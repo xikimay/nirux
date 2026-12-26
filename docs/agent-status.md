@@ -70,12 +70,12 @@ Plain terminals start as usual.
 
 Closing the lid or an empty battery cuts the replies Claude Code was writing. Once the Mac is awake again, Nirux types `continue` for each agent Claude Code says was cut that way:
 
-- It waits until a screen is on and the network answers. A Mac that wakes for a few seconds with its lid closed starts nothing. The network check looks up the address of `api.anthropic.com` and sends nothing else. On a network that never answers that lookup (behind some proxies), Nirux goes on after three checks.
+- It waits until a screen is on and the network answers. A Mac that wakes for a few seconds with its lid closed starts nothing. The network check looks up the address of `api.anthropic.com` and sends nothing else. On a network that never answers that lookup (behind some proxies), Nirux goes on after three checks in a row.
 - Agents go on one after the other, at least 5 seconds apart, once per cut.
 - The rules of **Resume** hold: an empty prompt, no dialog, no draft of yours. Otherwise the row keeps its **Resume** button.
 - It follows the space’s **Resume work on relaunch** (Space Settings › Defaults), and leaves archived tasks and tasks on Nirux Cloud alone. A reply held that way stays yours to resume, even if you turn the setting on or reopen the task later.
 - A task that left a copy of its session on Nirux Cloud waits until the server says the session is still on this Mac.
-- A reply to another kept agent’s question stays yours to resume: the agent that asked has already heard that it failed.
+- A turn another kept agent’s question or answer started stays yours to resume.
 - A task over its week budget waits, with **Resume** on its row. An [agent you keep](kept-agents.md) also waits past its day’s count of wakes or while a merge train holds it, and going on counts as one wake.
 
 Codex and Antigravity don’t say that sleep cut a turn, so Nirux leaves theirs to you.

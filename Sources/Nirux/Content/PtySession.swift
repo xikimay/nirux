@@ -594,8 +594,8 @@ final class PtySession: @unchecked Sendable {
         if let refusal = agentResumeRefusal(foreground: foreground, snapshot: snapshot, now: now) { return refusal }
         guard let input = TypedPromptSanitizer.terminalInput(for: "continue") else { return .notStopped }
         state.machine.markResumeSent(now: now)
-        sendRaw(input, typedByNirux: byItself && agentLastPromptTyper != .user)
-        state.machine.noteResumeTyped()
+        sendRaw(input, typedByNirux: byItself)
+        state.machine.noteResumeTyped(byItself: byItself)
         return nil
     }
 

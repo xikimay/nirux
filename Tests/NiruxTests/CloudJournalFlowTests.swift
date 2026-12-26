@@ -2443,6 +2443,8 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             try end(said("one"))
             sync(harness, until: "a copy") { task.cloudJournal?.copy.number == 1 }
             XCTAssertNotNil(task.cloudJournal?.conversation, "a phone can write to it")
+            let line = try XCTUnwrap(task.cloudJournal?.line.key)
+            sync(harness, until: "the server says it is still here") { shell.cloudJournalCenter.copies.heardHere[line] != nil }
 
             cloud.copies = (2, "machine", "cloud")
             try write("here\n", to: "here.md", in: folder)

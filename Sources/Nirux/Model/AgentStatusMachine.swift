@@ -187,6 +187,9 @@ struct AgentStatusMachine {
     /// The Enters Nirux pressed after a message it typed, newest last (a
     /// few).
     private var niruxSubmitKeys: [TimeInterval] = []
+    /// The Enter that sent on a cut turn by itself: the turn stays whoever's
+    /// it was.
+    private var goingOnKey: TimeInterval?
 
     enum PromptTyper: Equatable {
         /// None typed yet: a first prompt given at launch (a task's
@@ -698,7 +701,7 @@ struct AgentStatusMachine {
         if saidByTranscript { readEnters = Array((readEnters + [enter]).suffix(Self.promptMemory)) }
         lastUserPromptAt = hook.at
         if niruxSubmitKeys.contains(enter) {
-            lastPromptByNiruxAt = hook.at
+            if enter != goingOnKey { lastPromptByNiruxAt = hook.at }
         } else {
             lastPromptByUserAt = hook.at
             noteRead(at: readAt ?? hook.at, sentByUserAt: hook.at)
@@ -1981,7 +1984,8 @@ struct AgentStatusMachine {
         turnFailure?.cutBySleep = false
     }
 
-    mutating func noteResumeTyped() {
+    mutating func noteResumeTyped(byItself: Bool = false) {
+        if byItself { goingOnKey = submitKeys.last }
         turnFailure?.resumeKeystrokeAt = lastDraftInputAt
     }
 
@@ -2038,6 +2042,7 @@ struct AgentStatusMachine {
         lastPromptByNiruxAt = nil
         submitKeys = []
         niruxSubmitKeys = []
+        goingOnKey = nil
         readEnters = []
         readsTranscript = false
         unreadPrompts = []
