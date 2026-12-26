@@ -704,7 +704,7 @@ struct AgentStatusMachine {
             let readAt = readAt ?? hook.at
             if enter != goingOnKey {
                 lastPromptByNiruxAt = hook.at
-            } else if let sent = promptsRead.last(where: { $0.at < readAt })?.sentByUserAt {
+            } else if let sent = promptsRead.last(where: { $0.at < enter - Self.transcriptTimeResolution })?.sentByUserAt {
                 noteRead(at: readAt, sentByUserAt: sent)
             }
         } else {

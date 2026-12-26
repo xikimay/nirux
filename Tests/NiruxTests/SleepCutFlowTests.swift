@@ -21,8 +21,10 @@ final class SleepCutFlowTests: XCTestCase {
         /// A turn starts, then fails on a server error.
         @MainActor func failTurn(bySleep: Bool = true) {
             startTurn()
-            hear(.stopFailure, error: "server_error", cutBySleep: bySleep)
+            fail(bySleep: bySleep)
         }
+
+        @MainActor func fail(bySleep: Bool) { hear(.stopFailure, error: "server_error", cutBySleep: bySleep) }
 
         @MainActor private func hear(_ name: AgentHookEvent.Name, error: String? = nil, cutBySleep: Bool? = nil) {
             var event = AgentHookEvent(
@@ -251,6 +253,42 @@ final class SleepCutFlowTests: XCTestCase {
             }
             XCTAssertEqual(typed.pty.userPromptRead(by: .infinity)?.sentAt, sent, "its answer is still the user's prompt's")
             XCTAssertNil(told.pty.userPromptRead(by: .infinity))
+        }
+    }
+
+    /// Its transcript says when Claude read `continue`, before the hook does.
+    func testAnAnswerGoneOnWithIsStillTheUsersPromptsInItsTranscript() throws {
+        try UIFlowHarness.run { harness in
+            _ = Mac(harness.shell)
+            let cut = try cut("Taxes", in: harness), start = Date().timeIntervalSince1970
+            let transcript = harness.home + "/taxes.jsonl"
+            XCTAssertTrue(FileManager.default.createFile(atPath: transcript, contents: nil))
+            func takePrompt(_ words: String) throws {
+                let line = #"{"type":"user","origin":{"kind":"human"},"promptId":"\#(words)","promptSource":"typed","sessionId":"s","timestamp":""#
+                    + Date().formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+                    + #"","message":{"role":"user","content":"\#(words)"}}"# + "\n"
+                let handle = try FileHandle(forWritingTo: URL(fileURLWithPath: transcript))
+                defer { try? handle.close() }
+                try handle.seekToEnd()
+                try handle.write(contentsOf: Data(line.utf8))
+                _ = cut.pty.applyAgentHook(AgentHookEvent(
+                    kind: .claude, name: .userPromptSubmit, sessionID: "s", emitterProcess: cut.process, promptID: words, transcriptPath: transcript,
+                    timestamp: Date().timeIntervalSince1970
+                ), isUserFocused: false)
+            }
+            cut.pty.sendRaw("go\r")
+            try takePrompt("go")
+            let sent = try XCTUnwrap(cut.pty.userPromptRead(by: .infinity)).sentAt
+            cut.fail(bySleep: true)
+            check(1, since: start, harness)
+            XCTAssertTrue(cut.wentOn)
+            let typedAt = cut.pty.lastInputAt
+            // Its line can be stamped in the millisecond of the Enter, as another's.
+            harness.waitUntil("the next moment") { Date().timeIntervalSince1970 > typedAt + 0.002 }
+            try takePrompt("continue")
+            let read = try XCTUnwrap(cut.pty.userPromptRead(by: .infinity))
+            XCTAssertEqual(read.sentAt, sent)
+            XCTAssertGreaterThan(read.at, typedAt)
         }
     }
 
