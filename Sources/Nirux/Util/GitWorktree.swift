@@ -17,6 +17,10 @@ enum GitWorktree {
     }
 
     private static let creationLocks = OSAllocatedUnfairLock(initialState: [String: NSLock]())
+    /// The wait behind another creation's checkout and hook: shorter than
+    /// `start_task`'s (`LeadTools.workTimeout`), so the Lead hears why.
+    static let creationPatience: TimeInterval = 240
+    static let creationUnderWay = "Another worktree is still being created in this repository. Try again once it opens."
 
     /// Held while a worktree is created in the repository of `checkout`: a
     /// git that lists its worktrees dies on one another git is still adding
@@ -70,8 +74,12 @@ enum GitWorktree {
         guard isValidBranchName(branch, repoRoot: repoRoot) else {
             return (nil, "Invalid branch name: \(branch)")
         }
+        // Before the wait: HEAD may move meanwhile.
+        let head = commitID(of: "HEAD", in: repoRoot)
+        let startPoint = startPoint.map { commitID(of: $0, in: repoRoot) ?? $0 }
+        let newBranchStartPoint = newBranchStartPoint.map { commitID(of: $0, in: repoRoot) ?? $0 }
         let creation = creationLock(for: repoRoot)
-        creation.lock()
+        guard creation.lock(before: Date(timeIntervalSinceNow: creationPatience)) else { return (nil, creationUnderWay) }
         defer { creation.unlock() }
         var startCommit: String?
         if let startPoint {
@@ -138,7 +146,7 @@ enum GitWorktree {
             startCommit = commit
             args = ["worktree", "add", "--quiet", "--no-track", "-b", branch, worktreePath, commit]
         } else {
-            args = ["worktree", "add", "--quiet", "-b", branch, worktreePath]
+            args = ["worktree", "add", "--quiet", "-b", branch, worktreePath] + (head.map { [$0] } ?? [])
         }
 
         func checkout(at path: String) -> FolderIdentity {

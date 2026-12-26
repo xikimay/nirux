@@ -65,7 +65,9 @@ extension AgentSessionResume {
         guard path.hasPrefix("/") else { return .failed("\(path) isn't an absolute path") }
         guard !ref.hasPrefix("-") else { return .failed("\(ref) isn't a branch or a commit") }
         let creation = GitWorktree.creationLock(for: mainCheckout)
-        creation.lock()
+        guard creation.lock(before: Date(timeIntervalSinceNow: GitWorktree.creationPatience)) else {
+            return .failed(GitWorktree.creationUnderWay)
+        }
         defer { creation.unlock() }
         guard !FileManager.default.fileExists(atPath: path) else { return .alreadyBack }
         let worktrees = GitWorktree.list(repoRoot: mainCheckout, timeout: probeTimeout)
