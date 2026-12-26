@@ -337,6 +337,8 @@ final class NiruxShellView: NSView {
     /// The bricks that wait for the user, by space id, read once and kept
     /// current by `showWaitingBricks`, as `ruleProposals`.
     var waitingBricks: [String: KnowledgeStore.Loaded.Waiting] = [:]
+    /// What agents kept at the user's request, by workspace, oldest first.
+    var keptFacts: [String: [KeptFact]] = [:]
     /// Spaces whose bricks are being rechecked.
     var knowledgeChecks: Set<String> = []
     var dailyPassWakeObservers: [NSObjectProtocol] = []
@@ -668,6 +670,9 @@ final class NiruxShellView: NSView {
         }
         sidebar.onBudgetChoice = { [weak self] workspaceID, choice in
             self?.takeBudgetChoice(choice, workspaceID: workspaceID)
+        }
+        sidebar.onUndoKept = { [weak self] workspaceID, brick in
+            self?.undoKeptFact(brick, workspaceID: workspaceID)
         }
         sidebar.onContextOffer = { [weak self] wsIndex, colIndex, choice in
             self?.takeContextOffer(choice, workspaceIndex: wsIndex, columnIndex: colIndex)

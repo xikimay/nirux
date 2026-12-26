@@ -51,12 +51,12 @@ public struct ServedKnowledge: Codable, Equatable, Sendable {
         public var line: String { "- \(sentence) (proof: \(proof))" }
     }
 
-    /// The open bricks of `loaded`, oldest first.
+    /// The open bricks of `loaded` that a file brings, oldest first: memory_search finds the space's facts.
     public static func compile(_ loaded: KnowledgeStore.Loaded, now: TimeInterval, macOS: Int) -> ServedKnowledge {
         var chains: [String: KnowledgeStore.Loaded.Chain] = [:]
         var memo: [String: (until: TimeInterval?, macOS: Int?)] = [:]
         return ServedKnowledge(bricks: loaded.ordered.compactMap { id, brick in
-            guard loaded.chain(of: id, now: now, macOS: macOS, cache: &chains)?.status.isServed == true else { return nil }
+            guard !brick.scope.isSpace, loaded.chain(of: id, now: now, macOS: macOS, cache: &chains)?.status.isServed == true else { return nil }
             let bounds = loaded.servedBounds(of: id, now: now, macOS: macOS, chains: &chains, memo: &memo)
             return Brick(
                 id: id, sentence: brick.sentence, subject: brick.subject, anchor: brick.scope.anchor, name: brick.scope.name,

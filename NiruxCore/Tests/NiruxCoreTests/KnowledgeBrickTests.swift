@@ -59,8 +59,10 @@ struct KnowledgeBrickTests {
         let proofs: [Proof] = [
             .pullRequest(1), .commit("abc1234"), .file(path: "a.swift"), .text(path: "a.swift", text: "func a("),
             .test(path: "T.swift", name: "testA"), .page(url: "https://example.com/a", quote: "the page says this"),
-            .said(quote: "do it", day: "2026-11-27")
+            .said(quote: "do it", day: "2026-11-27"), .typed(quote: "keep it", day: "2026-11-27"), .written(day: "2026-11-27"),
+            .document(name: "box label.png", sha256: String(repeating: "0a", count: 32))
         ]
+        #expect(proofs.allSatisfy { Self.brick(proofs: [$0]).problem == nil })
         let data = try JSONEncoder().encode(proofs)
         #expect(try JSONDecoder().decode([Proof].self, from: data) == proofs)
         #expect(String(decoding: data, as: UTF8.self).contains(#""kind":"pullRequest""#))
@@ -108,13 +110,15 @@ struct KnowledgeBrickTests {
         let first = Self.brick(proofs: [.pullRequest(100)], validatedAt: nil)
         let second = Self.brick(proofs: [.pullRequest(101)], validatedAt: nil)
         loaded.state.proposals = [BrickProposal(brick: first, proposedAt: 0), BrickProposal(brick: second, proposedAt: 0)]
-        #expect(loaded.refusal(of: first, now: 1, macOS: 27, validating: true) == .full)
-        loaded.state.proposals.removeLast()
-        #expect(loaded.refusal(of: first, now: 1, macOS: 27, validating: true) == nil)
+        #expect(loaded.refusal(of: Self.brick(proofs: [.pullRequest(103)], validatedAt: nil), now: 1, macOS: 27) == .full, "what waits takes room")
+        #expect(loaded.refusal(of: first, now: 1, macOS: 27, for: .validation) == nil)
         #expect(loaded.refusal(of: first, now: 1, macOS: 27) == .alreadyPending(since: 0))
+        var full = loaded
+        #expect(full.validate(first.id, now: 1) != nil)
+        #expect(full.refusal(of: second, now: 1, macOS: 27, for: .validation) == .full)
         let orphan = Self.brick(proofs: [.pullRequest(102)], replaces: "b-000000000000", validatedAt: nil)
         loaded.state.proposals.append(BrickProposal(brick: orphan, proposedAt: 0))
-        #expect(loaded.refusal(of: orphan, now: 1, macOS: 27, validating: true) == .replacesUnknown("b-000000000000"))
+        #expect(loaded.refusal(of: orphan, now: 1, macOS: 27, for: .validation) == .replacesUnknown("b-000000000000"))
     }
 
     @Test func closedOutranksSuspectWhichOutranksExpired() {
@@ -224,7 +228,7 @@ struct KnowledgeBrickTests {
         let written = loaded.validate(new.id, now: 50)
         #expect(written?.validatedAt == 50)
         #expect(loaded.state(of: old.id).replacedBy == new.id)
-        #expect(loaded.status(of: old.id, now: 51, macOS: 27) == .closed("Replaced by a brick you validated."))
+        #expect(loaded.status(of: old.id, now: 51, macOS: 27) == .closed("Replaced by a newer brick."))
         #expect(loaded.validate(new.id, now: 52) == nil)
     }
 
@@ -244,5 +248,149 @@ struct KnowledgeBrickTests {
         #expect(done6)
         let done7 = loaded.reconfirm(brick.id, now: 7, macOS: 27)
         #expect(!done7)
+    }
+
+    // MARK: Kept at the user's request
+
+    static func fact(_ sentence: String = "The filters are K120/30 B7.", subject: String = "Filters", proofs: [Proof]? = nil, replaces: String? = nil) -> KnowledgeBrick {
+        KnowledgeBrick(
+            sentence: sentence, subject: subject, scope: .space, proofs: proofs ?? [.typed(quote: "Keep this for the workshop", day: "2026-12-04")], replaces: replaces
+        )
+    }
+
+    @Test func aFactOfTheSpaceNamesNoFile() {
+        #expect(Self.fact().problem == nil)
+        var filed = Self.fact()
+        filed.scope.paths = ["docs/**"]
+        #expect(filed.problem != nil)
+    }
+
+    @Test func whatTheUserAskedForStandsAtOnceEvenWhileProposalsWait() {
+        var loaded = KnowledgeStore.Loaded()
+        loaded.state.proposals = (1...KnowledgeStore.maxPending).map { BrickProposal(brick: Self.brick(proofs: [.pullRequest($0)], validatedAt: nil), proposedAt: 0) }
+        let another = Self.brick(proofs: [.pullRequest(9)], validatedAt: nil)
+        #expect(loaded.refusal(of: another, now: 1, macOS: 27) == .tooManyPending)
+        #expect(loaded.refusal(of: Self.fact(), now: 1, macOS: 27, for: .request) == nil, "asked for: the agents' own don't count")
+        #expect(loaded.refusal(of: Self.fact(), now: 1, macOS: 27, for: .keeping) == nil)
+        loaded.keep(Self.fact(), now: 5)
+        #expect(loaded.status(of: Self.fact().id, now: 6, macOS: 27) == .open)
+        #expect(loaded.bricks[Self.fact().id]?.validatedAt == 5)
+    }
+
+    @Test func requestsThatWaitHaveTheirOwnLimit() {
+        var loaded = KnowledgeStore.Loaded()
+        loaded.state.proposals = (1...KnowledgeStore.maxRequested).map {
+            BrickProposal(brick: Self.fact(subject: "Fact \($0)"), proposedAt: 0, isRequested: true)
+        }
+        #expect(loaded.refusal(of: Self.fact(), now: 1, macOS: 27, for: .request) == .tooManyPending)
+        #expect(loaded.refusal(of: Self.brick(validatedAt: nil), now: 1, macOS: 27) == nil)
+    }
+
+    @Test func aSecondFactOnASubjectReplacesTheFirst() {
+        var loaded = KnowledgeStore.Loaded()
+        let first = Self.fact()
+        loaded.keep(first, now: 1)
+        let second = Self.fact("The filters are K140/20 B9.", subject: "filters")
+        #expect(loaded.refusal(of: second, now: 2, macOS: 27, for: .keeping) == .alreadyAbout(first.id, sentence: first.sentence))
+        let changed = Self.fact("The filters are K140/20 B9.", subject: "filters", replaces: first.id)
+        #expect(loaded.refusal(of: changed, now: 2, macOS: 27, for: .keeping) == nil)
+        loaded.keep(changed, now: 2)
+        #expect(loaded.state(of: first.id).replacedBy == changed.id)
+        #expect(loaded.standing == 1)
+        // One that waited meanwhile can't stand beside it.
+        loaded.state.proposals = [BrickProposal(brick: second, proposedAt: 1, isRequested: true)]
+        #expect(loaded.refusal(of: second, now: 3, macOS: 27, for: .validation) == .alreadyAbout(changed.id, sentence: changed.sentence))
+        #expect(ServedKnowledge.compile(loaded, now: 3, macOS: 27).bricks.isEmpty, "no file brings it")
+    }
+
+    @Test func aFactRetiredThenAskedForAgainStandsAgain() throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = KnowledgeStore(spaceFolder: folder)
+        var loaded = KnowledgeStore.Loaded()
+        let fact = Self.fact()
+        loaded.keep(fact, now: 1)
+        try store.save(loaded, since: KnowledgeStore.Loaded(), now: 1)
+        _ = loaded.close(fact.id, because: "Retired by you.", now: 2)
+        let other = Self.fact("The filters are K140/20 B9.", subject: "air filters", replaces: fact.id)
+        #expect(loaded.refusal(of: other, now: 3, macOS: 27, for: .keeping) == .replacesClosed(fact.id, by: nil))
+        #expect(loaded.refusal(of: fact, now: 3, macOS: 27, for: .request) == .exists(.closed("Retired by you.")))
+        #expect(loaded.refusal(of: fact, now: 3, macOS: 27, for: .keeping) == nil)
+        #expect(loaded.refusal(of: fact, now: 3, macOS: 27, for: .keeping, askedAt: 1) == .exists(.closed("Retired by you.")), "asked for before")
+        let retired = loaded
+        loaded.keep(fact, now: 100 * 86_400)
+        try store.save(loaded, since: retired, now: 100 * 86_400)
+        #expect(store.load().status(of: fact.id, now: 101 * 86_400, macOS: 27) == .open)
+        let change = KnowledgeChange(from: retired, to: loaded)
+        #expect(change.added.map(\.id) == [fact.id])
+        #expect(try #require(loaded.undoing(change)).status(of: fact.id, now: 4, macOS: 27) == .closed("Retired by you."))
+    }
+
+    @Test func aDismissedRequestTakesItsPictureWithIt() throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = KnowledgeStore(spaceFolder: folder)
+        let pictures = [Data([0xFF, 0xD8, 0xFF, 1]), Data([0xFF, 0xD8, 0xFF, 2])]
+        let proofs = try pictures.map { try #require(KnowledgeStore.proof(ofDocument: $0, named: "id.jpg")) }
+        for picture in pictures { try store.keepDocument(picture) }
+        let names = proofs.compactMap { if case .document(_, let sha256) = $0 { sha256 } else { nil } }
+        var state = KnowledgeState()
+        var kept = Self.fact(proofs: [proofs[1]])
+        kept.validatedAt = 1
+        state.bricks[try store.add(kept)] = BrickState()
+        for (index, proof) in proofs.enumerated() {
+            var proposal = BrickProposal(brick: Self.fact(subject: "Card \(index)", proofs: [proof]), proposedAt: 1, isRequested: true)
+            proposal.dismissedAt = 2
+            state.proposals.append(proposal)
+        }
+        try store.save(state, now: 3)
+        #expect(names.allSatisfy { store.document($0) != nil })
+        try store.save(state, now: 3 + KnowledgeStore.decidedLifetime)
+        #expect(names.map { store.document($0) != nil } == [false, true], "a brick names the second")
+    }
+
+    @Test func aPictureLivesAsLongAsABrickNamesIt() throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = KnowledgeStore(spaceFolder: folder)
+        let picture = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3])
+        let proof = try #require(KnowledgeStore.proof(ofDocument: picture, named: "box label.png"))
+        guard case .document("box label.png", let sha256) = proof else { Issue.record("not a document"); return }
+        #expect(KnowledgeStore.proof(ofDocument: Data("password".utf8), named: "notes.png") == nil, "its bytes say what it is")
+        try store.keepDocument(picture)
+        let copy = try #require(store.document(sha256))
+        #expect(try Data(contentsOf: copy) == picture)
+        #expect(try FileManager.default.attributesOfItem(atPath: copy.path)[.posixPermissions] as? Int == 0o600)
+
+        let before = store.load()
+        var loaded = before
+        loaded.keep(Self.fact(proofs: [proof]), now: 1)
+        try store.save(loaded, since: before, now: 1)
+        #expect(store.document(sha256) != nil)
+        let unread = KnowledgeStore.Loaded()
+        try store.save(unread, since: unread, now: 1)
+        #expect(store.document(sha256) != nil, "the bricks couldn't be read")
+        try store.save(loaded.state, now: 1)
+        let undone = try #require(store.load().undoing(KnowledgeChange(from: before, to: loaded)))
+        try store.save(undone, since: loaded, now: 2)
+        #expect(store.load().bricks.isEmpty)
+        #expect(store.document(sha256) == nil)
+    }
+
+    @Test func personalDetailsMayBeKeptSecretsMayNot() {
+        #expect(KnowledgeText.looksPrivate("Write to jane@acme.org"))
+        #expect(!KnowledgeText.looksSecret("Write to jane@acme.org"))
+        #expect(KnowledgeText.looksSecret("password: hunter2-hunter2"))
+        #expect(KnowledgeText.looksPrivate("password: hunter2-hunter2"))
+        for told in ["Remember the wifi password is Tiger2026!", "Retiens que le mot de passe du wifi est Tigre2026", "Merk dir: das Passwort ist Tiger2026",
+                     "Remember the API key is a8f3k2m9x1q7", "Retiens le mot de passe du wifi, c'est hunter2", "Retiens que mon code PIN est 4821"] {
+            #expect(KnowledgeText.looksSecret(told), "\(told)")
+        }
+        for told in ["Le mot de passe est dans 1Password", "The password is required at each launch", "The token limit is 2048",
+                     "The access token lifetime is 3600 seconds", "The token budget is 3,000-byte wide", "The API key is in config2.json"] {
+            #expect(!KnowledgeText.looksSecret(told), "\(told)")
+        }
+        let quoted = Self.fact(proofs: [.typed(quote: "Keep this password: hunter2-hunter2", day: "2026-12-04")])
+        guard case .invalid = KnowledgeStore.Loaded().refusal(of: quoted, now: 1, macOS: 27, for: .keeping) else { Issue.record("kept"); return }
     }
 }

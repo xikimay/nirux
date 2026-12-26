@@ -9,10 +9,14 @@ reach an agent only when they serve. The user reads and decides them in
 - **Proof**: something outside the base that a machine checks without a
   model. A merged pull request or a commit on the base branch, a file, words
   a file holds (line breaks and comment marks aside), a committed test (its
-  function), words a web page shows, or what the user said on a day.
+  function), or words a web page shows. For the user's own facts: what they
+  typed to an agent, what they wrote in Knowledge, a picture or a PDF they
+  gave, or what an agent says they said. Knowledge says beside each proof
+  what was checked ("typed by you", "text found", "test found"; "unknown"
+  when nothing was), never that it is simply right.
 - **Brick**: one sentence on at least one proof, about files of one
-  repository or folder (paths, folders or `*`/`**` patterns), with a subject
-  of a few words. Never edited: its file under `bricks/` is named by the
+  repository or folder (paths, folders or `*`/`**` patterns) or about the
+  whole space (no path), with a subject of a few words. Never edited: its file under `bricks/` is named by the
   hash of its content and written once. When it stops being true it closes,
   and a new brick replaces it (`replaces`).
 - **Recheck**: Nirux checks each standing brick again whenever its
@@ -31,7 +35,7 @@ reach an agent only when they serve. The user reads and decides them in
 
 ## Up to date
 
-- A pull request, a commit or the user's words prove a fact *was* true.
+- A pull request, a commit, the user's words or their picture prove a fact *was* true.
   A brick with no file, text, test or page proof expires 90 days after its
   validation or its last confirmation, and isn't served until the user
   confirms it again ("Still True").
@@ -47,14 +51,16 @@ reach an agent only when they serve. The user reads and decides them in
 
 ## Who writes
 
-The Lead proposes (`propose_brick`). Its `repo` names an anchor as
+The user, by asking any agent ([Keep this](#keep-this)). The Lead proposes
+(`propose_brick`). Its `repo` names an anchor as
 `start_task`'s does: by name, or by path when two places share one; one
 checkout anchored both ways (a folder at a repository's main checkout) is
 its repository; left out, the space's default. `propose_brick` also takes
 the owner/name of a repository's GitHub remote. Nirux refuses a proposal
 whose proofs don't all hold at the base branch's tip (a folder has no
 history for a pull request or a commit), a brick that exists or was
-dismissed, more than 3 waiting, more than 20 standing in the space. The
+dismissed, more than 3 of the agents' own waiting, more than 20 standing in
+the space. The
 Lead's row says "3 bricks proposed", or "A proof broke" first, on one line
 with the rules it proposed (spaces.md); Review, at its right, opens
 Knowledge on the oldest one, or a menu when several kinds wait. The user
@@ -62,6 +68,56 @@ validates or dismisses each proposal there; validating checks the
 proofs once more. Where git didn't answer in time (a busy machine), a
 proposal or a validation is told to try again later, never that the base
 branch or a proof is missing. Nothing else creates a brick.
+
+## Keep this
+
+The user tells any agent of the space to keep a fact, and its `keep_fact`
+makes it a brick at once: their request is the validation. The agent gives
+the fact, its subject and the words that ask for it. Nirux doesn't take its
+word for them: it finds them itself among the user's last 3 messages.
+
+**Typed by the user** takes two witnesses:
+
+- the conversation's transcript has the words in a message of the user's
+  (Claude Code marks the origin of each; Codex's `UserMessage`), outside
+  what Claude marks as pasted;
+- the terminal saw them typed (`TypedInput`): enough keys before the Enter
+  that sent the message, and no part of them in a text that came in one
+  piece, such as a paste or a line Nirux typed. A paste edited since still
+  gives itself away: it holds the asking phrase with the few letters before
+  or after it. The terminal keeps those texts and how many keys came, never
+  which, and in memory only.
+
+The words must also ask, by a phrase of six languages (`KeepPhrases`):
+"remember", "keep this", "retiens"…, or, to replace a brick, that it changed.
+"Fix the store page" asks to keep nothing, nor does "don't keep this".
+
+| What Nirux finds | What the fact becomes |
+| --- | --- |
+| typed by the user, and asking | a brick, on a `typed` proof |
+| sent, but nothing shows it was typed | a proposal, marked as asked for (10 wait at most, apart from the agents' own 3) |
+| the user's words, asking for nothing | an agent's own proposal |
+| none of the last 3 messages says it | refused |
+
+So a pasted, dropped or dictated text, a launch prompt, a Mission, a wake, a
+message from the iPhone or from a field of Nirux, and one typed before Nirux
+last started never make a brick without the user's yes; nor does a Codex
+thread Nirux can't tell from its subagents'. Antigravity has no tool of
+Nirux's yet.
+
+- One fact stands per subject of the space: another is refused with the
+  brick that stands, to pass in `replaces`. One the user retired stands
+  again only if they ask for it after that. The new one takes its scope. A
+  proposal that waited meanwhile can't be validated beside it.
+- A picture pasted, or a picture or PDF whose path the user wrote (20 MB at
+  most), is copied under `documents/` by its content's hash, and removed
+  with the last brick that names it.
+- What looks like a password or a key is refused.
+- No file brings a fact of the space: `memory_search` finds it, whole.
+- The agent's row says "Kept: …" with Undo for an hour, unless something
+  there waits for the user, or until the fact is undone, replaced or retired.
+- "It Changed…" in Knowledge asks the user how a fact of the space reads
+  now: a new brick, on a `written` proof, replaces it.
 
 ## Reaching agents
 
@@ -100,7 +156,7 @@ how many tasks it reached and in how many a correction followed.
 ## Files
 
 Under `<state dir>/projects/<space id>/knowledge/`, 0700/0600:
-`bricks/<id>.json` (immutable), `state.json` (checks, closing, suspicion,
+`bricks/<id>.json` (immutable), `documents/` (what the user gave with a fact), `state.json` (checks, closing, suspicion,
 confirmation, proposals), `served.json` (what the hook receiver hands out,
 absent when nothing is), `sessions/` (what each agent session got, 7 days),
 `uses.jsonl`, `flags.jsonl`, `codex/<task>.toml`. A session's record lives while hooks
@@ -150,7 +206,7 @@ brick, or one on hold, moves nothing.
 One place per space, over the columns: its row in the sidebar under Product
 and Board (with how many bricks wait for the user), ⌃⌘K, the Space menu, the
 palette, or Review on the Lead's row. The row shows where a Lead may propose
-bricks, or while some wait. Space Memory lists no brick.
+bricks, or while the space holds some. Space Memory lists no brick.
 
 - What waits for the user is on top: the proposals, then the piles, then
   what agents ran into and the retired bricks, both folded. A space with
@@ -165,8 +221,8 @@ bricks, or while some wait. Space Memory lists no brick.
   piles, by a click or Return; Esc goes back to them.
 - Search reads titles, sentences, paths and ids, and lists what it finds.
 
-**Deciding is the user's alone**, by a click or a key in the place; no tool of
-an agent's reaches it. V and X validate and dismiss the proposal selected, and
+**Deciding is the user's alone**, by a click or a key in the place, or by
+asking an agent to keep a fact; no tool of an agent's decides by itself. V and X validate and dismiss the proposal selected, and
 do nothing on a brick, while a decision is being written, or while the search
 field has the keyboard. "Still True" gives a brick on hold back to agents;
 "Retire Brick" closes one, and what rests on it goes on hold. Each decision

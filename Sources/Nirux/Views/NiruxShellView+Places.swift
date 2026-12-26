@@ -43,10 +43,10 @@ extension NiruxShellView {
 
     // MARK: Knowledge
 
-    /// Only a Lead proposes bricks: a space without one has its Knowledge
-    /// row while some still wait there.
+    /// Its Lead may propose bricks at any time; a space without one has its
+    /// Knowledge row while it holds some.
     func showsKnowledge(inSpace spaceID: String) -> Bool {
-        Self.spaceCanHaveLead(spaceID) && hasTeam(inSpace: spaceID) || waitingBrickCount(inSpace: spaceID) > 0
+        Self.spaceCanHaveLead(spaceID) && hasTeam(inSpace: spaceID) || holdsBricks(inSpace: spaceID)
     }
 
     /// The bricks of the space in front; with `id`, that one.

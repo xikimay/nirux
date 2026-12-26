@@ -108,11 +108,14 @@ extension NiruxShellView {
         switch decision {
         case .validate:
             if let brick = loaded.pending.first(where: { $0.id == id })?.brick {
-                guard let anchor = SpaceKnowledge.anchor(key: brick.scope.anchor) else {
-                    throw ProjectMemory.WriteError.failed("Its repository is unknown.")
+                let refusal = loaded.refusal(of: brick, now: now, macOS: SpaceKnowledge.macOS, for: .validation)
+                if case .alreadyAbout(_, let sentence)? = refusal {
+                    throw ProjectMemory.WriteError.failed("“\(sentence)” stands on this subject already: retire it first, or dismiss this one.")
                 }
-                if let problem = SpaceKnowledge.proofProblem(of: brick, anchor: anchor, now: now)
-                    ?? loaded.refusal(of: brick, now: now, macOS: SpaceKnowledge.macOS, validating: true).map(text(of:)) {
+                let anchor = SpaceKnowledge.anchor(key: brick.scope.anchor)
+                guard anchor != nil || brick.scope.isSpace else { throw ProjectMemory.WriteError.failed("Its repository is unknown.") }
+                if let problem = anchor.flatMap({ SpaceKnowledge.proofProblem(of: brick, anchor: $0, now: now) })
+                    ?? refusal.map(text(of:)) {
                     throw ProjectMemory.WriteError.failed(problem)
                 }
             }
@@ -127,11 +130,11 @@ extension NiruxShellView {
     }
 
     /// Saves what `change` makes of the space's bricks, on the knowledge
-    /// queue, serves it and shows it, `id` selected; a failure shows in a toast.
-    private func changeKnowledge(
+    /// queue, serves it and shows it, `id` selected.
+    func changeKnowledge(
         inSpace spaceID: String,
         _ change: @escaping @Sendable (KnowledgeStore.Loaded, TimeInterval) throws -> KnowledgeStore.Loaded,
-        selecting id: String? = nil, completion: @escaping @MainActor (Result<KnowledgeChange, any Error>) -> Void = { _ in }
+        selecting id: String? = nil, toastsFailure: Bool = true, completion: @escaping @MainActor (Result<KnowledgeChange, any Error>) -> Void = { _ in }
     ) {
         let serves = SpaceDefaultsStore.defaults(forSpace: spaceID).servesKnowledge
         Self.knowledgeQueue.async {
@@ -149,7 +152,10 @@ extension NiruxShellView {
             let waiting = SpaceKnowledge.waiting(spaceID: spaceID, serves: serves)
             DispatchQueue.main.async { @MainActor [weak self] in
                 self?.showWaitingBricks(waiting, inSpace: spaceID)
-                if case .failure(let error) = result { self?.showToast(error.localizedDescription, tone: .error) }
+                switch result {
+                case .success(let change): self?.dropKeptFacts(goneIn: change, ofSpace: spaceID)
+                case .failure(let error): if toastsFailure { self?.showToast(error.localizedDescription, tone: .error) }
+                }
                 completion(result)
                 // Closed and opened again meanwhile, the place is another view.
                 self?.readKnowledge(inSpace: spaceID, selecting: id)
@@ -275,9 +281,13 @@ extension NiruxShellView {
         case .exists(let status):
             return status == .open ? "This brick stands already: agents get it." : "This brick is \(status.title): \(status.reason ?? "")"
         case .replacesUnknown(let id): return "No brick \(id) in this space to replace."
+        case .replacesClosed(let id, let newer):
+            return "\(id) no longer stands" + (newer.map { ": \($0) replaced it. Pass that one." } ?? ". Leave replaces out.")
+        case .alreadyAbout(let id, let sentence):
+            return "\(id) stands on this subject already: “\(sentence)” Pass replaces: \(id) if the user says it changed, or name another subject."
         case .restsOnUnknown(let id): return "No brick \(id) in this space to rest on."
         case .restsOnNotServed(let id, let status): return "\(id) is \(status.title): a brick can rest only on bricks agents get."
-        case .tooManyPending: return "\(KnowledgeStore.maxPending) bricks wait for the user already: propose this one once they decide."
+        case .tooManyPending: return "Enough bricks wait for the user already: propose this one once they decide."
         case .full: return "This space has \(KnowledgeStore.maxBricks) bricks: replace one (replaces), or the user retires one first."
         case .readOnly(let reason): return reason
         }

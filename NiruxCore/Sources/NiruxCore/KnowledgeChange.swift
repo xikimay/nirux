@@ -9,6 +9,14 @@ public struct KnowledgeChange: Equatable, Sendable {
         self.before = before
         self.after = after
     }
+
+    /// The bricks it brought in, to stand or to wait for the user.
+    public var added: [KnowledgeBrick] {
+        after.ordered.map(\.brick).filter { leavesStanding($0.id) && (before.bricks[$0.id] == nil || before.state(of: $0.id).closedAt != nil) }
+            + after.state.proposals.map(\.brick).filter { brick in !before.state.proposals.contains { $0.id == brick.id } }
+    }
+
+    public func leavesStanding(_ id: String) -> Bool { after.bricks[id] != nil && after.state(of: id).closedAt == nil }
 }
 
 extension KnowledgeStore.Loaded {

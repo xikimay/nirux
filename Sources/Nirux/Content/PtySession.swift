@@ -1120,6 +1120,12 @@ final class PtySession: @unchecked Sendable {
     /// one Claude took in by itself (main queue).
     var onUserPrompt: ((TimeInterval) -> Void)?
 
+    /// Every key and paste up to now, those ghostty just wrote included.
+    var typedInput: TypedInput {
+        state.recordPendingTerminalInput()
+        return state.typedInput
+    }
+
     /// The transcript of the `claude` in front, as its hooks name it.
     var transcriptPath: String? { state.transcriptPrompts?.path }
 
@@ -1661,15 +1667,24 @@ private final class PtyState: @unchecked Sendable {
         return Int(byte) == fpathconf(ptyFd, _PC_VDISABLE) ? nil : byte
     }
 
+    /// What tells a message the user typed from any other (`KeepRequest`).
+    private(set) var typedInput = TypedInput(since: Date().timeIntervalSince1970)
+
     func noteTypedInput(_ data: Data, byNirux: Bool = false) {
         guard data != Self.redrawNudge else { return }
         let time = now
+        // A key Nirux presses in a menu is nobody's word.
+        if !byNirux || data.count > 1 { noteInput(data, at: time) }
         machine.noteKeystroke(now: time, keys: data, byNirux: byNirux)
         if data.count == 1, let byte = data.first, !byNirux, childPid > 0, byte == shellInterruptByte,
            tcgetpgrp(ptyFd) == childPid, foregroundProcess(snapshot: ProcessSnapshot()).map({ Shell.isShell($0.name) }) == true {
             shellInterruptAt = time.timeIntervalSince1970
         }
         hasTypedInput = true
+    }
+
+    private func noteInput(_ data: Data, at time: Date) {
+        typedInput.note(data, sends: AgentStatusMachine.sendsPrompt(data), at: time.timeIntervalSince1970)
     }
 
     private static let redrawNudge = Data([0x0C])
@@ -1683,7 +1698,8 @@ private final class PtyState: @unchecked Sendable {
     /// noted on the main queue like every other; arrows from a wheel scroll
     /// count as what may be at the prompt.
     func noteTerminalWrite(_ data: Data) {
-        guard PtySession.isUserText(data) || AgentStatusMachine.isUpDownArrows(data) || AgentStatusMachine.isPromptShortcut(data) else { return }
+        guard PtySession.isUserText(data) || data == TypedInput.pasteEnd || AgentStatusMachine.isUpDownArrows(data)
+                || AgentStatusMachine.isPromptShortcut(data) else { return }
         pendingTerminalInput.withLock { $0.append(data) }
         if Thread.isMainThread {
             recordPendingTerminalInput()
@@ -1700,6 +1716,8 @@ private final class PtyState: @unchecked Sendable {
             return writes
         }
         for data in writes {
+            noteInput(data, at: now)
+            if data == TypedInput.pasteEnd { continue }
             if PtySession.isUserText(data) || AgentStatusMachine.isPromptShortcut(data) {
                 machine.noteKeystroke(now: now, keys: data)
             } else {
@@ -1723,6 +1741,7 @@ private final class PtyState: @unchecked Sendable {
 
     func markPtyStarted() {
         machine.reset()
+        typedInput = TypedInput(since: now.timeIntervalSince1970)
         noteSaid(nil)
         lifeSigns = AgentLifeSigns()
         transcriptPrompts = nil

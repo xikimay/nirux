@@ -11,6 +11,7 @@ extension NiruxShellView {
     typealias LeadAnswer = @MainActor (_ text: String, _ isError: Bool) -> Void
 
     func handleLeadRequest(_ request: LeadChannel.Request, answer: @escaping LeadAnswer) {
+        if request.tool == KeepFactTool.name { return keepFact(request, answer: answer) }
         if let caller = workspaces.first(where: { $0.id == request.workspaceID && !$0.isLead && !$0.isClosing }),
            caller.columns.contains(where: { $0.agentUUID == request.agentUUID }) {
             return handleTaskRequest(request, from: caller, answer: answer)

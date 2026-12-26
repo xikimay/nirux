@@ -9,8 +9,10 @@ public struct KnowledgeStore: Sendable {
     public static let folderName = "knowledge"
     /// Bricks not closed, at most: the user validates each.
     public static let maxBricks = 20
-    /// Proposals waiting for the user, at most.
+    /// Proposals waiting for the user, at most: of the agents' own, and of
+    /// what they say the user asked for.
     public static let maxPending = 3
+    public static let maxRequested = 10
     /// Decided proposals are kept this long, the newest `maxDecided`.
     public static let decidedLifetime: TimeInterval = 90 * 86_400
     public static let maxDecided = 100
@@ -59,6 +61,8 @@ public struct KnowledgeStore: Sendable {
             /// Bricks a proof of which failed the last check.
             public var broken: [String] = []
             public var proposed: [String] = []
+            /// How many stand.
+            public var standing = 0
 
             public init() {}
         }
@@ -69,6 +73,7 @@ public struct KnowledgeStore: Sendable {
             var waiting = Waiting()
             waiting.broken = ordered.map(\.id).filter { state(of: $0).failedAt != nil && state(of: $0).closedAt == nil }
             waiting.proposed = pending.map(\.id)
+            waiting.standing = standing
             return waiting
         }
 
@@ -104,10 +109,9 @@ public struct KnowledgeStore: Sendable {
     /// Each `bricks/<id>.json` whose content is that id: a file changed by
     /// hand is no longer the brick it was named after.
     private func readBricks() -> [String: KnowledgeBrick] {
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: bricksFolder.path) else { return [:] }
         var bricks: [String: KnowledgeBrick] = [:]
         let decoder = JSONDecoder()
-        for name in names.sorted().prefix(Self.maxBrickFiles) where name.hasSuffix(".json") {
+        for name in Self.names(in: bricksFolder).sorted().prefix(Self.maxBrickFiles) where name.hasSuffix(".json") {
             let id = String(name.dropLast(5))
             guard let data = RegularFileRead.read(bricksFolder.appendingPathComponent(name), maxBytes: Self.maxBrickBytes).contents,
                   let brick = try? decoder.decode(KnowledgeBrick.self, from: data),
@@ -127,8 +131,11 @@ public struct KnowledgeStore: Sendable {
         }
         let dropped = Set(recent.filter { !$0.isPending }.sorted { ($0.decidedAt ?? 0) > ($1.decidedAt ?? 0) }
             .dropFirst(Self.maxDecided).map(\.id))
-        state.proposals = recent.filter { !dropped.contains($0.id) }
+        let kept = recent.filter { !dropped.contains($0.id) }
+        let documents = KnowledgeBrick.documents(of: state.proposals.map(\.brick)).subtracting(KnowledgeBrick.documents(of: kept.map(\.brick)))
+        state.proposals = kept
         try Self.writePrivately(try Self.encoded(state), to: stateURL)
+        if !documents.isEmpty { removeDocuments(documents.subtracting(KnowledgeBrick.documents(of: readBricks().values))) }
     }
 
     /// Writes what changed since `before`, the bricks' files ahead of the
@@ -143,6 +150,7 @@ public struct KnowledgeStore: Sendable {
             for brick in takenBack.values { _ = try? add(brick) }
             throw error
         }
+        removeDocuments(before.documents.subtracting(loaded.documents))
     }
 
     /// Writes `brick`'s file once; one already there with the same content
@@ -192,8 +200,7 @@ public struct KnowledgeStore: Sendable {
     /// Session files untouched for `days` go: a session that old is over.
     public func removeSessions(olderThan days: Double, now: TimeInterval) {
         let folder = sessionsFolder
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return }
-        for name in names where name.hasSuffix(".json") {
+        for name in Self.names(in: folder) where name.hasSuffix(".json") {
             let path = folder.appendingPathComponent(name).path
             var info = stat()
             guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
@@ -208,6 +215,8 @@ public struct KnowledgeStore: Sendable {
         return try encoder.encode(value)
     }
 
+    static func names(in folder: URL) -> [String] { (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] }
+
     /// Replaces `url` atomically with a 0600 file, its folders made 0700.
     public static func writePrivately(_ data: Data, to url: URL) throws {
         let folder = url.deletingLastPathComponent()
@@ -219,7 +228,19 @@ public struct KnowledgeStore: Sendable {
 // MARK: - Changes
 
 extension KnowledgeStore.Loaded {
-    /// Why `brick` can't be proposed now, or nil.
+    /// How a brick comes in.
+    public enum Step: Sendable {
+        /// An agent's own idea.
+        case proposal
+        /// An agent says the user asked for it, and nothing proves it.
+        case request
+        /// The user validates the proposal that waits.
+        case validation
+        /// The user asked for it, or wrote it: nothing waits.
+        case keeping
+    }
+
+    /// Why `brick` can't come in now, or nil.
     public enum Refusal: Equatable, Sendable {
         case invalid(String)
         case alreadyPending(since: TimeInterval)
@@ -227,6 +248,10 @@ extension KnowledgeStore.Loaded {
         /// The same brick exists, in this state.
         case exists(BrickStatus)
         case replacesUnknown(String)
+        /// It no longer stands: the one that took its place, if any.
+        case replacesClosed(String, by: String?)
+        /// One stands on the same subject, which `brick` doesn't replace.
+        case alreadyAbout(String, sentence: String)
         /// A brick it rests on that the space doesn't hold, or doesn't serve.
         case restsOnUnknown(String)
         case restsOnNotServed(String, BrickStatus)
@@ -235,28 +260,47 @@ extension KnowledgeStore.Loaded {
         case readOnly(String)
     }
 
-    /// `validating`: the proposal itself waits; the checks a validation
-    /// needs (the space's room, the brick it replaces) still apply.
-    public func refusal(of brick: KnowledgeBrick, now: TimeInterval, macOS: Int, validating: Bool = false) -> Refusal? {
+    /// `askedAt`: when the user asked for it, if not now.
+    public func refusal(
+        of brick: KnowledgeBrick, now: TimeInterval, macOS: Int, for step: Step = .proposal, askedAt: TimeInterval? = nil
+    ) -> Refusal? {
         if let reason = readOnlyReason { return .readOnly(reason) }
         if let problem = brick.problem { return .invalid(problem) }
+        if step != .validation, brick.words.contains(where: KnowledgeText.looksSecret) { return .invalid(KnowledgeBrick.secretProblem) }
         let id = brick.id
-        if let status = status(of: id, now: now, macOS: macOS) { return .exists(status) }
-        if !validating, let same = state.proposals.first(where: { $0.id == id }) {
+        // Asked for again since it closed, a brick reopens.
+        let isAskedAgain = step == .keeping && state(of: id).closedAt.map { askedAt ?? now > $0 } == true
+        if let status = status(of: id, now: now, macOS: macOS), !isAskedAgain { return .exists(status) }
+        if step != .validation, let same = state.proposals.first(where: { $0.id == id }) {
             if let dismissed = same.dismissedAt { return .dismissed(at: dismissed) }
             if same.isPending { return .alreadyPending(since: same.proposedAt) }
         }
-        if let replaced = brick.replaces, bricks[replaced] == nil { return .replacesUnknown(replaced) }
+        if let replaced = brick.replaces {
+            guard bricks[replaced] != nil else { return .replacesUnknown(replaced) }
+            if step == .request || step == .keeping, state(of: replaced).closedAt != nil {
+                return .replacesClosed(replaced, by: state(of: replaced).replacedBy)
+            }
+        }
+        if step != .proposal, brick.scope.isSpace || step != .validation, let other = ordered.first(where: {
+            $0.id != brick.replaces && $0.brick.scope == brick.scope && state(of: $0.id).closedAt == nil
+                && $0.brick.subject.compare(brick.subject, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+        }) { return .alreadyAbout(other.id, sentence: other.brick.sentence) }
         for base in brick.restsOn ?? [] {
             guard let status = status(of: base, now: now, macOS: macOS) else { return .restsOnUnknown(base) }
             guard status.isServed else { return .restsOnNotServed(base, status) }
         }
-        let others = pending.filter { $0.id != id }.count
-        guard validating || others < KnowledgeStore.maxPending else { return .tooManyPending }
-        // A replacement takes its brick's place; at validation, the others
-        // waiting still count, so validating them all stays within room.
+        let others = pending.filter { $0.id != id }
+        let requested = others.filter { $0.isRequested == true }.count
+        switch step {
+        case .proposal where others.count - requested >= KnowledgeStore.maxPending: return .tooManyPending
+        case .request where requested >= KnowledgeStore.maxRequested: return .tooManyPending
+        default: break
+        }
+        // A replacement takes its brick's place. What waits counts only
+        // for what would wait too: the user's own choice comes first.
         let freed = brick.replaces.map { state(of: $0).closedAt == nil } == true ? 1 : 0
-        guard standing - freed + others < KnowledgeStore.maxBricks else { return .full }
+        let waits = step == .proposal || step == .request
+        guard standing - freed + (waits ? others.count : 0) < KnowledgeStore.maxBricks else { return .full }
         return nil
     }
 
@@ -265,15 +309,26 @@ extension KnowledgeStore.Loaded {
     public mutating func validate(_ id: String, now: TimeInterval) -> KnowledgeBrick? {
         guard let index = state.proposals.firstIndex(where: { $0.id == id && $0.isPending }) else { return nil }
         state.proposals[index].validatedAt = now
-        var brick = state.proposals[index].brick
+        return keep(state.proposals[index].brick, now: now)
+    }
+
+    /// Makes `brick` stand, in the place of the one it replaces.
+    @discardableResult
+    public mutating func keep(_ brick: KnowledgeBrick, now: TimeInterval) -> KnowledgeBrick {
+        let id = brick.id
+        var brick = brick
         brick.validatedAt = now
         bricks[id] = brick
+        if state.bricks[id]?.closedAt != nil {
+            state.bricks[id] = BrickState()
+            state.bricks[id]?.reconfirmedAt = now
+        }
         state.bricks[id] = state.bricks[id] ?? BrickState()
         if let replaced = brick.replaces, bricks[replaced] != nil {
             var old = state(of: replaced)
             if old.closedAt == nil {
                 old.closedAt = now
-                old.closedBecause = "Replaced by a brick you validated."
+                old.closedBecause = "Replaced by a newer brick."
             }
             // A brick two proposals replaced keeps the first.
             if old.replacedBy == nil { old.replacedBy = id }
