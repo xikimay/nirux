@@ -434,7 +434,7 @@ final class SidebarView: NSView {
 
     let header = SidebarHeader()
     /// Over the rows, at the end of the list the open row went past.
-    let wayBackButton = NiruxButton(title: "", kind: .floating, focusable: true)
+    let wayBackButton = SidebarCapsuleButton(title: "", kind: .floating, focusable: true)
     /// Scrollable container for the cards.
     let contentScrollView = SidebarScrollView()
     var listFrame: NSRect {

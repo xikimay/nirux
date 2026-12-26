@@ -14,7 +14,7 @@ final class SidebarHeader: NSView {
     private var available = NSRect.zero
 
     let spaceButton = NiruxButton(title: "", kind: .quiet)
-    let requestButton = NiruxButton(title: "", kind: .quiet, size: .small, focusable: true)
+    let requestButton = SidebarCapsuleButton(title: "", kind: .quiet, size: .small, focusable: true)
     let list = NSScrollView()
     private let rows = FlippedView()
     private let mark = NSImageView()
@@ -179,6 +179,11 @@ final class SidebarHeader: NSView {
         }
         if let focused { window?.makeFirstResponder(rows.subviews.first { $0.identifier == focused } ?? requestButton) }
     }
+}
+
+/// Tab reaches it whatever Full Keyboard Access says, as the sidebar's other buttons.
+final class SidebarCapsuleButton: NiruxKeyButton {
+    override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
 }
 
 final class SidebarButton: NSButton {

@@ -72,7 +72,7 @@ private enum PlanColumns {
 private final class AgentLimitsView: NSStackView {
     private(set) var standing: PlanStanding
     private let main = UsageLayout.column(spacing: Theme.Space.xs)
-    private let button = UsageButton(title: "", kind: .quiet, focusable: true)
+    private let button = NiruxKeyButton(title: "", kind: .quiet, focusable: true)
     private let chevron = NSImageView()
     private var expanded = false
     var onResize: (() -> Void)?

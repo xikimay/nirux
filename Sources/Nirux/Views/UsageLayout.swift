@@ -58,13 +58,6 @@ enum UsageLayout {
     }
 }
 
-final class UsageButton: NiruxButton {
-    override func keyDown(with event: NSEvent) {
-        guard event.pressesControl else { return super.keyDown(with: event) }
-        if !event.isARepeat { performClick(nil) }
-    }
-}
-
 final class UsageDocumentView: NSView {
     override var isFlipped: Bool { true }
 

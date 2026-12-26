@@ -66,7 +66,8 @@ final class SidebarHeaderTests: XCTestCase {
         sidebar.finishWorkspaceDrag()
         XCTAssertFalse(button.isHidden)
 
-        XCTAssertTrue(button.accessibilityPerformPress())
+        XCTAssertTrue(button.canBecomeKeyView)
+        button.keyDown(with: try BoardStagesClicks.key("\r", 36))
         XCTAssertTrue(sidebar.visibleList.contains(row))
         XCTAssertTrue(button.isHidden)
         var renamed = 0
@@ -119,6 +120,24 @@ final class SidebarHeaderTests: XCTestCase {
         XCTAssertTrue(header.list.isHidden)
         XCTAssertTrue(header.requestButton.isHidden)
         XCTAssertEqual(sidebar.contentDocumentView.convert(row, to: sidebar), place)
+    }
+
+    func testReturnListsTheRequestsAndEscapeComesBack() throws {
+        let (sidebar, window) = sidebar(open: 0)
+        defer { window.close() }
+        let header = sidebar.header
+        header.show([RequestCardViewTests.request(.dialog(question: "Which one?", more: 0), task: "a")])
+        XCTAssertTrue(header.requestButton.canBecomeKeyView)
+        XCTAssertTrue(window.makeFirstResponder(header.requestButton))
+        for _ in 0..<2 {
+            header.requestButton.keyDown(with: try BoardStagesClicks.key("\r", 36))
+            XCTAssertFalse(header.list.isHidden)
+            let first = try XCTUnwrap(header.list.documentView?.subviews.first)
+            XCTAssertIdentical(window.firstResponder, first)
+            first.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+            XCTAssertTrue(header.list.isHidden)
+            XCTAssertIdentical(window.firstResponder, header.requestButton)
+        }
     }
 
     func testTheSpaceSaysWhatItSpentAndLeavesTheRequestsTheirRoom() throws {

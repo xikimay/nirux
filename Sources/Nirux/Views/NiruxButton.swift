@@ -264,6 +264,14 @@ class NiruxButton: NSButton {
     }
 }
 
+/// Return presses it too: for a place where no default button takes Return.
+class NiruxKeyButton: NiruxButton {
+    override func keyDown(with event: NSEvent) {
+        guard event.pressesControl else { return super.keyDown(with: event) }
+        if !event.isARepeat { performClick(nil) }
+    }
+}
+
 /// Tells its button when it highlights (AppKit highlights the cell, not the
 /// control, during a press, a `performClick` or a key equivalent), and draws
 /// the button's own title: AppKit would recolour a disabled one.
