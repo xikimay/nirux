@@ -67,7 +67,7 @@ extension SidebarView {
         let sleepers = agents.filter { info in
             guard info.character != nil else { return false }
             let summary = info.rowSummary
-            return info.characterState(summary: summary) == .asleep && SidebarCardLayout.isQuiet(info, summary: summary)
+            return info.characterState(summary: summary) == .asleep && SidebarCardLayout.isQuiet(info, summary: summary, now: wallClock())
         }
         return sleepers.count > 1 ? sleepers : []
     }

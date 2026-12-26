@@ -1688,7 +1688,7 @@ final class LeadToolsFlowTests: XCTestCase {
                 $0.pullRequests[pullRequest.url] = PRFollowUp.Entry(stop: PRFollowUp.Stop(kind: .ci, cause: .rounds, head: "abc", at: now))
             }
             XCTAssertNotNil(shell.followUpRow(of: task), "its stop still shows past its budget")
-            XCTAssertNotNil(budgetOffer(of: task, in: shell))
+            XCTAssertEqual(budgetChoices(of: task, in: shell)?.isEmpty, false)
 
             // Continue, through the sidebar's callback: no warning, no pause,
             // no choice, for the 7 days a budget reads; saved with the task.
@@ -1699,7 +1699,7 @@ final class LeadToolsFlowTests: XCTestCase {
             XCTAssertFalse(listedAfterContinue.contains("week budget"), "the user let it go on")
             let continued = try XCTUnwrap(shell.sidebar.lastInfos.first { $0.id == task.id })
             XCTAssertEqual(continued.usage?.isOverBudget, false)
-            XCTAssertNil(budgetOffer(of: task, in: shell))
+            XCTAssertEqual(budgetChoices(of: task, in: shell), [])
             task.budgetPassedAt = passedAt - WorkspaceState.budgetPassLifetime
             XCTAssertTrue(shell.isOverBudget(task), "its 7 days rolled over")
             task.budgetPassedAt = passedAt
@@ -1735,14 +1735,14 @@ final class LeadToolsFlowTests: XCTestCase {
             harness.waitUntil("its Claude worker") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
             harness.waitUntil("Fresh start at rest") {
                 shell.updateSidebar()
-                return budgetOffer(of: task, in: shell)?.choices == BudgetChoice.allCases
+                return budgetChoices(of: task, in: shell) == BudgetChoice.allCases
             }
 
             harness.restartedAgent = fresh.command()
             shell.takeBudgetChoice(.freshStart, workspaceID: task.id)
             harness.waitUntil("the new conversation") { task.budgetPassedAt != nil }
             XCTAssertEqual(harness.terminalRestarts.count, 1)
-            XCTAssertNil(budgetOffer(of: task, in: shell))
+            XCTAssertEqual(budgetChoices(of: task, in: shell), [])
 
             // Mid-turn, past its budget again.
             task.budgetPassedAt = nil
@@ -1757,7 +1757,7 @@ final class LeadToolsFlowTests: XCTestCase {
             }
             harness.waitUntil("no Fresh start mid-turn") {
                 shell.updateSidebar()
-                return budgetOffer(of: task, in: shell)?.choices == [.keepGoing, .close]
+                return budgetChoices(of: task, in: shell) == [.keepGoing, .close]
             }
             shell.takeBudgetChoice(.freshStart, workspaceID: task.id)
             XCTAssertEqual(shell.toast?.message, "“Check export” is working or asking: Fresh start waits until it rests.")
@@ -1856,10 +1856,8 @@ final class LeadToolsFlowTests: XCTestCase {
         }
     }
 
-    @MainActor private func budgetOffer(of task: WorkspaceState, in shell: NiruxShellView) -> SidebarBudgetOffer? {
-        shell.sidebar.lastInfos.first { $0.id == task.id }?.cardActions.lazy.compactMap {
-            if case .budget(let offer) = $0 { offer } else { nil }
-        }.first
+    @MainActor private func budgetChoices(of task: WorkspaceState, in shell: NiruxShellView) -> [BudgetChoice]? {
+        shell.sidebar.lastInfos.first { $0.id == task.id }?.budgetChoices
     }
 
     func testDailyPassRequiresAPullRequestReadForTheCurrentCheckout() throws {

@@ -440,7 +440,7 @@ final class AgentWakeMotionTests: XCTestCase {
 
     /// A held wake asks in amber, as only the user lets it go; one that
     /// waits for its prompt, or for Claude, stays grey. Past the day's wakes
-    /// Continue is under its row, and Wake Now where Claude is closed.
+    /// its row offers Continue, and Wake Now where Claude is closed.
     func testAHeldWakeAsksAndAWaitingOneStaysGrey() {
         for (hold, line) in [(AgentWake.Hold.overBudget, "Needs you · over budget"), (.dailyCap, "Needs you · \(AgentWake.dailyCap) wakes today")] {
             let held = row("kept", index: 0, wake: .held(hold))
@@ -448,15 +448,14 @@ final class AgentWakeMotionTests: XCTestCase {
             XCTAssertEqual(held.rowSummary.mark, .needsYou)
             XCTAssertEqual(held.characterState, .asking)
         }
-        XCTAssertEqual(row("kept", index: 0, wake: .held(.dailyCap)).cardActions, [.wake(.pastDailyCap)])
-        XCTAssertEqual(row("kept", index: 0, wake: .held(.overBudget)).cardActions, [], "its budget's Continue, with its usage")
+        XCTAssertEqual(row("kept", index: 0, wake: .held(.dailyCap)).choices.map(\.title), [SidebarWakeOffer.pastDailyCap.button])
+        XCTAssertEqual(row("kept", index: 0, wake: .held(.overBudget)).choices, [], "its budget's Continue, with its usage")
         let waits = row("kept", index: 0, wake: .waking)
         XCTAssertEqual(waits.rowSummary.status, SidebarStatusLine(text: "Wake waits · prompt busy", tone: .neutral))
-        XCTAssertEqual(waits.cardActions, [])
+        XCTAssertEqual(waits.choices, [])
         let closed = row("kept", index: 0, wake: .closed(.claude))
         XCTAssertEqual(closed.rowSummary.status, SidebarStatusLine(text: "Wake is due · Claude is closed", tone: .neutral))
-        XCTAssertEqual(closed.cardActions, [.wake(.closed(.claude))])
-        XCTAssertEqual(SidebarWakeOffer.closed(.claude).button, NiruxShellView.wakeNowTitle)
+        XCTAssertEqual(closed.choices.map(\.title), [NiruxShellView.wakeNowTitle])
     }
 
     /// A kept agent at rest with no wake noted says so once its line is
@@ -514,8 +513,8 @@ final class AgentWakeMotionTests: XCTestCase {
         XCTAssertEqual(asked.characterState, .asking)
         XCTAssertEqual(asked.rowSummary.focusColumn, 0, "its row opens the column that asked")
         XCTAssertEqual(row("kept", index: 0, paused: true, choosesMode: true).rowSummary.status.text,
-                       "Paused · Claude Code asks before it starts · Resume", "only its Resume, which asks its launch mode, starts it")
-        XCTAssertEqual(row("task", index: 0, kept: false, paused: true, asked: "Shall I renew it?").rowSummary.status.text, "Paused · Resume")
+                       "Paused · Claude Code asks before it starts", "only its Resume, which asks its launch mode, starts it")
+        XCTAssertEqual(row("task", index: 0, kept: false, paused: true, asked: "Shall I renew it?").rowSummary.status.text, "Paused")
         XCTAssertEqual(
             row("kept", index: 0, works: true, paused: true, asked: "Shall I renew it?").rowSummary.status.text, "Needs you · Shall I renew it?",
             "ranked with a live question"

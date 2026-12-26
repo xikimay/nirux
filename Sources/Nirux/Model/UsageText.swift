@@ -104,11 +104,6 @@ extension ContextOffer {
         case .cold: "Cache expired: \(UsageText.tokens(contextTokens)) to write again"
         }
     }
-
-    static let toolTip = """
-        Compact: Claude sums up this conversation and goes on from the summary.
-        Fresh start: a new conversation, handed the task's request, progress and next step.
-        """
 }
 
 extension ContextOffer.Choice {
@@ -116,6 +111,14 @@ extension ContextOffer.Choice {
         switch self {
         case .compact: "Compact"
         case .freshStart: "Fresh start"
+        }
+    }
+
+    /// What it does, under its title in a menu.
+    var detail: String {
+        switch self {
+        case .compact: "Claude sums up this conversation and goes on from there"
+        case .freshStart: "A new conversation, handed the request, progress and next step"
         }
     }
 

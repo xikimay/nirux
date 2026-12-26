@@ -79,31 +79,26 @@ final class QuotaHandoffTests: XCTestCase {
         XCTAssertEqual(caption(row(near, .now)), "Claude stops ≈ 14:20")
     }
 
-    /// Its button fits the narrowest row, arms for what it does, and a
-    /// click counts only for that.
-    func testTheRowDrawsItsButtonAndTakesItsClick() throws {
+    /// Its row says why, and the button at its right what it does, or opens the menu that has the room to say it.
+    func testTheRowOffersTheHandoff() throws {
         let full = try XCTUnwrap(handoff(.claude, .init(.claude, used: 100), .init(.codex, used: 10)))
-        for step in [SidebarHandoffOffer.Step.now, .background, .atTurnEnd, .afterDraft, .queued, .queuedOnDraft, .retry, .lead] {
-            let offer = SidebarHandoffOffer(workspaceID: "ws", handoff: full, step: step)
-            let result = SidebarHandoffBlockRenderer(
-                offer: offer, title: "Fix the parser", workspaceIndex: 0, x: 30, width: 200, top: 100, now: Date(timeIntervalSince1970: now)
-            ).render()
-            let button = try XCTUnwrap(result.buttons[SidebarHoverTarget.handoffButtonKey(offer: offer)])
-            XCTAssertLessThanOrEqual(button.fittingWidth, 200, "“\(offer.button)” is cut")
-            XCTAssertGreaterThanOrEqual(button.frame.minX, 30)
-            let height = SidebarExpandedMetrics.height(of: .handoff(offer), width: 200)
-            XCTAssertEqual(button.frame.minY, 100 - height, accuracy: 0.5)
+        func row(_ step: SidebarHandoffOffer.Step) -> WorkspaceInfo {
+            var info = WorkspaceInfo(
+                id: "ws", index: 0, title: "Fix the parser", profileID: WorkspaceProfile.defaultID, isInactive: false,
+                columnCount: 0, focusedColumn: 0, gitBranch: nil, notification: nil, isActive: false, columns: [], prInfo: nil,
+                diffStats: nil, purpose: nil, nextStep: nil, blocker: nil, phase: .active, lastSummary: nil, lastActivityAt: nil
+            )
+            info.handoff = SidebarHandoffOffer(workspaceID: "ws", handoff: full, step: step)
+            return info
         }
-        func region(_ step: SidebarHandoffOffer.Step, index: Int = 0) -> SidebarHitRegion {
-            .handoffOffer(workspaceIndex: index, offer: SidebarHandoffOffer(workspaceID: "ws", handoff: full, step: step))
+        func corner(_ step: SidebarHandoffOffer.Step) -> SidebarCardLayout.Corner? {
+            SidebarCardLayout(workspace: row(step), sidebarWidth: 260, now: Date()).corner
         }
-        func click(_ released: SidebarHitRegion) -> Int? {
-            SidebarView.handoffClick(SidebarButtonClick(
-                pressed: region(.now), released: released, clickCount: 1, armedAtPress: true, armedAtRelease: true
-            ))?.workspaceIndex
-        }
-        XCTAssertEqual(click(region(.now, index: 2)), 2, "wherever its row moved")
-        XCTAssertNil(click(region(.queued)), "its button became Cancel meanwhile")
+        XCTAssertEqual(corner(.queued)?.title, "Cancel")
+        XCTAssertEqual(corner(.queued)?.action, .handoff(.queued, to: .codex))
+        XCTAssertEqual(corner(.atTurnEnd)?.title, "Choose…")
+        XCTAssertEqual(row(.atTurnEnd).choices.map(\.title), ["Continue with Codex at turn end"])
+        XCTAssertEqual(row(.retry).offers(now: Date()).first?.reason, "Codex didn’t start")
     }
 
     func testAQueuedHandoffWaitsStartsOrGivesWay() {

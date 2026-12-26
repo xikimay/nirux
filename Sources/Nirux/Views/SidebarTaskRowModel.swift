@@ -20,27 +20,20 @@ struct SidebarStatusLine: Hashable {
     enum Action: Hashable {
         /// The Mission question popover.
         case missionQuestion(columnIndex: Int)
-        /// "Clean up" a merged pull request's worktree.
-        case cleanUp
-        /// "Resume" a restored agent here, without switching rows.
-        case resume(columnIndex: Int, columnID: UUID)
-        /// "See changes": the task's whole diff in the editor.
-        case seeChanges
         case pasteCloudAnswer(CloudAnswerLink)
     }
 
     let text: String
     let tone: Tone
     var action: Action?
-    /// The end of `text` that is the link ("Clean up"); nil: all of it.
+    /// The end of `text` that is the link ("Paste it"); nil: all of it.
     var linkText: String?
     /// The end of `text` its tone doesn't colour: a failed pull request's number.
     var greyEnd: String?
     /// What the line can't hold, for its tooltip.
     var detail: String?
 
-    /// The line without its link ("Done", not "Done · See changes"), where
-    /// nothing can be pressed.
+    /// The line without its link, where nothing can be pressed.
     var words: String {
         guard let linkText, text.hasSuffix(" · " + linkText) else { return text }
         return String(text.dropLast(" · ".count + linkText.count))
@@ -105,10 +98,10 @@ struct SidebarRowSummary: Hashable {
     /// How many lines the sentence may take before "…": what stops a task,
     /// and an agent that may be going in circles, is read; the open row says
     /// it whole.
-    func lineLimit(isOpen: Bool) -> Int {
+    func lineLimit(isOpen: Bool, needsChoice: Bool) -> Int {
         if isOpen { return 10 }
-        if [.needsYou, .error, .blocked, .asking].contains(mark) || saysWake || focusColumn != nil || status.linkText != nil { return 3 }
-        return 1
+        let isRead = [.needsYou, .error, .blocked, .asking, .merged].contains(mark) || saysWake || focusColumn != nil || status.linkText != nil
+        return isRead || needsChoice ? 3 : 1
     }
 
     /// The row's sentence. `status.text` stays what it says where no block follows (the catch-up card, a tooltip).
@@ -175,6 +168,10 @@ extension WorkspaceInfo {
         }
         if case .broken(let broken, let sentence)? = step {
             var summary = row(.error, sentence, .error)
+            if case .stoppedOnError(_, _, _, let resume)? = broken.stuck {
+                let end = resume.status.map { " · " + $0 }
+                summary = row(.error, SidebarStatusLine(text: "Stopped · API error" + (end ?? ""), tone: .error, greyEnd: end))
+            }
             summary.focusColumn = broken.index
             return summary
         }
@@ -211,10 +208,15 @@ extension WorkspaceInfo {
                 isPlanStep: step != nil
             )
         }
+        if let held = columns.first(where: { $0.waitingMessages != nil }), let waiting = held.waitingMessages {
+            var summary = row(.blocked, waiting.line, .neutral)
+            summary.focusColumn = held.index
+            return summary
+        }
         if let prInfo, let problem = prInfo.problem {
             let flaky = prInfo.mergeable != "CONFLICTING" && ciFlakyReason != nil ? " · likely flaky" : ""
             let end = prInfo.sentenceEnd + flaky
-            return row(.error, SidebarStatusLine(text: Self.sentence(problem) + end, tone: .error, greyEnd: end))
+            return row(.error, SidebarStatusLine(text: problem.capitalizedFirst + end, tone: .error, greyEnd: end))
         }
         if case .answered(let answered)? = step {
             return row(.asking, SidebarWorkspaceCardRenderer.answeredText(answered), .neutral)
@@ -230,10 +232,8 @@ extension WorkspaceInfo {
         // so a pull request says more, unless its Resume asks something
         // first. A kept agent still at rest (it asked the user, its cut turn
         // waits, or it can't start here) shows as it did.
-        if let paused = columns.first(where: { $0.deferredAgent.map { $0.choosesMode || (!isResident && pullRequest == nil) } == true }),
-           let agent = paused.deferredAgent {
-            let words = agent.choosesMode ? "Paused · \(agent.agent.productName) asks before it starts · Resume" : "Paused · Resume"
-            return row(.idle, words, .neutral, .resume(columnIndex: paused.index, columnID: agent.columnID), linkText: "Resume")
+        if let agent = columns.lazy.compactMap(\.deferredAgent).first(where: { $0.choosesMode || (!isResident && pullRequest == nil) }) {
+            return row(.idle, agent.choosesMode ? "Paused · " + agent.modeQuestion : "Paused", .neutral)
         }
         if let blocker = blockerText {
             return row(.blocked, "Blocked · \(blocker)", .neutral)
@@ -267,8 +267,7 @@ extension WorkspaceInfo {
         }
         if columns.contains(where: { $0.attention == .finished }) {
             if let turnStatusLine { return row(.finished, "Done · " + turnStatusLine, .neutral) }
-            guard gitBranch != nil else { return row(.idle, "Done", .neutral) }
-            return row(.idle, "Done · See changes", .neutral, .seeChanges, linkText: "See changes")
+            return row(.idle, "Done", .neutral)
         }
         // Its work over, what it still holds.
         if let workLeft { return row(.idle, workLeft, .neutral) }
@@ -318,7 +317,7 @@ extension WorkspaceInfo {
             return .needsYou(waiting, words: Self.needsYouDetail(waiting), isHandedOff: false)
         }
         if let broken = columns.first(where: { $0.attention == .error }), let headline = broken.attentionSummary?.headline {
-            return .broken(broken, sentence: Self.sentence(headline))
+            return .broken(broken, sentence: headline.capitalizedFirst)
         }
         let question = Self.questionColumn(in: columns)
         if let asking = question, let pending = asking.missionQuestion, !pending.isAnswered {
@@ -351,6 +350,7 @@ extension WorkspaceInfo {
            let text = AgentText.clean(approval.text, maxLength: 300) {
             return text
         }
+        if let stuck = column.stuck, case .waitsOnStartup = stuck { return stuck.headline }
         let label = column.attentionLabel
         if let detail = column.attentionSummary?.detail, !detail.isEmpty, label != "plan" { return detail }
         switch label {
@@ -359,11 +359,6 @@ extension WorkspaceInfo {
         case "permission": return "permission"
         default: return "a reply"
         }
-    }
-
-    /// "stopped on an API error" → "Stopped on an API error".
-    private static func sentence(_ text: String) -> String {
-        text.prefix(1).uppercased() + text.dropFirst()
     }
 
     /// An open or merged pull request's line; nil for a closed one. "Ready
@@ -377,15 +372,8 @@ extension WorkspaceInfo {
         }
         switch pullRequest.state {
         case .merged:
-            var (mark, status) = line(.merged, "Merged")
-            switch mergedCleanup {
-            case .available?:
-                let words = [status.text, shipping?.words, "Clean up"].compactMap { $0 }.joined(separator: " · ")
-                status = SidebarStatusLine(text: words, tone: .neutral, action: .cleanUp, linkText: "Clean up")
-            case .inProgress?: status = SidebarStatusLine(text: "Merged · cleaning up…", tone: .neutral)
-            case nil: status = SidebarStatusLine(text: [status.text, shipping?.words].compactMap { $0 }.joined(separator: " · "), tone: .neutral)
-            }
-            return (mark, status)
+            let words = ["Merged" + pullRequest.sentenceEnd, shipping?.words].compactMap(\.self).joined(separator: " · ")
+            return (.merged, SidebarStatusLine(text: mergedCleanup == .inProgress ? "Merged · cleaning up…" : words, tone: .neutral))
         case .open:
             if pullRequest.ciStatus == "PENDING" { return line(.checksRunning, "Checks running") }
             if pullRequest.isDraft { return line(.idle, "Draft") }
@@ -421,6 +409,13 @@ extension PRInfo {
         if reviewDecision == "CHANGES_REQUESTED" { return .changesRequested }
         if hasFeedback { return .feedback }
         return reviewDecision == "REVIEW_REQUIRED" ? .reviewRequired : nil
+    }
+
+    var checksPage: String { "\(url)/checks" }
+
+    /// What a sentence that says "Checks failed" opens.
+    var failedCheckPage: String? {
+        state == .open && mergeable != "CONFLICTING" && ciStatus == "FAILURE" ? failedCheckUrl ?? checksPage : nil
     }
 
     var requiresReview: Bool { reviewRequest(hasFeedback: false) != nil }

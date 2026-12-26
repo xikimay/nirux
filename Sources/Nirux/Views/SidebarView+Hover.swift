@@ -22,8 +22,7 @@ extension SidebarView {
             let hover = cardHoverViews[workspaceIndex]
             // A glass line's band is a layer of its own.
             if let band = hover as? GlassBandView { band.fill = fill } else { hover?.layer?.backgroundColor = fill }
-            menuBadgeViews[workspaceIndex]?.isCardHovered = on
-            trailingLabels[workspaceIndex]?.isHidden = on
+            rowHovers[workspaceIndex]?.apply(on)
         }
         switch target {
         case .workspaceCard:
@@ -132,12 +131,8 @@ extension SidebarView {
             setHoverTarget(.menuBadge(workspaceIndex))
         case .column(let workspaceIndex, let columnIndex):
             setHoverTarget(.columnRow(workspaceIndex: workspaceIndex, columnIndex: columnIndex))
-        case .permissionDecision(let workspaceIndex, _, _, _), .agentResume(let workspaceIndex, _, _),
-             .agentInterrupt(let workspaceIndex, _, _), .missionTypeNow(let workspaceIndex, _, _),
-             .deferredAgentResume(let workspaceIndex, _, _), .turnAnswer(let workspaceIndex, _, _, _),
-             .missionAnswer(let workspaceIndex, _, _, _), .contextOffer(let workspaceIndex, _, _, _),
-             .budgetChoice(let workspaceIndex, _, _), .cloudAction(let workspaceIndex, _),
-             .wakeOffer(let workspaceIndex, _), .handoffOffer(let workspaceIndex, _), .talkChoice(let workspaceIndex, _, _):
+        case .permissionDecision(let workspaceIndex, _, _, _), .offer(let workspaceIndex, _, _), .turnAnswer(let workspaceIndex, _, _, _),
+             .missionAnswer(let workspaceIndex, _, _, _), .talkChoice(let workspaceIndex, _, _):
             if let key = Self.armedButtonKey(for: area.region) {
                 setHoverTarget(.approvalButton(workspaceIndex: workspaceIndex, key: key))
             }

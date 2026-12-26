@@ -102,7 +102,7 @@ final class SidebarTaskRowTests: XCTestCase {
         XCTAssertEqual(workspace([working, failed]).rowSummary.focusColumn, 2)
         XCTAssertNil(workspace([working]).rowSummary.focusColumn)
         XCTAssertEqual(workspace([working, column(5)], pr: pullRequest(ci: "FAILURE")).rowSummary.mark, .working, "it may be fixing the check")
-        XCTAssertEqual(status(workspace([column(), column(1, .needsAttention, reason: .turnFinished)])), "Done · See changes")
+        XCTAssertEqual(status(workspace([column(), column(1, .needsAttention, reason: .turnFinished)])), "Done")
         XCTAssertEqual(workspace([column()]).rowSummary.status, SidebarStatusLine(text: "fix/login", tone: .branch))
         XCTAssertEqual(status(workspace([column(focused: true)], branch: nil)), "~/app", "no branch: the folder")
         XCTAssertEqual(status(workspace([], branch: nil)), "No activity yet")
@@ -149,7 +149,7 @@ final class SidebarTaskRowTests: XCTestCase {
         XCTAssertEqual(status(workspace([column()], pr: pullRequest(ci: "FAILURE"), blocker: blocker)), "Checks failed · #39")
         var paused = column(1)
         paused.deferredAgent = SidebarDeferredAgent(agent: .claude, summary: "claude session", columnID: UUID())
-        XCTAssertEqual(status(workspace([column(), paused], blocker: blocker)), "Paused · Resume", "its agent isn't running")
+        XCTAssertEqual(status(workspace([column(), paused], blocker: blocker)), "Paused", "its agent isn't running")
 
         let blocked = workspace([finished], pr: pullRequest(ci: "SUCCESS"), nextStep: next, blocker: blocker)
         XCTAssertEqual(blocked.rowSummary.status, SidebarStatusLine(text: "Blocked · \(blocker)", tone: .neutral))
@@ -160,7 +160,7 @@ final class SidebarTaskRowTests: XCTestCase {
 
         XCTAssertEqual(status(workspace([column()], nextStep: next)), "Next · \(next)")
         XCTAssertEqual(workspace([column()], isActive: true, nextStep: next).cardActions, [.next(next)])
-        XCTAssertEqual(status(workspace([finished], nextStep: next)), "Done · See changes")
+        XCTAssertEqual(status(workspace([finished], nextStep: next)), "Done")
         XCTAssertEqual(status(workspace([column()], pr: pullRequest(ci: "PENDING"), nextStep: next)), "Checks running · #39")
         XCTAssertEqual(workspace([column()], pr: pullRequest(ci: "PENDING"), isActive: true, nextStep: next).cardActions, [.next(next)])
         XCTAssertEqual(status(workspace([column()], nextStep: " ", blocker: "")), "fix/login", "blank says nothing")
@@ -190,7 +190,7 @@ final class SidebarTaskRowTests: XCTestCase {
         }
 
         XCTAssertEqual(row(workspace([column()], blocker: "no API key")).status.text, "Blocked · no API key")
-        XCTAssertEqual(row(workspace([resuming])).status.text, "Paused · Codex asks before it starts · Resume")
+        XCTAssertEqual(row(workspace([resuming])).status.text, "Paused · Codex asks before it starts")
         XCTAssertEqual(row(workspace([column()])) { $0.talk = talk("wants to ask Moving", consent) }.mark, .needsYou)
         XCTAssertEqual(row(workspace([column()])) { $0.talk = talk("asks Moving", nil) }.status.text, "Over budget")
         XCTAssertEqual(row(workspace([column()])) { $0.wake = SidebarWake(state: .held(.dailyCap), line: "Held") }.status.text, "Held")
@@ -237,7 +237,7 @@ final class SidebarTaskRowTests: XCTestCase {
         XCTAssertEqual(workspace([finished]).rowSummary.mark, .idle, "no line: Done, by the grey dot")
         var usersOwn = workspace([finished])
         usersOwn.statusLine = "Ships Friday"
-        XCTAssertEqual(status(usersOwn), "Done · See changes", "the user's summary is no turn's outcome")
+        XCTAssertEqual(status(usersOwn), "Done", "the user's summary is no turn's outcome")
         var resting = workspace([column()])
         resting.statusLine = "Ships Friday"
         XCTAssertEqual(status(resting), "Ships Friday")
@@ -270,13 +270,12 @@ final class SidebarTaskRowTests: XCTestCase {
         XCTAssertEqual(commented.rowSummary.status.text, "Feedback to answer · #39", "feedback nobody dealt with")
 
         let merged = line(pullRequest(.merged), cleanup: .available)
-        XCTAssertEqual(merged.status, SidebarStatusLine(text: "Merged · #39 · Clean up", tone: .neutral, action: .cleanUp, linkText: "Clean up"))
+        XCTAssertEqual(merged.status, SidebarStatusLine(text: "Merged · #39", tone: .neutral))
         XCTAssertEqual(merged.mark, .merged)
-        XCTAssertEqual(line(pullRequest(.merged), cleanup: .inProgress).status.action, nil, "a second click does nothing")
+        XCTAssertEqual(line(pullRequest(.merged), cleanup: .inProgress).status.text, "Merged · cleaning up…")
         var shipped = workspace([column()], pr: pullRequest(.merged), cleanup: .available)
         shipped.shipping = .inYourBuild
-        XCTAssertEqual(shipped.rowSummary.status.text, "Merged · #39 · in your build · Clean up")
-        shipped.mergedCleanup = nil
+        XCTAssertEqual(shipped.rowSummary.status.text, "Merged · #39 · in your build")
         shipped.shipping = .inNewerNightly
         XCTAssertEqual(shipped.rowSummary.status.text, "Merged · #39 · in a newer nightly")
         XCTAssertEqual(line(pullRequest(.closed)).status.text, "fix/login")
@@ -367,9 +366,7 @@ final class SidebarTaskRowTests: XCTestCase {
         XCTAssertTrue(blocked.stringValue.hasSuffix("…") && "Blocked · \(blocker)".hasPrefix(kept + " "), blocked.stringValue)
         XCTAssertEqual(blocked.accessibilityLabel(), "Blocked · " + blocker)
 
-        // A link is pressed on its words, and a long word is the label's to cut: more of it shows.
-        let done = layout(workspace([column(), column(1, .needsAttention, reason: .turnFinished)]), width: 150)
-        XCTAssertEqual(done.sentence?.text.string, "Done · See changes")
+        // A long word is the label's to cut: more of it shows.
         finished.turnStatusLine = "Internationalization-and-localization"
         XCTAssertEqual(layout(finished, width: 200).sentence?.isCut, false)
         func cutAt(_ words: String, _ width: CGFloat) -> String? {
@@ -465,7 +462,7 @@ final class SidebarTaskRowTests: XCTestCase {
         done.turnStatusLine = sentence
         XCTAssertEqual(lines(done), 1)
         let broken = SidebarRowSummary(mark: .error, status: SidebarStatusLine(text: sentence, tone: .error), trailing: nil)
-        XCTAssertEqual(broken.lineLimit(isOpen: false), 3, "what broke stops the task too")
+        XCTAssertEqual(broken.lineLimit(isOpen: false, needsChoice: false), 3, "what broke stops the task too")
         // Its own line breaks would spend those lines on blanks.
         XCTAssertEqual(status(workspace([column()], nextStep: "Write the importer\n\n then the export side ")), "Next · Write the importer then the export side")
 
@@ -623,60 +620,13 @@ final class SidebarTaskRowTests: XCTestCase {
         }
     }
 
-    /// "Clean up" is a link over its own words: a click on "Merged" or
-    /// beside the line selects the row. An agent's state on the line keeps
-    /// Clean up in a line of its own.
-    func testCleanUpLinksOnlyItsWords() throws {
-        let merged = workspace([column()], pr: pullRequest(.merged), cleanup: .available)
-        let result = SidebarWorkspaceCardRenderer(workspace: merged, sidebarWidth: 260, yOffset: 500).render()
-        let link = try XCTUnwrap(result.hitAreas.first { if case .link = $0.region { true } else { false } })
-        guard case .link(let url, let label) = link.region else { return XCTFail("no link") }
-        XCTAssertEqual(url, SidebarView.cleanupActionURL(workspaceIndex: 4))
-        XCTAssertEqual(label.stringValue, "Merged · #39 · Clean up")
-        let prefixWidth = ceil(NSAttributedString(string: "Merged · #39 · ", attributes: [.font: Theme.Font.body]).size().width)
-        XCTAssertGreaterThan(link.frame.minX, label.frame.minX + prefixWidth - 4)
-        XCTAssertLessThan(link.frame.maxX, label.frame.maxX)
-
-        // Over two lines, still its words alone, wherever the line breaks.
-        var shipped = merged
-        shipped.shipping = .inYourBuild
-        let words = NSAttributedString(string: "Clean up", attributes: [.font: Theme.Font.body]).size().width
-        for width in stride(from: 240, through: 360, by: 5) as StrideThrough<CGFloat> {
-            let areas = render(shipped, width: width).hitAreas.filter { if case .link = $0.region { true } else { false } }
-            XCTAssertEqual(areas.reduce(0) { $0 + $1.frame.width - 8 }, words, accuracy: 12, "\(width)")
-        }
-
-        let working = workspace([column(0, .working)], pr: pullRequest(.merged), cleanup: .available)
-        XCTAssertEqual(working.rowSummary.status.text, "Working")
-        XCTAssertEqual(working.cardActions, [.cleanup(.available, pullRequest: 39)])
-    }
-
-    /// A finished turn with no line of its own says "Done · See changes"
-    /// in a repository, its link over "See changes" alone; where nothing
-    /// can be pressed it says "Done". Outside a repository, or with the
-    /// turn's own line, no link.
-    func testDoneLinksTheTasksChanges() throws {
+    func testAFinishedTurnSaysItsLine() {
         let finished = column(0, .needsAttention, reason: .turnFinished)
-        let done = workspace([finished]).rowSummary
-        XCTAssertEqual(done.status, SidebarStatusLine(text: "Done · See changes", tone: .neutral, action: .seeChanges, linkText: "See changes"))
-        XCTAssertEqual(done.statusAlone, "Done")
-        XCTAssertEqual(done.mark, .idle, "the grey dot, as before")
-        XCTAssertEqual(workspace([finished], branch: nil).rowSummary.status, SidebarStatusLine(text: "Done", tone: .neutral))
+        XCTAssertEqual(workspace([finished]).rowSummary.status, SidebarStatusLine(text: "Done", tone: .neutral))
+        XCTAssertEqual(workspace([finished]).rowSummary.mark, .idle, "the grey dot, as before")
         var lined = workspace([finished])
         lined.turnStatusLine = "fix pushed"
         XCTAssertEqual(lined.rowSummary.status, SidebarStatusLine(text: "Done · fix pushed", tone: .neutral))
-
-        let result = SidebarWorkspaceCardRenderer(workspace: workspace([finished]), sidebarWidth: 260, yOffset: 500).render()
-        let link = try XCTUnwrap(result.hitAreas.first { if case .link = $0.region { true } else { false } })
-        guard case .link(let url, let label) = link.region else { return XCTFail("no link") }
-        XCTAssertEqual(url, SidebarView.seeChangesActionURL(workspaceIndex: 4))
-        XCTAssertEqual(label.stringValue, "Done · See changes")
-        let prefixWidth = ceil(NSAttributedString(string: "Done · ", attributes: [.font: Theme.Font.body]).size().width)
-        XCTAssertGreaterThan(link.frame.minX, label.frame.minX + prefixWidth - 4)
-
-        let merged = workspace([column()], pr: pullRequest(.merged), cleanup: .available).rowSummary
-        XCTAssertEqual(merged.status.text, "Merged · #39 · Clean up")
-        XCTAssertEqual(merged.statusAlone, "Merged · #39", "any link's words")
     }
 
     /// A Mission question the sentence doesn't show (another column waits on

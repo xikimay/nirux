@@ -650,32 +650,15 @@ enum SidebarHitRegion {
     case permissionDecision(
         workspaceIndex: Int, columnIndex: Int, requestID: String, behavior: PermissionApproval.Behavior
     )
-    /// Resume under a column whose turn failed on an API error.
-    case agentResume(workspaceIndex: Int, columnIndex: Int, failedAt: TimeInterval)
-    /// Interrupt under a column whose turn went silent.
-    case agentInterrupt(workspaceIndex: Int, columnIndex: Int, since: TimeInterval)
-    /// Compact or Fresh start under a Claude column whose context costs.
-    case contextOffer(workspaceIndex: Int, columnIndex: Int, offer: ContextOffer, choice: ContextOffer.Choice)
-    /// Continue, Fresh start or Close… under a task past its budget.
-    case budgetChoice(workspaceIndex: Int, offer: SidebarBudgetOffer, choice: BudgetChoice)
-    /// Resume Here (or Retry…) under a task Nirux Cloud holds.
-    case cloudAction(workspaceIndex: Int, offer: SidebarCloudOffer)
-    /// Continue or Wake Now under a kept agent whose due wake waits for the user (`SidebarWakeOffer`).
-    case wakeOffer(workspaceIndex: Int, workspaceID: String)
-    /// Continue with the other agent, or Cancel, at a plan limit (`SidebarHandoffOffer`).
-    case handoffOffer(workspaceIndex: Int, offer: SidebarHandoffOffer)
+    /// The button at the right of a row's sentence: `action`, or the menu of all the row offers.
+    case offer(workspaceIndex: Int, workspaceID: String, action: SidebarRowAction?)
     /// Not Now or Allow on a kept agent's first question to another (`SidebarTalkConsent`).
     case talkChoice(workspaceIndex: Int, questionID: String, allows: Bool)
-    /// Type it now on the row of Mission messages waiting for a `claude`
-    /// with no prompt yet, since the oldest was sent.
-    case missionTypeNow(workspaceIndex: Int, columnIndex: Int, since: TimeInterval)
-    /// Resume on the row of a restored agent that hasn't resumed yet.
-    case deferredAgentResume(workspaceIndex: Int, columnIndex: Int, columnID: UUID)
     /// Yes, No or Reply… under the question a Claude turn ended on.
     case turnAnswer(workspaceIndex: Int, columnIndex: Int, question: SidebarTurnQuestion, answer: SidebarTurnAnswer)
     /// Reply… or Accept under a Mission question's recommendation.
     case missionAnswer(workspaceIndex: Int, columnIndex: Int, questionID: String, accepts: Bool)
-    /// The rest of an Allow / Deny or Resume block: clicks there do nothing
+    /// The rest of an Allow / Deny block: clicks there do nothing
     /// (a press meant for a button that just moved must not reach the card
     /// below).
     case actionBlock(workspaceIndex: Int)
@@ -778,57 +761,14 @@ enum SidebarHoverTarget: Hashable {
         "\(requestID)|\(behavior.rawValue)"
     }
 
-    /// Key of a Resume button's view, among the approval buttons (hover and
-    /// click arming treat them alike). The failure is part of it: a button
-    /// for another failure at the same place arms again.
-    static func resumeButtonKey(workspaceIndex: Int, columnIndex: Int, failedAt: TimeInterval) -> String {
-        "resume|\(workspaceIndex)|\(columnIndex)|\(failedAt)"
-    }
-
-    /// Key of an Interrupt button's view, as Resume's: another silence at
-    /// the same place arms again.
-    static func interruptButtonKey(workspaceIndex: Int, columnIndex: Int, since: TimeInterval) -> String {
-        "interrupt|\(workspaceIndex)|\(columnIndex)|\(since)"
-    }
-
-    /// Key of a Compact / Fresh start button's view, as Interrupt's: a
-    /// later response at the same place arms again.
-    static func contextOfferButtonKey(workspaceIndex: Int, columnIndex: Int, offer: ContextOffer, choice: ContextOffer.Choice) -> String {
-        "context-offer|\(workspaceIndex)|\(columnIndex)|\(offer.lastResponseAt)|\(choice.rawValue)"
-    }
-
-    /// Key of a Nirux Cloud button: its task and action, wherever its row
-    /// moves; another action (Retry after Resume Here) arms again.
-    static func cloudButtonKey(offer: SidebarCloudOffer) -> String {
-        "cloud|\(offer.workspaceID)|\(offer.action)"
+    /// Key of what a row offers: its task and action, wherever its row moves. Another action at that place arms again.
+    static func offerButtonKey(workspaceID: String, action: SidebarRowAction?) -> String {
+        "offer|\(workspaceID)|\(action.map { "\($0)" } ?? "choose")"
     }
 
     /// Key of Not Now or Allow on a question's card: its question, wherever its row moves.
     static func talkChoiceButtonKey(questionID: String, allows: Bool) -> String {
         "talk|\(questionID)|\(allows ? "allow" : "not-now")"
-    }
-
-    /// Key of a due wake's button (`SidebarWakeOffer`): its task, wherever its row moves.
-    static func wakeOfferButtonKey(workspaceID: String) -> String {
-        "wake-offer|\(workspaceID)"
-    }
-
-    /// Key of a handoff's button: its task and what it does, whatever the
-    /// estimate beside it becomes.
-    static func handoffButtonKey(offer: SidebarHandoffOffer) -> String {
-        "handoff|\(offer.workspaceID)|\(offer.handoff.to.rawValue)|\(offer.step)"
-    }
-
-    /// Key of a budget choice's button: its task and budget, wherever its
-    /// row moves; another task's at that place arms again.
-    static func budgetChoiceButtonKey(offer: SidebarBudgetOffer, choice: BudgetChoice) -> String {
-        "budget|\(offer.workspaceID)|\(offer.budget)|\(choice.rawValue)"
-    }
-
-    /// Key of a Type it now button's view, as Interrupt's: other messages at
-    /// the same place arm again.
-    static func typeNowButtonKey(workspaceIndex: Int, columnIndex: Int, since: TimeInterval) -> String {
-        "type-now|\(workspaceIndex)|\(columnIndex)|\(since)"
     }
 
     /// Key of a Yes / No / Reply… button, among the approval buttons: its
@@ -842,12 +782,6 @@ enum SidebarHoverTarget: Hashable {
     /// wherever the card moves.
     static func missionAnswerButtonKey(questionID: String, accepts: Bool) -> String {
         "mission-answer|\(questionID)|\(accepts ? "accept" : "reply")"
-    }
-
-    /// Key of a not-resumed agent's Resume button: its column, wherever
-    /// the row moves.
-    static func deferredResumeButtonKey(columnID: UUID) -> String {
-        "deferred-resume|\(columnID.uuidString)"
     }
 }
 
@@ -940,22 +874,4 @@ struct SidebarCloudLine: Hashable {
 
     /// "On Nirux Cloud · working".
     var text: String { [headline, detail].compactMap { $0 }.joined(separator: " · ") }
-}
-
-/// The button under the row of a task Nirux Cloud holds (`SidebarCardAction.cloud`).
-struct SidebarCloudOffer: Hashable {
-    let workspaceID: String
-    /// Resume Here, Retry, Recheck, Restart Claude.
-    let action: String
-    /// "on nirux.example.com", beside it.
-    let place: String
-}
-
-/// A task past its space's budget, as its card offers it
-/// (`SidebarCardAction.budget`).
-struct SidebarBudgetOffer: Hashable {
-    let workspaceID: String
-    let budget: Int
-    /// Fresh start only at rest: it ends the worker's shell.
-    let choices: [BudgetChoice]
 }

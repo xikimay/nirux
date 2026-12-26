@@ -2,10 +2,10 @@ import AppKit
 import XCTest
 @testable import Nirux
 
-/// The row's links. "Merged · Clean up": shown only when the merged pull
+/// "Clean up" beside a row's sentence: shown only when the merged pull
 /// request is the branch of the worktree the clean-up would remove, and a
-/// click runs the ⋯ menu's "Clean Up Worktree…". A finished turn's "Done ·
-/// See changes": a click shows the task's whole diff in the editor.
+/// click runs the ⋯ menu's "Clean Up Worktree…". "See changes" after a
+/// finished turn: a click shows the task's whole diff in the editor.
 @MainActor
 final class MergedCleanupLinkTests: XCTestCase {
     func testCleanUpShowsForTheMergedWorktreeAndRunsTheCleanup() throws {
@@ -27,7 +27,7 @@ final class MergedCleanupLinkTests: XCTestCase {
             worktreeWorkspace.prInfo = pullRequest(state: .merged)
             mainCheckout.prInfo = pullRequest(state: .merged)
             shell.updateSidebar()
-            XCTAssertEqual(cleanupTexts(in: shell.sidebar), [], "merged, but in the main checkout")
+            XCTAssertNil(area(of: .cleanUp, in: shell.sidebar), "merged, but in the main checkout")
             let sentences = shell.sidebar.expandedViews.compactMap { ($0 as? NSTextField)?.stringValue }
             XCTAssertEqual(sentences.filter { $0 == "Merged · #7" }.count, 2, "both cards show the merged PR")
 
@@ -35,20 +35,19 @@ final class MergedCleanupLinkTests: XCTestCase {
             waitForGitContext(of: worktreeWorkspace, at: harness.worktree, shell: shell, harness: harness)
             worktreeWorkspace.prInfo = pullRequest(state: .open)
             shell.updateSidebar()
-            XCTAssertEqual(cleanupTexts(in: shell.sidebar), [], "open")
+            XCTAssertNil(area(of: .cleanUp, in: shell.sidebar), "open")
 
             worktreeWorkspace.prInfo = pullRequest(state: .merged)
             shell.updateSidebar()
-            XCTAssertEqual(cleanupTexts(in: shell.sidebar), ["Merged · #7 · Clean up"])
-
-            let worktreeIndex = try XCTUnwrap(shell.workspaces.firstIndex { $0 === worktreeWorkspace })
-            let link = try XCTUnwrap(cleanupLink(in: shell.sidebar))
-            guard case .link(let url, _) = link.region else { return XCTFail("not a link") }
-            XCTAssertEqual(url, SidebarView.cleanupActionURL(workspaceIndex: worktreeIndex))
-
-            try click(link.frame, in: shell.sidebar, window: harness.window)
-            XCTAssertEqual(cleanupTexts(in: shell.sidebar), ["Merged · cleaning up…"])
-            XCTAssertNil(cleanupLink(in: shell.sidebar), "a second click does nothing")
+            let cleanUp = try XCTUnwrap(area(of: .cleanUp, in: shell.sidebar))
+            XCTAssertEqual(cleanUp.offer?.workspaceID, worktreeWorkspace.id)
+            harness.waitUntil("Clean up, armed, pressed") {
+                worktreeWorkspace.prInfo = self.pullRequest(state: .merged)
+                shell.updateSidebar()
+                return shell.sidebar.pressApprovalButton(cleanUp.region)
+            }
+            XCTAssertEqual(texts(in: shell.sidebar).filter { $0.hasSuffix("cleaning up…") }, ["Merged · cleaning up…"])
+            XCTAssertNil(area(of: .cleanUp, in: shell.sidebar), "a second click does nothing")
             // No GitHub remote: the checks refuse, and nothing goes.
             harness.waitUntil("the clean-up verdict") { !harness.alerts.isEmpty && shell.worktreeCleanupsInFlight.isEmpty }
             XCTAssertTrue(harness.alerts.last?.hasPrefix("Can’t clean up") == true, "\(harness.alerts)")
@@ -88,15 +87,10 @@ final class MergedCleanupLinkTests: XCTestCase {
                     isUserFocused: false
                 )
             }
-            harness.waitUntil("the finished turn's line") {
+            harness.waitUntil("See changes, armed, pressed") {
                 shell.updateSidebar()
-                return self.texts(in: shell.sidebar).contains("Done · See changes")
+                return self.area(of: .seeChanges, in: shell.sidebar).map { shell.sidebar.pressApprovalButton($0.region) } == true
             }
-            let link = try XCTUnwrap(shell.sidebar.hitAreas.first { area in
-                guard case .link(let url, _) = area.region else { return false }
-                return url.hasPrefix("action:see-changes:")
-            })
-            try click(link.frame, in: shell.sidebar, window: harness.window)
 
             harness.waitUntil("the editor in front") { task.front?.editorColumn != nil }
             let editor = try XCTUnwrap(task.front?.editorColumn)
@@ -129,34 +123,7 @@ final class MergedCleanupLinkTests: XCTestCase {
         sidebar.expandedViews.compactMap { ($0 as? NSTextField)?.stringValue }
     }
 
-    /// The status lines that offer a clean-up or say one runs.
-    private func cleanupTexts(in sidebar: SidebarView) -> [String] {
-        texts(in: sidebar).filter { $0.hasSuffix("Clean up") || $0.hasSuffix("cleaning up…") }
-    }
-
-    private func cleanupLink(in sidebar: SidebarView) -> SidebarHitArea? {
-        sidebar.hitAreas.first { area in
-            guard case .link(let url, _) = area.region else { return false }
-            return url.hasPrefix("action:cleanup:")
-        }
-    }
-
-    /// Delivered by hand to the view the window hit-tests: a window that
-    /// is never shown (CI) drops mouse events.
-    private func click(_ frame: NSRect, in sidebar: SidebarView, window: NSWindow) throws {
-        let locationInWindow = sidebar.contentDocumentView.convert(NSPoint(x: frame.midX, y: frame.midY), to: nil)
-        let frameView = try XCTUnwrap(window.contentView?.superview)
-        let hitView = try XCTUnwrap(frameView.hitTest(locationInWindow))
-        hitView.mouseDown(with: try XCTUnwrap(NSEvent.mouseEvent(
-            with: .leftMouseDown,
-            location: locationInWindow,
-            modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: window.windowNumber,
-            context: nil,
-            eventNumber: 0,
-            clickCount: 1,
-            pressure: 0
-        )))
+    private func area(of action: SidebarRowAction, in sidebar: SidebarView) -> SidebarHitArea? {
+        sidebar.hitAreas.first { $0.offer?.action == action }
     }
 }

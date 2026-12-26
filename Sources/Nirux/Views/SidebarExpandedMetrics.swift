@@ -30,6 +30,8 @@ enum SidebarExpandedMetrics {
     static let cardPaddingX: CGFloat = 10
     static let rowPaddingY: CGFloat = 6.5
     static let titleRowHeight: CGFloat = 17
+    static let newDotSide: CGFloat = 6
+    static let newDotGap: CGFloat = 8
     static let openTitleMaxLines = 3
     static let sentenceGap: CGFloat = 2
     static let sentenceLineHeight: CGFloat = 16
@@ -85,6 +87,10 @@ enum SidebarExpandedMetrics {
     static let buttonHeight = NiruxButton.Size.small.height
     static let buttonPaddingX = NiruxButton.Size.small.padding
     static let buttonGap: CGFloat = 6
+    /// What the row offers, at the right of its sentence: a longer name is read in its menu.
+    static let cornerMaxWidth: CGFloat = 112
+    /// A corner's link: its ink ends where the time's does.
+    static let cornerLinkPaddingX: CGFloat = 4
 
     // Allow / Deny: the request text is printable ASCII in a monospaced
     // font, hard-wrapped at a fixed column so the lines are exactly the
@@ -119,12 +125,6 @@ enum SidebarExpandedMetrics {
         approvalBoxHeight(for: approval, width: width - labelInset) + actionRowGap + buttonHeight
     }
 
-    /// The error and Resume on one line, or the error over where Resume
-    /// stands.
-    static func resumeBlockHeight(for resume: SidebarStuckState.Resume) -> CGFloat {
-        resume.status == nil ? buttonHeight : actionLineHeight + actionRowGap + actionLineHeight
-    }
-
     // A question on a card: what the agent wrote, whole, over what
     // answers it. Lines of text wrap (`SidebarWrappedText`).
     static var questionFont: NSFont { Theme.Font.body }
@@ -141,7 +141,6 @@ enum SidebarExpandedMetrics {
     /// The selected row's next step, a Mission question's line.
     static let nextStepMaxLines = 3
     static let missionQuestionMaxLines = 2
-    static let waitingMessagesMaxLines = 2
 
     /// The choices the message lists, the question, then the buttons.
     @MainActor
@@ -177,9 +176,6 @@ enum SidebarExpandedMetrics {
     static func height(of action: SidebarCardAction, width: CGFloat) -> CGFloat {
         switch action {
         case .approval(_, _, let approval): return approvalBlockHeight(for: approval, width: width)
-        case .resume(_, _, _, _, let resume): return resumeBlockHeight(for: resume)
-        case .interrupt, .cloud, .wake: return buttonHeight
-        case .contextOffer, .budget, .handoff: return actionLineHeight + buttonHeight
         case .talk(let consent): return SidebarTalkBlockRenderer.height(of: consent, width: width)
         case .turnQuestion(_, let question): return turnQuestionBlockHeight(for: question, width: width)
         case .missionRecommendation(_, let question): return SidebarMissionRecommendationBlockRenderer.height(of: question, width: width)
@@ -193,14 +189,7 @@ enum SidebarExpandedMetrics {
                 SidebarWorkspaceCardRenderer.missionQuestionText(question), width: width, lineHeight: actionLineHeight,
                 maxLines: missionQuestionMaxLines
             )
-        case .waitingMessages(_, let waiting):
-            let line = SidebarWrappedText.height(
-                SidebarWorkspaceCardRenderer.waitingText(waiting), width: width, lineHeight: actionLineHeight,
-                maxLines: waitingMessagesMaxLines
-            )
-            // Type it now's row under it.
-            return line + (waiting.offersTypeNow ? buttonHeight : 0)
-        case .cleanup, .leadReview, .dailyPass, .heldMessages, .frontPill, .leadRecovery, .startAgain, .showStartup, .moveToFeature: return actionLineHeight
+        case .heldMessages, .frontPill, .moveToFeature: return actionLineHeight
         }
     }
 

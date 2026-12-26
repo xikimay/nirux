@@ -1,11 +1,10 @@
 import AppKit
 
 /// A column's chip on the open row: its icon, then what it is doing.
-/// Clicking it focuses the column; a restored agent's chip is its Resume
-/// button.
+/// Clicking it focuses the column.
 @MainActor
 struct SidebarColumnChip {
-    enum Style { case plain, focused, waiting, error, resume }
+    enum Style { case plain, focused, waiting, error }
 
     let column: ColumnInfo
     let style: Style
@@ -34,7 +33,7 @@ struct SidebarColumnChip {
         if column.deferredAgent != nil {
             status = "paused"
             text.append(Self.spacer())
-            text.append(NSAttributedString(string: "Resume", attributes: [.font: font, .foregroundColor: color]))
+            text.append(NSAttributedString(string: "Paused", attributes: [.font: font, .foregroundColor: color]))
         } else if let attention, let label = column.attentionLabel {
             status = label
             text.append(Self.spacer())
@@ -61,7 +60,6 @@ struct SidebarColumnChip {
     }
 
     private static func style(of column: ColumnInfo) -> Style {
-        if column.deferredAgent != nil { return .resume }
         switch column.attention {
         case .waiting?: return .waiting
         case .error?: return .error
@@ -75,7 +73,6 @@ struct SidebarColumnChip {
         case .focused: return Theme.Color.textPrimary
         case .waiting: return Theme.SidebarColor.waiting
         case .error: return Theme.SidebarColor.error
-        case .resume: return Theme.SidebarColor.accent
         }
     }
 
@@ -85,7 +82,6 @@ struct SidebarColumnChip {
         case .focused: return Theme.Color.fillSelected
         case .waiting: return Theme.Color.tint(Theme.SidebarColor.waiting, 0.16)
         case .error: return Theme.Color.tint(Theme.SidebarColor.error, 0.15)
-        case .resume: return Theme.Color.tint(Theme.SidebarColor.accent, 0.16)
         }
     }
 
@@ -155,13 +151,21 @@ struct SidebarCardLayout {
         let whole: String
         let lineHeight: CGFloat
         let count: Int
+        let width: CGFloat
         var isCut: Bool { text.string != whole }
         var height: CGFloat { CGFloat(count) * lineHeight }
+        /// Where its last line ends.
+        @MainActor var lastLineWidth: CGFloat {
+            SidebarWrappedText.frames(
+                of: NSRange(location: 0, length: text.length), in: SidebarWrappedText.wrapping(text, lineHeight: lineHeight), width: width, maxLines: count
+            ).last?.maxX ?? 0
+        }
 
         @MainActor init(_ whole: NSAttributedString, lineHeight: CGFloat, limit: Int, width: CGFloat) {
             text = SidebarWrappedText.cutAtWord(whole, width: width, lineHeight: lineHeight, maxLines: limit) ?? whole
             self.whole = whole.string
             self.lineHeight = lineHeight
+            self.width = width
             count = SidebarWrappedText.lineCount(text, width: width, lineHeight: lineHeight, maxLines: limit)
         }
     }
@@ -173,9 +177,64 @@ struct SidebarCardLayout {
         let spoken: String?
     }
 
+    /// The one button of what the row offers, at the right of its sentence's last line.
+    struct Corner {
+        let title: String
+        /// Nil: the menu of all it offers.
+        let action: SidebarRowAction?
+        let toolTip: String
+        /// Something waits for it: a button, always there. Else a link, under the pointer and on the open row.
+        let isNeeded: Bool
+        let hidesUntilHover: Bool
+
+        /// What is needed, else the first thing offered; several choices, or a name too long for the line, open the menu.
+        @MainActor init?(_ offers: [SidebarRowOffer], isOpen: Bool) {
+            let pressable = offers.filter { !$0.choices.isEmpty }
+            let needed = pressable.filter(\.isNeeded)
+            let shown = needed.isEmpty ? Array(pressable.prefix(1)) : needed
+            guard let first = shown.first?.choices.first else { return nil }
+            isNeeded = !needed.isEmpty
+            hidesUntilHover = needed.isEmpty && !isOpen
+            if shown.flatMap(\.choices).count == 1, Self.width(first.title, isNeeded: isNeeded) <= Metrics.cornerMaxWidth {
+                (title, action, toolTip) = (first.title, first.action, first.toolTip)
+            } else {
+                (title, action) = ("Choose…", nil)
+                toolTip = shown.compactMap { $0.heading ?? $0.reason }.joined(separator: "\n")
+            }
+        }
+
+        static func font(isNeeded: Bool) -> NSFont { isNeeded ? NiruxButton.Size.small.font : Theme.Font.bodyMedium }
+
+        @MainActor var width: CGFloat { Self.width(title, isNeeded: isNeeded) }
+
+        @MainActor private static func width(_ title: String, isNeeded: Bool) -> CGFloat {
+            ceil(title.size(withAttributes: [.font: font(isNeeded: isNeeded)]).width)
+                + 2 * (isNeeded ? Metrics.buttonPaddingX : Metrics.cornerLinkPaddingX)
+        }
+    }
+
+    struct Sentence {
+        let lines: Lines
+        /// While the pointer is over the row, where the corner's link needs the end of its last line.
+        var hovered: Lines?
+        var corner: Corner?
+        /// The corner's button has a line of its own, under the words.
+        var isOverCorner = false
+        /// The reason it gives, at length.
+        let explanation: String?
+
+        private var overhang: CGFloat { (Metrics.buttonHeight - lines.lineHeight) / 2 }
+        /// From the words' top down to the button's: centred on its line, unless that is under another it would touch.
+        var cornerTop: CGFloat {
+            let line = isOverCorner ? lines.height : lines.height - lines.lineHeight
+            return line > 0 && corner?.isNeeded == true ? line : line - overhang
+        }
+        var height: CGFloat { corner == nil ? lines.height : cornerTop + Metrics.buttonHeight - overhang }
+    }
+
     struct Piece {
         enum Content {
-            case sentence(Lines)
+            case sentence(Sentence)
             case words(Lines)
             case action(SidebarCardAction)
             case steps
@@ -224,11 +283,11 @@ struct SidebarCardLayout {
         let ink = workspace.isActive || summary.mark == .needsYou ? Theme.SidebarColor.textOnPane : Theme.SidebarColor.textSecondary
         pieces = isCompact ? [] : Self.pieces(workspace, summary: summary, isGlass: figure != nil, width: width, ink: ink, now: now)
         end = figure == nil ? Self.timeEnd(workspace, summary: summary, isCompact: isCompact, ink: ink)
-            : Self.glassEnd(workspace, state: characterState, saysWork: Self.isQuiet(workspace, summary: summary))
+            : Self.glassEnd(workspace, state: characterState, saysWork: Self.isQuiet(workspace, summary: summary, now: now))
         let isAtRest = pieces.isEmpty && !workspace.isActive && figure == nil
         let (font, color) = isCompact ? (Theme.Font.body, Theme.SidebarColor.textSecondary)
             : isAtRest ? (Theme.Font.titleAtRest, Theme.SidebarColor.textSecondary) : (Theme.Font.title, Theme.Color.textPrimary)
-        let endWidth = max(Metrics.menuButtonWidth, end.map { Self.width(of: $0) } ?? 0)
+        let endWidth = max(Metrics.menuButtonWidth, end.map { Self.width(of: $0) } ?? 0) + (showsNewDot ? Metrics.newDotGap + Metrics.newDotSide : 0)
         title = Lines(
             NSAttributedString(string: workspace.title, attributes: [.font: font, .foregroundColor: color]),
             lineHeight: Metrics.titleRowHeight, limit: workspace.isActive && !isCompact ? Metrics.openTitleMaxLines : 1,
@@ -241,8 +300,10 @@ struct SidebarCardLayout {
 
     var isAsking: Bool { !isCompact && mark == .needsYou }
     /// As the row prints it; nil where its title says it all.
-    var sentence: Lines? {
-        pieces.lazy.compactMap { if case .sentence(let lines) = $0.content { lines } else { nil } }.first
+    var sentence: Lines? { sentencePiece?.lines }
+    var corner: Corner? { sentencePiece?.corner }
+    private var sentencePiece: Sentence? {
+        pieces.lazy.compactMap { if case .sentence(let sentence) = $0.content { sentence } else { nil } }.first
     }
     /// Where the row's text starts: past its state mark, or its character.
     let textX: CGFloat
@@ -273,13 +334,13 @@ struct SidebarCardLayout {
             add(words, font: font, color: ink, lineHeight: Metrics.actionLineHeight, limit: limit)
         }
         let isOpen = workspace.isActive
-        if printsSentence(workspace, summary: summary, isGlass: isGlass) {
-            let lines = Lines(
-                sentence(summary, ink: ink), lineHeight: Metrics.sentenceLineHeight, limit: summary.lineLimit(isOpen: isOpen), width: width
-            )
-            add(.sentence(lines), gap: Metrics.sentenceGap, height: lines.height)
-        }
         let actions = workspace.cardActions(summary)
+        // What the user is asked comes first: the menu has the rest.
+        let offers = actions.contains(where: \.asks) ? [] : workspace.offers(now: now)
+        let state = printsSentence(workspace, summary: summary, isGlass: isGlass, now: now) ? sentence(summary, ink: ink) : nil
+        if let sentence = sentence(state, offers: offers, isOpen: isOpen, limit: summary.lineLimit, width: width, ink: ink) {
+            add(.sentence(sentence), gap: Metrics.sentenceGap, height: sentence.height)
+        }
         for action in actions where !action.isDetail {
             // The sentence names who asks first; another one is named here.
             if case let .approval(_, agent, approval) = action {
@@ -308,9 +369,43 @@ struct SidebarCardLayout {
     }
 
     /// Not where the title says it all, nor on a glass line that says it at its right end.
-    private static func printsSentence(_ workspace: WorkspaceInfo, summary: SidebarRowSummary, isGlass: Bool) -> Bool {
-        if summary.isAtRest || (isGlass && isQuiet(workspace, summary: summary)) { return false }
+    private static func printsSentence(_ workspace: WorkspaceInfo, summary: SidebarRowSummary, isGlass: Bool, now: Date) -> Bool {
+        if summary.isAtRest || (isGlass && isQuiet(workspace, summary: summary, now: now)) { return false }
         return !workspace.isLead || [.needsYou, .error, .asking, .blocked, .working].contains(summary.mark)
+    }
+
+    /// Its state, then the first reason of an offer it doesn't say. The corner's button has its last line's end, or
+    /// a line of its own rather than cost it words; a link that shows only under the pointer never moves the row.
+    private static func sentence(
+        _ state: NSAttributedString?, offers: [SidebarRowOffer], isOpen: Bool, limit: (Bool, Bool) -> Int, width: CGFloat, ink: NSColor
+    ) -> Sentence? {
+        let reason = offers.first {
+            guard $0.isNeeded || isOpen, let reason = $0.reason else { return false }
+            return state?.string.localizedCaseInsensitiveContains(reason) != true
+        }
+        let words = NSMutableAttributedString()
+        if let state { words.append(state) }
+        if let reason = reason?.reason {
+            words.append(NSAttributedString(
+                string: state == nil ? reason.capitalizedFirst : " · " + reason,
+                attributes: [.font: Theme.Font.body, .foregroundColor: ink]
+            ))
+        }
+        guard words.length > 0 else { return nil }
+        func lines(limit: Int, width: CGFloat) -> Lines { Lines(words, lineHeight: Metrics.sentenceLineHeight, limit: limit, width: width) }
+        let most = limit(isOpen, offers.contains(where: \.isNeeded))
+        let whole = lines(limit: most, width: width)
+        let corner = Corner(offers, isOpen: isOpen)
+        let explanation = (reason ?? offers.first(where: \.isNeeded))?.explanation
+        guard let corner, case let left = max(1, width - corner.width - Theme.Space.sm), whole.lastLineWidth > left else {
+            return Sentence(lines: whole, corner: corner, explanation: explanation)
+        }
+        guard !corner.hidesUntilHover else {
+            return Sentence(lines: whole, hovered: lines(limit: whole.count, width: left), corner: corner, explanation: explanation)
+        }
+        let beside = lines(limit: most, width: left)
+        let isWorse = beside.isCut || beside.count > whole.count + 1
+        return Sentence(lines: isWorse ? whole : beside, corner: corner, isOverCorner: isWorse, explanation: explanation)
     }
 
     /// One colour at most: amber, the user is waited for; red, it broke.
@@ -335,9 +430,9 @@ struct SidebarCardLayout {
     /// A kept agent's line, or the Lead's, with nothing to read or press:
     /// asking nothing, offering nothing, and its wake, if it has one, still
     /// ahead. An agent's open line always says its sentence.
-    static func isQuiet(_ workspace: WorkspaceInfo, summary: SidebarRowSummary) -> Bool {
-        (workspace.isLead || !workspace.isActive) && workspace.cardActions(summary).allSatisfy(\.isDetail) && summary.status.action == nil
-            && [.idle, .finished, .working].contains(summary.mark) && workspace.talk == nil
+    static func isQuiet(_ workspace: WorkspaceInfo, summary: SidebarRowSummary, now: Date) -> Bool {
+        (workspace.isLead || !workspace.isActive) && workspace.cardActions(summary).allSatisfy(\.isDetail) && workspace.offers(now: now).isEmpty
+            && summary.status.action == nil && [.idle, .finished, .working].contains(summary.mark) && workspace.talk == nil
             && (!summary.saysWake || workspace.wake?.state == .next)
     }
 
@@ -350,8 +445,8 @@ struct SidebarCardLayout {
         let isDetailed = workspace.isActive && !workspace.isLead
         let shownLinks = isDetailed ? links(for: workspace, now: now)
             : workspace.isActive || workspace.pullSummary?.otherIssue != nil ? [tasksLink(workspace)].compactMap(\.self) : []
-        // One column is what the row says, unless only its chip resumes it.
-        let showsChips = isDetailed && (workspace.columns.count > 1 || workspace.columns.contains { $0.deferredAgent?.goesOn == true })
+        // One column is what the row says.
+        let showsChips = isDetailed && workspace.columns.count > 1
         let chips = lines(
             showsChips ? workspace.columns.map(SidebarColumnChip.init) : [],
             gap: Metrics.chipGap, width: width, \.width
@@ -478,7 +573,7 @@ struct SidebarCardLayout {
             if let name = display.symbol, let icon = SidebarRenderer.symbol(name, color: display.color) {
                 // The failed check, else the PR's Checks tab, which lists
                 // running and finished runs.
-                let url = (ciStatus == "FAILURE" ? pullRequest.failedCheckUrl : nil) ?? "\(pullRequest.url)/checks"
+                let url = (ciStatus == "FAILURE" ? pullRequest.failedCheckUrl : nil) ?? pullRequest.checksPage
                 links.append(SidebarCardLink(
                     text: SidebarColumnChip.attachment(icon, side: 12, font: font),
                     url: SidebarView.openActionURL(workspaceIndex: workspace.index, url: url),

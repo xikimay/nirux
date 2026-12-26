@@ -56,7 +56,7 @@ extension SidebarView {
 
     /// Between two refreshes of the same space, before the rows are rebuilt.
     func noteAgentMoments(from previous: [WorkspaceInfo], to infos: [WorkspaceInfo]) {
-        let now = clock()
+        let now = clock(), date = wallClock()
         agentMoments = agentMoments.filter { now - $0.value.at < AgentMoment.duration }
         guard animates, isExpanded else { return }
         let was = Dictionary(previous.filter(\.isResident).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -68,7 +68,8 @@ extension SidebarView {
             let (slept, sleeps) = (old.characterState(summary: before) == .asleep, info.characterState(summary: after) == .asleep)
             // A moment still playing carries on over a new line.
             let resized = agentMoments[info.id] == nil && ((before.saysWake || after.saysWake) && before.status.text != after.status.text
-                || info.isActive && old.watch != info.watch || SidebarCardLayout.isQuiet(old, summary: before) != SidebarCardLayout.isQuiet(info, summary: after))
+                || info.isActive && old.watch != info.watch
+                || SidebarCardLayout.isQuiet(old, summary: before, now: date) != SidebarCardLayout.isQuiet(info, summary: after, now: date))
             let kind: AgentMoment.Kind? = asks != asked ? (asks ? .asked : .resized)
                 : sleeps != slept ? (sleeps ? .fellAsleep : .resized)
                 : resized ? .resized : nil

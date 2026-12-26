@@ -68,9 +68,8 @@ final class CloudHandoffFlowTests: XCTestCase {
             harness.shell.sidebar.isExpanded = true
             harness.shell.updateSidebar()
             let index = try XCTUnwrap(harness.shell.workspaces.firstIndex { $0 === task })
-            let offer = SidebarCloudOffer(workspaceID: task.id, action: "Resume Here", place: "on nirux.example.com")
-            harness.waitUntil("Resume Here armed on the row") { harness.shell.sidebar.isApprovalButtonArmed(SidebarHoverTarget.cloudButtonKey(offer: offer)) }
-            XCTAssertTrue(harness.shell.sidebar.pressApprovalButton(.cloudAction(workspaceIndex: index, offer: offer)))
+            let resumeHere = SidebarHitRegion.offer(workspaceIndex: index, workspaceID: task.id, action: .cloud("Resume Here"))
+            harness.waitUntil("Resume Here, armed, pressed") { harness.shell.sidebar.pressApprovalButton(resumeHere) }
             harness.waitUntil("the task back") { task.cloudTask == nil }
             XCTAssertEqual(try String(contentsOf: transcript, encoding: .utf8), "{\"turn\":1}\n{\"turn\":2}\n")
             XCTAssertEqual(try String(contentsOfFile: task.cwd + "/result.md", encoding: .utf8), "done online\n")
