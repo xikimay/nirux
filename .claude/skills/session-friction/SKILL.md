@@ -22,7 +22,7 @@ How to read the tables:
 - Times are local. Rows overlap: a command run again is also in its family's row. Never add rows up.
 - Tokens are Opus input tokens at list prices: a million is $4.
 - "Commands" is where the time went, not all of it lost. A test run is work; the same one fifteen times, or an agent held awake by a CI wait, may be friction.
-- "Not resumed" is a cut nobody answered that day, counted until the day ends: check that the session was still wanted.
+- "Not resumed" is a cut with no answer after it, counted until the day ends: check that the session was still wanted.
 - "Failed, went on" is often on purpose: a test proven by breaking the code, a check still pending (`gh` exits 8).
 
 ## 2. Pick
@@ -41,7 +41,7 @@ jq -r 'select(.timestamp >= "2026-12-25T02:15" and .timestamp < "2026-12-25T02:3
 Then answer, from what you saw and not from the table alone:
 
 1. **Cause**: what made it slow? Read the code, script or setting involved.
-2. **Reproducible?** Yes only if you ran it again, the code shows it must happen, or it happened several times. Say which. Otherwise "seen once".
+2. **Reproducible?** Yes only if you ran it again, the code shows it must happen, or it came back on the days before (measure them too: the Mac's sleep is known for about a week). Say which. Otherwise "seen once".
 3. **Already handled?** Search the open pull requests, `docs/`, the project memory and the last reports. A fix that exists but wasn't used is itself the finding.
 4. **Where does the lasting fix go?** The first that holds: Nirux itself (every user has the problem), a script or a hook here, a rule in the space's brief, a knowledge brick. An instruction agents must remember is the weakest.
 5. **What does it save** a day, roughly?
