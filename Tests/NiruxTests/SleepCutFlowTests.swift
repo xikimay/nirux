@@ -43,6 +43,7 @@ final class SleepCutFlowTests: XCTestCase {
         var network = NetworkAnswer.answers
         var lookups = 0
         var lookupTime = Duration.zero
+        var duringLookup: @MainActor () -> Void = {}
         /// Nil: asleep again before each check.
         var sleptAt: TimeInterval?
 
@@ -52,6 +53,7 @@ final class SleepCutFlowTests: XCTestCase {
             shell.sideEffects.askNetwork = {
                 self.lookups += 1
                 try? await Task.sleep(for: self.lookupTime)
+                self.duringLookup()
                 return self.network
             }
         }
@@ -131,6 +133,30 @@ final class SleepCutFlowTests: XCTestCase {
             mac.lookupTime = .milliseconds(200)
             check(1, since: start, harness)
             XCTAssertGreaterThanOrEqual(harness.shell.sleepCutPace.askedAt, start + Self.step + 0.2)
+        }
+    }
+
+    func testWhatChangesDuringTheLookupHoldsACutTurn() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell, mac = Mac(shell)
+            defer { mac.duringLookup = {} }
+            let cut = try cut("Taxes", in: harness)
+            let start = Date().timeIntervalSince1970
+            mac.duringLookup = { mac.isScreenOn = false }
+            check(1, since: start, harness)
+            XCTAssertFalse(cut.wentOn, "its lid closed")
+
+            mac.isScreenOn = true
+            mac.duringLookup = { cut.pty.sendRaw("wait") }
+            check(2, since: start, harness)
+            XCTAssertFalse(cut.wentOn, "a draft")
+
+            cut.pty.sendRaw("\r")
+            cut.failTurn()
+            mac.duringLookup = { shell.changeSpaceDefaults(spaceID: cut.task.profileID) { $0.resumeWorkOnRelaunch = false } }
+            check(3, since: start, harness)
+            XCTAssertEqual(mac.lookups, 3)
+            XCTAssertFalse(cut.wentOn, "its space's switch")
         }
     }
 
