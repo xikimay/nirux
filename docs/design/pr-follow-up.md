@@ -120,18 +120,20 @@ to do.
 - **Asking:** `ci_status` with `wait`, on a pull request whose checks are
   pending, hands the wait to the app and answers at once. The ask
   (`ChecksAsk`) sits in the pull request's entry, so it outlives a relaunch.
-- **One waits at a time.** Asked again for the same commit (a script, a
-  subagent), the call takes the ask back and waits itself; so does a call
-  that shows how the checks ended. Where Nirux can't tell the agent, the call
-  waits, as it did.
+- **Asked again** for the same commit (a script, a subagent), the call waits
+  itself, for the same end. A call that says how the checks ended takes the
+  ask back; still pending, Nirux keeps it. Where Nirux can't tell the agent,
+  the call waits, as it did.
 - **Who:** any agent of a workspace whose prompt takes Mission messages
   (Claude Code, Codex, Antigravity), a Lead included, about a pull request a
   workspace is on, whether or not the space follows its pull requests.
 - **Every ask ends in one line:** how the checks ended, passed or failed; that
   none started after 5 minutes; that the pull request merged or closed; or,
   after 3 hours, that Nirux hasn't seen them end (one never does, GitHub
-  can't be read, no workspace is on the pull request any more). Only an agent
-  that is gone, or in another conversation, is told nothing.
+  can't be read, no workspace is on the pull request any more, or it merged
+  under a checkout with uncommitted changes, which Nirux doesn't read as
+  merged). Only an agent whose column closed, or in another conversation, is
+  told nothing.
 - **When they ended:** no check of the pull request's head runs or waits for a
   runner, those a label's skipped run hides included, and the last one ended
   30 s before the read: GitHub lists a job that needs others only once those
@@ -141,8 +143,8 @@ to do.
   free, its task within its week budget, and no merge queue holding the pull
   request.
 - **One message for one failure:** a CI round goes once the failing workflow is
-  over, as without an ask, and ends the ask of its agent; no round goes on a
-  failure its agent was told of.
+  over, as without an ask, and ends the ask of its agent, as does the user's
+  Why Failed; no round goes on a failure its agent was told of.
 - Its pull request is read as one a merge wait follows, away from Nirux and
   on battery too; the Mac stays awake for it as for running checks; a
   relaunch resumes the agent as one a Mission message waits for.

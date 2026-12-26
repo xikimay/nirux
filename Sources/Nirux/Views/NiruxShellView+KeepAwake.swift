@@ -49,9 +49,7 @@ extension NiruxShellView {
             )
         }
         let now = Date().timeIntervalSince1970
-        // Ended, they are read once more before the agent that asked hears of it.
-        let isAsked = prFollowUpCenter.asks.contains { !$0.isLate(at: now) }
-        keepAwake?.update(awaitingChecks: checksWatch.awaits(reads, now: now) || isAsked)
+        keepAwake?.update(awaitingChecks: checksWatch.awaits(reads, now: now) || awaitsAskedChecks(at: now))
     }
 
     /// Longer than the heartbeat's 2 s, with slack for a busy main thread.

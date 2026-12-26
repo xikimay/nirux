@@ -368,14 +368,16 @@ extension NiruxShellView {
 
     /// The user's Address or Why Failed took that feedback, that failure:
     /// no round takes them, the setting on or not yet.
-    func noteFollowUpTakenByUser(in workspace: WorkspaceState, feedback: [String] = [], failure: Bool = false) {
+    func noteFollowUpTakenByUser(in workspace: WorkspaceState, feedback: [String] = [], failureBy agentUUID: String? = nil) {
         guard let pullRequest = workspace.prInfo, pullRequest.state == .open else { return }
         let signature = PRFollowUp.failureSignature(pullRequest)
         prFollowUpCenter.updateEntry(
             pullRequest.url, space: workspace.profileID, now: Date().timeIntervalSince1970, open: openPullRequests
         ) { entry in
             entry.handedFeedback += feedback.filter { !entry.handedFeedback.contains($0) }
-            if failure, !signature.isEmpty, !entry.userFailures.contains(signature) { entry.userFailures.append(signature) }
+            guard let agentUUID else { return }
+            entry.asks.removeAll { $0.agentUUID == agentUUID }
+            if !signature.isEmpty, !entry.userFailures.contains(signature) { entry.userFailures.append(signature) }
         }
     }
 

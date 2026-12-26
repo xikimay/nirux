@@ -155,29 +155,40 @@ enum CIStatusTool {
         let gap = { (pullRequest: PRInfo) in
             headGap(localHead, pullRequest, pushed: { checkout?.branchName.flatMap { effects.pushed(folder, $0) } }, holds: { effects.holds(folder, $0) })
         }
-        // One waits at a time: Nirux, else this call, which then says itself
-        // how the checks ended.
+        let calledAt = Date().timeIntervalSince1970
         let asked = ask(about: pullRequest, context: context)
-        let waits = wait > 0 && isAwaited(pullRequest, settling: true, gap: gap)
         let head = if case .pushed(let pushed)? = gap(pullRequest) { pushed } else { pullRequest.headRefOid }
         var taken: String?
-        if waits, let head, head != asked?.head {
+        if wait > 0, isAwaited(pullRequest, settling: true, gap: gap), let head, head != asked?.head {
             taken = tellApp([
                 "url": pullRequest.url, "head": head, "shownHead": pullRequest.headRefOid,
                 "branch": first.isCheckouts ? checkout?.branchName : nil
             ], context: context)
-        } else if let asked, waits || asked.line(pullRequest, readAt: Date().timeIntervalSince1970) != nil {
-            _ = tellApp(["url": pullRequest.url], context: context)
         }
         var readAt: TimeInterval = 0
         var failure: String?
-        while taken == nil, elapsed < TimeInterval(wait), isAwaited(pullRequest, settling: elapsed < settleTime, gap: gap) {
+        // Asked again, it waits for what Nirux waits for.
+        let goesOn = { (pullRequest: PRInfo) in
+            asked.map { $0.line(pullRequest, readAt: calledAt + readAt) == nil }
+                ?? isAwaited(pullRequest, settling: elapsed < settleTime, gap: gap)
+        }
+        while taken == nil, elapsed < TimeInterval(wait), goesOn(pullRequest) {
             effects.sleep(min(pollInterval, TimeInterval(wait) - elapsed))
             switch view(pullRequest.number, checkout: checkout, in: folder, gh: effects.gh) {
             case .success(let next):
                 (pullRequest, readAt, failure) = (next.pullRequest, elapsed, nil)
             case .failure(let refusal):
                 failure = refusal.text
+            }
+        }
+        if taken == nil, asked != nil {
+            if goesOn(pullRequest) {
+                taken = "Nirux still writes one line at your prompt when these checks end: end your turn, don't wait for them awake."
+            } else {
+                // Said here: not to be said again. Not past the call's limit.
+                var context = context
+                context.leadTimeout = 5
+                _ = tellApp(["url": pullRequest.url], context: context)
             }
         }
         let text = report(

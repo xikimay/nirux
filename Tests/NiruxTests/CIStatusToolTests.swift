@@ -313,8 +313,8 @@ final class CIStatusToolTests: XCTestCase {
         XCTAssertEqual(app.asked.withLock { $0 }.count, 2)
     }
 
-    /// Asked again for the same commit, the call itself waits, and Nirux is
-    /// not to say it too; nor what a plain read showed.
+    /// Asked again for the same commit, the call itself waits. What it says of
+    /// how they ended, Nirux is not to say too; still pending, Nirux is.
     func testTheCallThatSaysHowTheChecksEndedTakesTheAskBack() throws {
         let app = try startApp()
         let ask = ChecksAsk(
@@ -325,6 +325,13 @@ final class CIStatusToolTests: XCTestCase {
         store.save(to: app.context.stateDirectory.appendingPathComponent(PRFollowUpStore.fileName))
         let running = Self.pullRequest([Self.check("core", run: 7, status: "IN_PROGRESS")])
         let ended = Self.pullRequest([Self.check("core", run: 7, conclusion: "SUCCESS")])
+        let timedOut = Calls()
+        XCTAssertEqual(call(["wait": 45], World(pullRequests: [running]), timedOut, context: app.context).text, """
+            PR #52 (open) at aaaaaaa: 1 running.
+            Nirux still writes one line at your prompt when these checks end: end your turn, don't wait for them awake.
+            Running: Tests / core
+            """)
+        XCTAssertEqual(timedOut.sleeps, [30, 15])
         func takenBack() -> Int { app.asked.withLock { $0 }.filter { $0.argumentObject["head"] == nil }.count }
         for unsaid in [running, Self.pullRequest([])] {
             _ = call([:], World(pullRequests: [unsaid]), context: app.context)
