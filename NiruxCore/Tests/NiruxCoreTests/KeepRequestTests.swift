@@ -243,7 +243,7 @@ struct KeepRequestTests {
     @Test func onlyWordsThatAskAreARequest() {
         let asking = ["Retiens ça", "Tu peux garder ça ?", "Idéalement enregistre ça", "Ajoute-le à la knowledge base", "N'oublie pas mon vélo",
                       "Garde aussi que la salle bleue est au premier", "Garde mes filtres en mémoire", "Remember this", "Please keep that in mind",
-                      "Can you remember that the filters are B7?", "Don't forget the filters", "Merk dir das", "Recuerda esto", "Please also remember this"]
+                      "Can you remember that the filters are B7?", "Don't forget the filters", "Merk dir das", "Recuerda esto", "Please also remember this", "J'ai besoin de garder ça"]
         for words in asking {
             var prompt = Prompt()
             prompt.type(words)
@@ -267,7 +267,10 @@ struct KeepRequestTests {
         let refused = [("Don't keep this, the filters are B7.", "keep this"), ("Ne retiens pas ça", "retiens"), ("Retiens pas ça", "Retiens"),
                        ("Do you remember the filters?", "remember the filters"), ("You don't have to remember this", "remember this"),
                        ("You must not keep this", "keep this"), ("Garde pas ça en mémoire", "Garde pas ça en mémoire"),
-                       ("Behalte das nicht im Kopf", "Behalte das nicht im Kopf"), ("Merk dir das bitte nicht", "Merk dir das")]
+                       ("Behalte das nicht im Kopf", "Behalte das nicht im Kopf"), ("Merk dir das bitte nicht", "Merk dir das"),
+                       ("Il ne faut pas garder ça", "garder ça"), ("Ne pas retenir ça", "retenir ça"), ("Pas la peine de retenir ça", "retenir ça"),
+                       ("Évite d'enregistrer ça", "enregistrer ça"), ("I asked you not to keep this", "keep this"),
+                       ("Das bitte nicht speichern: das ist geheim", "speichern: das")]
         for (message, words) in refused {
             var prompt = Prompt()
             prompt.type(message)

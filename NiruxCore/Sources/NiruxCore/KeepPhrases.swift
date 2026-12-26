@@ -58,7 +58,7 @@ enum KeepPhrases {
         #"\blembr(a|e|ar)\b"#, #"\bnao (te |se )?esque(ca|cas|cer)\b"#,
         #"\b"# + keep + #"(-(le|la|les|moi))?( (bien|aussi|juste|also|too|please|down|aqui|hier|dir|mir|anche|tambien|tambem)){0,2} "# + this + #"\b"#,
         #"\b"# + keep + #"-(le|la|les)\b"#, #"\b(guarda|anota|salva|annota)lo\b"#,
-        #"\b"# + keep + #"\b((?!\b(not|pas|nicht|no|non|nao)\b).){0,60}\b(in mind|in memory|en memoire|en tete|en mente|im kopf|a mente|em mente)\b"#,
+        #"\b"# + keep + #"\b((?!\b(not|never|pas|jamais|nicht|nie|no|non|nao)\b).){0,60}\b(in mind|in memory|en memoire|en tete|en mente|im kopf|a mente|em mente)\b"#,
         #"\bknowledge( base)?(?=\W*$|\W*[.,;:!?])"#, #"\b(dans|a) (la |les )?(base de )?connaissances?\b"#
     ])
     private static let changing = compiled([
@@ -70,7 +70,7 @@ enum KeepPhrases {
         #"\b(e|sono) cambiat[aoie]\b"#, #"\b(adesso|ora) (e|sono)\b"#, #"\bnon (e|sono) piu\b"#,
         #"\b(mudou|mudaram)\b"#, #"\bagora (e|sao)\b"#, #"\bnao (e|sao) mais\b"#
     ])
-    private static let refusingBefore = #"(\b((\w+n't|not|cannot|dont|never)( (need|have) to)?|no need to|ne|no|non|nao|pas besoin de|inutile de) |\bn')"#
+    private static let refusingBefore = #"(\b((\w+n't|not|cannot|dont|never)( ((need|have) )?to)?|no need to|ne|pas|jamais|no|non|nao|nicht|nie) |\bn'|\b(pas besoin|pas la peine|inutile|arretez?|evitez?) d(e |'))"#
         + #"(le |la |les |l'|te |ti |lo |me |se )?$"#
     private static let refusingAfter = #"^( surtout)? pas\b|^((?!\bdass\b)[^.,:;!?–—]){0,30}\bnicht\b"#
 }

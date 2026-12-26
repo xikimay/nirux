@@ -115,8 +115,8 @@ enum KeepFactTool {
         }
     }
 
-    /// The file the message that asks names, or the last picture they pasted:
-    /// a path in another message may be another agent's.
+    /// The file the message that asks names, or the last picture they pasted
+    /// by then: a path in another message may be another agent's.
     private static func document(
         _ file: String, givenIn messages: [SentMessage], askedAt: TimeInterval, folder: String
     ) -> Result<(Data, Proof), LeadTools.ArgumentProblem> {
@@ -126,7 +126,7 @@ enum KeepFactTool {
         // A path dropped in a terminal has its spaces escaped.
         func plain(_ text: String) -> String { text.replacingOccurrences(of: "\\", with: "") }
         let given: (data: Data?, name: String)
-        if file == pastedPicture, let picture = messages.last(where: { $0.picture != nil })?.picture {
+        if file == pastedPicture, let picture = messages.last(where: { $0.at <= askedAt && $0.picture != nil })?.picture {
             given = switch picture {
             case .data(let data): (data, "Your picture")
             case .file(let path): (read(path), "Your picture")

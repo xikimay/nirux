@@ -261,6 +261,11 @@ final class KeepFactFlowTests: XCTestCase {
             let photo = Self.png + Data(count: 7 << 20)
             let image: [String: Any] = ["type": "image", "source": ["type": "base64", "media_type": "image/png", "data": photo.base64EncodedString()]]
             try chat.record([["type": "text", "text": Self.asked + " [Image #1]"], image])
+            // Of something else, since.
+            chat.pass()
+            var later = image
+            later["source"] = ["type": "base64", "media_type": "image/png", "data": Self.png.base64EncodedString()]
+            try chat.record([["type": "text", "text": "Et cette capture ? [Image #2]"], later])
             let answer = try chat.keep(["file": KeepFactTool.pastedPicture])
             XCTAssertFalse(answer.isError, answer.text)
             guard case .document(_, let sha256)? = chat.kept.first?.proofs.last else { return XCTFail("\(chat.kept)") }
