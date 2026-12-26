@@ -672,6 +672,17 @@ extension NiruxShellView {
             online.departure?.conversation = column.flatMap { conversation(of: $0, foreground: front) }
                 ?? ids.lazy.compactMap { self.previousSession(of: task, agentUUID: $0, agent: agent)?.sessionID }.first
         }
+        func tellFailure(_ error: Error) {
+            tell("\(key) stop", of: key, in: task, "Nirux couldn’t stop “\(task.title)” here: \(error.localizedDescription)")
+        }
+        do {
+            // Why: in one save, or a quit now would leave the session a line that never speaks again; before the move shows, or a
+            // heartbeat in between would retire the journal.
+            task.cloudJournal = journal.handedOver
+            try record(online, for: task)
+        } catch {
+            return tellFailure(error)
+        }
         cloudMoves[task.id] = CloudMove(direction: .sending(journal.server), step: "stopping \(agent.name) here")
         updateSidebar()
         Task { [self] in
@@ -680,9 +691,6 @@ extension NiruxShellView {
                 updateSidebar()
             }
             do {
-                // Why: in one save, or a quit now would leave the session a line that never speaks again.
-                task.cloudJournal = journal.handedOver
-                try record(online, for: task)
                 if let worker {
                     guard await restartWorker(worker, of: task, running: Self.onlineNotice(journal.server), pastKeys: typed) else {
                         return try record(nil, for: task)
@@ -696,7 +704,7 @@ extension NiruxShellView {
                      "“\(task.title)” goes on on Nirux Cloud: its \(agent.name) stopped here. Resume Here, on its row, brings it back.")
                 refreshCloudStatuses()
             } catch {
-                tell("\(key) stop", of: key, in: task, "Nirux couldn’t stop “\(task.title)” here: \(error.localizedDescription)")
+                tellFailure(error)
             }
         }
     }
