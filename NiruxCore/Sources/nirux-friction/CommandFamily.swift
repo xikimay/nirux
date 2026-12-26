@@ -11,8 +11,11 @@ enum CommandFamily {
         ("build", #"swift build\b|xcodebuild\b|\S*scripts/(?:bundle|build-|check-core-boundary)|docker build\b|(?:pnpm|npm) [^;&|]*\bbuild\b"#),
         ("sleep", #"sleep [0-9]"#)
     ]
-    private static let slowTools = ["mcp__nirux__ci_status": "CI wait", "Skill": "review or sub-agent", "Agent": "review or sub-agent"]
-    private static let families = ["CI wait", "tests", "build", "review or sub-agent", "sleep"]
+    private static let slowTools = [
+        "mcp__nirux__ci_status": "CI wait", "Skill": "review or sub-agent", "Agent": "review or sub-agent",
+        "WebSearch": "web", "WebFetch": "web", "web.search": "web"
+    ]
+    private static let families = ["CI wait", "tests", "build", "review or sub-agent", "web", "sleep"]
     private static let readingTools: Set = ["Read", "Grep", "Glob"]
     private static let reading = #"(?:cat|sed -n|head|tail|grep|rg|git(?: -C \S+)? (?:diff|show|log|grep)) "#
 
@@ -59,7 +62,8 @@ enum CommandFamily {
     /// Whether it held a question to the user until they answered.
     static func asksUser(_ run: AgentDay.Run) -> Bool { run.commands.contains { $0.tool == "AskUserQuestion" } }
 
-    static func asksParent(_ run: AgentDay.Run) -> Bool { run.commands.contains { $0.text.contains(/--mission['"]? ask\b/) } }
+    /// Its question to the parent agent, as typed.
+    static func question(_ run: AgentDay.Run) -> String? { run.commands.first { $0.text.contains(/--mission['"]? ask\b/) }?.text }
 
     private static func slowFamily(_ command: AgentDay.Command) -> String? {
         slowTools[command.tool] ?? slow.first { runs($0.pattern, in: command) }?.name

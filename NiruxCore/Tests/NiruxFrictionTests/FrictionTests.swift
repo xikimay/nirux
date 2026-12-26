@@ -50,11 +50,15 @@ struct FrictionTests {
         #expect(tests.tokens == 1_000)
     }
 
-    @Test func whatBeganBeforeTheDayCountsFromMidnight() {
+    @Test func aCommandAcrossMidnightCountsOnBothDays() {
         let friction = friction([
-            Transcript.call("a", "Bash", ["command": "swift test"], at: -36_100), Transcript.result("a", at: -35_990)
+            Transcript.call("a", "Bash", ["command": "swift test"], at: -36_100), Transcript.result("a", at: -35_990),
+            Transcript.call("b", "Bash", ["command": "swift test"], at: 50_380),
+            Transcript.result("b", "Exit code 1", at: 50_500, failed: true), Transcript.answer("tomorrow", at: 50_501, input: 1_000)
         ])
-        #expect(seconds(friction, .command, "tests") == [10])
+        #expect(seconds(friction, .command, "tests") == [10, 20])
+        #expect(tokens(friction, .command, "tests") == 0)
+        #expect(friction.sightings.keys.map(\.kind) == [.command])
     }
 
     @Test func aRepeatedCommandCountsAfterItsFirstRun() {
@@ -120,6 +124,11 @@ struct FrictionTests {
         #expect(seconds(friction, .cut, "authentication_failed") == [7_010])
     }
 
+    @Test func aCutWithNoAnswerAfterItLastsUntilTheDayEnds() {
+        let friction = friction([Transcript.prompt("go", at: 50_000), Transcript.line(50_100, "assistant", ["error": "authentication_failed"])])
+        #expect(seconds(friction, .cut, "authentication_failed") == [400])
+    }
+
     @Test func anAnswerStartsAtTheLastInputWhateverTheFilesOrder() {
         let day = Transcript.claude([Transcript.prompt("second", at: 100), Transcript.prompt("first", at: 0), Transcript.answer("1", at: 105)])
         #expect(Answers(day).working.ranges == [start + 100..<start + 105])
@@ -134,6 +143,17 @@ struct FrictionTests {
         ])
         #expect(seconds(friction, .waited, "user") == [200])
         #expect(friction.sightings.keys.filter { $0.kind == .waited }.count == 1)
+    }
+
+    @Test func eachQuestionWaitsForAnAnswerAndAskedAgainIsTheSame() {
+        func ask(_ id: String, _ text: String, at seconds: TimeInterval) -> [String] {
+            [Transcript.call(id, "Bash", ["command": "nirux --mission ask --message \(text)"], at: seconds), Transcript.result(id, at: seconds)]
+        }
+        let answer = "[Nirux Mission] Answer from \"Lead\": yes"
+        let friction = friction(ask("a", "one", at: 0) + ask("b", "one", at: 10) + ask("c", "two", at: 20) + [
+            Transcript.prompt(answer, at: 100), Transcript.prompt(answer, at: 200), Transcript.prompt(answer, at: 300)
+        ])
+        #expect(seconds(friction, .waited, "Lead") == [100, 180])
     }
 
     @Test func aQuestionInTheSessionWaitsOnTheUserAndIsNoWork() {

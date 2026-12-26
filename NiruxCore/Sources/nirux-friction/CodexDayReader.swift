@@ -13,10 +13,11 @@ struct CodexDayReader: AgentDayReader {
 
     var day: AgentDay {
         var day = read
-        day.answers = usage.events.filter { $0.timestamp < records.range.upperBound }.map { event in
+        let counted = [-.infinity] + usage.events.map(\.timestamp)
+        day.answers = zip(counted, usage.events).map { last, event in
             // The count of an answer's tokens comes after the result of the call it made.
             var event = event
-            event.timestamp = written.last { $0 <= event.timestamp } ?? event.timestamp
+            event.timestamp = written.last { $0 > last && $0 <= event.timestamp } ?? event.timestamp
             return event
         }
         return day
@@ -41,7 +42,7 @@ struct CodexDayReader: AgentDayReader {
     private mutating func readOutput(_ output: Any?, at time: TimeInterval) {
         read.inputs.append(time)
         let text = output as? String ?? (output as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }.joined()
-        if read.runs.last?.output != 0 { read.runs.append(.init(span: time..<time, commands: [])) }
+        if read.runs.isEmpty || read.runs.last?.output != nil { read.runs.append(.init(span: time..<time, commands: [])) }
         read.runs[read.runs.count - 1].output = text.count
     }
 
@@ -54,6 +55,9 @@ struct CodexDayReader: AgentDayReader {
             read.runs.append(.init(span: start..<time, commands: [command]))
         case "McpToolCall":
             let command = AgentDay.Command(tool: "mcp__\(item["server"] ?? "")__\(item["tool"] ?? "")", text: "", failure: Self.failure(item))
+            read.runs.append(.init(span: start..<time, commands: [command]))
+        case "Extension":
+            let command = AgentDay.Command(tool: item["kind"] as? String ?? "Extension", text: "", failure: Self.failure(item))
             read.runs.append(.init(span: start..<time, commands: [command]))
         case "UserMessage":
             let text = (item["content"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }.joined(separator: "\n")

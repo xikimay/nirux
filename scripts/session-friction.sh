@@ -14,4 +14,4 @@ trap 'rm -f "$sleeps"' EXIT
 pmset -g log | awk '/^[0-9]+-/ && (!found++ || $4 == "Sleep")' > "$sleeps"
 
 swift build --package-path NiruxCore --product nirux-friction >&2
-"$(swift build --package-path NiruxCore --show-bin-path)/nirux-friction" "$day" "$space" "${CODEX_HOME:-$HOME/.codex}/sessions" "$sleeps"
+"$(swift build --package-path NiruxCore --show-bin-path)/nirux-friction" "$day" "$space" "${CODEX_HOME:-$HOME/.codex}/sessions" "$sleeps" "$(date +%s)"

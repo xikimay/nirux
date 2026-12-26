@@ -16,7 +16,7 @@ struct AgentDay {
         var span: Range<TimeInterval>
         var commands: [Command]
         /// The characters it put in the context.
-        var output = 0
+        var output: Int?
         /// Why it stopped before its end.
         var failure: String?
     }
@@ -32,7 +32,7 @@ struct AgentDay {
         var reason: String
     }
 
-    // Each holds a little of what came before the day: what its first records follow.
+    // Each holds a little of what came before the day and after it: what began or ended there.
     var runs: [Run] = []
     /// Each at the time it ended.
     var answers: [UsageEvent] = []
@@ -64,12 +64,14 @@ extension AgentDayReader {
 struct DayRecords {
     typealias Record = (line: Data, object: [String: Any], time: TimeInterval)
 
-    /// The lines before the day that are read with it.
+    /// The lines before the day, and after it, that are read with it.
     static let context = 500
     let range: Range<TimeInterval>
     /// The UTC dates the day touches, as a record's timestamp starts: other lines aren't parsed.
     private let dates: [Data]
     private var before: [Data] = []
+    /// How many records after the day were read; nil until one of the day is.
+    private var after: Int?
 
     init(_ range: Range<TimeInterval>) {
         self.range = range
@@ -78,15 +80,19 @@ struct DayRecords {
         }).map { Data("\"timestamp\":\"\($0)".utf8) }
     }
 
-    /// The records to read now that `line` came: none unless it is of the day.
+    /// The records to read now that `line` came: none far from the day.
     mutating func next(_ line: Data) -> [Record] {
-        guard dates.contains(where: line.contains), let record = Self.record(line), range.contains(record.time) else {
-            before.append(line)
-            if before.count > Self.context { before.removeFirst() }
-            return []
+        if dates.contains(where: line.contains), let record = Self.record(line), range.contains(record.time) {
+            defer { (before, after) = ([], after ?? 0) }
+            return before.compactMap(Self.record).filter { $0.time < range.lowerBound } + [record]
         }
-        defer { before = [] }
-        return before.compactMap(Self.record).filter { $0.time < range.lowerBound } + [record]
+        if let count = after, count < Self.context, let record = Self.record(line), record.time >= range.upperBound {
+            after = count + 1
+            return [record]
+        }
+        before.append(line)
+        if before.count > Self.context { before.removeFirst() }
+        return []
     }
 
     private static func record(_ line: Data) -> Record? {

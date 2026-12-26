@@ -15,6 +15,7 @@ struct FrictionReport {
         var sessions: [(source: SessionSource, days: [AgentDay])] = []
         for source in sources {
             let days = source.days(during: range)
+            guard days.isEmpty || days.contains(where: friction.isActive) else { continue }
             for day in days { friction.add(day, session: source.id) }
             sessions.append((source, days))
         }
@@ -39,11 +40,11 @@ struct FrictionReport {
         guard let main = days.first else {
             return [source.title, source.id, source.agent, "**not read**", "", "", "", "", ""]
         }
-        let commands = main.runs.filter { range.contains($0.span.upperBound) && !CommandFamily.asksUser($0) }.map(\.span)
+        let commands = main.runs.filter { friction.isToday($0.span) && !CommandFamily.asksUser($0) }.map(\.span)
         return [
             source.title, source.id, source.agent, friction.working(Answers(main)).subtracting(sleep.spans).length.shortDuration,
             Spans(commands).subtracting(sleep.spans).length.shortDuration, "\(main.answers.filter { range.contains($0.timestamp) }.count)",
-            share(days.map(tokens).reduce(0, +), of: total), "\(main.compactions.filter { range.contains($0.upperBound) }.count)", subagents(days.dropFirst().map(tokens).filter { $0 > 0 }, total)
+            share(days.map(tokens).reduce(0, +), of: total), "\(main.compactions.filter(friction.isToday).count)", subagents(days.dropFirst().map(tokens).filter { $0 > 0 }, total)
         ]
     }
 

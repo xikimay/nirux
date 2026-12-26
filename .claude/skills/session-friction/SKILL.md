@@ -30,11 +30,11 @@ Take the five to eight costliest causes, by time and by tokens. Add a cheap one 
 
 ## 3. Check each one
 
-Look at its worst sightings in the transcript, in `~/.claude/projects/*/<id>*.jsonl` (Codex: `~/.codex/sessions/*/*/*/*<id>.jsonl`). Its times are UTC:
+Look at its worst sightings in the transcript, in `~/.claude/projects/*/<id>*.jsonl` (Codex: `~/.codex/sessions/*/*/*/*<id>.jsonl`). Its times are UTC. What isn't there at that time is a sub-agent's: look in `<id>*/subagents/`, or for Codex in the rollouts whose first line names the session.
 
 ```bash
 jq -r 'select(.timestamp >= "2026-12-25T02:15" and .timestamp < "2026-12-25T02:36")
-  | [.timestamp[11:19], .type, (.message.content // .content | tostring)] | @tsv' <transcript> | cut -c1-400
+  | [.timestamp[11:19], .type, (.message.content // .payload // .content | tostring)] | @tsv' <transcript> | cut -c1-400
 ```
 
 Then answer, from what you saw and not from the table alone:

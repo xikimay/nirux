@@ -18,18 +18,23 @@ struct SessionSource {
     /// The session's own first, then its subagents'. Empty when none can be read.
     var transcripts: [String]
 
-    /// The sessions active in `range`. The ledger adds a line per change: a session's last one holds.
+    /// The sessions that may have worked in `range`. The ledger adds a line per change: a session's last one holds.
     static func all(in ledger: Data, during range: Range<TimeInterval>, codexFolder: String, files: FileManager) -> [Self] {
         var records: [String: Record] = [:]
         ledger.forEachLine { line in
             guard let record = try? JSONDecoder().decode(Record.self, from: line) else { return }
             records[record.sessionID] = record
         }
-        return records.values.filter { $0.startedAt < range.upperBound && $0.lastActivityAt >= range.lowerBound }
+        let rollouts = paths(in: codexFolder, files)
+        return records.values.filter { $0.startedAt < range.upperBound }
             .sorted { ($0.startedAt, $0.sessionID) < ($1.startedAt, $1.sessionID) }
-            .map { record in
-                Self(id: shortID(of: record), title: record.workspaceTitle ?? "—", agent: record.agent,
-                     transcripts: transcripts(of: record, codexFolder: codexFolder, files: files))
+            .compactMap { record in
+                let own = transcript(of: record, rollouts).flatMap { files.isReadableFile(atPath: $0) ? $0 : nil }
+                // The ledger doesn't see a long turn go on: its transcript does.
+                let changed = own.flatMap { try? files.attributesOfItem(atPath: $0)[.modificationDate] as? Date }?.timeIntervalSince1970 ?? 0
+                guard max(changed, record.lastActivityAt) >= range.lowerBound else { return nil }
+                return Self(id: shortID(of: record), title: record.workspaceTitle ?? "—", agent: record.agent,
+                            transcripts: own.map { [$0] + subagents(of: record, at: $0, rollouts, files) } ?? [])
             }
     }
 
@@ -38,25 +43,26 @@ struct SessionSource {
         String(record.agent == "codex" ? record.sessionID.suffix(8) : record.sessionID.prefix(8))
     }
 
-    private static func transcripts(of record: Record, codexFolder: String, files: FileManager) -> [String] {
+    private static func transcript(of record: Record, _ rollouts: [String]) -> String? {
         switch record.agent {
-        case "claude":
-            guard let path = record.transcriptPath, files.isReadableFile(atPath: path) else { return [] }
-            let folder = path.dropLast(".jsonl".count) + "/subagents"
-            let subagents = (files.enumerator(atPath: String(folder))?.allObjects as? [String] ?? []).filter { $0.hasSuffix(".jsonl") }
-            return [path] + subagents.sorted().map { "\(folder)/\($0)" }
-        case "codex":
-            let rollouts = (files.enumerator(atPath: codexFolder)?.allObjects as? [String] ?? []).filter { $0.hasSuffix(".jsonl") }.sorted()
-            let own = rollouts.filter { $0.hasSuffix("-\(record.sessionID).jsonl") }
-            // A subagent's first line names the session it works for.
-            let mark = Data("\"session_id\":\"\(record.sessionID)\"".utf8)
-            let subagents = own.isEmpty ? [] : rollouts.filter { rollout in
-                !own.contains(rollout) && (try? FileHandle(forReadingFrom: URL(fileURLWithPath: "\(codexFolder)/\(rollout)")).read(upToCount: 4096))?.contains(mark) == true
-            }
-            return (own + subagents).map { "\(codexFolder)/\($0)" }
-        default:
-            return []
+        case "claude": record.transcriptPath
+        case "codex": rollouts.first { $0.hasSuffix("-\(record.sessionID).jsonl") }
+        default: nil
         }
+    }
+
+    private static func subagents(of record: Record, at path: String, _ rollouts: [String], _ files: FileManager) -> [String] {
+        guard record.agent == "codex" else { return paths(in: path.dropLast(".jsonl".count) + "/subagents", files) }
+        // A subagent's first line names the session it works for.
+        let mark = Data("\"session_id\":\"\(record.sessionID)\"".utf8)
+        return rollouts.filter { rollout in
+            let head = try? FileHandle(forReadingFrom: URL(fileURLWithPath: rollout)).read(upToCount: 4096)
+            return rollout != path && head?.contains(mark) == true
+        }
+    }
+
+    private static func paths(in folder: String, _ files: FileManager) -> [String] {
+        (files.enumerator(atPath: folder)?.allObjects as? [String] ?? []).filter { $0.hasSuffix(".jsonl") }.sorted().map { "\(folder)/\($0)" }
     }
 
     func days(during range: Range<TimeInterval>) -> [AgentDay] {

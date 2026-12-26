@@ -34,7 +34,7 @@ struct Friction {
     static let shortestLimit: TimeInterval = 60
 
     private(set) var sightings: [Cause: [Sighting]] = [:]
-    /// The day: what ended in it counts.
+    /// The day, up to now if it isn't over.
     let range: Range<TimeInterval>
     let sleeps: Spans
 
@@ -52,18 +52,19 @@ struct Friction {
             _ kind: Kind, _ what: String, at time: TimeInterval, for spans: [Range<TimeInterval>] = [], answer: Int? = nil, tokens: Double = 0
         ) {
             let cause = Cause(kind: kind, what: what)
-            let cost = answer.map { paid[cause, default: []].insert($0).inserted ? answers.cost($0) : 0 }
+            let cost = answer.map { range.contains(answers.events[$0].timestamp) && paid[cause, default: []].insert($0).inserted ? answers.cost($0) : 0 }
             sightings[cause, default: []]
                 .append(.init(session: session, time: time, spans: Spans(spans).intersection(today).subtracting(sleeps), tokens: cost ?? tokens))
         }
 
-        let runs = day.runs.filter { range.contains($0.span.upperBound) }
+        let runs = day.runs.filter { isToday($0.span) }
         for run in runs where CommandFamily.asksUser(run) { see(.waited, "the user", at: run.span.lowerBound, for: [run.span]) }
         for run in runs where !CommandFamily.asksUser(run) {
             let family = CommandFamily.name(run)
             let next = answers.next(after: run.span.upperBound)
             let slow = CommandFamily.slowName(run)
             see(.command, slow ?? "others", at: run.span.lowerBound, for: [run.span], answer: slow == nil ? nil : next)
+            guard range.contains(run.span.upperBound) else { continue }
             let culprit = CommandFamily.culprit(run)
             if let failure = run.failure {
                 see(.stopped, CommandFamily.failure(culprit.map { run.commands[$0] }, orElse: failure), at: run.span.upperBound,
@@ -75,8 +76,8 @@ struct Friction {
             if let limit = run.commands.compactMap(\.passedLimit).max(), limit >= Self.shortestLimit {
                 see(.stopped, "past its \(limit.shortDuration) limit: \(family)", at: run.span.upperBound, for: [run.span])
             }
-            if run.output > Self.largeOutput {
-                see(.output, family, at: run.span.upperBound, tokens: answers.carried(run.output / Self.charactersPerToken, from: run.span.upperBound))
+            if let output = run.output, output > Self.largeOutput {
+                see(.output, family, at: run.span.upperBound, tokens: answers.carried(output / Self.charactersPerToken, from: run.span.upperBound))
             }
         }
         for (command, runs) in CommandFamily.slowCommands(runs) where runs.count >= Self.repeats.runs {
@@ -86,7 +87,7 @@ struct Friction {
                 see(.repeated, command, at: run.span.lowerBound, for: [run.span], answer: answers.next(after: run.span.upperBound))
             }
         }
-        for compaction in day.compactions where range.contains(compaction.upperBound) {
+        for compaction in day.compactions where isToday(compaction) {
             let next = answers.next(after: compaction.upperBound)
             see(.context, "compacted", at: compaction.upperBound, for: [compaction] + [next.map(answers.span)].compactMap { $0 }, answer: next)
         }
@@ -95,18 +96,25 @@ struct Friction {
             let tokens = TokenCounts(cacheRead: event.counts.cacheRead - Self.heavyContext).weighted(model: event.model)
             see(.context, "re-read past \(Self.heavyContext / 1000)k", at: event.timestamp, tokens: tokens)
         }
-        for cut in day.cuts where range.contains(cut.time) {
+        for cut in day.cuts {
             let next = answers.next(after: cut.time)
-            let end = next.map { answers.events[$0].timestamp } ?? cut.time
-            see(.cut, cut.reason, at: cut.time, for: [answers.start(before: cut.time)..<end], answer: next)
+            let end = next.map { answers.events[$0].timestamp } ?? max(cut.time, range.upperBound)
+            let lost = answers.start(before: cut.time)..<end
+            if isToday(lost) { see(.cut, cut.reason, at: cut.time, for: [lost], answer: next) }
         }
-        for wait in answers.waits where range.contains(wait.answered) { see(.waited, wait.from, at: wait.asked, for: wait.rests.ranges) }
+        for wait in answers.waits where isToday(wait.asked..<wait.answered) { see(.waited, wait.from, at: wait.asked, for: wait.rests.ranges) }
         let asleep = working(answers).intersection(sleeps)
         if let first = asleep.ranges.first {
             sightings[Cause(kind: .asleep, what: "in the middle of a turn"), default: []]
                 .append(.init(session: session, time: first.lowerBound, spans: asleep, tokens: 0))
         }
     }
+
+    func isActive(_ day: AgentDay) -> Bool {
+        day.prompts.contains { range.contains($0.time) } || day.answers.contains { range.contains($0.timestamp) }
+    }
+
+    func isToday(_ span: Range<TimeInterval>) -> Bool { span.lowerBound < range.upperBound && span.upperBound >= range.lowerBound }
 
     /// The day's part of an agent's turns, the Mac's sleep included.
     func working(_ answers: Answers) -> Spans { answers.working.intersection(Spans([range])) }
@@ -176,11 +184,13 @@ struct Answers {
 
     /// From each question to the parent until its answer, without the work that other messages started in between.
     var waits: [(from: String, asked: TimeInterval, answered: TimeInterval, rests: Spans)] {
-        var questions = day.runs.filter(CommandFamily.asksParent).map(\.span.upperBound).sorted()
+        // Asked again in the same words, it is the same question.
+        var questions = Dictionary(day.runs.compactMap { run in CommandFamily.question(run).map { ($0, run.span.upperBound) } }, uniquingKeysWith: min)
+            .values.sorted()
         return day.prompts.sorted { $0.time < $1.time }.compactMap { prompt in
             guard let sender = prompt.text.firstMatch(of: /Answer from (?:the )?"?([^":]+)"?:/)?.1,
                   let asked = questions.first, asked < prompt.time else { return nil }
-            questions.removeAll { $0 < prompt.time }
+            questions.removeFirst()
             return (String(sender), asked, prompt.time, Spans([asked..<prompt.time]).subtracting(working))
         }
     }
