@@ -15,7 +15,7 @@ struct SidebarBudgetBlockRenderer {
         let metrics = SidebarExpandedMetrics.self
         let line = NSTextField(labelWithString: "Over \(UsageText.tokens(offer.budget)) · Follow-ups paused")
         line.font = Theme.Font.caption
-        line.textColor = Theme.SidebarColor.textSecondary
+        line.textColor = Theme.SidebarColor.textOnPane
         line.lineBreakMode = .byTruncatingTail
         line.toolTip = "Over the 7-day budget in Space Settings › Defaults. Continue or Fresh start lifts this task’s limit for 7 "
             + "days. Fresh start requires idle agents."

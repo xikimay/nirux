@@ -866,9 +866,13 @@ final class LazyRestoreTests: XCTestCase {
         )
         XCTAssertEqual(SidebarColumnChip(info).text.string.replacingOccurrences(of: "\u{FFFC}", with: ""), "Resume")
         XCTAssertTrue(SidebarColumnChip(info).toolTip.hasPrefix("claude · paused"))
+        let terminal = ColumnInfo(
+            index: 0, processName: "zsh", abbreviatedCwd: nil, isFocused: true, isWebView: false, webTitle: nil,
+            terminalTitle: nil, agentStatus: .idle, isEditor: false, editorFileName: nil
+        )
         let workspace = WorkspaceInfo(
-            id: "ws", index: 2, title: "t", profileID: WorkspaceProfile.defaultID, isInactive: false, columnCount: 1,
-            focusedColumn: 0, gitBranch: nil, notification: nil, isActive: true, columns: [info], prInfo: nil,
+            id: "ws", index: 2, title: "t", profileID: WorkspaceProfile.defaultID, isInactive: false, columnCount: 2,
+            focusedColumn: 0, gitBranch: nil, notification: nil, isActive: true, columns: [terminal, info], prInfo: nil,
             diffStats: nil, purpose: nil, nextStep: nil, blocker: nil, phase: .active, lastSummary: nil,
             lastActivityAt: nil
         )

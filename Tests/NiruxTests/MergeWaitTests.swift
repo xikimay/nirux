@@ -162,21 +162,24 @@ final class MergeWaitTests: XCTestCase {
         XCTAssertEqual(SidebarHeldMessages([merged])?.line, "#41 merged · a message from the Lead waits to go")
     }
 
-    /// A sub-task's row keeps its indent over the line: it asks nothing.
+    /// A sub-task's open row says it at its own indent; any other row, in its tooltip.
     @MainActor
-    func testANestedRowKeepsItsIndentOverItsHeldLine() throws {
-        var info = WorkspaceInfo(
-            id: "b", index: 1, title: "Add a filter", profileID: "space", isInactive: false, columnCount: 0, focusedColumn: 0,
-            gitBranch: nil, notification: nil, isActive: false, columns: [], prInfo: nil, diffStats: nil, purpose: nil,
-            nextStep: nil, blocker: nil, phase: .active, lastSummary: nil, lastActivityAt: nil
-        )
-        info.parentTitle = "Fix login"
+    func testAHeldMessageIsReadOnTheOpenRowAndInATooltip() throws {
         let held = try XCTUnwrap(SidebarHeldMessages([wait(pullRequest: recorded)]))
-        info.heldMessages = held
-        XCTAssertEqual(info.cardActions, [.heldMessages(held)])
-        XCTAssertEqual(
-            SidebarCardLayout(workspace: info, sidebarWidth: 260, now: Date()).cardX,
-            SidebarExpandedMetrics.workspaceInsetX + SidebarExpandedMetrics.nestIndent
-        )
+        func labels(isActive: Bool) -> [NSTextField] {
+            var info = WorkspaceInfo(
+                id: "b", index: 1, title: "Add a filter", profileID: "space", isInactive: false, columnCount: 0, focusedColumn: 0,
+                gitBranch: nil, notification: nil, isActive: isActive, columns: [], prInfo: nil, diffStats: nil, purpose: nil,
+                nextStep: nil, blocker: nil, phase: .active, lastSummary: nil, lastActivityAt: nil
+            )
+            info.parentTitle = "Fix login"
+            info.heldMessages = held
+            return SidebarWorkspaceCardRenderer(workspace: info, sidebarWidth: 260, yOffset: 500).render().views.compactMap { $0 as? NSTextField }
+        }
+        let line = try XCTUnwrap(labels(isActive: true).first { $0.stringValue == held.line })
+        XCTAssertEqual(line.frame.minX, SidebarExpandedMetrics.textX + SidebarExpandedMetrics.nestIndent)
+        let closed = labels(isActive: false)
+        XCTAssertFalse(closed.contains { $0.stringValue == held.line })
+        XCTAssertTrue(closed.contains { $0.toolTip?.contains(held.line) == true })
     }
 }

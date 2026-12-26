@@ -1035,9 +1035,7 @@ final class LeadToolsFlowTests: XCTestCase {
             let row = SidebarCardLayout(
                 workspace: try XCTUnwrap(shell.sidebar.displayedWorkspaceInfos.first { $0.id == workspaceID }), sidebarWidth: 260, now: Date()
             )
-            let printed = row.statusText.string
-            XCTAssertTrue(printed.hasSuffix("…") && ("Blocked · " + saved).hasPrefix(printed.dropLast()), printed)
-            XCTAssertEqual(row.uncutStatus, "Blocked · " + saved)
+            XCTAssertEqual(row.sentence?.whole, "Blocked · " + saved)
             XCTAssertTrue(try call(LeadTools.listTasks, lead: lead, in: harness).text.contains("blocker: “\(saved)”"))
             task.blocker = "waits for #212 to merge"
             let list = try call(LeadTools.listTasks, lead: lead, in: harness).text
@@ -2935,7 +2933,7 @@ final class LeadToolsFlowTests: XCTestCase {
             let line = try XCTUnwrap(SidebarHeldMessages(filter.mergeWaits))
             XCTAssertEqual(line.line, "After #41 merges · a message from the Lead")
             harness.waitUntil("the row's line") {
-                shell.sidebar.lastInfos.first { $0.id == filter.id }?.cardActions.contains(.heldMessages(line)) == true
+                shell.sidebar.lastInfos.first { $0.id == filter.id }?.heldMessages == line
             }
 
             // A read that loses the pull request asks GitHub, once per reading
@@ -3099,7 +3097,7 @@ final class LeadToolsFlowTests: XCTestCase {
             XCTAssertEqual(Persistence.load()?.workspaces.first { $0.id == filter.id }?.mergeWaits?.map(\.id), [released, relaunched])
             let line = try XCTUnwrap(SidebarHeldMessages(filter.mergeWaits))
             harness.waitUntil("the row's line") {
-                shell.sidebar.lastInfos.first { $0.id == filter.id }?.cardActions.contains(.heldMessages(line)) == true
+                shell.sidebar.lastInfos.first { $0.id == filter.id }?.heldMessages == line
             }
 
             // One Nirux sent before it quit, its wait still saved.

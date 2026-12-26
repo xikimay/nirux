@@ -200,30 +200,24 @@ extension WorkspaceInfo {
         isInactive && isQuietOffScreen && !cardActions.contains { !$0.isQuiet } && cardState != .working
     }
 
-    /// One line in the day plan's list (docs/design/plan.md): a task that
-    /// isn't on screen, isn't amber or red (its dot), asks nothing, isn't
-    /// going in circles or quiet, and has nothing under its line.
-    func fitsOnOneLine(_ summary: SidebarRowSummary) -> Bool {
-        guard summary.mark != .blocked, isQuietOffScreen, circlingColumn == nil, !columns.contains(where: { $0.quietFor != nil }),
-              !featureDot(summary).wantsAttention, cardActions(summary).isEmpty
-        else { return false }
-        if case .missionQuestion = summary.status.action { return false }
-        return true
-    }
-
-    /// Not on screen, and no wait, failure, blocker or clean-up.
+    /// Not on screen, and no wait, failure (another pull request's too), blocker or clean-up.
     private var isQuietOffScreen: Bool {
-        !isActive && mergedCleanup == nil && blockerText == nil && ![.waiting, .error].contains(cardState)
+        !isActive && mergedCleanup == nil && blockerText == nil && pullSummary?.otherIssue == nil && ![.waiting, .error].contains(cardState)
     }
 
-    /// The block under a row's status, top to bottom; empty hides it.
-    /// "Clean up" and a Mission question are the status line's
-    /// (`rowSummary`) when it shows them; when it says something else first
-    /// they get a line here, so every question opens and every clean-up
-    /// shows.
     /// Every column at its prompt, asking nothing (`ColumnInfo.isAtRest`).
     var agentsRest: Bool { columns.allSatisfy(\.isAtRest) }
 
+    /// Two agents of a name: which one asks.
+    func askerName(_ column: ColumnInfo) -> String {
+        let name = SidebarRenderer.columnName(column)
+        return columns.count { SidebarRenderer.columnName($0) == name } > 1 ? "\(name) (column \(column.index + 1))" : name
+    }
+
+    /// What a row stacks under its sentence, top to bottom. "Clean up" and
+    /// a Mission question are the sentence's when it says them; when it says
+    /// something else first they get a line here, so every question opens
+    /// and every clean-up shows.
     var cardActions: [SidebarCardAction] { cardActions(rowSummary) }
 
     /// `cardActions`, its row's `summary` already read.
@@ -232,19 +226,14 @@ extension WorkspaceInfo {
         if let cloud, let action = cloud.action {
             actions.append(.cloud(SidebarCloudOffer(workspaceID: id, action: action, place: "on " + cloud.place)))
         }
-        let names = columns.map(SidebarRenderer.columnName)
-        // The Lead's row has no status line: its question gets a line here.
-        let questionShown: Int? = switch summary.status.action {
-        case _ where isLead: nil
-        case .missionQuestion(let columnIndex)?: columnIndex
-        default: summary.mark == .asking ? Self.questionColumn(in: columns)?.index : nil
+        let questionShown: Int? = if case .missionQuestion(let columnIndex)? = summary.status.action {
+            columnIndex
+        } else {
+            summary.mark == .asking ? Self.questionColumn(in: columns)?.index : nil
         }
         for column in columns {
             if let approval = column.permissionApproval {
-                // Two agents of a name: which one asks.
-                let name = SidebarRenderer.columnName(column)
-                let agent = names.filter { $0 == name }.count > 1 ? "\(name) (column \(column.index + 1))" : name
-                actions.append(.approval(columnIndex: column.index, agent: agent, approval))
+                actions.append(.approval(columnIndex: column.index, agent: askerName(column), approval))
             }
             if case let .stoppedOnError(kind, detail, failedAt, resume)? = column.stuck {
                 actions.append(.resume(
@@ -259,13 +248,14 @@ extension WorkspaceInfo {
             case .waitsOnStartup(let agent)?: actions.append(.showStartup(columnIndex: column.index, agent: agent))
             default: break
             }
-            // A Mission question and what it recommends come before a
-            // turn's question block, which may ask it again.
-            if let question = column.missionQuestion, column.index != questionShown {
-                actions.append(.missionQuestion(columnIndex: column.index, question))
-            }
-            if let question = column.missionQuestion, question.handOff != nil, !question.isAnswered, question.recommendation != nil {
-                actions.append(.missionRecommendation(columnIndex: column.index, question))
+            // A Mission question comes before a turn's question block, which
+            // may ask it again.
+            if let question = column.missionQuestion {
+                if question.handOff != nil, !question.isAnswered {
+                    actions.append(.missionRecommendation(columnIndex: column.index, question))
+                } else if column.index != questionShown {
+                    actions.append(.missionQuestion(columnIndex: column.index, question))
+                }
             }
             if let question = column.turnQuestion {
                 actions.append(.turnQuestion(columnIndex: column.index, question))
@@ -280,10 +270,6 @@ extension WorkspaceInfo {
                 actions.append(.contextOffer(columnIndex: column.index, offer))
             }
         }
-        if let heldMessages {
-            actions.append(.heldMessages(heldMessages))
-        }
-        if let frontPill { actions.append(.frontPill(frontPill)) }
         // Only a task's usage has a budget (`taskUsage(of:)`).
         if let usage, usage.isOverBudget, let budget = usage.budget {
             actions.append(.budget(SidebarBudgetOffer(
@@ -293,13 +279,6 @@ extension WorkspaceInfo {
         if let handoff { actions.append(.handoff(handoff)) }
         if let offer = wake.flatMap({ SidebarWakeOffer($0.state) }) { actions.append(.wake(offer)) }
         if let consent = talk?.consent { actions.append(.talk(consent)) }
-        // The blocker is the status line's, or waits behind what comes
-        // first (the tooltip has it). The selected row adds the next step
-        // below its columns.
-        // A task with an open day plan step lists its steps instead.
-        if isActive, currentPlanStep == nil, let next = nextStepText {
-            actions.append(.next(next))
-        }
         if isLead, let leadLaunchIssue { actions.append(.leadRecovery(leadLaunchIssue)) }
         // One line for both: what waits comes first, its tooltip has the note.
         if isLead, !leadReview.kinds.isEmpty {
@@ -307,15 +286,16 @@ extension WorkspaceInfo {
         } else if isLead, let dailyPassNote {
             actions.append(.dailyPass(dailyPassNote))
         }
-        // The status line says "Merged · Clean up" unless an agent's state
-        // comes first: then a line of its own keeps it.
-        if let mergedCleanup, let prInfo, summary.mark != .merged || isLead {
+        // The sentence says "Merged · Clean up" unless something comes first: then a line of its own keeps it.
+        if let mergedCleanup, let prInfo, summary.mark != .merged || isLead || usage?.isOverBudget == true {
             actions.append(.cleanup(mergedCleanup, pullRequest: prInfo.number))
         }
-        if isActive, let reviewBadges {
-            actions.append(.reviewBadges(reviewBadges))
-        }
-        if isActive, offersFeatures { actions.append(.moveToFeature) }
+        guard isActive else { return actions }
+        // A task with an open day plan step lists its steps instead.
+        if currentPlanStep == nil, let nextStepText { actions.append(.next(nextStepText)) }
+        if let heldMessages { actions.append(.heldMessages(heldMessages)) }
+        if let frontPill { actions.append(.frontPill(frontPill)) }
+        if offersFeatures { actions.append(.moveToFeature) }
         return actions
     }
 }
@@ -337,14 +317,13 @@ enum SidebarCardAction: Hashable {
     /// "Clean up" a merged pull request's worktree, when the status line
     /// says something else.
     case cleanup(MergedCleanupOffer, pullRequest: Int)
-    case reviewBadges(ReviewBadges)
     /// The next step, on the selected row.
     case next(String)
-    /// A Mission question the status line doesn't show: a click opens the
-    /// reply popover.
+    /// A Mission question its parent may still answer, or its answer, which
+    /// the sentence doesn't say: a click opens the reply popover.
     case missionQuestion(columnIndex: Int, SidebarMissionQuestion)
-    /// What a Mission question that waits on the user recommends (or, for
-    /// access, needs), with Reply… and Accept.
+    /// A Mission question that waits on the user, over what it recommends
+    /// (or, for access, needs), with Reply… and Accept.
     case missionRecommendation(columnIndex: Int, SidebarMissionQuestion)
     /// The question a Claude turn ended on: the choices it lists, the
     /// question whole, then Yes / No / Reply….
@@ -383,21 +362,21 @@ enum SidebarCardAction: Hashable {
     /// A task in no feature of the day plan: Move to… lists the features.
     case moveToFeature
 
-    /// A nested row keeps its indent over it: it neither asks the user nor
-    /// needs the width.
-    var keepsIndent: Bool {
-        if case .heldMessages = self { return true }
-        return false
+    /// What only the open row shows, under the rest.
+    var isDetail: Bool {
+        switch self {
+        case .next, .heldMessages, .frontPill, .moveToFeature: true
+        default: false
+        }
     }
 
-    /// Information rather than something to do: no separator above. No
-    /// agent waits on what the Lead proposed: it stays as quiet.
+    /// Information rather than something to do: an archived row keeps its
+    /// one line over it.
     var isQuiet: Bool {
         switch self {
-        case .next, .reviewBadges, .leadReview, .dailyPass, .heldMessages, .frontPill, .leadRecovery, .contextOffer, .budget, .cloud,
-             .moveToFeature, .wake, .handoff:
+        case .next, .leadReview, .dailyPass, .heldMessages, .frontPill, .leadRecovery, .contextOffer, .budget, .cloud, .moveToFeature, .wake,
+             .handoff, .missionQuestion:
             return true
-        case .missionQuestion(_, let question): return question.handOff == nil
         case .approval, .resume, .interrupt, .startAgain, .showStartup, .cleanup, .turnQuestion, .dialog, .waitingMessages, .missionRecommendation, .talk:
             return false
         }

@@ -21,13 +21,13 @@ struct SidebarTalkBlockRenderer {
     private static func lines(of consent: SidebarTalkConsent) -> [(text: NSAttributedString, maxLines: Int, indent: CGFloat)] {
         func headed(_ heading: String, _ words: String) -> NSAttributedString {
             let text = NSMutableAttributedString(string: heading + "\t", attributes: [
-                .font: Metrics.questionFont, .foregroundColor: Theme.SidebarColor.textSecondary,
+                .font: Metrics.questionFont, .foregroundColor: Theme.SidebarColor.textOnPane,
             ])
             text.append(NSAttributedString(string: words, attributes: [.font: Metrics.questionFont, .foregroundColor: Theme.Color.textPrimary]))
             return text
         }
         let note = NSAttributedString(string: "Allow includes future questions to \(consent.answerer).", attributes: [
-            .font: Theme.Font.caption, .foregroundColor: Theme.SidebarColor.textSecondary,
+            .font: Theme.Font.caption, .foregroundColor: Theme.SidebarColor.textOnPane,
         ])
         return [(headed("About", consent.subject), .max, indent), (headed("Shares", consent.fields ?? "the subject alone"), .max, indent), (note, 2, 0)]
     }

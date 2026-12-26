@@ -63,7 +63,7 @@ struct SidebarResumeBlockRenderer {
     private func status(_ text: String, y: CGFloat) -> NSTextField {
         let status = NSTextField(labelWithString: text)
         status.font = Theme.Font.caption
-        status.textColor = Theme.SidebarColor.textSecondary
+        status.textColor = Theme.SidebarColor.textOnPane
         status.lineBreakMode = .byTruncatingTail
         status.frame = NSRect(x: x, y: y, width: width, height: SidebarExpandedMetrics.actionLineHeight)
         return status
@@ -94,7 +94,7 @@ struct SidebarInterruptBlockRenderer {
         ) { y, width in
             let hint = NSTextField(labelWithString: "Esc stops the turn")
             hint.font = Theme.Font.caption
-            hint.textColor = Theme.SidebarColor.textSecondary
+            hint.textColor = Theme.SidebarColor.textOnPane
             hint.lineBreakMode = .byTruncatingTail
             hint.toolTip = AgentAttentionReason.silentAdvice
             hint.frame = NSRect(x: x, y: y - 1, width: max(0, width), height: SidebarExpandedMetrics.actionLineHeight + 2)

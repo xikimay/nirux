@@ -72,17 +72,15 @@ final class SidebarGlassRowsTests: XCTestCase {
         }
     }
 
-    /// The Lead keeps its sparkle; its state shows as a small icon at the
-    /// end of its line while it works, needs you or broke.
-    func testTheLeadsStateIsASmallIcon() {
+    /// The Lead keeps its sparkle: its sentence says its state.
+    func testTheLeadHasNoStateIcon() {
         var lead = row([column(.needsAttention, reason: .permission(tool: "Bash", summary: "npm test"))])
         lead.isLead = true
-        let drawn = icons(in: views(lead))
-        XCTAssertEqual(drawn.map(\.icon), [StateIcon(.needsYou(.command))])
-        XCTAssertGreaterThan(drawn.first?.center.x ?? 0, 200, "at the end of its line")
+        XCTAssertTrue(icons(in: views(lead)).isEmpty)
+        XCTAssertTrue(views(lead).contains { ($0 as? NSTextField)?.stringValue.hasPrefix("Needs you") == true })
         var quiet = row([column()])
         quiet.isLead = true
-        XCTAssertTrue(icons(in: views(quiet)).isEmpty, "nothing going on: its sparkle alone")
+        XCTAssertTrue(icons(in: views(quiet)).isEmpty)
     }
 
     /// Checks that run: an arc turning at the icons' size; still, the
@@ -158,20 +156,24 @@ final class SidebarGlassRowsTests: XCTestCase {
 
     // MARK: - The selection
 
-    /// The selected row lies on a pane of glass: a translucent fill, a rim
-    /// and the light on its top edge. Other rows have none.
-    func testTheSelectedRowLiesOnAPaneOfGlass() throws {
-        let rendered = SidebarWorkspaceCardRenderer(workspace: row([column()], active: true), sidebarWidth: 260, yOffset: 500, now: 5_000).render()
-        let pane = try XCTUnwrap(rendered.views.first { $0.identifier == SidebarWorkspaceCardRenderer.selectionGlassID })
-        XCTAssertEqual(pane.frame, rendered.hitAreas.last?.frame, "the whole row")
-        XCTAssertEqual(pane.layer?.backgroundColor, Theme.Color.selectionGlass.cgColor)
-        XCTAssertEqual(pane.layer?.borderWidth, 1)
-        XCTAssertEqual(pane.layer?.borderColor, Theme.Color.line.cgColor)
-        let light = try XCTUnwrap(pane.layer?.sublayers?.first)
-        XCTAssertEqual(light.backgroundColor, Theme.Color.lineStrong.cgColor)
-        XCTAssertEqual(light.frame.maxY, pane.bounds.height - 1, accuracy: 0.5, "along its top edge")
-        XCTAssertLessThanOrEqual(light.frame.height, 1)
-        XCTAssertNil(views(row([column()])).first { $0.identifier == SidebarWorkspaceCardRenderer.selectionGlassID })
+    /// Two grounds, two meanings: light, the row on screen; amber, the user
+    /// is waited for. Any other row has none.
+    func testARowHasAtMostTwoGrounds() throws {
+        func grounds(_ info: WorkspaceInfo) -> [NSView] {
+            views(info).filter { [SidebarWorkspaceCardRenderer.selectionID, SidebarWorkspaceCardRenderer.askingID].contains($0.identifier) }
+        }
+        let question = column(.needsAttention, reason: .question("Which?"))
+        let open = grounds(row([column()], active: true))
+        XCTAssertEqual(open.map(\.layer?.backgroundColor), [Theme.Color.selectionGlass.cgColor])
+        XCTAssertEqual(open.first?.frame, SidebarWorkspaceCardRenderer(
+            workspace: row([column()], active: true), sidebarWidth: 260, yOffset: 500, now: 5_000
+        ).render().hitAreas.last?.frame, "the whole row")
+        XCTAssertEqual(grounds(row([question])).map(\.identifier), [SidebarWorkspaceCardRenderer.askingID])
+        XCTAssertEqual(
+            grounds(row([question], active: true)).map(\.identifier),
+            [SidebarWorkspaceCardRenderer.askingID, SidebarWorkspaceCardRenderer.selectionID]
+        )
+        XCTAssertTrue(grounds(row([column()])).isEmpty)
     }
 
     // MARK: - Buttons
@@ -188,7 +190,7 @@ final class SidebarGlassRowsTests: XCTestCase {
             let rest = NiruxButton.look(kind, hovered: false, pressed: false, enabled: true)
             let hover = NiruxButton.look(kind, hovered: true, pressed: false, enabled: true)
             XCTAssertEqual(button.fillColor, rest.fill, "\(kind)")
-            XCTAssertEqual(button.textColor, kind == .quiet ? Theme.SidebarColor.textSecondary : rest.text, "\(kind)")
+            XCTAssertEqual(button.textColor, kind == .quiet ? Theme.SidebarColor.textOnPane : rest.text, "\(kind)")
             XCTAssertEqual(button.borderColor, rest.border, "\(kind)")
             XCTAssertEqual(button.hoverFillColor, hover.fill, "\(kind)")
             XCTAssertEqual(button.hoverTextColor, hover.text, "\(kind)")
@@ -270,7 +272,7 @@ final class SidebarGlassRowsTests: XCTestCase {
             try XCTUnwrap(sidebar.expandedViews.compactMap { $0 as? SidebarSectionToggleView }.first { $0.frame == frame })
         }
         func selected(_ frame: NSRect) -> Bool {
-            sidebar.expandedViews.contains { $0.identifier == SidebarWorkspaceCardRenderer.selectionGlassID && $0.frame == frame }
+            sidebar.expandedViews.contains { $0.identifier == SidebarWorkspaceCardRenderer.selectionID && $0.frame == frame }
         }
         XCTAssertFalse(selected(board), "the Board isn't shown")
         func boardSymbol() throws -> Data? {

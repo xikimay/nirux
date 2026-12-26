@@ -45,17 +45,19 @@ final class SidebarContrastTests: XCTestCase {
         }
     }
 
-    /// Icons and strokes, which need 3, on the lightest line: a selected agent's.
+    /// Icons and strokes, which need 3, on the lightest lines: an open agent's, and one that also waits for the user.
     func testEveryMarkShowsOnTheLightestLine() {
         let icons = [StateIcon(.idle), StateIcon(.working), StateIcon(.needsYou(.question)), StateIcon(.error), StateIcon(.merged)]
         let rings = [CharacterState.working, .asking, .failed].compactMap(\.ringColour)
-        let marks = icons.map(\.sidebarColor) + rings + [Theme.Color.textSecondary]
+        let marks = icons.map(\.sidebarColor) + rings + [Theme.SidebarColor.textTertiary]
         for level in InterfaceTransparency.allCases {
             for desktop in Desktop.allCases {
-                let panes = [SidebarView.background(drawn: level, railShown: false), Theme.Color.agentsPane, Theme.Color.selectionGlass]
-                let line = panes.reduce(window(level, over: desktop.frost)) { Theme.Color.tint($1, $1.alphaComponent, over: $0) }
-                for mark in marks {
-                    XCTAssertGreaterThanOrEqual(ratio(mark, on: line), 3, "\(mark), \(level), \(desktop) desktop")
+                let pane = [SidebarView.background(drawn: level, railShown: false), Theme.Color.agentsPane]
+                for grounds in [[Theme.Color.selectionGlass], [Theme.Color.waitingGlass, Theme.Color.selectionGlassOnAmber]] {
+                    let line = (pane + grounds).reduce(window(level, over: desktop.frost)) { Theme.Color.tint($1, $1.alphaComponent, over: $0) }
+                    for mark in marks {
+                        XCTAssertGreaterThanOrEqual(ratio(mark, on: line), 3, "\(mark), \(level), \(desktop) desktop, \(grounds.count) grounds")
+                    }
                 }
             }
         }
@@ -204,13 +206,29 @@ final class SidebarContrastTests: XCTestCase {
         )
         var stopped = column(.needsAttention, reason: .apiError(kind: "overloaded", detail: "Overloaded"))
         stopped.stuck = .stoppedOnError(kind: "overloaded", detail: "Overloaded", failedAt: 0, resume: .offered)
+        let broken = column(.needsAttention, reason: .apiError(kind: "overloaded", detail: "Overloaded"), index: 1)
         var paused = column()
         paused.deferredAgent = SidebarDeferredAgent(agent: .claude, summary: "last turn done", columnID: UUID())
+
+        let overBudget = SidebarTaskUsage(UsageReport(sessions: [UsageSession(
+            key: UsageSessionKey(.claude, "s"), attribution: UsageAttribution(spaceID: "space", taskID: "task"),
+            events: [UsageEvent(timestamp: 0, model: "claude-opus-5-5", counts: TokenCounts(input: 9_000_000))]
+        )], now: 1), taskID: "task", budget: 1)
 
         let steps = [
             SidebarPlanStep(title: "Read the file", isDone: true, isForUser: false),
             SidebarPlanStep(title: "Pick the delimiter", isDone: false, isForUser: true),
         ]
+
+        /// All that an agent's line can hold.
+        func full(_ info: inout WorkspaceInfo) {
+            info.isResident = true
+            info.character = AgentCharacter(shape: .drop, light: .sky)
+            info.reviewBadges = ReviewBadges(runs: [.codeReview: ReviewRun(head: "a", at: 1)], head: "b")
+            info.pullSummary = pulls("P-9", issue: .failed)
+            info.mergedCleanup = .inProgress
+            info.planSteps = steps
+        }
 
         return [
             row(0, "Lead") { $0.isLead = true; $0.leadsAgents = true; $0.leadReview = LeadReview(brokenProofs: 0, bricks: 4, rules: 2) },
@@ -230,14 +248,8 @@ final class SidebarContrastTests: XCTestCase {
                 $0.isResident = true
                 $0.character = AgentCharacter(shape: .drop, light: .sky)
             },
-            // All that an agent's line can hold.
-            row(14, "Upkeep", [column(.working), asks, column(.needsAttention, reason: .turnFinished, index: 2)], pull: pull(1362, ci: "PENDING")) {
-                $0.isResident = true
-                $0.character = AgentCharacter(shape: .drop, light: .sky)
-                $0.reviewBadges = ReviewBadges(runs: [.codeReview: ReviewRun(head: "a", at: 1)], head: "b")
-                $0.mergedCleanup = .inProgress
-                $0.planSteps = steps
-            },
+            row(14, "Upkeep", [column(.working), asks, column(.needsAttention, reason: .turnFinished, index: 2)], pull: pull(1362, ci: "PENDING"), full),
+            row(15, "Harvest", [question, broken, column(index: 2)], pull: pull(1363, ci: "FAILURE"), full),
             row(2, "Search speed", [column(.working)], pull: pull(1360, ci: "PENDING"), goal: "Results in under 100 ms") {
                 $0.pullSummary = pulls("P-14")
             },
@@ -250,6 +262,8 @@ final class SidebarContrastTests: XCTestCase {
             row(7, "Login page", [column()], pull: pull(1361, ci: "FAILURE")) { $0.pullSummary = pulls("P-9", issue: .failed) },
             row(8, "Billing emails", [column()], blocker: "A maintainer has to add this repository"),
             row(9, "Offline mode", [paused], pull: pull(1354, .merged, ci: "SUCCESS")) { $0.mergedCleanup = .available },
+            row(16, "Year in review", [column()]) { $0.usage = overBudget },
+            row(17, "Charts", [permission]) { $0.parentTitle = "Year in review" },
         ]
     }
 
@@ -268,6 +282,6 @@ final class SidebarContrastTests: XCTestCase {
     }
 
     private func pulls(_ reference: String, issue: SessionPullRequests.Status? = nil) -> SessionPullRequests.Summary {
-        .init(count: 1, references: [reference], taskIssues: [], currentIssue: issue.map { .init(reference: reference, status: $0, cached: false) })
+        .init(count: 1, references: [reference], taskIssues: [], currentIssue: issue.map { .init(reference: reference, status: $0, cached: false) }, otherIssue: nil)
     }
 }

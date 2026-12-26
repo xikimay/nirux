@@ -229,8 +229,8 @@ final class AgentWakeMotionTests: XCTestCase {
         sidebar.update(profiles: [], workspaces: [row("kept", index: 0, wake: .next, selected: true, line: long), task])
         let line = try label(long, in: sidebar)
         XCTAssertGreaterThan(line.attributedStringValue.size().width, line.frame.width, "too long for one line")
-        XCTAssertEqual(line.frame.height, 2 * SidebarExpandedMetrics.statusRowHeight)
-        XCTAssertEqual(try height(of: "kept", in: sidebar) - before, SidebarExpandedMetrics.statusRowHeight, accuracy: 0.5)
+        XCTAssertEqual(line.frame.height, 2 * SidebarExpandedMetrics.sentenceLineHeight)
+        XCTAssertEqual(try height(of: "kept", in: sidebar) - before, SidebarExpandedMetrics.sentenceLineHeight, accuracy: 0.5)
 
         let failed = row("kept", index: 0, wake: .failed(why: "its terminal closed before its prompt was free"))
         for (from, to) in [
@@ -430,7 +430,7 @@ final class AgentWakeMotionTests: XCTestCase {
         checks.isResident = true
         checks.wake = step.wake
         for (info, line) in [
-            (step, "Needs you · Sign the form"), (blocked, "Blocked · the bank's answer"), (checks, "#812 · checks running"),
+            (step, "Needs you · Sign the form"), (blocked, "Blocked · the bank's answer"), (checks, "Checks running · #812"),
         ] {
             XCTAssertEqual(info.rowSummary.status.text, line)
             XCTAssertNotEqual(info.characterState, .asleep, line)
@@ -469,10 +469,11 @@ final class AgentWakeMotionTests: XCTestCase {
         var ended = row("kept", index: 0, selected: true, ended: true)
         ended.turnStatusLine = "Calendar updated"
         XCTAssertEqual(ended.rowSummary.mark, .finished)
-        XCTAssertEqual(ended.rowSummary.status.text, "Calendar updated")
+        XCTAssertEqual(ended.rowSummary.status.text, "Done · Calendar updated")
         XCTAssertEqual(open.characterState, .idle)
-        XCTAssertEqual(SidebarCardLayout(workspace: open, sidebarWidth: 260, now: Date(timeIntervalSince1970: 1_000)).statusLineCount, 1)
-        XCTAssertTrue(SidebarCardLayout(workspace: row("kept", index: 0), sidebarWidth: 260, now: Date(timeIntervalSince1970: 1_000)).isClosed)
+        let date = Date(timeIntervalSince1970: 1_000)
+        XCTAssertEqual(SidebarCardLayout(workspace: open, sidebarWidth: 260, now: date).sentence?.text.string, "No wake noted")
+        XCTAssertNil(SidebarCardLayout(workspace: row("kept", index: 0), sidebarWidth: 260, now: date).sentence)
         XCTAssertEqual(row("task", index: 0, kept: false, selected: true).rowSummary.status.text, "No activity yet")
     }
 
@@ -512,7 +513,8 @@ final class AgentWakeMotionTests: XCTestCase {
         XCTAssertEqual(asked.rowSummary.status, SidebarStatusLine(text: "Needs you · Shall I renew it?", tone: .needsYou))
         XCTAssertEqual(asked.characterState, .asking)
         XCTAssertEqual(asked.rowSummary.focusColumn, 0, "its row opens the column that asked")
-        XCTAssertEqual(row("kept", index: 0, paused: true, choosesMode: true).rowSummary.status.text, "Paused · Resume", "only its Resume, which asks its launch mode, starts it")
+        XCTAssertEqual(row("kept", index: 0, paused: true, choosesMode: true).rowSummary.status.text,
+                       "Paused · Claude Code asks before it starts · Resume", "only its Resume, which asks its launch mode, starts it")
         XCTAssertEqual(row("task", index: 0, kept: false, paused: true, asked: "Shall I renew it?").rowSummary.status.text, "Paused · Resume")
         XCTAssertEqual(
             row("kept", index: 0, works: true, paused: true, asked: "Shall I renew it?").rowSummary.status.text, "Needs you · Shall I renew it?",

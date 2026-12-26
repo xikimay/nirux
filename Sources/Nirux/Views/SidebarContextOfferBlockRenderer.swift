@@ -17,14 +17,14 @@ struct SidebarContextOfferBlockRenderer {
         let metrics = SidebarExpandedMetrics.self
         let line = NSTextField(labelWithString: offer.text)
         line.font = Theme.Font.caption
-        line.textColor = Theme.SidebarColor.textSecondary
+        line.textColor = Theme.SidebarColor.textOnPane
         line.lineBreakMode = .byTruncatingTail
         line.toolTip = ContextOffer.toolTip
         line.frame = NSRect(x: x, y: top - metrics.actionLineHeight, width: width, height: metrics.actionLineHeight)
         var views: [NSView] = [line]
         var hitAreas: [SidebarHitArea] = []
         var buttons: [String: SidebarBadgeView] = [:]
-        let bottom = top - metrics.height(of: .contextOffer(columnIndex: columnIndex, offer), width: width, textWidth: width)
+        let bottom = top - metrics.height(of: .contextOffer(columnIndex: columnIndex, offer), width: width)
         var right = x + width
         for choice in offer.choices.reversed() {
             let button = SidebarActionButton.secondary(choice.title, label: choice.accessibilityLabel)

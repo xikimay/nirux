@@ -33,10 +33,12 @@ enum Theme {
         static let fillHover = NSColor.white.withAlphaComponent(0.05)
         static let fillPressed = NSColor.white.withAlphaComponent(0.09)
         static let fillSelected = accent.withAlphaComponent(0.16)
-        /// The glass interface's selection (3.4): a pane of glass laid on the
-        /// sidebar's selected row, rimmed with `line`, with `lineStrong`
-        /// along its top edge.
+        /// The light on the sidebar's open row.
         static let selectionGlass = NSColor.white.withAlphaComponent(0.10)
+        /// Behind a row that waits for the user.
+        static let waitingGlass = SidebarColor.waiting.withAlphaComponent(0.13)
+        /// The open row's light over that amber: its words stay readable.
+        static let selectionGlassOnAmber = NSColor.white.withAlphaComponent(0.06)
         /// An invented desktop, under the Appearance pane's miniatures.
         static let previewDesktop = [NSColor(hex: 0x3A5F8F), NSColor(hex: 0xC27A4E)]
         static let line = NSColor.white.withAlphaComponent(0.07)
@@ -104,7 +106,7 @@ enum Theme {
     enum SidebarColor {
         /// How much of the window's frost reaches the rows, at most: the one number to turn for a clearer or a darker sidebar.
         static let frostShare: CGFloat = 0.38
-        /// The grey of a chip, whose fill lies on the open row's.
+        /// On the open row's light or the amber, and in what a row asks or offers.
         static let textOnPane = NSColor(hex: 0xD9D9E2)
         static let textSecondary = NSColor(hex: 0xC6C6D0)
         /// Too dark for what an open agent's line shows.
@@ -129,6 +131,8 @@ enum Theme {
         static var input: NSFont { NSFont.systemFont(ofSize: 15) }
         /// Card titles, palette rows.
         static var title: NSFont { NSFont.systemFont(ofSize: 13, weight: .semibold) }
+        /// A task's title while nothing goes on.
+        static var titleAtRest: NSFont { NSFont.systemFont(ofSize: 13) }
         static var body: NSFont { NSFont.systemFont(ofSize: 12) }
         /// Body text that stands out by weight, not colour: a changed file's
         /// name, a search hit's place, a done message.

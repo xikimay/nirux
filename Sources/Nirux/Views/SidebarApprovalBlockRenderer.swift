@@ -1,8 +1,8 @@
 import AppKit
 
 /// The Allow / Deny block of a card whose column holds a permission
-/// request (see `PermissionApproval`): who asks, the request's exact text,
-/// then the buttons, the decision on its way, or its failure.
+/// request (see `PermissionApproval`): the request's exact text, then the
+/// buttons, the decision on its way, or its failure.
 @MainActor
 struct SidebarApprovalBlockRenderer {
     struct Result {
@@ -14,8 +14,6 @@ struct SidebarApprovalBlockRenderer {
     }
 
     let approval: SidebarPermissionApproval
-    /// The agent's name, as its chip has it.
-    let agent: String
     let workspaceIndex: Int
     let columnIndex: Int
     /// Left edge and width of the card's content.
@@ -25,13 +23,12 @@ struct SidebarApprovalBlockRenderer {
 
     func render() -> Result {
         let metrics = SidebarExpandedMetrics.self
-        let height = metrics.approvalBlockHeight(for: approval)
+        let height = metrics.approvalBlockHeight(for: approval, width: width)
         let blockFrame = NSRect(x: x, y: top - height, width: width, height: height)
-        var views: [NSView] = [header()]
-        let boxHeight = metrics.approvalBoxHeight(for: approval)
-        let boxTop = top - metrics.actionLineHeight - metrics.actionRowGap
-        views.append(box(frame: NSRect(x: x, y: boxTop - boxHeight, width: width, height: boxHeight)))
-        views.append(requestText(top: boxTop - metrics.approvalBoxPaddingY))
+        let boxWidth = width - metrics.labelInset
+        let boxHeight = metrics.approvalBoxHeight(for: approval, width: boxWidth)
+        let boxFrame = NSRect(x: x + metrics.labelInset, y: top - boxHeight, width: boxWidth, height: boxHeight)
+        var views: [NSView] = [box(frame: boxFrame), requestText(in: boxFrame)]
         var hitAreas: [SidebarHitArea] = []
         var buttons: [String: SidebarBadgeView] = [:]
 
@@ -65,31 +62,12 @@ struct SidebarApprovalBlockRenderer {
                 ))
             }
         case .sending:
-            views.append(status(RequestChoices.permissionStatus(approval.display) ?? "", y: buttonsY, color: Theme.SidebarColor.textSecondary))
+            views.append(status(RequestChoices.permissionStatus(approval.display) ?? "", y: buttonsY, color: Theme.SidebarColor.textOnPane))
         case .undelivered:
-            views.append(status(RequestChoices.permissionStatus(approval.display) ?? "", y: buttonsY, color: Theme.SidebarColor.textSecondary))
+            views.append(status(RequestChoices.permissionStatus(approval.display) ?? "", y: buttonsY, color: Theme.SidebarColor.textOnPane))
         }
         hitAreas.append(SidebarHitArea(frame: blockFrame, region: .actionBlock(workspaceIndex: workspaceIndex)))
         return Result(views: views, hitAreas: hitAreas, buttons: buttons)
-    }
-
-    /// "claude wants to run", or "claude wants WebFetch".
-    private func header() -> NSTextField {
-        let metrics = SidebarExpandedMetrics.self
-        let font = Theme.Font.caption
-        let text = NSMutableAttributedString()
-        if let icon = SidebarRenderer.symbol(Theme.Symbol.permission, color: Theme.SidebarColor.waiting) {
-            text.append(SidebarColumnChip.attachment(icon, side: 12, font: font))
-            text.append(SidebarColumnChip.spacer(6))
-        }
-        // Short: the tool's name must survive a long agent name.
-        let what = RequestChoices.permissionVerb(toolName: approval.toolName)
-        text.append(NSAttributedString(string: "\(agent) \(what)", attributes: [
-            .font: font, .foregroundColor: Theme.SidebarColor.textSecondary
-        ]))
-        let label = NSTextField.sidebarLine(text)
-        label.frame = NSRect(x: x, y: top - metrics.actionLineHeight - 1, width: width, height: metrics.actionLineHeight + 2)
-        return label
     }
 
     private func box(frame: NSRect) -> NSView {
@@ -115,16 +93,13 @@ struct SidebarApprovalBlockRenderer {
     }
 
     /// Every character, split only into fixed-width lines.
-    private func requestText(top: CGFloat) -> NSTextField {
+    private func requestText(in box: NSRect) -> NSTextField {
         let metrics = SidebarExpandedMetrics.self
-        let lines = metrics.approvalLines(approval.text)
-        let textHeight = CGFloat(lines.count) * metrics.approvalLineHeight
+        let lines = metrics.approvalLines(approval.text, width: box.width)
         let text = NSTextField(labelWithAttributedString: Self.attributedLines(lines))
         text.maximumNumberOfLines = lines.count
-        text.frame = NSRect(
-            x: x + metrics.approvalBoxPaddingX, y: top - textHeight,
-            width: width - metrics.approvalBoxPaddingX * 2 + 4, height: textHeight
-        )
+        let inset = metrics.approvalBoxPaddingX - metrics.labelInset
+        text.frame = box.insetBy(dx: inset, dy: metrics.approvalBoxPaddingY)
         text.toolTip = RequestChoices.permissionToolTip(approval)
         text.setAccessibilityLabel(RequestChoices.permissionRequestLabel(approval))
         return text
@@ -147,7 +122,7 @@ struct SidebarApprovalBlockRenderer {
             .paragraphStyle: paragraph
         ]
         var mark = base
-        mark[.foregroundColor] = Theme.SidebarColor.textSecondary
+        mark[.foregroundColor] = Theme.SidebarColor.textOnPane
         let markSpace = NSAttributedString(string: "\u{2423}", attributes: mark)
         let newline = NSAttributedString(string: "\n", attributes: base)
         let result = NSMutableAttributedString()

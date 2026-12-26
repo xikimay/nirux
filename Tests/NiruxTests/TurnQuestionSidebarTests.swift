@@ -76,6 +76,12 @@ final class TurnQuestionSidebarTests: XCTestCase {
         XCTAssertEqual(dismiss.midY, reply.midY)
         XCTAssertLessThanOrEqual(dismiss.maxX, reply.minX)
 
+        let narrow = SidebarWorkspaceCardRenderer(workspace: card, sidebarWidth: 240, yOffset: 800).render()
+        let dismissArea = try XCTUnwrap(frame(of: .dismiss, in: narrow))
+        for answer in [SidebarTurnAnswer.yes, .no, .reply] {
+            XCTAssertFalse(dismissArea.intersects(try XCTUnwrap(frame(of: answer, in: narrow))), "\(answer), in a narrow sidebar")
+        }
+
         let openResult = render(workspace([column(open)]))
         XCTAssertEqual(Set(answers(openResult.hitAreas)), [.reply, .dismiss])
         XCTAssertEqual(workspace([column(nil)]).cardActions, [])
@@ -91,7 +97,8 @@ final class TurnQuestionSidebarTests: XCTestCase {
         let asked = try XCTUnwrap(labels(result).first { $0.stringValue == text })
         let lines = asked.frame.height / SidebarExpandedMetrics.questionLineHeight
         XCTAssertGreaterThan(lines, 2, "more than the buttons' line ever held")
-        XCTAssertEqual(asked.frame.width, 260 - (SidebarExpandedMetrics.workspaceInsetX + SidebarExpandedMetrics.cardPaddingX) * 2)
+        XCTAssertEqual(asked.frame.minX, SidebarExpandedMetrics.textX, "under its title")
+        XCTAssertEqual(asked.frame.maxX, 260 - SidebarExpandedMetrics.workspaceInsetX - SidebarExpandedMetrics.cardPaddingX)
         for answer in [SidebarTurnAnswer.yes, .no, .reply, .dismiss] {
             XCTAssertLessThanOrEqual(try XCTUnwrap(frame(of: answer, in: result)).maxY, asked.frame.minY + 3, "\(answer) under it")
         }
@@ -179,13 +186,13 @@ final class TurnQuestionSidebarTests: XCTestCase {
             openDialog: .question("Which database should the import job write to…")
         )
         XCTAssertEqual(workspace([asking]).cardActions, [], "a dialog whose hook said nothing more")
-        XCTAssertEqual(workspace([asking]).rowSummary.lineText, "Needs you · Which database should the import job write to…")
+        XCTAssertEqual(workspace([asking]).rowSummary.sentence, "Needs you · Which database should the import job write to…")
         let plain = asking
         asking.dialog = dialog
         XCTAssertNotEqual(asking, plain, "what it asks redraws the card")
         let card = workspace([asking])
         XCTAssertEqual(card.cardActions, [.dialog(columnIndex: 1, dialog)])
-        XCTAssertEqual(card.rowSummary.lineText, "Needs you · a question")
+        XCTAssertEqual(card.rowSummary.sentence, "Needs you · a question")
 
         let result = render(card)
         func label(_ text: String) throws -> NSTextField { try XCTUnwrap(labels(result).first { $0.stringValue == text }, text) }

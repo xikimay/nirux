@@ -1145,7 +1145,7 @@ final class MissionDeliveryTests: XCTestCase {
             clicked.append((workspaceIndex, columnIndex))
         }
         let rows: [(SidebarMissionQuestion.HandOff?, String)] = [
-            (nil, "Asking web-main"), (.unanswered(minutes: 10), "Needs you · Keep date=?")
+            (nil, "Asking web-main"), (.unanswered(minutes: 10), "Needs you · a question")
         ]
         for (handOff, text) in rows {
             sidebar.update(profiles: [], workspaces: [workspace([column(question(handOff))], index: 3)])
@@ -1203,7 +1203,7 @@ final class MissionDeliveryTests: XCTestCase {
         })
         XCTAssertEqual(label.frame.height, 2 * SidebarExpandedMetrics.actionLineHeight, "its reason wraps to a second line")
         XCTAssertEqual(SidebarExpandedMetrics.height(
-            of: .waitingMessages(columnIndex: 0, waiting), width: label.frame.width, textWidth: label.frame.width
+            of: .waitingMessages(columnIndex: 0, waiting), width: label.frame.width
         ), label.frame.height, "and the card counts it")
         XCTAssertEqual(label.toolTip, waiting.tooltip)
         let frame = try XCTUnwrap(label.superview).convert(label.frame, to: sidebar.contentDocumentView)
@@ -1245,7 +1245,7 @@ final class MissionDeliveryTests: XCTestCase {
             return XCTFail("the line's bottom shows the terminal, though the button's area reaches into it")
         }
         XCTAssertEqual(800 - result.bottomY, SidebarExpandedMetrics.workspaceHeight(for: card, sidebarWidth: 260, now: Date()), accuracy: 0.5)
-        XCTAssertEqual(SidebarExpandedMetrics.height(of: .waitingMessages(columnIndex: 0, waiting), width: 1_000, textWidth: 1_000),
+        XCTAssertEqual(SidebarExpandedMetrics.height(of: .waitingMessages(columnIndex: 0, waiting), width: 1_000),
                        SidebarExpandedMetrics.actionLineHeight + SidebarExpandedMetrics.buttonHeight, "the line, then the button's row")
 
         func click(released: SidebarHitRegion?, count: Int = 1) -> SidebarTypeNowClick? {

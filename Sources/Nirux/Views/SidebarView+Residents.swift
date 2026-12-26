@@ -134,7 +134,8 @@ extension SidebarView {
             let block = shifts.first { wasPassed(top($0.frame), down: $0.down) }?.down
                 ?? (overEdge.map { $0.now - $0.was } ?? 0) + (rises ? mover.height + gap : -((move.heights[move.workspaceID] ?? mover.height) + gap))
             let own = mover.insetBy(dx: -1, dy: -1)
-            let changeTop = height - min(oldTop, newTop)
+            // The row over it may end higher now.
+            let changeTop = height - (overEdge?.now ?? min(oldTop, newTop))
             // The agents' pane keeps its top: it follows by its own edge, below.
             for view in expandedViews where !(view is GlassPaneView) {
                 if own.contains(view.frame) {

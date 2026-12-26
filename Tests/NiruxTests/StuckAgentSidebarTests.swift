@@ -80,16 +80,9 @@ final class StuckAgentSidebarTests: XCTestCase {
     }
 
     func testCardGrowsByTheResumeBlockOnly() {
-        let plain = height(workspace([column(nil)]))
+        let waiting = height(workspace([column(.waiting(.question(nil), duration: "12m"))]))
         let stopped = height(workspace([column(failed(.offered))]))
-        XCTAssertEqual(
-            stopped - plain,
-            SidebarExpandedMetrics.actionBlockHeight([
-                .resume(columnIndex: 1, kind: "rate_limit", detail: nil, failedAt: 1_005, resume: .offered)
-            ], width: 224, textWidth: 208)
-        )
-        let waiting = column(.waiting(.question(nil), duration: "12m"))
-        XCTAssertEqual(height(workspace([waiting])), plain)
+        XCTAssertEqual(stopped - waiting, SidebarExpandedMetrics.pieceGap + SidebarExpandedMetrics.buttonHeight)
     }
 
     func testFailedTurnOffersResume() throws {

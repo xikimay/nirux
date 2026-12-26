@@ -43,7 +43,7 @@ final class SessionPullRequestsTests: XCTestCase {
             let summary = try XCTUnwrap(pulls.summary(at: date))
             XCTAssertEqual(summary, .init(count: count, references: ["P-1"], taskIssues: [
                 .init(reference: "P-1", status: .failed, cached: false)
-            ], currentIssue: nil))
+            ], currentIssue: nil, otherIssue: nil))
             XCTAssertEqual(pulls.groups.map(\.title), ["P-1 · Offline search", "This session"])
             XCTAssertEqual(pulls.observed.count, count - 1)
             XCTAssertFalse(pulls.observed.contains(pulls.groups[0].pulls[0].key))
@@ -362,14 +362,9 @@ extension SessionPullRequestsTests {
         )))
     }
 
-    func testMultiplePullsOmitChecksPassedAndKeepCurrentLinksAndPriority() throws {
+    func testTheOpenRowLinksThePullRequestItsChecksAndTheList() throws {
         let card = try XCTUnwrap(cards(1).first)
-        var single = card
-        single.pullSummary = try list(1).summary(at: date)
-        XCTAssertEqual(SidebarCardLayout(workspace: single, sidebarWidth: 240, now: date).statusText.string, "Checks passed")
-        let layout = SidebarCardLayout(workspace: card, sidebarWidth: 240, now: date)
-        XCTAssertEqual(layout.stepTitle, "Ready #1224")
-        XCTAssertEqual(layout.statusText.string, "")
+        XCTAssertEqual(SidebarCardLayout(workspace: card, sidebarWidth: 240, now: date).sentence?.text.string, "Ready to merge · #1224")
 
         let (sidebar, window) = sidebar([card], width: 240)
         defer { window.close() }
@@ -454,12 +449,10 @@ extension SessionPullRequestsTests {
                 sidebar.update(profiles: [profile], workspaces: rows)
                 XCTAssertEqual(warnings.count, n)
                 let badge = try XCTUnwrap(sidebar.contentDocumentView.subviews.compactMap { $0 as? SidebarButton }.first)
-                XCTAssertEqual(badge.title, n == 1 ? "P-1 !" : "\(n) !")
+                XCTAssertEqual(badge.title, n == 1 ? "P-1 · CI failed" : "\(n) pull requests")
                 XCTAssertLessThan(badge.attributedTitle.size().width, badge.frame.width)
                 let links = sidebar.contentDocumentView.subviews.compactMap { ($0 as? NSTextField)?.stringValue }.filter { $0.hasPrefix("P-") }
-                XCTAssertEqual(links.count, 2)
-                XCTAssertEqual(links.filter { $0.contains("!") }.count, owns ? 1 : 0)
-                XCTAssertEqual(links.first?.contains("!"), false)
+                XCTAssertEqual(links, [n == 1 ? "P-1 ›" : "P-1 +\(n - 1) ›"], "the open row's, which doesn't say it again")
                 opened.removeAll()
                 if n == 1 { badge.performClick(nil) }
                 else {
@@ -483,15 +476,15 @@ extension SessionPullRequestsTests {
                     guard case .link(let url, _) = area.region else { return false }
                     return url.hasPrefix(SidebarView.sessionPullsPrefix)
                 }
-                XCTAssertEqual(links.count, 2)
+                XCTAssertEqual(links.count, 1, "the open row's")
                 let link = try XCTUnwrap(links.first)
                 XCTAssertFalse(approvals.contains { $0.frame.intersects(link.frame) })
                 guard case .link(_, let label) = link.region else { return XCTFail("No summary") }
-                XCTAssertEqual(label.stringValue, "P-1 ! ›")
+                XCTAssertEqual(label.stringValue, "P-1 ›")
                 let control = try XCTUnwrap(sidebar.contentDocumentView.subviews.first {
-                    $0.accessibilityRole() == .link && $0.frame == label.frame
+                    $0.accessibilityRole() == .link && $0.frame == link.frame
                 })
-                XCTAssertTrue(control.accessibilityLabel()?.contains("3 PRs, Other PR · CI failed") == true)
+                XCTAssertTrue(control.accessibilityLabel()?.contains("P-1, 3 PRs") == true)
                 XCTAssertLessThanOrEqual(label.fittingSize.width, label.frame.width)
                 var opened: [Int] = []
                 sidebar.workspaceIndexForID = { $0 == "w0" ? 7 : nil }
@@ -518,12 +511,23 @@ extension SessionPullRequestsTests {
                           saved: [], live: [:])
         var card = try XCTUnwrap(cards(3).last)
         card.boardProgress = SidebarBoardProgress(station: .checks, number: 99)
-        let height = SidebarCardLayout(workspace: card, sidebarWidth: 240, now: date).height
+        let before = SidebarCardLayout(workspace: card, sidebarWidth: 240, now: date)
         card.pullSummary = pulls.summary(at: date)
         let row = SidebarCardLayout(workspace: card, sidebarWidth: 240, now: date)
-        XCTAssertEqual(row.stepTitle, "Checks")
-        XCTAssertEqual(row.pullLink?.text.string, "P-1 ›")
-        XCTAssertEqual(row.height, height)
+        XCTAssertNil(row.sentence)
+        XCTAssertEqual(row.height, before.height)
+        card.pullSummary = Pulls.Summary(
+            count: 2, references: ["P-1"], taskIssues: [], currentIssue: nil, otherIssue: .init(reference: "#99", status: .failed, cached: false)
+        )
+        let rendered = SidebarWorkspaceCardRenderer(workspace: card, sidebarWidth: 240, yOffset: 500).render()
+        let links = rendered.hitAreas.compactMap { if case .link(let url, let label) = $0.region { (url, label.stringValue) } else { nil } }
+        XCTAssertEqual(links.map(\.0), [SidebarView.sessionPullsPrefix + card.id], "the trouble no Product row says")
+        XCTAssertEqual(links.map(\.1), ["Other PR · CI failed ›"], "not P-1's")
+        let both = Pulls.Summary(
+            count: 2, references: [], taskIssues: [], currentIssue: .init(reference: nil, status: .cancelled, cached: false),
+            otherIssue: .init(reference: nil, status: .failed, cached: false)
+        )
+        XCTAssertEqual(both.detail, "2 PRs, Current PR · CI cancelled, Other PR · CI failed")
         XCTAssertEqual(pulls.count, 2)
         XCTAssertNil(pulls.current)
     }

@@ -164,7 +164,15 @@ struct SessionPullRequests {
 
         let taskIssues: [Issue]
         let currentIssue: Issue?
-        var otherIssue: Issue?
+        let otherIssue: Issue?
+
+        /// "P-22, 2 PRs, Other PR · Conflict".
+        var detail: String {
+            let issues = [currentIssue.map { "Current PR · " + $0.label }, otherIssue.map { "Other PR · " + $0.label }]
+            return (references + [countText] + issues.compactMap(\.self)).joined(separator: ", ")
+        }
+
+        var countText: String { count == 1 ? "1 PR" : "\(count) PRs" }
     }
 
     struct Group {

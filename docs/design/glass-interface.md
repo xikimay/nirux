@@ -143,9 +143,10 @@ do.
 
 ## Rows on glass
 
-The unfolded sidebar (3.4) keeps November's readable rows, their lines and
-their motions (the working line, the turn's check, the ready check, the
-merge sweep, the birth), and changes what frames them:
+The unfolded sidebar (3.4) keeps the rows' motions (the turn's check, the
+ready check, the merge sweep, the birth) and changes what frames them. Since
+2026-12-25 a row is a title and one sentence
+([spaces.md](spaces.md#interface)):
 
 - **State icons:** each row's mark is its `StateIcon` at 14 pt, centred where
   the dot was, so the text doesn't move; a wait's reason comes from the
@@ -153,11 +154,11 @@ merge sweep, the birth), and changes what frames them:
   turns at the family's size while rows may move, and the family's dashed
   ring (`StateIcon`'s waiting icon) while they may not: Reduce motion, a
   window out of sight, an archived task. The catch-up card shows the same
-  icons. The Lead keeps its sparkle; its state is a 12 pt icon at the end of
-  its line.
-- **Selection:** the selected row lies on a pane of glass: a white fill at
-  10 %, a 1 pt rim (`line`) and the light on its top edge (`lineStrong`),
-  at every level, Opaque included.
+  icons. At rest the mark is a small grey dot, on the rail too. The Lead keeps
+  its sparkle: its sentence says its state.
+- **Grounds:** light, the row on screen (a white fill at 10 %, 6 % over
+  amber); amber, the row waits for the user. No rim, no shine, at every
+  level.
 - **Buttons:** the rows' drawn Allow / Deny / Yes / No / Dismiss take
   `NiruxButton.look`'s colours and its small size, in a capsule.
 - **Navigator rows (3.4b):** the sidebar navigates the main area, as Linear,
@@ -281,7 +282,7 @@ sign too, at most 15 frames a second (the sidebar's old dots' cap), and only
 while the interface may move; a new task's ⌘N sheet folds onto its icon,
 which opens with a spring as it lands while the icons under it give way (not
 in a list that scrolls), as its row does unfolded. The rows' other moments (a
-turn end's check and the working line of M5, the merge's sweep of M10) stay
+turn end's check of M5, the merge's sweep of M10) stay
 the unfolded rows', as with the rail of initials; the icon shows the state
 they end on (a grey check, a violet merged disc).
 

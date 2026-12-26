@@ -662,10 +662,15 @@ New flow, built on the guarded typing `tell` already uses
 Mockups were validated in the design session. What changes:
 
 - **Sidebar:** a space picker at the top (name, task count, amber when an agent
-  waits; ⌥⌘1…⌥⌘9, since ⌘1…⌘9 focus columns), the Lead row, then each task's title and time,
-  its goal when supplied, and a step chip beside its status. The chip follows
-  the Board (Plan, Code, Review, Checks, Ready, Merged) and carries the PR
-  number. A question, blocker or error can wrap to four lines. A
+  waits; ⌥⌘1…⌥⌘9, since ⌘1…⌘9 focus columns), the Lead row, then each task: a state
+  mark, its title, its time, and one sentence that says where it stands
+  ("Checks failed · #1361"). At rest, the title alone. Amber behind a row and
+  in its sentence: it waits for the user, with what it asks; red words: it
+  broke; no other colour. A light ground: the row on screen, which adds the
+  goal, the columns, the changes, the pull request, the product task, the
+  steps and the branch. The mark follows the Board's stations. A question,
+  blocker or error can wrap to three lines, and is whole on the open row
+  (since 2026-12-25, instead of a status line beside a step chip). A
   working Claude that may be going in
   circles says so in the same grey, in place of "Working" ("Stuck? · 3
   timeouts", "Stuck? · swift build failed 5×"): 3 commands past their
@@ -676,7 +681,7 @@ Mockups were validated in the design session. What changes:
   agent; Settings › Agents turns it off. A blocker says
   "Blocked · …" in grey after needs you, broken (failed checks too), asking,
   working and "Paused · Resume", before a finished turn and the pull request;
-  the selected row prints its next step below its columns. INACTIVE becomes an
+  the open row prints its next step below its details. INACTIVE becomes an
   "Archived" row at the bottom, unfolding its list above it. The bottom dot switcher and Activity go. This
   replaces the three-line cards of the October visual system.
   Hovering a task row or its folded-rail icon opens the same preview beside the sidebar, with the full title, optional goal, status and next action. The preview keeps keyboard focus in the workspace. Its button opens the task, or its thread when a thread presenter is connected.

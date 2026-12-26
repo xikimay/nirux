@@ -72,7 +72,7 @@ final class AgentGlassTests: XCTestCase {
         XCTAssertNil(sidebar.glassPane)
         XCTAssertTrue(sidebar.characterViews.isEmpty)
         XCTAssertNil(sidebar.blinkTimer)
-        XCTAssertEqual(try XCTUnwrap(sidebar.rowFrame(workspaceID: "lead")).height, SidebarExpandedMetrics.leadRowHeight)
+        XCTAssertEqual(try XCTUnwrap(sidebar.rowFrame(workspaceID: "lead")).height, SidebarExpandedMetrics.compactRowHeight)
 
         let rail = self.sidebar(rows, expanded: false).iconRail
         XCTAssertTrue(rail.characters.isEmpty)
@@ -283,7 +283,7 @@ final class AgentGlassTests: XCTestCase {
     }
 
     /// What an agent's last wake found: a dot after its name until its row
-    /// is opened; on its open row, a line above its next wake, which ends
+    /// is opened; on its open row, a line under its next wake, which ends
     /// after a whole word past its second line.
     func testAnAgentsLastWakeIsADotThenALine() throws {
         func views(_ info: WorkspaceInfo) -> [NSView] { SidebarWorkspaceCardRenderer(workspace: info, sidebarWidth: 260, yOffset: 500).render().views }
@@ -292,7 +292,7 @@ final class AgentGlassTests: XCTestCase {
         func height(_ info: WorkspaceInfo) -> CGFloat { SidebarCardLayout(workspace: info, sidebarWidth: 260, now: Date()).height }
         func color(_ label: NSTextField) -> NSColor? { label.attributedStringValue.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor }
         let line = "Last: today 9:02 · Both quotes are in"
-        let lineHeight = SidebarExpandedMetrics.statusRowHeight
+        let (lineHeight, gap) = (SidebarExpandedMetrics.sentenceLineHeight, SidebarExpandedMetrics.pieceGap)
 
         var asleep = row("Moving", index: 1, kept: .drop, asleepUntil: 12)
         let closed = height(asleep)
@@ -329,9 +329,9 @@ final class AgentGlassTests: XCTestCase {
         XCTAssertEqual(dots(open).count, 0, "its open row says it")
         let last = try XCTUnwrap(labels(open).first { $0.stringValue == line })
         let next = try XCTUnwrap(labels(open).first { $0.stringValue.hasPrefix("Next: ") })
-        XCTAssertEqual(last.frame.minY, next.frame.maxY, "above its next wake")
+        XCTAssertEqual(last.frame.maxY, next.frame.minY - gap, "under its next wake")
         XCTAssertEqual(last.frame.height, 2 * lineHeight, "whole, on two lines")
-        XCTAssertEqual(height(open), bare + 2 * lineHeight)
+        XCTAssertEqual(height(open), bare + gap + 2 * lineHeight)
         XCTAssertEqual(color(last), Theme.Color.textPrimary)
 
         // Open because its wake waits, another row selected: the dot, as a closed line.
@@ -346,8 +346,8 @@ final class AgentGlassTests: XCTestCase {
 
         open.last = SidebarLast(line: "Last: today 8:00 · nothing new", words: nil, isNew: false)
         let quiet = try XCTUnwrap(labels(open).first { $0.stringValue.hasSuffix("nothing new") })
-        XCTAssertEqual(color(quiet), Theme.SidebarColor.textSecondary)
-        XCTAssertEqual(height(open), bare + lineHeight)
+        XCTAssertEqual(color(quiet), Theme.SidebarColor.textOnPane)
+        XCTAssertEqual(height(open), bare + gap + lineHeight)
 
         let long = "Last: today 9:02 · Northside quoted 1480 for Dec 18 and Bell and Sons quoted 1650 for Dec 20 and the third mover never answered"
         open.last = SidebarLast(line: long, words: String(long.dropFirst(19)), isNew: false)
@@ -356,11 +356,11 @@ final class AgentGlassTests: XCTestCase {
         XCTAssertTrue(long.hasPrefix(cut.stringValue.dropLast() + " "), "after a whole word: \(cut.stringValue)")
         XCTAssertEqual(cut.accessibilityLabel(), long)
         XCTAssertEqual(cut.toolTip, long)
-        XCTAssertEqual(height(open), bare + 2 * lineHeight)
+        XCTAssertEqual(height(open), bare + gap + 2 * lineHeight)
     }
 
     /// What it keeps an eye on: a line of its open row, under its last
-    /// wake's, over its next look; hovering its closed line's name says it.
+    /// wake's; hovering its closed line's name says it.
     /// Coming on its open row, the rows under it follow.
     func testWhatAnAgentKeepsAnEyeOnIsALineOfItsOpenRow() throws {
         func labels(_ info: WorkspaceInfo) -> [NSTextField] {
@@ -374,13 +374,12 @@ final class AgentGlassTests: XCTestCase {
         let bare = height(open)
         open.watch = watch
         let line = try XCTUnwrap(labels(open).first { $0.stringValue == watch })
-        let next = try XCTUnwrap(labels(open).first { $0.stringValue.hasPrefix("Next: ") })
-        XCTAssertEqual(line.frame.minY, next.frame.maxY, "over its next look")
-        XCTAssertEqual(color(line), Theme.SidebarColor.textSecondary)
-        XCTAssertEqual(height(open), bare + SidebarExpandedMetrics.statusRowHeight)
+        XCTAssertEqual(color(line), Theme.SidebarColor.textOnPane)
+        let gap = SidebarExpandedMetrics.pieceGap
+        XCTAssertEqual(height(open), bare + gap + SidebarExpandedMetrics.sentenceLineHeight)
         open.last = SidebarLast(line: "Last: today 9:02 · Both quotes are in", words: "Both quotes are in", isNew: false)
         let last = try XCTUnwrap(labels(open).first { $0.stringValue.hasPrefix("Last: ") })
-        XCTAssertEqual(last.frame.minY, try XCTUnwrap(labels(open).first { $0.stringValue == watch }).frame.maxY, "under its last wake's")
+        XCTAssertEqual(last.frame.minY - gap, try XCTUnwrap(labels(open).first { $0.stringValue == watch }).frame.maxY, "under its last wake's")
 
         var closed = row("Moving", index: 1, kept: .drop, asleepUntil: 12)
         let one = height(closed)
