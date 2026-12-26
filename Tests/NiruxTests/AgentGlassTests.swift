@@ -303,11 +303,17 @@ final class AgentGlassTests: XCTestCase {
         XCTAssertEqual(dot.frame.minX, name.frame.minX + ceil(name.fittingSize.width) + 8, accuracy: 1, "right after its name")
         XCTAssertLessThan(dot.frame.maxX, until.frame.minX)
         XCTAssertEqual(dot.frame.midY, name.frame.midY, accuracy: 1)
-        // A name too long for its line leaves the dot its room.
+        // A name too long for its line leaves the dot its room, and ends after a whole word.
         var wordy = row("Moving the whole household to Lisbon", index: 1, kept: .drop, asleepUntil: 12)
-        let room = try XCTUnwrap(labels(wordy).first { $0.stringValue == wordy.title }).frame.maxX
         wordy.last = asleep.last
-        XCTAssertEqual(try XCTUnwrap(dots(wordy).first).frame.maxX, room, accuracy: 1)
+        for width in stride(from: 240, through: 360, by: 5) as StrideThrough<CGFloat> {
+            let views = SidebarWorkspaceCardRenderer(workspace: wordy, sidebarWidth: width, yOffset: 500).render().views
+            let labels = views.compactMap { $0 as? NSTextField }
+            let title = try XCTUnwrap(labels.first { $0.stringValue.hasPrefix("Moving") })
+            XCTAssertEqual(title.cell?.expansionFrame(withFrame: title.bounds, in: title), .zero, "\(width): \(title.stringValue)")
+            let dot = try XCTUnwrap(views.first { $0.identifier == SidebarWorkspaceCardRenderer.newDotID })
+            XCTAssertLessThan(dot.frame.maxX, try XCTUnwrap(labels.first { $0.stringValue.hasSuffix("Dec 12") }).frame.minX, "\(width)")
+        }
         XCTAssertEqual(name.accessibilityLabel(), "Moving, agent, new since you opened it, \(line), asleep until Dec 12")
         XCTAssertEqual(height(asleep), closed, "its line stays one line")
         func tip(after summary: String) -> String {

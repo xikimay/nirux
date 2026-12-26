@@ -84,6 +84,11 @@ final class SidebarRowOfferTests: XCTestCase {
         XCTAssertEqual(sentence(task([column(0, .working)], overBudget: true)), "Working · over budget")
         XCTAssertEqual(sentence(task([column()], pr: pullRequest(.merged), overBudget: true)), "Merged · over budget")
         XCTAssertEqual(sentence(task([column()], pr: pullRequest(.merged), cleanup: .available)), "Merged · #39", "Clean up can wait")
+        XCTAssertEqual(sentence(task([column(stuck: .waitsOnStartup(agent: .claude))])), "Needs you · waits on your shell's startup")
+        var heavy = column()
+        heavy.contextOffer = ContextOffer(reason: .heavy, contextTokens: 312_000, lastResponseAt: 1)
+        XCTAssertNil(sentence(task([heavy])), "it can wait too")
+        XCTAssertEqual(sentence(task([heavy], isOpen: true)), "Each message rereads 312k")
     }
 
     /// A question comes first: the row keeps its own buttons, and the menu the rest.

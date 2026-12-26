@@ -358,14 +358,14 @@ struct SidebarLast: Hashable {
     let isNew: Bool
 }
 
-/// What a kept agent's due wake waits for the user to press, under its row.
+/// What a kept agent's due wake waits for the user to press.
 enum SidebarWakeOffer: Hashable {
     /// Held past the day's own (`AgentWake.dailyCap`).
     case pastDailyCap
     /// Its terminal is at the user's shell, or runs a program of theirs.
     case closed(AgentWake.CLI)
 
-    /// Nil: nothing of its own to press (over budget, its budget's Continue is under the row).
+    /// Nil: nothing of its own to press (over budget, the row offers its budget's Continue).
     init?(_ state: AgentWake.State) {
         switch state {
         case .held(.dailyCap): self = .pastDailyCap
@@ -375,13 +375,6 @@ enum SidebarWakeOffer: Hashable {
     }
 
     @MainActor var button: String { self == .pastDailyCap ? "Continue" : NiruxShellView.wakeNowTitle }
-    func accessibilityLabel(of title: String) -> String { self == .pastDailyCap ? "Continue: wake \(title) now" : "Wake \(title) now" }
-    var caption: String {
-        switch self {
-        case .pastDailyCap: "Waits for midnight"
-        case .closed(let cli): "Starts \(cli.name) in its terminal"
-        }
-    }
     var toolTip: String {
         switch self {
         case .pastDailyCap:
