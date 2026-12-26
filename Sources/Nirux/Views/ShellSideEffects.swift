@@ -1,5 +1,6 @@
 import AppKit
 import GhosttyTerminal
+import Network
 import NiruxCore
 
 /// What shell commands do outside Nirux's own window: launch an agent
@@ -118,17 +119,21 @@ struct ShellSideEffects {
     /// Off in a dark wake, which ends within seconds and would cut a turn again.
     var isScreenOn: @MainActor () -> Bool = { CGDisplayIsAsleep(CGMainDisplayID()) == 0 }
 
-    /// Whether the network answers: a DNS lookup of Claude's API, which sends
-    /// nothing of the user's.
-    var askNetwork: @MainActor (_ done: @escaping @MainActor @Sendable (Bool) -> Void) -> Void = { done in
-        NiruxShellView.offMain({
-            var hints = addrinfo()
-            hints.ai_flags = AI_ADDRCONFIG
-            hints.ai_socktype = SOCK_STREAM
-            var found: UnsafeMutablePointer<addrinfo>?
-            defer { found.map(freeaddrinfo) }
-            return getaddrinfo("api.anthropic.com", "443", &hints, &found) == 0
-        }, then: done)
+    /// Asks with a DNS lookup of Claude's API, which sends nothing of the user's.
+    var askNetwork: @MainActor () async -> NetworkAnswer = {
+        await withCheckedContinuation { continuation in
+            let monitor = NWPathMonitor()
+            monitor.pathUpdateHandler = { path in
+                monitor.pathUpdateHandler = nil
+                monitor.cancel()
+                guard path.status == .satisfied else { return continuation.resume(returning: .offline) }
+                var found: UnsafeMutablePointer<addrinfo>?
+                let resolves = getaddrinfo("api.anthropic.com", "443", nil, &found) == 0
+                found.map(freeaddrinfo)
+                continuation.resume(returning: resolves ? .answers : .connected)
+            }
+            monitor.start(queue: DispatchQueue(label: "Nirux.network"))
+        }
     }
 
     /// Tells a terminal the display it is on (see `TerminalDisplayID`).

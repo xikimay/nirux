@@ -1977,6 +1977,10 @@ struct AgentStatusMachine {
         turnFailure?.resumeSentAt = now
     }
 
+    mutating func leaveSleepCutToUser() {
+        turnFailure?.cutBySleep = false
+    }
+
     mutating func noteResumeTyped() {
         turnFailure?.resumeKeystrokeAt = lastDraftInputAt
     }
