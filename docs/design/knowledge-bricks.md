@@ -81,12 +81,16 @@ word for them: it finds them itself among the user's last 3 messages.
 - the conversation's transcript has the words in a message of the user's
   (Claude Code marks the origin of each; Codex's `UserMessage`), outside
   what Claude marks as pasted;
-- the terminal saw them typed (`TypedInput`): enough keys before the Enter
-  that sent the message, and no part of them in a text that came in one
-  piece, such as a paste or a line Nirux typed. A paste edited since still
-  gives itself away: it holds the asking phrase with the few letters before
-  or after it. The terminal keeps those texts and how many keys came, never
-  which, and in memory only.
+- the terminal saw them typed (`TypedInput`), before the Enter that sent
+  that message: every word of the phrase that asks and half of the sentence
+  (a completion types the rest), and no part of it in a text that came in
+  one piece, such as a paste or a line Nirux typed. An Enter counts only for
+  the message it sent: a message that reached no terminal (Codex's queue,
+  another device) was typed by nobody here, and what Nirux puts in that
+  queue is noted as a text that came in one piece. A paste edited since
+  still gives itself away: it holds the asking phrase with the few letters
+  before or after it. The terminal keeps those texts, the line under way and,
+  once it is sent, a fingerprint of each word: in memory only.
 
 The words must also ask, by a phrase of six languages (`KeepPhrases`):
 "remember", "keep this", "retiens"…, or, to replace a brick, that it changed.
@@ -106,9 +110,11 @@ thread Nirux can't tell from its subagents'. Antigravity has no tool of
 Nirux's yet.
 
 - One fact stands per subject of the space: another is refused with the
-  brick that stands, to pass in `replaces`. One the user retired stands
-  again only if they ask for it after that. The new one takes its scope. A
+  brick that stands, to pass in `replaces`. The new one takes its scope. A
   proposal that waited meanwhile can't be validated beside it.
+- A message asks once: a fact the user undid or retired is kept again, in
+  other words either, only if they ask after that. An Undo leaves nothing of
+  the fact, only when the message that asked for it was sent.
 - A picture pasted, or a picture or PDF whose path the user wrote (20 MB at
   most), is copied under `documents/` by its content's hash, and removed
   with the last brick that names it.

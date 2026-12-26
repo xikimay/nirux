@@ -41,6 +41,8 @@ extension KnowledgeStore.Loaded {
             guard let index = state.proposals.firstIndex(of: decided) else { return nil }
             undone.state.proposals[index] = proposal
         }
+        let requests: [TimeInterval] = after.state.bricks.compactMap { id, decided in decided.askedAt == before.state.bricks[id]?.askedAt ? nil : decided.askedAt }
+        if !requests.isEmpty { undone.state.undoneRequests = ((undone.state.undoneRequests ?? []) + requests).suffix(KnowledgeStore.maxUndone) }
         let dismissed = Set(after.state.dismissedFlags ?? []).subtracting(before.state.dismissedFlags ?? [])
         undone.state.dismissedFlags?.removeAll(where: dismissed.contains)
         return undone

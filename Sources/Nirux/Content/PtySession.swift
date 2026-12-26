@@ -1126,6 +1126,9 @@ final class PtySession: @unchecked Sendable {
         return state.typedInput
     }
 
+    /// A message Nirux hands the agent without the terminal is no typed one.
+    func noteDelivered(_ message: String) { state.noteDelivered(message) }
+
     /// The transcript of the `claude` in front, as its hooks name it.
     var transcriptPath: String? { state.transcriptPrompts?.path }
 
@@ -1686,6 +1689,8 @@ private final class PtyState: @unchecked Sendable {
     private func noteInput(_ data: Data, at time: Date) {
         typedInput.note(data, sends: AgentStatusMachine.sendsPrompt(data), at: time.timeIntervalSince1970)
     }
+
+    func noteDelivered(_ message: String) { typedInput.noteDelivered(message, at: now.timeIntervalSince1970) }
 
     private static let redrawNudge = Data([0x0C])
 

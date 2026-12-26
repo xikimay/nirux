@@ -7,20 +7,25 @@ enum KeepPhrases {
     /// How much around a phrase tells where it came from.
     private static let contextLength = 8
 
-    /// Whether `words` hold a phrase that asks, read in their `sentence`:
-    /// "keep this" doesn't in "don't keep this". `corrects`: that a fact
-    /// changed asks for it too. `isTyped` hears the phrase with the few
-    /// letters before it, then after: a paste edited in one place still
-    /// holds the others.
-    static func ask(_ words: String, in sentence: String, corrects: Bool, isTyped: (String) -> Bool = { _ in true }) -> Bool {
+    /// One found in a sentence, and with the few letters before it, then
+    /// after: a paste edited in one place still holds the others.
+    struct Phrase {
+        let text: String
+        let sides: [String]
+    }
+
+    /// The phrases of `words` that ask, read in their `sentence`: "keep
+    /// this" doesn't in "don't keep this". `corrects`: that a fact changed
+    /// asks for it too.
+    static func asking(_ words: String, in sentence: String, corrects: Bool) -> [Phrase] {
         let text = folded(sentence)
-        guard let part = text.range(of: folded(words)) else { return false }
-        return (keeping + (corrects ? changing : [])).flatMap { matches(of: $0, in: text) }.contains { phrase in
-            guard part.lowerBound <= phrase.lowerBound, phrase.upperBound <= part.upperBound, !isRefused(phrase, in: text) else { return false }
+        guard let part = text.range(of: folded(words)) else { return [] }
+        return (keeping + (corrects ? changing : [])).flatMap { matches(of: $0, in: text) }.compactMap { phrase in
+            guard part.lowerBound <= phrase.lowerBound, phrase.upperBound <= part.upperBound, !isRefused(phrase, in: text) else { return nil }
             let start = text.index(phrase.lowerBound, offsetBy: -contextLength, limitedBy: text.startIndex) ?? text.startIndex
             let end = text.index(phrase.upperBound, offsetBy: contextLength, limitedBy: text.endIndex) ?? text.endIndex
             let sides = [start..<phrase.upperBound, phrase.lowerBound..<end].filter { $0 != phrase }
-            return (sides.isEmpty ? [phrase] : sides).allSatisfy { isTyped(String(text[$0])) }
+            return Phrase(text: String(text[phrase]), sides: (sides.isEmpty ? [phrase] : sides).map { String(text[$0]) })
         }
     }
 
@@ -44,7 +49,7 @@ enum KeepPhrases {
         + "|guard[ae]r?|anot[ae]r?|conserva(r|re)?|registra(r|re)?|behalten?|speichern?|speichere|notieren?|salva(re)?|annota(re)?)"
 
     private static let keeping = compiled([
-        #"(?<!do you )\bremember\b"#, #"\bmemori[sz]"#, #"\b(don't|do not|never) forget\b"#,
+        #"(?<!do you )\bremember\b"#, #"\bmemori[sz]\w*"#, #"\b(don't|do not|never) forget\b"#,
         #"\bret(iens|enez|enir|enons)\b"#, #"\bsouviens[- ]toi\b"#, #"\bsouvenez[- ]vous\b"#, #"\brappelle[- ]toi\b"#,
         #"\b(n')?oublie[sz]? (pas|jamais)\b"#,
         #"\brecuerd(a|e|en)(lo)?\b"#, #"\bno (te |lo )?olvid(es|e|en)\b"#,

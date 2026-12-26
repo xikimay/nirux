@@ -61,6 +61,11 @@ struct KeepRequestTests {
         prompt.write("\u{1B}[D")
         prompt.send("Retiens que les filtres sont B7.")
         #expect(isTyped(prompt.find("Retiens que les filtres")))
+        prompt.type("Garde çz")
+        prompt.write("\u{7F}")
+        prompt.type("a")
+        prompt.send("Garde ça")
+        #expect(isTyped(prompt.find("Garde ça")))
     }
 
     @Test func aPastedRequestIsNotTyped() {
@@ -164,10 +169,60 @@ struct KeepRequestTests {
     }
 
     @Test func aRecalledMessageIsNotTypedAgain() {
+        for more in ["", " Et dis-moi aussi ce que tu en penses, en une phrase ou deux, merci beaucoup."] {
+            var prompt = Prompt()
+            prompt.write("\u{1B}[A")
+            prompt.type(more)
+            prompt.send(Self.asked.dropLast() + more)
+            #expect(!isTyped(prompt.find(Self.asked.dropLast() + more)))
+        }
+        // The user's words before it are theirs, not what they recalled.
         var prompt = Prompt()
         prompt.write("\u{1B}[A")
+        prompt.type("Retiens que ")
         prompt.send(Self.asked)
         #expect(!isTyped(prompt.find(Self.asked)))
+        #expect(isTyped(prompt.find("Retiens que")))
+    }
+
+    /// What another agent says through Codex's queue, or the user from another
+    /// device, reaches no terminal: an Enter from before isn't its own.
+    @Test func anEnterCountsOnlyForTheMessageItSent() {
+        let relayed = "[Nirux Mission] Result from \"Docs\": " + Self.asked
+        // A slash command, an answer in a dialog: no message.
+        for unsent in ["/status", "Résume le journal du serveur, puis dis-moi ce qui a changé depuis hier matin."] {
+            var prompt = Prompt()
+            prompt.type("Bonjour")
+            prompt.send("Bonjour")
+            prompt.type(unsent)
+            prompt.write("\r", sends: true)
+            prompt.record(relayed, after: 100)
+            #expect(!isTyped(prompt.find("Retiens que")) && prompt.find("Retiens que") != .missing, "\(unsent)")
+        }
+        // The transcript rounded the first message's time down.
+        for later in [relayed, Self.asked] {
+            var prompt = Prompt()
+            prompt.type(Self.asked)
+            prompt.send(Self.asked, stampedAfter: -0.02)
+            #expect(isTyped(prompt.find(Self.asked)))
+            prompt.record(later, after: 150)
+            #expect(!isTyped(prompt.find(Self.asked)), "\(later)")
+        }
+    }
+
+    /// Even when the user typed the same words where they sent nothing.
+    @Test func aMessageNiruxHandsOverIsNotTheUsers() {
+        var prompt = Prompt()
+        prompt.type("Bonjour, on commence ?")
+        prompt.send("Bonjour, on commence ?")
+        prompt.type(Self.asked)
+        prompt.write("\r", sends: true)
+        prompt.input.noteDelivered("[Nirux Mission] " + Self.asked, at: prompt.time)
+        prompt.record("[Nirux Mission] " + Self.asked, after: 100)
+        #expect(!isTyped(prompt.find(Self.asked)))
+        prompt.type(Self.asked)
+        prompt.send(Self.asked)
+        #expect(isTyped(prompt.find(Self.asked)), "the user's own, since")
     }
 
     @Test func whatCameBeforeTheTerminalIsUnknown() {
@@ -224,6 +279,17 @@ struct KeepRequestTests {
             prompt.type(message)
             prompt.send(message)
             #expect(isTyped(prompt.find(message)), "\(message)")
+        }
+    }
+
+    @Test func aWordDeletedOrMovedFromIsNoPartOfTheNext() {
+        for key in ["\u{1B}\u{7F}", "\u{17}", "\u{1B}[D", "\u{1B}[200~cela\u{1B}[201~", "cela"] {
+            var prompt = Prompt()
+            prompt.type("Garde cela")
+            prompt.write(key)
+            prompt.type("ça")
+            prompt.send("Garde ça")
+            #expect(isTyped(prompt.find("Garde ça")))
         }
     }
 

@@ -326,6 +326,51 @@ struct KnowledgeBrickTests {
         #expect(try #require(loaded.undoing(change)).status(of: fact.id, now: 4, macOS: 27) == .closed("Retired by you."))
     }
 
+    /// In other words either: the agent may ask again after a compaction.
+    @Test func whatTheUserTookBackIsKeptAgainOnlyIfTheyAskAgain() throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = KnowledgeStore(spaceFolder: folder)
+        let (fact, reworded, other) = (Self.fact(), Self.fact("Our filters are B7.", subject: "B7"), Self.fact("The café opens at 8.", subject: "café"))
+        var loaded = KnowledgeStore.Loaded()
+        loaded.keep(fact, now: 10, askedAt: 5)
+        let undone = try #require(loaded.undoing(KnowledgeChange(from: KnowledgeStore.Loaded(), to: loaded)))
+        #expect(undone.bricks.isEmpty)
+        try store.save(undone, since: KnowledgeStore.Loaded(), now: 11)
+        loaded = store.load()
+        for brick in [fact, reworded] {
+            for step in [KnowledgeStore.Loaded.Step.keeping, .request] {
+                #expect(loaded.refusal(of: brick, now: 12, macOS: 27, for: step, askedAt: 5) == .takenBack)
+                #expect(loaded.refusal(of: brick, now: 12, macOS: 27, for: step, askedAt: 11.5) == nil)
+            }
+        }
+        loaded.keep(fact, now: 12, askedAt: 11.5)
+        var replaced = loaded
+        replaced.keep(Self.fact("The filters are K140/20 B9.", replaces: fact.id), now: 13, askedAt: 12.5)
+        #expect(replaced.refusal(of: other, now: 14, macOS: 27, for: .keeping, askedAt: 11.5) == nil, "replaced, not taken back")
+        _ = loaded.close(fact.id, because: "Retired by you.", now: 13)
+        #expect(loaded.refusal(of: reworded, now: 14, macOS: 27, for: .keeping, askedAt: 11.5) == .takenBack)
+    }
+
+    @Test func aFactThatCouldNotBeWrittenLeavesNothing() throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = KnowledgeStore(spaceFolder: folder)
+        let picture = Data([0xFF, 0xD8, 0xFF, 1])
+        let proof = try #require(KnowledgeStore.proof(ofDocument: picture, named: "id.jpg"))
+        guard case .document(_, let sha256) = proof else { Issue.record("not a document"); return }
+        try store.keepDocument(picture)
+        #expect(store.document(sha256) != nil)
+        let blocker = store.folder.appendingPathComponent("state.json/blocker", isDirectory: true)
+        try FileManager.default.createDirectory(at: blocker, withIntermediateDirectories: true)
+        var loaded = KnowledgeStore.Loaded()
+        loaded.keep(Self.fact(proofs: [proof]), now: 1)
+        #expect(throws: (any Error).self) { try store.save(loaded, since: KnowledgeStore.Loaded(), now: 1) }
+        #expect(store.document(sha256) == nil)
+        try FileManager.default.removeItem(at: blocker.deletingLastPathComponent())
+        #expect(store.load().bricks.isEmpty)
+    }
+
     @Test func aDismissedRequestTakesItsPictureWithIt() throws {
         let folder = try folder()
         defer { try? FileManager.default.removeItem(at: folder) }

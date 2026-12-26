@@ -42,14 +42,13 @@ public enum KeepRequest: Equatable, Sendable {
         for index in messages.indices.reversed().prefix(reach) {
             let message = messages[index]
             guard let (sentence, quotes) = place(of: words, in: message.text), let whole = quotes.first else { continue }
-            let asking = quotes.filter { KeepPhrases.ask($0, in: sentence, corrects: corrects) }
+            let asking = quotes.map { (quote: $0, phrases: KeepPhrases.asking($0, in: sentence, corrects: corrects)) }.filter { !$0.phrases.isEmpty }
             guard !asking.isEmpty else { return .asksNothing(quote: whole, at: message.at) }
             let previous = index > 0 ? messages[index - 1].at : message.at - firstMessageWindow
-            let typed = asking.first { quote in
-                guard let input, input.typed(quote, in: message.text, sentAt: message.at, after: previous) else { return false }
-                return KeepPhrases.ask(quote, in: sentence, corrects: corrects) { !input.cameInOnePiece($0) }
+            let typed = asking.first { ask in
+                ask.phrases.contains { input?.typed(ask.quote, asking: $0, in: message.text, sentAt: message.at, after: previous) == true }
             }
-            return typed.map { .typed(quote: $0, at: message.at) } ?? .sent(quote: whole, at: message.at)
+            return typed.map { .typed(quote: $0.quote, at: message.at) } ?? .sent(quote: whole, at: message.at)
         }
         return .missing
     }

@@ -280,6 +280,7 @@ extension NiruxShellView {
             return "The user dismissed this brick on \(LearnedRules.dayText(Date(timeIntervalSince1970: at))): don’t propose it again."
         case .exists(let status):
             return status == .open ? "This brick stands already: agents get it." : "This brick is \(status.title): \(status.reason ?? "")"
+        case .takenBack: return "The user took back a fact this message asked for. Keep one only if they ask again."
         case .replacesUnknown(let id): return "No brick \(id) in this space to replace."
         case .replacesClosed(let id, let newer):
             return "\(id) no longer stands" + (newer.map { ": \($0) replaced it. Pass that one." } ?? ". Leave replaces out.")

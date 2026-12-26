@@ -541,6 +541,7 @@ extension NiruxShellView {
         else { return false }
         let columnID = column.id
         missionWaits.codexQueuing.insert(columnID)
+        pty.noteDelivered(message)
         let request = CodexQueue.Request(
             command: command, thread: thread, message: message, codexHome: ProcessSnapshot.environment(of: codex.instance.pid)["CODEX_HOME"]
         )

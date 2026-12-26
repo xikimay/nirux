@@ -1,9 +1,10 @@
 import Foundation
 
 /// What reached a terminal since its shell started, to tell a message typed
-/// key by key from one pasted, dictated or typed by Nirux. It holds the texts
-/// that came in one piece and, of the keys, only how many came before each
-/// Enter: never which. In memory only.
+/// key by key from one pasted, dictated or handed over by Nirux. It holds the
+/// texts that came in one piece and, of the keys, the line under way; after
+/// its Enter, only a fingerprint of each word, which nothing outside this
+/// process can read. In memory only.
 public struct TypedInput: Equatable, Sendable {
     private struct Piece: Equatable, Sendable {
         let text: String
@@ -12,7 +13,14 @@ public struct TypedInput: Equatable, Sendable {
 
     private struct Sent: Equatable, Sendable {
         let at: TimeInterval
-        let keys: Int
+        let words: Set<Int>
+
+        /// How much of `text`, in letters, is words typed before this Enter.
+        func share(of text: String) -> Double {
+            let all = TypedInput.words(of: text)
+            let typed = all.filter { words.contains($0.hashValue) }
+            return Double(typed.reduce(0) { $0 + $1.count }) / Double(max(1, all.reduce(0) { $0 + $1.count }))
+        }
     }
 
     static let maxPieceBytes = 4 << 20
@@ -30,7 +38,7 @@ public struct TypedInput: Equatable, Sendable {
 
     private var pieces: [Piece] = []
     private var sent: [Sent] = []
-    private var keys = 0
+    private var line = ""
     private var openPaste: Data?
     /// Nothing is told of a message sent before.
     private var knownSince: TimeInterval
@@ -42,14 +50,43 @@ public struct TypedInput: Equatable, Sendable {
         if let openPaste {
             notePaste(openPaste + data, at: time)
         } else if data.starts(with: Self.pasteStart) {
+            endWord()
             notePaste(data.dropFirst(Self.pasteStart.count), at: time)
-        } else if data.first != 0x1B {
-            let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .controlCharacters)
-            if text.count <= Self.composedLength { keys += text.count } else { keep(text, at: time) }
+        } else {
+            noteKeys(data, at: time)
         }
         guard sends, openPaste == nil else { return }
-        sent = (sent + [Sent(at: time, keys: keys)]).suffix(Self.maxSent)
-        keys = 0
+        sent = (sent + [Sent(at: time, words: Set(Self.words(of: line).map(\.hashValue)))]).suffix(Self.maxSent)
+        line = ""
+    }
+
+    /// A message Nirux hands the agent without this terminal.
+    public mutating func noteDelivered(_ text: String, at time: TimeInterval) { keep(text, at: time) }
+
+    private mutating func noteKeys(_ data: Data, at time: TimeInterval) {
+        let text = data.first == 0x1B ? "" : String(decoding: data, as: UTF8.self).trimmingCharacters(in: .controlCharacters)
+        if text.count > Self.composedLength {
+            endWord()
+            keep(text, at: time)
+        } else if !text.isEmpty {
+            line += text
+        } else if data.elementsEqual([0x7F]) || data.elementsEqual([0x08]) {
+            if let last = line.last, last != Self.wordEnd { line.removeLast() }
+        } else {
+            // The cursor may have moved.
+            endWord()
+        }
+    }
+
+    private static let wordEnd: Character = "\n"
+
+    /// The next key starts another word.
+    private mutating func endWord() {
+        if line.last != Self.wordEnd { line.append(Self.wordEnd) }
+    }
+
+    private static func words(of text: String) -> [Substring] {
+        KeepPhrases.folded(text).split { !$0.isLetter && !$0.isNumber }
     }
 
     private mutating func notePaste(_ data: Data, at time: TimeInterval) {
@@ -68,24 +105,23 @@ public struct TypedInput: Equatable, Sendable {
         }
     }
 
-    /// Whether `quote`, words of `message`, was typed key by key: sent from
-    /// this terminal at `time`, after the message sent at `previous`, by an
-    /// Enter that follows enough keys (half: a completion types the rest),
-    /// and no part of it came in one piece.
-    public func typed(_ quote: String, in message: String, sentAt time: TimeInterval, after previous: TimeInterval) -> Bool {
+    /// Whether the user typed `quote`, words of `message`, key by key. An
+    /// Enter counts only for the message it sent: it came after the one sent
+    /// at `previous` and no later than this one, sent at `time`; and before
+    /// it came every word of the `phrase` that asks, and half of the quote
+    /// (a completion types the rest). No part of it came in one piece.
+    func typed(_ quote: String, asking phrase: KeepPhrases.Phrase, in message: String, sentAt time: TimeInterval, after previous: TimeInterval) -> Bool {
         guard time > knownSince, sent.contains(where: {
-            $0.at > previous && $0.at <= time + Self.stampSlack && $0.keys * 2 >= quote.count
+            $0.at > previous + Self.stampSlack && $0.at <= time + Self.stampSlack
+                && $0.share(of: phrase.text) == 1 && $0.share(of: quote) >= 0.5
         }) else { return false }
+        let since = pieces.filter { $0.at > previous }.map { KeepPhrases.folded($0.text) }
+        guard !phrase.sides.contains(where: { side in since.contains { $0.contains(side) } }) else { return false }
         func plain(_ text: String) -> String { KnowledgeText.normalized(text).precomposedStringWithCanonicalMapping }
         let whole = plain(message)
         let inPieces = pieces.filter { $0.at > previous || $0.text.count >= Self.recalledLength }
             .flatMap { whole.occurrences(of: plain($0.text)) }
         return whole.occurrences(of: plain(quote)).contains { range in !inPieces.contains { $0.overlaps(range) } }
-    }
-
-    /// Whether some text that came in one piece holds `words`, in any case.
-    func cameInOnePiece(_ words: String) -> Bool {
-        pieces.contains { KeepPhrases.folded($0.text).contains(words) }
     }
 }
 

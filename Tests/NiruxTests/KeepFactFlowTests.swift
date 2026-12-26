@@ -1,4 +1,5 @@
 import GhosttyTerminal
+import os
 import XCTest
 @testable import Nirux
 
@@ -20,6 +21,11 @@ final class KeepFactFlowTests: XCTestCase {
         let standIn: AgentStandIn
         let transcript: URL
         let store: KnowledgeStore
+        /// The terminal's, and what the agent stamps its messages with.
+        let clock: OSAllocatedUnfairLock<Date>
+
+        /// Between two messages.
+        func pass() { clock.withLock { $0 = max($0, Date()) + 2 } }
 
         func type(_ text: String) {
             for character in text { pty.sendRaw(String(character)) }
@@ -43,14 +49,22 @@ final class KeepFactFlowTests: XCTestCase {
 
         /// A line of Claude's transcript, said by a person unless `origin` says otherwise.
         func record(_ content: Any, origin: String? = "human") throws {
-            var line: [String: Any] = ["type": "user", "message": ["role": "user", "content": content], "timestamp": Self.stamp]
+            var line: [String: Any] = ["type": "user", "message": ["role": "user", "content": content], "timestamp": stamp]
             line["origin"] = origin.map { ["kind": $0] }
             try write(line)
         }
 
-        static var stamp: String { Date.ISO8601FormatStyle(includingFractionalSeconds: true).format(Date()) }
+        /// A line of a Codex thread's rollout.
+        func recordInCodex(_ message: String, to file: URL? = nil) throws {
+            var line = try XCTUnwrap(JSONSerialization.jsonObject(with: CodexRollout.completed(CodexRollout.user(message))) as? [String: Any])
+            line["timestamp"] = stamp
+            try write(line, to: file)
+        }
+
+        private var stamp: String { Date.ISO8601FormatStyle(includingFractionalSeconds: true).format(clock.withLock { $0 }) }
 
         func send(_ message: String) throws {
+            pass()
             type(message)
             pty.sendRaw("\r")
             try record(message)
@@ -69,7 +83,8 @@ final class KeepFactFlowTests: XCTestCase {
     }
 
     private func withConversation(
-        _ agent: CodingAgent = .claude, transcript name: String = "session.jsonl", subagent: String? = nil, _ body: (Conversation) throws -> Void
+        _ agent: CodingAgent = .claude, transcript name: String = "session.jsonl", subagent: String? = nil, arguments: [String] = [],
+        _ body: (Conversation) throws -> Void
     ) throws {
         try UIFlowHarness.run { harness in
             let lead = try harness.makeLead()
@@ -82,7 +97,7 @@ final class KeepFactFlowTests: XCTestCase {
             let transcript = transcripts[0]
             let standIn = AgentStandIn()
             defer { standIn.remove() }
-            standIn.launch(in: column, as: agent, holding: agent == .codex ? transcripts : [])
+            standIn.launch(in: column, as: agent, arguments: arguments, holding: agent == .codex ? transcripts : [])
             harness.waitUntil("its agent") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == agent.rawValue }
             let agentUUID = try XCTUnwrap(column.agentUUID)
             if agent == .claude {
@@ -92,7 +107,11 @@ final class KeepFactFlowTests: XCTestCase {
                 ), isUserFocused: false)
             }
             let store = try XCTUnwrap(SpaceKnowledge.store(spaceID: lead.space))
-            try body(Conversation(harness: harness, task: task, pty: pty, agentUUID: agentUUID, standIn: standIn, transcript: transcript, store: store))
+            let clock = OSAllocatedUnfairLock(initialState: Date())
+            pty.clock = { clock.withLock { $0 } }
+            try body(Conversation(
+                harness: harness, task: task, pty: pty, agentUUID: agentUUID, standIn: standIn, transcript: transcript, store: store, clock: clock
+            ))
         }
     }
 
@@ -112,6 +131,13 @@ final class KeepFactFlowTests: XCTestCase {
             XCTAssertEqual(offer.explanation, brick.sentence)
             chat.harness.shell.sidebar.perform(try XCTUnwrap(offer.choices.first).action, inWorkspace: chat.task.id)
             chat.harness.waitUntil("the undo") { chat.kept.isEmpty && chat.row?.kept == nil }
+
+            let again = try chat.keep(["fact": "Nos filtres sont des K120/30 B7."])
+            XCTAssertTrue(again.isError && again.text.contains("took back"), again.text)
+            XCTAssertEqual(chat.kept, [])
+            try chat.send(Self.asked)
+            XCTAssertFalse(try chat.keep().isError, "asked again since")
+            XCTAssertEqual(chat.kept.count, 1)
         }
     }
 
@@ -164,6 +190,7 @@ final class KeepFactFlowTests: XCTestCase {
         ]
         try withConversation { chat in
             for (number, (way, send)) in ways.enumerated() {
+                chat.pass()
                 try send(chat)
                 let answer = try chat.keep(["subject": "filtres \(number)"])
                 XCTAssertFalse(answer.isError, "\(way): \(answer.text)")
@@ -298,9 +325,7 @@ final class KeepFactFlowTests: XCTestCase {
         func ask(_ chat: Conversation, writing names: [String], thread name: String) throws {
             chat.type(Self.asked)
             chat.pty.sendRaw("\r")
-            var line = try XCTUnwrap(JSONSerialization.jsonObject(with: CodexRollout.completed(CodexRollout.user(Self.asked))) as? [String: Any])
-            line["timestamp"] = Conversation.stamp
-            for name in names { try chat.write(line, to: chat.transcript.deletingLastPathComponent().appendingPathComponent(name)) }
+            for name in names { try chat.recordInCodex(Self.asked, to: chat.transcript.deletingLastPathComponent().appendingPathComponent(name)) }
             let answer = try chat.keep(thread: String(name.dropLast(6).suffix(36)))
             XCTAssertFalse(answer.isError, answer.text)
         }
@@ -312,6 +337,41 @@ final class KeepFactFlowTests: XCTestCase {
             try ask(chat, writing: rollouts, thread: rollouts[1])
             XCTAssertEqual(chat.kept, [])
             XCTAssertEqual(chat.waiting.map(\.isRequested), [true])
+        }
+    }
+
+    /// Codex's own queue reaches no terminal: an Enter from before isn't the message's.
+    func testAMissionInCodexsQueueWaitsForTheUser() throws {
+        let thread = UUID().uuidString.lowercased()
+        try withConversation(.codex, transcript: "rollout-2026-12-11T09-30-00-\(thread).jsonl", arguments: ["resume", thread]) { chat in
+            let column = try XCTUnwrap(chat.task.columns.first)
+            var requests: [CodexQueue.Request] = []
+            chat.harness.shell.sideEffects.queueCodexMessage = { request, done in requests.append(request); done(.queued) }
+            // A slash command, then the very words where they send nothing, as in a dialog's answer.
+            for (number, typed) in ["/status", Self.asked].enumerated() {
+                chat.pass()
+                chat.type(typed)
+                chat.pty.sendRaw("\r")
+                chat.pty.onProgramStatus?(.init(state: .done, kind: nil, message: nil, agent: .codex))
+                let now = Date().timeIntervalSince1970
+                XCTAssertTrue(chat.harness.shell.enqueueForCodex(
+                    "[Nirux Mission] Result from “Docs”: " + Self.asked, in: column, runningSince: now, snapshot: ProcessSnapshot(), now: now,
+                    stalled: { _ in }, done: { _ in }
+                ), typed)
+                XCTAssertEqual(requests.count, number + 1)
+                chat.pass()
+                try chat.recordInCodex(try XCTUnwrap(requests.last).message)
+                let answer = try chat.keep(["subject": "filtres \(number)"], thread: thread)
+                XCTAssertFalse(answer.isError, answer.text)
+                XCTAssertEqual(chat.kept, [], typed)
+                XCTAssertEqual(chat.waiting.map(\.isRequested), Array(repeating: true, count: number + 1), typed)
+            }
+            chat.pass()
+            chat.type(Self.asked)
+            chat.pty.sendRaw("\r")
+            try chat.recordInCodex(Self.asked)
+            XCTAssertFalse(try chat.keep(thread: thread).isError)
+            XCTAssertEqual(chat.kept.count, 1, "the user's own message")
         }
     }
 

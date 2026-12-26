@@ -59,7 +59,7 @@ extension NiruxShellView {
                     if let document = evidence.document { try SpaceKnowledge.store(spaceID: spaceID)?.keepDocument(document) }
                     var changed = loaded
                     if evidence.step == .keeping {
-                        changed.keep(brick, now: now)
+                        changed.keep(brick, now: now, askedAt: evidence.at)
                     } else {
                         changed.state.proposals.append(BrickProposal(
                             brick: brick, proposedAt: now, leadWorkspaceID: task, leadAgentUUID: agentUUID, isRequested: evidence.step == .request ? true : nil

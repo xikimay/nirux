@@ -13,6 +13,8 @@ public struct KnowledgeStore: Sendable {
     /// what they say the user asked for.
     public static let maxPending = 3
     public static let maxRequested = 10
+    /// The user's undone requests remembered, the newest.
+    static let maxUndone = 50
     /// Decided proposals are kept this long, the newest `maxDecided`.
     public static let decidedLifetime: TimeInterval = 90 * 86_400
     public static let maxDecided = 100
@@ -142,12 +144,15 @@ public struct KnowledgeStore: Sendable {
     /// state: one taken back would stand while its file is there.
     public func save(_ loaded: Loaded, since before: Loaded, now: TimeInterval) throws {
         let takenBack = before.bricks.filter { loaded.bricks[$0.key] == nil }
+        let added = loaded.bricks.filter { before.bricks[$0.key] == nil }
         for id in takenBack.keys { try FileManager.default.removeItem(at: bricksFolder.appendingPathComponent(id + ".json")) }
         do {
-            for (id, brick) in loaded.bricks where before.bricks[id] == nil { try add(brick) }
+            for brick in added.values { try add(brick) }
             try save(loaded.state, now: now)
         } catch {
             for brick in takenBack.values { _ = try? add(brick) }
+            for id in added.keys { unlink(bricksFolder.appendingPathComponent(id + ".json").path) }
+            removeDocuments(loaded.documents.subtracting(before.documents))
             throw error
         }
         removeDocuments(before.documents.subtracting(loaded.documents))
@@ -247,6 +252,8 @@ extension KnowledgeStore.Loaded {
         case dismissed(at: TimeInterval)
         /// The same brick exists, in this state.
         case exists(BrickStatus)
+        /// The user took back a fact the same message asked for.
+        case takenBack
         case replacesUnknown(String)
         /// It no longer stands: the one that took its place, if any.
         case replacesClosed(String, by: String?)
@@ -271,6 +278,7 @@ extension KnowledgeStore.Loaded {
         // Asked for again since it closed, a brick reopens.
         let isAskedAgain = step == .keeping && state(of: id).closedAt.map { askedAt ?? now > $0 } == true
         if let status = status(of: id, now: now, macOS: macOS), !isAskedAgain { return .exists(status) }
+        if step == .request || step == .keeping, let askedAt, tookBack(whatWasAskedAt: askedAt) { return .takenBack }
         if step != .validation, let same = state.proposals.first(where: { $0.id == id }) {
             if let dismissed = same.dismissedAt { return .dismissed(at: dismissed) }
             if same.isPending { return .alreadyPending(since: same.proposedAt) }
@@ -312,9 +320,16 @@ extension KnowledgeStore.Loaded {
         return keep(state.proposals[index].brick, now: now)
     }
 
+    /// A message asks once: what the user undid or retired since isn't kept
+    /// again from it, in other words either.
+    private func tookBack(whatWasAskedAt time: TimeInterval) -> Bool {
+        state.undoneRequests?.contains(time) == true
+            || state.bricks.values.contains { $0.askedAt == time && $0.closedAt != nil && $0.replacedBy == nil }
+    }
+
     /// Makes `brick` stand, in the place of the one it replaces.
     @discardableResult
-    public mutating func keep(_ brick: KnowledgeBrick, now: TimeInterval) -> KnowledgeBrick {
+    public mutating func keep(_ brick: KnowledgeBrick, now: TimeInterval, askedAt: TimeInterval? = nil) -> KnowledgeBrick {
         let id = brick.id
         var brick = brick
         brick.validatedAt = now
@@ -324,6 +339,7 @@ extension KnowledgeStore.Loaded {
             state.bricks[id]?.reconfirmedAt = now
         }
         state.bricks[id] = state.bricks[id] ?? BrickState()
+        if let askedAt { state.bricks[id]?.askedAt = askedAt }
         if let replaced = brick.replaces, bricks[replaced] != nil {
             var old = state(of: replaced)
             if old.closedAt == nil {

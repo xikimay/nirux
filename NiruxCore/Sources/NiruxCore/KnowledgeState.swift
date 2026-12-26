@@ -16,11 +16,15 @@ public struct KnowledgeState: Codable, Equatable, Sendable {
     public var dailyChecks: [String: TimeInterval]?
     /// Flags the user dismissed (KnowledgeFlag ids).
     public var dismissedFlags: [String]?
+    /// When the messages were sent whose fact the user undid.
+    public var undoneRequests: [TimeInterval]?
 
     public init() {}
 }
 
 public struct BrickState: Codable, Equatable, Sendable {
+    /// When the message that asked for it was sent.
+    public var askedAt: TimeInterval?
     public var checkedAt: TimeInterval?
     /// The base commit its proofs held at.
     public var checkedTip: String?
