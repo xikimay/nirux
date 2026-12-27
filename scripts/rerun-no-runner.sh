@@ -45,7 +45,7 @@ failed=$(gh api --paginate "$repo/actions/runs/$id/attempts/$attempt/jobs?per_pa
   | @tsv')
 [[ -n $failed ]] || leave "every job passed"
 while IFS=$'\t' read -r job never_ran name; do
-  [[ $never_ran == true ]] || leave "\"$name\" got a runner"
+  [[ $never_ran == true ]] || leave "\"$name\" failed or got a runner"
   reason=$(gh api "$repo/check-runs/$job/annotations" --jq '[.[] | select(.annotation_level == "failure") | .message] | join(" ")')
   [[ $reason == *"was not acquired by Runner"* ]] || leave "\"$name\" was cancelled for another reason: ${reason%.}"
   echo "GitHub gave \"$name\" no runner"
@@ -76,7 +76,8 @@ esac
 
 trains=$(gh api --paginate "$repo/pulls?state=open&per_page=100" --jq '.[].head | select(.ref | startswith("nirux-train/")) | .sha')
 for train in $trains; do
-  [[ $(gh api "$repo/compare/$sha...$train" --jq .status) != ahead ]] || leave "a merge train tests this commit"
+  position=$(gh api "$repo/compare/$sha...$train" --jq .status)
+  [[ $position != ahead ]] || leave "a merge train tests this commit"
 done
 
 if [[ -n $dry_run ]]; then
