@@ -22,22 +22,23 @@ extension NiruxShellView {
         // Its request went out on the login the user has replaced since?
         column.pty?.noteSignedIn(at: signedOutAlert.signedInAt, heardAt: Date().timeIntervalSince1970)
         task.onMetadataChanged?()
+        let snapshot = readsProcesses()
+        // The others quit, or their tasks were closed: a new sign-out.
+        if !workspaces.contains(where: { !$0.isInactive && $0.columns.contains { $0 !== column && $0.isSignedOut(snapshot: snapshot) } }) {
+            (signedOutAlert.isRaised, signedOutAlert.isPosted) = (false, false)
+        }
         let goesOn = !column.failedSignedOut && mayGoOnByItself(task)
             && column.agentUUID.map { isTalkTurn(of: task, agentUUID: $0) } != true
         guard alerts, !goesOn else { return }
-        let snapshot = readsProcesses()
-        let stopped = workspaces.filter { !$0.isInactive }.map { task in (task, agents: task.columns.filter { $0.isSignedOut(snapshot: snapshot) }.count) }
-            .filter { $0.agents > 0 }
+        let stopped = workspaces.filter { !$0.isInactive && $0.columns.contains { $0.isSignedOut(snapshot: snapshot) } }
         // Signed in since, archived, or its `claude` gone already.
         guard column.failedSignedOut, !stopped.isEmpty, !task.isInactive else { return column.notifyAgentAttention(reason: column.pty?.agentTurnFailure?.reason) }
-        // The others quit, or their tasks were closed: a new sign-out.
-        if stopped.reduce(0, { $0 + $1.agents }) <= 1 { (signedOutAlert.isRaised, signedOutAlert.isPosted) = (false, false) }
         if !signedOutAlert.isRaised {
             signedOutAlert.isRaised = true
             task.raiseNotification(.finished)
             if !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) }
         }
-        let goOn = stopped.allSatisfy { SpaceDefaultsStore.defaults(forSpace: $0.0.profileID).resumesWorkOnRelaunch }
+        let goOn = stopped.allSatisfy { SpaceDefaultsStore.defaults(forSpace: $0.profileID).resumesWorkOnRelaunch }
         if NiruxNotifier.shared.postSignedOut(
             workspaceID: task.id, columnIndex: task.columns.firstIndex { $0 === column }, title: Self.signedOutTitle(tasks: stopped.count),
             body: goOn ? "Sign in with /login in one of them: they all go on." : "Sign in with /login in one of them.",

@@ -128,6 +128,21 @@ final class SignedOutFlowTests: XCTestCase {
         }
     }
 
+    /// The user signed in outside Nirux, and watches the first one stop.
+    func testASignOutAfterOneWhoseAgentsAreGoneAlertsAgain() throws {
+        try run { harness, banners in
+            let (gone, watched, other) = (try agent("Taxes", in: harness), try agent("Moving", in: harness), try agent("Garden", in: harness))
+            gone.fail()
+            gone.task.isInactive = true
+            watched.hear(.userPromptSubmit)
+            watched.hear(.stopFailure, error: "authentication_failed", isUserFocused: true)
+            other.fail()
+            XCTAssertEqual(banners.titles.last, NiruxShellView.signedOutTitle(tasks: 2))
+            XCTAssertNotNil(banners.posted.last?.content.sound)
+            XCTAssertNotNil(other.task.notification)
+        }
+    }
+
     func testTwoAgentsOfOneTaskAlertOnce() throws {
         try run { harness, banners in
             let first = try agent("Taxes", in: harness), second = try agent("Taxes", in: harness)
