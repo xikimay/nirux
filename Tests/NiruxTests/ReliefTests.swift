@@ -110,6 +110,38 @@ final class ReliefTests: XCTestCase {
         saw(icon, "exited")
     }
 
+    /// The original sequence over and over under load, the pointer sent
+    /// again after the flush every other time.
+    func testDiagnosticUnderLoad() {
+        let stop = Date(timeIntervalSinceNow: 45)
+        for _ in 0..<10 {
+            Thread.detachNewThread { while Date() < stop { _ = (0..<20_000).reduce(0, &+) } }
+        }
+        var seen: [String: Int] = [:], longest = 0.0, round = 0
+        while Date() < stop {
+            round += 1
+            let reenters = round % 2 == 0, inBackground = round % 4 > 1
+            setpriority(PRIO_DARWIN_THREAD, 0, inBackground ? PRIO_DARWIN_BG : 0)
+            let icon = RailItemView(frame: NSRect(x: 100, y: 80, width: IconRail.width, height: 36))
+            let window = window(holding: icon, flipped: true)
+            icon.layoutSubtreeIfNeeded()
+            icon.mouseEntered(with: Self.enter)
+            let start = CACurrentMediaTime()
+            CATransaction.flush()
+            let flushed = CACurrentMediaTime() - start
+            longest = max(longest, flushed)
+            let there = shadow(of: icon) != nil, kept = shadow(of: icon)?.animationKeys() ?? []
+            if reenters { icon.mouseEntered(with: Self.enter) }
+            icon.mouseExited(with: Self.exit)
+            let keys = shadow(of: icon)?.animationKeys() ?? []
+            seen["reenters \(reenters), flush over 0.16 s \(flushed > 0.16), shadow \(there), after the flush \(kept), after the exit \(keys)", default: 0] += 1
+            window.close()
+        }
+        setpriority(PRIO_DARWIN_THREAD, 0, 0)
+        for (what, count) in seen { print("LOAD \(count) | \(what)") }
+        print("LOAD longest \(longest)")
+    }
+
     func testDiagnosticStalls() {
         for site in ["nowhere", "tracking, hover not read yet", "tracking, hover read", "layout", "viewWillDraw", "before layout", "before the commit", "after the commit", "after the commit, changing", "between two flushes", "spinning the run loop"] {
             for reenters in [false, true] { fade(stalledAt: site, reenters: reenters) }
