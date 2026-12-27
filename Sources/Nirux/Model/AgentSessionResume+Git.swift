@@ -53,9 +53,7 @@ extension AgentSessionResume {
     }
 
     /// Brings a removed worktree back at `path` (see `Plan.Place`): a
-    /// branch is checked out, a commit detached. Two at once on one path
-    /// break each other inside git: run them one after the other (see
-    /// `SessionResumeState.queue`).
+    /// branch is checked out, a commit detached.
     ///
     /// Never `git worktree prune`: it would drop the entry of every
     /// worktree whose folder is missing, one moved in the Finder or on a
@@ -66,6 +64,11 @@ extension AgentSessionResume {
     static func recreateWorktree(at path: String, ref: String, mainCheckout: String) -> Recreation {
         guard path.hasPrefix("/") else { return .failed("\(path) isn't an absolute path") }
         guard !ref.hasPrefix("-") else { return .failed("\(ref) isn't a branch or a commit") }
+        let creation = GitWorktree.creationLock(for: mainCheckout)
+        guard creation.lock(before: Date(timeIntervalSinceNow: GitWorktree.creationPatience)) else {
+            return .failed(GitWorktree.creationUnderWay)
+        }
+        defer { creation.unlock() }
         guard !FileManager.default.fileExists(atPath: path) else { return .alreadyBack }
         let worktrees = GitWorktree.list(repoRoot: mainCheckout, timeout: probeTimeout)
         let registered = worktrees.first { isSamePath($0.path, path) }
