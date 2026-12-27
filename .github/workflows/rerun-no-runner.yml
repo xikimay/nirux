@@ -1,0 +1,35 @@
+name: Rerun without a runner
+
+# GitHub cancels a macOS job it finds no runner for, after about 15 minutes.
+# scripts/rerun-no-runner.sh decides whether to run it again. Its own rerun
+# starts this workflow again when it ends: the attempt number is the limit.
+#
+# workflow_run has this repository's rights, also for a fork's pull request:
+# the checkout is main's, never the run's code.
+on:
+  workflow_run:
+    workflows: [Tests, Flake gate]
+    types: [completed]
+
+permissions:
+  actions: write # the rerun
+  checks: read # why a job was cancelled
+  contents: read
+  pull-requests: read
+
+jobs:
+  rerun:
+    # A run whose job got no runner reads either way.
+    if: contains(fromJSON('["failure", "cancelled"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: scripts/rerun-no-runner.sh "$RUN" "$ATTEMPT"
