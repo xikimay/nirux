@@ -186,6 +186,8 @@ extension WorkspaceInfo {
         return .idle
     }
 
+    var agents: [SidebarAgent] { columns.flatMap(\.agents) }
+
     /// The project switcher's ring: what the columns ask, then what
     /// happened while the user looked elsewhere (a child agent's question,
     /// a red check: a pulse for as long as a check stays red would be

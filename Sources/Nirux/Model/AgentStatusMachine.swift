@@ -101,6 +101,7 @@ struct AgentStatusMachine {
     /// background: its end starts a turn, whose Stop lists what is left. A
     /// turn that fails lists nothing, so after one it may be over.
     private(set) var hasBackgroundWork = false
+    private(set) var agents = SessionAgents()
     /// Claude's last main-thread turn end (Stop, StopFailure).
     private(set) var mainTurnEndedAt: TimeInterval = 0
     /// A Stop hook kept a turn of this conversation going after its Stop
@@ -462,6 +463,7 @@ struct AgentStatusMachine {
         let now = event.timestamp
         lastEventAt = now
         lastEventName = event.name.rawValue + (event.agentID == nil ? "" : "(sub)")
+        agents.apply(event)
         let waitingBefore = heldApprovals
         var outcome = AgentHookOutcome()
         applyEvent(event, now: now, isUserFocused: isUserFocused, outcome: &outcome)
@@ -553,6 +555,8 @@ struct AgentStatusMachine {
         case .notification:
             hookAgent = event.kind
             applyNotification(event, now: now, isUserFocused: isUserFocused, outcome: &outcome)
+        case .subagentStart:
+            break
         case .subagentStop:
             // Its dialogs closed with it (a denial fires no hook).
             if let agentID = event.agentID {
@@ -938,6 +942,24 @@ struct AgentStatusMachine {
     /// haven't seen.
     mutating func noteQuestionSeen() {
         askedQuestion?.isSeen = true
+    }
+
+    /// The agents at work that the session in front started: none of one
+    /// that ran here before it, nor one whose turn was interrupted.
+    func agentsAtWork(foreground: ForegroundProcess?) -> [SessionAgent] {
+        guard let foreground, foreground.agent != nil else { return [] }
+        return agents.atWork.filter { $0.startedAt >= foreground.instance.startedAt && ($0.isInBackground || $0.startedAt > turnInterruptedAt) }
+    }
+
+    /// Whether Claude's main thread is in a turn, its subagents' work aside;
+    /// nil for an agent whose hooks don't say.
+    var isMainAtWork: Bool? {
+        guard hookAgent == .claude else { return nil }
+        return mainTurnMovedAt.map { turnInterruptedAt < $0 } ?? false
+    }
+
+    mutating func noteAgents(_ agents: SessionAgents) {
+        self.agents = agents
     }
 
     /// The question the foreground `claude` asked at its last turn end, if
@@ -2042,6 +2064,7 @@ struct AgentStatusMachine {
         codexTurnEnds = [:]
         turnEmitter = nil
         hasBackgroundWork = false
+        agents = SessionAgents()
         mainTurnEndedAt = 0
         stopHooksKeepGoing = false
         mainTurnEndIsLast = true

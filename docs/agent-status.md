@@ -20,9 +20,9 @@ Settings › Agents sets the permission and sandbox mode Claude Code, Codex and 
 
 Claude Code can run a command when a turn (one prompt and the work that follows) starts, stops or asks for permission, and Codex when a turn completes. Nirux adds itself as one such command. The installed app writes to these files when it starts its first agent, then at every launch:
 
-- `~/.claude/settings.json` gains `hooks` entries that run `Nirux --hook claude` on session start, prompt submit, tool use, permission request, notification, subagent stop, stop and session end. When every `claude` a Nirux terminal could run is recent enough, two more: a turn that ends on an API error (2.1.78 or later) and a tool call auto mode refused (2.1.89 or later). Your own hooks are kept.
+- `~/.claude/settings.json` gains `hooks` entries that run `Nirux --hook claude` on session start, prompt submit, tool use, permission request, notification, subagent start and stop, stop and session end. When every `claude` a Nirux terminal could run is recent enough, two more: a turn that ends on an API error (2.1.78 or later) and a tool call auto mode refused (2.1.89 or later). Your own hooks are kept.
 - `~/.codex/config.toml` gains a `notify` entry that runs `Nirux --hook codex` when a turn completes. If you already have a `notify`, Nirux leaves the file alone.
-- `~/.gemini/config/hooks.json`, once Antigravity has run on the Mac (`~/.gemini/antigravity-cli` exists when Nirux launches), gains a hook named `nirux` that runs `Nirux --hook claude --agy` (also written when Nirux starts an agy; `"enabled": false` in that hook turns it off). `SessionStart` and `Stop` tell Nirux which conversation each column runs, so that it can resume it. When the space serves [knowledge bricks](design/knowledge-bricks.md#reaching-agents), `PostToolUse` picks those about the file a tool just used, and the next `PreInvocation` hands them to the model. None of these events reports the agent’s status. Your own hooks in that file are kept.
+- `~/.gemini/config/hooks.json`, once Antigravity has run on the Mac (`~/.gemini/antigravity-cli` exists when Nirux launches), gains a hook named `nirux` that runs `Nirux --hook claude --agy` (also written when Nirux starts an agy; `"enabled": false` in that hook turns it off). `SessionStart` and `Stop` tell Nirux which conversation each column runs, so that it can resume it, and which [subagents](#several-agents-in-one-session) are at work, which the end of an `invoke_subagent` call names. When the space serves [knowledge bricks](design/knowledge-bricks.md#reaching-agents), `PostToolUse` picks those about the file a tool just used, and the next `PreInvocation` hands them to the model. None of these events reports the agent’s status. Your own hooks in that file are kept.
 
 These files are global, so every Claude Code, Codex and Antigravity session on the Mac runs these entries. Each entry first tests `NIRUX_AGENT_UUID`, a variable only Nirux terminals set, and does nothing anywhere else. Symlinked config files are updated in place and the link is kept.
 
@@ -44,6 +44,12 @@ When an agent that is waiting or stopped on an error is out of view (a column sc
 With **Settings › Appearance › Animate the interface** off, or macOS's Reduce motion on, the same colors show without moving.
 
 While Nirux is in the background, it also sends a macOS notification (a click focuses the right workspace and column) and shows on its Dock icon how many workspaces need attention.
+
+## Several agents in one session
+
+A session can run other agents beside its main one: subagents, or a Claude Code skill that runs as a fork. Its row then counts them: `2/3` is three agents, the main one included, two of them at work. The open row lists each by its name, or its type, with its state: working, needs you, or at rest (a main agent whose turn is over). An agent that ends leaves the list, and a session with its main agent alone shows no count and no list. The row reads `Working` while any of them works, even once the main agent’s turn is over.
+
+Claude Code and Antigravity report their agents through the hooks above. Codex writes them in its session files, which Nirux reads while Codex runs. Two cases don’t show: a session that Claude Code’s `/fork` opens in the background, and an Antigravity subagent sent another message once it was done.
 
 ## Agents that wait or stop
 

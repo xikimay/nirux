@@ -69,6 +69,36 @@ final class PtySession: @unchecked Sendable {
         state.machine.noteCodexStatus(status, from: process, now: state.now.timeIntervalSince1970)
     }
 
+    /// See `AgentStatusMachine.agentsAtWork`.
+    func agentsAtWork(foreground: ForegroundProcess?) -> [SessionAgent] { state.machine.agentsAtWork(foreground: foreground) }
+
+    /// Whose dialogs are open: nil, its main agent's.
+    var agentsAtDialogs: Set<String?> { Set(state.machine.openDialogs.map(\.agentID)) }
+
+    /// See `AgentStatusMachine.isMainAtWork`.
+    var isMainAgentAtWork: Bool? { state.machine.isMainAtWork }
+
+    /// Antigravity's hooks tell its agents, not its status.
+    func noteAgents(of event: AgentHookEvent) {
+        var agents = state.machine.agents
+        agents.apply(event)
+        state.machine.noteAgents(agents)
+    }
+
+    /// What `codex` runs, as last read.
+    func codexAgents(of codex: ProcessInstance) -> CodexAgents {
+        state.codexAgents.flatMap { $0.process == codex ? $0 : nil } ?? CodexAgents(process: codex)
+    }
+
+    /// Whether the agents at work changed.
+    func noteCodexAgents(_ read: CodexAgents) -> Bool {
+        state.codexAgents = read
+        let agents = SessionAgents(atWork: read.atWork)
+        guard agents != state.machine.agents else { return false }
+        state.machine.noteAgents(agents)
+        return true
+    }
+
     func codexStatus(of process: ProcessInstance) -> AgentProgramStatus? {
         guard let report = state.machine.codexStatus, report.isFrom(process) else { return nil }
         return report.status
@@ -1659,6 +1689,7 @@ private final class PtyState: @unchecked Sendable {
     /// The transcript the `claude` in front writes, as far as read (main
     /// thread only).
     var transcriptPrompts: TranscriptPromptReader?
+    var codexAgents: CodexAgents?
 
     /// Background pastes running (`PtySession.pasteInBackground`).
     let pasting = OSAllocatedUnfairLock(initialState: 0)
@@ -1776,6 +1807,7 @@ private final class PtyState: @unchecked Sendable {
         noteSaid(nil)
         lifeSigns = AgentLifeSigns()
         transcriptPrompts = nil
+        codexAgents = nil
         expirePromptWatchers()
         localServerStateIsStale = true
         hasTypedInput = false

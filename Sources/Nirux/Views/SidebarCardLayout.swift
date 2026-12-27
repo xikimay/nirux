@@ -238,6 +238,7 @@ struct SidebarCardLayout {
             case words(Lines)
             case action(SidebarCardAction)
             case steps
+            case agents([SidebarAgent])
             /// The columns' chips, and links at the line's end, or at its start with no chip.
             case strip([SidebarColumnChip], [SidebarCardLink])
         }
@@ -284,8 +285,9 @@ struct SidebarCardLayout {
         // A ground of its own is lighter: so are its greys.
         let ink = workspace.isActive || summary.mark == .needsYou ? Theme.SidebarColor.textOnPane : Theme.SidebarColor.textSecondary
         pieces = isCompact ? [] : Self.pieces(workspace, summary: summary, isGlass: figure != nil, width: width, ink: ink, now: now)
-        end = figure == nil ? Self.timeEnd(workspace, summary: summary, isCompact: isCompact, ink: ink)
+        let state = figure == nil ? Self.timeEnd(workspace, summary: summary, isCompact: isCompact, ink: ink)
             : Self.glassEnd(workspace, state: characterState, saysWork: Self.isQuiet(workspace, summary: summary, now: now))
+        end = workspace.isActive ? state : Self.agentsEnd(workspace.agents, before: state, ink: ink)
         let isAtRest = pieces.isEmpty && !workspace.isActive && figure == nil
         let (font, color) = isCompact ? (Theme.Font.body, Theme.SidebarColor.textSecondary)
             : isAtRest ? (Theme.Font.titleAtRest, Theme.SidebarColor.textSecondary) : (Theme.Font.title, Theme.Color.textPrimary)
@@ -362,6 +364,11 @@ struct SidebarCardLayout {
         for reason in offers.lazy.filter(\.choices.isEmpty).compactMap(\.reason)
         where sentence?.lines.whole.localizedCaseInsensitiveContains(reason) != true {
             addCaption(reason.capitalizedFirst, limit: 2)
+        }
+        if isOpen, !workspace.agents.isEmpty {
+            let shown = workspace.agents.prefix(Metrics.agentsShown)
+            add(.agents(Array(shown)), height: CGFloat(shown.count) * SidebarPlanRowRenderer.stepHeight)
+            if shown.count < workspace.agents.count { addCaption("\(workspace.agents.count - shown.count) more agents") }
         }
         let isDetailed = isOpen && !workspace.isLead
         if isDetailed {
@@ -512,6 +519,28 @@ struct SidebarCardLayout {
         case .age(let text)?: end(text, "Last activity \(text) ago")
         case nil: nil
         }
+    }
+
+    /// How many of its agents are at work, where its session runs several.
+    private static func agentsEnd(_ agents: [SidebarAgent], before end: End?, ink: NSColor) -> End? {
+        guard !agents.isEmpty else { return end }
+        let font = Metrics.digitsFont
+        let working = agents.count { $0.state == .working }
+        let text = NSMutableAttributedString()
+        if let icon = SidebarRenderer.symbol(Theme.Symbol.sessionAgents, color: ink) {
+            text.append(SidebarColumnChip.attachment(icon, side: 11, font: font))
+            text.append(SidebarColumnChip.spacer(3, font: font))
+        }
+        text.append(NSAttributedString(string: "\(working)/\(agents.count)", attributes: [.font: font, .foregroundColor: ink]))
+        if let end {
+            text.append(SidebarColumnChip.spacer(Theme.Space.sm, font: font))
+            text.append(end.text)
+        }
+        let words = "\(agents.count) agents, \(working) at work"
+        return End(
+            text: text, toolTip: [words, end?.toolTip].compactMap(\.self).joined(separator: "\n"),
+            spoken: [words, end?.spoken].compactMap(\.self).joined(separator: ", ")
+        )
     }
 
     /// Asleep, a moon and the day it wakes; working, that it does, where nothing under its name says it.

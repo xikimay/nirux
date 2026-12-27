@@ -38,6 +38,8 @@ enum SidebarExpandedMetrics {
     static let pieceGap: CGFloat = 6
     /// The words of a label start this far into its frame: a box under them starts there too.
     static let labelInset: CGFloat = 2
+    /// The most agents an open row lists.
+    static let agentsShown = 8
     static let chipHeight: CGFloat = 20
     static let chipGap = Theme.Space.xs
     static let chipPaddingX: CGFloat = 6
