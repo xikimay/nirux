@@ -60,26 +60,61 @@ final class ReliefTests: XCTestCase {
         RailItemView.trace("\(when): shadow \(shadow == nil ? "gone" : "there"), its keys \(shadow?.animationKeys() ?? []), the icon's \(icon.layer?.animationKeys() ?? []), under the pointer \(!icon.halo.isHidden), layer \(icon.layer.map { "\(ObjectIdentifier($0).hashValue)" } ?? "none")")
     }
 
-    private func fade(pause: TimeInterval, reenters: Bool) {
-        print("TRACE ---- pause \(pause) reenters \(reenters)")
+    /// Core Animation's own commit phases (0 before layout, 1 before the commit, 2 after).
+    private func atCommit(_ phase: Int32, _ work: @escaping () -> Void) {
+        typealias Add = @convention(c) (AnyClass, Selector, @escaping @convention(block) () -> Void, Int32) -> Void
+        let add = NSSelectorFromString("addCommitHandler:forPhase:")
+        guard let method = class_getClassMethod(CATransaction.self, add) else { return print("TRACE no commit handlers") }
+        unsafeBitCast(method_getImplementation(method), to: Add.self)(CATransaction.self, add, work, phase)
+    }
+
+    /// The test's flush with a 0.3 s stall at `site`, then the pointer leaves.
+    private func fade(stalledAt site: String, reenters: Bool) {
+        print("TRACE ---- \(site), reenters \(reenters)")
         let icon = RailItemView(frame: NSRect(x: 100, y: 80, width: IconRail.width, height: 36))
         let window = window(holding: icon, flipped: true)
         defer { window.close() }
         icon.layoutSubtreeIfNeeded()
         icon.mouseEntered(with: Self.enter)
         saw(icon, "entered")
+        icon.needsLayout = true
+        icon.needsDisplay = true
+        var stalls = 0
+        RailItemView.stall = { place in
+            guard place == site, stalls == 0 else { return }
+            stalls += 1
+            Thread.sleep(forTimeInterval: 0.3)
+        }
+        defer { RailItemView.stall = nil }
+        for (name, phase) in [("before layout", Int32(0)), ("before the commit", 1), ("after the commit", 2)] where site.hasPrefix(name) {
+            atCommit(phase) {
+                stalls += 1
+                Thread.sleep(forTimeInterval: 0.3)
+                if site.hasSuffix("changing") { icon.halo.layer?.borderWidth += 1 }
+            }
+        }
         CATransaction.flush()
-        saw(icon, "flushed")
-        Thread.sleep(forTimeInterval: pause)
-        saw(icon, "paused")
+        saw(icon, "flushed, \(stalls) stalls")
+        if site == "between two flushes" {
+            Thread.sleep(forTimeInterval: 0.3)
+            icon.halo.layer?.borderWidth += 1
+            CATransaction.flush()
+            saw(icon, "flushed again")
+        }
+        if site == "spinning the run loop" {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
+            saw(icon, "spun")
+        }
         if reenters { icon.mouseEntered(with: Self.enter) }
         icon.mouseExited(with: Self.exit)
         saw(icon, "exited")
     }
 
-    func testDiagnosticAPlain() { fade(pause: 0, reenters: false) }
-    func testDiagnosticBPaused() { fade(pause: 0.3, reenters: false) }
-    func testDiagnosticCPausedThenReentered() { fade(pause: 0.3, reenters: true) }
+    func testDiagnosticStalls() {
+        for site in ["nowhere", "tracking, hover not read yet", "tracking, hover read", "layout", "viewWillDraw", "before layout", "before the commit", "after the commit", "after the commit, changing", "between two flushes", "spinning the run loop"] {
+            for reenters in [false, true] { fade(stalledAt: site, reenters: reenters) }
+        }
+    }
 
     func testARailIconRisesUnderThePointerAndSinksPressed() throws {
         let icon = RailItemView(frame: NSRect(x: 100, y: 80, width: IconRail.width, height: 36))

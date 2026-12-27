@@ -372,6 +372,7 @@ final class RailItemView: NSView {
             updateRelief(animated: moves)
         }
     }
+    static var stall: ((String) -> Void)?
     static func trace(_ text: String) { print(String(format: "TRACE %.1f ms ", CACurrentMediaTime() * 1000) + text) }
     static let liftHeight: CGFloat = 1.5
     private(set) var item: IconRail.Item?
@@ -504,8 +505,14 @@ final class RailItemView: NSView {
 
     static let breathKey = "breathe"
 
+    override func viewWillDraw() {
+        super.viewWillDraw()
+        Self.stall?("viewWillDraw")
+    }
+
     override func layout() {
         super.layout()
+        Self.stall?("layout")
         let center = NSPoint(x: bounds.midX, y: bounds.midY)
         func circle(_ view: NSView, diameter: CGFloat) {
             view.frame = NSRect(x: center.x - diameter / 2, y: center.y - diameter / 2, width: diameter, height: diameter)
@@ -549,9 +556,11 @@ final class RailItemView: NSView {
     /// pointer or not, from where the pointer is now.
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        Self.trace("updateTrackingAreas, app active \(NSApp.isActive), pointer \(NSEvent.mouseLocation)\n" + Thread.callStackSymbols.dropFirst().prefix(24).joined(separator: "\n"))
+        Self.trace("updateTrackingAreas, app active \(NSApp.isActive), pointer \(NSEvent.mouseLocation)")
         guard let window else { return }
+        Self.stall?("tracking, hover not read yet")
         isHovered = NSApp.isActive && bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
+        Self.stall?("tracking, hover read")
     }
 
     override func mouseUp(with event: NSEvent) {
