@@ -163,7 +163,7 @@ extension NiruxShellView {
         refreshRequestPanels()
         // A rename or a repository added changes what an empty space says.
         refreshEmptySpaceView()
-        updateSidebarAttention(infos: infos, missionQuestions: missionQuestions, foregroundProcesses: foregroundProcesses)
+        updateSidebarAttention(infos: infos, missionQuestions: missionQuestions, foregroundProcesses: foregroundProcesses, snapshot: snapshot)
         closeStaleTurnReply()
         if invalidatedSessionBinding { saveState(snapshot: snapshot) }
         drawProjectBoards(stages, now: now)
@@ -479,7 +479,7 @@ extension NiruxShellView {
 
     private func updateSidebarAttention(
         infos: [WorkspaceInfo], missionQuestions: [ObjectIdentifier: SidebarMissionQuestion],
-        foregroundProcesses: [ObjectIdentifier: ForegroundProcess]
+        foregroundProcesses: [ObjectIdentifier: ForegroundProcess], snapshot: ProcessSnapshot
     ) {
         // Dock badge: workspaces currently waiting for attention, an agent
         // asking to trust its folder too (no hook says it waits).
@@ -495,7 +495,7 @@ extension NiruxShellView {
         }.count
         NiruxNotifier.shared.updateDockBadge(attentionCount: attentionCount)
         // Same source, the other way: agents still working.
-        updateKeepAwake()
+        updateKeepAwake(snapshot: snapshot)
         titleBarReadout?.update(running: agentsRunning)
 
         if let workspace = activeWorkspace,
@@ -826,7 +826,7 @@ extension NiruxShellView {
                   let held = pty.beginCodexAgentsRead(of: codex.instance) else { continue }
             let rollouts = Set(Self.rollouts(heldBy: codex.instance, in: snapshot))
             Task { [weak self, weak pty] in
-                let read = await Task.detached(priority: .utility) { held.reading(rollouts) }.value
+                let read = await Task.detached(priority: .utility) { held.reading(rollouts, at: Date().timeIntervalSince1970) }.value
                 if pty?.noteCodexAgents(read) == true { self?.scheduleMetadataRefresh() }
             }
         }

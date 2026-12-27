@@ -69,7 +69,8 @@ final class KeepAwakeController {
     /// A "working" agent with neither terminal output nor a hook event for
     /// this long doesn't count: a Claude turn interrupted with Esc fires no
     /// Stop and stays "working" until the next prompt, while a turn in
-    /// progress redraws its spinner every second.
+    /// progress redraws its spinner every second. So does an Antigravity
+    /// subagent killed from its panel, while one at work redraws its timer.
     static let activityTimeout: TimeInterval = 600
 
     typealias Schedule = MainActorSchedule
@@ -155,7 +156,7 @@ final class KeepAwakeController {
         status == .working && now - lastActivityAt < activityTimeout
     }
 
-    /// Agents mid-turn right now, every workspace and space included.
+    /// Agents at work right now, every workspace and space included.
     func update(workingAgentCount count: Int) {
         change { $0.workingAgentCount = max(0, count) }
     }

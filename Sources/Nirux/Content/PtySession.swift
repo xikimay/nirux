@@ -1319,9 +1319,9 @@ final class PtySession: @unchecked Sendable {
     var cachedAgentState: AgentStatus { state.machine.state }
 
     /// Epoch seconds of the agent's last sign of life: output that wasn't
-    /// input echo (since the foreground command started), or a hook event
-    /// (of any command). 0 = none.
-    var lastAgentActivityAt: TimeInterval { max(state.machine.lastReadAt, state.machine.lastEventAt) }
+    /// input echo (since the foreground command started), a hook event (of
+    /// any command), or an agent of Codex's read at work. 0 = none.
+    var lastAgentActivityAt: TimeInterval { max(state.machine.lastReadAt, state.machine.lastEventAt, state.codexAgents?.seenAtWorkAt ?? 0) }
 
     /// The recognized agent the last status tick saw in the foreground.
     var lastSeenAgent: CodingAgent? { state.machine.lastForegroundName.flatMap(CodingAgent.init(rawValue:)) }
