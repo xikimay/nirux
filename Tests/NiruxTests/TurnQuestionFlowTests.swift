@@ -76,7 +76,7 @@ final class TurnQuestionFlowTests: UIFlowTestCase {
             let asking = try XCTUnwrap(row())
             XCTAssertEqual(asking.columns[safe: columnIndex]?.dialog, dialog)
             XCTAssertEqual(asking.cardActions, [.dialog(columnIndex: columnIndex, dialog)])
-            XCTAssertEqual(asking.rowSummary.lineText, "Needs you · a question")
+            XCTAssertEqual(asking.rowSummary.sentence, "Needs you · a question")
 
             // Its column in front, Nirux in front: the user reads the
             // dialog itself, and its row keeps its one line.
@@ -85,7 +85,7 @@ final class TurnQuestionFlowTests: UIFlowTestCase {
             let watched = try XCTUnwrap(row())
             XCTAssertNil(watched.columns[safe: columnIndex]?.dialog)
             XCTAssertEqual(watched.cardActions, [])
-            XCTAssertEqual(watched.rowSummary.lineText, "Needs you · Which one do you want?")
+            XCTAssertEqual(watched.rowSummary.sentence, "Needs you · Which one do you want?")
             shell.sideEffects.appIsActive = { false }
             XCTAssertEqual(try XCTUnwrap(row()).columns[safe: columnIndex]?.dialog, dialog, "Nirux behind: on its row again")
 

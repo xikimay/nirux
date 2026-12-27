@@ -297,7 +297,11 @@ enum Persistence {
     private static func recoverFromCopies(in dir: URL, now: Date) -> PersistedState? {
         let candidates = (1...maxBackups).map { backupURL($0, in: dir) } + dailySnapshotURLs(in: dir, now: now)
         for url in candidates {
-            if let recovered = load(from: url) {
+            if var recovered = load(from: url) {
+                // A later save may have revoked access.
+                recovered.settings?.liveScreenConsent = nil
+                recovered.settings?.leadShares = nil
+                recovered.settings?.copiesLeftOn = nil
                 NSLog("[Nirux Persistence] state.json unreadable — recovered from %@", url.lastPathComponent)
                 return recovered
             }
@@ -361,6 +365,31 @@ struct PersistedState: Codable {
     var pendingCloudCleanups: [CloudBranchCleanup]?
     /// `CloudJournalCenter.retiring`.
     var retiringCloudJournals: LossyArray<CloudJournal>?
+}
+
+struct LiveScreenConsent: Codable, Equatable {
+    let server: URL
+    let installation: UUID
+}
+
+/// The user's yes to one paired iPhone writing to a space's Lead, until they turn it off.
+struct LeadShareConsent: Codable, Equatable {
+    /// The thread the server holds for it, which the iPhone keeps from one run of the Lead to the next.
+    struct SharedThread: Codable, Equatable {
+        let scope: NiruxCloud.LeadScope
+        /// As read back (`Line.readBack`).
+        var line: NiruxCloud.Line
+        /// The Lead's conversation it follows.
+        var session: String
+        /// What became of the last message taken, until the server hears it.
+        var receipt: NiruxCloud.DirectReceipt?
+    }
+    let server: URL
+    let device: String
+    /// The pairing as Settings names it.
+    var label: String
+    /// Nil until the server holds one.
+    var thread: SharedThread?
 }
 
 struct PersistedSettings: Codable {
@@ -475,6 +504,11 @@ struct PersistedSettings: Codable {
     /// Settings › Nirux Cloud, "Let paired iPhones start sessions": the
     /// `cloudServer` it was turned on for, another one needs its own yes.
     var phonesStartOn: String?
+    /// The same for "Leave a copy of each session on the server".
+    var copiesLeftOn: String?
+    var liveScreenConsent: LiveScreenConsent?
+    /// By space.
+    var leadShares: [String: LeadShareConsent]?
     /// A fresh install's permissions that wait until they serve; nil for an
     /// install from before, which asks at launch.
     var permissionsOnDemand: PermissionsOnDemand?
@@ -543,6 +577,9 @@ struct PersistedSettings: Codable {
         case cloudServer
         case cloudAllSpaces
         case phonesStartOn
+        case copiesLeftOn
+        case liveScreenConsent
+        case leadShares
         case permissionsOnDemand
         case teamOfferAfter
         case claudeManualMode
@@ -616,6 +653,9 @@ struct PersistedSettings: Codable {
         cloudServer = (try? container.decodeIfPresent(String.self, forKey: .cloudServer)).flatMap { $0 }
         showsAllSpacesInCloud = (try? container.decodeIfPresent(Bool.self, forKey: .cloudAllSpaces)) ?? false
         phonesStartOn = try? container.decodeIfPresent(String.self, forKey: .phonesStartOn)
+        copiesLeftOn = try? container.decodeIfPresent(String.self, forKey: .copiesLeftOn)
+        liveScreenConsent = try? container.decodeIfPresent(LiveScreenConsent.self, forKey: .liveScreenConsent)
+        leadShares = try? container.decodeIfPresent([String: LeadShareConsent].self, forKey: .leadShares)
         permissionsOnDemand = (try? container.decodeIfPresent(PermissionsOnDemand.self, forKey: .permissionsOnDemand)).flatMap { $0 }
         teamOfferAfter = (try? container.decodeIfPresent([String: Double].self, forKey: .teamOfferAfter)).flatMap { $0 } ?? [:]
     }
@@ -676,6 +716,9 @@ struct PersistedSettings: Codable {
         try container.encodeIfPresent(cloudServer, forKey: .cloudServer)
         if showsAllSpacesInCloud { try container.encode(true, forKey: .cloudAllSpaces) }
         try container.encodeIfPresent(phonesStartOn, forKey: .phonesStartOn)
+        try container.encodeIfPresent(copiesLeftOn, forKey: .copiesLeftOn)
+        try container.encodeIfPresent(liveScreenConsent, forKey: .liveScreenConsent)
+        try container.encodeIfPresent(leadShares, forKey: .leadShares)
         try container.encodeIfPresent(permissionsOnDemand, forKey: .permissionsOnDemand)
         if !teamOfferAfter.isEmpty { try container.encode(teamOfferAfter, forKey: .teamOfferAfter) }
     }
@@ -807,6 +850,7 @@ struct PersistedWorkspace: Codable {
     /// See `WorkspaceState.cloudJournal`. One this build can't read
     /// starts the journal over, never drops the workspace.
     var cloudJournal: CloudJournal?
+    var cloudAside: CloudAside?
     /// See `WorkspaceState.mergeWaits`. One this build can't read is
     /// dropped, never the workspace.
     var mergeWaits: [MergeWait]?
@@ -870,7 +914,8 @@ struct PersistedWorkspace: Codable {
         readOnly: Bool = false,
         effort: AgentEffort? = nil,
         cloudTask: CloudTask? = nil,
-        cloudJournal: CloudJournal? = nil
+        cloudJournal: CloudJournal? = nil,
+        cloudAside: CloudAside? = nil
     ) {
         self.id = id
         self.title = title
@@ -925,6 +970,7 @@ struct PersistedWorkspace: Codable {
         self.effort = effort
         self.cloudTask = cloudTask
         self.cloudJournal = cloudJournal
+        self.cloudAside = cloudAside
     }
 
     enum CodingKeys: String, CodingKey {
@@ -935,7 +981,7 @@ struct PersistedWorkspace: Codable {
         case budgetPassedAt, keptInTasksAt, lastFinish, lastMergedAt, sessionPulls
         case leadAgentUUID
         case reportsToLead, reportsToTask
-        case taskFolder, mustVerifyMissionFolder, mergeWaits, usesChrome, readOnly, effort, cloudTask, cloudJournal
+        case taskFolder, mustVerifyMissionFolder, mergeWaits, usesChrome, readOnly, effort, cloudTask, cloudJournal, cloudAside
     }
 
     init(from decoder: Decoder) throws {
@@ -996,6 +1042,7 @@ struct PersistedWorkspace: Codable {
         }
         cloudTask = (try? container.decodeIfPresent(CloudTask.self, forKey: .cloudTask)).flatMap { $0 }
         cloudJournal = (try? container.decodeIfPresent(CloudJournal.self, forKey: .cloudJournal)).flatMap { $0 }
+        cloudAside = (try? container.decodeIfPresent(CloudAside.self, forKey: .cloudAside)).flatMap { $0 }
         let waits = Lossy<MergeWait>.array(container, .mergeWaits)
         mergeWaits = waits.isEmpty ? nil : waits
         usesChrome = (try? container.decodeIfPresent(Bool.self, forKey: .usesChrome)) ?? false
@@ -1060,6 +1107,7 @@ struct PersistedWorkspace: Codable {
         try container.encodeIfPresent(effort, forKey: .effort)
         try container.encodeIfPresent(cloudTask, forKey: .cloudTask)
         try container.encodeIfPresent(cloudJournal, forKey: .cloudJournal)
+        try container.encodeIfPresent(cloudAside, forKey: .cloudAside)
     }
 }
 

@@ -17,6 +17,19 @@ enum AgentInterruptRefusal: Equatable, Sendable {
 }
 
 extension AgentStatusMachine {
+    /// When the main thread last took a prompt in: one queued in a turn, at
+    /// the turn's end.
+    private var promptTakenAt: TimeInterval { max(lastPromptAt ?? 0, promptsRead.last?.at ?? 0) }
+
+    /// Why the user's Stop may not press Esc in the turn of `foreground`, nil
+    /// when it may: unlike `interruptRefusal`, whatever its box holds then.
+    func stopRefusal(foreground: ForegroundProcess?) -> AgentInterruptRefusal? {
+        guard let foreground, foreground.interactiveAgent == .claude, hookAgent == .claude else { return .noClaude }
+        guard promptTakenAt >= foreground.instance.startedAt, mainTurnEndedAt < promptTakenAt else { return .notWorking }
+        guard interruptSentAt < promptTakenAt else { return .alreadySent }
+        return pendingDialogs.contains(where: waitsForKeys) ? .dialog : nil
+    }
+
     /// Why Nirux may not interrupt the turn of `foreground` with Esc now,
     /// nil when it may. Claude Code gives the prompt box back a prompt it
     /// hasn't begun answering, and the prompts queued meanwhile: only a

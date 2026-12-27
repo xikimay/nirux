@@ -1,5 +1,6 @@
 .build/
-.claude/
+**/.claude/*
+!/.claude/skills/
 .desloppify/
 Nirux.app/
 Nirux.app.zip

@@ -82,6 +82,18 @@ extension ColumnState {
         followShellLaunch(launch)
     }
 
+    /// Follows `agent`, which `command` starts in the shell a restart (`restartTerminal`) gave this column.
+    func follow(_ agent: CodingAgent, startedBy command: String, sessionID: String) {
+        endShellLaunch(nil)
+        let launch = ShellLaunch(
+            command: command, sessionID: sessionID, setup: nil, agent: agent, shellGeneration: shellGeneration,
+            startupDeadline: ShellLaunch.startupDeadline,
+            commandBegan: FileManager.default.temporaryDirectory.appendingPathComponent("nirux-launch-\(UUID().uuidString)")
+        )
+        shellLaunch = launch
+        followShellLaunch(launch)
+    }
+
     /// A launch that didn't start, not alerted yet: alerted now.
     func takeLaunchAlert() -> Bool {
         guard shellLaunch?.didNotStart == true, shellLaunch?.alerted == false else { return false }

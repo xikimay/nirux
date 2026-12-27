@@ -57,11 +57,32 @@ public struct NiruxCloudClient: Sendable {
         public let agentPresence: Int?
         public let phones: Bool?
         public let directMessagesV1: Bool?
+        /// Whether a phone may stop the turn a Mac offers: a server from
+        /// before refuses a Mac that names one.
+        public let directInterruptV1: Bool?
+        public let directHoldingV1: Bool?
         public let leadConversationV1: Bool?
+        public let agyLeadConversationV1: Bool?
         public let macStartsV1: Bool?
+        /// Whether an Antigravity profile keeps the thread it names: a server
+        /// from before hides both.
+        public let agyThreadsV1: Bool?
+        /// Whether it keeps a copy of a session for a machine to go on with.
+        public let copiesV1: Bool?
+        /// Whether sessions can start on machines of the server.
+        public let machinesV1: Bool?
+        public var liveScreen: String?
+
+        public var offersLiveScreen: Bool {
+            liveScreen == LiveScreenGrant.protocolName && phones == true && directMessagesV1 == true && directInterruptV1 == true
+        }
 
         public var offersLeadConversations: Bool {
             version == 7 && phones == true && directMessagesV1 == true && leadConversationV1 == true
+        }
+
+        public func offersLeadConversation(for agent: NiruxCloud.Agent) -> Bool {
+            offersLeadConversations && (agent != .agy || agyLeadConversationV1 == true)
         }
     }
 
@@ -72,7 +93,9 @@ public struct NiruxCloudClient: Sendable {
             // A 404 is also what any other site answers: only a server
             // that lists its tasks is an older nirux-cloud.
             _ = try await tasks()
-            return Capabilities(version: 1, agentPresence: nil, phones: nil, directMessagesV1: nil, leadConversationV1: nil, macStartsV1: nil)
+            return Capabilities(version: 1, agentPresence: nil, phones: nil, directMessagesV1: nil, directInterruptV1: nil,
+                                directHoldingV1: nil, leadConversationV1: nil, agyLeadConversationV1: nil, macStartsV1: nil, agyThreadsV1: nil,
+                                copiesV1: nil, machinesV1: nil)
         }
     }
 
@@ -146,17 +169,20 @@ public struct NiruxCloudClient: Sendable {
         return created.task.id
     }
 
-    /// Asks for the task: its owner stops its agent, then hands it over.
-    public func request(_ taskID: String, side: NiruxCloud.Side) async throws {
-        struct Recorded: Decodable {}
-        let _: Recorded = try await send("POST", "tasks/\(taskID)/request", body: ["side": side])
+    /// Asks for the task: its owner stops its agent, then hands it over. The number of the journal entry that asks.
+    public func request(_ taskID: String, side: NiruxCloud.Side) async throws -> Int {
+        struct Recorded: Decodable { let seq: Int }
+        let asked: Recorded = try await send("POST", "tasks/\(taskID)/request", body: ["side": side])
+        return asked.seq
     }
 
     /// The conversation `side` holds once the task is its own; the server
     /// answers 409 before.
-    public func session(_ taskID: String, side: NiruxCloud.Side) async throws -> NiruxCloud.Session? {
+    /// `asCopy`: its code as a copy's, over a commit of origin.
+    public func session(_ taskID: String, side: NiruxCloud.Side, asCopy: Bool = false) async throws -> NiruxCloud.Session? {
         struct Held: Decodable { let session: NiruxCloud.Session? }
-        let held: Held = try await send("GET", "tasks/\(taskID)/session", query: [URLQueryItem(name: "side", value: side.rawValue)])
+        let query = [URLQueryItem(name: "side", value: side.rawValue)] + (asCopy ? [URLQueryItem(name: "code", value: "1")] : [])
+        let held: Held = try await send("GET", "tasks/\(taskID)/session", query: query)
         return held.session
     }
 
@@ -223,6 +249,13 @@ public struct NiruxCloudClient: Sendable {
         }
     }
 
+    /// Why no machine takes a session.
+    public enum Refusal: String, Decodable, Sendable {
+        case macHeard = "mac-heard", newerCopy = "newer-copy", noCopy = "no-copy", notTheMacs = "not-the-macs"
+        case machineAway = "machine-away", agentNotReady = "agent-not-ready"
+        case notOffered = "not-offered", noRepository = "no-repository", idUsed = "id-used"
+    }
+
     public enum Failure: LocalizedError, Equatable {
         /// Access sent its sign-in page: no Service Auth policy of the
         /// server's application lets the token in.
@@ -231,6 +264,8 @@ public struct NiruxCloudClient: Sendable {
         case refused
         /// The API turned the request down, with its reason when it gave one.
         case answered(status: Int, reason: String?)
+        /// Turned down for a reason this app knows, and in the server's words.
+        case turnedDown(Refusal, String)
         /// Not an answer of nirux-cloud's API, and why.
         case unreadable(String)
         /// Something other than HTTP answered.
@@ -240,6 +275,7 @@ public struct NiruxCloudClient: Sendable {
 
         init(status: Int, location: String?, body: Data) {
             struct Reason: Decodable { let error: String }
+            struct Known: Decodable { let reason: Refusal }
             let reason = (try? JSONDecoder().decode(Reason.self, from: body))?.error
             let signIn = location.flatMap(URL.init(string:)).map {
                 $0.host?.hasSuffix(".cloudflareaccess.com") == true || $0.path.hasPrefix("/cdn-cgi/access/")
@@ -248,6 +284,8 @@ public struct NiruxCloudClient: Sendable {
                 self = .signInAsked
             } else if [401, 403].contains(status), reason == nil {
                 self = .refused
+            } else if status == 409, let reason, let known = try? JSONDecoder().decode(Known.self, from: body) {
+                self = .turnedDown(known.reason, reason)
             } else {
                 self = .answered(status: status, reason: reason)
             }
@@ -258,7 +296,14 @@ public struct NiruxCloudClient: Sendable {
             switch self {
             case .signInAsked, .refused: true
             case .answered(let status, let reason): status == 400 && reason != nil
-            case .unreadable, .notHTTP, .keyTaken: false
+            case .turnedDown, .unreadable, .notHTTP, .keyTaken: false
+            }
+        }
+
+        public var isConflict: Bool {
+            switch self {
+            case .turnedDown, .answered(status: 409, _): true
+            default: false
             }
         }
 
@@ -287,6 +332,8 @@ public struct NiruxCloudClient: Sendable {
             case .answered(let status, let reason):
                 reason.map { String(localized: "The server answered \(String(status)): \($0).") }
                     ?? String(localized: "The server answered \(String(status)).")
+            case .turnedDown(_, let words):
+                Self.answered(status: 409, reason: words).errorDescription
             case .unreadable(let reason):
                 String(localized: "The answer isn’t one of a nirux-cloud server (\(reason)).")
             case .notHTTP:
@@ -380,7 +427,7 @@ extension NiruxCloud {
                     """)
             case .unreadable, .notHTTP:
                 return String(localized: "\(name) answered, but not as a nirux-cloud server: check the address. \(failure.errorDescription ?? "")")
-            case .answered, .keyTaken:
+            case .answered, .turnedDown, .keyTaken:
                 return failure.errorDescription ?? ""
             }
         }
@@ -473,7 +520,10 @@ extension NiruxCloudClient {
 }
 
 extension NiruxCloudClient.Capabilities {
-    private enum Keys: CodingKey { case version, agentPresence, phones, directMessagesV1, leadConversationV1, macStartsV1 }
+    private enum LeadAgentKeys: CodingKey { case agyLeadConversationV1 }
+
+    private enum Keys: CodingKey { case version, agentPresence, phones, directMessagesV1, directInterruptV1, directHoldingV1,
+        leadConversationV1, macStartsV1, agyThreadsV1, copiesV1, machinesV1, liveScreen }
 
     public init(from decoder: Decoder) throws {
         let data = try decoder.container(keyedBy: Keys.self)
@@ -481,7 +531,14 @@ extension NiruxCloudClient.Capabilities {
         agentPresence = try data.decodeIfPresent(Int.self, forKey: .agentPresence)
         phones = try? data.decode(Bool.self, forKey: .phones)
         directMessagesV1 = try data.decodeIfPresent(Bool.self, forKey: .directMessagesV1)
+        directInterruptV1 = try? data.decode(Bool.self, forKey: .directInterruptV1)
+        directHoldingV1 = try? data.decode(Bool.self, forKey: .directHoldingV1)
         leadConversationV1 = try? data.decode(Bool.self, forKey: .leadConversationV1)
+        agyLeadConversationV1 = try? decoder.container(keyedBy: LeadAgentKeys.self).decode(Bool.self, forKey: .agyLeadConversationV1)
         macStartsV1 = try? data.decode(Bool.self, forKey: .macStartsV1)
+        liveScreen = try? data.decode(String.self, forKey: .liveScreen)
+        agyThreadsV1 = try? data.decode(Bool.self, forKey: .agyThreadsV1)
+        copiesV1 = try? data.decode(Bool.self, forKey: .copiesV1)
+        machinesV1 = try? data.decode(Bool.self, forKey: .machinesV1)
     }
 }

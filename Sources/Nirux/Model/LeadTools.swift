@@ -10,6 +10,7 @@ enum LeadTools {
     static let setTaskAfter = "set_task_after"
     static let listTasks = "list_tasks"
     static let tell = "tell"
+    static let withdrawTell = "withdraw_tell"
     static let reply = "reply"
     static let askUser = "ask_user"
     static let mergeQueueStatus = "merge_queue_status"
@@ -34,7 +35,7 @@ enum LeadTools {
     static let deleteSpace = "delete_space"
     static let moveTaskToSpace = "move_task_to_space"
     static let names = [
-        startTask, setTaskAfter, listTasks, tell, reply, askUser, mergeQueueStatus, stopMergeQueue, queueMerge, setTaskContext, proposeRule, proposeBrick, recordReview, dailyPass,
+        startTask, setTaskAfter, listTasks, tell, withdrawTell, reply, askUser, mergeQueueStatus, stopMergeQueue, queueMerge, setTaskContext, proposeRule, proposeBrick, recordReview, dailyPass,
         closeTask, moveTask, renameTask, setTaskParent, readThread, readTask, resumeTask, interruptTask,
         listSpaces, createSpace, editSpace, deleteSpace, moveTaskToSpace
     ]
@@ -174,7 +175,7 @@ enum LeadTools {
                     repository. Never "\(noRepository)" for work that reads or changes a repository of this space: \
                     start it in that repository. When the user turned "Starts tasks without asking" off, it opens \
                     the New sheet filled in for the user to start instead. Separate work goes to a task, not to \
-                    your subagents: from the 5th in a session, Nirux flags your row. A task is a new conversation \
+                    your subagents: from the 5th in a session, Nirux flags it in your row’s tooltip. A task is a new conversation \
                     that starts from its handover, with none of yours: a follow-up to work a task already did \
                     goes to that task while it is open, with tell.
                     """,
@@ -206,8 +207,8 @@ enum LeadTools {
                 description: """
                     A space's tasks and repositories: each task's title, branch, repository, agent state (working, \
                     needs the user, asking you, stopped on an API error, silent, exited mid-turn, idle, done), pull request and checks, the \
-                    last questions it got answered, and the question or result it sent you, its next step and blocker, and a line \
-                    when it is past its space's week budget. Defaults to your \
+                    last questions it got answered, and the question or result it sent you, its next step and blocker, your \
+                    messages it hasn't got yet, and a line when it is past its space's week budget. Defaults to your \
                     space; pass space to inspect another space. Read it again after a /clear: Nirux keeps the state, your \
                     conversation doesn't.
                     """,
@@ -234,9 +235,21 @@ enum LeadTools {
                 required: ["task", "message"]
             ),
             definition(
+                withdrawTell, title: "Take back a tell",
+                description: """
+                    Take back a tell of yours that Nirux hasn't typed yet, one held with after too: when what the task \
+                    just asked or reported makes it wrong. Its answer says withdrawn, or why nothing changed (it reached \
+                    the task first). Tells only, not an answer to a question.
+                    """,
+                properties: [
+                    "message": ["type": "string", "description": "The tell's id, from tell's answer, list_tasks or a task's question or result."]
+                ],
+                required: ["message"]
+            ),
+            definition(
                 reply, title: "Answer a task's question",
                 description: "Answer the question a task asked you, by its id (in the [Nirux Mission] message and list_tasks). "
-                    + replyKindsDescription,
+                    + "Another reply replaces yours while Nirux hasn't typed it. " + replyKindsDescription,
                 properties: replyProperties, required: ["question"]
             ),
             definition(
@@ -347,8 +360,8 @@ enum LeadTools {
                     rechecks without a model. Not for what the code or a document already says clearly, nor for \
                     discipline (tests, waits, diagnostics), which belongs to review. Nirux checks each proof at the \
                     base branch's tip now and refuses one that doesn't hold; without a file, text, test or page \
-                    proof the brick expires 90 days after it is validated. The user validates it in Space Settings › \
-                    Memory; at most \(KnowledgeStore.maxPending) wait and \(KnowledgeStore.maxBricks) stand per space. \
+                    proof the brick expires 90 days after it is validated. The user validates it in \
+                    Knowledge; at most \(KnowledgeStore.maxPending) wait and \(KnowledgeStore.maxBricks) stand per space. \
                     A validated brick reaches an agent when it reads or edits a file under its paths, once per session.
                     """,
                 properties: [
@@ -773,6 +786,8 @@ enum LeadTools {
             }
             guard let message = string(arguments, "message") else { return "message must hold 1 to \(messageLimit) characters." }
             return MissionEventCLI.problem(with: message, limit: messageLimit)
+        case withdrawTell:
+            return string(arguments, "message") == nil ? "message must be the id of a tell." : nil
         case askUser:
             guard string(arguments, "task") != nil else { return "task is missing." }
             return string(arguments, "why") == nil ? "why must say why you can't answer it yourself." : nil
@@ -836,6 +851,9 @@ enum LeadTools {
             }
         case _ where spaceNames.contains(tool):
             return spaceToolProblem(tool: tool, arguments: arguments)
+        case KeepFactTool.name:
+            guard case .failure(let problem) = KeepFactTool.parse(arguments) else { return nil }
+            return problem.message
         case _ where ResidentTools.names.contains(tool):
             return ResidentTools.argumentProblem(tool, arguments)
         case _ where PlanTools.names.contains(tool) || ProductTools.names.contains(tool):

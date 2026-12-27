@@ -50,6 +50,47 @@ final class LeadChannelTests: XCTestCase {
         XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, 0o700)
     }
 
+    /// Antigravity keeps a fact with a command (KeepFactCLI), through a
+    /// shell that changes none of its words.
+    @MainActor
+    func testKeepFactRunsFromTheCommandLine() throws {
+        let conversation = UUID().uuidString.lowercased()
+        let given = ["fact": #"The "K120" filter costs $100 (`date`, 5 \ 6): it's $HOME."#, "subject": "filters", "request": "keep this"]
+        func start(_ json: String) throws -> (process: Process, output: Pipe) {
+            let (process, output) = (Process(), Pipe())
+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            let command = KeepFactCLI.command(for: conversation, executablePath: try niruxExecutable())
+            let example = try XCTUnwrap(command.split(separator: "\n").first { $0.hasPrefix("{") })
+            process.arguments = ["-c", command.replacingOccurrences(of: example, with: json)]
+            process.environment = [
+                "NIRUX_STATE_DIR": stateDirectory.path, "NIRUX_WORKSPACE_ID": "w1", "NIRUX_AGENT_UUID": "a1", "HOME": stateDirectory.path,
+                "PATH": "/usr/bin:/bin"
+            ]
+            (process.standardOutput, process.standardError) = (output, FileHandle.nullDevice)
+            try process.run()
+            return (process, output)
+        }
+        let (process, output) = try start(String(decoding: JSONSerialization.data(withJSONObject: given), as: UTF8.self))
+        var requests: [LeadChannel.Request] = []
+        waitUntil("its request") {
+            requests += LeadChannel.takeRequests(stateDirectory: stateDirectory)
+            return !requests.isEmpty || !process.isRunning
+        }
+        let request = try XCTUnwrap(requests.first)
+        XCTAssertEqual([request.tool, request.workspaceID, request.agentUUID, request.callerThreadID], [KeepFactTool.name, "w1", "a1", conversation])
+        XCTAssertEqual(request.argumentObject as? [String: String], given)
+        LeadChannel.respond(.init(id: request.id, text: "Not kept.", isError: true), stateDirectory: stateDirectory)
+        XCTAssertEqual(String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self), "Not kept.\n")
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 1)
+        for wrong in ["", "[1]", #"{"fact": "cut"#] {
+            let refused = try start(wrong).process
+            refused.waitUntilExit()
+            XCTAssertEqual(refused.terminationStatus, 2, wrong)
+        }
+        XCTAssertEqual(LeadChannel.takeRequests(stateDirectory: stateDirectory).count, 0)
+    }
+
     /// Nobody takes it: the caller takes its request back, so a late app
     /// never acts on it. Taken but not answered: the caller says it may
     /// still happen.
@@ -153,8 +194,8 @@ final class LeadChannelTests: XCTestCase {
         let names = { (context: NiruxMCPServer.Context) in
             ((try self.send(list, context: context)["result"] as? [String: Any])?["tools"] as? [[String: Any]])?.compactMap { $0["name"] as? String }
         }
-        XCTAssertEqual(try names(context(lead: true)), [HistorySearchTool.name, MemorySearchTool.name, FlagKnowledgeTool.name, CIStatusTool.name] + LeadTools.names + ProductTools.names)
-        XCTAssertEqual(try names(context(lead: false)), [HistorySearchTool.name, MemorySearchTool.name, FlagKnowledgeTool.name, CIStatusTool.name] + TaskTools.names)
+        XCTAssertEqual(try names(context(lead: true)), [HistorySearchTool.name, MemorySearchTool.name, FlagKnowledgeTool.name, CIStatusTool.name, KeepFactTool.name] + LeadTools.names + ProductTools.names)
+        XCTAssertEqual(try names(context(lead: false)), [HistorySearchTool.name, MemorySearchTool.name, FlagKnowledgeTool.name, CIStatusTool.name, KeepFactTool.name] + TaskTools.names)
         XCTAssertEqual(try names(context(lead: false, inWorkspace: false)), [HistorySearchTool.name, MemorySearchTool.name, CIStatusTool.name])
         // A workspace opened by a link from outside Nirux has no launch id.
         XCTAssertEqual(try names(context(lead: false, launchID: "")), [HistorySearchTool.name, MemorySearchTool.name, CIStatusTool.name])
@@ -170,10 +211,10 @@ final class LeadChannelTests: XCTestCase {
         XCTAssertNotNil(try call(LeadTools.queueMerge, ["prs": [1]], context: context(lead: false))["error"], "the Lead's only")
         XCTAssertNotNil(try call(LeadTools.listTasks, [:], context: context(lead: false, inWorkspace: false))["error"], "unknown outside")
         let allowed = NiruxMCPServer.claudeArguments(executable: "/x/Nirux").first { $0.hasPrefix("--allowedTools=") }
-        for name in LeadTools.names + [FlagKnowledgeTool.name, CIStatusTool.name] { XCTAssertEqual(allowed?.contains("mcp__nirux__\(name)"), true) }
+        for name in LeadTools.names + [FlagKnowledgeTool.name, CIStatusTool.name, KeepFactTool.name] { XCTAssertEqual(allowed?.contains("mcp__nirux__\(name)"), true) }
         // Its wait can take minutes: answered apart, so pings and other calls go on.
         let ciStatus = try JSONSerialization.data(withJSONObject: [
-            "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": ["name": CIStatusTool.name, "arguments": ["wait": 600]]
+            "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": ["name": CIStatusTool.name, "arguments": ["wait": CIStatusTool.maxWait]]
         ])
         XCTAssertTrue(NiruxMCPServer.isSlowCall(ciStatus, context: context(lead: false, inWorkspace: false)))
     }
@@ -187,12 +228,12 @@ final class LeadChannelTests: XCTestCase {
         var task = context(lead: false)
         lead.environment["NIRUX_PROFILE_ID"] = "plans"
         task.environment["NIRUX_PROFILE_ID"] = "plans"
-        XCTAssertEqual(try names(lead), [HistorySearchTool.name, MemorySearchTool.name, FlagKnowledgeTool.name, CIStatusTool.name] + LeadTools.names + ProductTools.names)
+        XCTAssertEqual(try names(lead), [HistorySearchTool.name, MemorySearchTool.name, FlagKnowledgeTool.name, CIStatusTool.name, KeepFactTool.name] + LeadTools.names + ProductTools.names)
         let defaults = stateDirectory.appendingPathComponent("projects/plans/defaults.json")
         try FileManager.default.createDirectory(at: defaults.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(#"{"schemaVersion": 1, "dayPlan": true}"#.utf8).write(to: defaults)
-        XCTAssertEqual(try names(lead), [HistorySearchTool.name, MemorySearchTool.name, FlagKnowledgeTool.name, CIStatusTool.name] + LeadTools.names + PlanTools.leadNames + ProductTools.names)
-        XCTAssertEqual(try names(task), [HistorySearchTool.name, MemorySearchTool.name, FlagKnowledgeTool.name, CIStatusTool.name] + TaskTools.names + PlanTools.taskNames)
+        XCTAssertEqual(try names(lead), [HistorySearchTool.name, MemorySearchTool.name, FlagKnowledgeTool.name, CIStatusTool.name, KeepFactTool.name] + LeadTools.names + PlanTools.leadNames + ProductTools.names)
+        XCTAssertEqual(try names(task), [HistorySearchTool.name, MemorySearchTool.name, FlagKnowledgeTool.name, CIStatusTool.name, KeepFactTool.name] + TaskTools.names + PlanTools.taskNames)
         let allowed = NiruxMCPServer.claudeArguments(executable: "/x/Nirux").first { $0.hasPrefix("--allowedTools=") }
         for name in PlanTools.names {
             XCTAssertEqual(allowed?.contains("mcp__nirux__\(name)"), true)

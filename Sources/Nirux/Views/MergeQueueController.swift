@@ -59,10 +59,8 @@ final class MergeQueueController {
     /// with "Add to Queue", or left over from the last queue. In memory:
     /// a relaunch proposes the saved queue's. Numbers of
     /// `queueRepository`'s pull requests.
-    private(set) var selection: [Int] = []
-    /// The user's order from a confirmation sheet: additions go at the
-    /// end, not by number.
-    private var isSelectionReordered = false
+    private(set) var nextList = MergeQueue.NextList()
+    var selection: [Int] { nextList.numbers }
     /// When the saved queue was last read again for `runsElsewhere`.
     private var savedReadAt: TimeInterval?
 
@@ -160,7 +158,7 @@ final class MergeQueueController {
     /// its repository.
     private func takeLeftOver(_ saved: MergeQueue.SavedQueue?) {
         guard let saved, !saved.isRunning, GitHubRepository(ownerAndName: saved.repository) == queueRepository else { return }
-        setSelection(saved.entries.filter { $0.step != .done }.map(\.number), isNewOrder: true)
+        nextList.set(saved.entries.filter { $0.step != .done }.map(\.number), by: .user)
     }
 
     // MARK: The next Start's list
@@ -173,42 +171,54 @@ final class MergeQueueController {
 
     /// "Add to Queue": by number, oldest first, until the user reorders.
     /// Another repository's pull request is refused.
-    func addToSelection(_ number: Int, repository: GitHubRepository) {
+    func addToSelection(_ number: Int, repository: GitHubRepository, by author: MergeQueue.NextList.Author = .user) {
         guard !isRunning || takesAdditions, !runsElsewhere, repository == queueRepository, !selection.contains(number),
               number != engine?.train?.number else { return }
-        selection.append(number)
-        if !isSelectionReordered { selection.sort() }
+        nextList.add(number, by: author)
         onChange?()
     }
 
-    /// A Lead's proposal (`queue_merge`): this list, in this order.
+    /// A Lead's proposal (`queue_merge`): this list, in this order. The
+    /// user's own, proposed as it is, stays theirs.
     @discardableResult
     func proposeSelection(_ numbers: [Int], repository: GitHubRepository) -> Bool {
         guard !isRunning, !runsElsewhere, repository == queueRepository, !numbers.isEmpty else { return false }
-        setSelection(numbers, isNewOrder: true)
+        if numbers != selection { nextList.set(numbers, by: .lead) }
         onChange?()
         return true
     }
 
+    /// The user takes one out: what stays is theirs too.
     func removeFromSelection(_ number: Int) {
-        removeSelected { $0 == number }
-    }
-
-    func pruneSelection(keepingOpen openNumbers: Set<Int>) {
-        removeSelected { !openNumbers.contains($0) }
+        removeSelected(byUser: true) { $0 == number }
     }
 
     func clearSelection() {
-        pruneSelection(keepingOpen: [])
+        removeSelected(byUser: true) { _ in true }
     }
 
-    private func removeSelected(where shouldRemove: (Int) -> Bool) {
+    /// The user opened the confirmation sheet on the list: it is theirs, whoever made it.
+    func claimSelectionForUser() {
+        nextList.claimForUser()
+    }
+
+    /// Merged or closed on GitHub: whose the rest is doesn't change.
+    func pruneSelection(keepingOpen openNumbers: Set<Int>) {
+        removeSelected(byUser: false) { !openNumbers.contains($0) }
+    }
+
+    func pruneSelection(closed: Set<Int>) {
+        removeSelected(byUser: false, where: closed.contains)
+    }
+
+    private func removeSelected(byUser: Bool, where shouldRemove: (Int) -> Bool) {
         guard !isRunning || takesAdditions, !runsElsewhere else { return }
         // A running queue's own pull requests stay: only what waits to be added leaves the list.
         let held = Set(isRunning ? engine?.entries.map(\.number) ?? [] : [])
-        let remaining = selection.filter { held.contains($0) || !shouldRemove($0) }
-        guard remaining.count != selection.count else { return }
-        setSelection(remaining)
+        let count = selection.count
+        nextList.remove { !held.contains($0) && shouldRemove($0) }
+        guard selection.count != count else { return }
+        if byUser { nextList.claimForUser() }
         onChange?()
     }
 
@@ -246,10 +256,14 @@ final class MergeQueueController {
         ) {
             return .invalidSettings([reason])
         }
-        return add(settings: confirmation.settings, entries: confirmation.entries, byLead: true)
+        return add(settings: confirmation.settings, entries: confirmation.entries, byLead: true, confirmedBy: .lead)
     }
 
-    func add(settings: BoardConfig.QueueSettings, entries: [MergeQueue.ConfirmedEntry], byLead: Bool = false) -> StartRefusal? {
+    /// `byLead`: the Lead asked for them, though the user may have confirmed them in its sheet.
+    func add(
+        settings: BoardConfig.QueueSettings, entries: [MergeQueue.ConfirmedEntry], byLead: Bool = false,
+        confirmedBy author: MergeQueue.NextList.Author = .user
+    ) -> StartRefusal? {
         guard let driver, isRunning else {
             return .invalidEntry("The train ended before these were added: Cancel, then start a queue with them.")
         }
@@ -259,7 +273,7 @@ final class MergeQueueController {
         if let problem = driver.engine.problem(adding: entries) { return .invalidEntry(problem) }
         // New ones go after the queue's own, in the order confirmed; one confirmed again keeps its place.
         let fresh = entries.map(\.number).filter { number in !driver.engine.entries.contains { $0.number == number } }
-        setSelection(selection.filter { !fresh.contains($0) } + fresh)
+        nextList.append(fresh, by: author)
         driver.send(.add(entries, byLead: byLead))
         return nil
     }
@@ -282,18 +296,6 @@ final class MergeQueueController {
             self.write(lines: [MergeQueue.Journal.line(note, at: self.clock.date())], saved: nil)
             completion(forecast.left.isEmpty ? nil : forecast)
         })
-    }
-
-    /// A new list (`isNewOrder`: its order is the user's if it isn't by
-    /// number), or the list with pull requests removed: the user's order
-    /// stays theirs until the list is empty, which starts over by number.
-    private func setSelection(_ numbers: [Int], isNewOrder: Bool = false) {
-        selection = numbers
-        if isNewOrder {
-            isSelectionReordered = numbers != numbers.sorted()
-        } else if numbers.isEmpty {
-            isSelectionReordered = false
-        }
     }
 
     /// The saved queue: this repository's file, or the space's older one if
@@ -389,7 +391,7 @@ final class MergeQueueController {
         }
         guard case .success(let driver) = launched else { return launched.refusal }
         // The list a sheet confirmed, in its order: what it left out leaves it.
-        setSelection(entries.map(\.number), isNewOrder: true)
+        nextList.set(entries.map(\.number), by: startedByLead ? .lead : .user)
         if startedByLead { journal("Started by Lead") }
         if let left = replaced?.leftBehind { journal("Started in place of \(replaced?.name ?? "a train") left to resume." + left) }
         driver.start()
@@ -494,8 +496,10 @@ final class MergeQueueController {
 
     /// Stops before the next command; a call already sent finishes. When
     /// Nirux quits, a train that only waits for its checks is left to resume.
+    /// What the user stops, a Lead doesn't start again: the list is theirs.
     func stop(byLead: Bool = false, quitting: Bool = false) {
         if quitting { driver?.send(.quit) } else { driver?.stop(byLead: byLead) }
+        if !byLead { nextList.claimForUser() }
     }
 
     /// `queueSettings` only makes valid settings; this checks them again
@@ -526,9 +530,7 @@ final class MergeQueueController {
         let changed = !saved.isSame(as: self.saved)
         self.saved = saved
         let merged = Set(engine.entries.filter { $0.step == .done }.map(\.number))
-        if selection.contains(where: merged.contains) {
-            setSelection(selection.filter { !merged.contains($0) })
-        }
+        nextList.remove(where: merged.contains)
         // The step's notes, then the call it just sent.
         write(lines: notes.map { MergeQueue.Journal.line($0, at: date) } + sentLines, saved: changed ? saved : nil)
         sentLines = []

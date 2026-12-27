@@ -348,7 +348,8 @@ New flow, built on the guarded typing `tell` already uses
     (name or `space:<id>`) reads another space as its own Lead would.
   - `tell(task, message)`, `reply(question, message | accept)`: Missions, 4,000
     characters at most (see mission-tell.md, "Longer messages"); `accept` sends
-    the question's recommendation (docs/missions.md). A task is named
+    the question's recommendation (docs/missions.md), and another `reply`
+    replaces one not typed yet (mission-tell.md, "Taking one back"). A task is named
     by its branch, else its folder, else its title or folder's name (a
     workspace's branch is its focused terminal's, which another may share).
     Every Lead tool reads a
@@ -381,6 +382,9 @@ New flow, built on the guarded typing `tell` already uses
     counts nowhere as the Lead's: `list_tasks` still says "not yours", and
     `reply`, `ask_user`, `interrupt_task`, the CLI's `receive` and `tell`
     and the sidebar's question rows leave it out.
+  - `withdraw_tell(message)`: takes back a tell of the Lead's, by its id,
+    while Nirux hasn't typed it, a held one too (mission-tell.md, "Taking one
+    back").
   - `ask_user(task, why)`: hands the question the task waits on to the user
     (amber row at once, the popover saying why). The answer is typed into the
     task, and a line into the Lead ("[Nirux Mission] The user answered …").
@@ -404,7 +408,9 @@ New flow, built on the guarded typing `tell` already uses
     and never to have a task merge the base branch unless its pull request
     conflicts, the queue left it out of a red train, or it builds on what just
     landed; a task's instructions say to merge the base only then. The default
-    protects the user's prepared list. When the
+    protects the user's prepared list; what the Lead queued or added itself
+    stays its own once a queue ends, until the user changes the list or stops
+    a queue. When the
     user requests a replacement, an opted-in Lead can pass `replace: true`.
     The same preflight checks the requested order and cadence. In a train, a
     pull request's own head needs none of the required checks, only none red:
@@ -594,9 +600,13 @@ New flow, built on the guarded typing `tell` already uses
     taken out of the brief since), a fourth one waiting, a rule holding
     `<!--` or `-->`. Its answer asks the Lead to say it in one line of its
     reply, so the user hears it where they talk to it.
-  - **Shown:** "Rule proposed · Review" (or "2 rules proposed") on the Lead's
-    row, grey: nothing waits on it, so no amber, notification, sound or
-    focus. Review opens a sheet with the oldest one: the rule and where it was
+  - **Shown:** "Rule proposed" (or "2 rules proposed") on the Lead's row,
+    Review at its right, grey: nothing waits on it, so no amber, notification, sound or
+    focus. Rules, bricks and broken proofs share that one line: "3 proposals"
+    for rules and bricks together, a broken proof before any of them; Review
+    is then a menu of what waits. For bricks it opens
+    [Knowledge](knowledge-bricks.md#shown-in-knowledge), for rules a sheet with the oldest
+    one: the rule and where it was
     learned, both editable; the brief's size before and after ("Brief: 1,240
     → 1,330 of 16,000 characters", "long" past half, red past it); Add to
     Brief, Dismiss, Later (Esc). It says sessions already running keep the
@@ -652,10 +662,16 @@ New flow, built on the guarded typing `tell` already uses
 Mockups were validated in the design session. What changes:
 
 - **Sidebar:** a space picker at the top (name, task count, amber when an agent
-  waits; ⌥⌘1…⌥⌘9, since ⌘1…⌘9 focus columns), the Lead row, then each task's title and time,
-  its goal when supplied, and a step chip beside its status. The chip follows
-  the Board (Plan, Code, Review, Checks, Ready, Merged) and carries the PR
-  number. A question, blocker or error can wrap to four lines. A
+  waits; ⌥⌘1…⌥⌘9, since ⌘1…⌘9 focus columns), which stays over the rows with
+  how many requests wait for the user, in every space; the Lead row, then each
+  task: a state mark, its title, its time, and one sentence that says where it stands
+  ("Checks failed · #1361"). At rest, the title alone. Amber behind a row and
+  in its sentence: it waits for the user, with what it asks; red words: it
+  broke; no other colour. A light ground: the row on screen, which adds the
+  goal, the columns, the changes, the pull request, the product task, the
+  steps and the branch. The mark follows the Board's stations. A question,
+  blocker or error can wrap to three lines, and is whole on the open row
+  (since 2026-12-25, instead of a status line beside a step chip). A
   working Claude that may be going in
   circles says so in the same grey, in place of "Working" ("Stuck? · 3
   timeouts", "Stuck? · swift build failed 5×"): 3 commands past their
@@ -665,8 +681,8 @@ Mockups were validated in the design session. What changes:
   (grep found nothing, a test is false). It never alerts or interrupts the
   agent; Settings › Agents turns it off. A blocker says
   "Blocked · …" in grey after needs you, broken (failed checks too), asking,
-  working and "Paused · Resume", before a finished turn and the pull request;
-  the selected row prints its next step below its columns. INACTIVE becomes an
+  working and "Paused", before a finished turn and the pull request;
+  the open row prints its next step below its details. INACTIVE becomes an
   "Archived" row at the bottom, unfolding its list above it. The bottom dot switcher and Activity go. This
   replaces the three-line cards of the October visual system.
   Hovering a task row or its folded-rail icon opens the same preview beside the sidebar, with the full title, optional goal, status and next action. The preview keeps keyboard focus in the workspace. Its button opens the task, or its thread when a thread presenter is connected.
@@ -678,8 +694,9 @@ Mockups were validated in the design session. What changes:
   and its shortcut, but for the isolated browser, cookies and checkpoints (the
   palette's alone). Board, Lead and Session History show once they have
   something. ⌃⌘B opens the Board.
-- **Card menu:** state actions first (Review Branch, failed CI, Clean Up once
-  merged), then an Organize submenu, then Rename, the context and Close.
+- **Card menu:** what the row offers first (Resume, the budget's choices…),
+  then state actions (Review Branch, failed CI, Clean Up once merged), an
+  Organize submenu, Rename, the context and Close.
 - **Space Settings:** one window with tabs (General, Defaults, Safety, Lead,
   Brief, Memory, Board, Templates) instead of five separate panels; since the glass
   interface's 4.1, the space's panes of the one Settings window

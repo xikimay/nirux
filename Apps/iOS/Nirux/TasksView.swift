@@ -13,6 +13,12 @@ struct TasksView: View {
     @State private var confirmingUnpair = false
     @State private var panel: Panel?
     @State private var renaming = false
+    @State private var showsStop = false
+    @State private var stopped: [StopNotice] = []
+    /// Until what covered the home is gone for good.
+    @State private var holdsStops = false
+    /// What Stops gave while something covered the home, or another alert was up.
+    @State private var waitingStops: [StopNotice] = []
     @State private var name = ""
     @State private var path: [SessionRoute]
     /// The wait to show once its task opens, while that task is open.
@@ -30,7 +36,7 @@ struct TasksView: View {
     @Environment(\.scenePhase) private var phase
 
     private enum Panel: Hashable, Identifiable {
-        case spaces, history(everywhere: Bool), drafts, device, pairings, profile(SessionRoute)
+        case spaces, history(everywhere: Bool), drafts, device, pairings, profile(SessionRoute), start
         var id: Self { self }
     }
 
@@ -61,6 +67,7 @@ struct TasksView: View {
                 case .device: deviceMenu
                 case .history(let everywhere): history(everywhere: everywhere)
                 case .drafts: drafts
+                case .start: NewSession(list: list)
                 case .profile(let route):
                     NavigationStack {
                         Group {
@@ -160,7 +167,8 @@ struct TasksView: View {
                 }
             }
             .navigationDestination(for: SessionRoute.self) { route in
-                TaskDestination(route: route, list: list, origin: list.origin(of: route, in: path)?.name, opening: $opening, browse: { panel = .spaces })
+                TaskDestination(route: route, list: list, origin: list.origin(of: route, in: path)?.name, opening: $opening,
+                                frontmost: path.last == route && panel == nil, browse: { panel = .spaces })
                     .id(route)
                     .toolbar {
                         if multiple { ToolbarItem(placement: .secondaryAction) { pairingButton } }
@@ -202,11 +210,29 @@ struct TasksView: View {
             .onChange(of: opened, initial: true) { _, ring in openRing(ring) }
             .onChange(of: path) {
                 if let route = path.last { list.didOpen(route) }
+                waitingStops.removeAll { $0.task.id == path.last?.id }
                 if let task = opening?.task, !path.contains(where: { $0.id == task }) { opening = nil }
+            }
+            .onChange(of: list.startedTask, initial: true) { _, task in
+                guard let task else { return }
+                list.closeStart()
+                if panel == .start { open(SessionRoute(id: task, in: list)) }
             }
             .onChange(of: list.tasks.map(\.id)) { _, ids in
                 if let reviewing, !ids.contains(reviewing.task.id) { self.reviewing = nil }
             }
+            .onChange(of: list.stops) { before, now in
+                for (task, stop) in now where stop.state != .requested && (before[task]?.id != stop.id || before[task]?.state == .requested) {
+                    tell(stop, of: task)
+                }
+            }
+            .task(id: isCovered || showsStop) {
+                holdsStops = true
+                guard !isCovered, !showsStop, (try? await Task.sleep(for: .seconds(1))) != nil else { return }
+                holdsStops = false
+                showWaitingStops()
+            }
+            .alert(stopTitle, isPresented: $showsStop) {} message: { Text(stopDetail) }
             .sheet(item: $reviewing) { reviewing in
                 PermissionSheet(request: reviewing, list: list) {
                     self.reviewing = nil
@@ -232,7 +258,7 @@ struct TasksView: View {
     private func sessions(_ home: TaskList.Home) -> some View {
         GeometryReader { screen in
             List {
-                noticeRows
+                if !notices.isEmpty { Section { noticeRows } }
                 let detailed = hasQuery || filter != .all
                 if !detailed && !home.agents.isEmpty {
                     Section {
@@ -257,7 +283,8 @@ struct TasksView: View {
         }
         // Why: the keyboard of a search would leave no room for the agents.
         .ignoresSafeArea(.keyboard)
-        .safeAreaInset(edge: .bottom, spacing: 0) { incomplete }
+        // Why: the notice above says what is missing, and reading again wouldn't bring it back.
+        .safeAreaInset(edge: .bottom, spacing: 0) { if list.awayMac == nil { incomplete } }
         .background(HomeBackground())
     }
 
@@ -272,6 +299,10 @@ struct TasksView: View {
         let read = old.map { " " + String(localized: "Last read \($0.formatted(.relative(presentation: .named))).") } ?? ""
         return [
             list.failure.map { ($0 + read, warning, true) },
+            list.awayMac.map { away in
+                let spare = list.spareMachine.map { " " + String(localized: "Tap + to start a session on \($0).") }
+                return (away.notice + (spare ?? ""), "laptopcomputer.slash", false)
+            },
             list.notes.failure.map { ($0, warning, true) },
             silence.map { ($0, "bell.slash", false) }
         ].compactMap(\.self)
@@ -293,7 +324,7 @@ struct TasksView: View {
         let shelf = { form in
             AgentShelf(agents: home.portraits, list: list, showsSpace: space == nil, moves: moves, form: form, fold: { folds in
                 if folds { foldedAgents.insert(space) } else { foldedAgents.remove(space) }
-            }, open: open)
+            }, open: open, stop: stop)
         }
         // Why: no row is under 44 points, so more of them can't fit.
         if foldedAgents.contains(space) {
@@ -439,6 +470,61 @@ struct TasksView: View {
         if let route = SessionRoute(request, writes: false, in: list) { open(route) }
     }
 
+    private struct StopNotice {
+        let task: NiruxCloud.TaskSummary
+        let stop: UUID
+        let state: AgentStop.State
+    }
+
+    // Why: an alert doesn't open under a sheet, and another thread is no place for it.
+    private var isCovered: Bool { !path.isEmpty || panel != nil || reviewing != nil || phone.notice != nil }
+
+    private var stopTitle: String {
+        stopped.count > 1 ? String(localized: "Stops to check") : stopped.first.map(title) ?? ""
+    }
+
+    private var stopDetail: String {
+        stopped.count > 1 ? stopped.map { "\(title($0))\n\(detail($0))" }.joined(separator: "\n\n") : stopped.first.map(detail) ?? ""
+    }
+
+    private func title(_ notice: StopNotice) -> String { "\(notice.task.title) · \(notice.state.title)" }
+
+    private func detail(_ notice: StopNotice) -> String {
+        notice.state.detail(notice.task.title, answersHere: list.asksPermission(notice.task))
+    }
+
+    private func show(_ notices: [StopNotice]) {
+        guard !notices.isEmpty else { return }
+        stopped = notices
+        // Why: iOS neither updates an open alert nor opens one while another closes.
+        showsStop = true
+    }
+
+    /// As they stand now, without those whose agent moved on since.
+    private func showWaitingStops() {
+        show(waitingStops.compactMap { notice in
+            guard list.stops[notice.task.id]?.id == notice.stop, let task = list.tasks.first(where: { $0.id == notice.task.id }),
+                  let state = list.askedStop(task, evenRead: true), state != .stopped else { return nil }
+            return StopNotice(task: task, stop: notice.stop, state: state)
+        })
+        waitingStops = []
+    }
+
+    /// The portrait shows a Stop that worked; anything else needs its reason, unless its own thread says it.
+    private func tell(_ stop: AgentStop, of id: String) {
+        guard path.last?.id != id, let task = list.tasks.first(where: { $0.id == id }) else { return }
+        if stop.state == .stopped {
+            return AccessibilityNotification.Announcement("\(task.title). \(stop.state.title)").post()
+        }
+        let notice = StopNotice(task: task, stop: stop.id, state: stop.state)
+        if isCovered || showsStop || holdsStops { waitingStops.append(notice) } else { show([notice]) }
+    }
+
+    private func stop(_ agent: AgentRow, _ turn: NiruxCloud.DirectTurn) {
+        guard let task = agent.task else { return }
+        Task { await list.stopTurn(turn, in: task.id) }
+    }
+
     private func agentRow(_ agent: AgentRow) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Button { open(SessionRoute(agent, in: list)) } label: {
@@ -447,6 +533,9 @@ struct TasksView: View {
                                activity: list.activity(agent),
                                step: agent.task.flatMap { list.digests[$0.id]?.steps.last }, animates: moves)
                     Spacer(minLength: 4)
+                    if let stop = list.shownStop(agent) {
+                        Label(stop.title, systemImage: stop.symbol).labelStyle(.iconOnly).font(.subheadline)
+                    }
                     if let task = agent.task {
                         SessionMarks(list: list, task: task)
                     } else {
@@ -465,6 +554,7 @@ struct TasksView: View {
         .swipeActions(edge: .leading) {
             if let task = agent.task { FollowButton(list: list, task: task) }
         }
+        .contextMenu { AgentMenu(agent: agent, list: list, stop: stop) }
     }
 
     private var multiple: Bool { phone.pairings.saved.count > 1 }
@@ -550,6 +640,7 @@ struct TasksView: View {
                         searching = true
                     }
                     .glassEffect(in: .circle)
+                    if let start = list.start { NewSessionButton(start: start) { panel = .start } }
                     Button("More", systemImage: "ellipsis") { panel = .device }
                         .glassEffect(in: .circle)
                 }
@@ -596,6 +687,12 @@ struct TasksView: View {
                         panel = nil
                         phone.scan()
                     }
+                    if list.screenGrant != nil {
+                        Button("Remove Live Text Link", systemImage: "link.badge.minus") {
+                            panel = nil
+                            phone.removeLiveScreen()
+                        }
+                    }
                     Button("Rename This Nirux", systemImage: "pencil") {
                         name = pairing.name
                         renaming = true
@@ -639,6 +736,20 @@ struct TasksView: View {
     }
 }
 
+private extension AwayMac {
+    var notice: String {
+        switch self {
+        case .named(let name, let since):
+            let time = since.formatted(
+                Calendar.current.isDateInToday(since) ? .dateTime.hour().minute() : .dateTime.weekday().day().month().hour().minute()
+            )
+            return String(localized: "\(name) has been away since \(time). Its agents come back when it does.")
+        case .unnamed:
+            return String(localized: "The Mac that runs your agents is away. They come back when it does.")
+        }
+    }
+}
+
 private extension TaskList.Filter {
     var title: LocalizedStringKey {
         switch self {
@@ -670,6 +781,7 @@ private struct TaskDestination: View {
     let list: TaskList
     let origin: String?
     @Binding var opening: Ringer.Opened?
+    let frontmost: Bool
     let browse: () -> Void
     /// The loads started when this asked the list again.
     @State private var asked: Int?
@@ -679,7 +791,8 @@ private struct TaskDestination: View {
             ContentUnavailableView("Session no longer available", systemImage: "bubble.left.and.exclamationmark.bubble.right")
         } else if let binding = route.binding {
             if let task = list.task(for: binding), task.id == id {
-                TaskView(task: task, list: list, opening: $opening, question: route.question(in: list), writes: route.writes, origin: origin, browse: browse)
+                TaskView(task: task, list: list, opening: $opening, question: route.question(in: list), writes: route.writes,
+                         origin: origin, frontmost: frontmost, browse: browse)
             } else {
                 AgentUnavailable()
             }
@@ -688,7 +801,8 @@ private struct TaskDestination: View {
         } else if route.cardSpace != nil || (id.hasPrefix("agent:") && list.loaded) {
             AgentUnavailable()
         } else if let task = list.tasks.first(where: { $0.id == id && !$0.requiresLeadAccess }) {
-            TaskView(task: task, list: list, opening: $opening, question: route.question(in: list), writes: route.writes, origin: origin, browse: browse)
+            TaskView(task: task, list: list, opening: $opening, question: route.question(in: list), writes: route.writes,
+                         origin: origin, frontmost: frontmost, browse: browse)
         } else if let asked, list.listed > asked {
             ContentUnavailableView("Task Unavailable", systemImage: "questionmark.circle", description: Text("It may have been removed."))
         } else if let asked, list.landed > asked {

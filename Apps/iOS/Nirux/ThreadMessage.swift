@@ -261,6 +261,7 @@ private struct MessageMenu: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Message options")
+        .preference(key: ThreadCovered.self, value: selecting)
         .sheet(isPresented: $selecting) {
             NavigationStack {
                 SelectableMessage(text: text)

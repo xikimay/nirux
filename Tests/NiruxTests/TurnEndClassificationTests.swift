@@ -2015,7 +2015,7 @@ final class TurnEndClassificationTests: XCTestCase {
         info.attentionReason = .askedInReply("Shall I merge it?")
         XCTAssertEqual(info.attention, .waiting)
         XCTAssertEqual(info.attentionLabel, "asks")
-        XCTAssertEqual(info.attentionSummary?.headline, "asks you something")
+        XCTAssertEqual(info.attentionSummary?.sentence, "Asks you something")
         XCTAssertEqual(info.attentionSummary?.detail, "Shall I merge it?")
         XCTAssertEqual(
             NiruxNotifier.attentionText(processName: "claude", workspaceTitle: "ws", reason: info.attentionReason),

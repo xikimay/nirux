@@ -33,6 +33,22 @@ enum OpenFiles {
         return Set(fds.filter { $0.proc_fdtype == UInt32(PROX_FDTYPE_VNODE) }.compactMap { vnode($0, of: pid).map(path) })
     }
 
+    static func hasTerminal(_ pid: pid_t) -> Bool {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size && info.e_tdev != UInt32(bitPattern: ProcessSnapshot.noTerminal)
+    }
+
+    /// The user's processes that hold the file at `path` open.
+    static func holders(of path: String) -> [pid_t] {
+        let size = proc_listpidspath(UInt32(PROC_ALL_PIDS), 0, path, 0, nil, 0)
+        guard size > 0 else { return [] }
+        let stride = MemoryLayout<pid_t>.stride
+        var pids = [pid_t](repeating: 0, count: Int(size) / stride)
+        let filled = proc_listpidspath(UInt32(PROC_ALL_PIDS), 0, path, 0, &pids, size)
+        return Array(pids.prefix(max(0, Int(filled)) / stride))
+    }
+
     private static func vnode(_ fd: proc_fdinfo, of pid: pid_t) -> vnode_fdinfowithpath? {
         var info = vnode_fdinfowithpath()
         let size = Int32(MemoryLayout<vnode_fdinfowithpath>.size)

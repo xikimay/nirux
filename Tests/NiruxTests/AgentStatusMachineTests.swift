@@ -591,6 +591,19 @@ final class AgentStatusMachineTests: XCTestCase {
         XCTAssertEqual(machine.attentionReason, .turnFinished)
     }
 
+    /// The user stopped it: its silence then asks for nobody.
+    func testAStoppedCodexRests() {
+        _ = machine.tick(fgName: "codex", isUserFocused: false, now: t0)
+        machine.noteUserInput(now: t0 + 5)
+        machine.noteRead(now: t0 + 6)
+        XCTAssertEqual(machine.tick(fgName: "codex", isUserFocused: false, now: t0 + 6.5), .working)
+        machine.noteCodexStopped(now: (t0 + 7).timeIntervalSince1970)
+        for seconds in [7.5, 12] {
+            XCTAssertEqual(machine.tick(fgName: "codex", isUserFocused: false, now: t0 + seconds), .idle)
+        }
+        XCTAssertNil(machine.turnStartedAt)
+    }
+
     // MARK: - After a dialog is answered
 
     func testAnsweredDialogShowsTheRunningToolAsWorking() {

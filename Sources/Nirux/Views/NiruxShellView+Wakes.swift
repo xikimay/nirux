@@ -213,6 +213,19 @@ extension NiruxShellView {
         return taskWorker(task, snapshot: snapshot) ?? noted
     }
 
+    /// What waits for Codex's thread `old` waits for `new`, where it goes on.
+    func followCodexThread(_ old: String, to new: String) {
+        let old = AgentWake.CallerThread.session(old)
+        for task in workspaces {
+            for slot in [\WorkspaceState.wake, \.watch, \.message] {
+                guard case .session(let id) = task[keyPath: slot]?.callerThread, old.matches(id) else { continue }
+                task[keyPath: slot]?.callerThread = .session(new)
+            }
+            if old.matches(task.asking?.askingThreadID) { task.asking?.askingThreadID = new }
+            if old.matches(task.asking?.deliveredThreadID) { task.asking?.deliveredThreadID = new }
+        }
+    }
+
     /// Where `wake` of `task` stands at `now`, as a row says it.
     func wakeState(_ wake: AgentWake, of task: WorkspaceState, now: TimeInterval, snapshot: ProcessSnapshot) -> AgentWake.State {
         let column = wakeColumn(task, wake: wake, snapshot: snapshot)
@@ -284,9 +297,10 @@ extension NiruxShellView {
             return nil
         }
         // A question to the user stays on top: the wake waits for its answer.
+        // Where an Esc stopped Codex, its queue starts nothing.
         let refusal = wake.cli == .codex ? column.codexMissionRefusal(runningSince: now, snapshot: snapshot)
             : pty.missionPromptRefusal(runningSince: Date().timeIntervalSince1970, snapshot: snapshot)
-        let free = refusal == nil
+        let free = refusal == nil && !pty.restsAfterEsc(foreground)
             && pty.agentQuestion(foreground: foreground) == nil
         // Read only at a free prompt, which holds nothing: no turn, dialog, question or draft.
         let cold = wake.cli == .claude && free && isWorker && ColdLead.startsFresh(

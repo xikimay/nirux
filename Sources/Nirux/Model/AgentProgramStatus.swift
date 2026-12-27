@@ -4,8 +4,10 @@ import Foundation
 /// Protocol: `ESC ] 7501 ; state=…[:kind=…]:app=…[:msg=<base64>]`, ended by
 /// BEL or ST. Nirux reads Antigravity's, asked for with `AGY_CLI_OSC7501=on`
 /// in its terminals, and Codex's, which it always sends to a terminal.
-/// Claude Code speaks it only to a terminal that answers its query, which
-/// Nirux doesn't: its hooks say more.
+/// Claude Code speaks it only to a terminal that answers its query: Nirux
+/// does, to hold Enter back while a dialog is open
+/// (`PtySession.mayPressEnter`) and to know a turn runs before it types into
+/// it (`PtySession.worksAtPrompt`); for the rest, its hooks say more.
 struct AgentProgramStatus: Equatable, Sendable {
     enum State: String, Sendable {
         case working, blocked, done, idle, error
@@ -27,6 +29,11 @@ struct AgentProgramStatus: Equatable, Sendable {
     static let quietNotice: TimeInterval = 20 * 60
 
     static let prefix = "\u{1b}]7501;"
+    /// The payload that asks whether the terminal reads these.
+    static let query = "?"
+    static let support = prefix + "?1\u{1b}\\"
+    /// The payload that takes back all it said, as it ends.
+    static let clear = "state=clear"
 
     /// Why it waits on the user, or how its turn ended.
     var attentionReason: AgentAttentionReason? {
@@ -55,7 +62,7 @@ struct AgentProgramStatus: Equatable, Sendable {
 
     /// `payload`, what follows `ESC ] 7501 ;`: nil for an app Nirux doesn't
     /// read, or a query.
-    static func parse(_ payload: Substring) -> AgentProgramStatus? {
+    static func parse(_ payload: String) -> AgentProgramStatus? {
         var fields: [Substring: Substring] = [:]
         for field in payload.split(separator: ":") {
             let pair = field.split(separator: "=", maxSplits: 1)
@@ -84,8 +91,9 @@ struct AgentProgramStatus: Equatable, Sendable {
         /// Whether a cut sequence waits for the next chunk.
         var isWaiting: Bool { inPayload || !carry.isEmpty }
 
-        mutating func statuses(in chunk: String) -> [AgentProgramStatus] {
-            var found: [AgentProgramStatus] = []
+        /// What follows `prefix` in each sequence `chunk` ends.
+        mutating func payloads(in chunk: String) -> [String] {
+            var found: [String] = []
             var text = Substring(chunk)
             if inPayload {
                 guard let end = text.firstIndex(where: Self.isTerminator) else {
@@ -93,7 +101,7 @@ struct AgentProgramStatus: Equatable, Sendable {
                     return found
                 }
                 keep(text[..<end])
-                if let status = AgentProgramStatus.parse(Substring(carry)) { found.append(status) }
+                found.append(carry)
                 (carry, inPayload) = ("", false)
                 text = text[end...]
             } else if !carry.isEmpty {
@@ -107,7 +115,7 @@ struct AgentProgramStatus: Equatable, Sendable {
                     keep(payload)
                     return found
                 }
-                if let status = AgentProgramStatus.parse(payload[..<end]) { found.append(status) }
+                found.append(String(payload[..<end]))
                 text = payload[end...]
             }
             // A chunk that ends on the prefix's start.

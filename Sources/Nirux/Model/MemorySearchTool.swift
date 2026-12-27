@@ -55,20 +55,22 @@ enum MemorySearchTool {
             folder: context.workingDirectory, home: context.nonEmpty("HOME") ?? NSHomeDirectory(),
             environment: context.environment, followingSymlinks: false
         )
-        let bricks = context.spaceID.flatMap { spaceID in
-            SpaceKnowledge.store(spaceID: spaceID, stateDirectory: context.stateDirectory).flatMap {
-                ProjectMemory.Bricks.read($0, serves: SpaceDefaultsStore.defaults(forSpace: spaceID, stateDirectory: context.stateDirectory).servesKnowledge)
-            }
-        }
         let knowledge = ProjectMemory.knowledge(
-            folder: context.workingDirectory, brief: brief, location: location, bricks: bricks, followingSymlinks: false
+            folder: context.workingDirectory, brief: brief, location: location,
+            bricks: context.spaceID.flatMap { SpaceKnowledge.bricks(spaceID: $0, stateDirectory: context.stateDirectory) },
+            listsBricks: true, followingSymlinks: false
         )
-        return render(knowledge, query: query, scope: scope, limit: limit, notice: location.notice)
+        let (result, bricks) = render(knowledge, query: query, scope: scope, limit: limit, notice: location.notice)
+        if !bricks.isEmpty, let store = context.spaceID.flatMap({ SpaceKnowledge.store(spaceID: $0, stateDirectory: context.stateDirectory) }) {
+            let (now, task) = (Date().timeIntervalSince1970, context.nonEmpty("NIRUX_WORKSPACE_ID"))
+            KnowledgeUse.append(bricks.map { KnowledgeUse(time: now, brick: $0, kind: .got, task: task, agent: name) }, in: store)
+        }
+        return result
     }
 
     private static func render(
         _ knowledge: ProjectMemory.Knowledge, query: String, scope: ProjectMemory.Scope?, limit: Int, notice: String?
-    ) -> NiruxMCPServer.ToolResult {
+    ) -> (result: NiruxMCPServer.ToolResult, bricks: [String]) {
         let matches = ProjectMemory.entries(in: knowledge, text: query, scope: scope).lazy
             .map { knowledge.entries[$0] }.filter { scope == nil || $0.scope == scope }
         let terms = query.split(whereSeparator: \.isWhitespace).map(String.init)
@@ -81,6 +83,7 @@ enum MemorySearchTool {
         }
         let cut = "Results truncated. Narrow the query or scope for more detail."
         var shown = 0
+        var bricks: [String] = []
         for entry in matches {
             guard shown < limit else { lines.append(cut); break }
             guard let row = excerpt(for: entry, in: knowledge, terms: terms) else { continue }
@@ -90,11 +93,12 @@ enum MemorySearchTool {
                   encoded.count <= maxResponseBytes - 128 else { lines.append(cut); break }
             lines.append(row)
             shown += 1
+            if case .brick(let id) = entry.source { bricks.append(id) }
         }
         if shown == 0 {
             lines.append(knowledge.entries.isEmpty ? "No project memory found for this space or repository." : "No matching project memory.")
         }
-        return .init(text: lines.joined(separator: "\n"), isError: false)
+        return (.init(text: lines.joined(separator: "\n"), isError: false), bricks)
     }
 
     private static func excerpt(
@@ -102,6 +106,7 @@ enum MemorySearchTool {
     ) -> String? {
         let source: String
         let text: String
+        var terms = terms
         switch entry.source {
         case .rule:
             guard let (ruleFile, rule) = knowledge.rule(of: entry) else { return nil }
@@ -115,12 +120,11 @@ enum MemorySearchTool {
             source = ProjectMemory.indexFileName + ":\(line.number)"
             text = "\(entry.title) — \(entry.detail). \(line.target) \(line.hook)"
         case .brick(let id):
-            // Only what agents may get now: a closed, expired or suspect brick isn't.
-            guard let bricks = knowledge.bricks, bricks.serves, bricks.status(of: id) == .open, let brick = bricks.loaded.bricks[id] else { return nil }
-            source = "brick \(id), " + brick.scope.paths.joined(separator: ", ")
-            text = "\(brick.sentence) (proof: \(brick.proofs.map(\.label).joined(separator: " · ")))"
-        case .proposal, .flag:
-            return nil
+            guard let brick = knowledge.bricks?.loaded.bricks[id] else { return nil }
+            source = (["brick \(id)"] + brick.scope.paths).joined(separator: ", ")
+            // From its start: a fact cut short says something else.
+            terms = []
+            text = "\(brick.sentence) (proof: \(brick.proofs.map(\.cited).joined(separator: " · ")))"
         }
         let excerpt = HistorySearch.excerpt(of: text, terms: terms) ?? "[Excerpt withheld.]"
         // It rests on a brick agents no longer get: said, so it isn't taken as is.

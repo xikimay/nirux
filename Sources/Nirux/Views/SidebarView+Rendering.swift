@@ -17,6 +17,7 @@ extension SidebarView {
             rebuildSkippedDuringDrag = true
             return
         }
+        defer { followScroll() }
         let disclosureHadFocus = finishedDisclosure != nil && window?.firstResponder === finishedDisclosure
         let closeHadFocus = finishedCloseButton != nil && window?.firstResponder === finishedCloseButton
         defer {
@@ -72,12 +73,15 @@ extension SidebarView {
         let inactiveInfos = displayedWorkspaceInfos.filter { $0.isInactive }
         let listedInactiveInfos = inactiveInfos.filter(listsWorkspace)
         let activeProfile = lastProfiles.first(where: { $0.isActive })
+        let hasProduct = onOpenProduct != nil && activeProfile != nil
+        let hasKnowledge = navigation.hasKnowledge && onOpenKnowledge != nil && activeProfile != nil
+        let navigators = [hasProduct, navigation.hasBoard, hasKnowledge].count(where: \.self)
         let catchUpHeight = catchUp.map { SidebarCatchUpCardRenderer.height(of: $0) + SidebarCatchUpCardRenderer.Metrics.gapBelow } ?? 0
         // At the width the clip shows for the list's height.
-        let fitted = contentScrollView.documentWidth(frameSize: bounds.size) { width in
+        let fitted = contentScrollView.documentWidth(frameSize: listFrame.size) { width in
             let archived = archivedListHeight(listedInactiveInfos, width: width)
             let height = expandedContentHeight(
-                hasPicker: activeProfile != nil,
+                navigators: navigators,
                 pinnedInfos: leadInfos + residentInfos,
                 sleeperCount: sleepers.count,
                 planned: planned,
@@ -100,18 +104,14 @@ extension SidebarView {
         let offered = reusableCards.count
         let onboardingCard = preparedOnboardingCard()
 
-        let docHeight = max(bounds.height, contentH)
+        let docHeight = max(listFrame.height, contentH)
         contentDocumentView.frame = NSRect(x: 0, y: 0, width: listWidth, height: docHeight)
 
         var yOffset = docHeight - SidebarExpandedMetrics.topPadding
-        if let activeProfile {
-            yOffset = buildSpacePicker(activeProfile, top: yOffset)
-            yOffset -= SidebarExpandedMetrics.pickerBottomGap
-        }
-        if onOpenProduct != nil, activeProfile != nil {
-            yOffset = buildProductRow(top: yOffset) - SidebarExpandedMetrics.pickerBottomGap
-        }
-        if navigation.hasBoard { yOffset = buildBoardRow(top: yOffset) - SidebarExpandedMetrics.pickerBottomGap }
+        if hasProduct { yOffset = buildProductRow(top: yOffset) }
+        if navigation.hasBoard { yOffset = buildBoardRow(top: yOffset) }
+        if hasKnowledge { yOffset = buildKnowledgeRow(top: yOffset) }
+        if navigators > 0 { yOffset -= SidebarExpandedMetrics.navigatorsBottomGap }
         if !leadInfos.isEmpty || !residentInfos.isEmpty || !sleepers.isEmpty {
             let viewsBefore = expandedViews.count
             let lead = buildPlanRows(planned.lead, yOffset: buildWorkspaceGroup(leadInfos, yOffset: yOffset, pane: ends))
@@ -286,12 +286,12 @@ extension SidebarView {
     }
 
     /// Everything the expanded sidebar stacks, so the document view holds
-    /// it all: the picker, the Tasks header and the cards (with the
-    /// checklist) from the top, the archived block from the bottom.
+    /// it all: Product, Board and Knowledge, the Tasks header and the cards
+    /// (with the checklist) from the top, the archived block from the bottom.
     /// `archivedHeight`: the archived list's (`archivedListHeight`), nil
     /// without an Archived row.
     private func expandedContentHeight(
-        hasPicker: Bool, pinnedInfos: [WorkspaceInfo], sleeperCount: Int,
+        navigators: Int, pinnedInfos: [WorkspaceInfo], sleeperCount: Int,
         planned: (plan: [PlanRow], tasks: [PlanRow], lead: [PlanRow], inFeature: Set<String>), finished: [PlanRow]?,
         archivedHeight: CGFloat?, onboardingHeight: CGFloat?, width: CGFloat
     ) -> CGFloat {
@@ -304,9 +304,7 @@ extension SidebarView {
                 - Metrics.workspaceGap + Metrics.leadGap
             if sleeperCount > 0 { height += Self.sleepersHeight(count: sleeperCount, width: width) + Metrics.workspaceGap }
         }
-        if hasPicker { height += Metrics.pickerHeight + Metrics.pickerBottomGap }
-        if onOpenProduct != nil, hasPicker { height += Metrics.navigatorRowHeight + Metrics.pickerBottomGap }
-        if navigation.hasBoard { height += Metrics.navigatorRowHeight + Metrics.pickerBottomGap }
+        if navigators > 0 { height += CGFloat(navigators) * Metrics.navigatorRowHeight + Metrics.navigatorsBottomGap }
         height += historyRowSpace
         if !doneYesterday.isEmpty {
             height += Metrics.navigatorRowHeight + Metrics.workspaceGap + planRowsHeight(completedRows, width: width)
@@ -346,11 +344,10 @@ extension SidebarView {
         hitAreas.removeAll()
         cardHoverViews.removeAll()
         menuBadgeViews.removeAll()
-        trailingLabels.removeAll()
+        rowHovers.removeAll()
         characterViews.removeAll()
         columnHoverViews.removeAll()
         approvalButtonViews.removeAll()
-        spacePickerHoverView = nil
         newTaskButton = nil
         planAddButton = nil
         archivedRowHoverView = nil
@@ -359,6 +356,7 @@ extension SidebarView {
         finishedCloseButton = nil
         productRowHoverView = nil
         boardRowHoverView = nil
+        knowledgeRowHoverView = nil
         historyRowHoverView = nil
         // The new rows' Archived count, if they have one.
         archivedCountLabel = nil
@@ -460,6 +458,54 @@ extension SidebarView {
         lastInfos.first(where: { $0.isActive })?.index ?? -1
     }
 
+    /// What stands over the rows follows them: the header's edge, the way back to the open row.
+    func followScroll() {
+        guard isExpanded else { return }
+        header.place(in: bounds, isOverRows: contentDocumentView.frame.maxY - contentScrollView.documentVisibleRect.maxY > 0.5)
+        let lost = isDraggingRow ? nil : lostRow
+        let covered = wayBackButton.isHidden ? nil : wayBackButton.frame
+        defer {
+            // A click meant for it must not land on an answer's button it covered.
+            if let covered, wayBackButton.isHidden || wayBackButton.frame != covered { restartApprovalArming() }
+        }
+        wayBackButton.isHidden = lost == nil
+        guard let lost else { return }
+        let title = "\(lost.isAbove ? "↑" : "↓")  \(lost.title)"
+        if wayBackButton.title != title {
+            wayBackButton.title = title
+            wayBackButton.toolTip = lost.title
+            wayBackButton.setAccessibilityLabel("Show the open task, \(lost.title)")
+        }
+        let gap = Theme.Space.sm, size = wayBackButton.intrinsicContentSize
+        let width = min(size.width, listWidth - 2 * (SidebarExpandedMetrics.workspaceInsetX + gap))
+        let list = listFrame
+        let y = lost.isAbove ? list.maxY - header.coveredHeight - gap - size.height : list.minY + gap
+        wayBackButton.frame = contentScrollView.convert(
+            NSRect(x: ((listWidth - width) / 2).rounded(), y: y, width: width, height: size.height), from: self
+        )
+    }
+
+    /// The open row, once less than a line of it shows.
+    private var lostRow: (title: String, isAbove: Bool)? {
+        guard let open = lastInfos.first(where: \.isActive), let frame = workspaceFrame(for: open.index) else { return nil }
+        let visible = visibleList
+        let shown = min(frame.maxY, visible.maxY) - max(frame.minY, visible.minY)
+        guard shown < min(frame.height, SidebarExpandedMetrics.compactRowHeight) else { return nil }
+        return (open.title, isAbove: frame.maxY > visible.maxY)
+    }
+
+    func revealActiveRow() {
+        guard let frame = workspaceFrame(for: activeWorkspaceIndex) else { return }
+        scrollToRow(frame)
+        followScroll()
+    }
+
+    func scrollToRow(_ frame: NSRect) {
+        let height = min(frame.height, visibleList.height)
+        let target = NSRect(x: frame.minX, y: frame.maxY - height, width: frame.width, height: height)
+        contentDocumentView.scrollToVisible(target)
+    }
+
     private func workspaceFrame(for index: Int) -> NSRect? {
         hitAreas.first { area in
             if case .workspace(let workspaceIndex) = area.region {
@@ -469,86 +515,7 @@ extension SidebarView {
         }?.frame
     }
 
-    // MARK: - Space picker
-
-    /// The active space's color, its name and a chevron: a click lists the
-    /// spaces (`spacePickerMenu`). A small amber dot before the chevron
-    /// says an agent waits on the user in another space, which the
-    /// sidebar doesn't show.
-    private func buildSpacePicker(_ profile: ProfileInfo, top: CGFloat) -> CGFloat {
-        typealias Metrics = SidebarExpandedMetrics
-        let frame = spacePickerFrame(top: top)
-        hitAreas.append(SidebarHitArea(frame: frame, region: .spacePicker))
-
-        spacePickerHoverView = addRowHover(frame: frame)
-
-        let dotSize = Metrics.pickerDotSize
-        let dot = SidebarBackgroundView(frame: NSRect(
-            x: Metrics.markCenterX - dotSize / 2, y: frame.midY - dotSize / 2, width: dotSize, height: dotSize
-        ))
-        dot.wantsLayer = true
-        dot.layer?.backgroundColor = Self.profileColor(hex: profile.colorHex).cgColor
-        dot.layer?.cornerRadius = dotSize / 2
-        addExpandedView(dot)
-
-        var maxX = frame.maxX - Metrics.cardPaddingX
-        let chevron = SidebarImageView(image: SidebarRenderer.symbol(
-            Theme.Symbol.spacePicker, color: Theme.Color.textSecondary, pointSize: 11
-        ))
-        chevron.frame = NSRect(x: maxX - 12, y: frame.midY - 7, width: 12, height: 14)
-        chevron.setAccessibilityElement(false)
-        addExpandedView(chevron)
-        maxX = chevron.frame.minX - Theme.Space.sm
-
-        let waitingElsewhere = spacesWaitingElsewhere
-        if !waitingElsewhere.isEmpty {
-            let amber = SidebarBackgroundView(frame: NSRect(x: maxX - 7, y: frame.midY - 3.5, width: 7, height: 7))
-            amber.wantsLayer = true
-            amber.layer?.backgroundColor = Theme.Color.waiting.cgColor
-            amber.layer?.cornerRadius = 3.5
-            addExpandedView(amber)
-            maxX = amber.frame.minX - Theme.Space.sm
-        }
-        let spentNote = profile.weekTokens.flatMap { weekTokens in
-            weekTokens > 0 ? "Spent over the last 7 days: \(UsageText.tokens(weekTokens)) tokens, \(UsageText.unitNote)" : nil
-        }
-        if let weekTokens = profile.weekTokens, spentNote != nil {
-            let spent = textLabel(UsageText.tokens(weekTokens), font: Theme.Font.captionDigits, color: Theme.Color.textTertiary)
-            spent.setAccessibilityElement(false)
-            let size = spent.fittingSize
-            spent.frame = NSRect(x: maxX - size.width, y: frame.midY - ceil(size.height) / 2, width: size.width, height: ceil(size.height))
-            addExpandedView(spent)
-            maxX = spent.frame.minX - Theme.Space.sm
-        }
-
-        let nameX = Metrics.textX
-        let name = textLabel(profile.name, font: Theme.Font.display, color: Theme.Color.textPrimary)
-        let nameHeight = ceil(name.fittingSize.height)
-        name.frame = NSRect(x: nameX, y: frame.midY - nameHeight / 2, width: max(0, maxX - nameX), height: nameHeight)
-        name.setAccessibilityElement(false)
-        addExpandedView(name)
-
-        // A pull-down: spaces and commands. VoiceOver reads "Space", the
-        // space's name, and the wait elsewhere the amber dot shows.
-        let button = SidebarSectionToggleView(frame: frame)
-        button.acceptsFirstClick = false
-        button.role = .menuButton
-        button.setAccessibilityLabel("Space")
-        var value = profile.name
-        if !waitingElsewhere.isEmpty {
-            let note = "An agent waits for you in \(ListFormatter.localizedString(byJoining: waitingElsewhere.map(\.name)))"
-            value += ". \(note)"
-            button.toolTip = note
-        }
-        if let spentNote {
-            value += ". \(spentNote)"
-            button.toolTip = [button.toolTip, spentNote].compactMap { $0 }.joined(separator: "\n")
-        }
-        button.setAccessibilityValue(value)
-        button.onPress = { [weak self] in self?.showSpacePicker() }
-        addExpandedView(button)
-        return frame.minY
-    }
+    // MARK: - Spaces
 
     /// The other spaces where an agent waits on the user: the sidebar
     /// lists only the active space's, so the picker marks them.
@@ -556,17 +523,8 @@ extension SidebarView {
         lastProfiles.filter { !$0.isActive && $0.attention == .waiting }
     }
 
-    /// The picker's row, as wide as the cards.
-    private func spacePickerFrame(top: CGFloat) -> NSRect {
-        let inset = SidebarExpandedMetrics.workspaceInsetX
-        return NSRect(
-            x: inset, y: top - SidebarExpandedMetrics.pickerHeight,
-            width: listWidth - inset * 2, height: SidebarExpandedMetrics.pickerHeight
-        )
-    }
-
     static func profileColor(hex: String) -> NSColor {
-        NSColor.niruxColor(hex: hex) ?? Theme.Color.accent
+        NSColor.niruxColor(hex: hex) ?? Theme.SidebarColor.accent
     }
 
     // MARK: - Tasks
@@ -576,8 +534,8 @@ extension SidebarView {
     private func buildSectionHeader(top: CGFloat) -> CGFloat {
         typealias Metrics = SidebarExpandedMetrics
         let rowY = top - Metrics.tasksHeaderHeight
-        let x = Metrics.workspaceInsetX + Metrics.cardPaddingX
-        let label = textLabel("Tasks", font: Theme.Font.captionEmphasized, color: Theme.Color.textTertiary)
+        let x = Metrics.markCenterX - Metrics.stateIconSize / 2 - Metrics.labelInset
+        let label = textLabel("Tasks", font: Theme.Font.captionEmphasized, color: Theme.SidebarColor.textTertiary)
         let labelHeight = ceil(label.fittingSize.height)
         label.frame = NSRect(x: x, y: rowY + (Metrics.tasksHeaderHeight - labelHeight) / 2, width: 120, height: labelHeight)
         label.setAccessibilityRole(.staticText)
@@ -588,7 +546,7 @@ extension SidebarView {
             x: listWidth - Metrics.workspaceInsetX - Metrics.cardPaddingX + (Theme.Space.xs + 2) - size,
             y: rowY + (Metrics.tasksHeaderHeight - size) / 2, width: size, height: size
         )
-        let button = SidebarBadgeView(text: "", textColor: Theme.Color.textSecondary, fillColor: .clear, font: Theme.Font.caption)
+        let button = SidebarBadgeView(text: "", textColor: Theme.SidebarColor.textSecondary, fillColor: .clear, font: Theme.Font.caption)
         button.symbolName = Theme.Symbol.add
         button.hoverTextColor = Theme.Color.textPrimary
         button.hoverFillColor = Theme.Color.fillPressed
@@ -700,7 +658,7 @@ extension SidebarView {
                            width: listWidth - 2 * Metrics.workspaceInsetX, height: Metrics.navigatorRowHeight)
         let title = "Done Yesterday · \(doneYesterday.count)"
         let row = buildNavigatorRow(title: title, symbol: showsDoneYesterday ? "chevron.down" : "chevron.right", frame: frame,
-                                    region: .doneYesterday, color: Theme.Color.textSecondary, label: title,
+                                    region: .doneYesterday, color: Theme.SidebarColor.textSecondary, label: title,
                                     press: { [weak self] in self?.toggleDoneYesterday() })
         row.control.setAccessibilityExpanded(showsDoneYesterday)
         return buildPlanRows(completedRows, yOffset: frame.minY - Metrics.workspaceGap).bottomY
@@ -721,7 +679,7 @@ extension SidebarView {
         let rowArea = hitAreas.count
         let row = buildNavigatorRow(
             title: title, symbol: showsFinished ? "chevron.down" : "chevron.right", frame: frame, region: .finishedToggle,
-            color: Theme.Color.textSecondary, label: title,
+            color: Theme.SidebarColor.textSecondary, label: title,
             tip: "Merged, closed, or its result sent, and quiet for a day. Organize › \(Self.keepInTasksTitle) takes one back.",
             trailing: Self.closeFinishedTitle, press: { [weak self] in self?.toggleFinished() }
         )
@@ -735,7 +693,7 @@ extension SidebarView {
             let button = FinishedCloseButton(title: Self.closeFinishedTitle, target: self, action: #selector(pressFinishedClose))
             button.isBordered = false
             button.font = close.font
-            button.contentTintColor = Theme.Color.textSecondary
+            button.contentTintColor = Theme.SidebarColor.textSecondary
             button.setAccessibilityLabel("Close finished tasks")
             button.frame = close.frame.insetBy(dx: -6, dy: -4)
             close.removeFromSuperview()
@@ -752,7 +710,7 @@ extension SidebarView {
     private func buildArchivedRow(count: Int, frame: NSRect) {
         let row = buildNavigatorRow(
             title: Self.archivedTitle, symbol: Theme.Symbol.inactiveWorkspaces, frame: frame, region: .archivedToggle,
-            color: Theme.Color.textSecondary, label: "\(Self.archivedTitle), \(count)", trailing: "\(count)",
+            color: Theme.SidebarColor.textSecondary, label: "\(Self.archivedTitle), \(count)", trailing: "\(count)",
             press: { [weak self] in self?.toggleInactiveSection() }
         )
         row.control.setAccessibilityExpanded(!isInactiveSectionCollapsed)
@@ -767,12 +725,35 @@ extension SidebarView {
     private func buildProductRow(top: CGFloat) -> CGFloat {
         typealias Metrics = SidebarExpandedMetrics
         let inset = Metrics.workspaceInsetX
-        let frame = NSRect(x: inset, y: top - Metrics.navigatorRowHeight, width: listWidth - inset * 2, height: Metrics.navigatorRowHeight)
+        var frame = NSRect(x: inset, y: top - Metrics.navigatorRowHeight, width: listWidth - inset * 2, height: Metrics.navigatorRowHeight)
+        if let badge = pullWarningButton(productWarnings) {
+            let width = min(max(0, frame.width / 2), ceil(badge.attributedTitle.size().width) + 18)
+            badge.frame = NSRect(x: frame.maxX - width, y: frame.midY - 11, width: width, height: 22)
+            addExpandedView(badge)
+            frame.size.width -= width + Theme.Space.xs
+        }
         productRowHoverView = buildNavigatorRow(
             title: "Product", symbol: "square.stack.3d.up", frame: frame, region: .product,
-            color: navigation.productShown ? Theme.Color.accent : Theme.Color.textSecondary,
+            color: navigation.productShown ? Theme.SidebarColor.accent : Theme.SidebarColor.textSecondary,
             label: navigation.productShown ? "Product, open" : "Product", tip: "Product (\(NiruxShortcuts.product.chord.display))",
             press: { [weak self] in self?.onOpenProduct?() }
+        ).hover
+        return frame.minY
+    }
+
+    /// Its count is what waits for the user there.
+    private func buildKnowledgeRow(top: CGFloat) -> CGFloat {
+        typealias Metrics = SidebarExpandedMetrics
+        let inset = Metrics.workspaceInsetX
+        let frame = NSRect(x: inset, y: top - Metrics.navigatorRowHeight, width: listWidth - inset * 2, height: Metrics.navigatorRowHeight)
+        let waiting = navigation.waitingBricks
+        let wait = waiting == 0 ? nil : waiting == 1 ? "a brick waits for you" : "\(waiting) bricks wait for you"
+        knowledgeRowHoverView = buildNavigatorRow(
+            title: Self.knowledgeTitle, symbol: Theme.Symbol.knowledge, frame: frame, region: .knowledge,
+            color: navigation.knowledgeShown ? Theme.SidebarColor.accent : Theme.SidebarColor.textSecondary,
+            label: [Self.knowledgeTitle, navigation.knowledgeShown ? "open" : nil, wait].compactMap(\.self).joined(separator: ", "),
+            tip: "What this space’s agents know (\(NiruxShortcuts.knowledge.chord.display))", trailing: waiting == 0 ? nil : "\(waiting)",
+            press: { [weak self] in self?.onOpenKnowledge?() }
         ).hover
         return frame.minY
     }
@@ -790,8 +771,8 @@ extension SidebarView {
         let available = navigation.boardAvailable
         boardRowHoverView = buildNavigatorRow(
             title: Self.boardTitle, symbol: Theme.Symbol.projectBoard, frame: frame, region: .board,
-            color: available ? (shown ? Theme.Color.textPrimary : Theme.Color.textSecondary) : Theme.Color.textDisabled,
-            iconColor: available && shown ? Theme.Color.accent : nil,
+            color: available ? (shown ? Theme.Color.textPrimary : Theme.SidebarColor.textSecondary) : Theme.Color.textDisabled,
+            iconColor: available && shown ? Theme.SidebarColor.accent : nil,
             label: shown ? "\(Self.boardTitle), open" : Self.boardTitle, tip: navigation.boardTip,
             press: available ? { [weak self] in self?.onOpenBoard?() } : nil
         ).hover
@@ -811,7 +792,7 @@ extension SidebarView {
         let frame = NSRect(x: inset, y: Metrics.bottomPadding, width: listWidth - inset * 2, height: Metrics.navigatorRowHeight)
         historyRowHoverView = buildNavigatorRow(
             title: Self.historyTitle, symbol: Theme.Symbol.sessionHistory, frame: frame, region: .history,
-            color: Theme.Color.textSecondary, label: Self.historyTitle, tip: "Session History",
+            color: Theme.SidebarColor.textSecondary, label: Self.historyTitle, tip: "Session History",
             press: { [weak self] in self?.onShowHistory?() }
         ).hover
     }
@@ -870,6 +851,7 @@ extension SidebarView {
     }
 
     static let boardTitle = "Board"
+    static let knowledgeTitle = "Knowledge"
     static let historyTitle = "History"
 
     // MARK: - Getting Started checklist
@@ -925,13 +907,13 @@ extension SidebarView {
         now.timeIntervalSince1970 - timestamp < 60 ? "now" : relativeAge(since: timestamp, now: now)
     }
 
-    /// Compact relative timestamp ("42s", "12m", "1h05", "3d"). Pure —
+    /// Compact relative timestamp ("42s", "12m", "5h", "3d"). Pure —
     /// nonisolated so tests (and any future non-view caller) can use it.
     nonisolated static func relativeAge(since timestamp: TimeInterval, now: Date = Date()) -> String {
         let seconds = max(0, Int(now.timeIntervalSince1970 - timestamp))
         if seconds < 60 { return "\(seconds)s" }
         if seconds < 3600 { return "\(seconds / 60)m" }
-        if seconds < 86400 { return "\(seconds / 3600)h\(String(format: "%02d", (seconds % 3600) / 60))" }
+        if seconds < 86400 { return "\(seconds / 3600)h" }
         return "\(seconds / 86400)d"
     }
 
@@ -963,6 +945,7 @@ extension SidebarView {
                 glassPlace: glassPlace,
                 now: now,
                 date: date,
+                onOpenPulls: { [weak self, id = workspace.id] in self?.openSessionPulls(id) },
                 onCheckStep: { [weak self] in self?.onCheckPlanLine?($0) }
             ).render()
             result.views.forEach(addExpandedView)
@@ -970,7 +953,7 @@ extension SidebarView {
         if let key { builtCards[workspace.id] = BuiltCard(key: key, top: yOffset, result: result) }
         hitAreas.append(contentsOf: result.hitAreas)
         cardHoverViews[workspace.index] = result.cardHoverView
-        trailingLabels[workspace.index] = result.trailingLabel
+        rowHovers[workspace.index] = result.hover
         characterViews[workspace.id] = result.character
         if let badge = result.menuBadge {
             menuBadgeViews[workspace.index] = badge
@@ -1053,7 +1036,7 @@ extension SidebarWorkspaceCardRenderResult {
             hitAreas: hitAreas.map { SidebarHitArea(frame: $0.frame.offsetBy(dx: 0, dy: dy), region: $0.region) },
             cardHoverView: cardHoverView,
             menuBadge: menuBadge,
-            trailingLabel: trailingLabel,
+            hover: hover,
             character: character,
             columnHoverViews: columnHoverViews,
             approvalButtons: approvalButtons

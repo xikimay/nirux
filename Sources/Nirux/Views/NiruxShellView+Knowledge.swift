@@ -4,7 +4,7 @@ import AppKit
 
 /// Each space's bricks rechecked where their base branch moved, every few
 /// minutes and once a day in full; the Lead's proposals checked and kept
-/// for the user; the user's decisions in Space Memory written. All writes
+/// for the user; the user's decisions in Knowledge written. All writes
 /// go through one queue, the bricks' files first, then their state, then
 /// what agents get.
 extension NiruxShellView {
@@ -30,9 +30,12 @@ extension NiruxShellView {
             let serves = SpaceDefaultsStore.defaults(forSpace: spaceID).servesKnowledge
             Self.knowledgeQueue.async {
                 let pass = SpaceKnowledge.recheck(spaceID: spaceID, serves: serves)
+                let waiting = SpaceKnowledge.waiting(spaceID: spaceID, serves: serves)
                 DispatchQueue.main.async { @MainActor [weak self] in
                     guard let self else { return }
                     knowledgeChecks.remove(spaceID)
+                    showWaitingBricks(waiting, inSpace: spaceID)
+                    readKnowledge(inSpace: spaceID)
                     if pass != SpaceKnowledge.Pass() {
                         NiruxDebugLog.log("Knowledge: \(spaceID) closed \(pass.closed), suspected \(pass.suspected), failing \(pass.failing)")
                         knowledgeChanged(inSpace: spaceID)
@@ -42,49 +45,133 @@ extension NiruxShellView {
         }
     }
 
-    /// Space Memory shows the space's bricks as they are now.
-    func knowledgeChanged(inSpace spaceID: String) {
+    /// Knowledge, if it shows that space, shows its bricks as they are now.
+    private func readKnowledge(inSpace spaceID: String, selecting id: String? = nil) {
+        guard let view = knowledgeView, view.space.id == spaceID else { return }
+        view.read(selecting: id)
+    }
+
+    /// Space Memory flags what rests on the space's bricks as they are now.
+    private func knowledgeChanged(inSpace spaceID: String) {
         guard let settings = spaceSettings, settings.spaceID == spaceID, projectMemoryPanel?.isBusy != true else { return }
         loadProjectMemoryTab(spaceID: spaceID)
     }
 
-    /// Runs `change` on the space's bricks on the knowledge queue, saves what
-    /// it leaves and serves it; `completion` gets why it failed, or nil.
+    // MARK: The user's decisions
+
+    /// What the user alone decides in Knowledge: no tool of an agent's reaches it.
+    enum BrickDecision: Sendable {
+        case validate, dismiss, reconfirm, retire, dismissFlag
+
+        var title: String {
+            switch self {
+            case .validate: "Validate"
+            case .dismiss, .dismissFlag: "Dismiss"
+            case .reconfirm: "Still True"
+            case .retire: "Retire Brick"
+            }
+        }
+
+        func done(_ title: String) -> String {
+            switch self {
+            case .validate: "Validated “\(title)”"
+            case .dismiss, .dismissFlag: "Dismissed “\(title)”"
+            case .reconfirm: "Confirmed “\(title)”"
+            case .retire: "Retired “\(title)”"
+            }
+        }
+    }
+
+    func decideBrick(
+        _ decision: BrickDecision, _ id: String, inSpace spaceID: String,
+        completion: @escaping @MainActor (Result<KnowledgeChange, any Error>) -> Void
+    ) {
+        changeKnowledge(inSpace: spaceID, { try Self.deciding(decision, id, in: $0, now: $1) }, completion: completion)
+    }
+
+    /// Takes `change`, about `id`, back.
+    func undoKnowledge(_ change: KnowledgeChange, of id: String, inSpace spaceID: String) {
+        changeKnowledge(inSpace: spaceID, { loaded, now in
+            guard let undone = loaded.undoing(change) else {
+                throw ProjectMemory.WriteError.failed("It changed since: there is nothing to undo.")
+            }
+            return SpaceKnowledge.checkingReopened(undone, since: loaded, now: now)
+        }, selecting: id)
+    }
+
+    /// A proposal is validated only on proofs that still hold.
+    nonisolated private static func deciding(
+        _ decision: BrickDecision, _ id: String, in loaded: KnowledgeStore.Loaded, now: TimeInterval
+    ) throws -> KnowledgeStore.Loaded {
+        var decided = loaded
+        let isDone: Bool
+        switch decision {
+        case .validate:
+            if let brick = loaded.pending.first(where: { $0.id == id })?.brick {
+                let refusal = loaded.refusal(of: brick, now: now, macOS: SpaceKnowledge.macOS, for: .validation)
+                if case .alreadyAbout(_, let sentence, _)? = refusal {
+                    throw ProjectMemory.WriteError.failed("“\(sentence)” stands on this subject already: retire it first, or dismiss this one.")
+                }
+                let anchor = SpaceKnowledge.anchor(key: brick.scope.anchor)
+                guard anchor != nil || brick.scope.isSpace else { throw ProjectMemory.WriteError.failed("Its repository is unknown.") }
+                if let problem = anchor.flatMap({ SpaceKnowledge.proofProblem(of: brick, anchor: $0, now: now) })
+                    ?? refusal.map(text(of:)) {
+                    throw ProjectMemory.WriteError.failed(problem)
+                }
+            }
+            isDone = decided.validate(id, now: now) != nil
+        case .dismiss: isDone = decided.dismiss(id, now: now)
+        case .reconfirm: isDone = decided.reconfirm(id, now: now, macOS: SpaceKnowledge.macOS)
+        case .retire: isDone = decided.close(id, because: "Retired by you.", now: now)
+        case .dismissFlag: isDone = decided.dismissFlag(id)
+        }
+        guard isDone else { throw ProjectMemory.WriteError.failed("It was decided meanwhile.") }
+        return decided
+    }
+
+    /// Saves what `change` makes of the space's bricks, on the knowledge
+    /// queue, serves it and shows it, `id` selected.
     func changeKnowledge(
         inSpace spaceID: String,
-        _ change: @escaping @Sendable (inout KnowledgeStore.Loaded, KnowledgeStore, TimeInterval) throws -> Void,
-        completion: @escaping @MainActor (String?) -> Void
+        _ change: @escaping @Sendable (KnowledgeStore.Loaded, TimeInterval) throws -> KnowledgeStore.Loaded,
+        selecting id: String? = nil, toastsFailure: Bool = true, completion: @escaping @MainActor (Result<KnowledgeChange, any Error>) -> Void = { _ in }
     ) {
         let serves = SpaceDefaultsStore.defaults(forSpace: spaceID).servesKnowledge
         Self.knowledgeQueue.async {
-            let failure: String?
-            if let store = SpaceKnowledge.store(spaceID: spaceID) {
-                var loaded = store.load()
-                let now = Date().timeIntervalSince1970
-                do {
-                    if let reason = loaded.readOnlyReason { throw ProjectMemory.WriteError.failed(reason) }
-                    try change(&loaded, store, now)
-                    try store.save(loaded.state, now: now)
-                    try SpaceKnowledge.serve(loaded, in: store, serves: serves, now: now)
-                    failure = nil
-                } catch {
-                    failure = error.localizedDescription
+            let result = Result {
+                guard let store = SpaceKnowledge.store(spaceID: spaceID) else {
+                    throw ProjectMemory.WriteError.failed("This space can’t keep bricks.")
                 }
-            } else {
-                failure = "This space can’t keep bricks."
+                let (before, now) = (store.load(), Date().timeIntervalSince1970)
+                if let reason = before.readOnlyReason { throw ProjectMemory.WriteError.failed(reason) }
+                let after = try change(before, now)
+                try store.save(after, since: before, now: now)
+                try SpaceKnowledge.serve(after, in: store, serves: serves, now: now)
+                return KnowledgeChange(from: before, to: after)
             }
-            DispatchQueue.main.async { @MainActor in completion(failure) }
+            let waiting = SpaceKnowledge.waiting(spaceID: spaceID, serves: serves)
+            DispatchQueue.main.async { @MainActor [weak self] in
+                self?.showWaitingBricks(waiting, inSpace: spaceID)
+                switch result {
+                case .success(let change): self?.dropKeptFacts(goneIn: change, ofSpace: spaceID)
+                case .failure(let error): if toastsFailure { self?.showToast(error.localizedDescription, tone: .error) }
+                }
+                completion(result)
+                // Closed and opened again meanwhile, the place is another view.
+                self?.readKnowledge(inSpace: spaceID, selecting: id)
+                self?.knowledgeChanged(inSpace: spaceID)
+            }
         }
     }
 
     // MARK: Codex, at its start
 
     /// Codex's instructions for a launch in `workspace`: in a space serving
-    /// bricks, a file of the task's own, the brief at once and the bricks
-    /// about its branch's changes written off the main thread as the column
-    /// starts (a launch line read first gets the brief alone); else the
-    /// brief file; nil when the user's Codex config sets its own. A resumed
-    /// thread holds what it got.
+    /// bricks, a file of the task's own, the brief and the space's facts at
+    /// once, the bricks about its branch's changes written off the main
+    /// thread as the column starts (a launch line read first goes without
+    /// them); else the brief file; nil when the user's Codex config sets its
+    /// own. A resumed thread holds what it got.
     func codexInstructionsFile(for workspace: WorkspaceState, launchDirectory: String, resumes: Bool) -> String? {
         let injection = spaceBriefInjection(for: workspace)
         guard !Self.codexConfigSetsDeveloperInstructions(launchDirectory: launchDirectory) else { return nil }
@@ -93,14 +180,10 @@ extension NiruxShellView {
               FileManager.default.fileExists(atPath: store.servedURL.path)
         else { return injection?.codexInstructionsFile }
         let file = SpaceKnowledge.codexFile(in: store, task: workspace.id)
-        let brief = injection == nil ? "" : SpaceKnowledge.codexBrief(in: store)
-        do {
-            try KnowledgeStore.writePrivately(Data(SpaceBrief.tomlBasicString(brief).utf8), to: file)
-        } catch {
-            return injection?.codexInstructionsFile
-        }
         let task = workspace.id
         let withBrief = injection != nil
+        guard (try? SpaceKnowledge.writeCodexFile(in: store, task: task, withBrief: withBrief, now: Date().timeIntervalSince1970)) != nil
+        else { return injection?.codexInstructionsFile }
         DispatchQueue.global(qos: .userInitiated).async {
             SpaceKnowledge.writeCodexInstructions(spaceID: spaceID, task: task, launchDirectory: launchDirectory, withBrief: withBrief)
         }
@@ -128,6 +211,7 @@ extension NiruxShellView {
         }
         let leadFolder = lead?.cwd
         let spaceID = space.id
+        let serves = SpaceDefaultsStore.defaults(forSpace: spaceID).servesKnowledge
         Self.knowledgeQueue.async {
             let read = remote.map { (remote: $0, context: BoardSections.readContext(anchors: anchors)) }
             // A space without anchors: the Lead's own repository.
@@ -167,15 +251,18 @@ extension NiruxShellView {
                 ))
                 do {
                     try store.save(loaded.state, now: now)
-                    reply = ("Proposed to the user as \(brick.id), about \(anchor.name): they validate or dismiss it in Space Settings › Memory "
-                        + "(What agents know). Say so in one line of your reply to them. Until it is validated, no agent gets it.", false)
+                    reply = ("Proposed to the user as \(brick.id), about \(anchor.name): they validate or dismiss it from Review on your row "
+                        + "in the sidebar, or in Knowledge (⌃⌘K). Say so in one line of your reply to them. "
+                        + "Until it is validated, no agent gets it.", false)
                 } catch {
                     reply = ("Nirux couldn’t save the proposal: \(error.localizedDescription)", true)
                 }
             }
+            let waiting = SpaceKnowledge.waiting(spaceID: spaceID, serves: serves)
             DispatchQueue.main.async { @MainActor [weak self] in
+                self?.showWaitingBricks(waiting, inSpace: spaceID)
                 answer(reply.0, reply.1)
-                if !reply.1 { self?.knowledgeChanged(inSpace: spaceID) }
+                if !reply.1 { self?.readKnowledge(inSpace: spaceID) }
             }
         }
     }
@@ -189,11 +276,19 @@ extension NiruxShellView {
             return "The user dismissed this brick on \(LearnedRules.dayText(Date(timeIntervalSince1970: at))): don’t propose it again."
         case .exists(let status):
             return status == .open ? "This brick stands already: agents get it." : "This brick is \(status.title): \(status.reason ?? "")"
+        case .takenBack: return "The user took back a fact this message asked for. Keep one only if they ask again."
         case .replacesUnknown(let id): return "No brick \(id) in this space to replace."
+        case .replacesClosed(let id, let newer):
+            return "\(id) no longer stands" + (newer.map { ": \($0) replaced it. Pass that one." } ?? ". Leave replaces out.")
+        case .alreadyAbout(let id, let sentence, let status):
+            guard status.isServed else {
+                return "\(id) says it already, but agents no longer get it: it is \(status.title). “\(sentence)” Pass replaces: \(id) to keep it anew."
+            }
+            return "\(id) stands on this subject already: “\(sentence)” Pass replaces: \(id) if the user says it changed, or name another subject."
         case .restsOnUnknown(let id): return "No brick \(id) in this space to rest on."
         case .restsOnNotServed(let id, let status): return "\(id) is \(status.title): a brick can rest only on bricks agents get."
-        case .tooManyPending: return "\(KnowledgeStore.maxPending) bricks wait for the user already: propose this one once they decide."
-        case .full: return "This space has \(KnowledgeStore.maxBricks) bricks: replace one (replaces) or let the user close one first."
+        case .tooManyPending: return "Enough bricks wait for the user already: propose this one once they decide."
+        case .full: return "This space has \(KnowledgeStore.maxBricks) bricks: replace one (replaces), or the user retires one first."
         case .readOnly(let reason): return reason
         }
     }

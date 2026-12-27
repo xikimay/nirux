@@ -55,11 +55,12 @@ struct KeychainSecrets: Sendable {
         guard status == errSecSuccess || status == errSecItemNotFound else { throw Failure(status: status) }
     }
 
-    func save(_ secret: Data, for account: String, named name: String, tag: String? = nil) throws {
+    func save(_ secret: Data, for account: String, named name: String, tag: String? = nil, thisDeviceOnly: Bool = false) throws {
         var secret: [String: Any] = [kSecValueData as String: secret]
         secret[kSecAttrGeneric as String] = tag.map { Data($0.utf8) }
         var status = SecItemUpdate(item(account) as CFDictionary, secret as CFDictionary)
         if status == errSecItemNotFound {
+            if thisDeviceOnly { secret[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly }
             let named: [String: Any] = [kSecAttrLabel as String: "\(label) (\(name))"]
             status = SecItemAdd(item(account).merging(secret) { $1 }.merging(named) { $1 } as CFDictionary, nil)
         }

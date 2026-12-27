@@ -12,7 +12,6 @@ struct ColumnInfo: Hashable {
     let agentStatus: AgentStatus
     let isEditor: Bool
     let editorFileName: String?
-    var isPlanning = false
     var isProjectBoard = false
     var isBranchReview = false
     /// Active editor tab has unsaved changes — rendered as a dirty dot
@@ -61,6 +60,8 @@ struct ColumnInfo: Hashable {
     var isLeadTerminal = false
     /// Its Claude session at rest costs to go on with: Compact / Fresh start.
     var contextOffer: ContextOffer?
+    /// Its session's agents, the main one first; empty when that one is alone.
+    var agents: [SidebarAgent] = []
 
     /// At its prompt, asking nothing: no turn, dialog, permission prompt,
     /// question or failed turn.
@@ -93,7 +94,6 @@ struct ColumnInfo: Hashable {
             && lhs.agentStatus == rhs.agentStatus
             && lhs.isEditor == rhs.isEditor
             && lhs.editorFileName == rhs.editorFileName
-            && lhs.isPlanning == rhs.isPlanning
             && lhs.isProjectBoard == rhs.isProjectBoard
             && lhs.isBranchReview == rhs.isBranchReview
             && lhs.editorIsDirty == rhs.editorIsDirty
@@ -112,6 +112,7 @@ struct ColumnInfo: Hashable {
             && lhs.waitingMessages == rhs.waitingMessages
             && lhs.isLeadTerminal == rhs.isLeadTerminal
             && lhs.contextOffer == rhs.contextOffer
+            && lhs.agents == rhs.agents
     }
 
     func hash(into hasher: inout Hasher) {
@@ -125,7 +126,6 @@ struct ColumnInfo: Hashable {
         hasher.combine(agentStatus)
         hasher.combine(isEditor)
         hasher.combine(editorFileName)
-        hasher.combine(isPlanning)
         hasher.combine(isProjectBoard)
         hasher.combine(isBranchReview)
         hasher.combine(editorIsDirty)
@@ -144,6 +144,28 @@ struct ColumnInfo: Hashable {
         hasher.combine(waitingMessages)
         hasher.combine(isLeadTerminal)
         hasher.combine(contextOffer)
+        hasher.combine(agents)
+    }
+}
+
+/// One of the agents a column's session runs, on its row.
+struct SidebarAgent: Hashable {
+    enum State: String { case working = "working", needsYou = "needs you", atRest = "at rest" }
+
+    let name: String
+    /// Its type, where its name doesn't say it.
+    var type: String?
+    let state: State
+
+    /// Empty for a session that started no other agent.
+    static func session(started: [SessionAgent], waiting: Set<String?>, main: State) -> [SidebarAgent] {
+        guard !started.isEmpty else { return [] }
+        return [SidebarAgent(name: "Main agent", state: waiting.contains(nil) ? .needsYou : main)] + started.map { agent in
+            SidebarAgent(
+                name: agent.name ?? agent.type ?? "Subagent", type: agent.name == nil ? nil : agent.type,
+                state: waiting.contains(agent.id) ? .needsYou : .working
+            )
+        }
     }
 }
 
@@ -254,11 +276,7 @@ struct SidebarMissionQuestion: Hashable {
         }
     }
 
-    /// What its task's row says once it waits on the user: the question
-    /// itself, on the status line and on the card's.
-    var needsYouLine: String { "Needs you · \(needsYouDetail)" }
-
-    /// The question, cleaned, on that line.
+    /// The question, cleaned, where one line says it.
     var needsYouDetail: String { AgentText.clean(text, maxLength: 300) ?? "a question" }
 
     /// The popover's line under the question.
@@ -365,14 +383,14 @@ struct SidebarLast: Hashable {
     let isNew: Bool
 }
 
-/// What a kept agent's due wake waits for the user to press, under its row.
+/// What a kept agent's due wake waits for the user to press.
 enum SidebarWakeOffer: Hashable {
     /// Held past the day's own (`AgentWake.dailyCap`).
     case pastDailyCap
     /// Its terminal is at the user's shell, or runs a program of theirs.
     case closed(AgentWake.CLI)
 
-    /// Nil: nothing of its own to press (over budget, its budget's Continue is under the row).
+    /// Nil: nothing of its own to press (over budget, the row offers its budget's Continue).
     init?(_ state: AgentWake.State) {
         switch state {
         case .held(.dailyCap): self = .pastDailyCap
@@ -382,13 +400,6 @@ enum SidebarWakeOffer: Hashable {
     }
 
     @MainActor var button: String { self == .pastDailyCap ? "Continue" : NiruxShellView.wakeNowTitle }
-    func accessibilityLabel(of title: String) -> String { self == .pastDailyCap ? "Continue: wake \(title) now" : "Wake \(title) now" }
-    var caption: String {
-        switch self {
-        case .pastDailyCap: "Waits for midnight"
-        case .closed(let cli): "Starts \(cli.name) in its terminal"
-        }
-    }
     var toolTip: String {
         switch self {
         case .pastDailyCap:
@@ -498,14 +509,18 @@ struct WorkspaceInfo: Hashable {
     /// The last turn end's line alone (`WorkspaceState.turnStatusLine`):
     /// what a finished turn says beside its check.
     var turnStatusLine: String?
-    /// The Lead's row: how many rules it proposed wait for the user.
     var leadLaunchIssue: LeadLaunchIssue?
     var offersAntigravityRelaunch = false
-    var ruleProposalCount = 0
+    /// The Lead's row: what waits there for the user.
+    var leadReview = LeadReview()
     /// The Lead's row: its space's last daily pass, for a day after it.
     var dailyPassNote: String?
+    /// What its agent just kept at the user's request.
+    var kept: SidebarKeptFact?
     /// Its pull request's automatic follow-up, when the row says it.
     var followUp: SidebarFollowUp?
+    /// The pull request whose checks one of its agents waits for (`ChecksAsk`).
+    var awaitedChecks: Int?
     /// The Lead's messages it holds until other tasks' pull requests merge.
     var heldMessages: SidebarHeldMessages?
     var waitingTask: MergeWait.WaitingState?
@@ -541,8 +556,6 @@ struct WorkspaceInfo: Hashable {
     var runsAProgram: Bool {
         columns.contains { column in column.agentLabel == nil && column.processName.map { !Shell.isShell($0) } == true }
     }
-    /// One line in the day plan's list: set where the list is built (SidebarView+Plan), when it fits (`fitsOnOneLine`).
-    var showsPlanLine = false
     /// In no feature of a day plan that has some (SidebarView+Plan): on screen, its card offers Move to….
     var offersFeatures = false
     /// Its steps in the day plan, in order.
@@ -616,8 +629,6 @@ struct SidebarHitArea {
 }
 
 enum SidebarHitRegion {
-    /// The space picker at the top: its menu switches spaces.
-    case spacePicker
     /// The "+" of the Tasks header.
     case newTask
     /// The "+" of the Plan header: a to-do or a feature.
@@ -626,6 +637,7 @@ enum SidebarHitRegion {
     case archivedToggle
     case product
     case board
+    case knowledge
     /// The History row, at the bottom: Session History.
     case history
     /// A day plan feature's row: folds and unfolds its lines.
@@ -658,32 +670,15 @@ enum SidebarHitRegion {
     case permissionDecision(
         workspaceIndex: Int, columnIndex: Int, requestID: String, behavior: PermissionApproval.Behavior
     )
-    /// Resume under a column whose turn failed on an API error.
-    case agentResume(workspaceIndex: Int, columnIndex: Int, failedAt: TimeInterval)
-    /// Interrupt under a column whose turn went silent.
-    case agentInterrupt(workspaceIndex: Int, columnIndex: Int, since: TimeInterval)
-    /// Compact or Fresh start under a Claude column whose context costs.
-    case contextOffer(workspaceIndex: Int, columnIndex: Int, offer: ContextOffer, choice: ContextOffer.Choice)
-    /// Continue, Fresh start or Close… under a task past its budget.
-    case budgetChoice(workspaceIndex: Int, offer: SidebarBudgetOffer, choice: BudgetChoice)
-    /// Resume Here (or Retry…) under a task Nirux Cloud holds.
-    case cloudAction(workspaceIndex: Int, offer: SidebarCloudOffer)
-    /// Continue or Wake Now under a kept agent whose due wake waits for the user (`SidebarWakeOffer`).
-    case wakeOffer(workspaceIndex: Int, workspaceID: String)
-    /// Continue with the other agent, or Cancel, at a plan limit (`SidebarHandoffOffer`).
-    case handoffOffer(workspaceIndex: Int, offer: SidebarHandoffOffer)
+    /// The button at the right of a row's sentence: `action`, or the menu of all the row offers.
+    case offer(workspaceIndex: Int, workspaceID: String, action: SidebarRowAction?)
     /// Not Now or Allow on a kept agent's first question to another (`SidebarTalkConsent`).
     case talkChoice(workspaceIndex: Int, questionID: String, allows: Bool)
-    /// Type it now on the row of Mission messages waiting for a `claude`
-    /// with no prompt yet, since the oldest was sent.
-    case missionTypeNow(workspaceIndex: Int, columnIndex: Int, since: TimeInterval)
-    /// Resume on the row of a restored agent that hasn't resumed yet.
-    case deferredAgentResume(workspaceIndex: Int, columnIndex: Int, columnID: UUID)
     /// Yes, No or Reply… under the question a Claude turn ended on.
     case turnAnswer(workspaceIndex: Int, columnIndex: Int, question: SidebarTurnQuestion, answer: SidebarTurnAnswer)
     /// Reply… or Accept under a Mission question's recommendation.
     case missionAnswer(workspaceIndex: Int, columnIndex: Int, questionID: String, accepts: Bool)
-    /// The rest of an Allow / Deny or Resume block: clicks there do nothing
+    /// The rest of an Allow / Deny block: clicks there do nothing
     /// (a press meant for a button that just moved must not reach the card
     /// below).
     case actionBlock(workspaceIndex: Int)
@@ -754,7 +749,6 @@ enum WorkspaceSidebarAction {
 /// Hover highlight target in the sidebar. Links have their own dedicated
 /// hover treatment; this covers the rest.
 enum SidebarHoverTarget: Hashable {
-    case spacePicker
     /// A feature's row: its "+" shows, lit with the pointer on it.
     case feature(String, onPlus: Bool)
     case newTask
@@ -764,6 +758,7 @@ enum SidebarHoverTarget: Hashable {
     case finishedClose
     case product
     case board
+    case knowledge
     case history
     case workspaceCard(Int)
     case menuBadge(Int)
@@ -774,7 +769,7 @@ enum SidebarHoverTarget: Hashable {
     /// whole card lit. Nil for targets outside the workspace list.
     var workspaceIndex: Int? {
         switch self {
-        case .spacePicker, .feature, .newTask, .planAdd, .archivedToggle, .finishedToggle, .finishedClose, .product, .board, .history: return nil
+        case .feature, .newTask, .planAdd, .archivedToggle, .finishedToggle, .finishedClose, .product, .board, .knowledge, .history: return nil
         case .workspaceCard(let index), .menuBadge(let index): return index
         case .columnRow(let workspaceIndex, _), .approvalButton(let workspaceIndex, _): return workspaceIndex
         }
@@ -785,57 +780,14 @@ enum SidebarHoverTarget: Hashable {
         "\(requestID)|\(behavior.rawValue)"
     }
 
-    /// Key of a Resume button's view, among the approval buttons (hover and
-    /// click arming treat them alike). The failure is part of it: a button
-    /// for another failure at the same place arms again.
-    static func resumeButtonKey(workspaceIndex: Int, columnIndex: Int, failedAt: TimeInterval) -> String {
-        "resume|\(workspaceIndex)|\(columnIndex)|\(failedAt)"
-    }
-
-    /// Key of an Interrupt button's view, as Resume's: another silence at
-    /// the same place arms again.
-    static func interruptButtonKey(workspaceIndex: Int, columnIndex: Int, since: TimeInterval) -> String {
-        "interrupt|\(workspaceIndex)|\(columnIndex)|\(since)"
-    }
-
-    /// Key of a Compact / Fresh start button's view, as Interrupt's: a
-    /// later response at the same place arms again.
-    static func contextOfferButtonKey(workspaceIndex: Int, columnIndex: Int, offer: ContextOffer, choice: ContextOffer.Choice) -> String {
-        "context-offer|\(workspaceIndex)|\(columnIndex)|\(offer.lastResponseAt)|\(choice.rawValue)"
-    }
-
-    /// Key of a Nirux Cloud button: its task and action, wherever its row
-    /// moves; another action (Retry after Resume Here) arms again.
-    static func cloudButtonKey(offer: SidebarCloudOffer) -> String {
-        "cloud|\(offer.workspaceID)|\(offer.action)"
+    /// Key of what a row offers: its task and action, wherever its row moves. Another action at that place arms again.
+    static func offerButtonKey(workspaceID: String, action: SidebarRowAction?) -> String {
+        "offer|\(workspaceID)|\(action.map { "\($0)" } ?? "choose")"
     }
 
     /// Key of Not Now or Allow on a question's card: its question, wherever its row moves.
     static func talkChoiceButtonKey(questionID: String, allows: Bool) -> String {
         "talk|\(questionID)|\(allows ? "allow" : "not-now")"
-    }
-
-    /// Key of a due wake's button (`SidebarWakeOffer`): its task, wherever its row moves.
-    static func wakeOfferButtonKey(workspaceID: String) -> String {
-        "wake-offer|\(workspaceID)"
-    }
-
-    /// Key of a handoff's button: its task and what it does, whatever the
-    /// estimate beside it becomes.
-    static func handoffButtonKey(offer: SidebarHandoffOffer) -> String {
-        "handoff|\(offer.workspaceID)|\(offer.handoff.to.rawValue)|\(offer.step)"
-    }
-
-    /// Key of a budget choice's button: its task and budget, wherever its
-    /// row moves; another task's at that place arms again.
-    static func budgetChoiceButtonKey(offer: SidebarBudgetOffer, choice: BudgetChoice) -> String {
-        "budget|\(offer.workspaceID)|\(offer.budget)|\(choice.rawValue)"
-    }
-
-    /// Key of a Type it now button's view, as Interrupt's: other messages at
-    /// the same place arm again.
-    static func typeNowButtonKey(workspaceIndex: Int, columnIndex: Int, since: TimeInterval) -> String {
-        "type-now|\(workspaceIndex)|\(columnIndex)|\(since)"
     }
 
     /// Key of a Yes / No / Reply… button, among the approval buttons: its
@@ -849,12 +801,6 @@ enum SidebarHoverTarget: Hashable {
     /// wherever the card moves.
     static func missionAnswerButtonKey(questionID: String, accepts: Bool) -> String {
         "mission-answer|\(questionID)|\(accepts ? "accept" : "reply")"
-    }
-
-    /// Key of a not-resumed agent's Resume button: its column, wherever
-    /// the row moves.
-    static func deferredResumeButtonKey(columnID: UUID) -> String {
-        "deferred-resume|\(columnID.uuidString)"
     }
 }
 
@@ -892,12 +838,16 @@ enum SidebarTurnAnswer: String, Hashable {
 /// 3.4b): the Board row reads open while the space's Board column shows on
 /// screen; it can't be pressed while no task is open (the Board opens
 /// beside one). Board and History show once they have something
-/// (`NiruxShellView.showsBoard`, `hasSessionHistory`).
+/// (`NiruxShellView.showsBoard`, `showsKnowledge`, `hasSessionHistory`).
 struct SidebarNavigation: Hashable {
     var productShown = false
+    var knowledgeShown = false
+    /// Bricks waiting for the user in Knowledge.
+    var waitingBricks = 0
     var boardShown = false
     var boardAvailable = true
     var hasBoard = true
+    var hasKnowledge = true
     var hasHistory = true
 
     /// The Board's tooltip, on the row and on the folded rail's button.
@@ -943,22 +893,4 @@ struct SidebarCloudLine: Hashable {
 
     /// "On Nirux Cloud · working".
     var text: String { [headline, detail].compactMap { $0 }.joined(separator: " · ") }
-}
-
-/// The button under the row of a task Nirux Cloud holds (`SidebarCardAction.cloud`).
-struct SidebarCloudOffer: Hashable {
-    let workspaceID: String
-    /// Resume Here, Retry, Recheck, Restart Claude.
-    let action: String
-    /// "on nirux.example.com", beside it.
-    let place: String
-}
-
-/// A task past its space's budget, as its card offers it
-/// (`SidebarCardAction.budget`).
-struct SidebarBudgetOffer: Hashable {
-    let workspaceID: String
-    let budget: Int
-    /// Fresh start only at rest: it ends the worker's shell.
-    let choices: [BudgetChoice]
 }

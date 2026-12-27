@@ -13,13 +13,16 @@ final class PhoneTaskListTests: XCTestCase {
         NoteFiles(root: root, defaults: UserDefaults(suiteName: root.lastPathComponent)!, protection: [])
     }
 
-    func list(device: String = "one", host: String = "example.invalid", storage: NoteFiles? = nil, gone: @escaping (String?) -> Void = { _ in }) throws -> TaskList {
+    func list(
+        device: String = "one", host: String = "example.invalid", storage: NoteFiles? = nil,
+        key: P256.Signing.PrivateKey = .init(), gone: @escaping (String?) -> Void = { _ in }
+    ) throws -> TaskList {
         let phone = NiruxCloud.PairedPhone(.init(
             server: URL(string: "https://\(host)")!, device: device, secret: "unused",
             token: .init(clientID: "test", clientSecret: "test")
         ))
         let token = try JSONDecoder().decode(NiruxCloud.DeviceToken.self, from: Data(#"{"token":"test","expiresAt":"2099-12-10T11:00:00.000Z"}"#.utf8))
-        let link = PhoneLink(phone, key: P256.Signing.PrivateKey(), token: token, transport: { [server] in try await server.answer($0) })
+        let link = PhoneLink(phone, key: key, token: token, transport: { [server] in try await server.answer($0) })
         let list = TaskList(link: link, gone: gone)
         list.notes.restore(phone, in: storage ?? files())
         return list
@@ -175,6 +178,51 @@ final class PhoneTaskListTests: XCTestCase {
         XCTAssertTrue(list.cards.isEmpty)
         XCTAssertTrue(list.home(.all, matching: "Renamed").isEmpty)
         XCTAssertEqual(list.home(.all, matching: "").agents.count, 4)
+    }
+
+    func testAnAwayMacKeepsItsAgentsAndTheirThreads() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let list = try list()
+        let seen = #""away":true,"seenAt":"2026-12-23T13:00:00.000Z","source":"#
+        func away(_ card: String) -> String { card.replacingOccurrences(of: #""source":"#, with: seen) }
+        let address = #""directMessagesV1":{"target":"\#(UUID())","mode":"send","seenAt":"2026-12-19T13:00:00.000Z"},"role""#
+        let rows = ["one", "two", "off"].map {
+            row($0, space: "s", order: 0, status: $0 == "off" ? "stopped" : "working", role: #"{"kind":"agent"}"#)
+                .replacingOccurrences(of: #""role""#, with: address)
+        }
+        let agents = [card("w1", cli: "codex", task: "one"), card("w2", cli: "codex", task: "two"), card("w3", cli: "codex", task: "off"),
+                      card("w4", cli: "agy", status: "needs-you"), card("w5", cli: "agy", status: "stopped")]
+        await server.serve(["one": Self.questionJournal])
+        await server.list(.presence(rows, agents.map(away)))
+        await list.load()
+        func states() -> [String: TaskList.Activity] {
+            Dictionary(uniqueKeysWithValues: list.home(.all, matching: "").agents.map { ($0.title, list.activity($0)) })
+        }
+        XCTAssertEqual(states(), ["w1": .asking, "w2": .away, "w3": .stopped, "w4": .away, "w5": .stopped], "a question still takes its answer")
+        XCTAssertFalse(list.incomplete)
+        await server.list(.presence(rows, [away(agents[0])] + agents.dropFirst()))
+        await list.load()
+        XCTAssertEqual(states(), ["w1": .asking, "w2": .working, "w3": .stopped, "w4": .asking, "w5": .stopped], "another Mac is heard")
+        XCTAssertNil(list.silence)
+    }
+
+    func testASessionAtWorkOnAMacNotHeardIsNotWorking() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let list = try list()
+        let heard = Date.now.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        func session(_ id: String, _ status: String, seenAt: String) -> String {
+            #"""
+            {"id":"\#(id)","title":"\#(id)","owner":"mac","wanted":"mac","agent":"codex","status":"\#(status)",
+            "directMessagesV1":{"target":"\#(UUID())","mode":"send","seenAt":"\#(seenAt)"}}
+            """#
+        }
+        let old = "2026-12-19T13:00:00.000Z"
+        await server.list(.rows([
+            session("heard", "working", seenAt: heard), session("lost", "working", seenAt: old), session("idle", "idle", seenAt: old)
+        ]))
+        await list.load()
+        let states = Dictionary(uniqueKeysWithValues: list.tasks.map { ($0.id, list.activity($0)) })
+        XCTAssertEqual(states, ["heard": .working, "lost": .away, "idle": .idle])
     }
 
     func testLeadMakesSixWithoutGivingThePhoneAnotherTask() async throws {
@@ -691,6 +739,30 @@ final class PhoneTaskListTests: XCTestCase {
         XCTAssertEqual(list.notes.value.text("a", wait: "q"), "Mat")
         let calls = await server.commands
         XCTAssertEqual(calls, 0)
+    }
+
+    func testNothingIsSentOnceTheSessionIsAskedBackOrStopped() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let list = try list()
+        defer { list.notes.finishSaving() }
+        func row(_ wanted: String, _ status: String) -> String {
+            #"{"id":"b","title":"b","owner":"cloud","wanted":"\#(wanted)","agent":"claude","status":"\#(status)"}"#
+        }
+        await server.list(.rows([row("cloud", "idle")]))
+        await server.serve(["b": #"[{"seq":1,"type":"message","data":{"from":"agent","text":"Quel papier ?"}},{"seq":2,"type":"wait.opened","data":{"wait":"q"}}]"#])
+        await list.load()
+        let task = try XCTUnwrap(list.tasks.first)
+        let question = try XCTUnwrap(list.waits(task).first)
+        for (wanted, status, closing) in [("mac", "idle", ThreadState.Closing.goingBack), ("cloud", "stopped", .over)] {
+            await server.list(.rows([row(wanted, status)]))
+            await list.load()
+            for target: TaskList.ReplyTarget in [.message, .wait(question)] {
+                let failure = await list.reply("Mat", pictures: [], to: task, target: target) { [question] }
+                XCTAssertEqual(failure, closing.reason)
+            }
+        }
+        let sent = await server.commands
+        XCTAssertEqual(sent, 0)
     }
 
     func testOpenSheetOnlyEnablesTheOriginalReadableQuestion() async throws {
@@ -1431,7 +1503,7 @@ actor TaskServer {
             if listing == .partial { return response(#"{"tasks":[],"agents":[],"complete":false}"#) }
             if listing == .offline { throw URLError(.notConnectedToInternet) }
             if case .presence(let tasks, let agents) = listing {
-                XCTAssertEqual(url.query, "presence=1")
+                XCTAssertEqual(url.query, "presence=1&away=1")
                 return response(#"{"tasks":[\#(tasks.joined(separator: ","))],"agents":[\#(agents.joined(separator: ","))]}"#)
             }
             if case .rows(let rows) = listing { return response("[" + rows.joined(separator: ",") + "]") }

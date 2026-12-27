@@ -469,7 +469,7 @@ final class AgentCirclingTests: XCTestCase {
             return try XCTUnwrap(result.views.compactMap { $0 as? NSTextField }.first { $0.stringValue == hint.statusText })
         }
         let label = try line(hint)
-        XCTAssertEqual(label.attributedStringValue.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor, Theme.Color.textSecondary)
+        XCTAssertEqual(label.attributedStringValue.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor, Theme.SidebarColor.textSecondary)
         XCTAssertEqual(label.toolTip, "\(hint.statusText)\nIn this turn, swift build failed 5 times in a row. The agent goes on: Nirux only tells you.")
         // In a sub-task's narrower row too, as its cell draws it.
         let shown: [AgentCirclingHint] = [

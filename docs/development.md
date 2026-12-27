@@ -32,6 +32,8 @@ A pull request runs `test (selected)`, whether draft or ready: it lands in a mer
 
 Each Tests run asks GitHub for one Mac. The checks that don’t need the app’s build run first in that job, whatever its name: `scripts/test-core.sh`, `scripts/check-core-boundary.sh`, the scripts’ own tests, `scripts/check-implicit-state.sh`, then `scripts/build-ios.sh` when the iPhone app or `NiruxCore` changed. The first that fails ends the job before the suite. A train’s `test` then takes 20 to 28 minutes, plus the wait for a Mac: the checks timeout in the Board Settings has to cover both.
 
+GitHub often has no Mac to lend, and cancels the job after about 15 minutes. The [Rerun without a runner](../.github/workflows/rerun-no-runner.yml) workflow then runs Tests or Flake gate again by itself, five times at most, while the pull request is open at that commit and no train tests it: don’t rerun it by hand. The merge queue does the same for its trains.
+
 Among pull requests, only a train packages the app, when it changes how the app is built, bundled or launched: ad-hoc signed, with the terminal runtime and launch checks the nightly runs on main. To package another branch, run `gh workflow run package.yml --ref <branch>`.
 
 The longest classes start first, in the order `scripts/test-class-times.txt` gives. When classes have grown or new long ones came in, `scripts/test-class-times.sh` rewrites it from main's last green nightly runs.
@@ -56,6 +58,10 @@ NIRUX_HISTORY_BENCH=1 NIRUX_PERF_BENCH=1 swift test -c release \
 ```
 
 Give a changed workload a new name to keep comparisons meaningful.
+
+## Looking for what slows agent sessions down
+
+`scripts/session-friction.sh [yyyy-mm-dd] [space folder]` reads a day's transcripts of a Nirux space (Claude Code and Codex, sub-agents included) and prints what took the time and the tokens: slow commands, the same command run again, failures, large outputs, compactions, answers cut short, the Mac's sleep. It only reads, and asks no model. The `session-friction` skill (`.claude/skills/`) checks the costliest causes and proposes fixes.
 
 ## NiruxCore
 

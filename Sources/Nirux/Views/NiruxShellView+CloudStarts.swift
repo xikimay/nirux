@@ -56,7 +56,10 @@ extension NiruxShellView {
         let center = cloudJournalCenter
         guard let secret = try? center.presence[server]?.leadSecret() else { return }
         starts.sync(client, secret: secret, now: now, retry: center.retryDelay, shell: CloudStarts.Shell(
-            offer: { [weak self] in self?.cloudStartOffer(on: server) ?? .init(name: "Mac", spaces: nil) },
+            offer: { [weak self] in
+                self?.readStartRepositories(on: server, now: now)
+                return self?.cloudStartOffer(on: server) ?? .init(name: "Mac", spaces: nil)
+            },
             opened: { [weak self] id in self?.workspaces.contains { $0.id == id.uuidString } == true },
             start: { [weak self] in await self?.startFromPhone($0, on: server) ?? .uncertain },
             synced: { [weak self] error in
@@ -96,14 +99,34 @@ extension NiruxShellView {
     }
 
     func cloudStartOffer(on server: URL) -> NiruxCloud.StartOffer {
-        let center = cloudJournalCenter
         let mac = NiruxCloud.plain(sideEffects.computerName(), to: 100)
-        let spaces = profiles.filter { center.showsAllSpaces || cloudSharing(inSpace: $0.id).tasks == true }
-        return .init(name: mac.isEmpty ? "Mac" : mac, spaces: center.startsServer == server && center.server?.url == server ? Array(spaces.compactMap(startSpace).prefix(200)) : nil)
+        let spaces = startSpaces(on: server)?.compactMap { startSpace($0, on: server) }
+        return .init(name: mac.isEmpty ? "Mac" : mac, spaces: spaces.map { Array($0.prefix(200)) })
+    }
+
+    /// Nil with the switch off.
+    private func startSpaces(on server: URL) -> [WorkspaceProfile]? {
+        let center = cloudJournalCenter
+        guard center.startsServer == server, center.server?.url == server else { return nil }
+        return profiles.filter { center.showsAllSpaces || cloudSharing(inSpace: $0.id).tasks == true }
+    }
+
+    private func readStartRepositories(on server: URL, now: Date) {
+        let center = cloudJournalCenter
+        guard center.starts[server]?.takesRepositories == true, let spaces = startSpaces(on: server) else { return }
+        let places = spaces.flatMap { space in
+            newTaskRepositories(of: space).map { (StartRepositories.Place(space: space.id, folder: $0.folder), space.anchors) }
+        }
+        center.startRepositories.refresh(Dictionary(places) { first, _ in first }, now: now) { [weak self] in
+            center.starts[server]?.syncSoon()
+            self?.followCloudJournalsAway(soon: true)
+        }
     }
 
     /// Nil without Claude or Codex on this Mac.
-    private func startSpace(_ space: WorkspaceProfile) -> NiruxCloud.StartOffer.Space? {
+    private func startSpace(_ space: WorkspaceProfile, on server: URL) -> NiruxCloud.StartOffer.Space? {
+        let center = cloudJournalCenter
+        let takesRepositories = center.starts[server]?.takesRepositories == true
         let usual = defaultTaskAgent(forSpace: space.id)
         let environment = SpaceDefaultsStore.defaults(forSpace: space.id).effectiveEnvironment
         let found = [CodingAgent.claude, .codex].filter { sideEffects.taskExecutable($0, environment) != nil }
@@ -115,8 +138,11 @@ extension NiruxShellView {
         return .init(
             .init(id: space.id, name: name.isEmpty ? "Space" : name, order: profiles.firstIndex { $0.id == space.id } ?? 0),
             places: places.map {
-                let name = NiruxCloud.plain($0.name)
-                return .init(id: Self.startPlace($0), name: name.isEmpty ? "Repository" : name)
+                let (id, name) = (Self.startPlace($0), NiruxCloud.plain($0.name))
+                // Why: after a relaunch, or when git fails, the server keeps what it knew.
+                let repository = center.startRepositories[.init(space: space.id, folder: $0.folder)]
+                    ?? center.starts[server]?.repository(of: id, in: space.id)
+                return .init(id: id, name: name.isEmpty ? "Repository" : name, repository: takesRepositories ? repository : nil)
             },
             agents: (found.filter { $0 == usual } + found.filter { $0 != usual }).compactMap { NiruxCloud.Agent(rawValue: $0.rawValue) }
         )

@@ -39,7 +39,9 @@ enum TypedPromptSanitizer {
     /// `text` with what a terminal would read as a key left out: tabs and
     /// line feeds kept, a carriage return (alone or before a line feed)
     /// made a line feed, every other C0 control, DEL and C1 control
-    /// dropped. Nothing in it can end a bracketed paste.
+    /// dropped. Nothing in it can end a bracketed paste. Marks of the text's
+    /// direction go too: at the first Enter, Claude Code (2.1.353) only
+    /// removes them.
     static func filtered(_ text: String) -> String {
         var result = String.UnicodeScalarView()
         var previousWasCarriageReturn = false
@@ -54,7 +56,7 @@ enum TypedPromptSanitizer {
             case 0x0D:
                 result.append("\n")
                 previousWasCarriageReturn = true
-            case 0x20...0x7E, 0xA0...0x10FFFF:
+            case 0x20...0x7E, 0xA0...0x10FFFF where !scalar.properties.isBidiControl:
                 result.append(scalar)
             default:
                 continue
@@ -74,8 +76,10 @@ enum TypedPromptSanitizer {
         bracketedPaste(for: text).map { $0 + "\r" }
     }
 
-    /// `text`, sanitized, as a bracketed paste, without the Enter.
-    static func bracketedPaste(for text: String) -> String? {
-        sanitize(text).map { "\u{1B}[200~\($0)\u{1B}[201~" }
+    /// `text`, sanitized, as a bracketed paste, without the Enter. `agent`
+    /// Codex: a space ends it, or Enter would complete a last `@` or `$` word
+    /// from its menu and send nothing.
+    static func bracketedPaste(for text: String, to agent: CodingAgent? = nil) -> String? {
+        sanitize(text).map { "\u{1B}[200~\($0)\(agent == .codex ? " " : "")\u{1B}[201~" }
     }
 }

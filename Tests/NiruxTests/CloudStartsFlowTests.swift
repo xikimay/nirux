@@ -9,6 +9,87 @@ import XCTest
 final class CloudStartsFlowTests: XCTestCase {
     private let server = URL(string: "https://nirux.example.com")!
 
+    func testLiveScreenConsentFollowsOnlyThisMacAndServer() throws {
+        try withShell { harness, _ in
+            let shell = harness.shell
+            let app = NiruxApp()
+            app.shell = shell
+            app.claudeStatusLineStateReader = { .none }
+            app.claudeStatusLineInstaller = { _ in }
+            defer {
+                app.settingsPanel?.close()
+                app.shell = nil
+            }
+            app.showSettings(nil)
+            app.settingsController?.select(.app("cloud"))
+            let pane = try XCTUnwrap(app.settingsCloudPane)
+            XCTAssertTrue(pane.liveBox.isHidden)
+            shell.liveScreens.sessionAvailable = { true }
+            let installation = UUID()
+            shell.setLiveScreenInstallation(installation, for: server)
+            XCTAssertFalse(pane.liveBox.isHidden)
+            XCTAssertFalse(shell.liveScreenEnabled)
+            XCTAssertEqual(pane.liveBox.state, .off)
+            let center = NotificationCenter.default
+            var enabled: [Bool] = []
+            let note: @MainActor @Sendable () -> Void = { enabled.append(shell.liveScreenEnabled) }
+            let observer = center.addObserver(forName: .liveScreenAvailabilityDidChange, object: shell, queue: .main) { _ in
+                MainActor.assumeIsolated { note() }
+            }
+            defer { center.removeObserver(observer) }
+            pane.liveBox.performClick(nil)
+            XCTAssertTrue(shell.liveScreenEnabled)
+            XCTAssertNil(Persistence.load()?.settings?.phonesStartOn)
+            shell.noteAway(missing: [.screenUnlocked])
+            XCTAssertEqual(enabled, [true, false])
+            shell.noteAway(missing: [.appActive])
+            XCTAssertEqual(enabled.last, true)
+            pane.liveBox.performClick(nil)
+            XCTAssertEqual(enabled.last, false)
+            XCTAssertNil(Persistence.load()?.settings?.liveScreenConsent)
+            pane.liveBox.performClick(nil)
+            shell.setLiveScreenInstallation(UUID(), for: server)
+            XCTAssertEqual(enabled.last, false)
+            XCTAssertEqual(pane.liveBox.state, .off)
+            pane.liveBox.performClick(nil)
+            XCTAssertTrue(app.writeCloudServer(URL(string: "https://other.example.com")))
+            XCTAssertEqual(enabled.last, false)
+            XCTAssertTrue(pane.liveBox.isHidden)
+            XCTAssertNil(Persistence.load()?.settings?.liveScreenConsent)
+        }
+    }
+
+    func testTheSwitchForCopiesShowsWhereTheServerKeepsThem() throws {
+        try withShell { harness, _ in
+            let app = NiruxApp()
+            app.shell = harness.shell
+            app.claudeStatusLineStateReader = { .none }
+            app.claudeStatusLineInstaller = { _ in }
+            defer {
+                app.settingsPanel?.close()
+                app.shell = nil
+            }
+            app.showSettings(nil)
+            app.settingsController?.select(.app("cloud"))
+            let box = try XCTUnwrap(app.settingsCloudPane).copiesBox
+            let copies = harness.shell.cloudJournalCenter.copies
+            XCTAssertTrue(box.isHidden)
+            copies.note(server, keepsCopies: true)
+            XCTAssertFalse(box.isHidden)
+            XCTAssertEqual(box.state, .off)
+            box.performClick(nil)
+            XCTAssertEqual(copies.server, server)
+            XCTAssertEqual(Persistence.load()?.settings?.copiesLeftOn, server.absoluteString)
+
+            let other = try XCTUnwrap(URL(string: "https://other.example.com"))
+            XCTAssertTrue(app.writeCloudServer(other))
+            copies.note(other, keepsCopies: true)
+            XCTAssertEqual(copies.setting(for: other), false, "another server asks again")
+            copies.note(server, keepsCopies: false)
+            XCTAssertEqual(copies.setting(for: server), true, "to turn off while the server can’t be reached")
+        }
+    }
+
     func testTheSwitchOffSaysSoAndStartsNothing() throws {
         try withShell { harness, cloud in
             let space = try NewTaskFlowTests.anchoredSpace(harness)
@@ -52,12 +133,67 @@ final class CloudStartsFlowTests: XCTestCase {
             try share(space.id, false)
             box.performClick(nil)
             sync(harness, until: "the withdrawal, with no task shown") { cloud.offers.last?["on"] as? Bool == false }
+            sync(harness, until: "nothing left to say there") { harness.shell.cloudJournalCenter.starts[self.server]?.pending == false }
             XCTAssertFalse(harness.shell.needsCloudStarts)
 
             box.performClick(nil)
             XCTAssertTrue(app.writeCloudServer(URL(string: "https://other.example.com")))
             XCTAssertEqual(harness.shell.cloudStartOffer(on: URL(string: "https://other.example.com")!).on, false, "another server asks again")
         }
+    }
+
+    func testOnlyAServerWithMachinesLearnsWhereToCloneTheRepositories() throws {
+        try withShell { harness, cloud in
+            try UIFlowHarness.git(["remote", "add", "origin", "https://me:secret@git.example.com/acme/web.git"], at: harness.repo)
+            for branch in ["main", "next"] { try UIFlowHarness.git(["update-ref", "refs/remotes/origin/\(branch)", "HEAD"], at: harness.repo) }
+            let folder = SpaceAnchor(kind: .folder(path: harness.home), name: "Notes", isDefault: false)
+            let space = try NewTaskFlowTests.anchoredSpace(harness, also: [folder])
+            let config = BoardConfig(repository: "acme/web", baseBranch: "next", requiredChecks: ["test"], postMergeWorkflow: .noWorkflow)
+            XCTAssertNoThrow(try XCTUnwrap(BoardConfigStore(spaceID: space.id)).save(config).get())
+            func repositories(_ offer: NSDictionary) -> [NSDictionary?]? {
+                ((offer["spaces"] as? [NSDictionary])?.first?["places"] as? [NSDictionary])?.map { $0["repository"] as? NSDictionary }
+            }
+            try allow(harness.shell, space.id)
+            sync(harness, until: "an older server's offer") { cloud.offers.last.flatMap(repositories) == [nil, nil] }
+
+            let center = harness.shell.cloudJournalCenter
+            @MainActor func offers(_ expected: [NSDictionary?], _ what: String) {
+                center.starts[server]?.syncSoon()
+                sync(harness, until: what) { cloud.offers.last.flatMap(repositories) == expected }
+            }
+            let known: [NSDictionary?] = [["url": "https://git.example.com/acme/web.git", "branch": "next"], nil]
+            cloud.hasMachines = true
+            center.recheck(server)
+            offers(known, "the board's branch")
+
+            center.startRepositories = StartRepositories()
+            let relaunched = harness.shell.cloudStartOffer(on: server).spaces?.first?.places.map { $0.repository?.branch }
+            XCTAssertEqual(relaunched, ["next", nil], "what the server knows, before git answers")
+
+            cloud.hasMachines = false
+            offers([nil, nil], "an offer the server rolled back takes")
+        }
+    }
+
+    func testAMachineClonesWholeRepositoriesWithAnOrigin() throws {
+        let root = try XCTUnwrap(FileManager.default.temporaryDirectory.path.realPath) + "/start-repositories-" + UUID().uuidString
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let repo = root + "/repo"
+        try FileManager.default.createDirectory(atPath: repo + "/apps", withIntermediateDirectories: true)
+        func read(_ folder: String) -> StartRepositories.Repository?? {
+            StartRepositories.repository(at: .init(space: "space", folder: folder), anchors: [], stateDirectory: URL(fileURLWithPath: root))
+        }
+        XCTAssertEqual(read(repo), .none, "git has no answer")
+        try UIFlowHarness.git(["init", "-q", "-b", "main"], at: repo)
+        XCTAssertEqual(read(repo), .some(nil), "no origin")
+        try UIFlowHarness.git(["-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "First"], at: repo)
+        try UIFlowHarness.git(["remote", "add", "origin", "git@github.com:acme/web.git"], at: repo)
+        XCTAssertEqual(read(repo), .none, "never fetched: what the server knew stays")
+        try UIFlowHarness.git(["update-ref", "refs/remotes/origin/main", "HEAD"], at: repo)
+        XCTAssertEqual(read(repo), .init(url: "https://github.com/acme/web.git", branch: "main"))
+        XCTAssertEqual(read(repo + "/apps"), .some(nil), "a folder of it")
+        try UIFlowHarness.git(["remote", "set-url", "origin", root + "/elsewhere.git"], at: repo)
+        XCTAssertEqual(read(repo), .some(nil), "an origin only this Mac reaches")
     }
 
     func testARequestStartsOneSessionBehindTheUsersAndItsTaskTakesItsID() throws {
@@ -549,6 +685,7 @@ final class CloudStartsFlowTests: XCTestCase {
 @MainActor
 private final class StartCloud {
     var supports = true
+    var hasMachines = false
     var refusesAccess = false
     var losesGrants = false
     var losesEnds = false
@@ -582,7 +719,7 @@ private final class StartCloud {
         }
         switch url.path {
         case "/protocol":
-            return try reply(["version": 7, "macStartsV1": supports] as [String: Any])
+            return try reply(["version": 7, "macStartsV1": supports, "machinesV1": hasMachines] as [String: Any])
         case "/starts/mac":
             XCTAssertNotNil(request.value(forHTTPHeaderField: "X-Nirux-Source"))
             return try answerMac(body, reply)
@@ -606,6 +743,7 @@ private final class StartCloud {
                 turnedDown += 1
                 return try reply(["error": "this start is not available"], 409)
             }
+            if !hasMachines, String(describing: offer).contains("repository") { return try reply(["error": "invalid answer"], 400) }
             offers.append(offer)
             revisions.append(revision)
             onPoll()

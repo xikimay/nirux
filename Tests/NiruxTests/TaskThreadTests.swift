@@ -69,9 +69,12 @@ final class TaskThreadTests: XCTestCase {
         answer.acceptedRecommendation = true
         var tell = event(.instruction, "/code-review", at: 50, id: "t1")
         tell.expiredAt = 80
+        var withdrawn = event(.instruction, "Merge it now", at: 52, id: "t2")
+        withdrawn.expiredAt = 53
+        withdrawn.withdrawn = true
         let url = "https://github.com/o/r/pull/731"
         let sources = TaskThread.Sources(
-            missions: [mission([question, answer, tell, event(.completed, "PR #731 ready", at: 90, id: "r1")])],
+            missions: [mission([question, answer, tell, withdrawn, event(.completed, "PR #731 ready", at: 90, id: "r1")])],
             reviewRuns: [.adversarial: ReviewRun(head: "4c2e9a1", at: 55, branch: "feat/pins")],
             findings: [ReviewFindings.Entry(
                 time: 60, workspace: "task", task: "feat/pins", round: 1,
@@ -96,6 +99,7 @@ final class TaskThreadTests: XCTestCase {
             "40 answer user accepted Per column q1",
             "45 status nirux Pin store in place",
             "50 tell lead expired /code-review t1",
+            "52 tell lead withdrawn Merge it now t2",
             "55 review · adversarial 4c2e9a1",
             "60 findings lead persistence, test-waits Saved too late\nWaits on a delay #1",
             "65 ciFailure · flaky test (a fixed wait) #731",

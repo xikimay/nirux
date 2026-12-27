@@ -5,10 +5,10 @@ import AppKit
 extension NiruxShellView {
     func updateSidebar(snapshot: ProcessSnapshot? = nil, at date: Date = Date()) {
         dropTurnEndsLeftBehind()
-        showCloudStandings()
         let snapshot = snapshot ?? ProcessSnapshot()
+        showCloudStandings(snapshot: snapshot)
         defer {
-            dismissProductIfStale()
+            dismissPlaceIfStale()
             productRegister?.refreshSessions(snapshot: snapshot)
         }
         noteShown(snapshot)
@@ -43,7 +43,7 @@ extension NiruxShellView {
             if isActive, isSidebarExpanded, userIsThere, workspace.last?.read() == true { readALast = true }
             let leadTerminal = workspace.leadTerminal
             let colInfos = workspace.columns.enumerated().map { colIndex, col in
-                let isUserFocused = productRegister == nil && colIndex == workspace.focusedIndex && isActive
+                let isUserFocused = place == nil && colIndex == workspace.focusedIndex && isActive
                 // Its question read on screen: its column in front, the
                 // user there. Next Waiting Task goes to it after the others.
                 if isUserFocused, col.pty?.agentHasUnseenQuestion == true, userIsThere { col.pty?.noteAgentQuestionSeen() }
@@ -57,7 +57,7 @@ extension NiruxShellView {
                     foregroundProcess: foregroundProcess,
                     isUserFocused: isUserFocused,
                     processTableRead: processTableRead,
-                    claudeFiredHooks: foregroundProcess.map { col.claudeHooksFired(by: $0.instance) } ?? false
+                    claudeFiredHooks: foregroundProcess.map { col.claudeHooksFired(inFront: $0, snapshot: snapshot) } ?? false
                 ) ?? .idle
                 if let reason = col.pty?.takeLateSignInAlert(isUserFocused: isUserFocused && appIsActive) {
                     col.notifyAgentAttention(reason: reason)
@@ -95,7 +95,8 @@ extension NiruxShellView {
         // Kept: a relaunch doesn't bring its dot back.
         if readALast { saveState(snapshot: snapshot) }
         tickHiddenSpaceAgents(
-            visibleIndices: visibleIndices, foregroundProcesses: foregroundProcesses, processTableRead: processTableRead
+            visibleIndices: visibleIndices, foregroundProcesses: foregroundProcesses, processTableRead: processTableRead,
+            snapshot: snapshot
         )
         // What blocks each column on the user, read once for the terminal
         // headers and the other spaces' marks.
@@ -103,7 +104,8 @@ extension NiruxShellView {
         for workspace in workspaces {
             for column in workspace.columns {
                 if let wait = column.pty?.agentBlockedWait(
-                    now: now, waitThreshold: stuckAgentWaitThreshold, foreground: foregroundProcesses[ObjectIdentifier(column)]
+                    now: now, waitThreshold: stuckAgentWaitThreshold,
+                    foreground: column.shownProcess(inFront: foregroundProcesses[ObjectIdentifier(column)], snapshot: snapshot)
                 ) {
                     blockedWaits[ObjectIdentifier(column)] = wait
                 }
@@ -146,22 +148,22 @@ extension NiruxShellView {
                 weekTokens: usageMonitor?.report?.week.spaces[profile.id]?.weightedTokens
             )
         }
+        sidebar.productWarnings = SidebarPullWarnings.rows(productPulls[activeProfileID]?.tasks ?? [], infos: infos, at: date)
         sidebar.catchUp = sidebarCatchUp(infos: infos)
         sidebar.navigation = sidebarNavigation
         sidebar.showPlan(reading, inSpace: activeProfileID)
-        refreshLeadIsland(plan: reading?.saved)
+        // The sidebar includes the wait on screen. Only ⌘J and its inbox skip it.
+        let requested = Self.requestedAgents(in: waitingQueue(snapshot: snapshot, now: now), onScreen: nil)
+        let requests = waitingRequests(requested, approvalHolds: approvalHolds, foregroundProcesses: foregroundProcesses)
+        let onScreen = activeWorkspace.flatMap { $0.columns[safe: $0.focusedIndex] }?.id
+        requestsState.requests = requests.filter { $0.columnID != onScreen }
+        sidebar.header.show(requests)
         sidebar.update(profiles: profileInfos, workspaces: infos)
-        // The requests: what ⌘J would visit, through ⌘J's own queue, that
-        // waits for the user's answer; the command bar counts them.
-        let requested = Self.requestedAgents(
-            in: waitingQueue(snapshot: snapshot, now: now), onScreen: activeWorkspace.flatMap { $0.columns[safe: $0.focusedIndex] }?.id
-        )
-        requestsState.requests = waitingRequests(requested, approvalHolds: approvalHolds, foregroundProcesses: foregroundProcesses)
         updateCommandBar(task: infos.first { $0.index == activeWSIndex }, waitingCount: requestsState.requests.count)
         refreshRequestPanels()
         // A rename or a repository added changes what an empty space says.
         refreshEmptySpaceView()
-        updateSidebarAttention(infos: infos, missionQuestions: missionQuestions, foregroundProcesses: foregroundProcesses)
+        updateSidebarAttention(infos: infos, missionQuestions: missionQuestions, foregroundProcesses: foregroundProcesses, snapshot: snapshot)
         closeStaleTurnReply()
         if invalidatedSessionBinding { saveState(snapshot: snapshot) }
         drawProjectBoards(stages, now: now)
@@ -198,13 +200,15 @@ extension NiruxShellView {
         // waits even while subagents work, as the header and ⌘J
         // say; behind a dialog, the dialog is what waits.
         let activity = col.pty?.taskActivity(foreground: foregroundProcess, status: agentStatus)
-        let agentStatus = activity?.status ?? agentStatus
-        let dialog = agentStatus == .working ? nil : col.pty?.agentVisibleDialog(foreground: foregroundProcess)
-        let asked = dialog == nil ? col.pty?.agentQuestion(foreground: foregroundProcess) : nil
+        let agentProcess = col.shownProcess(inFront: foregroundProcess, snapshot: snapshot)
+        let goesOn = activity.flatMap { col.pty?.goesOn(foreground: agentProcess, main: $0) } == true
+        let agentStatus = goesOn ? .working : activity?.status ?? agentStatus
+        let dialog = agentStatus == .working ? nil : col.pty?.agentVisibleDialog(foreground: agentProcess)
+        let asked = dialog == nil ? col.pty?.agentQuestion(foreground: agentProcess) : nil
         return ColumnInfo(
             index: colIndex,
-            processName: foregroundProcess?.name,
-            agentLabel: col.taskAgentSelection(foreground: foregroundProcess)?.label,
+            processName: agentProcess?.name,
+            agentLabel: col.taskAgentSelection(foreground: agentProcess)?.label,
             abbreviatedCwd: col.pty?.childCwd?.abbreviatedPath(),
             isFocused: isUserFocused,
             isWebView: col.isWebView,
@@ -213,7 +217,6 @@ extension NiruxShellView {
             agentStatus: agentStatus,
             isEditor: col.isEditor,
             editorFileName: editorFile,
-            isPlanning: col.isPlanning(in: foregroundProcess),
             isProjectBoard: col.isProjectBoard,
             isBranchReview: col.isBranchReview,
             editorIsDirty: col.editorColumn?.isDirty ?? false,
@@ -232,7 +235,8 @@ extension NiruxShellView {
             questionAskedAt: asked?.since,
             dialog: showsDialog ? dialog?.dialog : nil,
             waitingMessages: waitingMessages,
-            id: col.id
+            id: col.id,
+            agents: activity.flatMap { col.pty?.sidebarAgents(foreground: agentProcess, main: $0) } ?? []
         )
     }
 
@@ -305,7 +309,7 @@ extension NiruxShellView {
     ) -> WorkspaceInfo {
         let workspace = workspaces[index]
         // The Board reads the status line: there too, the cloud says where the task is.
-        let cloud = cloudLine(workspace) ?? cloudAnswerWait(workspace, snapshot: snapshot)
+        let cloud = cloudLine(workspace) ?? cloudAnswerWait(workspace, snapshot: snapshot) ?? cloudCopyLine(workspace)
         if let wait = workspace.waitingStart, let start = wait.pendingStart, let state = wait.waitingState {
             workspace.columns.first?.waitingTask?.configure(.init(state: state, repository: start.repository, description: start.description))
         }
@@ -314,7 +318,7 @@ extension NiruxShellView {
                       columnCount: workspace.columns.count,
                       focusedColumn: workspace.focusedIndex,
                       gitBranch: workspace.gitBranch, notification: workspace.notification, isActive: isActive,
-                      columns: columns, prInfo: workspace.prInfo, prFeedback: workspace.prFeedback?.counts,
+                      columns: columns, prInfo: workspace.pullInSpace, prFeedback: workspace.prFeedback?.counts,
                       ciFlakyReason: workspace.ciFlakyReason,
                       diffStats: workspace.diffStats,
                       purpose: workspace.purpose, nextStep: workspace.nextStep,
@@ -327,9 +331,9 @@ extension NiruxShellView {
                       mergedCleanup: mergedCleanupOffer(workspaceIndex: index),
                       isLead: workspace.isLead,
                       parentTitle: parentTitle,
-                      statusLine: cloud?.text ?? (turnStatusEnabled ? workspace.statusLine : nil),
+                      statusLine: turnStatusEnabled ? workspace.statusLine : nil,
                       turnStatusLine: turnStatusEnabled ? workspace.turnStatusLine : nil,
-                      ruleProposalCount: workspace.isLead ? pendingRuleProposals(inSpace: workspace.profileID).count : 0,
+                      leadReview: workspace.isLead ? leadReview(inSpace: workspace.profileID) : LeadReview(),
                       dailyPassNote: workspace.isLead ? dailyPassNote(inSpace: workspace.profileID) : nil,
                       followUp: followUpRow(of: workspace),
                       heldMessages: SidebarHeldMessages(workspace.mergeWaits), waitingTask: workspace.waitingStart?.waitingState)
@@ -343,6 +347,8 @@ extension NiruxShellView {
         let heldGoOn = heldGoOn(of: workspace, now: now).map { hold in
             SidebarWake(state: .held(hold), line: AgentWake(at: now, reason: RelaunchResume.continueText).line(.held(hold), when: ""))
         }
+        info.kept = keptFact(of: workspace, now: now)
+        info.awaitedChecks = awaitedChecks(in: workspace, snapshot: snapshot, now: now).values.min()
         info.hasOwnWake = workspace.wake != nil
         info.watch = workspace.watch?.watchLine
         info.wake = heldGoOn ?? workspace.nextWake.map { wake in
@@ -355,7 +361,8 @@ extension NiruxShellView {
         info.last = workspace.last.map { last in
             SidebarLast(line: last.line(now: now, timeZone: .current, locale: .current), words: last.words, isNew: last.state == .unread)
         }
-        info.cloud = cloud
+        info.cloud = cloud ?? (info.agentStep == nil ? cloudAsideLine(workspace) : nil)
+        info.statusLine = info.cloud?.text ?? info.statusLine
         info.frontPill = workspace.frontPill
         info.shipping = workspace.prInfo.flatMap { pullRequest in
             pullRequest.state == .merged
@@ -428,7 +435,8 @@ extension NiruxShellView {
     private func tickHiddenSpaceAgents(
         visibleIndices: [Int],
         foregroundProcesses: [ObjectIdentifier: ForegroundProcess],
-        processTableRead: Bool
+        processTableRead: Bool,
+        snapshot: ProcessSnapshot
     ) {
         let visible = Set(visibleIndices)
         for (index, workspace) in workspaces.enumerated() where !visible.contains(index) {
@@ -438,7 +446,7 @@ extension NiruxShellView {
                     foregroundProcess: foregroundProcess,
                     isUserFocused: false,
                     processTableRead: processTableRead,
-                    claudeFiredHooks: foregroundProcess.map { column.claudeHooksFired(by: $0.instance) } ?? false
+                    claudeFiredHooks: foregroundProcess.map { column.claudeHooksFired(inFront: $0, snapshot: snapshot) } ?? false
                 )
             }
         }
@@ -471,7 +479,7 @@ extension NiruxShellView {
 
     private func updateSidebarAttention(
         infos: [WorkspaceInfo], missionQuestions: [ObjectIdentifier: SidebarMissionQuestion],
-        foregroundProcesses: [ObjectIdentifier: ForegroundProcess]
+        foregroundProcesses: [ObjectIdentifier: ForegroundProcess], snapshot: ProcessSnapshot
     ) {
         // Dock badge: workspaces currently waiting for attention, an agent
         // asking to trust its folder too (no hook says it waits).
@@ -487,7 +495,7 @@ extension NiruxShellView {
         }.count
         NiruxNotifier.shared.updateDockBadge(attentionCount: attentionCount)
         // Same source, the other way: agents still working.
-        updateKeepAwake()
+        updateKeepAwake(snapshot: snapshot)
         titleBarReadout?.update(running: agentsRunning)
 
         if let workspace = activeWorkspace,
@@ -595,13 +603,29 @@ extension NiruxShellView {
             let event = appliedEvent.event
             if appliedEvent.restoreChanged { changed = true }
             if event.kind == .agy {
-                if appliedEvent.resolution.column.captureAgySession(
+                let column = appliedEvent.resolution.column
+                if event.name != .postToolUse, column.captureAgySession(
                     sessionID: event.sessionID,
+                    rootSessionID: event.rootSessionID,
+                    at: event.timestamp,
                     eventName: event.name,
                     emitterProcess: event.emitterProcess,
                     snapshot: snapshot
                 ) {
+                    // A switch and a return can both arrive before the next heartbeat.
+                    let space = appliedEvent.resolution.workspace.profileID
+                    let shares = cloudJournalCenter.leads
+                    if let prior = shares.active[space]?.destination ?? shares.pending[space]?.destination,
+                       prior.workspace == appliedEvent.resolution.workspace.id, prior.worker == appliedEvent.resolution.column.agentUUID,
+                       appliedEvent.resolution.column.boundAgySessionID(of: prior.process) != prior.session {
+                        pauseLeadShare(in: space)
+                    }
                     changed = true
+                }
+                // `/new` leaves the last conversation's agents at work out of sight.
+                if let pty = column.pty, let agy = pty.foregroundProcess(snapshot: snapshot)?.instance, agy == event.emitterProcess,
+                   [nil, event.rootSessionID ?? event.sessionID].contains(column.boundAgySessionID(of: agy)) {
+                    pty.noteAgents(of: event)
                 }
                 continue
             }
@@ -716,6 +740,11 @@ extension NiruxShellView {
         workspace.onMetadataChanged = { [weak self] in self?.scheduleMetadataRefresh() }
         wireThread(workspace)
         workspace.onProgramTurnOver = { [weak self, weak workspace] in
+            // At once: the next turn can come in the same read of the terminal.
+            if let workspace {
+                self?.journalAgyTurnEnd(in: workspace)
+                self?.settleHanded(in: workspace)
+            }
             DispatchQueue.main.async { [weak self, weak workspace] in
                 self?.typeMissionMessages()
                 if workspace?.isResident == true { self?.checkAgentWakes() }
@@ -790,6 +819,19 @@ extension NiruxShellView {
         return reading
     }
 
+    /// Codex tells its agents in its files only, read off the main thread.
+    func readCodexAgents(snapshot: ProcessSnapshot) {
+        for pty in workspaces.flatMap(\.columns).compactMap(\.pty) {
+            guard let codex = pty.foregroundProcess(snapshot: snapshot), codex.interactiveAgent == .codex,
+                  let held = pty.beginCodexAgentsRead(of: codex.instance) else { continue }
+            let rollouts = Set(Self.rollouts(heldBy: codex.instance, in: snapshot))
+            Task { [weak self, weak pty] in
+                let read = await Task.detached(priority: .utility) { held.reading(rollouts, at: Date().timeIntervalSince1970) }.value
+                if pty?.noteCodexAgents(read) == true { self?.scheduleMetadataRefresh() }
+            }
+        }
+    }
+
     /// One process-table scan shared by the headers and the sidebar.
     func refreshMetadata(snapshot: ProcessSnapshot? = nil) {
         isMetadataRefreshScheduled = false
@@ -807,6 +849,7 @@ extension NiruxShellView {
         noticeInstalledAgent(snapshot: snapshot)
         refreshHeaderTitles(snapshot: snapshot)
         updateSidebar(snapshot: snapshot)
+        readCodexAgents(snapshot: snapshot)
     }
 
     // MARK: - Git & PR Refresh
@@ -991,25 +1034,32 @@ extension NiruxShellView {
     /// both shown. Pressable while a task is open (the Board opens beside
     /// it).
     var sidebarNavigation: SidebarNavigation {
-        sidebarNavigation(hasBoard: showsBoard(inSpace: activeProfileID), hasHistory: hasSessionHistory(inSpace: activeProfileID))
+        sidebarNavigation(
+            hasBoard: showsBoard(inSpace: activeProfileID), hasKnowledge: showsKnowledge(inSpace: activeProfileID),
+            hasHistory: hasSessionHistory(inSpace: activeProfileID)
+        )
     }
 
-    private func sidebarNavigation(hasBoard: Bool, hasHistory: Bool) -> SidebarNavigation {
-        guard let workspace = activeWorkspace, !workspace.isClosing else {
-            return SidebarNavigation(productShown: productRegister != nil, boardShown: false, boardAvailable: false, hasBoard: hasBoard, hasHistory: hasHistory)
-        }
-        let shown = workspace.columns.indices.contains { index in
+    private func sidebarNavigation(hasBoard: Bool, hasKnowledge: Bool, hasHistory: Bool) -> SidebarNavigation {
+        var navigation = SidebarNavigation(
+            productShown: productRegister != nil, knowledgeShown: knowledgeView != nil, waitingBricks: waitingBrickCount(inSpace: activeProfileID),
+            boardAvailable: false, hasBoard: hasBoard, hasKnowledge: hasKnowledge, hasHistory: hasHistory
+        )
+        guard let workspace = activeWorkspace, !workspace.isClosing else { return navigation }
+        navigation.boardAvailable = true
+        navigation.boardShown = place == nil && workspace.columns.indices.contains { index in
             let column = workspace.columns[index]
             return column.projectBoard != nil && !column.isClosing && workspace.showsColumn(at: index)
         }
-        return SidebarNavigation(productShown: productRegister != nil, boardShown: productRegister == nil && shown, boardAvailable: true, hasBoard: hasBoard, hasHistory: hasHistory)
+        return navigation
     }
 
     /// The navigator rows follow the columns in view: a Board column
     /// scrolled, resized or moved into or out of view.
     func refreshSidebarNavigation() {
-        // Whether Board and History show reads files: it waits for the next update.
-        let navigation = sidebarNavigation(hasBoard: sidebar.navigation.hasBoard, hasHistory: sidebar.navigation.hasHistory)
+        // Whether Board, Knowledge and History show reads files: it waits for the next update.
+        let shown = sidebar.navigation
+        let navigation = sidebarNavigation(hasBoard: shown.hasBoard, hasKnowledge: shown.hasKnowledge, hasHistory: shown.hasHistory)
         // Each frame of a resize lays the columns out: most change nothing.
         guard navigation != sidebar.navigation else { return }
         sidebar.navigation = navigation

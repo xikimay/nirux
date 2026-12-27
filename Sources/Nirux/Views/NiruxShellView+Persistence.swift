@@ -6,6 +6,7 @@ extension NiruxShellView {
     func restoreState() {
         // What the last run's agents left in the Mission mailbox.
         defer { settleMissionMailbox() }
+        AgyMessageHook.clear()
         defer { restoreProductStarts() }
         // The spaces' logs, whether or not anything ever reads them.
         defer {
@@ -177,6 +178,7 @@ extension NiruxShellView {
         }
         workspace.mergeWaits = waits
         workspace.cloudTask = persistedWS.cloudTask
+        workspace.cloudAside = persistedWS.cloudAside ?? CloudAside()
         // Its keys drawn as it is read back, before anything it keeps.
         workspace.cloudJournal = isLead || persistedWS.cloudJournal?.leadGeneration != nil ? nil : persistedWS.cloudJournal?.relaunched
         for persistedColumn in persistedWS.columns where !waiting {
@@ -467,6 +469,7 @@ extension NiruxShellView {
         settings.sidebarExpanded = sidebarFold.chosenExpanded
         settings.boardOrder = boardOrder
         if let permissionsOnDemand { settings.permissionsOnDemand = permissionsOnDemand }
+        settings.leadShares = savedLeadShares
         let keptWorkspaces = workspaces.filter { !$0.isClosing }
         return PersistedState(
             workspaces: keptWorkspaces.map { persistedWorkspace($0, snapshot: snapshot) },
@@ -539,7 +542,8 @@ extension NiruxShellView {
             readOnly: workspace.readOnly,
             effort: workspace.effort,
             cloudTask: workspace.cloudTask,
-            cloudJournal: workspace.isLead || workspace.cloudJournal?.leadGeneration != nil ? nil : workspace.cloudJournal)
+            cloudJournal: workspace.isLead || workspace.cloudJournal?.leadGeneration != nil ? nil : workspace.cloudJournal,
+            cloudAside: workspace.cloudAside.isEmpty ? nil : workspace.cloudAside)
     }
 
     private func persistedColumns(of workspace: WorkspaceState, snapshot: ProcessSnapshot) -> [PersistedColumn] {

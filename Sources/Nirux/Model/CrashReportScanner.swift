@@ -159,7 +159,9 @@ struct CrashReportScanner: Sendable {
     }
 
     /// Crash reports of this app among `names`, newest first; files in
-    /// `seenFiles` aren't opened again. One incident can have two files.
+    /// `seenFiles` aren't opened again. One incident can have two files. The
+    /// iPhone app has the same name and bundle ID, and its crashes in a
+    /// simulator land in the same folder.
     func candidates(in names: [String], skipping seenFiles: Set<String> = []) -> [CrashReportCandidate] {
         names.filter { name in
             name.hasPrefix(processName + "-") && name.hasSuffix(".ips") && !seenFiles.contains(name)
@@ -168,7 +170,7 @@ struct CrashReportScanner: Sendable {
             guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey]),
                   values.isRegularFile == true,
                   let header = Self.readHeader(at: url),
-                  header.isCrash, header.bundleID == bundleID,
+                  header.isCrash, !header.isFromSimulator, header.bundleID == bundleID,
                   let date = header.timestamp ?? values.contentModificationDate
             else { return nil }
             return CrashReportCandidate(

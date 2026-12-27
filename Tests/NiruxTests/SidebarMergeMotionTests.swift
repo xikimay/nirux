@@ -77,7 +77,7 @@ final class SidebarMergeMotionTests: XCTestCase {
     func testRunningChecksTurnARing() throws {
         let running = row("pr", index: 0, pr: pullRequest(ci: "PENDING"))
         XCTAssertEqual(running.rowSummary.mark, .checksRunning)
-        XCTAssertEqual(running.rowSummary.status.text, "#39 · checks running")
+        XCTAssertEqual(running.rowSummary.status.text, "Checks running · #39")
 
         let now: CFTimeInterval = 9_000.5
         let ring = { (animates: Bool) -> CAShapeLayer? in

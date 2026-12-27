@@ -23,12 +23,18 @@ final class SessionPullRequestsPanel: NSPanel, NSTableViewDataSource, NSTableVie
     var onUnlink: ((Pulls.Key) -> Void)?
     var onOpen: (URL) -> Void = { NSWorkspace.shared.open($0) }
 
-    init(title: String, branch: String, pulls: Pulls, at date: Date) {
+    func present(over window: NSWindow) {
+        setFrameTopLeftPoint(NSPoint(x: window.frame.midX - frame.width / 2, y: window.frame.maxY - 70))
+        window.addChildWindow(self, ordered: .above)
+        makeKeyAndOrderFront(nil)
+    }
+
+    init(title: String, branch: String, pulls: Pulls, at date: Date, taskOnly: Bool = false) {
         self.pulls = pulls
         self.date = date
         let width: CGFloat = 490
         let listHeight = min(348, max(116, CGFloat(pulls.groups.count * 24 + pulls.count * 44)))
-        let size = NSSize(width: width, height: listHeight + 184)
+        let size = NSSize(width: width, height: listHeight + (taskOnly ? 122 : 184))
         super.init(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable], backing: .buffered, defer: false)
         self.title = title
         appearance = Theme.appearance
@@ -43,7 +49,7 @@ final class SessionPullRequestsPanel: NSPanel, NSTableViewDataSource, NSTableVie
         checkout.textColor = Theme.Color.textSecondary
         checkout.lineBreakMode = .byTruncatingMiddle
         checkout.frame = NSRect(x: 18, y: size.height - 58, width: width - 36, height: 20)
-        let list = NSScrollView(frame: NSRect(x: 16, y: 116, width: width - 32, height: listHeight))
+        let list = NSScrollView(frame: NSRect(x: 16, y: taskOnly ? 54 : 116, width: width - 32, height: listHeight))
         list.hasVerticalScroller = true
         list.drawsBackground = false
         let column = NSTableColumn(identifier: .init("Pull request"))
@@ -83,7 +89,13 @@ final class SessionPullRequestsPanel: NSPanel, NSTableViewDataSource, NSTableVie
         done.keyEquivalent = "\u{1b}"
         button(done, at: width - 250, 12, 80, #selector(performClose(_:)))
         show(pulls, at: date)
-        initialFirstResponder = pulls.count == 0 ? address : table
+        if taskOnly {
+            address.isHidden = true
+            message.isHidden = true
+            link.isHidden = true
+            link.isEnabled = false
+        }
+        initialFirstResponder = pulls.count == 0 && !taskOnly ? address : table
     }
 
     override func resignKey() {

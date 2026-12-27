@@ -701,7 +701,7 @@ extension BranchReview {
     // MARK: Helpers
 
     /// What `git rev-parse --git-path` names while an operation is under way.
-    private static let inProgressMarkers: [(file: String, operation: Operation)] = [
+    static let inProgressMarkers: [(file: String, operation: Operation)] = [
         ("rebase-merge", .rebase), ("rebase-apply", .rebase), ("MERGE_HEAD", .merge),
         ("CHERRY_PICK_HEAD", .cherryPick), ("REVERT_HEAD", .revert)
     ]

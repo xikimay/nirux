@@ -42,8 +42,13 @@ extension AgentStatusMachine {
     /// waits until its submit's PostToolUse, or an Esc or Ctrl-C. Claude's
     /// reminder clears the keystroke once a dialog sits unanswered.
     func visibleDialog(foreground: ForegroundProcess?) -> AgentPermissionRequest? {
-        guard let foreground, foreground.agent == .claude else { return nil }
-        return openDialogs.first { $0.requestedAt >= foreground.instance.startedAt && waitsForKeys($0) }
+        waitingDialogs(foreground: foreground).first
+    }
+
+    /// The dialog shown, then those behind it.
+    func waitingDialogs(foreground: ForegroundProcess?) -> [AgentPermissionRequest] {
+        guard let foreground, foreground.agent == .claude else { return [] }
+        return openDialogs.filter { $0.requestedAt >= foreground.instance.startedAt && waitsForKeys($0) }
     }
 
     /// Why Interrupt may not press Esc in a silent turn: as
@@ -71,7 +76,7 @@ extension AgentStatusMachine {
         guard let foreground, foreground.interactiveAgent == .claude,
               turnFailure.failedAt >= foreground.instance.startedAt,
               turnFailure.emitter.map(ownsEmitter) ?? true else { return .notClaude }
-        guard turnFailure.isResumable else { return .needsFix }
+        guard turnFailure.isResumable || turnFailure.signInHeardAt != nil else { return .needsFix }
         // Any dialog still listed may be on screen, where typed text
         // answers it instead of reaching the prompt.
         guard pendingDialogs.isEmpty, !hookWorking, turnStartedAt == nil else { return .notAtPrompt }
@@ -79,9 +84,12 @@ extension AgentStatusMachine {
         if let sent = turnFailure.resumeSentAt, (0..<Self.resumeRetryDelay).contains(now - sent) { return .alreadySent }
         // Text typed at the prompt since it last emptied — during the turn
         // or after — is a draft: `continue` would join it, and Enter would
-        // send it. Keys that answered a dialog aren't.
-        let emptiedAt = max(boxEmptiedAt ?? 0, turnFailure.resumeKeystrokeAt ?? 0)
-        guard lastDraftInputAt <= emptiedAt else { return .userTyped }
+        // send it. Keys that answered a dialog aren't, nor those of a
+        // sign-in, whose box the screen shows empty (`agentResumeRefusal`).
+        let emptiedAt = max(boxEmptiedAt ?? 0, turnFailure.resumeKeystrokeAt ?? 0, turnFailure.signInHeardAt ?? 0)
+        // Claude's sign-in may end on "Press Enter to continue".
+        let typedAt = turnFailure.signInHeardAt == nil ? lastDraftInputAt : lastTextInputAt
+        guard typedAt <= emptiedAt else { return .userTyped }
         return nil
     }
 
@@ -309,6 +317,9 @@ enum AgentPromptRefusal: String, Equatable, Sendable {
     case failedTurn
     /// Something was typed at its prompt since its last prompt went in.
     case draft
-    /// Its last turn end waits for its verdict.
+    /// Its `claude` makes an offer beside its prompt, which would take the
+    /// text (`ClaudePromptScreen`).
+    case offer
+    /// Its last turn end waits for its verdict, or for what it draws then.
     case verdict
 }

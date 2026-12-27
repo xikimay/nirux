@@ -18,7 +18,7 @@ extension SidebarView {
     /// were.
     func planRows(_ activeInfos: [WorkspaceInfo], leadRow: Bool) -> (plan: [PlanRow], tasks: [PlanRow], lead: [PlanRow], inFeature: Set<String>) {
         guard let plan else { return ([], activeInfos.map(PlanRow.workspace), [], []) }
-        // Each row's summary, read once: its dot, its fold, its line.
+        // Each row's summary, read once: its dot, its fold.
         let summaries = Dictionary(activeInfos.map { ($0.id, $0.rowSummary) }, uniquingKeysWith: { first, _ in first })
         let dots = Dictionary(
             activeInfos.compactMap { info in summaries[info.id].map { (info.id, info.featureDot($0)) } }, uniquingKeysWith: { first, _ in first }
@@ -30,7 +30,6 @@ extension SidebarView {
             var info = info
             info.inFeature = inFeature
             info.offersFeatures = hasFeatures && !inFeature && !info.isNested
-            info.showsPlanLine = summaries[info.id].map(info.fitsOnOneLine) ?? false
             return .workspace(info)
         }
         func entryRows(_ entry: Plan.Listing.Entry) -> [PlanRow] {
@@ -83,8 +82,7 @@ extension SidebarView {
             let end = composer.featureID.flatMap { featureEnds[$0] }
             rows.insert(.composer(composer, inFeature: end != nil), at: end ?? rows.endIndex)
         }
-        // The island lists the open ones; a checked line stays until the morning.
-        let leadLines = listing.leadLines.filter { !leadLinesInIsland || $0.isChecked }.map { PlanRow.plan(.leadLine($0)) }
+        let leadLines = listing.leadLines.map { PlanRow.plan(.leadLine($0)) }
         let others = activeInfos.filter { !$0.isNested && unsorted.contains($0.id) }.flatMap { info in
             (families[info.id] ?? []).map { listed($0, inFeature: false) } + (linesUnder[info.id] ?? [])
         }

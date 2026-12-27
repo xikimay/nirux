@@ -68,9 +68,8 @@ final class CloudHandoffFlowTests: XCTestCase {
             harness.shell.sidebar.isExpanded = true
             harness.shell.updateSidebar()
             let index = try XCTUnwrap(harness.shell.workspaces.firstIndex { $0 === task })
-            let offer = SidebarCloudOffer(workspaceID: task.id, action: "Resume Here", place: "on nirux.example.com")
-            harness.waitUntil("Resume Here armed on the row") { harness.shell.sidebar.isApprovalButtonArmed(SidebarHoverTarget.cloudButtonKey(offer: offer)) }
-            XCTAssertTrue(harness.shell.sidebar.pressApprovalButton(.cloudAction(workspaceIndex: index, offer: offer)))
+            let resumeHere = SidebarHitRegion.offer(workspaceIndex: index, workspaceID: task.id, action: .cloud("Resume Here"))
+            harness.waitUntil("Resume Here, armed, pressed") { harness.shell.sidebar.pressApprovalButton(resumeHere) }
             harness.waitUntil("the task back") { task.cloudTask == nil }
             XCTAssertEqual(try String(contentsOf: transcript, encoding: .utf8), "{\"turn\":1}\n{\"turn\":2}\n")
             XCTAssertEqual(try String(contentsOfFile: task.cwd + "/result.md", encoding: .utf8), "done online\n")
@@ -83,6 +82,38 @@ final class CloudHandoffFlowTests: XCTestCase {
             XCTAssertTrue(other.pty === otherPTY)
             XCTAssertNil(harness.shell.cloudLine(task))
             XCTAssertNil(original.cloudOverlay)
+        }
+    }
+
+    /// The task goes on there, the row says the last reason, and asking again brings it back.
+    func testATaskTheServerCantGiveBackSaysWhy() throws {
+        try withClaudeTask { harness, task, cloud, _, worker in
+            let shell = harness.shell
+            shell.sendOnline(task)
+            harness.waitUntil("the task online") { task.cloudTask?.id != nil && shell.cloudMoves[task.id] == nil }
+            for reason in ["its files are over 24 MB packed.", "the server refused it."] {
+                cloud.stays = reason
+                shell.resumeHere(task)
+                harness.waitUntil("the server's reason") { shell.cloudMoves[task.id] == nil }
+                XCTAssertEqual(shell.cloudLine(task)?.text, "Couldn’t come back · " + reason)
+                XCTAssertEqual(shell.cloudLine(task)?.action, "Retry")
+                XCTAssertEqual(shell.toast?.message, "Couldn’t bring the task back: " + reason)
+            }
+            XCTAssertEqual(harness.terminalRestarts.count, 1, "Claude starts nowhere here")
+            XCTAssertEqual(shell.cloudLine(task)?.mark, .error)
+            cloud.status = "needs-you"
+            shell.refreshCloudStatuses()
+            harness.waitUntil("its question there") { shell.cloudLine(task)?.mark == .needsYou }
+            XCTAssertEqual(shell.cloudLine(task)?.text, "Couldn’t come back · needs you · the server refused it.")
+            cloud.status = nil
+            cloud.losesJournal = true
+            shell.resumeHere(task)
+            harness.waitUntil("the refusal without its reason") { shell.cloudMoves[task.id] == nil }
+            XCTAssertEqual(shell.cloudLine(task)?.text, "Couldn’t come back · It stays on the server, and why couldn’t be read.")
+            (cloud.stays, cloud.losesJournal) = (nil, false)
+            harness.restartedAgent = worker.command(named: "claude")
+            shell.resumeHere(task)
+            harness.waitUntil("the task back") { task.cloudTask == nil }
         }
     }
 
@@ -449,7 +480,9 @@ final class CloudHandoffFlowTests: XCTestCase {
             cloud.holdsOn = true
             harness.restartedAgent = worker.command(named: "claude")
             harness.shell.resumeHere(task)
-            harness.waitUntil("asked back") { task.cloudTask?.returning == true }
+            harness.waitUntil("asked back, no reading on its way") {
+                task.cloudTask?.returning == true && !harness.shell.cloudStatusesRefreshing && !harness.shell.cloudNewsReading
+            }
             let reading = harness.shell.cloudJournalRead[id]
             cloud.written.append(asks("p2"))
             var refreshed = false
@@ -542,6 +575,11 @@ private final class FakeCloud {
     /// The next conversation sent back is lost on the way.
     var loseSessionOnce = false
     var holdsOn = false
+    /// Why its runner can't give a task back.
+    var stays: String?
+    /// What its agent does there.
+    var status: String?
+    var losesJournal = false
     typealias Written = (type: String, data: [String: Any])
     /// What its runner wrote in a task's journal after the session, oldest first.
     var written: [Written] = []
@@ -560,7 +598,7 @@ private final class FakeCloud {
         if method == "GET", parts == ["protocol"] { return try reply(live ? ["liveMac": "nirux.journal.v2"] : [:]) }
         if method == "GET", parts == ["tasks"] {
             tasks.keys.forEach(settle)
-            var listed = tasks.map { ["id": $0.key, "title": $0.value.title, "owner": $0.value.owner, "wanted": $0.value.wanted] }
+            var listed = tasks.map { ["id": $0.key, "title": $0.value.title, "owner": $0.value.owner, "wanted": $0.value.wanted, "status": status].compactMapValues { $0 } }
             if loseAnswers, let first = listed.first {
                 listed = hideImport ? [] : listed
                 listed.append(first.merging(["id": "task_other"]) { _, other in other })
@@ -579,6 +617,7 @@ private final class FakeCloud {
         guard parts.count == 3, parts[0] == "tasks" else { return try reply(["error": "not found"], status: 404) }
         let id = parts[1]
         if method == "GET", parts[2] == "journal" {
+            guard !losesJournal else { throw URLError(.timedOut) }
             let session = id == "task_other" && !duplicateSession ? "unrelated" : sessionIDs.first ?? ""
             let after = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "after" }?.value.flatMap(Int.init) ?? 0
             let entries = [["seq": 2, "type": "agent.session", "data": ["id": session]]]
@@ -589,8 +628,10 @@ private final class FakeCloud {
             requestedIDs.append(id)
             requests += 1
             tasks[id]?.wanted = "mac"
+            let asked = 3 + written.count
+            written.append(("owner.requested", ["side": "mac"]))
             settle(id)
-            return try reply(["seq": requests])
+            return try reply(["seq": asked])
         }
         guard method == "GET", parts[2] == "session", let task = tasks[id], task.owner == "mac" else {
             return try reply(["error": "not the owner"], status: 409)
@@ -605,6 +646,10 @@ private final class FakeCloud {
     /// The runner stops the agent and hands the task over once asked.
     private func settle(_ id: String) {
         guard !holdsOn, var task = tasks[id], task.wanted == "mac", task.owner == "cloud" else { return }
+        if let stays {
+            tasks[id]?.wanted = "cloud"
+            return written.append(("handover.failed", ["reason": stays]))
+        }
         handBack?(&task.session)
         task.owner = "mac"
         tasks[id] = task

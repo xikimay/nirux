@@ -28,9 +28,10 @@ enum MissionPromptText {
     }
 
     /// `childTitle` and `parentTitle` are the workspaces' titles now; nil
-    /// when the workspace is gone.
+    /// when the workspace is gone. `crossing` ends a question or a result
+    /// (`WaitingTell.crossingLine`).
     static func text(
-        for delivery: MissionStore.AcceptedEvent, childTitle: String?, parentTitle: String?
+        for delivery: MissionStore.AcceptedEvent, childTitle: String?, parentTitle: String?, crossing: String = ""
     ) -> String? {
         let event = delivery.event
         let child = childName(title: childTitle, branch: delivery.mission.branch)
@@ -40,7 +41,7 @@ enum MissionPromptText {
         case .question where delivery.mission.reportsToLead == true || delivery.mission.reportsToTask == true:
             return question(event, from: child, accept: toolAccept, trailer: "Answer with the reply tool, question \(event.id). "
                 + "If you need the user’s decision, use ask_user. If the tools are unavailable, ask the user directly if needed "
-                + "and reply with \"$NIRUX_CLI_PATH\" --mission reply --event \(event.id) --message \"<answer>\".",
+                + "and reply with \"$NIRUX_CLI_PATH\" --mission reply --event \(event.id) --message \"<answer>\"." + crossing,
                 cut: delivery.mission.reportsToLead == true ? cutNote : cutMark)
         case .question:
             return question(event, from: child, accept: cliAccept, trailer: "Reply with: \"$NIRUX_CLI_PATH\" --mission reply "
@@ -55,7 +56,7 @@ enum MissionPromptText {
                 + (retired.map { "\n" + lateNote(to: $0) } ?? "")
         case .completed:
             let head = "\(prefix) \(child) completed: "
-            let note = neverTypedNote(questionsNeverTyped(retiredBy: event, in: delivery.mission))
+            let note = neverTypedNote(questionsNeverTyped(retiredBy: event, in: delivery.mission)) + crossing
             let room = TypedPromptSanitizer.maxCharacters - head.unicodeScalars.count - note.unicodeScalars.count
             return head + fitted(quoted(event.message), scalars: room, ending: delivery.mission.reportsToLead == true ? cutNote : cutMark) + note
         case .didNotStart:
@@ -68,8 +69,10 @@ enum MissionPromptText {
     /// The text a hook brings in for `delivery` (MissionWaitHook): a `tell`
     /// says who sends it, as no prompt shows it typed; nil for one that starts
     /// with a slash command, which only typing runs.
-    static func hookText(for delivery: MissionStore.AcceptedEvent, childTitle: String?, parentTitle: String?) -> String? {
-        guard let text = text(for: delivery, childTitle: childTitle, parentTitle: parentTitle) else { return nil }
+    static func hookText(
+        for delivery: MissionStore.AcceptedEvent, childTitle: String?, parentTitle: String?, crossing: String = ""
+    ) -> String? {
+        guard let text = text(for: delivery, childTitle: childTitle, parentTitle: parentTitle, crossing: crossing) else { return nil }
         guard delivery.event.kind == .instruction, !text.hasPrefix(prefix) else { return text }
         guard !startsWithSlashCommand(text) else { return nil }
         let sender = parentTitle.map {

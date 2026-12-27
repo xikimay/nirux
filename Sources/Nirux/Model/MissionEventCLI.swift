@@ -459,8 +459,7 @@ enum MissionEventCLI {
             let receivedAt = now()
             if !missions.isEmpty, !missions.contains(where: { mission in
                 mission.status == .active || mission.events.contains {
-                    $0.kind == .instruction && $0.childConsumedAt == nil && $0.expiredAt == nil
-                        && receivedAt < $0.instructionDeadline
+                    $0.isUntypedInstruction && receivedAt < $0.instructionDeadline
                 }
             }) {
                 writeStandardError("No active Mission for this terminal; stop waiting.")
@@ -832,7 +831,9 @@ extension MissionEventCLI {
             return 0
         }
         if typed == false {
-            writeStandardError("Nirux gave the message up; a [Nirux Mission] line in your prompt says why. Do not run this command again.")
+            let withdrawn = ledger.missions.lazy.flatMap(\.events).first { $0.id == instructionID }?.withdrawn == true
+            writeStandardError(withdrawn ? "The message was withdrawn before Nirux typed it. Do not run this command again."
+                : "Nirux gave the message up; a [Nirux Mission] line in your prompt says why. Do not run this command again.")
             return 4
         }
         writeStandardError(

@@ -52,6 +52,10 @@ final class NiruxNotifier: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    var withdraw: (String) -> Void = { UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [$0]) }
+    nonisolated private static let signedOutNotification = "claudeSignedOut"
+    nonisolated private static let lowBatteryNotification = "lowBattery"
+
     /// The turn end a notification's Reply answers: that agent's, then.
     struct QuickReplyTarget: Equatable {
         let agentUUID: String
@@ -290,6 +294,36 @@ final class NiruxNotifier: NSObject, UNUserNotificationCenterDelegate {
         post(content)
     }
 
+    /// Claude signed out: one notification, its count kept up to date
+    /// without another sound. False when nothing was posted.
+    func postSignedOut(workspaceID: String, columnIndex: Int?, title: String, body: String, isUpdate: Bool) -> Bool {
+        guard !NSApp.isActive, isAvailable else { return false }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        if !isUpdate { content.sound = .default }
+        var info: [String: Any] = ["workspaceID": workspaceID]
+        if let columnIndex { info["columnIndex"] = columnIndex }
+        content.userInfo = info
+        post(content, as: Self.signedOutNotification)
+        return true
+    }
+
+    func withdrawSignedOut() {
+        guard isAvailable else { return }
+        waitingForPermission?.removeAll { $0.identifier == Self.signedOutNotification }
+        withdraw(Self.signedOutNotification)
+    }
+
+    /// Comes over Nirux too: the user may be away from it.
+    func postLowBattery(title: String, body: String) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        post(content, as: Self.lowBatteryNotification)
+    }
+
     /// Post a "download finished" notification; clicking reveals the file
     /// in Finder. Suppressed while the app is active.
     func postDownloadFinished(filename: String, fileURL: URL) {
@@ -301,10 +335,15 @@ final class NiruxNotifier: NSObject, UNUserNotificationCenterDelegate {
         post(content)
     }
 
-    private func post(_ content: UNMutableNotificationContent) {
+    /// One of the same `identifier` takes the place of the last.
+    private func post(_ content: UNMutableNotificationContent, as identifier: String = UUID().uuidString) {
         guard isAvailable else { return }
-        let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+        if let replaced = waitingForPermission?.first(where: { $0.identifier == identifier }) {
+            content.sound = content.sound ?? replaced.content.sound
+        }
+        let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
         if waitingForPermission != nil {
+            waitingForPermission?.removeAll { $0.identifier == identifier }
             waitingForPermission?.append(request)
             return
         }
@@ -398,12 +437,16 @@ final class NiruxNotifier: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    /// Never show banners while frontmost — the in-app pulses cover it.
+    /// No banners while frontmost — the in-app pulses cover it — but for a low battery.
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
-        completionHandler([])
+        completionHandler(Self.presentation(overNirux: notification.request.identifier))
+    }
+
+    nonisolated static func presentation(overNirux identifier: String) -> UNNotificationPresentationOptions {
+        identifier == lowBatteryNotification ? [.banner, .list, .sound] : []
     }
 }

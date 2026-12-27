@@ -163,6 +163,20 @@ enum TurnEndText {
         return nil
     }
 
+    /// A turn's final message as Nirux Cloud may get it.
+    struct FinalWords: Equatable {
+        var text: String
+        /// The whole message held one (`HistorySearch.holdsSecretInAnyCase`).
+        var heldSecret = false
+    }
+
+    /// `excerpt` of a message that holds a secret, its lines withheld before
+    /// the cut: half a key no longer looks like one. Nil when it holds none.
+    static func withheldExcerpt(_ message: String) -> String? {
+        guard HistorySearch.holdsSecretInAnyCase(message) else { return nil }
+        return excerpt(TranscriptLastMessage.withholdingSecrets(message).text)
+    }
+
     /// The start and the end of `message`, the part a classifier reads:
     /// the whole message up to `limit` Unicode scalars (at most 4 bytes
     /// each: the hook's event line stays a few kilobytes), else its first
@@ -611,10 +625,9 @@ enum TurnEndText {
     }
 }
 
-/// Tells hook receivers that a running Nirux has a use for what they
-/// know of the agent's account (the turn-end option or the CI failure
-/// triage is on), with which Claude configuration folder its `claude -p`
-/// runs, and whether it reads final messages: one file per Nirux process,
+/// Tells hook receivers with which Claude configuration folder a running
+/// Nirux's `claude -p` runs, so that they tell the agent's account, and
+/// whether it reads final messages: one file per Nirux process,
 /// so that two on one state directory (a debug build next to the app)
 /// don't undo each other. Without a marker naming a Nirux still running
 /// that reads them, or for a Claude with another folder, receivers leave
@@ -625,7 +638,7 @@ struct TurnEndMarker: Codable, Equatable {
     /// Nirux's own `CLAUDE_CONFIG_DIR` (nil: the default), which its
     /// `claude -p` keeps (`ClaudeCLI.keptVariables`).
     let claudeConfigDir: String?
-    /// False when only the CI failure triage is on. Nil in the markers of
+    /// False when no option reads them. Nil in the markers of
     /// builds that wrote one for the turn-end option alone: true.
     var readsFinalMessages: Bool?
 
@@ -635,7 +648,7 @@ struct TurnEndMarker: Codable, Equatable {
         directory.appendingPathComponent("\(app.pid)-\(Int(app.startedAt)).json")
     }
 
-    /// An option that needs it is on in `app`. Markers of Nirux processes
+    /// `app` runs. Markers of Nirux processes
     /// gone (a crash) go too.
     static func publish(app: ProcessInstance, environment: [String: String], readsFinalMessages: Bool = true,
                         in directory: URL = directory,
@@ -652,7 +665,7 @@ struct TurnEndMarker: Codable, Equatable {
         try? JSONEncoder().encode(marker).write(to: url(for: app, in: directory), options: .atomic)
     }
 
-    /// Both options are off in `app`, or `app` quits.
+    /// `app` quits.
     static func withdraw(app: ProcessInstance?, in directory: URL = directory) {
         guard let app else { return }
         try? FileManager.default.removeItem(at: url(for: app, in: directory))

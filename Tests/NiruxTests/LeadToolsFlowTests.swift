@@ -86,7 +86,6 @@ final class LeadToolsFlowTests: XCTestCase {
             XCTAssertEqual(stuck, .didNotStart(agent: .claude))
             let list = try call(LeadTools.listTasks, lead: lead, in: harness)
             XCTAssertTrue(list.text.contains("didn't start"), list.text)
-            task.notification = nil
             shell.refreshStuckAgents(appIsActive: false)
             XCTAssertNotNil(task.notification, "the row's alert, as for an agent that exited mid-turn")
             task.notification = nil
@@ -1036,9 +1035,7 @@ final class LeadToolsFlowTests: XCTestCase {
             let row = SidebarCardLayout(
                 workspace: try XCTUnwrap(shell.sidebar.displayedWorkspaceInfos.first { $0.id == workspaceID }), sidebarWidth: 260, now: Date()
             )
-            let printed = row.statusText.string
-            XCTAssertTrue(printed.hasSuffix("…") && ("Blocked · " + saved).hasPrefix(printed.dropLast()), printed)
-            XCTAssertEqual(row.uncutStatus, "Blocked · " + saved)
+            XCTAssertEqual(row.sentence?.whole, "Blocked · " + saved)
             XCTAssertTrue(try call(LeadTools.listTasks, lead: lead, in: harness).text.contains("blocker: “\(saved)”"))
             task.blocker = "waits for #212 to merge"
             let list = try call(LeadTools.listTasks, lead: lead, in: harness).text
@@ -1221,7 +1218,8 @@ final class LeadToolsFlowTests: XCTestCase {
             XCTAssertEqual(workspace(fonts)?.title, "Embed the fonts")
 
             XCTAssertNil(workspace(findings))
-            XCTAssertFalse(try call(PlanTools.checkPlanLine, ["line": offers], lead: lead, in: harness).isError)
+            XCTAssertEqual(try call(PlanTools.checkPlanLine, ["line": offers], lead: lead, in: harness).text,
+                           "Checked “Choose the offers”. “Write up the findings” waited for a checked line: Nirux starts it as start_task would.")
             harness.waitUntil("the session waiting for the offers starts") { workspace(findings) != nil }
             XCTAssertEqual(workspace(findings)?.title, "Write up the findings")
             // Added after a line that is checked already: it starts at once.
@@ -1296,138 +1294,6 @@ final class LeadToolsFlowTests: XCTestCase {
             XCTAssertEqual(history.filter { $0.line.id == "todo" }.first?.line.children.first?.isChecked, true)
             shell.updateSidebar()
             XCTAssertEqual(shell.workspaces.filter { $0.title == "Print proofs" }.map(\.id), [try XCTUnwrap(store.load().plan.line("print")?.workspaceID)])
-        }
-    }
-
-    /// The Lead island shows only in a space with a Lead. The » menu's "Lead…" and a press open its panel, a second
-    /// press closes it; Done checks the to-do as the user, starts what waited for it, and the panel shows the plan after.
-    func testTheLeadIslandShowsWithALeadAndItsPanelChecksToDos() throws {
-        try UIFlowHarness.run { harness in
-            let shell = harness.shell
-            shell.installCommandBar(in: harness.window)
-            let toolbar = try XCTUnwrap(shell.commandBarToolbar)
-            let alone = shell.activeProfileID
-            shell.changeSpaceDefaults(spaceID: alone) { $0.dayPlan = true }
-            try XCTUnwrap(Plan.Store(spaceID: alone)).update {
-                try $0.add(Plan.Line(id: "x", kind: .lead, title: "Run the noon train", by: .user, at: 1), to: .top)
-            }
-            shell.updateSidebar()
-            XCTAssertFalse(toolbar.toolbar.items.contains { $0.itemIdentifier == CommandBarToolbar.islandItemID }, "no Lead, no island")
-            XCTAssertFalse(shell.sidebar.leadLinesInIsland)
-
-            let lead = try makeLead(harness)
-            shell.changeSpaceDefaults(spaceID: lead.space) { $0.dayPlan = true }
-            @MainActor func add(_ arguments: [String: Any]) throws -> String {
-                let added = try call(PlanTools.addToPlan, arguments, lead: lead, in: harness)
-                XCTAssertFalse(added.isError, added.text)
-                return try XCTUnwrap(added.text.split(separator: " ").dropFirst().first.map(String.init))
-            }
-            _ = try add(["kind": "lead", "title": "Close yesterday's tasks"])
-            let offers = try add(["kind": "todo", "title": "Choose the offers"])
-            let findings = try add(["kind": "session", "title": "Write up the findings", "after": offers])
-            harness.waitUntil("the island in view, with the Lead's lines") { toolbar.island.window != nil && shell.sidebar.leadLinesInIsland }
-
-            let menu = try XCTUnwrap(toolbar.islandItem.menuFormRepresentation)
-            XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(menu.action), to: menu.target, from: menu))
-            harness.waitUntil("“Lead…” opens the panel") { shell.leadIslandPopover?.isShown == true }
-            toolbar.island.button.performClick(nil)
-            harness.waitUntil("a second press closes it") { shell.leadIslandPopover?.isShown == false }
-            toolbar.island.button.performClick(nil)
-            harness.waitUntil("a press opens it") { shell.leadIslandPopover?.isShown == true }
-
-            let panel = try XCTUnwrap(shell.leadIslandPopover?.contentViewController as? LeadIslandPanel)
-            func buttons(in view: NSView) -> [NiruxButton] { ((view as? NiruxButton).map { [$0] } ?? []) + view.subviews.flatMap(buttons(in:)) }
-            try XCTUnwrap(buttons(in: panel.view).first { $0.accessibilityLabel() == "Done: Choose the offers" }).performClick(nil)
-            let store = try XCTUnwrap(Plan.Store(spaceID: lead.space))
-            harness.waitUntil("Done checks the to-do once its press is over") { store.load().plan.line(offers)?.isChecked == true }
-            harness.waitUntil("the session waiting for the offers starts") { store.load().plan.line(findings)?.workspaceID != nil }
-            harness.waitUntil("the panel shows the check") { panel.plan.line(offers)?.isChecked == true }
-            XCTAssertTrue(shell.leadIslandPopover?.isShown == true, "the panel stays")
-            panel.onAction?(.done("zzzzz"))
-            harness.waitUntil("the panel says why Nirux refused") { panel.note == "“zzzzz” stays open: \(Plan.Refusal.noLine("zzzzz"))" }
-
-            shell.selectProfile(alone)
-            harness.waitUntil("another space: the panel goes") { shell.leadIslandPopover?.isShown == false }
-        }
-    }
-
-    /// What the Lead proposes waits in the island: the user adds, starts or drops each there, or all of them (or none),
-    /// and the Lead takes or drops them on the user's word. ▶ opens the New sheet and closes the panel, says why when
-    /// it can't, and leaves a session the take started to that start.
-    func testTheLeadsProposalsAreSortedInTheIslandOrOnTheUsersWord() throws {
-        try UIFlowHarness.run { harness in
-            let shell = harness.shell
-            shell.installCommandBar(in: harness.window)
-            let lead = try makeLead(harness)
-            shell.changeSpaceDefaults(spaceID: lead.space) { $0.dayPlan = true }
-            let store = try XCTUnwrap(Plan.Store(spaceID: lead.space))
-            let toolbar = try XCTUnwrap(shell.commandBarToolbar)
-            @MainActor func add(_ arguments: [String: Any], propose: Bool = true) throws -> String {
-                let added = try call(PlanTools.addToPlan, arguments.merging(["propose": propose]) { first, _ in first }, lead: lead, in: harness)
-                XCTAssertFalse(added.isError, added.text)
-                return try XCTUnwrap(added.text.split(separator: " ").dropFirst().first.map(String.init))
-            }
-            let reply = try add(["kind": "todo", "title": "Reply to Léa", "feature": "Export PDF", "source": "Slack", "why": "a mention at 08:12"])
-            let annual = try add(["kind": "session", "title": "CAR-142 Annual price", "feature": "Pricing page", "source": "Linear",
-                                  "url": "https://linear.app/acme/issue/CAR-142"])
-            let quote = try add(["kind": "todo", "title": "Printer quote", "source": "Mail"])
-            let relaunch = try add(["kind": "lead", "title": "Relaunch #415", "source": "GitHub"])
-            harness.waitUntil("the capsule counts them, in view") { toolbar.island.content?.proposed == 4 && toolbar.island.window != nil }
-
-            toolbar.island.button.performClick(nil)
-            harness.waitUntil("the panel") { shell.leadIslandPopover?.isShown == true }
-            let panel = try XCTUnwrap(shell.leadIslandPopover?.contentViewController as? LeadIslandPanel)
-            func buttons(in view: NSView) -> [NiruxButton] { ((view as? NiruxButton).map { [$0] } ?? []) + view.subviews.flatMap(buttons(in:)) }
-            try XCTUnwrap(buttons(in: panel.view).first { $0.accessibilityLabel() == "Start: CAR-142 Annual price" }).performClick(nil)
-            harness.waitUntil("▶: the New sheet shows the session taken, and the panel goes") {
-                shell.newTaskPanel?.planLine == annual && shell.leadIslandPopover?.isShown == false
-            }
-            XCTAssertEqual(store.load().plan.line(annual)?.isPlanned, true)
-
-            XCTAssertEqual(shell.leadIsland(.add(reply), inSpace: lead.space), .done)
-            XCTAssertEqual(store.load().plan.line(reply)?.title, "Reply to Léa")
-            XCTAssertEqual(shell.leadIsland(.drop(quote), inSpace: lead.space), .done)
-            XCTAssertEqual(store.load().plan.proposals.map(\.id), [relaunch])
-            XCTAssertEqual(shell.leadIsland(.drop(quote), inSpace: lead.space), .refused("“\(quote)” stays proposed: \(Plan.Refusal.noProposal(quote))"))
-
-            let unknown = try call(PlanTools.sortProposals, ["take": ["zzzzz"]], lead: lead, in: harness)
-            XCTAssertTrue(unknown.isError && unknown.text == Plan.Refusal.noProposal("zzzzz").description, unknown.text)
-            XCTAssertEqual(try call(PlanTools.sortProposals, ["take": [relaunch]], lead: lead, in: harness).text,
-                           "Took “Relaunch #415”, each at the end of its place.")
-            harness.waitUntil("the capsule has none left") { toolbar.island.content?.proposed == 0 }
-
-            // The New sheet holds another session: ▶ says why, and the session waits in the plan for Start.
-            let polish = try add(["kind": "session", "title": "Polish the page"])
-            XCTAssertEqual(shell.leadIsland(.start(polish), inSpace: lead.space),
-                           .refused("“Polish the page” is in the plan, not started: Start or close the New sheet first."))
-            XCTAssertEqual(store.load().plan.line(polish)?.isPlanned, true)
-
-            // A session waiting for a checked line starts once taken: the Lead hears it, and ▶ opens no sheet for it.
-            let offers = try add(["kind": "todo", "title": "Choose the offers"], propose: false)
-            XCTAssertFalse(try call(PlanTools.checkPlanLine, ["line": offers], lead: lead, in: harness).isError)
-            let send = try add(["kind": "session", "title": "Send the findings", "after": offers])
-            let archive = try add(["kind": "session", "title": "Archive the findings", "after": offers])
-            XCTAssertEqual(try call(PlanTools.sortProposals, ["take": [send]], lead: lead, in: harness).text,
-                           "Took “Send the findings”, each at the end of its place. “Send the findings” waited for a checked line: Nirux starts it as start_task would.")
-            XCTAssertEqual(shell.leadIsland(.start(archive), inSpace: lead.space), .starting)
-            harness.waitUntil("both start by themselves") { [send, archive].allSatisfy { store.load().plan.line($0)?.workspaceID != nil } }
-            XCTAssertFalse([send, archive].contains(shell.newTaskPanel?.planLine ?? ""), "no sheet for a session that started")
-
-            // Add All: all of them, or none when one can't be added.
-            let figma = try add(["kind": "todo", "title": "Two Figma comments", "feature": "Pricing page", "source": "Figma"])
-            try store.update { plan in
-                try plan.propose(Plan.Line(id: "stuck", kind: .todo, title: "A stuck ping", by: .lead, at: 1), to: .feature(title: "Sync", id: "taken"))
-                try plan.add(Plan.Line(id: "taken", kind: .todo, title: "Holds the id", by: .user, at: 1), to: .top)
-            }
-            XCTAssertEqual(shell.leadIsland(.addAll, inSpace: lead.space),
-                           .refused("“A stuck ping” can't be added, so none was: \(Plan.Refusal.takenID("taken"))"))
-            XCTAssertEqual(store.load().plan.proposals.map(\.id), [figma, "stuck"])
-            XCTAssertEqual(shell.leadIsland(.drop("stuck"), inSpace: lead.space), .done)
-            XCTAssertEqual(shell.leadIsland(.addAll, inSpace: lead.space), .done)
-            let all = store.load().plan
-            XCTAssertTrue(all.proposals.isEmpty)
-            XCTAssertEqual(all.lines.first { $0.title == "Pricing page" }?.children.map(\.title), ["CAR-142 Annual price", "Two Figma comments"])
-            XCTAssertFalse(try call(PlanTools.readPlan, lead: lead, in: harness).text.contains("Proposed"))
         }
     }
 
@@ -1677,7 +1543,7 @@ final class LeadToolsFlowTests: XCTestCase {
             XCTAssertTrue(listedOverBudget.contains("past its space's week budget"), listedOverBudget)
             let leadRow = try XCTUnwrap(shell.sidebar.lastInfos.first(where: \.isLead))
             XCTAssertNil(leadRow.usage?.budget, "a Lead spends past a task's budget by design")
-            XCTAssertEqual(leadRow.usage?.isWarning, false)
+            XCTAssertEqual(leadRow.usage?.isOverBudget, false)
             XCTAssertEqual(leadRow.usage?.spaceWeekShare, 1, "its space spent the whole week")
             XCTAssertNil(taskRow.usage?.spaceWeekShare)
 
@@ -1691,7 +1557,7 @@ final class LeadToolsFlowTests: XCTestCase {
                 $0.pullRequests[pullRequest.url] = PRFollowUp.Entry(stop: PRFollowUp.Stop(kind: .ci, cause: .rounds, head: "abc", at: now))
             }
             XCTAssertNotNil(shell.followUpRow(of: task), "its stop still shows past its budget")
-            XCTAssertNotNil(budgetOffer(of: task, in: shell))
+            XCTAssertEqual(budgetChoices(of: task, in: shell)?.isEmpty, false)
 
             // Continue, through the sidebar's callback: no warning, no pause,
             // no choice, for the 7 days a budget reads; saved with the task.
@@ -1701,8 +1567,8 @@ final class LeadToolsFlowTests: XCTestCase {
             let listedAfterContinue = try call(LeadTools.listTasks, [:], lead: lead, in: harness).text
             XCTAssertFalse(listedAfterContinue.contains("week budget"), "the user let it go on")
             let continued = try XCTUnwrap(shell.sidebar.lastInfos.first { $0.id == task.id })
-            XCTAssertEqual(continued.usage?.isWarning, false)
-            XCTAssertNil(budgetOffer(of: task, in: shell))
+            XCTAssertEqual(continued.usage?.isOverBudget, false)
+            XCTAssertEqual(budgetChoices(of: task, in: shell), [])
             task.budgetPassedAt = passedAt - WorkspaceState.budgetPassLifetime
             XCTAssertTrue(shell.isOverBudget(task), "its 7 days rolled over")
             task.budgetPassedAt = passedAt
@@ -1738,14 +1604,14 @@ final class LeadToolsFlowTests: XCTestCase {
             harness.waitUntil("its Claude worker") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
             harness.waitUntil("Fresh start at rest") {
                 shell.updateSidebar()
-                return budgetOffer(of: task, in: shell)?.choices == BudgetChoice.allCases
+                return budgetChoices(of: task, in: shell) == BudgetChoice.allCases
             }
 
             harness.restartedAgent = fresh.command()
             shell.takeBudgetChoice(.freshStart, workspaceID: task.id)
             harness.waitUntil("the new conversation") { task.budgetPassedAt != nil }
             XCTAssertEqual(harness.terminalRestarts.count, 1)
-            XCTAssertNil(budgetOffer(of: task, in: shell))
+            XCTAssertEqual(budgetChoices(of: task, in: shell), [])
 
             // Mid-turn, past its budget again.
             task.budgetPassedAt = nil
@@ -1760,7 +1626,7 @@ final class LeadToolsFlowTests: XCTestCase {
             }
             harness.waitUntil("no Fresh start mid-turn") {
                 shell.updateSidebar()
-                return budgetOffer(of: task, in: shell)?.choices == [.keepGoing, .close]
+                return budgetChoices(of: task, in: shell) == [.keepGoing, .close]
             }
             shell.takeBudgetChoice(.freshStart, workspaceID: task.id)
             XCTAssertEqual(shell.toast?.message, "“Check export” is working or asking: Fresh start waits until it rests.")
@@ -1859,10 +1725,8 @@ final class LeadToolsFlowTests: XCTestCase {
         }
     }
 
-    @MainActor private func budgetOffer(of task: WorkspaceState, in shell: NiruxShellView) -> SidebarBudgetOffer? {
-        shell.sidebar.lastInfos.first { $0.id == task.id }?.cardActions.lazy.compactMap {
-            if case .budget(let offer) = $0 { offer } else { nil }
-        }.first
+    @MainActor private func budgetChoices(of task: WorkspaceState, in shell: NiruxShellView) -> [BudgetChoice]? {
+        shell.sidebar.lastInfos.first { $0.id == task.id }?.budgetChoices
     }
 
     func testDailyPassRequiresAPullRequestReadForTheCurrentCheckout() throws {
@@ -2936,7 +2800,7 @@ final class LeadToolsFlowTests: XCTestCase {
             let line = try XCTUnwrap(SidebarHeldMessages(filter.mergeWaits))
             XCTAssertEqual(line.line, "After #41 merges · a message from the Lead")
             harness.waitUntil("the row's line") {
-                shell.sidebar.lastInfos.first { $0.id == filter.id }?.cardActions.contains(.heldMessages(line)) == true
+                shell.sidebar.lastInfos.first { $0.id == filter.id }?.heldMessages == line
             }
 
             // A read that loses the pull request asks GitHub, once per reading
@@ -3062,6 +2926,115 @@ final class LeadToolsFlowTests: XCTestCase {
                 shell.refreshStuckAgents(appIsActive: false)
                 return instructions(to: filter) == ["first", "second"]
             }
+        }
+    }
+
+    /// withdraw_tell takes back a tell held for a merge, by the id tell gave;
+    /// the same id takes it back once released. One Nirux can't save stays held.
+    func testTheLeadWithdrawsAHeldTell() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try makeLead(harness)
+            let login = try startReadTask("Fix login", lead: lead, in: harness)
+            let (filter, _) = try startTask("Add a date filter", lead: lead, in: harness)
+            login.prInfo = pullRequest(41, .open)
+            @MainActor func hold(_ message: String) throws -> String {
+                let held = try call(
+                    LeadTools.tell, ["task": "Add a date filter", "message": message, "after": "Fix login"], lead: lead, in: harness
+                )
+                let id = try XCTUnwrap(filter.mergeWaits.last?.id)
+                XCTAssertTrue(held.text.hasSuffix(" withdraw_tell takes it back while it waits: message \(id)."), held.text)
+                return id
+            }
+            @MainActor func withdraw(_ id: String) throws -> String {
+                try call(LeadTools.withdrawTell, ["message": id], lead: lead, in: harness).text
+            }
+            let (dropped, released, relaunched) = try (hold("merge origin/main"), hold("rebase on it"), hold("sent already"))
+
+            let state = Persistence.stateDirectory.path
+            let mode = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: state)[.posixPermissions])
+            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: state)
+            let unsaved = try withdraw(dropped)
+            try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: state)
+            XCTAssertTrue(unsaved.hasPrefix("Nothing changed: Nirux couldn't save it"), unsaved)
+            XCTAssertEqual(filter.mergeWaits.map(\.id), [dropped, released, relaunched])
+
+            let withdrawn = "Withdrawn: Nirux never typed it into “Add a date filter”, and won't. It said: “merge origin/main”"
+            XCTAssertEqual(try withdraw(dropped), withdrawn)
+            XCTAssertEqual(Persistence.load()?.workspaces.first { $0.id == filter.id }?.mergeWaits?.map(\.id), [released, relaunched])
+            let line = try XCTUnwrap(SidebarHeldMessages(filter.mergeWaits))
+            harness.waitUntil("the row's line") {
+                shell.sidebar.lastInfos.first { $0.id == filter.id }?.heldMessages == line
+            }
+
+            // One Nirux sent before it quit, its wait still saved.
+            let mission = try XCTUnwrap(MissionStore.shared.missions.first { $0.childWorkspaceID == filter.id })
+            guard case .accepted = MissionStore.shared.process(MissionEvent(
+                id: relaunched, missionID: mission.id, childWorkspaceID: mission.childWorkspaceID, childAgentUUID: mission.childAgentUUID,
+                parentWorkspaceID: mission.parentWorkspaceID, parentAgentUUID: mission.parentAgentUUID,
+                kind: .instruction, message: "sent already", timestamp: Date().timeIntervalSince1970
+            ), enabled: true) else { return XCTFail("the tell wasn't recorded") }
+            XCTAssertEqual(shell.waitingTells(to: filter, from: lead.workspace.id).map(\.id), [released, relaunched], "each once")
+            shell.restoreMergeWaits(now: Date().timeIntervalSince1970)
+            XCTAssertEqual(filter.mergeWaits.map(\.id), [released])
+            shell.followMergeWaits(awaiting: login, read: pullRequest(41, .merged), now: Date().timeIntervalSince1970)
+            XCTAssertTrue(filter.mergeWaits.isEmpty)
+            XCTAssertEqual(instructions(to: filter), ["sent already", "rebase on it"])
+            XCTAssertTrue(try withdraw(released).hasPrefix("Withdrawn: "))
+        }
+    }
+
+    /// The Lead's second reply replaces its first while Nirux hasn't typed it;
+    /// not a typed one, the user's, nor one a blocking ask reads by itself.
+    func testASecondReplyReplacesTheFirstUntilItIsTyped() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let store = MissionStore.shared
+            let lead = try makeLead(harness)
+            let (task, _) = try startTask("Add a date filter", lead: lead, in: harness)
+            let mission = try XCTUnwrap(store.missions.first { $0.childWorkspaceID == task.id })
+            @MainActor func reply(_ message: String, to question: MissionEvent) throws -> String {
+                try call(LeadTools.reply, ["question": question.id, "message": message], lead: lead, in: harness).text
+            }
+            @MainActor func answers(to question: MissionEvent) -> [String] {
+                store.missions.flatMap(\.events).filter { $0.kind == .response && $0.inReplyTo == question.id }.map(\.message)
+            }
+            let format = try ask("ISO 8601 or timestamps?", from: mission)
+            XCTAssertTrue(try reply("ISO 8601", to: format).hasPrefix("Answer sent"))
+            XCTAssertTrue(try reply("Timestamps", to: format).hasPrefix("Replaced your first answer, never typed. Answer sent"))
+            XCTAssertEqual(answers(to: format), ["Timestamps"])
+
+            let ledger = store.fileURL
+            let saved = try Data(contentsOf: ledger)
+            try FileManager.default.removeItem(at: ledger)
+            try FileManager.default.createDirectory(at: ledger, withIntermediateDirectories: false)
+            let unrecorded = try reply("Epoch", to: format)
+            XCTAssertEqual(rmdir(ledger.path), 0)
+            try saved.write(to: ledger)
+            XCTAssertEqual(unrecorded, "Nirux couldn’t record the answer: try again. Your first one still goes.")
+            XCTAssertEqual(answers(to: format), ["Timestamps"])
+
+            let waiting = try XCTUnwrap(store.pendingAnswer(childWorkspaceID: task.id, childAgentUUID: mission.childAgentUUID))
+            XCTAssertTrue(store.markTyped(waiting))
+            let late = try reply("ISO 8601", to: format)
+            XCTAssertTrue(late.hasPrefix("Nothing changed: it reached “Add a date filter” at "), late)
+            XCTAssertEqual(answers(to: format), ["Timestamps"])
+
+            let parameter = try ask("Keep the old date= parameter?", from: mission)
+            XCTAssertTrue(shell.answerMissionQuestion(parameter.id, text: "Yes"))
+            XCTAssertEqual(try reply("No", to: parameter), "Nothing changed: the user answered that question. Don't send yours again.")
+            XCTAssertEqual(answers(to: parameter), ["Yes"])
+
+            shell.sideEffects.validateTaskAgent = { selection, _ in selection }
+            let started = try call(LeadTools.startTask, ["description": "Time parser", "agent": "codex"], lead: lead, in: harness)
+            XCTAssertFalse(started.isError, started.text)
+            let parser = try XCTUnwrap(shell.workspaces.first { $0.title == "Time parser" })
+            let codex = try XCTUnwrap(store.missions.first { $0.childWorkspaceID == parser.id })
+            let zone = try ask("UTC or local?", from: codex)
+            XCTAssertTrue(try reply("UTC", to: zone).hasPrefix("Answer sent"))
+            let read = try reply("Local", to: zone)
+            XCTAssertTrue(read.hasPrefix("Nothing changed: “Time parser”’s ask reads your first answer by itself."), read)
+            XCTAssertEqual(answers(to: zone), ["UTC"])
         }
     }
 

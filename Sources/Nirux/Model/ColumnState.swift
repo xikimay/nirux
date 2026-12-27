@@ -17,6 +17,7 @@ final class ColumnState {
     var onShellStarting: (() -> Void)?
     /// Its terminal has a Ghostty surface.
     private(set) var hasSurface = false
+    private(set) var surfaceGeneration = UUID()
     var webViewColumn: WebViewColumn?
     var editorColumn: EditorColumn?
     var noteTurn: AgentNoteTurn?
@@ -473,6 +474,7 @@ final class ColumnState {
 
     /// The terminal's surface came or went.
     func surfaceChanged(attached: Bool) {
+        surfaceGeneration = UUID()
         hasSurface = attached
         updateTerminalFrost()
         roundTerminal()
@@ -768,6 +770,8 @@ final class ColumnState {
     /// own, not a nested agy's that its shell tool started in its job.
     func captureAgySession(
         sessionID: String?,
+        rootSessionID: String? = nil,
+        at time: TimeInterval = 0,
         eventName: AgentHookEvent.Name = .sessionStart,
         emitterProcess: ProcessInstance?,
         snapshot: ProcessSnapshot
@@ -776,7 +780,10 @@ final class ColumnState {
               place.foreground?.headlessAgent != .agy else { return false }
         return agySessionTracker.capture(
             sessionID: sessionID,
+            rootSessionID: rootSessionID,
             eventName: eventName,
+            at: time,
+            terminalTurn: pty?.agyTurn.flatMap { $0.process == place.foreground?.instance ? $0.span : nil },
             emitterBelongsToForegroundJob: emitterProcess == place.foreground?.instance,
             foregroundProcess: place.foreground
         )
@@ -870,13 +877,6 @@ final class ColumnState {
         claudeSessionTracker.prepareResume(sessionID: sessionID)
     }
 
-    private var planningSession: (process: ProcessInstance, id: String)?
-
-    func isPlanning(in foreground: ForegroundProcess?) -> Bool {
-        guard let planningSession, let foreground, foreground.instance == planningSession.process else { return false }
-        return claudeSessionTracker.boundSessionID(for: foreground.instance) == planningSession.id
-    }
-
     /// Whether a Claude hook event comes from this column's own `claude`
     /// (see ClaudeSessionTracker) — and bind the session it reports.
     func admitClaudeHook(
@@ -890,6 +890,12 @@ final class ColumnState {
             shellPID: pty?.shellPID ?? 0,
             snapshot: snapshot
         )
+        if let process = event.emitterProcess {
+            // Another `claude` the launched one runs (its Bash tool, an MCP server): not the column's.
+            if let launched = launchedClaude(under: foregroundProcess, snapshot: snapshot), launched.instance != process,
+               !snapshot.tree(of: process.pid).contains(where: { $0.process == launched.instance }) { return .rejected }
+            noteLaunchedClaude(process, under: foregroundProcess, snapshot: snapshot)
+        }
         let admission = claudeSessionTracker.admit(
             event.name,
             sessionID: event.sessionID,
@@ -903,9 +909,6 @@ final class ColumnState {
            let sessionID = event.sessionID,
            let foregroundProcess,
            claudeSessionTracker.boundSessionID(for: foregroundProcess.instance) == sessionID {
-            if event.name == .sessionEnd || event.name == .sessionStart || event.permissionMode != nil {
-                planningSession = event.name != .sessionEnd && event.permissionMode == "plan" ? (foregroundProcess.instance, sessionID) : nil
-            }
             if let path = event.transcriptPath.flatMap(AgentHookEvent.validTranscriptPath) {
                 followClaudeTranscript(at: path, sessionID: sessionID, process: foregroundProcess.instance)
             }
@@ -917,10 +920,28 @@ final class ColumnState {
     /// -p` uses, as its hooks last said (`AgentHookEvent.onNiruxAccount`),
     /// of which process (another `claude` in the column starts unknown)
     /// and from which folder.
-    private var claudeAccount: (process: ProcessInstance, onNiruxAccount: Bool, cwd: String?)?
+    /// `emitter`: the `claude` that said so, under its launcher when one is in front.
+    private var claudeAccount: (process: ProcessInstance, emitter: ProcessInstance, onNiruxAccount: Bool, cwd: String?)?
 
-    func noteClaudeAccount(onNiruxAccount: Bool, of process: ProcessInstance, cwd: String?) {
-        claudeAccount = (process, onNiruxAccount, cwd)
+    func noteClaudeAccount(onNiruxAccount: Bool, of process: ProcessInstance, emitter: ProcessInstance? = nil, cwd: String?) {
+        claudeAccount = (process, emitter ?? process, onNiruxAccount, cwd)
+    }
+
+    /// Whether `emitter`, which sent a hook, is the column's `claude` on the
+    /// login Nirux's own `claude -p` uses.
+    func usesNiruxLogin(_ emitter: ProcessInstance?) -> Bool {
+        claudeAccount.map { $0.onNiruxAccount && $0.emitter == emitter } ?? false
+    }
+
+    /// Whether that login failed its last turn.
+    var failedSignedOut: Bool {
+        pty?.agentTurnFailure.map { $0.isSignedOut && $0.signInHeardAt == nil && usesNiruxLogin($0.emitter) } ?? false
+    }
+
+    /// The same, its `claude` still there.
+    func isSignedOut(snapshot: ProcessSnapshot) -> Bool {
+        guard failedSignedOut, let pty, let emitter = pty.agentTurnFailure?.emitter else { return false }
+        return snapshot.isEmpty || pty.foregroundProcess(snapshot: snapshot).map { snapshot.ownsEmitter(emitter, foreground: $0) } ?? false
     }
 
     /// What the `claude` in front said, when it works in `repositoryRoot`
@@ -970,6 +991,44 @@ final class ColumnState {
 
     func claudeHooksFired(by process: ProcessInstance) -> Bool {
         claudeSessionTracker.hasFiredHooks(process)
+    }
+
+    /// The last `claude` whose hooks came from under a launcher in front.
+    private var launchedClaude: ForegroundProcess?
+
+    private func noteLaunchedClaude(_ emitter: ProcessInstance, under launcher: ForegroundProcess?, snapshot: ProcessSnapshot) {
+        guard launcher?.agent == nil, pty?.isProcessInForegroundJob(emitter, snapshot: snapshot) == true else { return }
+        let arguments = snapshot.resolvedArguments(of: emitter.pid, maxArgs: 32)
+        if arguments.isEmpty, launchedClaude?.instance == emitter { return }
+        launchedClaude = ForegroundProcess(instance: emitter, name: CodingAgent.claude.rawValue, arguments: arguments)
+    }
+
+    /// The `claude` whose hooks reached this column, while `launcher`
+    /// (npx's `node`) runs it in front: not one another agent there, or a
+    /// script's `claude -p`, runs.
+    func launchedClaude(under launcher: ForegroundProcess?, snapshot: ProcessSnapshot) -> ForegroundProcess? {
+        guard let launcher, launcher.agent == nil, let pty, let launchedClaude,
+              pty.isProcessInForegroundJob(launchedClaude.instance, snapshot: snapshot),
+              let first = snapshot.firstDescendant(of: launcher.instance.pid, where: {
+                  $0.agent != nil || $0.instance == launchedClaude.instance
+              }), first.instance == launchedClaude.instance
+        else { return nil }
+        // A failed read cannot turn a known `claude -p` into an interactive one.
+        let process = first.arguments.isEmpty ? launchedClaude : first
+        return !process.arguments.isEmpty && process.interactiveAgent == .claude ? process : nil
+    }
+
+    /// The program whose state this column shows: the `claude` under the
+    /// launcher in front, else what is in front. What Nirux types goes by
+    /// the latter alone.
+    func shownProcess(inFront foreground: ForegroundProcess?, snapshot: ProcessSnapshot) -> ForegroundProcess? {
+        launchedClaude(under: foreground, snapshot: snapshot) ?? foreground
+    }
+
+    /// Whether the `claude` in front, or under the launcher in front, fired
+    /// hooks here.
+    func claudeHooksFired(inFront foreground: ForegroundProcess, snapshot: ProcessSnapshot) -> Bool {
+        claudeHooksFired(by: foreground.instance) || launchedClaude(under: foreground, snapshot: snapshot) != nil
     }
 
     func persistedClaudeRestore(foregroundProcess: ForegroundProcess?) -> ClaudeSessionTracker.Restore? {

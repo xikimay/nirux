@@ -47,7 +47,7 @@ What happened since the last pass, at most 40,000 characters (Claude Code saves 
    Past 40 pull requests, gh's query (each commit's authors) passes GitHub's 500,000-node limit: it reads the 40 most recently updated, and the digest says when it reached them.
 4. **Mission messages** of the Lead's Missions and of the space's workspaces:
    - **held:** typed an hour or more after they were sent, or still waiting;
-   - **given up;**
+   - **given up,** or **withdrawn** by the Lead;
    - **crossed:** a tell typed after the task's result, or an answer typed after a newer question;
    - **held answers:** a question to the Lead answered an hour or more late, never typed (Nirux types one for an hour only; another parent may have read it with `receive`);
    - **the user's answers:** questions handed to the user (with the reason and the answer, the user's or the Lead's), dated by their answer, else by when they were handed over (`handedToUserAt`, new in the ledger); and questions the user answered in Nirux without being asked.
@@ -82,7 +82,7 @@ The pass also reports per-task waits, question and round counts and the time to 
   A resumed Lead takes no typed line until it took a prompt (#483); the resumed-delivery work lifts that.
 - **Only if something happened.** Nirux reads the facts from the last read (GitHub included), then asks again whether the pass is on, due and quiet before typing "[Nirux Mission] Daily pass: call daily_pass…". The pass is recorded before the line is typed; one that can't be recorded isn't typed, and checks wait 15 min. A day with nothing marks its window read. A gh that didn't answer (no network after a wake, a timeout, a 5xx) waits 15 min and tries again. If the Lead never calls `daily_pass`, the next pass covers both days; the Lead's call after a typed line is a new pass, not a second read.
 - **Settings:** Space Settings › Lead gets a "Daily pass" switch (on by default, the user's call), an hour menu and a "Last pass" line. They are kept in `defaults.json` (`leadDailyPass`, `leadDailyPassHour`); a file Nirux can't read turns the pass off.
-- **The note:** after each `daily_pass` call, the Lead row shows a grey line for 24 h, "Daily pass · 6 PRs, 1 flaky test, 2 rules proposed". It counts the pull requests merged, the flaky tests (learned or called so), the messages held or given up, and the rules proposed within an hour of the call, its pass's turn (a second read keeps the first read's time). The Lead's reply in its terminal says why.
+- **The note:** after each `daily_pass` call, the Lead row shows a grey line for 24 h (in the tooltip of its Review line while something waits there), "Daily pass · 6 PRs, 1 flaky test, 2 rules proposed". It counts the pull requests merged, the flaky tests (learned or called so), the messages held or given up, and the rules proposed within an hour of the call, its pass's turn (a second read keeps the first read's time). The Lead's reply in its terminal says why.
 
 ## Cost
 

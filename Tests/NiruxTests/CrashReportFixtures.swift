@@ -11,13 +11,13 @@ enum CrashReportFixtures {
         incidentID: String? = incidentID,
         timestamp: String? = timestamp,
         bundleID: String? = bundleID,
-        bugType: String? = "309"
+        bugType: String? = "309",
+        platform: Int? = 1
     ) -> String {
         var fields: [String: Any] = [
             "app_name": "Nirux",
             "app_version": "nightly-2026.09.27",
             "build_version": "202609270901",
-            "platform": 1,
             "share_with_app_devs": 0,
             "is_first_party": 0,
             "os_version": "macOS 26.5.2 (25F84)",
@@ -28,6 +28,7 @@ enum CrashReportFixtures {
         fields["timestamp"] = timestamp
         fields["bundleID"] = bundleID
         fields["bug_type"] = bugType
+        fields["platform"] = platform
         let data = (try? JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys])) ?? Data()
         return String(bytes: data, encoding: .utf8) ?? ""
     }

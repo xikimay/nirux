@@ -10,21 +10,12 @@ extension NiruxShellView {
             let view = try ProductRegisterView(
                 shell: self, space: space, store: store, selection: productSelections[space.id] ?? .init()
             )
+            dismissKnowledge(restoreFocus: false)
             productRegister = view
             indexPullRequests(view.register, in: space.id)
-            syncTerminalOcclusion()
-            refreshSidebarNavigation()
-            addSubview(view, positioned: .above, relativeTo: viewport)
-            view.takeFocus()
+            cover(with: view)
         } catch {
             showToast(error.localizedDescription, tone: .error)
-        }
-    }
-
-    func dismissProductIfStale() {
-        guard let productRegister else { return }
-        if productRegister.space.id != activeProfileID || productRegister.origin != activeWorkspace?.id {
-            dismissProduct(restoreFocus: false)
         }
     }
 
@@ -33,10 +24,7 @@ extension NiruxShellView {
         view.rememberDraft()
         if profiles.contains(where: { $0.id == view.space.id }) { productSelections[view.space.id] = view.selection }
         productRegister = nil
-        syncTerminalOcclusion()
-        refreshSidebarNavigation()
-        view.removeFromSuperview()
-        if restoreFocus { focusActiveTerminal(in: window) }
+        uncover(from: view, restoreFocus: restoreFocus)
     }
 
     func planProduct(_ item: ProductRegister.Item, in spaceID: String, at date: Date) throws {

@@ -16,14 +16,7 @@ extension NiruxCloudClient {
         let capabilities: Capabilities = try await send("GET", "protocol", timeout: 15)
         guard capabilities.liveMac == name else { return }
 
-        var request = try request("GET", "live/mac", query: [], body: nil, timeout: 90)
-        guard let endpoint = request.url, var url = URLComponents(url: endpoint, resolvingAgainstBaseURL: false) else {
-            throw URLError(.badURL)
-        }
-        url.scheme = "wss"
-        guard let secure = url.url else { throw URLError(.badURL) }
-        request.url = secure
-        request.setValue(name, forHTTPHeaderField: "Sec-WebSocket-Protocol")
+        let request = try webSocketRequest("live/mac", name: name)
         let watches = try after.sorted { $0.key < $1.key }.map { id, seq in
             String(decoding: try JSONEncoder().encode(Watch(taskId: id, after: seq)), as: UTF8.self)
         }
@@ -43,6 +36,18 @@ extension NiruxCloudClient {
             default: break
             }
         }
+    }
+
+    func webSocketRequest(_ path: String, name: String) throws -> URLRequest {
+        var request = try request("GET", path, query: [], body: nil, timeout: 90)
+        guard let endpoint = request.url, var url = URLComponents(url: endpoint, resolvingAgainstBaseURL: false) else {
+            throw URLError(.badURL)
+        }
+        url.scheme = "wss"
+        guard let secure = url.url else { throw URLError(.badURL) }
+        request.url = secure
+        request.setValue(name, forHTTPHeaderField: "Sec-WebSocket-Protocol")
+        return request
     }
 
     private struct Watch: Encodable {

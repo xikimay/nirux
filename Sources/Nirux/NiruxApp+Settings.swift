@@ -561,18 +561,33 @@ extension NiruxApp {
                 NiruxShellView.currentCloudServer().map { $0 == self?.shell?.cloudJournalCenter.startsServer } ?? false
             },
             writeStarts: { [weak self] in self?.writeCloudStarts($0) ?? false },
+            readCopies: { [weak self] in NiruxShellView.currentCloudServer().flatMap { self?.shell?.cloudJournalCenter.copies.setting(for: $0) } },
+            writeCopies: { [weak self] in self?.writeCloudCopies($0) ?? false },
+            countCopies: { [weak self] in self?.shell?.cloudCopies(on: $0) ?? (0, 0) },
+            readLive: { [weak self] in self?.shell?.liveScreens.setting },
+            writeLive: { [weak self] in self?.writeCloudLiveScreens($0) ?? false },
             devices: CloudDevicesSection(
                 phones: phoneTokens, macs: cloudTokens, readServer: NiruxShellView.currentCloudServer, connect: connectCloud
             )
         )
         pane.onResize = { [weak self] in self?.settingsController?.fitToContent() }
+        pane.devices?.screens = shell?.screenAccess
+        pane.devices?.canShareScreen = { [weak self] in self?.shell?.liveScreenEnabled == true }
+        pane.devices?.screenServer = { [weak self] in self?.shell?.prepareScreenLinks($0) }
         settingsCloudPane = pane
         return pane.view
     }
 
     func writeCloudServer(_ server: URL?) -> Bool {
-        guard Persistence.updateSettings(liveLayout: shell?.persistedState(), { $0.cloudServer = server?.absoluteString }) else { return false }
+        guard Persistence.updateSettings(liveLayout: shell?.persistedState(), {
+            $0.cloudServer = server?.absoluteString
+            $0.liveScreenConsent = nil
+            $0.leadShares = nil
+        }) else { return false }
         if let center = shell?.cloudJournalCenter {
+            shell?.screenAccess.select(nil)
+            shell?.liveScreens.installation = nil
+            shell?.liveScreenAvailabilityChanged()
             shell?.stopSharingLeads()
             center.server = (server, Date())
             shell?.keepCloudStartsClients()
@@ -596,11 +611,34 @@ extension NiruxApp {
         return true
     }
 
+    func writeCloudLiveScreens(_ on: Bool) -> Bool {
+        guard let shell, let mac = shell.liveScreens.installation,
+              mac.server == NiruxShellView.currentCloudServer() else { return false }
+        let screens = shell.liveScreens
+        let consent = on ? mac : nil
+        if !on {
+            screens.revoked = true
+            shell.liveScreenAvailabilityChanged()
+        }
+        guard Persistence.updateSettings(liveLayout: shell.persistedState(), { $0.liveScreenConsent = consent }) else { return false }
+        screens.revoked = false
+        if on { shell.liveScreenAvailabilityChanged() }
+        return true
+    }
+
     func writeCloudStarts(_ on: Bool) -> Bool {
         let server = on ? NiruxShellView.currentCloudServer() : nil
         guard Persistence.updateSettings(liveLayout: shell?.persistedState(), { $0.phonesStartOn = server?.absoluteString }) else { return false }
         shell?.cloudJournalCenter.startsServer = server
         shell?.cloudJournalCenter.starts.values.forEach { $0.syncSoon() }
+        return true
+    }
+
+    func writeCloudCopies(_ on: Bool) -> Bool {
+        let server = on ? NiruxShellView.currentCloudServer() : nil
+        guard Persistence.updateSettings(liveLayout: shell?.persistedState(), { $0.copiesLeftOn = server?.absoluteString }) else { return false }
+        shell?.cloudJournalCenter.copies.server = server
+        shell?.followCloudJournalsAway(soon: true)
         return true
     }
 
@@ -887,7 +925,7 @@ extension NiruxApp {
             hooks.turnStatusWriter = Self.turnStatusWriter(enabled: status)
             shell?.setTurnStatus(enabled: status)
         }
-        Self.publishAccountMarker(readsFinalMessages: hooks.readsFinalMessages, triagesCI: Self.currentTriageCIFailures())
+        Self.publishAccountMarker(readsFinalMessages: hooks.readsFinalMessages)
         shell?.withdrawTurnReadingOffer()
     }
 
@@ -927,7 +965,7 @@ extension NiruxApp {
     @objc func settingsTriageCIFailuresChanged(_ sender: NSButton) {
         let enabled = sender.state == .on
         guard saveSetting(revert: Self.toggledBack(sender), { $0.triageCIFailures = enabled }) else { return }
-        applyCITriage(enabled: enabled, readsFinalMessages: AgentHookCenter.shared.readsFinalMessages)
+        applyCITriage(enabled: enabled)
     }
 
     @objc func settingsWarnQuotaForecastChanged(_ sender: NSButton) {
@@ -939,11 +977,10 @@ extension NiruxApp {
         PersistedSettings.effective(Persistence.load()?.settings).triageCIFailures
     }
 
-    /// The triage on or off in the shell, the model's setup checked ahead
-    /// of the first failure, and the marker hook receivers read.
-    func applyCITriage(enabled: Bool, readsFinalMessages: Bool) {
+    /// The triage on or off in the shell, and the model's setup checked
+    /// ahead of the first failure.
+    func applyCITriage(enabled: Bool) {
         shell?.setCITriage(enabled: enabled)
-        Self.publishAccountMarker(readsFinalMessages: readsFinalMessages, triagesCI: enabled)
         if enabled { Self.prepareCITriageModel() }
     }
 
@@ -965,14 +1002,10 @@ extension NiruxApp {
         enabled && ProcessInstance.running(pid: getpid()) != nil ? makeTurnStatusWriter() : nil
     }
 
-    /// The marker of this Nirux while an option needs what hook receivers
-    /// know of the agent's account (`TurnEndMarker`); none otherwise.
-    static func publishAccountMarker(readsFinalMessages: Bool, triagesCI: Bool) {
-        let me = ProcessInstance.running(pid: getpid())
-        guard let me, readsFinalMessages || triagesCI else {
-            TurnEndMarker.withdraw(app: me)
-            return
-        }
+    /// Has hook receivers tell which agents run on Nirux's own login
+    /// (`TurnEndMarker`).
+    static func publishAccountMarker(readsFinalMessages: Bool) {
+        guard let me = ProcessInstance.running(pid: getpid()) else { return }
         TurnEndMarker.publish(
             app: me, environment: ProcessInfo.processInfo.environment, readsFinalMessages: readsFinalMessages
         )
@@ -1007,6 +1040,7 @@ extension NiruxApp {
     /// Drops the panes' controls; the next `showSettings` rebuilds them from
     /// persisted state.
     private func clearSettingsWindowReferences() {
+        settingsCloudPane?.devices?.closeScreenCode()
         settingsCloudPane?.devices?.sheet?.close()
         settingsCloudPane = nil
         settingsTaskNamesCheckbox = nil

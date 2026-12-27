@@ -15,6 +15,8 @@ final class SidebarSectionToggleView: NSView {
     var onPress: (() -> Void)?
     var takesKeyboard = false
     override var acceptsFirstResponder: Bool { takesKeyboard }
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() { bounds.fill() }
     override var canBecomeKeyView: Bool { takesKeyboard && !isHiddenOrHasHiddenAncestor }
     override func keyDown(with event: NSEvent) {
         if takesKeyboard, event.keyCode == 49 || event.isReturn, !event.isARepeat { onPress?() }
@@ -57,6 +59,8 @@ final class SidebarView: NSView {
     var onShowStartup: ((Int, Int) -> Void)?
     var onContextOffer: ((Int, Int, ContextOffer.Choice) -> Void)?
     var onBudgetChoice: ((String, BudgetChoice) -> Void)?
+    /// Undo clicked on a fact just kept: workspace and brick.
+    var onUndoKept: ((String, String) -> Void)?
     /// Type it now clicked on a row of waiting Mission messages:
     /// (workspaceIndex, columnIndex, since).
     var onMissionTypeNow: ((Int, Int, TimeInterval) -> Void)?
@@ -77,9 +81,9 @@ final class SidebarView: NSView {
     /// A card's Mission question row: the workspace, the column, and the
     /// row's label to anchor the reply popover to.
     var onMissionQuestionClicked: ((Int, Int, NSView) -> Void)?
-    /// The Lead row's "Rule proposed · Review", by space id: the rows may
-    /// have moved since it was drawn.
-    var onRuleProposalsClicked: ((String) -> Void)?
+    /// What the Lead row's Review offers, by space id: the rows may have
+    /// moved since it was drawn. A single item is taken at once.
+    var leadReviewMenu: ((String) -> NSMenu?)?
     /// The menu of the card's PR feedback line, by workspace id; nil when
     /// there's nothing.
     var prFeedbackMenu: ((String) -> NSMenu?)?
@@ -132,8 +136,11 @@ final class SidebarView: NSView {
     /// (`showInactiveSection`).
     var onShowArchived: (() -> Void)?
     var onOpenProduct: (() -> Void)?
+    var onOpenProductPulls: ((String) -> Void)?
+    var productWarnings: [SidebarPullWarnings.Row] = []
     /// The rail's Board.
     var onOpenBoard: (() -> Void)?
+    var onOpenKnowledge: (() -> Void)?
     /// A click on an amber rail icon: (task id, its icon). True when the
     /// shell shows its request there; false, the click goes to the task.
     var onRailRequest: ((String, NSView) -> Bool)?
@@ -222,8 +229,6 @@ final class SidebarView: NSView {
     lazy var planField: NSTextField = makePlanField()
     /// Each feature row's "+", lit while its row is hovered.
     var featurePlusViews: [String: SidebarBadgeView] = [:]
-    /// The Lead island shows the Lead's open lines: they leave its row.
-    var leadLinesInIsland = false
     /// A planned session's Start, or Make It a Task: the New sheet with the line, whose place its task takes.
     var onStartTaskFromLine: ((String) -> Void)?
     /// Delete, on a line's right-click menu.
@@ -304,6 +309,7 @@ final class SidebarView: NSView {
     var catchUp: SidebarCatchUp? {
         didSet {
             guard catchUp != oldValue else { return }
+            if let catchUp, let oldValue, !catchUp.isExpanded, !oldValue.isExpanded, catchUp.count == oldValue.count { return }
             // It and the rows under it moved: no press acts until they
             // have stood a moment (the click that activated Nirux, a
             // double click).
@@ -382,8 +388,8 @@ final class SidebarView: NSView {
     /// actually changes — not on every periodic refresh, which would yank
     /// the viewport back while the user is dragging the scroller.
     var lastFollowedActiveIndex: Int = Int.min
-    /// `NSEvent.timestamp` of the release that last made an Allow / Deny /
-    /// Resume act (see `isLeftoverPress`).
+    /// `NSEvent.timestamp` of the click that last moved the rows or made one
+    /// of their buttons act (see `isLeftoverPress`).
     var lastButtonActionAt: TimeInterval = -.infinity
     /// The row a single press landed on, and when: the double-click's
     /// second press renames it, wherever the rows moved meanwhile.
@@ -394,13 +400,11 @@ final class SidebarView: NSView {
     // so no rebuild is needed as the pointer moves.
     var cardHoverViews: [Int: NSView] = [:]
     var menuBadgeViews: [Int: SidebarBadgeView] = [:]
-    /// Each row's time, hidden while its "⋯" shows in its place.
-    var trailingLabels: [Int: NSView] = [:]
+    var rowHovers: [Int: SidebarRowHover] = [:]
     var columnHoverViews: [Int: [Int: NSView]] = [:]
     var approvalButtonViews: [String: SidebarBadgeView] = [:]
     /// Kept across rebuilds: see `refreshApprovalArming`.
     var approvalButtonArming: [String: SidebarApprovalButtonArming] = [:]
-    var spacePickerHoverView: NSView?
     var newTaskButton: SidebarBadgeView?
     var planAddButton: SidebarBadgeView?
     var archivedRowHoverView: NSView?
@@ -409,6 +413,7 @@ final class SidebarView: NSView {
     var finishedCloseButton: NSButton?
     var productRowHoverView: NSView?
     var boardRowHoverView: NSView?
+    var knowledgeRowHoverView: NSView?
     var historyRowHoverView: NSView?
     var hoveredTarget: SidebarHoverTarget?
 
@@ -425,10 +430,18 @@ final class SidebarView: NSView {
     private var hoveredLabel: NSTextField?
     private var trackingArea: NSTrackingArea?
 
-    static let accentColor: NSColor = Theme.Color.accent
+    static let accentColor: NSColor = Theme.SidebarColor.accent
 
+    let header = SidebarHeader()
+    /// Over the rows, at the end of the list the open row went past.
+    let wayBackButton = SidebarCapsuleButton(title: "", kind: .floating, focusable: true)
     /// Scrollable container for the cards.
     let contentScrollView = SidebarScrollView()
+    var listFrame: NSRect {
+        var frame = bounds
+        if isExpanded { frame.size.height = max(0, frame.height - SidebarHeader.height) }
+        return frame
+    }
     let contentDocumentView = NSView()
     /// The width the rows were last laid out at: what the clip shows. A
     /// legacy scroller (the Mac's "Show scroll bars: Always", or a mouse)
@@ -463,10 +476,25 @@ final class SidebarView: NSView {
         contentScrollView.onScrollerStyleChange = { [weak self] in self?.updateScrollerVisibility() }
         updateScrollerVisibility()
         addSubview(contentScrollView)
+        // In the list's own view: a wheel turned over it still scrolls.
+        contentScrollView.addSubview(wayBackButton)
+        wayBackButton.isHidden = true
+        wayBackButton.target = self
+        wayBackButton.action = #selector(wayBackPressed)
+        addSubview(header)
+        header.onCoverageChange = { [weak self] in
+            self?.noteRowsMoved()
+            self?.listScrolled()
+        }
+        header.spaceButton.target = self
+        header.spaceButton.action = #selector(showSpacePicker)
+        contentScrollView.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(listScrolled), name: NSView.boundsDidChangeNotification, object: contentScrollView.contentView
+        )
         wireIconRail()
         NotificationCenter.default.addObserver(self, selector: #selector(taskPreviewWindowResigned(_:)),
                                                name: NSWindow.didResignKeyNotification, object: nil)
-        observeScrollingForApprovalArming()
         contentScrollView.onScrollWheel = { [weak self] in self?.notePointer(.scroll) }
     }
 
@@ -482,11 +510,25 @@ final class SidebarView: NSView {
         super.viewWillMove(toWindow: newWindow)
     }
 
+    @objc private func listScrolled() {
+        restartApprovalArming()
+        followScroll()
+    }
+
+    @objc private func wayBackPressed() {
+        noteRowsMoved()
+        header.closeRequests()
+        revealActiveRow()
+    }
+
+    /// The second press of the double-click that did it isn't for the row now under the pointer (`isLeftoverPress`).
+    private func noteRowsMoved() { lastButtonActionAt = ProcessInfo.processInfo.systemUptime }
+
     override func layout() {
         super.layout()
-        if contentScrollView.frame != bounds {
+        if contentScrollView.frame != listFrame {
             isTilingScrollView = true
-            contentScrollView.frame = bounds
+            contentScrollView.frame = listFrame
             isTilingScrollView = false
         }
         guard isRebuildAsked || bounds.size != lastLayoutSize else { return }
@@ -497,10 +539,11 @@ final class SidebarView: NSView {
     /// goes: the rail scrolls by itself, without scrollers.
     func updateScrollerVisibility() {
         contentScrollView.isHidden = !isExpanded
-        // The list takes the whole sidebar, laid out or not yet.
-        if contentScrollView.frame != bounds {
+        header.isHidden = !isExpanded
+        if !isExpanded { header.closeRequests() }
+        if contentScrollView.frame != listFrame {
             isTilingScrollView = true
-            contentScrollView.frame = bounds
+            contentScrollView.frame = listFrame
             isTilingScrollView = false
         }
         let shows = isExpanded
@@ -514,7 +557,7 @@ final class SidebarView: NSView {
     /// Mac's "Show scroll bars" setting changed, or a mouse came): they
     /// take the width it leaves.
     @objc private func clipResized() {
-        guard !isTilingScrollView, contentScrollView.frame.size == bounds.size,
+        guard !isTilingScrollView, contentScrollView.frame.size == listFrame.size,
               contentScrollView.contentSize.width != listWidth else { return }
         isRebuildAsked = true
         needsLayout = true
@@ -547,10 +590,14 @@ final class SidebarView: NSView {
         }
         lastProfiles = profiles
         lastInfos = workspaces
+        if spacesChanged { header.show(profiles.first(where: \.isActive), waiting: spacesWaitingElsewhere) }
         // Another task on screen gives the list back to its own feature.
         if let featureFold, featureFold.onScreen != onScreenTaskID { self.featureFold = nil }
         // What was typed goes into the space it was typed in, the rows now another space's.
-        if spaceChanged { finishComposing() }
+        if spaceChanged {
+            finishComposing()
+            header.closeRequests()
+        }
         if spacesChanged { NotificationCenter.default.post(name: Self.spacesDidChangeNotification, object: self) }
         // The 2s heartbeat calls this even when nothing visible changed.
         // Rebuilding then is not just wasted work: it tears down every
@@ -688,8 +735,8 @@ final class SidebarView: NSView {
         }
     }
 
-    /// The rows move: a line of light under a working one, a check at a
-    /// turn's end, the rail's breathing icons; false: states show steady.
+    /// The rows move: a check at a turn's end, the rail's breathing icons;
+    /// false: states show steady.
     /// The shell decides (`NiruxShellView.agentLightsMayMove`): Reduce
     /// motion, the setting, a window nobody sees.
     var animates = true {
@@ -709,13 +756,13 @@ final class SidebarView: NSView {
         hasher.combine(onboardingChecklist)
         // The rail draws no card.
         if isExpanded {
+            hasher.combine(productWarnings)
             hasher.combine(catchUp)
             hasher.combine(plan)
             hasher.combine(featureFold)
             hasher.combine(doneYesterday)
             hasher.combine(showsDoneYesterday)
             hasher.combine(showsFinished)
-            hasher.combine(leadLinesInIsland)
             hasher.combine(planComposer)
         }
         hasher.combine(animates)
@@ -814,7 +861,7 @@ final class SidebarView: NSView {
             onWorkspaceAction?(.rename, first.workspaceIndex)
             return
         }
-        if let area = hitArea(at: docLocation) {
+        if let area = pressedArea(at: docLocation) {
             // The catch-up card just came, went or changed: what is under
             // the pointer moved (see `catchUpChangedAt`).
             guard clock() - catchUpChangedAt >= Self.catchUpArming else { return }
@@ -894,7 +941,7 @@ final class SidebarView: NSView {
                 applyUnderline(to: label)
                 hoveredLabel = label
             }
-        case .spacePicker, .newTask, .planAdd, .archivedToggle, .product, .board, .history, .doneYesterday, .finishedToggle, .finishedClose, .featureFold,
+        case .newTask, .planAdd, .archivedToggle, .product, .board, .knowledge, .history, .doneYesterday, .finishedToggle, .finishedClose, .featureFold,
              .planCompose:
             clearHover()
             setHoverTarget(Self.hoverTarget(of: area.region))
@@ -924,12 +971,8 @@ final class SidebarView: NSView {
             clearHover()
             setHoverTarget(.columnRow(workspaceIndex: workspaceIndex, columnIndex: columnIndex))
             NSCursor.pointingHand.set()
-        case .permissionDecision(let workspaceIndex, _, _, _), .agentResume(let workspaceIndex, _, _),
-             .agentInterrupt(let workspaceIndex, _, _), .missionTypeNow(let workspaceIndex, _, _),
-             .deferredAgentResume(let workspaceIndex, _, _), .turnAnswer(let workspaceIndex, _, _, _),
-             .missionAnswer(let workspaceIndex, _, _, _), .contextOffer(let workspaceIndex, _, _, _),
-             .budgetChoice(let workspaceIndex, _, _), .cloudAction(let workspaceIndex, _),
-             .wakeOffer(let workspaceIndex, _), .handoffOffer(let workspaceIndex, _), .talkChoice(let workspaceIndex, _, _):
+        case .permissionDecision(let workspaceIndex, _, _, _), .offer(let workspaceIndex, _, _), .turnAnswer(let workspaceIndex, _, _, _),
+             .missionAnswer(let workspaceIndex, _, _, _), .talkChoice(let workspaceIndex, _, _):
             clearHover()
             if let key = Self.armedButtonKey(for: area.region) {
                 setHoverTarget(.approvalButton(workspaceIndex: workspaceIndex, key: key))
@@ -954,15 +997,27 @@ final class SidebarView: NSView {
         return hitAreas.first { $0.frame.contains(point) }
     }
 
-    /// Whether a point of the list's document is in view.
+    /// Passes through a row's link that isn't drawn: the click that brings the app forward comes before any hover.
+    func pressedArea(at point: NSPoint) -> SidebarHitArea? {
+        guard isShown(point) else { return nil }
+        return hitAreas.first { area in
+            area.frame.contains(point) && Self.armedButtonKey(for: area.region).flatMap { approvalButtonViews[$0] }?.isDrawn != false
+        }
+    }
+
+    var visibleList: NSRect {
+        var visible = contentScrollView.documentVisibleRect
+        visible.size.height = max(0, visible.height - header.coveredHeight)
+        return visible
+    }
+
     func isShown(_ point: NSPoint) -> Bool {
-        contentScrollView.documentVisibleRect.contains(point)
+        visibleList.contains(point)
+            && (wayBackButton.isHidden || !wayBackButton.frame.contains(contentScrollView.convert(point, from: contentDocumentView)))
     }
 
     private func handleHit(_ region: SidebarHitRegion, event: NSEvent) {
         switch region {
-        case .spacePicker:
-            showSpacePicker()
         case .newTask:
             newTaskPressed()
         case .planAdd:
@@ -992,6 +1047,9 @@ final class SidebarView: NSView {
             // A double-click's second press would focus the Board it opened.
             lastButtonActionAt = event.timestamp
             onOpenBoard?()
+        case .knowledge:
+            lastButtonActionAt = event.timestamp
+            onOpenKnowledge?()
         case .history:
             lastButtonActionAt = event.timestamp
             onShowHistory?()
@@ -1000,33 +1058,18 @@ final class SidebarView: NSView {
             lastButtonActionAt = event.timestamp
             onCatchUpAction?(action)
         case .link(let url, let label):
-            if let issue = LeadLaunchIssue.allCases.first(where: { url.hasPrefix(Self.leadRecoveryURL($0, workspaceID: "")) }) {
-                let id = String(url.dropFirst(Self.leadRecoveryURL(issue, workspaceID: "").count))
-                if let index = currentIndex(ofWorkspace: id) { onWorkspaceAction?(.recoverLead(.launchIssue(issue)), index) }
-            } else if let answer = CloudAnswerLink.parse(url) {
+            if let answer = CloudAnswerLink.parse(url) {
                 onPasteCloudAnswer?(answer)
             } else if let target = Self.missionQuestionTarget(url) {
                 onMissionQuestionClicked?(target.workspaceIndex, target.columnIndex, label)
-            } else if let target = Self.columnTarget(url, prefix: Self.startAgainActionPrefix) {
-                onStartAgain?(target.workspaceIndex, target.columnIndex)
-            } else if let target = Self.columnTarget(url, prefix: Self.showStartupActionPrefix) {
-                onShowStartup?(target.workspaceIndex, target.columnIndex)
             } else if let workspaceIndex = Self.actionWorkspaceIndex(url, prefix: Self.diffActionPrefix) {
                 onDiffStatsClicked?(workspaceIndex)
-            } else if let workspaceIndex = Self.actionWorkspaceIndex(url, prefix: Self.cleanupActionPrefix) {
-                onWorkspaceAction?(.cleanUpWorktree, workspaceIndex)
-            } else if let workspaceIndex = Self.actionWorkspaceIndex(url, prefix: Self.seeChangesActionPrefix) {
-                onWorkspaceAction?(.seeChanges, workspaceIndex)
-            } else if url.hasPrefix(Self.ruleProposalsActionPrefix) {
-                onRuleProposalsClicked?(String(url.dropFirst(Self.ruleProposalsActionPrefix.count)))
-            } else if let target = Self.resumeTarget(url) {
-                onDeferredAgentResume?(target.workspaceIndex, target.columnIndex, target.columnID)
             } else if url.hasPrefix(Self.moveToFeatureActionPrefix) {
                 featureMenu(moving: String(url.dropFirst(Self.moveToFeatureActionPrefix.count)))
                     .popUp(positioning: nil, at: convert(event.locationInWindow, from: nil), in: self)
             } else if url.hasPrefix(Self.sessionPullsPrefix) {
                 let id = String(url.dropFirst(Self.sessionPullsPrefix.count))
-                if let index = currentIndex(ofWorkspace: id) { onWorkspaceAction?(.sessionPullRequests, index) }
+                openSessionPulls(id)
             } else if let workspaceID = Self.prFeedbackActionWorkspaceID(url) {
                 prFeedbackMenu?(workspaceID)?.popUp(positioning: nil, at: convert(event.locationInWindow, from: nil), in: self)
             } else if let (workspaceIndex, url) = Self.openActionTarget(url),
@@ -1041,20 +1084,16 @@ final class SidebarView: NSView {
             let point = convert(event.locationInWindow, from: nil)
             workspaceActionMenu(workspaceIndex: workspaceIndex, columnIndex: nil)
                 .popUp(positioning: nil, at: point, in: self)
-        case .permissionDecision, .agentResume, .agentInterrupt, .missionTypeNow, .deferredAgentResume, .turnAnswer, .missionAnswer,
-             .contextOffer, .budgetChoice, .cloudAction, .wakeOffer, .handoffOffer, .talkChoice, .actionBlock, .inert:
+        case .permissionDecision, .offer, .turnAnswer, .missionAnswer, .talkChoice, .actionBlock, .inert:
             break // buttons go through trackApprovalClick; the block is inert
         }
     }
 
     /// Pops the space picker's menu up under the picker, left-aligned with
     /// it, as a pull-down does.
-    func showSpacePicker() {
-        guard let frame = hitAreas.first(where: { if case .spacePicker = $0.region { true } else { false } })?.frame
-        else { return }
-        spacePickerMenu().popUp(
-            positioning: nil, at: NSPoint(x: frame.minX, y: frame.minY - Theme.Space.xs), in: contentDocumentView
-        )
+    @objc func showSpacePicker() {
+        let frame = header.spaceButton.frame
+        spacePickerMenu().popUp(positioning: nil, at: NSPoint(x: frame.minX, y: frame.minY - Theme.Space.xs), in: header)
     }
 
     /// Posted when `lastProfiles` changes: the menu bar's Space menu
@@ -1070,9 +1109,9 @@ final class SidebarView: NSView {
         notePointer(.menu)
         // Right-click on the space picker mirrors its left-click menu —
         // every region that advertises a menu answers both buttons.
+        if isExpanded, header.spaceButton.frame.contains(header.convert(event.locationInWindow, from: nil)) { return spacePickerMenu() }
         let docLocation = contentDocumentView.convert(event.locationInWindow, from: nil)
         switch hitArea(at: docLocation)?.region {
-        case .spacePicker?: return spacePickerMenu()
         case .planLine(let id)?, .planStart(let id)?, .featureFold(let id)?, .planCompose(let id)?: return planLineMenu(id)
         // A task's own step keeps its task's menu.
         case .planCheck(let id)? where cardIndex(at: docLocation) == nil: return planLineMenu(id)
@@ -1083,8 +1122,8 @@ final class SidebarView: NSView {
     }
 
     /// Per-workspace action menu, shared by right-click and the "⋯" button:
-    /// what the workspace's state offers first (Review Branch, failed CI,
-    /// Dismiss Question, Clean Up once merged), then New Sub-task… and
+    /// what the workspace's state offers first (its row's choices, Review
+    /// Branch, failed CI, Dismiss Question, Clean Up once merged), then New Sub-task… and
     /// Organize, then Rename,
     /// its context and Close (with Clean Up before it, not merged yet).
     /// `columnIndex` non-nil when invoked from a column row — adds the
@@ -1136,6 +1175,9 @@ final class SidebarView: NSView {
             close.isEnabled = (workspace?.columnCount ?? 0) > 1 && columnInfo?.isLeadTerminal != true
             if columnInfo?.isLeadTerminal == true { close.toolTip = NiruxShellView.leadStaysText }
             menu.addItem(.separator())
+        } else if let workspace {
+            addChoices(of: workspace.offers(now: wallClock()).map(\.withoutMenuItems), in: workspace.id, to: menu)
+            if !menu.items.isEmpty { menu.addItem(.separator()) }
         }
 
         let cleanup = worktreeCleanupOffer?(workspaceIndex)
@@ -1172,7 +1214,8 @@ final class SidebarView: NSView {
             }
             switch cloudOffer?(workspaceIndex) {
             case .sendOnline?: menu.addClosureItem(title: Self.sendOnlineTitle) { act(.sendOnline) }
-            case .resumeHere?: menu.addClosureItem(title: Self.resumeHereTitle) { act(.resumeHere) }
+            // The row's own menu starts with it.
+            case .resumeHere? where columnIndex != nil: menu.addClosureItem(title: Self.resumeHereTitle) { act(.resumeHere) }
             default: break
             }
             if offersLeadPromotion?(workspaceIndex) == true {
@@ -1240,7 +1283,7 @@ final class SidebarView: NSView {
 
     /// Where the workspace a menu was built for is now (`workspaceIndexForID`);
     /// nil once it is gone, or when it can't be told: never another card.
-    private func currentIndex(ofWorkspace id: String?) -> Int? {
+    func currentIndex(ofWorkspace id: String?) -> Int? {
         id.flatMap { workspaceIndexForID?($0) }
     }
 
@@ -1313,19 +1356,13 @@ final class SidebarView: NSView {
             switch area.region {
             case .column(let workspaceIndex, let columnIndex),
                  .permissionDecision(let workspaceIndex, let columnIndex, _, _),
-                 .agentResume(let workspaceIndex, let columnIndex, _),
-                 .agentInterrupt(let workspaceIndex, let columnIndex, _),
-                 .missionTypeNow(let workspaceIndex, let columnIndex, _),
-                 .deferredAgentResume(let workspaceIndex, let columnIndex, _),
                  .turnAnswer(let workspaceIndex, let columnIndex, _, _),
-                 .missionAnswer(let workspaceIndex, let columnIndex, _, _),
-                 .contextOffer(let workspaceIndex, let columnIndex, _, _):
+                 .missionAnswer(let workspaceIndex, let columnIndex, _, _):
                 return MenuTarget(workspaceIndex: workspaceIndex, columnIndex: columnIndex)
             case .workspace(let workspaceIndex), .workspaceMenu(let workspaceIndex),
-                 .actionBlock(let workspaceIndex), .budgetChoice(let workspaceIndex, _, _), .cloudAction(let workspaceIndex, _),
-                 .wakeOffer(let workspaceIndex, _), .handoffOffer(let workspaceIndex, _), .talkChoice(let workspaceIndex, _, _):
+                 .actionBlock(let workspaceIndex), .offer(let workspaceIndex, _, _), .talkChoice(let workspaceIndex, _, _):
                 return MenuTarget(workspaceIndex: workspaceIndex, columnIndex: nil)
-            case .spacePicker, .newTask, .planAdd, .archivedToggle, .product, .board, .history, .doneYesterday, .finishedToggle, .finishedClose, .inert,
+            case .newTask, .planAdd, .archivedToggle, .product, .board, .knowledge, .history, .doneYesterday, .finishedToggle, .finishedClose, .inert,
                  .link, .catchUp,
                  .featureFold, .planStart,
                  .planCheck, .planCompose, .planLine:
@@ -1343,14 +1380,14 @@ final class SidebarView: NSView {
     }
 
     /// Under the text only, not under a link's icons.
-    /// Under the link's words when only some are ("Merged · Clean up":
-    /// the accent ones), else under all the text.
+    /// Under the link's words when only some are ("Paste it": the accent
+    /// ones), else under all the text.
     private func applyUnderline(to label: NSTextField) {
         let attr = NSMutableAttributedString(attributedString: label.attributedStringValue)
         let whole = NSRange(location: 0, length: attr.length)
         var linkRanges: [NSRange] = []
         attr.enumerateAttribute(.foregroundColor, in: whole) { color, range, _ in
-            if (color as? NSColor) == Theme.Color.accent { linkRanges.append(range) }
+            if (color as? NSColor) == Theme.SidebarColor.accent { linkRanges.append(range) }
         }
         if linkRanges.isEmpty || linkRanges == [whole] {
             attr.enumerateAttribute(.attachment, in: whole) { attachment, range, _ in
@@ -1379,21 +1416,8 @@ final class SidebarView: NSView {
         hoveredLabel = nil
     }
 
-    static func leadRecoveryURL(_ issue: LeadLaunchIssue, workspaceID: String) -> String {
-        "action:lead-\(issue.rawValue):\(workspaceID)"
-    }
-
     private static let diffActionPrefix = "action:diff:"
-    private static let cleanupActionPrefix = "action:cleanup:"
-    private static let seeChangesActionPrefix = "action:see-changes:"
     private static let missionQuestionActionPrefix = "action:mission-question:"
-    private static let ruleProposalsActionPrefix = "action:rule-proposals:"
-
-    /// The Lead row's "Rule proposed · Review", for its space.
-    static func ruleProposalsActionURL(spaceID: String) -> String {
-        ruleProposalsActionPrefix + spaceID
-    }
-
     private static let moveToFeatureActionPrefix = "action:move-to-feature:"
 
     /// The card's "In no feature · Move to…": a menu of the day plan's features.
@@ -1410,20 +1434,6 @@ final class SidebarView: NSView {
         columnTarget(value, prefix: missionQuestionActionPrefix)
     }
 
-    private static let startAgainActionPrefix = "action:start-again:"
-
-    /// A row's "… didn't start · Start again".
-    static func startAgainActionURL(workspaceIndex: Int, columnIndex: Int) -> String {
-        startAgainActionPrefix + "\(workspaceIndex):\(columnIndex)"
-    }
-
-    private static let showStartupActionPrefix = "action:show-startup:"
-
-    /// A row's "… waits on your shell's startup · Show".
-    static func showStartupActionURL(workspaceIndex: Int, columnIndex: Int) -> String {
-        showStartupActionPrefix + "\(workspaceIndex):\(columnIndex)"
-    }
-
     private static func columnTarget(_ value: String, prefix: String) -> (workspaceIndex: Int, columnIndex: Int)? {
         guard value.hasPrefix(prefix) else { return nil }
         let parts = value.dropFirst(prefix.count).split(separator: ":")
@@ -1431,34 +1441,12 @@ final class SidebarView: NSView {
         return (workspaceIndex, columnIndex)
     }
 
-    private static let resumeActionPrefix = "action:resume:"
-
-    /// A row's "Paused · Resume": starts the restored agent of that column
-    /// without switching rows.
-    static func resumeActionURL(workspaceIndex: Int, columnIndex: Int, columnID: UUID) -> String {
-        resumeActionPrefix + "\(workspaceIndex):\(columnIndex):\(columnID.uuidString)"
-    }
-
-    private static func resumeTarget(_ value: String) -> (workspaceIndex: Int, columnIndex: Int, columnID: UUID)? {
-        guard value.hasPrefix(resumeActionPrefix) else { return nil }
-        let parts = value.dropFirst(resumeActionPrefix.count).split(separator: ":")
-        guard parts.count == 3, let workspaceIndex = Int(parts[0]), let columnIndex = Int(parts[1]),
-              let columnID = UUID(uuidString: String(parts[2])) else { return nil }
-        return (workspaceIndex, columnIndex, columnID)
-    }
-
     static func diffActionURL(workspaceIndex: Int) -> String {
         diffActionPrefix + String(workspaceIndex)
     }
 
-    /// The card's "Clean up", shown next to a merged pull request.
-    static func cleanupActionURL(workspaceIndex: Int) -> String {
-        cleanupActionPrefix + String(workspaceIndex)
-    }
-
-    /// A finished turn's "Done · See changes".
-    static func seeChangesActionURL(workspaceIndex: Int) -> String {
-        seeChangesActionPrefix + String(workspaceIndex)
+    func openSessionPulls(_ id: String) {
+        if let index = currentIndex(ofWorkspace: id) { onWorkspaceAction?(.sessionPullRequests, index) }
     }
 
     static let sessionPullsPrefix = "action:session-pulls:"

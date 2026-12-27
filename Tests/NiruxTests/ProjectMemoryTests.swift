@@ -280,32 +280,7 @@ final class ProjectMemoryTests: XCTestCase {
 
     // MARK: - Links
 
-    func testBricksListProposalsFirstThenStandingThenClosed() {
-        func brick(_ sentence: String, _ number: Int, validated: TimeInterval?) -> KnowledgeBrick {
-            KnowledgeBrick(
-                sentence: sentence, subject: "a subject", scope: .init(anchor: "git:/x/.git", name: "x", paths: ["a.swift"]),
-                proofs: [.pullRequest(number)], proposedBy: "the Lead", validatedAt: validated
-            )
-        }
-        let closed = brick("A brick closed since it was validated.", 1, validated: 1)
-        let open = brick("A brick that stands and reaches agents.", 2, validated: 2)
-        let proposed = brick("A brick that waits for the user to validate.", 3, validated: nil)
-        var loaded = KnowledgeStore.Loaded(bricks: [closed.id: closed, open.id: open])
-        loaded.state.bricks[closed.id] = BrickState()
-        loaded.state.bricks[closed.id]?.closedAt = 3
-        loaded.state.proposals = [BrickProposal(brick: proposed, proposedAt: 4)]
-        let bricks = ProjectMemory.Bricks(loaded: loaded, reach: [open.id: .init(tasks: 3, corrections: 1)], serves: true, now: 5, macOS: 27)
-        let knowledge = ProjectMemory.Knowledge(brief: nil, teamFiles: [], memory: nil, bricks: bricks)
-        XCTAssertEqual(knowledge.entries.map(\.title), [proposed.sentence, open.sentence, closed.sentence])
-        XCTAssertEqual(knowledge.entries.map(\.badge), ["proposed", "brick", "closed"])
-        XCTAssertEqual(knowledge.entries.map(\.scope), [.whenRelevant, .whenRelevant, .whenRelevant])
-        XCTAssertTrue(knowledge.entries[1].detail.hasSuffix("3 tasks"), knowledge.entries[1].detail)
-        XCTAssertEqual(ProjectMemory.summary(of: knowledge), "3 when relevant · 1 brick to validate")
-        XCTAssertNil(knowledge.target(of: knowledge.entries[1]), "a brick is never edited")
-        XCTAssertEqual(knowledge.brick(of: knowledge.entries[0])?.id, proposed.id)
-    }
-
-    func testWhatRestsOnABrickAgentsNoLongerGetIsFlaggedAndGapsAreListed() {
+    func testWhatRestsOnABrickAgentsNoLongerGetIsFlagged() {
         let base = KnowledgeBrick(
             sentence: "A brick the rest of the list rests on, one sentence.", subject: "a subject", scope: .init(anchor: "git:/x/.git", name: "x", paths: ["a.swift"]),
             proofs: [.file(path: "a.swift")], validatedAt: 1
@@ -316,26 +291,20 @@ final class ProjectMemoryTests: XCTestCase {
             ProjectMemory.Rule(text: "**Glass** stays in a child view (\(base.id)).", lines: 1...1),
             ProjectMemory.Rule(text: "**Tests** wait on state (b-0123456789ab, another space's).", lines: 2...2)
         ])
-        let gap = KnowledgeFlag(time: 5, kind: .gap, brick: nil, about: "merge train", text: "riders are inner merges", evidence: nil, task: "w1")
-        let dismissed = KnowledgeFlag(time: 6, kind: .gap, brick: nil, about: "old", text: "read", evidence: nil, task: "w1")
         func knowledge(_ loaded: KnowledgeStore.Loaded) -> ProjectMemory.Knowledge {
-            let flags = [gap, dismissed].filter { !(loaded.state.dismissedFlags ?? []).contains($0.id) }
-            return ProjectMemory.Knowledge(brief: brief, teamFiles: [], memory: nil,
-                                           bricks: .init(loaded: loaded, reach: [:], serves: true, now: 10, macOS: 27, flags: flags))
+            ProjectMemory.Knowledge(
+                brief: brief, teamFiles: [], memory: nil, bricks: .init(loaded: loaded, reach: [:], serves: true, now: 10, macOS: 27)
+            )
         }
-        _ = loaded.dismissFlag(dismissed.id)
         let standing = knowledge(loaded)
         XCTAssertEqual(standing.entries[0].cites, [base.id])
         XCTAssertNil(standing.entries[0].badge, "its brick stands")
-        XCTAssertEqual(standing.entries.map(\.title).filter { $0 == "merge train" || $0 == "old" }, ["merge train"])
-        XCTAssertNotNil(standing.flag(of: standing.entries.first { $0.title == "merge train" }!))
+        XCTAssertEqual(standing.entries.count, 2, "bricks are listed in Knowledge")
         _ = loaded.close(base.id, because: "a.swift is gone.", now: 8)
         let closed = knowledge(loaded)
         XCTAssertEqual(closed.entries[0].badge, "flagged")
         XCTAssertNil(closed.entries[1].badge)
-        XCTAssertEqual(ProjectMemory.summary(of: closed), "2 always · 1 when relevant · 1 flagged · 1 flag from agents",
-                       "the brick counts, a gap isn't knowledge agents get, another space's id flags nothing")
-        XCTAssertFalse(ProjectMemory.entries(in: closed, text: "", scope: .whenRelevant).contains { closed.entries[$0].isFlag })
+        XCTAssertEqual(ProjectMemory.summary(of: closed), "2 always · 1 flagged", "another space's id flags nothing")
     }
 
     func testLinks() throws {

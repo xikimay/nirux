@@ -33,10 +33,12 @@ enum Theme {
         static let fillHover = NSColor.white.withAlphaComponent(0.05)
         static let fillPressed = NSColor.white.withAlphaComponent(0.09)
         static let fillSelected = accent.withAlphaComponent(0.16)
-        /// The glass interface's selection (3.4): a pane of glass laid on the
-        /// sidebar's selected row, rimmed with `line`, with `lineStrong`
-        /// along its top edge.
+        /// The light on the sidebar's open row.
         static let selectionGlass = NSColor.white.withAlphaComponent(0.10)
+        /// Behind a row that waits for the user.
+        static let waitingGlass = SidebarColor.waiting.withAlphaComponent(0.13)
+        /// The open row's light over that amber: its words stay readable.
+        static let selectionGlassOnAmber = NSColor.white.withAlphaComponent(0.06)
         /// An invented desktop, under the Appearance pane's miniatures.
         static let previewDesktop = [NSColor(hex: 0x3A5F8F), NSColor(hex: 0xC27A4E)]
         static let line = NSColor.white.withAlphaComponent(0.07)
@@ -46,11 +48,12 @@ enum Theme {
         /// top edge; its selected line is `selectionGlass` on it.
         static let agentsPane = NSColor.white.withAlphaComponent(0.07)
         /// An agent's glass character: its body, its rim's light from the
-        /// top down, the shine on its brow, its eyes shut.
+        /// top down, the shine on its brow, its eyes shut, its ring once it failed.
         static let characterGlass = NSColor.white.withAlphaComponent(0.14)
         static let characterRim = ([0.85, 0.18, 0.32] as [CGFloat]).map { NSColor.white.withAlphaComponent($0) }
         static let characterShine = NSColor.white.withAlphaComponent(0.42)
         static let characterLids = NSColor.white.withAlphaComponent(0.5)
+        static let characterFailed = SidebarColor.error
         /// The light inside an agent's character.
         static func characterLight(_ light: AgentCharacter.Light) -> NSColor {
             NSColor(hex: light.rgb)
@@ -99,6 +102,22 @@ enum Theme {
         }
     }
 
+    /// What the open sidebar draws over the window's frost.
+    enum SidebarColor {
+        /// How much of the window's frost reaches the rows, at most: the one number to turn for a clearer or a darker sidebar.
+        static let frostShare: CGFloat = 0.38
+        /// On the open row's light or the amber, and in what a row asks or offers.
+        static let textOnPane = NSColor(hex: 0xD9D9E2)
+        static let textSecondary = NSColor(hex: 0xC6C6D0)
+        /// Too dark for what an open agent's line shows.
+        static let textTertiary = NSColor(hex: 0xBABAC6)
+        static let accent = NSColor(hex: 0xA8D0FF)
+        static let success = NSColor(hex: 0x83EFB8)
+        static let error = NSColor(hex: 0xFFB1B5)
+        static let waiting = NSColor(hex: 0xFFD480)
+        static let done = NSColor(hex: 0xD6BDFF)
+    }
+
     /// SF Pro in five sizes; SF Mono only for machine text (branches,
     /// paths, commands, SHAs, diffs). Computed: NSFont isn't Sendable.
     enum Font {
@@ -112,6 +131,8 @@ enum Theme {
         static var input: NSFont { NSFont.systemFont(ofSize: 15) }
         /// Card titles, palette rows.
         static var title: NSFont { NSFont.systemFont(ofSize: 13, weight: .semibold) }
+        /// A task's title while nothing goes on.
+        static var titleAtRest: NSFont { NSFont.systemFont(ofSize: 13) }
         static var body: NSFont { NSFont.systemFont(ofSize: 12) }
         /// Body text that stands out by weight, not colour: a changed file's
         /// name, a search hit's place, a done message.
@@ -253,6 +274,7 @@ enum Theme {
         static let renderedText = "doc.richtext"
         static let webInspector = "ladybug"
         static let branch = "arrow.triangle.branch"
+        static let sessionAgents = "point.3.filled.connected.trianglepath.dotted"
         static let openWorktree = "folder"
         static let link = "link"
         static let pullRequest = "arrow.triangle.pull"
@@ -279,11 +301,9 @@ enum Theme {
         static let botFeedback = "cpu"
         static let agentError = "exclamationmark.triangle.fill"
         static let resume = "play.fill"
-        static let interrupt = "stop.fill"
-        /// Types waiting Mission messages on the user's word.
-        static let typeNow = "keyboard"
         static let sessionHistory = "clock.arrow.circlepath"
         static let projectMemory = "brain"
+        static let knowledge = "rectangle.3.group"
         static let notice = "info.circle"
         static let locked = "lock.fill"
         static let more = "ellipsis"

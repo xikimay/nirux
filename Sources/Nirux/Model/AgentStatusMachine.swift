@@ -101,8 +101,9 @@ struct AgentStatusMachine {
     /// background: its end starts a turn, whose Stop lists what is left. A
     /// turn that fails lists nothing, so after one it may be over.
     private(set) var hasBackgroundWork = false
+    private(set) var agents = SessionAgents()
     /// Claude's last main-thread turn end (Stop, StopFailure).
-    private var mainTurnEndedAt: TimeInterval = 0
+    private(set) var mainTurnEndedAt: TimeInterval = 0
     /// A Stop hook kept a turn of this conversation going after its Stop
     /// (a review gate). Nothing tells a Stop that such a hook is about to
     /// block from one that ends the turn: Claude only moves again seconds
@@ -171,6 +172,8 @@ struct AgentStatusMachine {
     /// notification, a wakeup) leaves it as it was: keys typed since are a
     /// draft.
     private(set) var boxEmptiedAt: TimeInterval?
+    /// The Enters of the last prompts its transcript shows Claude read.
+    private(set) var readEnters: [TimeInterval] = []
     /// When the last prompt typed at the box went in (its UserPromptSubmit).
     private(set) var lastUserPromptAt: TimeInterval?
     /// When the last prompt the user typed went in, at the box or elsewhere
@@ -178,10 +181,16 @@ struct AgentStatusMachine {
     /// Enter at the box), and the last one Nirux typed (its Enter one of
     /// `niruxSubmitKeys`).
     private(set) var lastPromptByUserAt: TimeInterval?
+    /// When Claude read the prompts that opened its last turns, and those the
+    /// user sent into them. One sent during a turn's last answer opens the next.
+    private(set) var promptsRead: [(at: TimeInterval, sentByUserAt: TimeInterval?)] = []
     private(set) var lastPromptByNiruxAt: TimeInterval?
     /// The Enters Nirux pressed after a message it typed, newest last (a
     /// few).
     private var niruxSubmitKeys: [TimeInterval] = []
+    /// The Enter that sent on a cut turn by itself: the turn stays whoever's
+    /// it was.
+    private var goingOnKey: TimeInterval?
 
     enum PromptTyper: Equatable {
         /// None typed yet: a first prompt given at launch (a task's
@@ -199,7 +208,10 @@ struct AgentStatusMachine {
     private var submitKeys: [TimeInterval] = []
 
     var lastUserSubmit: TimeInterval? { submitKeys.last { !niruxSubmitKeys.contains($0) } }
-    private(set) var codexInputDigest: String?
+    /// The last Enter at the prompt box, read or not.
+    var lastSubmitAt: TimeInterval { max(boxEmptiedAt ?? 0, submitKeys.last ?? 0) }
+    /// The message Codex's last turn answered.
+    private(set) var codexInput: (digest: String, isByNirux: Bool)?
 
     /// The column reads the transcript of the `claude` in front
     /// (`PtySession`): the line of each prompt says who sent it
@@ -227,7 +239,9 @@ struct AgentStatusMachine {
     /// for it, and its idle reminder may never come), or a main-thread call
     /// that ended interrupted (a stop Nirux didn't type). Unlike
     /// `lastCancelKeyAt`, no dialog's reminder takes it back.
-    private var turnInterruptedAt: TimeInterval = 0
+    private(set) var turnInterruptedAt: TimeInterval = 0
+    /// `turnInterruptedAt`, less the keys a background agent's dialog took.
+    private var mainInterruptedAt: TimeInterval = 0
     /// The last Esc or Ctrl-C that closed a dialog of the main thread's:
     /// its call ends with no hook. An Esc elsewhere (a menu, vim's mode)
     /// ends nothing.
@@ -298,6 +312,9 @@ struct AgentStatusMachine {
     /// attention it raised, it lasts until the agent moves again: a new
     /// prompt or tool call, another turn's end, the session's end.
     private(set) var turnFailure: AgentTurnFailure?
+    /// When a prompt followed a turn that failed signed out: the end of its
+    /// turn says whether the user signed in.
+    private var signInTriedAt: TimeInterval?
     /// Antigravity's last word on its state (OSC 7501) and when it came,
     /// until another process comes to the front.
     private(set) var programStatus: ReportedStatus?
@@ -317,6 +334,8 @@ struct AgentStatusMachine {
     /// (Enter, a number, Esc, Ctrl-C), the heartbeat dropping a `blocked`
     /// status at the first.
     private(set) var agyAnswering = false
+    /// The `agy` that last reported a state.
+    private(set) var agyReporter: ProcessInstance?
 
     /// A turn of the `agy` `process`, from its first `working` (another
     /// after a dialog, or redrawn, is the same turn's) to `done`, `idle` or
@@ -330,6 +349,8 @@ struct AgentStatusMachine {
         /// How it ended, nil while it runs: `done`, or `idle` when stopped
         /// with Esc, or `error`. A later state (`idle` at a key) keeps it.
         var ended: AgentProgramStatus.State?
+
+        var span: ClosedRange<TimeInterval> { startedAt...(ended == nil ? .infinity : max(startedAt, saidAt)) }
     }
 
     /// What Antigravity reported, when, from which process, and whether its
@@ -444,6 +465,7 @@ struct AgentStatusMachine {
         let now = event.timestamp
         lastEventAt = now
         lastEventName = event.name.rawValue + (event.agentID == nil ? "" : "(sub)")
+        agents.apply(event)
         let waitingBefore = heldApprovals
         var outcome = AgentHookOutcome()
         applyEvent(event, now: now, isUserFocused: isUserFocused, outcome: &outcome)
@@ -492,6 +514,7 @@ struct AgentStatusMachine {
             if event.agentID == nil, event.toolEnd == AgentToolEnd.interrupted.rawValue {
                 turnInterruptedAt = now
                 turnStoppedAt = now
+                interruptMain(at: now)
             }
             noteCallOver(event)
             noteProgress(of: event)
@@ -535,6 +558,8 @@ struct AgentStatusMachine {
         case .notification:
             hookAgent = event.kind
             applyNotification(event, now: now, isUserFocused: isUserFocused, outcome: &outcome)
+        case .subagentStart:
+            break
         case .subagentStop:
             // Its dialogs closed with it (a denial fires no hook).
             if let agentID = event.agentID {
@@ -560,7 +585,7 @@ struct AgentStatusMachine {
             // The notify payload only marks the end of a turn.
             endTurn()
             turnEndedAt = now
-            codexInputDigest = event.notePromptDigest == nil ? event.soleInputDigest : nil
+            codexInput = event.lastInputDigest.map { ($0, event.lastInputByNirux == true) }
             if let thread = event.sessionID { codexTurnEnds[thread] = now }
             outcome.attention = .turnFinished
             outcome.firedAttention = block(for: .turnFinished, isUserFocused: isUserFocused)
@@ -578,6 +603,7 @@ struct AgentStatusMachine {
         hookAgent = event.kind
         turnStartedAt = now
         hookTurnInFlight = true
+        if turnFailure?.isSignedOut == true || signInTriedAt != nil { signInTriedAt = now }
         turnFailure = nil
         if event.agentID == nil {
             settleQuietTurnEnd(isUserFocused: isUserFocused, outcome: &outcome)
@@ -609,6 +635,7 @@ struct AgentStatusMachine {
     /// a `source` that doesn't say otherwise where Claude Code sends one.
     private mutating func notePromptHook(_ hook: PromptHook, source: String?) {
         guard readsTranscript else {
+            noteRead(at: hook.at)
             guard source == nil || source == "user", let enter = submitKeys.last(where: { $0 <= hook.at }),
                   hook.at - enter < Self.promptHookDelay
             else { return }
@@ -632,13 +659,14 @@ struct AgentStatusMachine {
     /// nothing tells which). The requests whose dialogs a typed
     /// one closed, for their receivers to be released.
     mutating func noteTranscriptPrompt(_ prompt: TranscriptPrompt) -> [AgentPermissionRequest] {
+        if prompt.promptID != nil { noteRead(at: prompt.at) }
         if let submittedAt = prompt.submittedAt {
             let submitted = submittedAt + Self.transcriptTimeResolution
             // Its Enter came just before it was submitted: an older one sent something else.
             guard prompt.typed, let enter = submitKeys.last(where: { $0 <= submitted }),
                   submitted - enter < Self.submitStampDelay
             else { return [] }
-            return noteTypedPromptLine(PromptHook(at: submitted, promptID: prompt.promptID, sessionID: prompt.sessionID))
+            return noteTypedPromptLine(PromptHook(at: submitted, promptID: prompt.promptID, sessionID: prompt.sessionID), readAt: prompt.at)
         }
         guard let id = prompt.promptID else { return [] }
         guard let index = unreadPrompts.firstIndex(where: { $0.promptID == id }) else {
@@ -658,9 +686,9 @@ struct AgentStatusMachine {
 
     /// `noteTypedPrompt` for a prompt its transcript line says was typed:
     /// the requests whose dialogs it closed.
-    private mutating func noteTypedPromptLine(_ hook: PromptHook) -> [AgentPermissionRequest] {
+    private mutating func noteTypedPromptLine(_ hook: PromptHook, readAt: TimeInterval? = nil) -> [AgentPermissionRequest] {
         let held = heldApprovals
-        noteTypedPrompt(hook, saidByTranscript: true)
+        noteTypedPrompt(hook, saidByTranscript: true, readAt: readAt)
         return held.filter { request in !pendingDialogs.contains { $0.approval?.requestID == request.approval?.requestID } }
     }
 
@@ -672,17 +700,41 @@ struct AgentStatusMachine {
     /// `saidByTranscript`: its transcript line says a person typed it, so
     /// with no Enter Nirux saw it was the user, elsewhere, unless it opened
     /// the conversation.
-    private mutating func noteTypedPrompt(_ hook: PromptHook, saidByTranscript: Bool = false) {
+    private mutating func noteTypedPrompt(_ hook: PromptHook, saidByTranscript: Bool = false, readAt: TimeInterval? = nil) {
         guard let enter = submitKeys.last(where: { $0 <= hook.at }), enter > (boxEmptiedAt ?? 0) else {
-            if saidByTranscript, !hook.opensConversation { lastPromptByUserAt = hook.at }
+            if saidByTranscript, !hook.opensConversation {
+                lastPromptByUserAt = hook.at
+                noteRead(at: readAt ?? hook.at, sentByUserAt: hook.at)
+            }
             return
         }
         boxEmptiedAt = enter
+        if saidByTranscript { readEnters = Array((readEnters + [enter]).suffix(Self.promptMemory)) }
         lastUserPromptAt = hook.at
-        if niruxSubmitKeys.contains(enter) { lastPromptByNiruxAt = hook.at } else { lastPromptByUserAt = hook.at }
+        if niruxSubmitKeys.contains(enter) {
+            let readAt = readAt ?? hook.at
+            if enter != goingOnKey {
+                lastPromptByNiruxAt = hook.at
+            } else if let sent = promptsRead.last(where: { $0.at < enter - Self.transcriptTimeResolution })?.sentByUserAt {
+                noteRead(at: readAt, sentByUserAt: sent)
+            }
+        } else {
+            lastPromptByUserAt = hook.at
+            noteRead(at: readAt ?? hook.at, sentByUserAt: hook.at)
+        }
         submitKeys.removeAll { $0 <= enter }
         niruxSubmitKeys.removeAll { $0 <= enter }
         closeDialogs { $0.sessionID == hook.sessionID && $0.requestedAt <= enter }
+    }
+
+    private mutating func noteRead(at time: TimeInterval, sentByUserAt: TimeInterval? = nil) {
+        promptsRead = Array((promptsRead + [(time, sentByUserAt)]).suffix(Self.promptMemory))
+    }
+
+    /// When Claude read the user's last prompt in its turn at `time`, and when
+    /// the user sent it; nil if the turn holds none.
+    func userPromptRead(by time: TimeInterval) -> (at: TimeInterval, sentAt: TimeInterval)? {
+        promptsRead.last { $0.at <= time }.flatMap { prompt in prompt.sentByUserAt.map { (prompt.at, $0) } }
     }
 
     /// Requests whose receiver waits for the sidebar's decision.
@@ -717,11 +769,12 @@ struct AgentStatusMachine {
         stopHooksKeepGoing = false
         usedCloudShortcutThisTurn = false
         conversationChangedAt = event.timestamp
-        if event.source == "clear" { lastPromptAt = event.timestamp }
+        if event.source == "clear" { (lastPromptAt, promptsRead) = (event.timestamp, []) }
         if event.source == "clear" || startedEmpty(event) { boxEmptiedAt = event.timestamp }
         closeDialogs { _ in true }
         lastAttentionReason = nil
         turnFailure = nil
+        signInTriedAt = nil
         midTurnExit = nil
         state = .idle
     }
@@ -768,7 +821,7 @@ struct AgentStatusMachine {
         turnFailure = event.name == .stopFailure
             ? AgentTurnFailure(
                 kind: event.errorKind, detail: event.detail, failedAt: now, emitter: event.emitterProcess,
-                reachedUsageLimit: event.reachedUsageLimit == true
+                reachedUsageLimit: event.reachedUsageLimit == true, cutBySleep: event.cutBySleep == true
             )
             : nil
         let reason = turnFailure?.reason ?? .turnFinished
@@ -892,6 +945,24 @@ struct AgentStatusMachine {
     /// haven't seen.
     mutating func noteQuestionSeen() {
         askedQuestion?.isSeen = true
+    }
+
+    /// The agents at work that the session in front started: none of one
+    /// that ran here before it.
+    func agentsAtWork(foreground: ForegroundProcess?) -> [SessionAgent] {
+        guard let foreground, foreground.agent != nil else { return [] }
+        return agents.atWork.filter { $0.startedAt >= foreground.instance.startedAt }
+    }
+
+    /// Whether Claude's main thread is in a turn: moving, or waiting for a
+    /// subagent. Nil for an agent whose hooks don't say.
+    var isMainAtWork: Bool? {
+        guard hookAgent == .claude else { return nil }
+        return mainTurnMovedAt.map { mainInterruptedAt < $0 || agents.atWork.contains { !$0.isInBackground } } ?? false
+    }
+
+    mutating func noteAgents(_ agents: SessionAgents) {
+        self.agents = agents
     }
 
     /// The question the foreground `claude` asked at its last turn end, if
@@ -1226,6 +1297,7 @@ struct AgentStatusMachine {
         hookTurnInFlight = false
         mainCallsRunning = []
         mainTurnMovedAt = nil
+        agents.endTurn()
         circling.reset()
     }
 
@@ -1253,14 +1325,18 @@ struct AgentStatusMachine {
 
     /// Nirux pressed Esc in the turn: no draft (`interruptRefusal` vouched
     /// the box stays empty), but it closes a question dialog as the key
-    /// does. The prompt whose turn it interrupts.
-    mutating func noteInterruptSent(now: TimeInterval) -> TimeInterval? {
-        guard let lastPromptAt else { return nil }
+    /// does.
+    mutating func noteInterruptSent(now: TimeInterval) {
         interruptSentAt = now
         lastCancelKeyAt = now
         turnInterruptedAt = now
         turnStoppedAt = now
-        return lastPromptAt
+        interruptMain(at: now)
+    }
+
+    private mutating func interruptMain(at time: TimeInterval) {
+        mainInterruptedAt = time
+        agents.endTurn()
     }
 
     /// Nirux's Esc gave a prompt Claude hadn't answered back to its box: a
@@ -1277,6 +1353,7 @@ struct AgentStatusMachine {
     mutating func noteInterruptIgnored(promptAt: TimeInterval) {
         guard lastPromptAt == promptAt else { return }
         if turnInterruptedAt == interruptSentAt { turnInterruptedAt = 0 }
+        if mainInterruptedAt == interruptSentAt { mainInterruptedAt = 0 }
         if turnStoppedAt == interruptSentAt { turnStoppedAt = 0 }
     }
 
@@ -1292,6 +1369,14 @@ struct AgentStatusMachine {
         mainTurnEndedAt = now
         state = .idle
         return true
+    }
+
+    /// Codex stopped at Nirux's Esc (its thread says so): no hook tells of
+    /// that end, and it waits on no one.
+    mutating func noteCodexStopped(now: TimeInterval) {
+        endTurn()
+        turnEndedAt = now
+        state = .idle
     }
 
     /// The agent may be going in circles in the turn in flight: its
@@ -1534,6 +1619,8 @@ struct AgentStatusMachine {
         if keys.map(Self.isCancelKey) ?? true {
             lastCancelKeyAt = time
             turnInterruptedAt = time
+            // A background agent's dialog takes the key for itself.
+            if !agents.atWork.contains(where: { $0.isInBackground && $0.id == inFront?.agentID }) { interruptMain(at: time) }
             if let inFront, inFront.agentID == nil {
                 dialogCancelledAt = time
                 turnStoppedAt = time
@@ -1573,14 +1660,16 @@ struct AgentStatusMachine {
     /// changes. Read as "no agent", it would drop the hook authority of a
     /// `claude` idle at its prompt, and the output fallback would take its
     /// next redraw (an idle compaction's spinner) for a turn.
-    /// `claudeFiredHooks`: the `claude` in front is the very process whose
-    /// own hooks reached this column.
+    /// `claudeFiredHooks`: the `claude` in front, or under the launcher in
+    /// front (npx's `node`), is the very process whose own hooks reached
+    /// this column.
     @discardableResult
     mutating func tick(fgName: String?, claudeFiredHooks: Bool = false, isUserFocused: Bool, now: Date) -> AgentStatus {
         guard let fgName else { return state }
-        if fgName != lastForegroundName { foregroundChanged(to: fgName, now: now) }
+        let agent = CodingAgent(rawValue: fgName) ?? (claudeFiredHooks ? .claude : nil)
+        if fgName != lastForegroundName { foregroundChanged(to: fgName, agent: agent, claudeFiredHooks: claudeFiredHooks, now: now) }
 
-        guard let agent = CodingAgent(rawValue: fgName) else {
+        guard let agent else {
             hookWorking = false
             hookAgent = nil
             state = .idle
@@ -1662,11 +1751,11 @@ struct AgentStatusMachine {
     /// arrive BEFORE the next process-table snapshot notices the change,
     /// and clearing it here would knock the session back into the flaky
     /// fallback for no reason.
-    private mutating func foregroundChanged(to fgName: String, now: Date) {
-        let agent = CodingAgent(rawValue: fgName)
+    private mutating func foregroundChanged(to fgName: String, agent: CodingAgent?, claudeFiredHooks: Bool, now: Date) {
         lastForegroundName = fgName
         foregroundSince = now
-        hookWorking = false
+        // Kept when this `claude`'s own prompt came first.
+        if !claudeFiredHooks || hookAgent != .claude { hookWorking = false }
         lastReadAt = 0 // the old command's dying output is not this one's work
         // Nor its reason to wait — unless the new `claude`'s own hooks gave
         // it, which can come first too: a Stop while the heartbeat waited
@@ -1726,6 +1815,7 @@ struct AgentStatusMachine {
         }
         // Before its first turn too: its folder trust screen.
         agyAnswering = status.state == .blocked && status.kind != "auth" && turn?.ended == nil
+        agyReporter = process
         _ = reportedState(isUserFocused: isUserFocused, now: now.timeIntervalSince1970)
         guard !isUserFocused, state == .needsAttention, status.state != .working, status.state != .idle,
               status.kind != "auth" else { return nil }
@@ -1751,6 +1841,11 @@ struct AgentStatusMachine {
             }
             codexWorked = (now, process)
         }
+    }
+
+    /// Its thread shows the prompt sent with the Enter of `time`: what was typed before went with it.
+    mutating func noteCodexRead(enteredAt time: TimeInterval) {
+        boxEmptiedAt = max(boxEmptiedAt ?? 0, time)
     }
 
     /// A process starts with the keys its terminal holds for it: those since
@@ -1930,7 +2025,30 @@ struct AgentStatusMachine {
         turnFailure?.resumeSentAt = now
     }
 
-    mutating func noteResumeTyped() {
+    mutating func leaveCutTurnToUser() {
+        turnFailure?.leftToUser = true
+    }
+
+    /// Its turn just ended well: since when the login is known to work again.
+    mutating func takeSignInProof() -> TimeInterval? {
+        defer { signInTriedAt = nil }
+        return signInTriedAt
+    }
+
+    mutating func noteSignedIn(at time: TimeInterval, heardAt: TimeInterval) {
+        // A turn begun before kept the login it began with.
+        guard let turnFailure, turnFailure.isSignedOut, (lastPromptAt ?? turnFailure.failedAt) < time else { return }
+        self.turnFailure?.signInHeardAt = heardAt
+    }
+
+    /// Whether its cut turn may go on without the user: no Esc since its
+    /// prompt, and the Mac slept (`sleptAt`) since the last one Nirux sent on.
+    func mayGoOnAfterSleep(at sleptAt: TimeInterval) -> Bool {
+        turnInterruptedAt <= lastPromptAt ?? 0 && goingOnKey.map { sleptAt > $0 } ?? true
+    }
+
+    mutating func noteResumeTyped(byItself: Bool = false) {
+        if byItself { goingOnKey = submitKeys.last }
         turnFailure?.resumeKeystrokeAt = lastDraftInputAt
     }
 
@@ -1943,6 +2061,7 @@ struct AgentStatusMachine {
         agyTurn = nil
         frontProcess = nil
         agyAnswering = false
+        agyReporter = nil
         quietTurnEnd = nil
         askedQuestion = nil
         hookWorking = false
@@ -1958,6 +2077,7 @@ struct AgentStatusMachine {
         codexTurnEnds = [:]
         turnEmitter = nil
         hasBackgroundWork = false
+        agents = SessionAgents()
         mainTurnEndedAt = 0
         stopHooksKeepGoing = false
         mainTurnEndIsLast = true
@@ -1973,6 +2093,7 @@ struct AgentStatusMachine {
         lastForegroundName = nil
         foregroundSince = nil
         turnFailure = nil
+        signInTriedAt = nil
         midTurnExit = nil
         longWaitAlerted = []
         silenceAlertedSince = nil
@@ -1980,15 +2101,19 @@ struct AgentStatusMachine {
         mainTurnMovedAt = nil
         boxEmptiedAt = nil
         lastUserPromptAt = nil
-        codexInputDigest = nil
+        codexInput = nil
         lastPromptByUserAt = nil
+        promptsRead = []
         lastPromptByNiruxAt = nil
         submitKeys = []
         niruxSubmitKeys = []
+        goingOnKey = nil
+        readEnters = []
         readsTranscript = false
         unreadPrompts = []
         readPrompts = []
         turnInterruptedAt = 0
+        mainInterruptedAt = 0
         dialogCancelledAt = 0
         turnStoppedAt = 0
         lastPromptAt = nil

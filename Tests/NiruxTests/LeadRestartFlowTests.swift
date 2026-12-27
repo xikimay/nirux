@@ -50,18 +50,13 @@ final class LeadRestartFlowTests: XCTestCase {
         return question
     }
 
-    private func clickLeadLine(_ text: String, in harness: UIFlowHarness) throws {
+    private func press(_ issue: LeadLaunchIssue, in harness: UIFlowHarness, line: UInt = #line) {
         let sidebar = harness.shell.sidebar
-        let area = try XCTUnwrap(sidebar.hitAreas.first {
-            if case .link(_, let label) = $0.region { return label.stringValue == text }
-            return false
-        })
-        let location = sidebar.contentDocumentView.convert(NSPoint(x: area.frame.midX, y: area.frame.midY), to: nil)
-        let hit = try XCTUnwrap(harness.window.contentView?.superview?.hitTest(location))
-        hit.mouseDown(with: try XCTUnwrap(NSEvent.mouseEvent(
-            with: .leftMouseDown, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: harness.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0
-        )))
+        harness.waitUntil("the Lead's button for \(issue), pressed", line: line) {
+            harness.shell.updateSidebar()
+            guard let button = sidebar.hitAreas.first(where: { $0.offer?.action == .recoverLead(issue) }) else { return false }
+            return sidebar.pressApprovalButton(button.region)
+        }
     }
 
     func testLeadPickerControlsStartAndRestartIndependentlyOfTaskAgent() throws {
@@ -410,7 +405,7 @@ final class LeadRestartFlowTests: XCTestCase {
             shell.updateSidebar()
             XCTAssertEqual(shell.sidebar.lastInfos.first(where: \.isLead)?.leadLaunchIssue, .olderOptions)
             let sessionID = UUID().uuidString
-            try clickLeadLine("Launched with older options · Relaunch", in: harness)
+            press(.olderOptions, in: harness)
             XCTAssertTrue(harness.terminalRestarts.isEmpty)
             XCTAssertEqual(shell.toast?.message, "Claude hasn’t recorded a conversation to resume yet.")
             let snapshot = ProcessSnapshot()
@@ -429,12 +424,11 @@ final class LeadRestartFlowTests: XCTestCase {
             XCTAssertNil(shell.sidebar.lastInfos.first(where: \.isLead)?.leadLaunchIssue)
             shell.setClaudeSafety(.sandbox, on: true, spaceID: lead.space)
             shell.changeSpaceDefaults(spaceID: lead.space) { $0.claudeLaunchMode = .manual }
-            shell.updateSidebar()
             let question = try askLead(lead)
             harness.restartedAgent = resumed.command(arguments: flags + ["--resume", sessionID, "--permission-mode", "default"],
                                                      launchPrompt: NiruxShellView.leadRelaunchPrompt)
             harness.alertResponses = [.alertSecondButtonReturn]
-            try clickLeadLine("Launched with older options · Relaunch", in: harness)
+            press(.olderOptions, in: harness)
             let command = try XCTUnwrap(harness.terminalRestarts.last)
             for part in ["--resume " + sessionID.shellQuoted, "--permission-mode default",
                          "--settings=", NiruxShellView.leadRelaunchPrompt.shellQuoted] {
@@ -564,19 +558,18 @@ final class LeadRestartFlowTests: XCTestCase {
             let lead = try harness.makeLead()
             let column = try XCTUnwrap(lead.workspace.leadTerminal)
             let pty = try XCTUnwrap(column.pty)
-            harness.waitUntil("the bare shell") { pty.foregroundProcess(snapshot: harness.shownReading()) != nil }
+            harness.waitUntil("the bare shell") { pty.shellPID.map(harness.shownReading().hasExecuted) == true }
             let manual = AgentStandIn(), fresh = AgentStandIn()
             defer { manual.remove(); fresh.remove() }
             harness.restartedAgent = manual.command(arguments: ["--mcp-config={}", "--permission-mode", "plan"])
-            shell.updateSidebar()
             harness.alertResponses = [.alertSecondButtonReturn]
-            try clickLeadLine("Lead agent isn’t running · Restart Lead", in: harness)
+            press(.stopped, in: harness)
             harness.waitUntil("the unmanaged Claude") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
             shell.updateSidebar()
             XCTAssertEqual(shell.sidebar.lastInfos.first(where: \.isLead)?.leadLaunchIssue, .missingTools)
             harness.restartedAgent = fresh.command(launchPrompt: NiruxShellView.leadRestartPrompt)
             harness.alertResponses = [.alertSecondButtonReturn]
-            try clickLeadLine("Started without Nirux’s tools · Restart Lead", in: harness)
+            press(.missingTools, in: harness)
             harness.waitUntil("the fresh conversation") {
                 pty.foregroundProcess(snapshot: harness.shownReading())?.arguments.last == NiruxShellView.leadRestartPrompt
             }

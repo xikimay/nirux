@@ -42,14 +42,31 @@ enum TranscriptLastMessage {
         (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)?.uint64Value ?? 0
     }
 
+    /// What `read_task` quotes of `reading`, and how many lines it withheld:
+    /// a whole answer within its bound, the start of a prompt. Withheld
+    /// before the cut: a value without its name no longer looks like a secret.
+    static func quote(_ reading: Reading) -> (text: String?, withheld: Int) {
+        switch reading {
+        case .message(let message):
+            let (text, withheld) = withholdingSecrets(message.text)
+            return (TurnEndText.excerpt(text, limit: LeadTools.maxReadLength, headLength: LeadTools.maxReadLength / 4), withheld)
+        case .unanswered(let prompt):
+            let first = prompt.text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+            let line = AgentText.clean(first, maxLength: first.count) ?? ""
+            return (AgentText.clean(TaskResumeHandover.withholdingSecrets(line), maxLength: 200), 0)
+        case .noText:
+            return (nil, 0)
+        }
+    }
+
     /// `text` with each line that holds a secret replaced (a private key's
     /// block whole: its lines after the first hold none), and how many were.
     static func withholdingSecrets(_ text: String) -> (text: String, withheld: Int) {
-        guard HistorySearch.holdsSecret(text) else { return (text, 0) }
+        guard HistorySearch.holdsOrAssignsSecret(text) else { return (text, 0) }
         var withheld = 0
         var inKey = false
         let lines = text.components(separatedBy: "\n").map { line -> String in
-            let secret = inKey || HistorySearch.holdsSecret(line)
+            let secret = inKey || HistorySearch.holdsOrAssignsSecret(line)
             if secret, line.contains("-----BEGIN") { inKey = true }
             if inKey, line.contains("-----END") { inKey = false }
             guard secret else { return line }
@@ -126,28 +143,48 @@ enum TranscriptLastMessage {
         #""text":"[Request interrupted by user"#, #""content":"[Request interrupted by user"#
     ].map { Array($0.utf8) }
 
-    /// Whether the transcript at `path` shows Claude stopping a turn at an
-    /// Esc sent at `date`: its "[Request interrupted by user" line, which
-    /// Claude stamps once it read the key (milliseconds, this Mac's clock).
-    /// Only what was written past `offset` (the file's size at the Esc) is
-    /// read, its last 256 KB at most.
-    static func showsInterrupt(path: String, since date: Date, after offset: UInt64) -> Bool {
-        guard let tail = tail(of: path, bytes: 256 * 1024, from: offset) else { return false }
+    /// What Claude did at an Esc that stopped its turn.
+    enum Interrupt: Equatable {
+        case stopped
+        /// It went on at once with a message queued in that turn.
+        case resumed
+    }
+
+    /// How the transcript at `path` shows Claude stopping a turn at an Esc
+    /// sent at `date`, nil while it doesn't: its "[Request interrupted by
+    /// user" line, which Claude stamps once it read the key (milliseconds,
+    /// this Mac's clock). Only what was written past `offset` (the file's
+    /// size at the Esc) is read, its last 256 KB at most.
+    static func interrupt(path: String, since date: Date, after offset: UInt64, now: Date = Date()) -> Interrupt? {
+        guard let tail = tail(of: path, bytes: 256 * 1024, from: offset) else { return nil }
         // Claude stamps milliseconds, cut.
         let sentAt = Date(timeIntervalSince1970: (date.timeIntervalSince1970 * 1_000).rounded(.down) / 1_000)
-        return lines(of: tail.data, startsMidLine: tail.startsMidLine).reversed().contains { line in
+        let lines = lines(of: tail.data, startsMidLine: tail.startsMidLine)
+        for (index, line) in lines.enumerated().reversed() {
             guard line.withUnsafeBytes({ $0.containsBytes(interruptMarker) }),
                   let object = line.withUnsafeBytes(TranscriptSearch.object), object["type"] as? String == "user",
                   let time = (object["timestamp"] as? String).flatMap(TranscriptSearch.date), time >= sentAt
-            else { return false }
+            else { continue }
             let content = (object["message"] as? [String: Any])?["content"]
             let texts = (content as? String).map { [$0] }
                 ?? (content as? [[String: Any]] ?? []).compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }
-            return texts.contains { $0.hasPrefix("[Request interrupted by user") }
+            guard texts.contains(where: { $0.hasPrefix("[Request interrupted by user") }) else { continue }
+            if lines[index...].contains(where: isQueuedPrompt) { return .resumed }
+            return now.timeIntervalSince(time) < resumeDelay ? nil : .stopped
         }
+        return nil
+    }
+
+    /// The message Claude goes on with is written 1 to 13 ms after the interrupt (2.1.353).
+    private static let resumeDelay: TimeInterval = 0.2
+
+    private static func isQueuedPrompt(_ line: Data.SubSequence) -> Bool {
+        guard line.withUnsafeBytes({ $0.containsBytes(queuedMarker) }), let object = line.withUnsafeBytes(TranscriptSearch.object) else { return false }
+        return object["type"] as? String == "user" && object["promptSource"] as? String == "queued"
     }
 
     private static let interruptMarker = Array("[Request interrupted by user".utf8)
+    private static let queuedMarker = Array(#""promptSource":"queued""#.utf8)
 
     /// `data`'s lines, the first left out when the window cut it.
     private static func lines(of data: Data, startsMidLine: Bool) -> [Data.SubSequence] {

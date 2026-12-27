@@ -206,6 +206,8 @@ final class WorkspaceState {
     /// Its journal on Nirux Cloud, once its space showed it there
     /// (NiruxShellView+CloudJournal).
     var cloudJournal: CloudJournal?
+    /// What this Mac did while a machine had its session, until the user saw where it is.
+    var cloudAside = CloudAside()
     /// Its Claude sessions drive the user's Chrome (the ⌘N sheet's Use
     /// Chrome): every Claude launched here, fresh or resumed, gets it.
     var usesChrome = false
@@ -908,7 +910,7 @@ extension WorkspaceState {
             return recordAgentActivity(at: event.timestamp, automaticSummary: event.detail)
         case .notification, .permissionRequest, .sessionStart, .userPromptSubmit, .stopFailure:
             return recordAgentActivity(at: event.timestamp, automaticSummary: nil)
-        case .preToolUse, .postToolUse, .permissionDenied, .subagentStop, .approvalResolved:
+        case .preToolUse, .postToolUse, .permissionDenied, .subagentStart, .subagentStop, .approvalResolved:
             return false
         }
     }

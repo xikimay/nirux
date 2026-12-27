@@ -194,7 +194,40 @@ final class PhoneThreadTests: XCTestCase {
         XCTAssertEqual(pending.activity, .received)
         XCTAssertEqual(pending.input, .message)
         XCTAssertEqual(state(.working, owner: .cloud, waits: [permission]).input, .message)
-        XCTAssertEqual(state(.stopped, owner: .cloud).input, .message)
+    }
+
+    func testAStoppedOnlineSessionTakesNothingAndKeepsWhatWasWritten() {
+        for selection: ThreadState.Input? in [nil, .message] {
+            let over = ThreadState(owner: .cloud, status: .stopped, waits: [question], selection: selection, dialogOnMac: false, closing: .over) { $0.answered }
+            XCTAssertEqual(over.activity, .stopped)
+            XCTAssertEqual(over.input, selection ?? .readOnly)
+            XCTAssertFalse(over.available)
+        }
+        XCTAssertTrue(state(.idle, owner: .cloud).available)
+        let ending = ThreadState(owner: .cloud, status: .needsYou, waits: [question], dialogOnMac: false, closing: .goingBack) { $0.answered }
+        XCTAssertEqual(ending.input, .readOnly, "nobody reads what is sent before the machine says stopped")
+        XCTAssertEqual(ending.activity, .idle)
+    }
+
+    func testAMachineReadsNothingFromAStopOrOnceTheMacAsks() throws {
+        func closing(_ entries: [NiruxCloud.EntryData], wanted: String = "cloud", _ machine: String = "") throws -> ThreadState.Closing? {
+            let task = try JSONDecoder().decode(NiruxCloud.TaskSummary.self, from: Data(
+                #"{"id":"t","title":"Invoices","owner":"cloud","wanted":"\#(wanted)","machine":{"id":"m1","name":"box","active":true\#(machine)} }"#.utf8
+            ))
+            let status = entries.compactMap { if case .status(let status) = $0 { NiruxCloud.Status(rawValue: status) } else { nil } }.last
+            return task.closing(.init(entries.enumerated().map { .init(seq: $0.offset + 1, data: $0.element) }), status: status)
+        }
+        let after = #","machineStopV1":true"#
+        let ended: [NiruxCloud.EntryData] = [.status("working"), .unread("stop.requested"), .waitOpened("turn-1"), .status("idle")]
+        XCTAssertNil(try closing([.status("working")]))
+        XCTAssertEqual(try closing(ended), .over, "it only finishes its turn")
+        XCTAssertNil(try closing(ended, after))
+        XCTAssertEqual(try closing([.status("stopped")], after), .over, "stopped by an older runner")
+        XCTAssertNil(try closing(ended + [.unread("owner.changed"), .status("working")]), "back on a machine since")
+        let asked = ended + [.status("stopped"), .unread("owner.requested")]
+        XCTAssertEqual(try closing(asked, wanted: "mac", after), .goingBack)
+        XCTAssertNil(try closing(asked + [.handBackFailed(reason: "too big"), .status("idle")]), "it goes on there")
+        XCTAssertNil(try closing(asked + [.unread("owner.requested"), .status("idle")]), "asked to stay")
     }
 
     func testPassagesUseMessageAndBlockEvenWhenTheQuestionIDReturns() async throws {

@@ -32,6 +32,8 @@ enum SidebarStuckState: Hashable {
         case needsFix
         /// Claude is not at its prompt (or not in front).
         case unavailable
+        /// A launcher is in front of it: Nirux types nothing there.
+        case underLauncher
 
         init(_ refusal: AgentResumeRefusal?) {
             switch refusal {
@@ -51,6 +53,7 @@ enum SidebarStuckState: Hashable {
             case .userTyped: return "Typed in its prompt: go on from the terminal"
             case .needsFix: return "Needs a fix in the terminal first"
             case .unavailable: return "Resume once claude is back at its prompt"
+            case .underLauncher: return "Under a launcher: go on from the terminal"
             }
         }
     }

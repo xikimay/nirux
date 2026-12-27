@@ -98,6 +98,7 @@ struct KnowledgeHookTests {
         #expect(prompt("Non, le backing layer ne marche pas comme ça").uses
             == [KnowledgeUse(time: 20, brick: "b-views", kind: .corrected, task: "w1", agent: "claude")])
         #expect(prompt("backing layer again").uses.isEmpty)
+        #expect(prompt("The backing layer is wrong").uses.isEmpty, "once per conversation")
     }
 
     @Test func aCompactedConversationMayGetItsBricksAgain() throws {
@@ -149,6 +150,27 @@ struct KnowledgeHookTests {
         KnowledgeUse.trim(in: space.store, now: 2.5 + Double(KnowledgeUse.keptDays) * 86_400)
         #expect(KnowledgeUse.load(in: space.store).map(\.time) == [3, 4])
     }
+
+    /// A busy space's log keeps what the user said, and each task once.
+    @Test func aFullUseLogDropsWhatTellsNothingNew() throws {
+        let space = try Space()
+        func trimmed(_ uses: [KnowledgeUse]) throws -> [KnowledgeUse] {
+            let url = space.store.folder.appendingPathComponent(KnowledgeUse.fileName)
+            try KnowledgeStore.writePrivately(Data.encodeJSONLines(uses, capacityHint: uses.count * 128), to: url)
+            KnowledgeUse.trim(in: space.store, now: 100_000)
+            return KnowledgeUse.load(in: space.store)
+        }
+        let said = KnowledgeUse(time: 1, brick: "b-1", kind: .repeated, task: "w1", agent: "claude")
+        func got(_ count: Int, tasks: Int) -> [KnowledgeUse] {
+            (0..<count).map { KnowledgeUse(time: 2 + Double($0), brick: "b-1", kind: .got, task: "w\($0 % tasks)", agent: "claude") }
+        }
+        let same = got(KnowledgeUse.maxKeptLines, tasks: 2)
+        #expect(try trimmed([said] + same) == [said] + same.suffix(2))
+        let others = got(KnowledgeUse.maxKeptLines, tasks: KnowledgeUse.maxKeptLines)
+        #expect(try trimmed([said] + others) == [said] + others.dropFirst())
+        #expect(try trimmed(Array(same)) == same, "with room, as it was")
+    }
+
     /// A key of a log line: its right value first, then odd ones.
     struct LogKey {
         let name: String
@@ -238,7 +260,7 @@ struct KnowledgeHookTests {
         let keys = [
             LogKey("t", ["1700000000"] + Self.oddTimes),
             LogKey("brick", [#""b-1""#, #""b\/1""#, #""b\u00e9""#, #""\uD800""#, "5", "null"], bytes: strings),
-            LogKey("kind", [#""got""#, #""corrected""#, #""Got""#, #""g\u006ft""#, "null", "1"]),
+            LogKey("kind", [#""got""#, #""corrected""#, #""repeated""#, #""Got""#, #""g\u006ft""#, "null", "1"]),
             LogKey("task", [#""w1""#, "null", "5", #""w\u0031""#], bytes: strings),
             LogKey("agent", [#""claude""#, "null", #""""#, "[]"], bytes: strings)
         ]

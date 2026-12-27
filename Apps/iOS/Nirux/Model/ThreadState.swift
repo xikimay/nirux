@@ -7,6 +7,24 @@ struct ThreadState: Equatable {
         case message
         case direct(NiruxCloud.DirectTarget)
         case readOnly
+
+        /// The field that keeps what is written once `owner` runs the session; nil when nothing is.
+        func kept(by owner: NiruxCloud.Side, isWritten: (_ wait: String?) -> Bool) -> Self? {
+            if case .reply(let wait) = self, isWritten(wait.id) { return self }
+            return owner == .cloud && isWritten(nil) ? .message : nil
+        }
+    }
+
+    /// Why nothing reads what is sent to a session on a machine.
+    enum Closing {
+        case over, goingBack
+
+        var reason: String {
+            switch self {
+            case .over: String(localized: "This session takes no more messages. If it began on your Mac, Resume Here brings it back there.")
+            case .goingBack: String(localized: "This session takes no messages while it goes back to your Mac.")
+            }
+        }
     }
 
     let activity: TaskList.Activity
@@ -17,24 +35,27 @@ struct ThreadState: Equatable {
     let available: Bool
     /// The agent waits at a dialog in its terminal: nothing written here would answer it.
     let dialogOnMac: Bool
+    let closing: Closing?
 
     init(
         owner: NiruxCloud.Side, status: NiruxCloud.Status?, waits: [NiruxCloud.Wait],
-        target: NiruxCloud.DirectTarget? = nil, selection: Input? = nil, dialogOnMac: Bool,
+        target: NiruxCloud.DirectTarget? = nil, selection: Input? = nil, dialogOnMac: Bool, isAway: Bool = false, closing: Closing? = nil,
         suggests: (NiruxCloud.Wait) -> Bool = { _ in true }, answered: (NiruxCloud.Wait) -> Bool
     ) {
         self.dialogOnMac = dialogOnMac
         let open = waits.filter { !answered($0) }
-        let stopped = owner == .mac && status == .stopped
-        let continuation = stopped ? nil : open.first { if case .reply = $0.ask { true } else { false } }
+        let stopped = status == .stopped
+        self.closing = closing
+        let continuation = stopped || closing != nil ? nil : open.first { if case .reply = $0.ask { true } else { false } }
         question = continuation.flatMap { suggests($0) ? $0 : nil }
         if stopped { activity = .stopped }
         else if dialogOnMac || question != nil || open.contains(where: { if case .permission = $0.ask { true } else { false } }) { activity = .asking }
         else if waits.count > open.count { activity = .received }
-        else if status == .needsYou, continuation != nil { activity = .idle }
+        else if isAway, status != .stopped { activity = .away }
+        else if status == .needsYou, continuation != nil || closing != nil { activity = .idle }
         else { activity = TaskList.Activity(status: status) }
         if owner == .cloud {
-            free = .message
+            free = closing == nil ? .message : nil
         } else if let target, !stopped || target.mode == .resume {
             free = .direct(.init(target: target.target, mode: target.mode))
         } else {
@@ -66,6 +87,11 @@ struct ThreadHistory {
     private(set) var receipts: [Int: Receipt] = [:]
     private(set) var direct: [Int: UUID] = [:]
     private(set) var deliveries: [UUID: NiruxCloud.DirectReceipt.State] = [:]
+    /// Why a message waits or was declined, as last said.
+    private(set) var reasons: [UUID: NiruxCloud.DirectReason] = [:]
+    private(set) var interrupts: [UUID: NiruxCloud.DirectInterrupt] = [:]
+    /// The last Stop, until the agent moves on from it.
+    private(set) var stop: NiruxCloud.DirectInterrupt?
     private(set) var latestReply: Int?
     private(set) var questions: [String: Int] = [:]
     /// The questions whose wait a reply closed, by their message.
@@ -82,12 +108,17 @@ struct ThreadHistory {
         var lastMessage: Int?
         var replies: [String: [Int]] = [:]
         for entry in journal {
+            if stop?.isOver(at: entry.data) == true { stop = nil }
             switch entry.data {
+            case .interrupt(let interrupt):
+                stop = interrupt
+                interrupts[interrupt.id] = interrupt
             case .direct(let message):
                 direct[entry.seq] = message.id
                 deliveries[message.id] = .queued
             case .receipt(let receipt):
                 deliveries[receipt.id] = receipt.state
+                reasons[receipt.id] = receipt.reason
             case .message(.agent, _, _, _):
                 latestReply = entry.seq
                 lastMessage = entry.seq

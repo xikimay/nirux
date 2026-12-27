@@ -1,6 +1,6 @@
 # Session pull requests
 
-A session can change branches, work in several repositories and contribute to more than one Product task. Click the pull request count in Sessions or choose **Session Pull Requests…** from the row menu or command palette. Use ↑ and ↓ to select, Return to open GitHub and Escape to go back. Reading the list leaves the selected workspace, worktree and branch in place.
+A session can change branches, work in several repositories and contribute to more than one Product task. Click the product task ("P-14 ›") or the pull request count on the open row, or choose **Session Pull Requests…** from the row menu or command palette. Use ↑ and ↓ to select, Return to open GitHub and Escape to go back. Reading the list leaves the selected workspace, worktree and branch in place.
 
 | Before | After |
 | --- | --- |

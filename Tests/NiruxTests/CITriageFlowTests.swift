@@ -131,7 +131,7 @@ final class CITriageFlowTests: XCTestCase {
             XCTAssertEqual(reader.requests.first?.run, widgetsRun)
             XCTAssertEqual(reader.requests.first?.pullRequest, 52)
             XCTAssertEqual(reader.requests.first?.isModelAllowed, false, "no Claude Code of Nirux's account in this workspace")
-            XCTAssertEqual(try rowText(of: workspace, in: shell), "#52 · checks failed", "a failure like any other until the verdict")
+            XCTAssertEqual(try rowText(of: workspace, in: shell), "Checks failed · #52", "a failure like any other until the verdict")
             // Read again meanwhile: the triage on its way is the only one.
             shell.reportNewRedChecks(in: workspace)
             settle()
@@ -139,7 +139,7 @@ final class CITriageFlowTests: XCTestCase {
 
             reader.release(0)
             harness.waitUntil("the verdict") { workspace.ciFlakyReason != nil }
-            XCTAssertEqual(try rowText(of: workspace, in: shell), "#52 · checks failed · likely flaky")
+            XCTAssertEqual(try rowText(of: workspace, in: shell), "Checks failed · #52 · likely flaky")
             let menu = shell.sidebar.workspaceActionMenu(workspaceIndex: index, columnIndex: nil)
             let titles = menu.items.map(\.title)
             let why = try XCTUnwrap(titles.firstIndex(of: "Likely flaky: " + Self.reason))
@@ -256,7 +256,7 @@ final class CITriageFlowTests: XCTestCase {
             settle()
             XCTAssertEqual(workspace.ciTriage?.verdict, .real)
             XCTAssertNil(workspace.ciFlakyReason)
-            XCTAssertEqual(try rowText(of: workspace, in: shell), "#52 · checks failed")
+            XCTAssertEqual(try rowText(of: workspace, in: shell), "Checks failed · #52")
             XCTAssertEqual(shell.ciTriageCenter.store.record(of: widgetsRun)?.verdict, "real", "the store keeps the rerun's")
             XCTAssertEqual(shell.ciTriageCenter.store.record(of: widgetsRun)?.pullRequest, 52, "the daily pass names its pull request")
 
@@ -378,7 +378,7 @@ final class CITriageFlowTests: XCTestCase {
             settle()
             XCTAssertNil(workspace.ciTriage)
             XCTAssertNil(shell.ciTriageCenter.store.record(of: widgetsRun))
-            XCTAssertEqual(try rowText(of: workspace, in: shell), "#52 · checks failed")
+            XCTAssertEqual(try rowText(of: workspace, in: shell), "Checks failed · #52")
 
             // On, then off: what it said goes.
             shell.setCITriage(enabled: true)

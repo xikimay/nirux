@@ -561,7 +561,7 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
                 )
             }
             parser.prInfo = pullRequest(.open)
-            XCTAssertEqual(try row().status.text, "#7 · open", "an open one says itself")
+            XCTAssertEqual(try row().status.text, "Open · #7", "an open one says itself")
             parser.prInfo = pullRequest(.merged)
             let kept = try titles()
             XCTAssertEqual(kept.filter(["Review Branch", NiruxShellView.keepTitle].contains), ["Review Branch", NiruxShellView.keepTitle])

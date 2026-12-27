@@ -58,7 +58,7 @@ final class AccessibilityEnabledTests: XCTestCase {
         )
         assertAllEnabled(controls(in: window), showing: [
             "Space", SidebarView.newTaskTitle, "Workspace actions", SidebarView.boardTitle, SidebarView.historyTitle,
-            "Dismiss what happened while you were away", "ws 1: Done", "Install"
+            "Dismiss what happened while you were away", "Show details, While you were away", "Install"
         ])
 
         sidebar.navigation = SidebarNavigation(boardShown: false, boardAvailable: false)

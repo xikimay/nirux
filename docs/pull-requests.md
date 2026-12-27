@@ -4,13 +4,13 @@ Nirux follows the pull request of each workspace's branch and shows its state in
 
 ## The pull request line
 
-A workspace whose branch has an open pull request shows it in its status line: `#39 · checks passed`, `#39 · checks failed`, `Ready to merge`. Where the Board's merge queue offers trains (merge method `merge`), a pull request behind its base reads `Ready to merge` too: the train merges the base into it. Once the pull request is merged, the row reads `Merged`, followed by `Clean up` when its worktree can be removed (see [Cleaning up merged worktrees](spaces-and-tasks.md#cleaning-up-merged-worktrees)).
+A workspace whose branch has an open pull request says so in its row: `Checks passed · #39`, `Checks failed · #39`, `Ready to merge · #39`. Where the Board's merge queue offers trains (merge method `merge`), a pull request behind its base is `Ready to merge` too: the train merges the base into it. Once the pull request is merged, the row reads `Merged · #39`, and offers **Clean up** under the pointer when its worktree can be removed (see [Cleaning up merged worktrees](spaces-and-tasks.md#cleaning-up-merged-worktrees)).
 
-The selected row also has a PR link and, while the pull request is open and has checks, a CI link. Each opens in a browser column of the same workspace. CI opens the failed check, else the pull request's Checks tab.
+Point at a row whose checks failed for **See check**, which opens the failed one. The selected row also has a PR link and, while the pull request is open and has checks, a CI link. Each opens in a browser column of the same workspace. CI opens the failed check, else the pull request's Checks tab.
 
 ## CI failures
 
-When the checks of a workspace's open pull request fail, its row reads `#N · checks failed` in red once no agent there is working. Only the latest run of each check counts. While Nirux is in the background, it also sends a notification that names the checks that newly failed.
+When the checks of a workspace's open pull request fail, its row reads `Checks failed · #N`, in red, once no agent there is working. Only the latest run of each check counts. While Nirux is in the background, it also sends a notification that names the checks that newly failed.
 
 The row's menu and the notification offer two actions:
 
@@ -19,24 +19,24 @@ The row's menu and the notification offer two actions:
 
 Both act only on GitHub Actions runs of the pull request's own repository.
 
-The agents Nirux starts can read this themselves with the `ci_status` tool: where the pull request's checks stand (failed, cancelled, running, queued with no runner yet, passed) and, once a failed GitHub Actions run of its repository is over, the failing tests and errors its log names, or why a job ran no step. With `wait`, it reads GitHub again every 30 seconds until no check is pending, for up to ten minutes. It only reads, through the same `gh`, and asks no model.
+The agents Nirux starts can read this themselves with the `ci_status` tool: where the pull request's checks stand (failed, cancelled, running, queued with no runner yet, passed) and, once a failed GitHub Actions run of its repository is over, the failing tests and errors its log names, or why a job ran no step. With `wait`, an agent whose checks are still pending doesn't stay awake for them: it ends its turn, and Nirux types one line into its prompt when they end, passed or failed. Claude Code, Codex and Antigravity can be told so; elsewhere the call itself waits, for up to nine minutes. `ci_status` only reads, through the same `gh`, and asks no model.
 
 Adding a label can start a separate Actions run that skips every job. When that run would hide a check on the same commit, `ci_status` shows both run IDs and keeps waiting if the check is still running. A skip in a run that did work still replaces the earlier result.
 
 ### Failures that look flaky
 
-A failure looks flaky when a job never ran, a dependency download failed, the failing tests passed on a rerun before, or the failing tests have nothing to do with the pull request. The row then reads `#N · checks failed · likely flaky`, and the menu and the notification say why and offer the rerun first. Nirux leaves the rerun to you.
+A failure looks flaky when a job never ran, a dependency download failed, the failing tests passed on a rerun before, or the failing tests have nothing to do with the pull request. The row then reads `Checks failed · #N · likely flaky`, and the menu and the notification say why and offer the rerun first. Nirux leaves the rerun to you.
 
 Nirux judges from the failed log. When tests fail that the pull request doesn't touch, it asks Claude Sonnet, on a Claude subscription only, and only for a workspace whose Claude Code runs on that account. Only XCTest and Swift build logs are supported. **Settings › Notifications** turns this off.
 
 ## Review badges
 
-The selected workspace's row shows which review passes ran in its Claude Code sessions, typed by you or started by Claude: the slash commands `/code-review`, `/premortem` and `/code-style-review`, and an adversarial review, as `CR ✓  PM ✓  CS ·  ADV ·`.
+The selected workspace's row shows which review passes ran in its Claude Code sessions, typed by you or started by Claude: the slash commands `/code-review`, `/premortem` and `/code-style-review`, and an adversarial review, as `CR ✓  PM ↻  CS ·  ADV ·`.
 
 | Mark | Meaning |
 | --- | --- |
 | green check | run on the current commit |
-| grey check | run on an earlier commit |
+| grey arrow | run on an earlier commit |
 | dot | not run |
 
 Nirux keeps the pass's name, never the prompt.

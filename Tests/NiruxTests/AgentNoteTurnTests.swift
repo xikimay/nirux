@@ -16,7 +16,8 @@ final class AgentNoteTurnTests: XCTestCase {
             return try XCTUnwrap(AgentHookEvent(kind: .claude, payload: fields, env: [:], now: time))
         }
         let submit = try hook("UserPromptSubmit", prompt: prompt)
-        let sent = AgentNoteTurn(prompt, context: context, at: 4, delivery: .typed(current, inputAt: 4))
+        // Typed without its marks of direction.
+        let sent = AgentNoteTurn(prompt + "\u{200F}", context: context, at: 4, delivery: .typed(current, inputAt: 4))
         let opening = AgentNoteTurn(prompt, context: context, at: 4, delivery: .launch)
         let running = try XCTUnwrap(sent.after(submit, process: current, inputAt: 4))
         XCTAssertEqual(running.context(for: session, at: 11), context)

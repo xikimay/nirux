@@ -81,11 +81,11 @@ struct DeferredAgentLaunch: Equatable {
     /// launch line until the agent sets its own title.
     private static let launchLinePrefixes = ["command ", "claude -", "codex -", "codex resume"]
 
-    /// Claude Code puts a status glyph before its title (✳ idle, a dingbat
-    /// or braille spinner while it works).
+    /// Claude Code puts a status glyph before its title (✳ idle, ◐ and ◑ or
+    /// another spinner while it works), unless it reports its state (OSC 7501).
     private static func isTitleDecoration(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.value {
-        case 0x2700...0x27BF, 0x2800...0x28FF, 0x00B7, 0x2022, 0x2219, 0x22C5, 0x2A: return true
+        case 0x25D0...0x25D1, 0x2700...0x27BF, 0x2800...0x28FF, 0x00B7, 0x2022, 0x2219, 0x22C5, 0x2A: return true
         default: return scalar.properties.isWhitespace
         }
     }

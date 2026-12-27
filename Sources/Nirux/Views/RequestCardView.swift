@@ -37,6 +37,16 @@ struct WaitingRequest: Equatable {
         }
     }
 
+    var prompt: String {
+        switch kind {
+        case .question(let question): question.text
+        case .dialog(let question, _): question
+        case .mission(let question): question.text
+        case .terminal(let prompt): prompt
+        case .permission(let approval): approval.text
+        }
+    }
+
     /// What VoiceOver says before the request's text.
     var asker: String {
         switch kind {
@@ -78,8 +88,6 @@ final class RequestCardView: NSView {
     private static let gap = Theme.Space.sm
     private static let headerHeight: CGFloat = 18
     typealias Metrics = SidebarExpandedMetrics
-    /// One character of the command's font: the box's lines are cut by it.
-    private static let characterWidth = ("0" as NSString).size(withAttributes: [.font: Metrics.approvalFont]).width
 
     /// A click on an answer, with its button to anchor what it opens (Reply…).
     var onAnswer: ((RequestChoice, NSView) -> Void)?
@@ -337,8 +345,7 @@ final class RequestCardView: NSView {
         var y = top
         if !box.isHidden, case .permission(let approval)? = request?.kind {
             let metrics = Metrics.self
-            let perLine = Int((inner - 2 * metrics.approvalBoxPaddingX - 4) / max(Self.characterWidth, 1))
-            let lines = SidebarExpandedMetrics.approvalLines(approval.text, perLine: perLine)
+            let lines = metrics.approvalLines(approval.text, width: inner)
             // Measuring leaves the box as it is.
             if apply, lines != commandLines {
                 commandLines = lines
@@ -377,13 +384,8 @@ final class RequestCardView: NSView {
 
     /// The question, the dialog's or the prompt's text.
     private var requestText: String? {
-        switch request?.kind {
-        case .question(let question)?: return question.text
-        case .dialog(let question, _)?: return question
-        case .mission(let question)?: return question.text
-        case .terminal(let prompt)?: return prompt
-        case .permission?, nil: return nil
-        }
+        if case .permission = request?.kind { return nil }
+        return request?.prompt
     }
 
     /// The answers on the right, a quiet one on the left; or the note.

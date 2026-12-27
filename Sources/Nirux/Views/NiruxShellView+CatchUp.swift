@@ -78,12 +78,17 @@ extension NiruxShellView {
     /// after the activation's own work (see `clearAllAgentAttention`),
     /// from the rows on screen; the next refresh brings the rest.
     func noteAway(missing: Set<AwayTracker.Condition>, now: TimeInterval = Date().timeIntervalSince1970) {
+        let suspended = !missing.isDisjoint(with: [.sessionActive, .screenAwake, .screenUnlocked])
+        if suspended != liveScreens.suspended {
+            liveScreens.suspended = suspended
+            liveScreenAvailabilityChanged()
+        }
         guard case .cameBack(let since)? = catchUpState.tracker.update(missing: missing, at: now),
               catchUpEnabled, now - since >= Self.catchUpAbsence
         else { return }
         let ended = tasksWhoseTurnEnded(after: since, until: now)
         guard !ended.isEmpty else { return }
-        if catchUpState.workspaceIDs.isEmpty { catchUpState.isExpanded = false }
+        catchUpState.isExpanded = false
         for id in ended where catchUpState.awaySince[id] == nil { catchUpState.awaySince[id] = since }
         catchUpState.workspaceIDs = ended + catchUpState.workspaceIDs.filter { !ended.contains($0) }
         DispatchQueue.main.async { [weak self] in self?.showCatchUpCard() }
@@ -154,12 +159,12 @@ extension NiruxShellView {
         case .dismiss:
             catchUpState.workspaceIDs = []
             catchUpState.awaySince = [:]
-        case .expand:
-            catchUpState.isExpanded = true
+        case .toggle:
+            catchUpState.isExpanded.toggle()
         case .open(let workspaceID):
             // As its row would: the column that asks or broke. It goes
             // from the card once on screen.
-            let column = sidebar.displayedWorkspaceInfos.first { $0.id == workspaceID }?.rowSummary.focusColumn
+            let column = sidebar.displayedWorkspaceInfos.first { $0.id == workspaceID }?.clickedColumn
             focusWorkspace(id: workspaceID, column: column)
         case .space(let profileID):
             selectProfile(profileID)

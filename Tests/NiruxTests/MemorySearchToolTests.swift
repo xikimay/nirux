@@ -57,6 +57,21 @@ final class MemorySearchToolTests: XCTestCase {
         XCTAssertTrue(search(["query": "missing term"]).contains("No matching"))
     }
 
+    func testAFactOfTheSpaceIsFoundWithNoFile() throws {
+        let store = try XCTUnwrap(SpaceKnowledge.store(spaceID: "sample", stateDirectory: state))
+        let sentence = "The café opens at 8, " + String(repeating: "and closes late, ", count: 14) + "next to the garage."
+        let fact = KnowledgeBrick(
+            sentence: sentence, subject: "café", scope: .space, proofs: [.typed(quote: "Keep that the café opens at 8", day: "2026-12-26")],
+            validatedAt: Date().timeIntervalSince1970
+        )
+        var knowledge = KnowledgeState()
+        knowledge.bricks[try store.add(fact)] = BrickState()
+        try store.save(knowledge, now: Date().timeIntervalSince1970)
+        XCTAssertEqual(search(["query": "garage"]), "[When relevant · brick \(fact.id)] \(sentence) (proof: the user, 2026-12-26)", "whole")
+        _ = search(["query": "garden"])
+        XCTAssertEqual(KnowledgeUse.load(in: store).map(\.brick), [fact.id], "what it showed reached the agent")
+    }
+
     func testBricksAreFoundOnlyWhileAgentsMayGetThem() throws {
         let store = try XCTUnwrap(SpaceKnowledge.store(spaceID: "sample", stateDirectory: state))
         func brick(_ sentence: String, _ number: Int, validated: Bool = true) -> KnowledgeBrick {
@@ -76,7 +91,7 @@ final class MemorySearchToolTests: XCTestCase {
         let answer = search(["query": "cafe build"])
         XCTAssertEqual(answer, "[When relevant · brick \(open.id), Sources/**] The café build signs with the team's key on CI. (proof: a.swift · PR #1)")
         try write(#"{"schemaVersion": 1, "knowledgeBricks": false}"#, to: state.appendingPathComponent("projects/sample/defaults.json"))
-        XCTAssertEqual(search(["query": "cafe build"]), "No matching project memory.", "the space's switch is off")
+        XCTAssertEqual(search(["query": "cafe build"]), "No project memory found for this space or repository.", "the space's switch is off")
     }
 
     func testARuleRestingOnABrickAgentsNoLongerGetSaysSo() throws {

@@ -6,6 +6,7 @@
 \* Models: Sources/Nirux/Model/Mission.swift
 \* Models: Sources/Nirux/Views/NiruxShellView+MissionWaits.swift
 \* Models: Sources/Nirux/Views/NiruxShellView+Persistence.swift
+\* Models: Sources/Nirux/Views/NiruxShellView+WithdrawTell.swift
 \*
 \* One Mission message for a claude session (docs/design/mission-delivery.md).
 \* Nirux's pass (typeMissionMessages, leaveToHook) posts it to the session's
@@ -14,7 +15,10 @@
 \* model read it (checkClaim, settle; a failed record keeps the claim and
 \* tries again, recordLater). The waiter claims and prints it; the
 \* session can end and be resumed; Nirux can quit or crash, which ends the
-\* session (its terminals go), and settles the mailbox at launch.
+\* session (its terminals go), and settles the mailbox at launch. The Lead can
+\* withdraw a tell (withdraw_tell), or replace an answer, a withdrawal and a new
+\* message in one save (reply): taken out of the waiter's reach first, then
+\* recorded; one a waiter claimed, or being typed, stays as it is.
 \*
 \* A letter moves by one rename, and its id's marker keeps a second copy out:
 \* place is one value. Nirux's actions run on its main thread, one at a time;
@@ -36,14 +40,16 @@ CONSTANTS
     SlowRead,            \* the model reads a letter while a transcript read is in flight
     StoreCanFail,        \* missions.json can't be written
     SweepDropsOldClaims, \* before #963: the launch sweep drops a day-old claim
-    ForgetsUnrecorded    \* before #963: settle forgets a claim whose record failed
+    ForgetsUnrecorded,   \* before #963: settle forgets a claim whose record failed
+    CanWithdraw,         \* the message is a tell its Lead may withdraw, or an answer it may replace
+    WithdrawLeavesLetter \* never shipped: a withdrawal recorded, its letter left to the waiter
 
 VARIABLES
     place,      \* "none", "waiting", "claimed", "owed"
     claimEpoch, \* the session run that claimed it
-    store,      \* "pending" or "delivered" (MissionStore)
+    store,      \* "pending", "delivered" or "withdrawn" (MissionStore)
     app,        \* "up" or "launching"
-    step,       \* the pass: "idle", "post", "retract", "type", "typing", "typed"
+    step,       \* the pass: "idle", "post", "retract", "type", "typing", "typed"; or "withdraw"
     held,       \* missionWaits.typing holds it: no pass types it
     check,      \* a transcript read in flight: "none" or "reading"
     checkRead,  \* what it found
@@ -67,9 +73,9 @@ MaxEpoch == MaxSessionEnds + MaxCrashes
 TypeOK ==
     /\ place \in {"none", "waiting", "claimed", "owed"}
     /\ claimEpoch \in 0..MaxEpoch
-    /\ store \in {"pending", "delivered"}
+    /\ store \in {"pending", "delivered", "withdrawn"}
     /\ app \in {"up", "launching"}
-    /\ step \in {"idle", "post", "retract", "type", "typing", "typed"}
+    /\ step \in {"idle", "post", "retract", "type", "typing", "typed", "withdraw"}
     /\ held \in BOOLEAN
     /\ check \in {"none", "reading"}
     /\ checkRead \in BOOLEAN
@@ -111,8 +117,9 @@ ClaimEnded == session = "ended" \/ epoch # claimEpoch
 Armed == waiter # "none"
 Recipient == session = "running"
 
+\* A withdrawn message is no longer pending: nothing records it delivered.
 Record(fails) ==
-    store' = IF fails THEN store ELSE "delivered"
+    store' = IF fails \/ store = "withdrawn" THEN store ELSE "delivered"
 
 claude == <<session, epoch, ends, waiter, printed, transcript, seen>>
 
@@ -205,6 +212,35 @@ TypeRecord ==
           /\ place' = IF ~fails /\ place = "owed" THEN "none" ELSE place
     /\ step' = "idle"
     /\ UNCHANGED <<claimEpoch, app, check, checkRead, checkEnded, crashes, told>> /\ UNCHANGED claude
+    /\ UNCHANGED retrying
+
+-----------------------------------------------------------------------------
+\* Nirux: the Lead withdraws the message (leadWithdrawTell, or sendReply over its answer)
+
+\* takeBack: the rename that takes the letter from the waiter, which
+\* finds it claimed otherwise. Nothing changes then, nor while it is typed.
+Withdraw ==
+    /\ CanWithdraw
+    /\ app = "up"
+    /\ step = "idle"
+    /\ store = "pending"
+    /\ ~held
+    /\ place # "claimed" \/ WithdrawLeavesLetter
+    /\ place' = IF place = "waiting" /\ ~WithdrawLeavesLetter THEN "owed" ELSE place
+    /\ step' = "withdraw"
+    /\ UNCHANGED <<claimEpoch, store, app, held, check, checkRead, checkEnded, crashes, told>> /\ UNCHANGED claude
+    /\ UNCHANGED retrying
+
+\* withdrawInstruction, then the letter dropped. Unrecorded, it is owed: the
+\* next pass types it.
+WithdrawRecord ==
+    /\ app = "up"
+    /\ step = "withdraw"
+    /\ \E fails \in IF StoreCanFail THEN BOOLEAN ELSE {FALSE} :
+          /\ store' = IF fails THEN store ELSE "withdrawn"
+          /\ place' = IF ~fails /\ place = "owed" THEN "none" ELSE place
+    /\ step' = "idle"
+    /\ UNCHANGED <<claimEpoch, app, held, check, checkRead, checkEnded, crashes, told>> /\ UNCHANGED claude
     /\ UNCHANGED retrying
 
 -----------------------------------------------------------------------------
@@ -360,15 +396,17 @@ Resume ==
 -----------------------------------------------------------------------------
 
 Done ==
-    /\ store = "delivered"
+    /\ store # "pending"
     /\ step = "idle"
     /\ check = "none"
     /\ UNCHANGED vars
 
-Nirux == Decide \/ Post \/ Retract \/ TypeStart \/ TypeEnter \/ TypeRecord \/ CheckStart \/ CheckEnd \/ RecordRetry \/ Launch
+Nirux ==
+    \/ Decide \/ Post \/ Retract \/ TypeStart \/ TypeEnter \/ TypeRecord \/ WithdrawRecord
+    \/ CheckStart \/ CheckEnd \/ RecordRetry \/ Launch
 Hook == Arm \/ Claim \/ Print
 
-Next == Nirux \/ Hook \/ ModelReads \/ Resume \/ Crash \/ WaiterLeaves \/ SessionEnd \/ Done
+Next == Nirux \/ Withdraw \/ Hook \/ ModelReads \/ Resume \/ Crash \/ WaiterLeaves \/ SessionEnd \/ Done
 
 Spec ==
     /\ Init /\ [][Next]_vars
@@ -381,6 +419,9 @@ AtMostOnce == seen <= 1
 \* Recorded only once the model got it, or its sender was told it may not have.
 NoFalseRecord == store = "delivered" => seen >= 1 \/ told
 
-\* It gets there, and Nirux records it.
-EventuallyDelivered == <>(store = "delivered" /\ (seen = 1 \/ told))
+\* Its Lead told it is withdrawn, the model never gets it.
+WithdrawnUnseen == store = "withdrawn" => seen = 0 /\ ~told
+
+\* It gets there, and Nirux records it, unless its Lead withdrew it.
+EventuallyDelivered == <>(store = "withdrawn" \/ (store = "delivered" /\ (seen = 1 \/ told)))
 =============================================================================

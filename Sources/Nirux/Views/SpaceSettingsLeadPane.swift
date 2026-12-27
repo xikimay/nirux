@@ -360,8 +360,8 @@ final class SpaceSettingsLeadPane: NSObject {
                            + "brief stay.")
         buildSwitchRow(dayPlanRow, control: dayPlanSwitch, action: #selector(dayPlanChanged(_:)),
                        title: "Day plan (preview)",
-                       hint: "Plan features, to-dos, steps and sessions with the Lead in the sidebar. Use the title bar to accept, "
-                           + "start or drop proposals. Restart agents to enable plan tools.")
+                       hint: "Plan features, to-dos, steps and sessions with the Lead in the sidebar. Restart agents to "
+                           + "enable plan tools.")
         agentPopup.addItems(withTitles: CodingAgent.leadAgents.map(\.productName))
         agentPopup.target = self
         agentPopup.action = #selector(agentChanged(_:))

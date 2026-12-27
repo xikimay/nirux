@@ -16,19 +16,17 @@ extension SidebarView {
     private func applyHover(_ target: SidebarHoverTarget?, on: Bool) {
         guard let target else { return }
         if let workspaceIndex = target.workspaceIndex {
-            let fill = on ? Theme.Color.fillHover.cgColor : NSColor.clear.cgColor
+            // The open row is light already: more would cost its words their contrast.
+            let lights = on && lastInfos.first { $0.index == workspaceIndex }?.isActive != true
+            let fill = lights ? Theme.Color.fillHover.cgColor : NSColor.clear.cgColor
             let hover = cardHoverViews[workspaceIndex]
             // A glass line's band is a layer of its own.
             if let band = hover as? GlassBandView { band.fill = fill } else { hover?.layer?.backgroundColor = fill }
-            menuBadgeViews[workspaceIndex]?.isCardHovered = on
-            trailingLabels[workspaceIndex]?.isHidden = on
+            rowHovers[workspaceIndex]?.apply(on)
         }
         switch target {
         case .workspaceCard:
             break
-        case .spacePicker:
-            spacePickerHoverView?.layer?.backgroundColor =
-                on ? Theme.Color.fillHover.cgColor : NSColor.clear.cgColor
         case .archivedToggle:
             archivedRowHoverView?.layer?.backgroundColor =
                 on ? Theme.Color.fillHover.cgColor : NSColor.clear.cgColor
@@ -36,11 +34,14 @@ extension SidebarView {
             finishedRowHoverView?.layer?.backgroundColor =
                 on ? Theme.Color.fillHover.cgColor : NSColor.clear.cgColor
         case .finishedClose:
-            finishedCloseButton?.contentTintColor = on ? Theme.Color.textPrimary : Theme.Color.textSecondary
+            finishedCloseButton?.contentTintColor = on ? Theme.Color.textPrimary : Theme.SidebarColor.textSecondary
         case .product:
             productRowHoverView?.layer?.backgroundColor = on ? Theme.Color.fillHover.cgColor : NSColor.clear.cgColor
         case .board:
             boardRowHoverView?.layer?.backgroundColor =
+                on ? Theme.Color.fillHover.cgColor : NSColor.clear.cgColor
+        case .knowledge:
+            knowledgeRowHoverView?.layer?.backgroundColor =
                 on ? Theme.Color.fillHover.cgColor : NSColor.clear.cgColor
         case .history:
             historyRowHoverView?.layer?.backgroundColor =
@@ -55,8 +56,8 @@ extension SidebarView {
         case .menuBadge(let workspaceIndex):
             menuBadgeViews[workspaceIndex]?.isHovered = on
         case .columnRow(let workspaceIndex, let columnIndex):
-            columnHoverViews[workspaceIndex]?[columnIndex]?.layer?.backgroundColor =
-                on ? Theme.Color.fillHover.cgColor : NSColor.clear.cgColor
+            columnHoverViews[workspaceIndex]?[columnIndex]?.layer?.borderColor =
+                on ? Theme.SidebarColor.textTertiary.withAlphaComponent(0.6).cgColor : NSColor.clear.cgColor
         case .approvalButton(_, let key):
             approvalButtonViews[key]?.isHovered = on
         }
@@ -65,7 +66,6 @@ extension SidebarView {
     /// The hover target of a region that lights as a whole.
     static func hoverTarget(of region: SidebarHitRegion) -> SidebarHoverTarget? {
         switch region {
-        case .spacePicker: return .spacePicker
         case .newTask: return .newTask
         case .planAdd: return .planAdd
         case .featureFold(let id): return .feature(id, onPlus: false)
@@ -75,6 +75,7 @@ extension SidebarView {
         case .finishedClose: return .finishedClose
         case .product: return .product
         case .board: return .board
+        case .knowledge: return .knowledge
         case .history: return .history
         default: return nil
         }
@@ -115,7 +116,7 @@ extension SidebarView {
         }
         guard let area else { return }
         switch area.region {
-        case .spacePicker, .newTask, .planAdd, .archivedToggle, .product, .board, .history, .doneYesterday, .finishedToggle, .finishedClose, .featureFold,
+        case .newTask, .planAdd, .archivedToggle, .product, .board, .knowledge, .history, .doneYesterday, .finishedToggle, .finishedClose, .featureFold,
              .planCompose:
             setHoverTarget(Self.hoverTarget(of: area.region))
         case .planCheck:
@@ -126,12 +127,8 @@ extension SidebarView {
             setHoverTarget(.menuBadge(workspaceIndex))
         case .column(let workspaceIndex, let columnIndex):
             setHoverTarget(.columnRow(workspaceIndex: workspaceIndex, columnIndex: columnIndex))
-        case .permissionDecision(let workspaceIndex, _, _, _), .agentResume(let workspaceIndex, _, _),
-             .agentInterrupt(let workspaceIndex, _, _), .missionTypeNow(let workspaceIndex, _, _),
-             .deferredAgentResume(let workspaceIndex, _, _), .turnAnswer(let workspaceIndex, _, _, _),
-             .missionAnswer(let workspaceIndex, _, _, _), .contextOffer(let workspaceIndex, _, _, _),
-             .budgetChoice(let workspaceIndex, _, _), .cloudAction(let workspaceIndex, _),
-             .wakeOffer(let workspaceIndex, _), .handoffOffer(let workspaceIndex, _), .talkChoice(let workspaceIndex, _, _):
+        case .permissionDecision(let workspaceIndex, _, _, _), .offer(let workspaceIndex, _, _), .turnAnswer(let workspaceIndex, _, _, _),
+             .missionAnswer(let workspaceIndex, _, _, _), .talkChoice(let workspaceIndex, _, _):
             if let key = Self.armedButtonKey(for: area.region) {
                 setHoverTarget(.approvalButton(workspaceIndex: workspaceIndex, key: key))
             }

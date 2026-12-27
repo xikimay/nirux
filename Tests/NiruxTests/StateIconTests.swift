@@ -46,7 +46,7 @@ final class StateIconTests: XCTestCase {
 
     /// Drawn in a flipped view: the ring of a task at Code fills its top
     /// right quarter only, from 12 o'clock clockwise; a wait is an amber
-    /// disc.
+    /// disc; at rest, a small dot alone, wherever the task stands.
     func testTheRingFillsClockwiseFromTwelve() throws {
         func pixels(_ icon: StateIcon) throws -> (NSPoint) -> NSColor {
             let view = StateIconView(icon, size: 32)
@@ -63,7 +63,10 @@ final class StateIconTests: XCTestCase {
             return { point in rep.colorAt(x: Int(point.x), y: Int(point.y)) ?? .clear }
         }
         func isFilled(_ color: NSColor) -> Bool { color.alphaComponent > 0.5 }
-        let code = try pixels(StateIcon(.idle, stage: 1))
+        let rest = try pixels(StateIcon(.idle, stage: 1))
+        XCTAssertTrue(isFilled(rest(NSPoint(x: 16, y: 16))), "the dot")
+        for point in [NSPoint(x: 21, y: 10), NSPoint(x: 16, y: 4)] { XCTAssertEqual(rest(point).alphaComponent, 0, "no quarter, no ring") }
+        let code = try pixels(StateIcon(.working, stage: 1))
         XCTAssertTrue(isFilled(code(NSPoint(x: 19, y: 12))), "top right: Code")
         XCTAssertFalse(isFilled(code(NSPoint(x: 12, y: 12))), "top left")
         XCTAssertFalse(isFilled(code(NSPoint(x: 19, y: 19))), "bottom right")
@@ -71,8 +74,7 @@ final class StateIconTests: XCTestCase {
         let working = try pixels(StateIcon(.working))
         XCTAssertFalse(isFilled(working(NSPoint(x: 19, y: 12))), "no station, no fill")
         XCTAssertGreaterThan(working(NSPoint(x: 16, y: 4)).alphaComponent, 0.9, "the ring is the whole mark: full")
-        XCTAssertLessThan(try pixels(StateIcon(.working, stage: 1))(NSPoint(x: 16, y: 4)).alphaComponent, 0.6, "dimmed beside a station")
-        XCTAssertTrue(isFilled(try pixels(StateIcon(.working, stage: 1))(NSPoint(x: 19, y: 12))), "Code fills its quarter")
+        XCTAssertLessThan(code(NSPoint(x: 16, y: 4)).alphaComponent, 0.6, "dimmed beside a station")
         let wait = try pixels(StateIcon(.needsYou(.command)))
         let rim = try XCTUnwrap(wait(NSPoint(x: 16, y: 4)).usingColorSpace(.sRGB))
         let amber = try XCTUnwrap(Theme.Color.waiting.usingColorSpace(.sRGB))

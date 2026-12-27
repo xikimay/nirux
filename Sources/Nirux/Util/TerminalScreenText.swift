@@ -27,8 +27,47 @@ enum TerminalScreenText {
     /// Nil when there is no surface yet, or when reflection finds no
     /// surface access shaped as expected.
     static func wholeScreen(_ session: InMemoryTerminalSession) -> String? {
-        withSurface(session) { surface -> String? in
-            readWholeScreen(surface)
+        withSurface(session) { read($0, from: GHOSTTY_POINT_SCREEN) } ?? nil
+    }
+
+    /// The rows the program draws on, wherever the user scrolled, as `read`
+    /// falls back. Short enough to read on the main thread.
+    static func activeScreen(_ session: InMemoryTerminalSession) -> String? {
+        (withSurface(session) { read($0, from: GHOSTTY_POINT_ACTIVE) } ?? nil) ?? session.readViewportText()
+    }
+
+    struct ActiveSurface: Equatable, Sendable {
+        private let address: UInt
+        let columns, rows: Int
+
+        fileprivate init?(_ surface: ghostty_surface_t) {
+            let size = ghostty_surface_size(surface)
+            address = UInt(bitPattern: surface)
+            columns = Int(size.columns)
+            rows = Int(size.rows)
+            guard columns > 0, rows > 0, columns * rows <= 32_768 else { return nil }
+        }
+    }
+
+    static func activeSurface(_ session: InMemoryTerminalSession) -> ActiveSurface? {
+        withSurface(session, ActiveSurface.init) ?? nil
+    }
+
+    /// The viewport may be anywhere in history. A changed grid can reflow it into active rows.
+    static func strictActiveScreen(_ session: InMemoryTerminalSession, on expected: ActiveSurface) -> String? {
+        withSurface(session, idle: true) { surface -> String? in
+            guard ActiveSurface(surface) == expected else { return nil }
+            var lines: [String] = []
+            for row in 0..<UInt32(expected.rows) {
+                let selection = ghostty_selection_s(
+                    top_left: ghostty_point_s(tag: GHOSTTY_POINT_ACTIVE, coord: GHOSTTY_POINT_COORD_EXACT, x: 0, y: row),
+                    bottom_right: ghostty_point_s(tag: GHOSTTY_POINT_ACTIVE, coord: GHOSTTY_POINT_COORD_EXACT, x: UInt32(expected.columns - 1), y: row),
+                    rectangle: false
+                )
+                guard let line = read(surface, selection: selection) else { return nil }
+                lines.append(line)
+            }
+            return lines.joined(separator: "\n")
         } ?? nil
     }
 
@@ -37,13 +76,14 @@ enum TerminalScreenText {
     /// surface yet, or when reflection finds no surface access shaped as
     /// expected.
     static func withSurface<Result>(
-        _ session: InMemoryTerminalSession, _ body: (ghostty_surface_t) -> Result
+        _ session: InMemoryTerminalSession, idle: Bool = false, _ body: (ghostty_surface_t) -> Result
     ) -> Result? {
         guard let access = property("surfaceAccess", of: session),
               let lock = property("condition", of: access) as? NSCondition
         else { return nil }
         lock.lock()
         defer { lock.unlock() }
+        if idle, property("activeOperations", of: access) as? Int != 0 { return nil }
         guard let surface = property("surface", of: access) as? ghostty_surface_t else { return nil }
         return body(surface)
     }
@@ -55,12 +95,16 @@ enum TerminalScreenText {
         withSurface(session) { $0 }
     }
 
-    private static func readWholeScreen(_ surface: ghostty_surface_t) -> String? {
+    private static func read(_ surface: ghostty_surface_t, from area: ghostty_point_tag_e) -> String? {
         let selection = ghostty_selection_s(
-            top_left: ghostty_point_s(tag: GHOSTTY_POINT_SCREEN, coord: GHOSTTY_POINT_COORD_TOP_LEFT, x: 0, y: 0),
-            bottom_right: ghostty_point_s(tag: GHOSTTY_POINT_SCREEN, coord: GHOSTTY_POINT_COORD_BOTTOM_RIGHT, x: 0, y: 0),
+            top_left: ghostty_point_s(tag: area, coord: GHOSTTY_POINT_COORD_TOP_LEFT, x: 0, y: 0),
+            bottom_right: ghostty_point_s(tag: area, coord: GHOSTTY_POINT_COORD_BOTTOM_RIGHT, x: 0, y: 0),
             rectangle: false
         )
+        return read(surface, selection: selection)
+    }
+
+    private static func read(_ surface: ghostty_surface_t, selection: ghostty_selection_s) -> String? {
         var text = ghostty_text_s()
         guard ghostty_surface_read_text(surface, selection, &text) else { return nil }
         defer { ghostty_surface_free_text(surface, &text) }

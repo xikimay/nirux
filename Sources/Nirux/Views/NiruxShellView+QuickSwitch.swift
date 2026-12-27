@@ -11,7 +11,8 @@ final class QuickSwitchState {
         column, snapshot, now, waitThreshold in
         guard let pty = column.pty,
               let wait = pty.agentBlockedWait(
-                  now: now, waitThreshold: waitThreshold, foreground: pty.foregroundProcess(snapshot: snapshot)
+                  now: now, waitThreshold: waitThreshold,
+                  foreground: column.shownProcess(inFront: pty.foregroundProcess(snapshot: snapshot), snapshot: snapshot)
               ),
               wait.blocks(whileStatus: pty.cachedAgentState) else { return nil }
         return wait

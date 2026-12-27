@@ -24,6 +24,20 @@ public enum NiruxCloud {
         public var role: Role?
         public var directMessagesV1: DirectTarget?
         public var leadConversationV1: LeadConversation?
+        /// Nil while nothing can be stopped from a phone.
+        public var directInterruptV1: DirectTurn?
+        public var copy: NewestCopy?
+        /// Where an online task runs, from a server with `machinesV1`.
+        public var machine: MachineSummary?
+
+        public struct MachineSummary: Codable, Equatable, Sendable {
+            public let id: String
+            public let name: String
+            /// Whether the server still hears from it.
+            public let active: Bool
+            /// Whether a session takes messages again after a Stop there: with an older machine, it is over.
+            public let machineStopV1: Bool?
+        }
 
         public var requiresLeadAccess: Bool { role?.kind == .lead || leadConversationV1 != nil }
 
@@ -33,7 +47,7 @@ public enum NiruxCloud {
         /// Whether each word of `query` is in the task's title, space, agent
         /// or place, whatever their case and accents.
         public func matches(_ query: String) -> Bool {
-            let said = [title, space?.name ?? "", role?.kind.rawValue ?? "", agentName, owner == .mac ? "on your Mac" : "online Cloud"]
+            let said = [title, space?.name ?? "", role?.kind.rawValue ?? "", agentName, owner == .mac ? "on your Mac" : "online Cloud \(machine?.name ?? "")"]
             return query.split(whereSeparator: \.isWhitespace).allSatisfy { word in said.contains { $0.localizedStandardContains(word) } }
         }
     }
@@ -118,12 +132,15 @@ public enum NiruxCloud {
         public let transcript: String
         public let memory: [String: String]
         public let archive: String?
+        /// Instead of `archive`, from a machine that went on from a Mac's copy.
+        public let code: SessionCopy.Code?
 
-        public init(id: String, transcript: String, memory: [String: String], archive: String?) {
+        public init(id: String, transcript: String, memory: [String: String], archive: String?, code: SessionCopy.Code? = nil) {
             self.id = id
             self.transcript = transcript
             self.memory = memory
             self.archive = archive
+            self.code = code
         }
     }
 
@@ -208,7 +225,10 @@ extension NiruxCloud.TaskSummary {
             status: try container.decodeIfPresent(String.self, forKey: .status), agent: try container.decodeIfPresent(String.self, forKey: .agent),
             space: try? container.decodeIfPresent(NiruxCloud.Space.self, forKey: .space),
             role: try? container.decodeIfPresent(NiruxCloud.Role.self, forKey: .role),
-            directMessagesV1: direct, leadConversationV1: lead
+            directMessagesV1: direct, leadConversationV1: lead,
+            directInterruptV1: try? container.decodeIfPresent(NiruxCloud.DirectTurn.self, forKey: .directInterruptV1),
+            copy: try? container.decodeIfPresent(NiruxCloud.NewestCopy.self, forKey: .copy),
+            machine: try? container.decodeIfPresent(MachineSummary.self, forKey: .machine)
         )
     }
 }

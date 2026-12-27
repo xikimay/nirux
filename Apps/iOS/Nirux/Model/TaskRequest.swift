@@ -65,6 +65,14 @@ extension TaskList {
         return waits(task).compactMap { suggests($0, in: task) ? TaskRequest(task: task, wait: $0, visit: visit) : nil }
     }
 
+    /// Answered or not: the agent may not have read the answer yet.
+    func asksPermission(_ task: NiruxCloud.TaskSummary) -> Bool {
+        waits(task).contains { wait in
+            guard case .permission = wait.ask else { return false }
+            return suggests(wait, in: task) || isAnswered(wait, in: task)
+        }
+    }
+
     /// The sessions from the top of `home` to the first that asks something, or its first `limit`. Nil when none asks.
     func opening(of home: Home, limit: Int) -> [Group]? {
         guard let asking = home.groups.firstIndex(where: { $0.tasks.contains { !requests($0).isEmpty } }) else { return nil }

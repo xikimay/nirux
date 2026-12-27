@@ -192,13 +192,11 @@ struct PlanTests {
     @Test func removalSaysWhatALineTakesWithIt() throws {
         var plan = try day()
         try plan.add(line("call", .step, forUser: true), to: .under("printer"))
-        try plan.propose(line("quote", .step, by: .lead), to: .under("printer"))
         try plan.add(line("texts", .session, after: "call"), to: .top)
         let taken = try #require(plan.removal(of: "printer"))
         #expect(ids(taken.under) == ["call"])
-        #expect(taken.proposals.map(\.id) == ["quote"])
         #expect(ids(taken.waiting) == ["texts"])
-        #expect(plan.removal(of: "texts").map { $0.under.isEmpty && $0.proposals.isEmpty && $0.waiting.isEmpty } == true)
+        #expect(plan.removal(of: "texts").map { $0.under.isEmpty && $0.waiting.isEmpty } == true)
         #expect(plan.removal(of: "gone") == nil)
     }
 
@@ -227,7 +225,7 @@ struct PlanTests {
 
     @Test func aKindALaterBuildAddsIsKeptButFitsNowhere() throws {
         var plan = try JSONDecoder().decode(Plan.self, from: Data(#"""
-        {"proposals": [], "lines": [{"id": "n", "kind": "note", "title": "n", "isForUser": false, "isUnseen": false,
+        {"lines": [{"id": "n", "kind": "note", "title": "n", "isForUser": false, "isUnseen": false,
           "origin": {"by": "user", "at": 1}, "children": []}]}
         """#.utf8))
         #expect(plan.line("n")?.kind == Line.Kind(rawValue: "note"))
@@ -238,42 +236,6 @@ struct PlanTests {
         #expect(throws: Plan.Refusal.misplaced(Line.Kind(rawValue: "note"), under: nil)) {
             try plan.link("n", toWorkspace: "w7", by: .user)
         }
-    }
-
-    @Test func aProposalKeepsItsSourceAndJoinsThePlanOnlyWhenTaken() throws {
-        var plan = try day()
-        let slack = Plan.Source(name: "Slack", url: "https://example.slack.com/archives/C1/p1", why: "a mention at 08:12")
-        let linear = Plan.Source(name: "Linear", url: "https://linear.app/team/issue/CAR-139")
-        #expect(throws: Plan.Refusal.notAllowed(.propose)) { try plan.propose(line("p", .todo, by: .agent), to: .top) }
-        #expect(throws: Plan.Refusal.noLine("gone")) { try plan.propose(line("p", .step, by: .lead), to: .under("gone")) }
-        #expect(throws: Plan.Refusal.misplaced(.step, under: nil)) { try plan.propose(line("p", .step, by: .lead), to: .top) }
-
-        try plan.propose(line("reply", .todo, by: .lead, at: 3, source: slack), to: .feature(title: "Sync", id: "sync"))
-        try plan.propose(line("conflicts", .session, by: .lead, at: 3, source: linear), to: .feature(title: "sync", id: "sync2"))
-        try plan.propose(line("comments", .step, by: .lead, at: 3), to: .under("pages"))
-        try plan.propose(line("quote", .step, by: .lead, at: 3), to: .under("printer"))
-        try plan.propose(line("letter", .session, by: .lead, at: 3, after: "printer"), to: .top)
-        try plan.propose(line("running", .session, by: .lead, at: 3, workspace: "w5"), to: .top)
-        #expect(throws: Plan.Refusal.linked("w5")) { try plan.propose(line("again", .session, by: .lead, workspace: "w5"), to: .top) }
-        #expect(throws: Plan.Refusal.linked("w5")) { try plan.link("printer", toWorkspace: "w5", by: .user) }
-        #expect(throws: Plan.Refusal.takenID("reply")) { try plan.propose(line("reply", .todo, by: .lead), to: .top) }
-        #expect(plan.line("sync") == nil)
-        #expect(try JSONDecoder().decode(Plan.self, from: JSONEncoder().encode(plan)) == plan)
-
-        #expect(throws: Plan.Refusal.notAllowed(.take)) { try plan.take("reply", by: .agent) }
-        try plan.take("reply", by: .user)
-        try plan.take("conflicts", by: .lead)
-        #expect(throws: Plan.Refusal.notAllowed(.take)) { try plan.drop("comments", by: .agent) }
-        try plan.drop("comments", by: .user)
-        #expect(ids(plan.line("sync")?.children) == ["reply", "conflicts"])
-        let reply = try #require(plan.line("reply"))
-        #expect(reply.origin.by == .lead && reply.origin.at == 3 && reply.origin.source == slack && reply.isUnseen)
-        #expect(plan.line("comments") == nil)
-        #expect(throws: Plan.Refusal.noProposal("comments")) { try plan.take("comments", by: .user) }
-
-        try plan.remove("printer", by: .user)
-        #expect(plan.proposals.map(\.id) == ["letter", "running"])
-        #expect(plan.proposals.first?.line.after == nil)
     }
 
     @Test func aSessionsCurrentLineIsItsFirstOpenStepNotASessionUnderIt() throws {

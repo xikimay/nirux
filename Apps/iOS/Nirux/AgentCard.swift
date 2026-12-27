@@ -13,7 +13,7 @@ struct AgentCard: View {
                 VStack(spacing: 12) {
                     AgentBadge(
                         character: card.character, state: activity.pose, side: 100,
-                        moves: animates && !reduceMotion && (card.isLead || activity != .unknown) && activity != .stopped, isLead: card.isLead
+                        moves: animates && !reduceMotion && (card.isLead || activity != .unknown) && ![.stopped, .away].contains(activity), isLead: card.isLead
                     )
                     Text(card.title).font(.title.bold())
                     Label(card.space.name, systemImage: "square.stack.3d.up").foregroundStyle(.secondary)
@@ -49,11 +49,12 @@ struct AgentCard: View {
     private var reason: LocalizedStringKey {
         if card.isLead {
             return """
-                Requires Claude or Codex. Antigravity (agy) only shows cards.
-                Choose one iPhone in Space Settings › Defaults on Mac.
+                On your Mac, open Space Settings › Defaults and choose Share Lead thread…
+                Select this paired iPhone for this space.
                 """
         }
         if activity == .stopped { return "Stopped. Resume on your Mac." }
+        if activity == .away { return "Its Mac is away. Its status comes back when it does." }
         switch card.cli {
         case "claude", "codex":
             return "Thread unconfirmed. Check the agent’s terminal on your Mac."

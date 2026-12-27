@@ -53,18 +53,18 @@ enum SidebarRenderer {
         let deletions = number("deletion")
         guard insertions != nil || deletions != nil else {
             let files = number("file").map { "\($0) files" } ?? raw
-            return NSAttributedString(string: files, attributes: [.font: font, .foregroundColor: Theme.Color.textTertiary])
+            return NSAttributedString(string: files, attributes: [.font: font, .foregroundColor: Theme.SidebarColor.textSecondary])
         }
         let result = NSMutableAttributedString()
         if let insertions {
             result.append(NSAttributedString(string: "+\(insertions)", attributes: [
-                .font: font, .foregroundColor: Theme.Color.success.withAlphaComponent(0.85)
+                .font: font, .foregroundColor: Theme.SidebarColor.success
             ]))
         }
         if let deletions {
             if result.length > 0 { result.append(NSAttributedString(string: " ", attributes: [.font: font])) }
             result.append(NSAttributedString(string: "\u{2212}\(deletions)", attributes: [
-                .font: font, .foregroundColor: Theme.Color.error.withAlphaComponent(0.85)
+                .font: font, .foregroundColor: Theme.SidebarColor.error
             ]))
         }
         return result
@@ -74,12 +74,12 @@ enum SidebarRenderer {
 
     static func prStateDisplay(_ pullRequest: PRInfo) -> (text: String, color: NSColor) {
         if pullRequest.isDraft {
-            return ("draft", Theme.Color.textTertiary)
+            return ("draft", Theme.SidebarColor.textSecondary)
         }
         switch pullRequest.state {
-        case .merged: return ("merged", Theme.Color.done)
-        case .closed: return ("closed", Theme.Color.textTertiary)
-        case .open: return ("open", Theme.Color.textSecondary)
+        case .merged: return ("merged", Theme.SidebarColor.done)
+        case .closed: return ("closed", Theme.SidebarColor.textSecondary)
+        case .open: return ("open", Theme.SidebarColor.textSecondary)
         }
     }
 
@@ -88,13 +88,13 @@ enum SidebarRenderer {
     static func ciStatusDisplay(_ ciStatus: String) -> (symbol: String?, color: NSColor, text: String) {
         switch ciStatus {
         case "SUCCESS":
-            return (Theme.Symbol.checksPassed, Theme.Color.success, "passed")
+            return (Theme.Symbol.checksPassed, Theme.SidebarColor.success, "passed")
         case "FAILURE":
-            return (Theme.Symbol.checksFailed, Theme.Color.error, "failed")
+            return (Theme.Symbol.checksFailed, Theme.SidebarColor.error, "failed")
         case "PENDING":
-            return (Theme.Symbol.checksRunning, Theme.Color.textTertiary, "running")
+            return (Theme.Symbol.checksRunning, Theme.SidebarColor.textSecondary, "running")
         default:
-            return (nil, Theme.Color.textTertiary, ciStatus.lowercased())
+            return (nil, Theme.SidebarColor.textSecondary, ciStatus.lowercased())
         }
     }
 
@@ -334,6 +334,23 @@ enum SidebarWrappedText {
         let leftOut = string[fitting.end...].drop { $0 == " " }.prefix { $0 != " " }
         let leftOutWidth = text.attributedSubstring(from: NSRange(leftOut.startIndex..<leftOut.endIndex, in: string)).size().width
         return leftOutWidth > width / 2 ? nil : fitting.run
+    }
+
+    /// Where a label `width` wide prints `range` of its text: a frame per line, down from its top left corner.
+    static func frames(of range: NSRange, in text: NSAttributedString, width: CGFloat, maxLines: Int) -> [NSRect] {
+        let storage = NSTextStorage(attributedString: text)
+        let manager = NSLayoutManager()
+        let container = NSTextContainer(size: NSSize(width: width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = SidebarExpandedMetrics.labelInset
+        container.maximumNumberOfLines = maxLines
+        manager.addTextContainer(container)
+        storage.addLayoutManager(manager)
+        var frames: [NSRect] = []
+        manager.enumerateEnclosingRects(
+            forGlyphRange: manager.glyphRange(forCharacterRange: range, actualCharacterRange: nil),
+            withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0), in: container
+        ) { frame, _ in frames.append(frame) }
+        return frames
     }
 
     static func label(_ text: NSAttributedString, lineHeight: CGFloat, maxLines: Int, indent: CGFloat = 0) -> NSTextField {

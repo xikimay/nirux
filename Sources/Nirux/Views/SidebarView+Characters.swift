@@ -67,7 +67,7 @@ extension SidebarView {
         let sleepers = agents.filter { info in
             guard info.character != nil else { return false }
             let summary = info.rowSummary
-            return info.characterState(summary: summary) == .asleep && SidebarCardLayout.isQuiet(info, summary: summary)
+            return info.characterState(summary: summary) == .asleep && SidebarCardLayout.isQuiet(info, summary: summary, now: wallClock())
         }
         return sleepers.count > 1 ? sleepers : []
     }
@@ -138,7 +138,7 @@ extension SidebarView {
 
         let caption = NSTextField(labelWithString: Self.sleepersCaption(sleepers))
         caption.font = Theme.Font.captionDigits
-        caption.textColor = Theme.Color.textTertiary
+        caption.textColor = Theme.SidebarColor.textTertiary
         caption.lineBreakMode = .byTruncatingTail
         caption.frame = NSRect(
             x: frame.minX + Metrics.sleepersPadding.width, y: frame.minY + Metrics.sleepersPadding.height,

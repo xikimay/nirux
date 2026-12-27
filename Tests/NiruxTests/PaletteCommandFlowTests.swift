@@ -43,6 +43,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             "testWorktreeCommands": ["Open Worktree", "Clean Up Merged Worktrees…"],
             "testNewCommand": ["New…"],
             "testProductCommand": ["Open Product"],
+            "testKnowledgeCommand": ["Open Knowledge"],
             "testCheckpointCommands": ["Save Checkpoint…", "Checkpoints…"],
             "testSessionPullRequestsCommand": ["Session Pull Requests…"],
             "testReviewBranchCommand": ["Review Branch"],
@@ -1183,6 +1184,18 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
         }
     }
 
+    func testKnowledgeCommand() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            harness.runPaletteCommand("Open Knowledge")
+            let knowledge = try XCTUnwrap(shell.knowledgeView)
+            XCTAssertTrue(shell.isOverlayActive)
+            knowledge.cancelOperation(nil)
+            XCTAssertNil(shell.knowledgeView)
+            XCTAssertFalse(shell.isOverlayActive)
+        }
+    }
+
     func testNewCommand() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -1394,7 +1407,9 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             XCTAssertTrue(card.contains("Read-only") && card.contains("agy"))
             XCTAssertEqual(pane.conversationSwitch.accessibilityLabel(), "Share Lead thread…")
             let thread = try XCTUnwrap(pane.conversationSwitch.accessibilityHelp())
-            XCTAssertTrue(thread.contains("One paired iPhone") && thread.contains("Claude or Codex"))
+            XCTAssertTrue(thread.contains("Choose one paired iPhone for this space"), thread)
+            XCTAssertTrue(thread.contains("Claude, Codex or Antigravity Lead"), thread)
+            XCTAssertTrue(thread.contains("Antigravity needs an updated iPhone app"), thread)
             XCTAssertEqual(pane.conversationSwitch.state, .off)
             section.panel?.performClose(nil)
         }

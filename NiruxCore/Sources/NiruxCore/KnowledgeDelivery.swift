@@ -27,10 +27,12 @@ public struct ServedKnowledge: Codable, Equatable, Sendable {
         public var servedUntil: TimeInterval?
         /// The macOS major version it holds on, when macOS may change it.
         public var macOS: Int?
+        /// The brick it took the place of, then the one that one did…
+        public var replaces: [String]?
 
         public init(
             id: String, sentence: String, subject: String, anchor: String, name: String, paths: [String], proof: String,
-            servedUntil: TimeInterval? = nil, macOS: Int? = nil
+            servedUntil: TimeInterval? = nil, macOS: Int? = nil, replaces: [String]? = nil
         ) {
             self.id = id
             self.sentence = sentence
@@ -41,14 +43,18 @@ public struct ServedKnowledge: Codable, Equatable, Sendable {
             self.proof = proof
             self.servedUntil = servedUntil
             self.macOS = macOS
+            self.replaces = replaces
         }
+
+        /// A fact of the space, which no file brings.
+        public var isOfSpace: Bool { anchor == KnowledgeBrick.Scope.space.anchor }
 
         public func isServed(now: TimeInterval, macOS current: Int) -> Bool {
             (servedUntil.map { now < $0 } ?? true) && (macOS.map { $0 == current } ?? true)
         }
 
-        /// What an agent reads of it: one line.
-        public var line: String { "- \(sentence) (proof: \(proof))" }
+        /// What an agent reads of it: one line, with the id it names it by.
+        public var line: String { "- [\(id)] \(sentence) (proof: \(proof))" }
     }
 
     /// The open bricks of `loaded`, oldest first.
@@ -58,11 +64,12 @@ public struct ServedKnowledge: Codable, Equatable, Sendable {
         return ServedKnowledge(bricks: loaded.ordered.compactMap { id, brick in
             guard loaded.chain(of: id, now: now, macOS: macOS, cache: &chains)?.status.isServed == true else { return nil }
             let bounds = loaded.servedBounds(of: id, now: now, macOS: macOS, chains: &chains, memo: &memo)
+            let replaced = Array(sequence(first: id) { loaded.bricks[$0]?.replaces }.dropFirst())
             return Brick(
                 id: id, sentence: brick.sentence, subject: brick.subject, anchor: brick.scope.anchor, name: brick.scope.name,
-                paths: brick.scope.paths, proof: brick.proofs.map(\.label).joined(separator: " · "),
+                paths: brick.scope.paths, proof: brick.proofs.map(\.cited).joined(separator: " · "),
                 // A brick resting on others stops with the first of them.
-                servedUntil: bounds.until, macOS: bounds.macOS
+                servedUntil: bounds.until, macOS: bounds.macOS, replaces: replaced.isEmpty ? nil : replaced
             )
         })
     }
@@ -72,11 +79,13 @@ public struct ServedKnowledge: Codable, Equatable, Sendable {
     }
 }
 
-// MARK: - Which bricks a file touch brings
+// MARK: - Which bricks an agent gets
 
 public enum KnowledgeDelivery {
     /// What a session gets at most, in UTF-8 bytes: about 750 tokens.
     public static let budget = 3_000
+    /// What the space's facts leave of it to the bricks about files.
+    static let filesShare = 1_000
 
     /// The served bricks about `path` (relative to `anchor`'s top) that
     /// `session` hasn't had, oldest first, while they fit what is left of
@@ -89,10 +98,42 @@ public enum KnowledgeDelivery {
     }
 
     /// The served bricks about any of `paths`, for an agent that gets them
-    /// at its start (Codex), within the whole budget.
-    public static func pick(_ served: ServedKnowledge, anchor: String, paths: [String], now: TimeInterval, macOS: Int) -> [ServedKnowledge.Brick] {
-        pick(served, anchor: anchor, paths: paths, header: header(about: branchFiles), session: KnowledgeSession(), now: now, macOS: macOS)
+    /// at its start (Codex), within what `session` leaves of the budget.
+    public static func pick(
+        _ served: ServedKnowledge, anchor: String, paths: [String], session: KnowledgeSession, now: TimeInterval, macOS: Int
+    ) -> [ServedKnowledge.Brick] {
+        pick(served, anchor: anchor, paths: paths, header: header(about: branchFiles), session: session, now: now, macOS: macOS)
     }
+
+    /// Gives `session` the facts of the space it hasn't had, the newest
+    /// first, while they fit what is left of the budget and of their share
+    /// of it; nil for none. One that takes the place of a fact it holds comes
+    /// first, room or not: it would go on with what no longer stands.
+    public static func giveFacts(
+        of served: ServedKnowledge, to session: inout KnowledgeSession, now: TimeInterval, macOS: Int
+    ) -> (text: String, ids: [String])? {
+        let due = served.bricks.filter { $0.isOfSpace && $0.isServed(now: now, macOS: macOS) && session.delivered[$0.id] == nil }
+        let changed = due.reversed().compactMap { brick in session.held(replacedBy: brick).map { (id: brick.id, old: $0, line: brick.line) } }
+        var given: [(id: String, line: String)] = changed.map { ($0.id, $0.line + " It replaces [\($0.old)].") }
+        let share = served.bricks.allSatisfy(\.isOfSpace) ? budget : budget - filesShare
+        var room = min(budget - session.bytes, share - (session.factBytes ?? 0)) - cost(factsHeader) - cost(leftOut(due.count)) - 1
+        for line in given.map(\.line) { room -= cost(line) + 1 }
+        for brick in due.reversed() where !given.contains(where: { $0.id == brick.id }) {
+            guard cost(brick.line) + 1 <= room else { continue }
+            room -= cost(brick.line) + 1
+            given.append((brick.id, brick.line))
+        }
+        guard !given.isEmpty else { return nil }
+        let text = ([factsHeader] + given.map(\.line) + (given.count < due.count ? [leftOut(due.count - given.count)] : [])).joined(separator: "\n")
+        session.bytes += cost(text)
+        session.factBytes = (session.factBytes ?? 0) + cost(text)
+        for fact in changed { session.replace(fact.old, by: fact.id) }
+        for fact in given { session.delivered[fact.id] = now }
+        return (text, given.map(\.id))
+    }
+
+    static let factsHeader = "What this space knows, from Nirux: facts the user asked its agents to keep, or validated. What the user says now comes first."
+    static func leftOut(_ count: Int) -> String { "\(count) more didn't fit: memory_search, where you have it, finds them." }
 
     private static func pick(
         _ served: ServedKnowledge, anchor: String, paths: [String], header: String, session: KnowledgeSession, now: TimeInterval, macOS: Int
@@ -372,15 +413,45 @@ public struct KnowledgeSession: Codable, Equatable, Sendable {
     /// Bricks a correction followed.
     public var corrected: [String] = []
     public var bytes = 0
+    /// Those the space's facts took of `bytes`.
+    var factBytes: Int?
+    /// Facts it got, by the id of the one it got in their place.
+    var replaced: [String: String]?
+    /// It was told how to keep a fact (agy).
+    var isTold: Bool?
 
     public init() {}
 
+    /// The fact it holds whose place `brick` takes: one it replaces, or the
+    /// one that had replaced it, until the user undid that.
+    func held(replacedBy brick: ServedKnowledge.Brick) -> String? {
+        ([brick.id] + (brick.replaces ?? [])).lazy.map { replaced?[$0] ?? $0 }.first { delivered[$0] != nil }
+    }
+
+    mutating func replace(_ old: String, by new: String) {
+        delivered[old] = nil
+        replaced = (replaced ?? [:]).filter { $0.key != new }.merging([old: new]) { $1 }
+    }
+
+    /// The file of an agy conversation, by the ID its hook command reads
+    /// (AgentHookInstaller).
+    public static func agyName(_ conversation: String) -> String { "agy-\(conversation).json" }
+
     /// The file of a session: one per agent conversation and subagent.
     public static func url(in folder: URL, agent: String, session: String, subagent: String?) -> URL {
+        if agent == KnowledgeHook.Agent.agy.rawValue, UUID(uuidString: session) != nil { return folder.appendingPathComponent(agyName(session)) }
         let key = [agent, session, subagent ?? ""].joined(separator: "\n")
         let name = SHA256.hash(data: Data(key.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
         return folder.appendingPathComponent(name + ".json")
     }
+
+    /// What the session of the record at `url` got, as last written.
+    static func delivered(at url: URL) -> Set<String> {
+        let session = RegularFileRead.read(url, maxBytes: maxBytes).contents.flatMap { try? JSONDecoder().decode(KnowledgeSession.self, from: $0) }
+        return Set((session?.delivered ?? [:]).keys)
+    }
+
+    private static let maxBytes = 64 * 1024
 
     /// Runs `change` on the session's record with the file locked, and
     /// writes what it leaves. Nil when the file can't be had within a
@@ -401,7 +472,7 @@ public struct KnowledgeSession: Codable, Equatable, Sendable {
         // A session still at work keeps its record past the 7-day sweep.
         futimes(descriptor, nil)
         var info = stat()
-        guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size <= 64 * 1024 else { return nil }
+        guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size <= maxBytes else { return nil }
         var data = Data(count: Int(info.st_size))
         let read = data.withUnsafeMutableBytes { pread(descriptor, $0.baseAddress, Int(info.st_size), 0) }
         guard read == Int(info.st_size) else { return nil }
@@ -425,12 +496,22 @@ public enum KnowledgeCorrection {
     ]
     static let noes: Set<String> = ["no", "non", "nope", "nah"]
 
-    /// The bricks whose subject `prompt` names, whole words, in any case and
-    /// accent, in a sentence saying it is wrong: one holding a cue word,
-    /// one opening on "No," or "Non,", or one right after a sentence that is
-    /// only that. Conservative by design: a missed correction costs less
-    /// than knowledge taken away by a misread instruction.
+    /// The bricks whose subject a sentence of `prompt` that corrects names,
+    /// whole words, in any case and accent. Conservative by design: a missed
+    /// correction costs less than knowledge taken away by a misread
+    /// instruction.
     public static func named(in prompt: String, among bricks: [ServedKnowledge.Brick]) -> [String] {
+        let correcting = sentences(correctingIn: prompt)
+        return bricks.filter { brick in
+            let subject = folded(brick.subject).trimmingCharacters(in: .whitespaces)
+            return subject.count > 2 && correcting.contains { $0.contains(" \(subject) ") }
+        }.map(\.id)
+    }
+
+    /// The sentences of `prompt`, folded, that say something is wrong: one
+    /// holding a cue word, one opening on "No," or "Non,", or one right after
+    /// a sentence that is only that.
+    static func sentences(correctingIn prompt: String) -> [String] {
         var correcting: [String] = []
         var afterNo = false
         for sentence in prompt.components(separatedBy: CharacterSet(charactersIn: ".!?;\n")) {
@@ -442,17 +523,45 @@ public enum KnowledgeCorrection {
             if afterNo || opensOnNo || tokens.contains(where: cues.contains) { correcting.append(words) }
             afterNo = tokens.count == 1 && noes.contains(tokens[0])
         }
-        return bricks.filter { brick in
-            let subject = folded(brick.subject).trimmingCharacters(in: .whitespaces)
-            return subject.count > 2 && correcting.contains { $0.contains(" \(subject) ") }
+        return correcting
+    }
+
+    /// `text`'s words one space apart, with a space at each end.
+    static func folded(_ text: String) -> String { " " + words(of: text).joined(separator: " ") + " " }
+
+    /// Lowercased, without accents: each run of letters and digits.
+    static func words(of text: String) -> [String] {
+        let plain = text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+        return plain.unicodeScalars.split { !CharacterSet.alphanumerics.contains($0) }.map { String(String.UnicodeScalarView($0)) }
+    }
+}
+
+// MARK: - Facts said again
+
+public enum KnowledgeRepeat {
+    /// The space's facts a line of `prompt` says again, denying as many
+    /// times as they do: all the words of one that hold a digit, and two
+    /// thirds of those with the ones of four letters and more; every one in
+    /// a prompt that corrects ("No, …"), where the word that misses may be
+    /// the one that changed. One told in other words isn't seen.
+    public static func named(in prompt: String, among bricks: [ServedKnowledge.Brick]) -> [String] {
+        let corrects = !KnowledgeCorrection.sentences(correctingIn: prompt).isEmpty
+        let facts = bricks.filter(\.isOfSpace).map { brick in
+            let words = Set(KnowledgeCorrection.words(of: brick.sentence))
+            let values = words.filter { $0.contains(where: \.isNumber) }
+            return (id: brick.id, values: values, telling: values.union(words.filter { $0.count > 3 }), denials: denials(brick.sentence))
+        }
+        let lines = prompt.components(separatedBy: .newlines).map { (text: $0, words: Set(KnowledgeCorrection.words(of: $0))) }
+        return facts.filter { fact in
+            fact.telling.count > 1 && lines.contains { line in
+                let missing = fact.telling.subtracting(line.words)
+                return missing.isDisjoint(with: fact.values) && (corrects ? missing.isEmpty : 3 * missing.count <= fact.telling.count)
+                    && denials(line.text) == fact.denials
+            }
         }.map(\.id)
     }
 
-    /// Lowercased, without accents, every run of other characters than
-    /// letters and digits one space, with a space at each end.
-    static func folded(_ text: String) -> String {
-        let plain = text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
-        let words = plain.unicodeScalars.split { !CharacterSet.alphanumerics.contains($0) }.map { String(String.UnicodeScalarView($0)) }
-        return " " + words.joined(separator: " ") + " "
+    private static func denials(_ text: String) -> Int {
+        KeepPhrases.denials(in: text) + KnowledgeCorrection.words(of: text).count(where: KnowledgeCorrection.cues.contains)
     }
 }

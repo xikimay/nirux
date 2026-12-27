@@ -17,7 +17,7 @@ failure looks flaky, Nirux says so, says why, and puts the rerun first.
 
 Only a likely flake says more than before:
 
-- the row reads `#52 · checks failed · likely flaky`;
+- the row reads `Checks failed · #52 · likely flaky`;
 - the notification is titled "CI failed · likely flaky", with the reason on
   a line of its own, and its first button is **Rerun Failed CI Jobs…**;
 - in the row's menu, the CI items start with the reason ("Likely flaky: …",

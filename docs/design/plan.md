@@ -3,8 +3,8 @@
 > The day plan is available in Space Settings › Lead › "Day plan (preview)", off by default.
 
 Status: study approved by the user on 2026-11-27 ("on va tester puis si chiant
-on avisera plus tard"): directions 1 (calm rows) and 3 (the Lead island), with
-the morning triage in the island. Study page (French):
+on avisera plus tard"): directions 1 (calm rows) and 3 (the Lead island, since
+[removed](#the-lead-island-removed)). Study page (French):
 https://claude.ai/artifact/6XK8A4Gx6SxV4rTD3WD9gP
 
 The user plans the day with the Lead each morning, before any task exists;
@@ -34,10 +34,10 @@ sidebar that exists today.
   link. A line someone else added keeps a blue dot until the user looks at it.
 - **A planned session can wait**: for the user's go, a merge (the existing
   `MergeWait`), or a checked line.
-- **Morning triage in the island**: the Lead reads the sources with its own
-  connectors and proposes lines, grouped by feature, each with its source and
-  why. The user adds, starts or drops each in one click, or tells the Lead.
-  Nirux adds no integration.
+- **Morning triage in the Lead's reply**: the Lead reads the sources with its
+  own connectors and proposes lines, grouped by feature, each with its link and
+  why. It adds to the plan what the user says yes to. Nirux adds no
+  integration.
 - **Rules for the Lead go in its tools' descriptions**: its instructions keep
   its goal and the reasons, under Claude Code's cut at 2,048 characters.
 
@@ -53,11 +53,11 @@ at most one line.
 
 Who may change what (`TaskThread.Author`):
 
-| | Add | Check | Start (`link`) | Move, remove | Propose | Take, drop |
-| --- | --- | --- | --- | --- | --- | --- |
-| User | anything | anything | yes | yes | | yes |
-| Lead, Nirux | anything, at the end | anything | yes | | Lead | Lead |
-| A task's agent | steps under a session | its agent's steps | | | | |
+| | Add | Check | Start (`link`) | Move, remove |
+| --- | --- | --- | --- | --- |
+| User | anything | anything | yes | yes |
+| Lead, Nirux | anything, at the end | anything | yes | |
+| A task's agent | steps under a session | its agent's steps | | |
 
 An agent's tool reaches its own session's line only. A refused change throws a
 `Plan.Refusal` whose text the tools can pass on, and leaves the plan as it
@@ -78,12 +78,11 @@ The tools are listed only where the space's day plan is on
 shows the plan); the app refuses them elsewhere. Their rules live in their
 descriptions.
 
-- The Lead: `read_plan` (every line with its id, then its proposals),
-  `add_to_plan` (a to-do, a Lead line, a session, planned or a task's, or a
-  step; into a feature by name, under a line, or for a task; with `propose`,
-  into the triage, with source, link and why), `check_plan_line`, `sort_proposals` (takes or drops proposals
-  on the user's word). `read_plan`'s description sends it round the running tasks and its connectors when the
-  user plans the day with it.
+- The Lead: `read_plan` (every line with its id), `add_to_plan` (a to-do, a
+  Lead line, a session, planned or a task's, or a step; into a feature by name,
+  under a line, or for a task; with source, link and why), `check_plan_line`.
+  `read_plan`'s description sends it round the running tasks and its connectors
+  when the user plans the day with it.
 - A task's agent: `task_steps`, its own steps only: add at the end, check
   its own, read them back. Its first step makes its task's line at the end
   of the plan.
@@ -143,8 +142,8 @@ opens it, and the task started there takes the line's place with its steps
 (a to-do's become its agent's): its row shows there in a feature, else with the
 tasks in no feature. A checked line takes no task. Delete, there
 and on a planned session or a feature, takes the line with what is under it;
-when that is more than the line (lines under it, the Lead's proposals there,
-sessions waiting for it), it asks first and names them. A task under it keeps
+when that is more than the line (lines under it, sessions waiting for it), it
+asks first and names them. A task under it keeps
 its row: only its line leaves the plan. A line a task is being started from
 can't go until the task is open.
 
@@ -155,27 +154,23 @@ goes only there); a task goes in a feature or among the tasks in no feature. A
 task dropped in a feature takes its line there (one made for it when it has
 none); dropped among the tasks in no feature, it takes its place in their order,
 and its line leaves the plan, or goes to the plan's end when it holds steps,
-lines under it, the Lead's proposals or lines waiting for it. At a feature's end, the pointer's side of its
+lines under it or lines waiting for it. At a feature's end, the pointer's side of its
 indent says whether the drop goes in the feature or after it. A folded feature
 takes a drop at its end, and opens to show it. A drag let go
 over its own row stays; steps don't drag, archived tasks keep their own
 reorder, and a press that doesn't drag clicks the task as before, or opens or
 folds the feature.
 
-In the list, a task's row is one line, its sub-tasks' too: its mark, its
-title, and its time, or its steps' bar in the time's place; VoiceOver reads its
-title with its status. It opens as anywhere else while it is on screen, says
-something in amber or red, asks the agent that started it, may be going in
-circles or has gone quiet, or has something under its line (a button, an offer,
-a question).
+In the list, a task's row is the one it has anywhere else
+([spaces.md](spaces.md#interface)): one line at rest, where VoiceOver reads its
+title with its status.
 
-A task with steps has a bar of one segment per step (done in violet, the
-current one green while the agent works, amber when it is the user's), and its
-status is its current step (its first open step): "Next" becomes the first open step, "Working" the step worked on, and
+A task with steps says its current one (its first open step): "Next" becomes the first open step, "Working" the step worked on and
+its place ("Write the settings page · 4/5"), and
 a step for the user turns the row amber ("Needs you") until its pull request
 merges or closes. Selected, the row lists its steps under its line: "✓ N
 done", then each open one, the current one marked; the Lead's next step gives
-way to them. Where no bar shows (the command bar, the catch-up card, the hover
+way to them. Off the rows (the command bar, the catch-up card, the hover
 preview) a step worked on says "Working · …". A row stopped at the user's step
 asks the user as a question does for the sidebar (a fold, the rail, the
 archived list keep it); ⌘J and the waiting count stay with agents' questions
@@ -197,29 +192,16 @@ being made, waiting in the New sheet or in a queued proposal, or taken can't
 start a second time: Start, the sheet and `start_task` say so. A waiting task
 closed before it starts gives its line back, planned.
 
-## The Lead island
+## The Lead island (removed)
 
-While the space plans the day and has a Lead, a glass capsule sits left of the
-command bar: ✦, the Lead's first open line, and how many to-dos wait for the
-user ("2 to-dos": a feature's "for you" counts its asking tasks too). A press
-opens its panel, a second one closes it: "Now · Lead", "Your to-dos" (each with
-Done, which checks it as the user and may start what waited for it; the panel
-stays and says why Nirux refused a check), "Next" (the Lead's other lines, then the
-planned sessions, each saying what it waits for). The panel follows the plan and
-goes with the island, or with the space. The Lead's open lines outside any feature leave its row
-for the island while the island is in view; they stay in a narrow window (the
-island goes to the » menu, where "Lead…" opens the panel under the bar), with
-the toolbar hidden and in full screen, where the toolbar hides with the menu
-bar. A checked one stays under the row until the morning. The row stays in the
-sidebar (the study's mock took the row away too: the user decides later
-whether it goes).
-
-What the Lead proposed comes first in the panel ("Proposed by the Lead · N", and "N proposed" on the capsule), by
-the feature each goes into, in the order the Lead first proposed into it ("new feature" for one the plan doesn't
-have yet). Each says where the Lead read it, a link when it gave one, and why: ✓ adds it at the end of its place, ▶
-adds a planned session and opens the New sheet with it, ✕ drops it, Add All adds them all (or none when one can't be
-added); a planned session taken after a line already checked starts by itself, as one added after it does. The user can also tell the Lead, which sorts them
-with `sort_proposals`.
+From 2026-11-27 to 2026-12-26 a glass capsule left of the command bar said the
+Lead's first open line, how many to-dos waited for the user and how many lines
+the Lead proposed; its panel listed them, and was the only place to add, start
+or drop a proposal. The user on 2026-12-26: "ce truc est jamais utilisé je
+pense qu'on peut le virer". They chose to let the proposals go with it: the
+Lead proposes in its reply. The to-dos, the Lead's lines and the planned
+sessions stay in the sidebar. The one count of the to-dos and the one list
+across features went too.
 
 ## Done Yesterday
 
@@ -232,7 +214,7 @@ A session under a completed line keeps its place in the feature or loose list.
 
 The following morning, Nirux writes those lines to the space’s private
 `plan-history.jsonl` and keeps them for 30 days. It saves the history before
-removing a line from the plan. A proposal or waiting session can still refer
+removing a line from the plan. A waiting session can still refer
 to its original line. The Lead sees yesterday and recent history in
 `read_plan`. The daily pass lists yesterday’s completions and open lines
 carried over so the Lead can propose what to close. The user decides.
@@ -277,7 +259,7 @@ Other agents handle their own resume errors. Each restored task’s thread reope
 2. The per-space store; Lead tools to write and propose lines, with source
    and link; a session tool to add and check its steps (lane 2).
 3. Feature folders in the sidebar. 4. Calm rows with steps. 5. Planned
-   sessions. 6. The Lead island. 7. Triage in the island. (Lane 3: the user
+   sessions. 6. The Lead island. 7. Triage in the island (both removed). (Lane 3: the user
    sees renders before they land.)
 8. Editing: +, Return, Tab, drag, check, Make It a Task (lane 2).
 9. Done Yesterday and the daily pass (lane 2).

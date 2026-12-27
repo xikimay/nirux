@@ -1106,7 +1106,7 @@ extension NiruxShellView {
         // A file that couldn't open leaves it as it was.
         guard editor.currentPath == editor.absolutePath(for: path) else { return }
         // An agent's open while the user types, or for a task not on
-        // screen, waits behind a pill: over the row and on the task's row.
+        // screen, waits behind a pill over the row; its task's row says it too, closed in its tooltip.
         if !takeFocus, userIsTyping || workspace !== activeWorkspace, !workspace.isFrontShown {
             workspace.frontPill = (path as NSString).lastPathComponent
             return updateSidebar()

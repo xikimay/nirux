@@ -15,16 +15,225 @@ final class LeadTaskToolsFlowTests: XCTestCase {
     ) throws -> (pty: PtySession, hook: @MainActor (AgentHookEvent.Name) -> Void) {
         let agentUUID = UUID().uuidString
         workspace.addColumn(command: command, agentUUID: agentUUID, cwd: workspace.cwd)
-        let pty = try XCTUnwrap(workspace.columns.first { $0.agentUUID == agentUUID }?.pty)
+        let column = try XCTUnwrap(workspace.columns.first { $0.agentUUID == agentUUID })
+        let pty = try XCTUnwrap(column.pty)
         harness.waitUntil("its claude") { pty.runningAgent(snapshot: harness.shownReading()) == .claude }
         let hook: @MainActor (AgentHookEvent.Name) -> Void = { name in
-            _ = pty.applyAgentHook(AgentHookEvent(
+            let snapshot = ProcessSnapshot()
+            let event = AgentHookEvent(
                 kind: .claude, name: name, agentUUID: agentUUID, sessionID: agentUUID,
+                emitterProcess: pty.shellPID.flatMap { snapshot.tree(of: $0).first { $0.name == "cat" }?.process },
                 toolName: name == .permissionRequest ? "Bash" : nil, timestamp: Date().timeIntervalSince1970
-            ), isUserFocused: false)
+            )
+            _ = column.admitClaudeHook(event, foregroundProcess: pty.foregroundProcess(snapshot: snapshot), snapshot: snapshot)
+            _ = pty.applyAgentHook(event, isUserFocused: false)
         }
         hook(.sessionStart)
         return (pty, hook)
+    }
+
+    /// The command that runs `agent` under a launcher (npx's `node`), which stays in front.
+    private func underLauncher(_ agent: AgentStandIn) -> String {
+        "stty -icanon min 1 time 0; exec -a node /bin/sh -c '(exec -a claude /bin/cat > \"\(agent.received.path)\"); true'"
+    }
+
+    /// A refresh reads a `claude` under a launcher as one started
+    /// directly, its dialog still open once looked at too: its row, its
+    /// header, ⌘J, list_tasks, the Board and the long wait's alert. Resume
+    /// types nothing there, and close_task closes one at rest.
+    func testAClaudeUnderALauncherKeepsTheStateItsHooksGave() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try harness.makeLead()
+            shell.sideEffects.appIsActive = { false }
+            let agents = (AgentStandIn(), AgentStandIn())
+            defer { agents.0.remove(); agents.1.remove() }
+            for (title, command) in [("Direct", agents.0.command()), ("Wrapped", underLauncher(agents.1))] {
+                shell.addWorkspace(title: title, cwd: harness.worktree, profileID: lead.space)
+                let task = try XCTUnwrap(shell.workspaces.first { $0.title == title })
+                let agent = try startAgent(command, in: task, harness: harness)
+                let terminal = try XCTUnwrap(task.columns.first { $0.pty === agent.pty })
+                /// What the header, ⌘J, list_tasks and the Board say.
+                @MainActor func checkReadings(
+                    _ tone: ColumnHeaderView.Tone?, wait: AgentAttentionReason? = nil, busy: String? = nil
+                ) throws {
+                    let snapshot = ProcessSnapshot(), now = Date().timeIntervalSince1970
+                    XCTAssertEqual(try XCTUnwrap(terminal.terminalHeader).status?.tone, tone, title)
+                    let queued = shell.waitingQueue(snapshot: snapshot, now: now).first { $0.columnID == terminal.id }
+                    XCTAssertEqual(queued?.wait.reason.shortLabel, wait?.shortLabel, title)
+                    let listed = try XCTUnwrap(shell.agentReadings(of: task, snapshot: snapshot, now: now).first)
+                    XCTAssertEqual(listed.name, "claude", title)
+                    XCTAssertEqual(listed.status == .working, tone == .working, title)
+                    XCTAssertEqual(listed.dialog, tone == .waiting ? wait?.shortLabel : nil, title)
+                    XCTAssertEqual(listed.failure != nil, tone == .error, title)
+                    let board = shell.projectBoardAgent(
+                        of: terminal, in: task, foreground: agent.pty.foregroundProcess(snapshot: snapshot), snapshot: snapshot, now: now
+                    )
+                    XCTAssertEqual(MergeQueue.busyLabel(board.state), busy, title)
+                    if tone == .error {
+                        XCTAssertEqual(board.state, .stoppedOnError(kind: nil, resume: title == "Direct" ? .offered : .underLauncher))
+                    }
+                }
+                /// The row with the task on screen, or not: its state and its chip.
+                @MainActor func row(onScreen: Bool) throws -> [String?] {
+                    shell.switchToWorkspace(try XCTUnwrap(shell.workspaces.firstIndex { $0 === (onScreen ? task : lead.workspace) }))
+                    shell.updateSidebar()
+                    let info = try XCTUnwrap(shell.sidebar.displayedWorkspaceInfos.first { $0.id == task.id })
+                    let column = try XCTUnwrap(info.columns.last)
+                    XCTAssertEqual(column.isFocused, onScreen)
+                    XCTAssertEqual([column.agentLabel, column.processName], ["Claude Code", "claude"], title)
+                    return ["\(info.cardState)", column.attentionLabel]
+                }
+                XCTAssertEqual(try row(onScreen: false), ["idle", nil], title)
+                agent.hook(.userPromptSubmit)
+                let asked = agent.pty.applyAgentHook(AgentHookEvent(
+                    kind: .claude, name: .stop, finalMessage: "Shall I go on?", timestamp: Date().timeIntervalSince1970
+                ), isUserFocused: false).turnEnd
+                _ = agent.pty.applyTurnEndVerdict(.asks(nil), for: try XCTUnwrap(asked), isUserFocused: false)
+                XCTAssertEqual(try row(onScreen: false), ["waiting", "asks"], title)
+                XCTAssertEqual(try row(onScreen: true), ["waiting", "asks"], "\(title), on screen")
+                try checkReadings(.waiting, wait: .askedInReply(nil))
+                agent.hook(.userPromptSubmit)
+                agent.hook(.stopFailure)
+                _ = try row(onScreen: false)
+                try checkReadings(.error, wait: .apiError(kind: nil, detail: nil))
+                let snapshot = ProcessSnapshot(), now = Date().timeIntervalSince1970
+                guard case .stoppedOnError(_, _, let failedAt, let resume)? = shell.sidebarStuckState(
+                    of: terminal, foregroundProcess: agent.pty.foregroundProcess(snapshot: snapshot), snapshot: snapshot, now: now
+                ) else { return XCTFail("\(title): not stopped on its error") }
+                XCTAssertEqual(resume, title == "Direct" ? .offered : .underLauncher)
+                if title == "Wrapped" {
+                    XCTAssertEqual(agent.pty.resumeFailedTurn(snapshot: snapshot, now: now), .notClaude)
+                    XCTAssertEqual(agent.pty.interruptRefusal(snapshot: snapshot), .noClaude)
+                    XCTAssertEqual(agent.pty.agentTurnFailure?.failedAt, failedAt)
+                }
+                for (hook, offScreen, onScreen) in [
+                    (.userPromptSubmit, ["working", nil], ["working", nil]),
+                    (.permissionRequest, ["waiting", "permission"], ["waiting", "permission"]),
+                    (.postToolUse, ["working", nil], ["working", nil]), (.stop, ["idle", "done"], ["idle", nil])
+                ] as [(AgentHookEvent.Name, [String?], [String?])] {
+                    agent.hook(hook)
+                    XCTAssertEqual(try row(onScreen: false), offScreen, "\(title) \(hook)")
+                    XCTAssertEqual(try row(onScreen: true), onScreen, "\(title) \(hook), on screen")
+                    guard hook == .permissionRequest else {
+                        if hook == .stop { try checkReadings(nil) }
+                        else { try checkReadings(.working, busy: "working") }
+                        continue
+                    }
+                    let permission = AgentAttentionReason.permission(tool: "Bash", summary: nil)
+                    try checkReadings(.waiting, wait: permission, busy: "waiting (\(permission.shortLabel))")
+                    var alerts: [AgentAttentionReason?] = []
+                    let notify = terminal.onAgentAttention
+                    terminal.onAgentAttention = { alerts.append($0); notify?($0) }
+                    let later = Date().timeIntervalSince1970 + (shell.stuckAgentWaitThreshold ?? 0) + 60
+                    shell.refreshStuckAgents(now: later, appIsActive: false)
+                    terminal.onAgentAttention = notify
+                    guard case .stillWaiting? = alerts.last ?? nil else { return XCTFail("\(title): no alert, \(alerts)") }
+                }
+                XCTAssertNil(agent.pty.agentHold, "at rest")
+                _ = try row(onScreen: false)
+                let closed = try harness.callLeadTool(LeadTools.closeTask, ["task": title], lead: lead)
+                XCTAssertFalse(closed.isError, closed.text)
+            }
+        }
+    }
+
+    /// Only the `claude` whose hooks came counts, and while it runs in
+    /// front under its launcher: in the space on screen as in another.
+    func testALauncherAloneIsNoClaude() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let side = shell.workspaceStore.createProfile(named: "side", select: false)
+            shell.addWorkspace(title: "hidden", cwd: harness.repo, profileID: side.id, activate: false)
+            let start = Date().timeIntervalSince1970 - 60
+            for workspace in [try XCTUnwrap(shell.activeWorkspace), try XCTUnwrap(shell.workspaces.first { $0.title == "hidden" })] {
+                workspace.addColumn(cwd: harness.repo)
+                let column = try XCTUnwrap(workspace.columns.last), pty = try XCTUnwrap(column.pty)
+                harness.waitUntil("its shell") { pty.shellPID != nil }
+                let shellPID = try XCTUnwrap(pty.shellPID)
+                /// The shell, the job it suspended, then `names`, each the child of the one before, in a job of their own.
+                func table(_ names: [String], inFront: Bool = true, suspended: String? = nil, readsArguments: Bool = true) -> ProcessSnapshot {
+                    let job: pid_t = 90_000
+                    let front = inFront ? job : shellPID
+                    func entry(_ name: String, _ pid: pid_t, parent: pid_t, group: pid_t) -> ProcessSnapshot.Entry {
+                        .init(
+                            pid: pid, parentPID: parent, processGroupID: group, terminalForegroundProcessGroupID: front,
+                            name: String(name.prefix { $0 != " " }), startedAt: start,
+                            arguments: readsArguments ? name.components(separatedBy: " ") : []
+                        )
+                    }
+                    let behind = suspended.map { entry($0, 80_000, parent: shellPID, group: 80_000) }
+                    return ProcessSnapshot(entries: [entry("zsh", shellPID, parent: 1, group: shellPID), behind].compactMap { $0 } + names.enumerated().map { index, name in
+                        entry(name, job + pid_t(index), parent: index == 0 ? shellPID : job + pid_t(index) - 1, group: job)
+                    })
+                }
+                @MainActor func state(_ table: ProcessSnapshot) -> AgentStatus {
+                    shell.updateSidebar(snapshot: table)
+                    return pty.cachedAgentState
+                }
+                /// As the hook center: a rejected event goes no further.
+                @MainActor func hook(_ name: AgentHookEvent.Name = .userPromptSubmit, from pid: pid_t, in table: ProcessSnapshot) {
+                    let event = AgentHookEvent(
+                        kind: .claude, name: name, sessionID: "s",
+                        emitterProcess: ProcessInstance(pid: pid, startedAt: start), timestamp: Date().timeIntervalSince1970
+                    )
+                    let front = pty.foregroundProcess(snapshot: table)
+                    guard column.admitClaudeHook(event, foregroundProcess: front, snapshot: table) != .rejected else { return }
+                    pty.applyAgentHook(event, isUserFocused: false)
+                }
+                let wrapped = table(["node", "claude"]), alone = table(["node"])
+                let codex = table(["node", "codex", "claude"]), headless = table(["node", "claude -p"])
+                XCTAssertEqual(state(wrapped), .idle, "no hook came")
+                XCTAssertNil(pty.hookAgent)
+                let serving = table(["node", "claude", "claude"])
+                hook(from: 90_002, in: serving)
+                XCTAssertEqual(state(serving), .idle, "the outer claude has not fired a hook")
+                hook(from: 90_001, in: serving)
+                XCTAssertEqual(state(wrapped), .working, "its MCP server’s claude ended")
+                hook(.stop, from: 95_000, in: wrapped)
+                XCTAssertEqual(state(wrapped), .working, "its Bash tool’s own claude ended")
+                for nested in ["claude -p", "claude"] {
+                    hook(.stop, from: 90_002, in: table(["node", "claude", nested]))
+                    XCTAssertEqual(state(wrapped), .working, "its MCP server’s \(nested) ended")
+                }
+                XCTAssertEqual(state(table(["node", "claude"], suspended: "codex")), .working, "a Codex suspended behind")
+                XCTAssertEqual(state(table(["node", "claude"], inFront: false)), .idle, "suspended")
+                XCTAssertEqual(state(wrapped), .working, "back in front")
+                XCTAssertEqual(state(alone), .idle, "its claude ended")
+                XCTAssertNil(pty.hookAgent)
+                let behind = table(["node", "codex", "claude"], suspended: "claude")
+                for (name, table, claude) in [
+                    ("Codex’s own claude", codex, 90_002), ("the same, a claude suspended behind", behind, 90_002), ("a script’s claude -p", headless, 90_001),
+                    ("the claude it runs", table(["node", "claude -p", "claude"]), 90_002)
+                ] as [(String, ProcessSnapshot, pid_t)] {
+                    hook(from: claude, in: table)
+                    XCTAssertEqual(state(table), .idle, name)
+                    XCTAssertNil(pty.hookAgent, name)
+                }
+                hook(from: 90_001, in: headless)
+                XCTAssertEqual(state(table(["node", "claude -p"], readsArguments: false)), .idle, "still headless")
+                // Hooks can arrive before the first refresh that sees the launcher.
+                XCTAssertEqual(state(table([], inFront: false)), .idle)
+                hook(from: 90_001, in: wrapped)
+                XCTAssertEqual(state(wrapped), .working)
+                workspace.focusedIndex = 0
+                for last in [AgentHookEvent.Name.notification, .stop] {
+                    XCTAssertEqual(state(table([], inFront: false)), .idle)
+                    hook(from: 90_001, in: wrapped)
+                    hook(last, from: 90_001, in: wrapped)
+                    XCTAssertEqual(state(wrapped), .needsAttention, "\(last)")
+                }
+                XCTAssertEqual(pty.agentAttentionReason, .turnFinished)
+                let unread = table(["node", "claude"], readsArguments: false)
+                XCTAssertEqual(state(unread), .needsAttention, "its arguments not read")
+                hook(from: 90_001, in: unread)
+                XCTAssertEqual(state(unread), .working, "arguments still unread at the next prompt")
+                // The same for one started directly, last: its pid is the launcher's above.
+                XCTAssertEqual(state(table([], inFront: false)), .idle)
+                hook(from: 90_000, in: table(["claude"]))
+                XCTAssertEqual(state(table(["claude"])), .working, "started directly")
+            }
+        }
     }
 
     /// A task the user keeps as an agent is theirs: close_task and
@@ -204,14 +413,15 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             typed.pty.sendRaw("half a prompt")
             try refusal("Typed", "text typed into its prompt and not sent")
             // Under a launcher, waiting on a permission: its hooks say so,
-            // no screen read does. The dialog goes with the task.
+            // no screen read does, and a refresh keeps it. The dialog goes
+            // with the task.
             let wrappedAgent = AgentStandIn()
             defer { wrappedAgent.remove() }
-            let launcher = "stty -icanon min 1 time 0; exec -a node /bin/sh -c '(exec -a claude /bin/cat > \"\(wrappedAgent.received.path)\"); true'"
-            let wrapped = try startAgent(launcher, in: try named("Wrapped"), harness: harness)
+            let wrapped = try startAgent(underLauncher(wrappedAgent), in: try named("Wrapped"), harness: harness)
             XCTAssertEqual(wrapped.pty.foregroundProcess(snapshot: ProcessSnapshot())?.name, "node", "a launcher in front")
             wrapped.hook(.userPromptSubmit)
             wrapped.hook(.permissionRequest)
+            shell.updateSidebar()
             let dropped = try harness.callLeadTool(LeadTools.closeTask, ["task": "Wrapped"], lead: lead)
             XCTAssertFalse(dropped.isError, dropped.text)
             XCTAssertTrue(dropped.text.contains("What it waited on the user for (permission · Bash) was dropped with it."), dropped.text)
@@ -1043,6 +1253,28 @@ final class LeadTaskToolsFlowTests: XCTestCase {
                 + "which starts “Check the tests.”: no turn runs"), unanswered)
             XCTAssertFalse(unanswered.contains("The summary"), unanswered)
 
+            // A cut right after a secret's name, in a prompt then in an answer.
+            let filler = String(repeating: "word ", count: 37)
+            let longPrompt = #"{"type":"user","message":{"role":"user","content":"\#(filler)api_token=abcd1234efgh5678"}}"#
+            try (lines + [longPrompt, tool]).joined(separator: "\n").write(toFile: transcript, atomically: true, encoding: .utf8)
+            let cutPrompt = try read().text
+            XCTAssertTrue(cutPrompt.contains("which starts “[withheld: it looks like a secret]”"), cutPrompt)
+            let spaced = #"{"type":"user","message":{"role":"user","content":"API_TOKEN\#(String(repeating: " ", count: 50))= abcd1234efgh5678"}}"#
+            try (lines + [spaced, tool]).joined(separator: "\n").write(toFile: transcript, atomically: true, encoding: .utf8)
+            XCTAssertTrue(try read().text.contains("which starts “[withheld: it looks like a secret]”"), "read as it shows")
+            let far = #"{"type":"user","message":{"role":"user","content":"Fix the importer. \#(filler)\#(filler)Use api_token=abcd1234efgh5678"}}"#
+            try (lines + [far, tool]).joined(separator: "\n").write(toFile: transcript, atomically: true, encoding: .utf8)
+            XCTAssertTrue(try read().text.contains("which starts “Fix the importer. [withheld: it looks like a secret]”"), "the sentence alone")
+            let value = "abcd1234efgh5678"
+            let kept = LeadTools.maxReadLength - LeadTools.maxReadLength / 4
+            let end = String(repeating: "x", count: kept - value.count - 1)
+            let start = String(repeating: "word ", count: 400)
+            let longAnswer = #"{"type":"assistant","message":{"id":"m4","role":"assistant","content":[{"type":"text","text":"\#(start)\napi_token=\#(value)\n\#(end)"}]}}"#
+            try (lines + [longAnswer]).joined(separator: "\n").write(toFile: transcript, atomically: true, encoding: .utf8)
+            let cutAnswer = try read().text
+            XCTAssertFalse(cutAnswer.contains(value), cutAnswer)
+            XCTAssertTrue(cutAnswer.hasSuffix("xxx\nNirux withheld a line that looked like a secret."), cutAnswer)
+
             // After a /clear, nothing said yet: the conversation before it.
             let cleared = harness.root + "/writer-2.jsonl"
             try #"{"type":"assistant","message":{"id":"m2","role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}}]}}"#
@@ -1092,7 +1324,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
         ), enabled: true)) : nil
         harness.shell.addWorkspace(
             title: title, cwd: harness.worktree, profileID: lead.space, workspaceID: workspaceID,
-            missionID: mission?.id, reportsToLead: reports
+            missionID: mission?.id, reportsToLead: reports, activate: false
         )
         let task = try XCTUnwrap(harness.shell.workspaces.first { $0.id == workspaceID })
         let agent = AgentStandIn()
@@ -1305,6 +1537,9 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             XCTAssertLessThanOrEqual(task.agent.input.utf8.count, PtySession.inputQueueBytes, "tell answered before the reader drained the paste")
             XCTAssertTrue(told.text.contains("is typing it"), told.text)
             XCTAssertEqual(typed(), [false], "typed only once its Enter went in")
+            let id = try XCTUnwrap(MissionStore.shared.untypedInstructions().first).event.id
+            let crossed = try harness.callLeadTool(LeadTools.withdrawTell, ["message": id], lead: lead)
+            XCTAssertEqual(crossed.text, "Nothing changed: Nirux is typing it into “Reader”’s prompt now.")
             task.agent.release()
             harness.waitUntil("all of it, then Enter") { task.agent.input.contains("\u{1B}[201~") && task.agent.input.hasSuffix("\n") }
             XCTAssertTrue(task.agent.input.contains("Line 70: read the file and add up the totals."))
@@ -1479,6 +1714,31 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             XCTAssertTrue(harness.shell.pendingLeadNotices.contains {
                 $0.text.contains("“Reader” went into its prompt, but its agent ended before Enter: it may not have read it")
             }, harness.shell.pendingLeadNotices.map(\.text).joined())
+        }
+    }
+
+    /// An offer Claude Code draws once a long tell is in its box, before its
+    /// Enter: Enter would accept the offer, so there is none, and the sender
+    /// hears what its tell waits for.
+    func testALongTellBesideAnOfferGetsNoEnter() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try harness.makeLead()
+            let message = (1...70).map { "Line \($0): read the file and add up the totals." }.joined(separator: "\n")
+            let task = try reportingTask("Reader", lead: lead, harness: harness)
+            defer { task.agent.remove() }
+            let offer = try RecordedClaudeScreen.named("offer narrow 28")
+            task.hook(.userPromptSubmit)
+            task.hook(.stop)
+            shell.sideEffects.willPressEnter = { pty in
+                if pty === task.column.pty { offer.show(on: pty) }
+            }
+            XCTAssertFalse(try harness.callLeadTool(LeadTools.tell, ["task": "Reader", "message": message], lead: lead).isError)
+            harness.waitUntil("its typing over", timeout: 60) { shell.missionWaits.typing.isEmpty }
+            harness.waitUntil("all of it read") { task.agent.input.contains("\u{1B}[201~") }
+            XCTAssertTrue(task.agent.input.hasSuffix("\u{1B}[201~"), "no Enter")
+            XCTAssertTrue(shell.pendingLeadNotices.contains { $0.text.contains("“Reader” is in its prompt but wasn't sent: Claude Code makes an offer there") },
+                          shell.pendingLeadNotices.map(\.text).joined())
         }
     }
 
@@ -2072,6 +2332,139 @@ final class LeadTaskToolsFlowTests: XCTestCase {
         }
     }
 
+    /// withdraw_tell takes back a tell its task hasn't got: never typed, and
+    /// gone at once from list_tasks and the row. One the ledger can't record
+    /// still goes, and one already typed stays: the answer says so.
+    func testTheLeadWithdrawsATellBeforeItIsTyped() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try harness.makeLead()
+            let task = try reportingTask("Busy", lead: lead, harness: harness)
+            defer { task.agent.remove() }
+            @MainActor func withdraw(_ id: String) throws -> (text: String, isError: Bool) {
+                try harness.callLeadTool(LeadTools.withdrawTell, ["message": id], lead: lead)
+            }
+            let told = try harness.callLeadTool(LeadTools.tell, ["task": "Busy", "message": "Merge it now."], lead: lead)
+            let mission = try XCTUnwrap(MissionStore.shared.missions.first { $0.childWorkspaceID == task.workspace.id })
+            let merge = try XCTUnwrap(mission.events.first { $0.kind == .instruction }).id
+            XCTAssertTrue(told.text.hasSuffix(" withdraw_tell takes it back while it waits: message \(merge)."), told.text)
+            // Two more, sent long enough ago for the row to count them.
+            let sentAt = Date().timeIntervalSince1970 - 2 * NiruxShellView.missionMessageStallAge
+            let (docs, tests) = (UUID().uuidString, UUID().uuidString)
+            for (id, message) in [(docs, "Then the docs."), (tests, "Then the tests.")] {
+                guard case .accepted = MissionStore.shared.process(MissionEvent(
+                    id: id, missionID: mission.id, childWorkspaceID: mission.childWorkspaceID, childAgentUUID: mission.childAgentUUID,
+                    parentWorkspaceID: mission.parentWorkspaceID, parentAgentUUID: mission.parentAgentUUID,
+                    kind: .instruction, message: message, timestamp: sentAt
+                ), enabled: true) else { return XCTFail("“\(message)” wasn't recorded") }
+            }
+            let listed = {
+                try harness.callLeadTool(LeadTools.listTasks, lead: lead).text.components(separatedBy: "\n")
+                    .filter { $0.hasPrefix("  not typed yet: your message “") }
+            }
+            let row = { shell.missionWaits.shown[task.column.id]?.count }
+            shell.missionWaits.checkedAt = nil
+            shell.checkMissionWaits(snapshot: ProcessSnapshot(), now: Date().timeIntervalSince1970)
+            XCTAssertEqual(row(), 3)
+            XCTAssertEqual(try listed().map { line in [docs, tests, merge].first { line.contains($0) } }, [docs, tests, merge])
+
+            let withdrawn = try withdraw(merge)
+            XCTAssertFalse(withdrawn.isError, withdrawn.text)
+            XCTAssertEqual(withdrawn.text, "Withdrawn: Nirux never typed it into “Busy”, and won't. It said: “Merge it now.”")
+            XCTAssertEqual(row(), 2)
+            XCTAssertEqual(try listed().count, 2)
+            XCTAssertTrue(try withdraw(merge).text.hasPrefix("Nothing changed: you withdrew it at "))
+
+            let ledger = MissionStore.shared.fileURL.deletingLastPathComponent().path
+            let mode = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: ledger)[.posixPermissions])
+            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: ledger)
+            let unrecorded = try withdraw(docs)
+            try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: ledger)
+            XCTAssertTrue(unrecorded.isError && unrecorded.text.hasPrefix("Nothing changed: Nirux couldn't record it"), unrecorded.text)
+
+            task.hook(.userPromptSubmit)
+            task.hook(.stop)
+            shell.typeMissionMessages()
+            harness.waitUntil("the docs typed") { task.agent.input.contains("Then the docs.") }
+            let late = try withdraw(docs)
+            XCTAssertTrue(late.isError && late.text.hasPrefix("Nothing changed: it reached “Busy” at "), late.text)
+            task.hook(.userPromptSubmit)
+            task.hook(.stop)
+            shell.typeMissionMessages()
+            harness.waitUntil("the tests typed") { task.agent.input.contains("Then the tests.") }
+            XCTAssertFalse(task.agent.input.contains("Merge it now."), task.agent.input)
+            XCTAssertTrue(try withdraw(UUID().uuidString).text.hasPrefix("No tell of yours has the id "))
+        }
+    }
+
+    /// The offer Claude Code may make once its turn is over takes what is
+    /// typed at its prompt: a tell waits for what it draws then, and as long
+    /// as the offer is there, its row and its sender told why.
+    func testATellWaitsOutClaudesOffer() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try harness.makeLead()
+            let task = try reportingTask("Reader", lead: lead, harness: harness)
+            defer { task.agent.remove() }
+            let pty = try XCTUnwrap(task.column.pty)
+            let (prompt, offer) = try (RecordedClaudeScreen.named("narrow 28"), RecordedClaudeScreen.named("offer narrow 28"))
+            let settleTime: TimeInterval = 0.2
+            pty.offerSettleTime = settleTime
+            @MainActor func tell(_ message: String) throws {
+                XCTAssertFalse(try harness.callLeadTool(LeadTools.tell, ["task": "Reader", "message": message], lead: lead).isError)
+            }
+            @MainActor func refusal(afterTurnEnd seconds: TimeInterval) -> AgentPromptRefusal? {
+                let now = pty.agentLastTurnEndedAt + seconds
+                return pty.missionPromptRefusal(runningSince: Date().timeIntervalSince1970, snapshot: ProcessSnapshot(), now: now)
+            }
+
+            XCTAssertFalse(shell.activeWorkspace === task.workspace, "a task nobody has shown")
+            prompt.show(on: pty)
+            task.hook(.userPromptSubmit)
+            try tell("Read this.")
+            task.hook(.stop)
+            XCTAssertEqual(refusal(afterTurnEnd: settleTime / 2), .verdict, "an offer may still draw")
+            XCTAssertNil(refusal(afterTurnEnd: settleTime))
+            XCTAssertTrue(pty.mayPressEnter(after: pty.lastInputAt, for: task.claude, snapshot: ProcessSnapshot()))
+            shell.typeMissionMessages()
+            harness.waitUntil("typed once nothing more draws, without another turn's end") { task.agent.input.contains("Read this.") }
+
+            task.hook(.userPromptSubmit)
+            task.hook(.stop)
+            harness.waitUntil("Claude at rest") { pty.acceptsMissionMessage(runningSince: Date().timeIntervalSince1970, snapshot: ProcessSnapshot()) }
+            let lastInputAt = pty.lastInputAt
+            try tell("At rest.")
+            XCTAssertGreaterThan(pty.lastInputAt, lastInputAt, "typed as it comes: only the turn's end is waited out")
+            harness.waitUntil("typed at rest") { task.agent.input.contains("At rest.") }
+
+            task.hook(.userPromptSubmit)
+            try tell("Then this.")
+            offer.show(on: pty)
+            task.hook(.stop)
+            XCTAssertEqual(refusal(afterTurnEnd: settleTime), .offer)
+            XCTAssertFalse(pty.mayPressEnter(after: pty.lastInputAt, for: task.claude, snapshot: ProcessSnapshot()))
+            XCTAssertTrue(pty.acceptsMissionMessage(runningSince: Date().timeIntervalSince1970, snapshot: ProcessSnapshot(), seenByUser: true),
+                          "the user who looked may type it")
+            @MainActor func check(after seconds: TimeInterval) {
+                shell.missionWaits.checkedAt = nil
+                shell.checkMissionWaits(snapshot: ProcessSnapshot(), now: Date().timeIntervalSince1970 + seconds)
+            }
+            check(after: NiruxShellView.missionMessageStallAge + 1)
+            let row = try XCTUnwrap(shell.missionWaits.shown[task.column.id])
+            XCTAssertTrue(row.line.hasSuffix("· held by an offer of Claude Code's"), row.line)
+            shell.sweepWaitingInstructions(now: Date().timeIntervalSince1970 + MissionEventCLI.instructionHeldNotice + 1, snapshot: ProcessSnapshot())
+            XCTAssertTrue(shell.pendingLeadNotices.contains { $0.text.contains("isn't typed yet: held by an offer of Claude Code's") })
+
+            prompt.show(on: pty)
+            harness.waitUntil("nothing more to draw") {
+                pty.acceptsMissionMessage(runningSince: Date().timeIntervalSince1970, snapshot: ProcessSnapshot())
+            }
+            XCTAssertFalse(task.agent.input.contains("Then this."), task.agent.input)
+            check(after: 2 * NiruxShellView.missionMessageStallAge)
+            harness.waitUntil("typed at the next check") { task.agent.input.contains("Then this.") }
+        }
+    }
+
     /// A tell to a Codex task goes into Codex's own queue, nothing typed:
     /// for the thread its `codex` started with its launch prompt (never one
     /// it runs out of sight), once it says its turn is over. A refusal leaves
@@ -2419,6 +2812,18 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             report(.idle, in: launched.column)
             try tell("Review the export.", to: "Launched agy")
             harness.waitUntil("delivered to the launched worker") { launched.agent.input.contains("Review the export.") }
+
+            // A menu on its screen is no offer of Claude Code's: long enough
+            // to be looked at between paste and Enter, a tell gets its Enter.
+            report(.working, in: launched.column)
+            report(.done, in: launched.column)
+            harness.shell.relayout(animated: false)
+            let menu = try RecordedClaudeScreen.named("offer narrow 28")
+            harness.shell.sideEffects.willPressEnter = { pty in
+                if pty === launched.column.pty { menu.show(on: pty) }
+            }
+            try tell((1...70).map { "Line \($0): read the file and add up the totals." }.joined(separator: "\n"), to: "Launched agy")
+            harness.waitUntil("all of it, then Enter") { launched.agent.input.contains("Line 70:") && launched.agent.input.hasSuffix("\u{1B}[201~\n") }
         }
     }
 

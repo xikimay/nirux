@@ -214,6 +214,21 @@ final class AgentSessionLedgerTests: XCTestCase {
         XCTAssertEqual(reloaded.sessions(inSpace: "space-2").first?.status, .idle)
     }
 
+    @MainActor
+    func testASessionNiruxReopenedTakesItsPlaceWhereItsTaskLives() throws {
+        let ledger = makeLedger()
+        startSession("s1", in: ledger, at: 100)
+        var record = try XCTUnwrap(ledger.session(agent: .claude, sessionID: "s1"))
+        (record.lastActivityAt, record.endedAt, record.agentUUID) = (300, 300, "column-2")
+        ledger.importSession(record, spaceID: "space-2")
+        XCTAssertEqual(ledger.sessions(inSpace: "space-2"), [], "an import leaves what is known")
+        ledger.noteReopened(record, spaceID: "space-2")
+        for ledger in [ledger, makeLedger()] {
+            XCTAssertEqual(ledger.sessions(inSpace: "space-1"), [])
+            XCTAssertEqual(ledger.sessions(inSpace: "space-2"), [record])
+        }
+    }
+
     /// A kept agent moved to another space: that space lists the sessions
     /// it had before beside its own, newest first; another workspace's
     /// stay in the space they ran in.

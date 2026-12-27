@@ -11,6 +11,7 @@ Standard macOS shortcuts (copy, paste, quit) work as usual and are not listed. M
 | `Cmd+N` | New…: a task, or a shell when nothing is typed |
 | `Cmd+J` | Next Waiting Task: the one that has waited for you longest, those you have not seen yet first, then the next at each press. With the sidebar folded: the requests under the command bar, and `Cmd+J` again goes to the one chosen |
 | `Ctrl+Cmd+B` | Board of the current space |
+| `Ctrl+Cmd+K` | [Knowledge](spaces-and-tasks.md#knowledge) of the current space. There, the arrows browse, `V` and `X` validate or dismiss the proposal selected, `Cmd+Z` takes a decision back, `/` searches |
 | `Ctrl+Cmd+L` | The space's Lead |
 | `Ctrl+Cmd+S` | Collapse or expand the sidebar |
 | `Cmd+,` | Settings: Nirux's panes (General, Appearance, Agents, Notifications, Nirux Cloud), then the space's. A change applies at once, except in Nirux Cloud, which Connect saves |
@@ -86,7 +87,7 @@ A full-screen program (vim, less) keeps no scrollback, so Search Everywhere sear
 Open the palette with `Cmd+P` and type a few letters of an action:
 
 - **Agents:** Open Claude Code, Open Codex, Open Antigravity, Next Waiting Task, Resume All Sessions, Install Skills
-- **Tasks and workspaces:** New…, Open Worktree, Clean Up Merged Worktrees…, Rename Workspace, Save Checkpoint…, Checkpoints…, Session History… (listed once the space has a session), Space Memory…, What It Knows… (listed on a kept agent)
+- **Tasks and workspaces:** New…, Open Worktree, Clean Up Merged Worktrees…, Rename Workspace, Save Checkpoint…, Checkpoints…, Session History… (listed once the space has a session), Open Knowledge, Space Memory…, What It Knows… (listed on a kept agent)
 - **Columns:** New Terminal, Open Editor, Open Browser, Open Isolated Test Browser, Open Board (listed once the space's team has a task or its Lead), Review Branch, Resize Column (Cycle Width), Open Nirux Cloud (listed once Settings › Nirux Cloud has a server)
 - **Search:** Search Workspace, Search Everywhere
 - **Editor and browser:** Toggle Editor Diff, Toggle Web Inspector, Import Browser Cookies (listed when a Chrome, Brave, Arc or Edge profile is found)

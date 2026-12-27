@@ -397,6 +397,69 @@ final class AgentHookInstallerTests: XCTestCase {
         XCTAssertEqual(Array(lines.prefix(3)), ["--hook", "claude", "--agy"])
     }
 
+    /// Where nothing is served, the first model call of a conversation starts
+    /// it, whole payload given, to tell how to keep a fact.
+    func testAgyModelCallHookRunsReceiverForAConversationWithoutARecord() throws {
+        let receiver = try makeFakeReceiver()
+        let state = home.appendingPathComponent("state o'clock")
+        let command = AgentHookInstaller.agyKnowledgeHookCommand(executablePath: receiver, beforeModelCall: true, stateDirectory: state)
+        let conversation = UUID().uuidString.lowercased()
+        let payload = #"{"lastUserInput":"It's \"conversationId\":\"x\" \n%s é","conversationId":"\#(conversation)","rootConversationId":"r"}"#
+        func received(_ more: [String: String] = ["NIRUX_PROFILE_ID": "space-1"]) throws -> String? {
+            XCTAssertEqual(try runHook(["/bin/sh", "-c", command], env: niruxEnv.merging(more) { $1 }, stdin: payload), 0)
+            defer { try? FileManager.default.removeItem(at: receiverOutput) }
+            return try? String(contentsOf: receiverOutput, encoding: .utf8)
+        }
+        XCTAssertTrue(try received()?.hasSuffix(payload) == true)
+        XCTAssertNil(try received([:]), "no space")
+        let store = try XCTUnwrap(SpaceKnowledge.store(spaceID: "space-1", stateDirectory: state))
+        _ = KnowledgeSession.update(KnowledgeSession.url(in: store.sessionsFolder, agent: "agy", session: conversation, subagent: nil)) { _ in }
+        XCTAssertNil(try received(), "it was told")
+        try store.writeServed(ServedKnowledge(bricks: [
+            .init(id: "b-1", sentence: "The van is blue.", subject: "van", anchor: "space", name: "this space", paths: [], proof: "the user")
+        ]))
+        XCTAssertNotNil(try received(), "there may be a fact for it")
+    }
+
+    /// A phone's message waiting starts it too, before a model call only.
+    func testAgyModelCallHookRunsReceiverForAWaitingMessage() throws {
+        let receiver = try makeFakeReceiver()
+        let state = home.appendingPathComponent("state o'clock")
+        func starts(beforeModelCall: Bool) throws -> Bool {
+            let command = AgentHookInstaller.agyKnowledgeHookCommand(executablePath: receiver, beforeModelCall: beforeModelCall, stateDirectory: state)
+            XCTAssertEqual(try runHook(["/bin/sh", "-c", command], env: niruxEnv), 0)
+            defer { try? FileManager.default.removeItem(at: receiverOutput) }
+            return FileManager.default.fileExists(atPath: receiverOutput.path)
+        }
+        let mailbox = AgyMessageHook.mailbox(stateDirectory: state)
+        XCTAssertFalse(try starts(beforeModelCall: true))
+        try mailbox.post(.init(id: "m", text: "Go on", postedAt: 1), to: "c.42")
+        XCTAssertTrue(try starts(beforeModelCall: true))
+        XCTAssertFalse(try starts(beforeModelCall: false))
+        XCTAssertEqual(mailbox.claim("c.42", at: 2).map(\.id), ["m"])
+        XCTAssertFalse(try starts(beforeModelCall: true), "taken")
+        let hooks = AgentHookInstaller.agyHooks(executablePath: receiver, stateDirectory: state)
+        let command = ((hooks["PreInvocation"] as? [[String: Any]])?.first?["command"] as? String) ?? ""
+        XCTAssertTrue(command.contains(AgyMessageHook.folderName))
+    }
+
+    /// The hook agy runs, with the real receiver: this process stands in for agy.
+    func testAgyModelCallHookPrintsTheMessageWaitingForItsConversation() throws {
+        let (state, output) = (home.appendingPathComponent("state"), home.appendingPathComponent("answer"))
+        let command = AgentHookInstaller.agyKnowledgeHookCommand(executablePath: try niruxExecutable(), beforeModelCall: true, stateDirectory: home)
+        func answer(to conversation: String) throws -> String {
+            let payload = #"{"hookEventName":"PreInvocation","conversationId":"\#(conversation)","rootConversationId":"c","invocationNum":1,"lastUserInput":"TYPED"}"#
+            let env = niruxEnv.merging(["NIRUX_STATE_DIR": state.path]) { $1 }
+            XCTAssertEqual(try runHook(["/bin/sh", "-c", "(\(command)) > \(output.path.shellQuoted)"], env: env, stdin: payload), 0)
+            return try String(contentsOf: output, encoding: .utf8)
+        }
+        let mailbox = AgyMessageHook.mailbox(stateDirectory: state)
+        try mailbox.post(.init(id: "m", text: "Go on", postedAt: 1), to: AgyMessageHook.address("c", in: .init(pid: getpid(), startedAt: 0)))
+        XCTAssertEqual(try answer(to: "subagent"), "")
+        XCTAssertEqual(try answer(to: "c"), #"{"injectSteps":[{"userMessage":"Go on"}]}"#)
+        XCTAssertEqual(try answer(to: "c"), "")
+    }
+
     /// Its own named hook, beside the user's, only where agy lives; a file
     /// Nirux can't read stays as it is.
     func testAgyHookJoinsItsHooksFileBesideTheUsers() throws {
@@ -413,6 +476,7 @@ final class AgentHookInstallerTests: XCTestCase {
         XCTAssertNotNil(root["lint"])
         let nirux = try XCTUnwrap(root["nirux"] as? [String: Any])
         XCTAssertEqual(Set(nirux.keys), ["SessionStart", "Stop", "PostToolUse", "PreInvocation", "enabled"], "never PreToolUse, which must decide")
+        XCTAssertEqual((nirux["PostToolUse"] as? [[String: Any]])?.map { $0["matcher"] as? String }, [".*file.*", "invoke_subagent"])
         XCTAssertEqual(nirux["enabled"] as? Bool, false, "agy's own off switch stays")
         XCTAssertTrue(text.contains(#"exec '/Applications/Nirux.app/Contents/MacOS/Nirux' --hook claude --agy"#), text)
         write("{ not json", ".gemini/config/hooks.json")

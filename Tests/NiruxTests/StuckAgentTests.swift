@@ -515,6 +515,38 @@ final class StuckAgentTests: XCTestCase {
         XCTAssertEqual(bare?.detail, "API Error: 529 Overloaded")
     }
 
+    func testATurnNiruxInterruptedStaysStoppedAfterASleep() {
+        startTurn()
+        machine.noteInterruptSent(now: t0 + 3)
+        for focused in [false, true] {
+            _ = apply(event(.stopFailure, at: 5, errorKind: "server_error"), focused: focused)
+            XCTAssertNotEqual(machine.state, .working, "nor does a relaunch send it on")
+        }
+        XCTAssertFalse(machine.mayGoOnAfterSleep(at: .infinity))
+        _ = apply(event(.userPromptSubmit, at: 6))
+        XCTAssertTrue(machine.mayGoOnAfterSleep(at: .infinity))
+    }
+
+    func testOnlyAReplyTheMacsSleepCutReadsAsCutBySleep() {
+        func cutBySleep(_ error: String, _ message: String, hook: String = "StopFailure") -> Bool? {
+            AgentHookEvent(
+                kind: .claude, payload: ["hook_event_name": hook, "error": error, "last_assistant_message": message], env: [:], now: 5
+            )?.cutBySleep
+        }
+        for words in ["mid-response. The response above may be incomplete.", "before a response was produced. Try again."] {
+            XCTAssertEqual(cutBySleep("server_error", "API Error: Your computer went to sleep " + words), true)
+        }
+        XCTAssertEqual(cutBySleep("server_error", "API Error: The response stopped arriving."), false)
+        XCTAssertEqual(cutBySleep("rate_limit", "Your computer went to sleep"), false)
+        XCTAssertNil(cutBySleep("", "Your computer went to sleep", hook: "Stop"))
+
+        var event = event(.stopFailure, errorKind: "server_error")
+        event.cutBySleep = true
+        startTurn()
+        _ = apply(event)
+        XCTAssertEqual(machine.turnFailure?.cutBySleep, true)
+    }
+
     func testStopFailureRoundTripsThroughTheQueue() throws {
         let original = event(.stopFailure, errorKind: "billing_error", message: "Credit balance too low")
         let decoded = try JSONDecoder().decode(AgentHookEvent.self, from: JSONEncoder().encode(original))

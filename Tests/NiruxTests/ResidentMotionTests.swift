@@ -84,8 +84,8 @@ final class ResidentMotionTests: XCTestCase {
             [(view as? NSTextField)?.accessibilityLabel()].compactMap { $0 } + view.subviews.flatMap(spoken)
         }
         let labels = sidebar(rows, clock: Clock()).expandedViews.flatMap(spoken)
-        XCTAssertTrue(labels.contains("kept, agent"), "\(labels)")
-        XCTAssertFalse(labels.contains { $0.hasPrefix("task,") }, "\(labels)")
+        XCTAssertTrue(labels.contains { $0.hasPrefix("kept, agent") }, "\(labels)")
+        XCTAssertFalse(labels.contains { $0.hasPrefix("task, agent") }, "\(labels)")
     }
 
     /// Kept: the row starts where it was and rises, above the others and

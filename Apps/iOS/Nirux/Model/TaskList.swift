@@ -22,6 +22,9 @@ final class TaskList {
     private var hidden: [String: PhonePairings.HiddenReply]
     private let saveHidden: ([String: PhonePairings.HiddenReply]) -> Bool
     private(set) var incomplete = false
+    private(set) var silence: NiruxCloudClient.PhoneListing.Silence?
+    /// The threads of the agents whose Mac isn't heard.
+    private var awayTasks: Set<String> = []
     private(set) var digests: [String: NiruxCloud.Digest] = [:]
     /// Nil until the first load ends.
     private(set) var failure: String?
@@ -31,7 +34,7 @@ final class TaskList {
     /// The number of the last load that read the task list.
     private(set) var listed = 0
     /// When a load last read the task list.
-    private(set) var readAt: Date?
+    var readAt: Date?
     var loaded: Bool { landed > 0 }
     /// Waits answered from here, until the agent closes them.
     private var sent: Set<Asked> = []
@@ -59,12 +62,26 @@ final class TaskList {
     }
 
     let notes = LocalNotes()
-    var sendingDirect: Set<String> = []
+    var starts = SessionStarts()
+    /// The last Stop asked from here, by task.
+    var stops: [String: AgentStop] = [:]
+    /// The last one asked from here, by task.
+    var moves: [String: SessionMove] = [:]
+    var outcomes: [UUID: StopOutcome] = [:]
+    @ObservationIgnored var outcomeStays = Duration.seconds(6)
+    @ObservationIgnored var deliveringStops: Set<UUID> = []
+    @ObservationIgnored var stopPause: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    var sendingDirect: [String: Task<Void, Never>] = [:]
     var localFailures: [UUID: String] = [:]
+    @ObservationIgnored var screenReader: Task<Void, Never>?
+    var screenGrant: LiveScreenGrant? {
+        didSet { if oldValue?.channel != screenGrant?.channel { screenReader?.cancel() } }
+    }
     let link: PhoneLink
+    var screenFeed: ScreenFeed?
     private let checkOwner: @MainActor (String) async -> OwnerCheck
     private let gone: (String?) -> Void
-    private var journals: [String: [NiruxCloud.Entry]] = [:]
+    private(set) var journals: [String: [NiruxCloud.Entry]] = [:]
     /// Tasks whose journal the last load couldn't read: their waits may be old.
     private(set) var unread: Set<String> = []
     /// The loads started, the newest one's number: an older one ending later is dropped.
@@ -212,7 +229,7 @@ final class TaskList {
 
     /// A resume can still be queued while the listing says "stopped".
     private var pendingSends: Set<String> {
-        var pending = sendingDirect.union(sendingMessages).union(messageAttempts.keys)
+        var pending = Set(sendingDirect.keys).union(sendingMessages).union(messageAttempts.keys)
         pending.formUnion(answering.map(\.id.task))
         for letter in notes.value.letters where letter.message != nil {
             switch letter.phase {
@@ -304,7 +321,7 @@ final class TaskList {
     }
 
     enum Activity {
-        case asking, received, working, idle, stopped, unknown
+        case asking, received, working, idle, stopped, away, unknown
 
         init(status: NiruxCloud.Status?) {
             self = switch status {
@@ -320,7 +337,7 @@ final class TaskList {
             case .asking: 0
             case .received: 1
             case .working: 2
-            case .idle, .stopped, .unknown: 3
+            case .idle, .stopped, .away, .unknown: 3
             }
         }
     }
@@ -328,6 +345,7 @@ final class TaskList {
     func activity(_ agent: AgentRow) -> Activity {
         switch agent {
         case .journal(_, let task): return activity(task)
+        case .card(let card) where card.isAway && card.status != NiruxCloud.Status.stopped.rawValue: return .away
         case .card(let card):
             return switch card.status.flatMap(NiruxCloud.Status.init(rawValue:)) {
             case .working: .working
@@ -343,8 +361,20 @@ final class TaskList {
         if task.role == nil, Self.status(task) == .stopped { return .stopped }
         if needsYou(task) { return .asking }
         if waits(task).contains(where: { isAnswered($0, in: task) }) { return .received }
+        if isAway(task) { return .away }
         if Self.status(task) == .needsYou, !unread.contains(task.id) { return .idle }
         return Activity(status: Self.status(task))
+    }
+
+    /// Whether `task` is on a Mac or a machine that isn't heard any more.
+    func isAway(_ task: NiruxCloud.TaskSummary) -> Bool {
+        guard Self.status(task) != .stopped else { return false }
+        guard task.owner == .mac else { return task.machine?.active == false }
+        if awayTasks.contains(task.id) { return true }
+        // Why: without a profile to say it, a Mac renews this address every 30 seconds while its agent works, less often once it doesn't.
+        guard identities[task.id] == nil, Self.status(task) == .working,
+              let heard = task.directMessagesV1?.seenAt.flatMap(ISO8601Timestamp.date) else { return false }
+        return (readAt ?? .now).timeIntervalSince(heard) > 120
     }
 
     func waits(_ task: NiruxCloud.TaskSummary) -> [NiruxCloud.Wait] { digests[task.id]?.current ?? [] }
@@ -397,6 +427,7 @@ final class TaskList {
         digests[id] = NiruxCloud.Digest(journal)
         unread.remove(id)
         reconcileDirect(id, journal: journal)
+        noteOutcome(in: journal, of: id)
     }
 
     func binding(for agentID: String) -> AgentBinding? {
@@ -423,6 +454,7 @@ final class TaskList {
     func setSelected(_ selected: Bool) {
         let leaving = !selected && notes.activation != nil
         if leaving {
+            screenReader?.cancel()
             for id in visits.keys { withdrawLead(id) }
         }
         notes.setActive(selected)
@@ -435,10 +467,14 @@ final class TaskList {
         tasks = []
         journals = [:]
         digests = [:]
+        stops = [:]
+        moves = [:]
+        outcomes = [:]
         notes.finishSaving()
     }
 
     func forget() {
+        screenReader?.cancel()
         unpaired = true
         lastThreads = [:]
         loads += 1
@@ -448,6 +484,9 @@ final class TaskList {
         tasks = []
         journals = [:]
         digests = [:]
+        stops = [:]
+        moves = [:]
+        outcomes = [:]
         permissionConflicts = []
         messageAttempts = [:]
         sent = []
@@ -460,6 +499,7 @@ final class TaskList {
         guard notes.activation != nil, !unpaired else { return }
         loads += 1
         let load = loads
+        let taken = moves.filter { $0.value.stage == .taken }
         do {
             let listing: NiruxCloudClient.PhoneListing?
             var trouble: (any Error)?
@@ -494,6 +534,7 @@ final class TaskList {
             notes.readings.reconcile(tasks: tasks, identities: identities, leads: visits)
             refreshLeadOffers()
             incomplete = listing?.complete != true
+            (silence, awayTasks) = (listing?.silence, sessions.away)
             lastThreads = lastThreads.filter { restorableSpace($0.value) == $0.key }
             if let listing, listing.complete {
                 var ids = Set(listing.tasks.filter { !$0.requiresLeadAccess }.map(\.id)).union(visits.keys)
@@ -504,7 +545,9 @@ final class TaskList {
                 messageAttempts = messageAttempts.filter { ids.contains($0.key) }
             }
             flushOutbox()
+            followStops(activation)
             (landed, self.listed, readAt) = (load, load, .now)
+            settleMoves(taken)
             let pending = pendingSends
             let followed = tasks.filter {
                 $0.requiresLeadAccess || Self.status($0) != .stopped || notes.value.follows($0.id) || pending.contains($0.id)
@@ -629,7 +672,7 @@ final class TaskList {
         return result
     }
 
-    private func refresh(after activation: UUID) {
+    func refresh(after activation: UUID) {
         Task {
             guard isCurrent(activation) else { return }
             await load()
@@ -688,6 +731,9 @@ final class TaskList {
             return isCurrent(activation) ? String(localized: "Photo upload failed. \(why)") : Self.interrupted
         }
         guard isCurrent(activation), visits[task.id] == visit else { return Self.interrupted }
+        // Why: the photos can take long enough for the session to be stopped or asked back.
+        let now = tasks.first { $0.id == task.id } ?? task
+        if let closing = now.closing(digests[task.id], status: LiveTask.status(in: journal(of: now)) ?? Self.status(now)) { return closing.reason }
         let ids = pictures.map(\.id)
         switch target {
         case .message:
@@ -794,10 +840,10 @@ final class TaskList {
         return refusals[asked] == nil
     }
 
-    private static func deliveryUnconfirmed(_ error: Error) -> Bool {
+    static func deliveryUnconfirmed(_ error: Error) -> Bool {
         switch error as? NiruxCloudClient.Failure {
         case .answered(let status, _): status == 408 || status >= 500
-        case .signInAsked, .refused, .keyTaken: false
+        case .signInAsked, .refused, .turnedDown, .keyTaken: false
         case .unreadable, .notHTTP, nil: true
         }
     }

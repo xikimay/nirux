@@ -68,7 +68,7 @@ final class BoardLeadStatusTests: XCTestCase {
         try UIFlowHarness.run { harness in
             var fixture = try Fixture(harness)
             let single = fixture.header(showsCodex: false)
-            XCTAssertEqual(single.text, "Lead · Claude Code · Stopped on an API error")
+            XCTAssertEqual(single.text, "Lead · Claude Code · Stopped · API error")
             XCTAssertEqual(single.state, .failed)
             XCTAssertTrue(single.tooltip.contains("Needs a fix in the terminal"))
             XCTAssertEqual(fixture.header().text, "Lead · Active session unclear")
@@ -83,7 +83,7 @@ final class BoardLeadStatusTests: XCTestCase {
             XCTAssertEqual(working.text, "Lead · Codex · Working")
             XCTAssertEqual(working.state, .working)
             XCTAssertEqual(working.columnID, fixture.codex.id)
-            XCTAssertTrue(working.tooltip.contains("Claude Code (terminal 1) · Stopped on an API error (no reporting Missions)"))
+            XCTAssertTrue(working.tooltip.contains("Claude Code (terminal 1) · Stopped · API error (no reporting Missions)"))
 
             fixture.report(.error, message: "Service unavailable")
             XCTAssertEqual(fixture.header().state, .failed)
@@ -106,7 +106,7 @@ final class BoardLeadStatusTests: XCTestCase {
             XCTAssertEqual(split.text, "Lead · Missions report to multiple sessions (Claude Code, Codex)")
             XCTAssertEqual(split.state, .idle)
             XCTAssertNil(split.columnID)
-            XCTAssertTrue(split.tooltip.contains("Claude Code (terminal 1) · Stopped on an API error — Review notes"))
+            XCTAssertTrue(split.tooltip.contains("Claude Code (terminal 1) · Stopped · API error — Review notes"))
             XCTAssertTrue(split.tooltip.contains("Codex (terminal 2) · Working — " + fixture.worker.title))
 
             fixture.report(.error)

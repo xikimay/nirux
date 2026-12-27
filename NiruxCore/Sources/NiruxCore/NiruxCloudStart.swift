@@ -6,10 +6,24 @@ extension NiruxCloud {
         public struct Place: Codable, Equatable, Sendable {
             public let id: String
             public let name: String
+            /// Nil when no machine could clone it, and to a server without `machinesV1`, which refuses the field.
+            public let repository: Repository?
 
-            public init(id: String, name: String) {
+            public init(id: String, name: String, repository: Repository? = nil) {
                 self.id = id
                 self.name = name
+                self.repository = repository
+            }
+        }
+
+        public struct Repository: Codable, Equatable, Sendable {
+            public let url: String
+            /// The one a new session starts from.
+            public let branch: String
+
+            public init(url: String, branch: String) {
+                self.url = url
+                self.branch = branch
             }
         }
 
@@ -58,14 +72,17 @@ extension NiruxCloud {
         public let space: String
         public let place: String?
         public let agent: Agent
+        /// The machine to start on; nil: the Mac itself.
+        public let machine: String?
         public let text: String
 
-        public init(id: UUID, source: String, space: String, place: String?, agent: Agent, text: String) {
+        public init(id: UUID, source: String, space: String, place: String?, agent: Agent, machine: String? = nil, text: String) {
             self.id = id
             self.source = source
             self.space = space
             self.place = place
             self.agent = agent
+            self.machine = machine
             self.text = text
         }
     }
@@ -75,6 +92,83 @@ extension NiruxCloud {
         case refused(String)
         /// Begun, and no one can say whether a session came of it.
         case uncertain
+    }
+
+    /// The server's last word on a request.
+    public struct StartReceipt: Codable, Equatable, Sendable {
+        public enum State: String, Codable, Sendable { case queued, claimed, started, refused, uncertain, cancelled, expired }
+
+        public let id: UUID
+        public let state: State
+        /// The session's, once the Mac shares it.
+        public let taskId: String?
+        public let detail: String?
+
+        public init(id: UUID, state: State, taskId: String? = nil, detail: String? = nil) {
+            self.id = id
+            self.state = state
+            self.taskId = taskId
+            self.detail = detail
+        }
+    }
+
+    public struct StartListing: Decodable, Equatable, Sendable {
+        public struct Mac: Decodable, Equatable, Sendable {
+            public let source: String
+            /// Whether it can take a request now.
+            public let active: Bool
+            public let seenAt: String?
+            public let offer: StartOffer
+
+            public var heardAt: Date? { seenAt.flatMap(ISO8601Timestamp.date) }
+        }
+
+        /// The last heard first.
+        public let macs: [Mac]
+        /// None from a server without `machinesV1`.
+        public let machines: [Machine]
+        /// This phone's.
+        public let starts: [StartReceipt]
+
+        enum CodingKeys: CodingKey { case macs, machines, starts }
+
+        public init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            macs = try fields.decode([Mac].self, forKey: .macs)
+            machines = try fields.decodeIfPresent([NiruxCloudClient.Readable<Machine>].self, forKey: .machines)?.compactMap(\.value) ?? []
+            starts = try fields.decode([StartReceipt].self, forKey: .starts)
+        }
+    }
+
+    /// Whatever runs the server's sessions: another Mac or any other computer.
+    public struct Machine: Decodable, Equatable, Sendable, Identifiable {
+        public let id: String
+        public let name: String
+        /// Its own words for its system, to show and never to compare.
+        public let system: String
+        /// Those that can take a session now.
+        public let agents: [Agent]
+        /// Why each of the others can't.
+        public let troubles: [String]
+        public let active: Bool
+
+        enum CodingKeys: CodingKey { case id, name, system, agents, active }
+
+        public init(from decoder: Decoder) throws {
+            struct Runner: Decodable {
+                let agent: Agent
+                let ready: Bool
+                let detail: String?
+            }
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            id = try fields.decode(String.self, forKey: .id)
+            name = try fields.decode(String.self, forKey: .name)
+            system = try fields.decode(String.self, forKey: .system)
+            active = try fields.decode(Bool.self, forKey: .active)
+            let runners = try fields.decode([NiruxCloudClient.Readable<Runner>].self, forKey: .agents).compactMap(\.value)
+            agents = runners.filter(\.ready).map(\.agent)
+            troubles = runners.filter { !$0.ready }.compactMap(\.detail)
+        }
     }
 
     /// `fitted`, without the control characters a server turns down.
@@ -135,5 +229,24 @@ extension NiruxCloudClient {
         } catch {
             throw Failure.unreadable(Failure.reason(error))
         }
+    }
+}
+
+/// A paired phone's side.
+extension NiruxCloudClient {
+    public func starts() async throws -> NiruxCloud.StartListing { try await send("GET", "starts", timeout: 15) }
+
+    /// The same `request` sent again starts nothing more.
+    public func start(_ request: NiruxCloud.StartRequest) async throws -> NiruxCloud.StartReceipt {
+        struct Send: Encodable {
+            let type = "send"
+            let start: NiruxCloud.StartRequest
+        }
+        return try await send("POST", "starts", body: Send(start: request), timeout: 15)
+    }
+
+    /// Reserves `id` too when the server never had it: a late copy starts nothing.
+    public func cancelStart(_ id: UUID) async throws -> NiruxCloud.StartReceipt {
+        try await send("POST", "starts", body: ["type": "cancel", "id": id.uuidString], timeout: 15)
     }
 }

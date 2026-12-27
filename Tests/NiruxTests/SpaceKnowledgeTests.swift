@@ -73,6 +73,14 @@ final class SpaceKnowledgeTests: XCTestCase {
         SpaceKnowledge.recheck(spaceID: spaceID, serves: serves, now: now, stateDirectory: state)
     }
 
+    @discardableResult
+    private func kept(_ sentence: String = "The filters are K120/30 B7.", subject: String = "filters") throws -> String {
+        try validated(KnowledgeBrick(
+            sentence: sentence, subject: subject, scope: .space, proofs: [.typed(quote: "Keep this", day: "2026-12-04")], proposedBy: "Codex",
+            validatedAt: Date().timeIntervalSince1970
+        ))
+    }
+
     private var served: [String] { ServedKnowledge.read(store.servedURL)?.bricks.map(\.id) ?? [] }
 
     // MARK: Recheck
@@ -90,6 +98,27 @@ final class SpaceKnowledgeTests: XCTestCase {
         guard case .closed(let why)? = store.load().status(of: id, now: 201, macOS: SpaceKnowledge.macOS) else { return XCTFail("still open") }
         XCTAssertTrue(why.contains("no longer says"), why)
         XCTAssertEqual(served, [], "a closed brick reaches no agent")
+    }
+
+    /// Undo reopens a brick the checks left out while it was closed.
+    func testABrickReopenedIsCheckedAlone() throws {
+        let held = try validated(brick())
+        let failing = try validated(brick(proofs: [.text(path: "Sources/Views/Glass.swift", text: "gone long ago")]))
+        recheck(at: 100)
+        let start = store.load()
+        XCTAssertEqual(start.state(of: failing).failedAt, 100)
+
+        var retired = start
+        XCTAssertTrue([held, failing].allSatisfy { retired.close($0, because: "Retired by you.", now: 200) })
+        try commit("Sources/Views/Glass.swift", "func glass() {}\n", message: "Drop the comment")
+        let undone = SpaceKnowledge.checkingReopened(start, since: retired, now: 300)
+        XCTAssertEqual(undone.state(of: held).failedAt, 300, "its proof broke meanwhile")
+        XCTAssertNil(undone.state(of: held).closedAt)
+        XCTAssertEqual(undone.state(of: failing), start.state(of: failing), "the failure it had isn’t counted twice")
+
+        retired = start
+        XCTAssertTrue(retired.close(held, because: "Retired by you.", now: 200))
+        XCTAssertEqual(SpaceKnowledge.checkingReopened(start, since: retired, now: 300).state(of: failing), start.state(of: failing), "it wasn’t reopened")
     }
 
     func testABrickIsCheckedAgainWhenItsBaseMovesOrOnceADay() throws {
@@ -288,7 +317,79 @@ final class SpaceKnowledgeTests: XCTestCase {
         XCTAssertFalse(replayed.contains("backing layer"), replayed)
     }
 
+    /// Its first turn can't miss them: they are there before the branch is
+    /// read, and stay when a restarted column replays its launch.
+    func testCodexGetsTheSpacesFactsAtOnce() throws {
+        let fact = try kept()
+        let file = try validated(brick())
+        recheck(at: Date().timeIntervalSince1970)
+        let now = Date().timeIntervalSince1970
+        func text() throws -> String { try String(contentsOf: SpaceKnowledge.codexFile(in: store, task: "w1"), encoding: .utf8) }
+        XCTAssertEqual(try SpaceKnowledge.writeCodexFile(in: store, task: "w1", withBrief: false, now: now), [fact])
+        XCTAssertTrue(try text().contains("[\(fact)] The filters are K120/30 B7. (proof: the user, 2026-12-04)"))
+        XCTAssertEqual(KnowledgeUse.load(in: store), [], "not started yet")
+
+        try git("checkout", "-q", "-b", "task")
+        try Data("func glass() { }\n".utf8).write(to: repo.appendingPathComponent("Sources/Views/Glass.swift"))
+        let given = SpaceKnowledge.writeCodexInstructions(
+            spaceID: spaceID, task: "w1", launchDirectory: repo.path, withBrief: false, gitTimeout: gitTimeout, stateDirectory: state
+        )
+        XCTAssertEqual(given, [fact, file])
+        XCTAssertTrue(try text().contains("The filters are") && text().contains("backing layer"))
+        XCTAssertEqual(KnowledgeUse.load(in: store).map(\.brick), given)
+
+        let newer = try kept("The van is blue.", subject: "van")
+        recheck(at: now + 1)
+        XCTAssertTrue(try text().contains("[\(newer)]") && text().contains("[\(fact)]"))
+        recheck(serves: false, at: now + 2)
+        XCTAssertEqual(try text(), "\"\"", "the space's switch is off")
+    }
+
+    /// An Antigravity conversation leaves one where nothing is served too.
+    func testOldSessionRecordsGoWithTheSwitchOff() throws {
+        let record = KnowledgeSession.url(in: store.sessionsFolder, agent: "agy", session: UUID().uuidString.lowercased(), subagent: nil)
+        _ = KnowledgeSession.update(record) { _ in }
+        let now = Date().timeIntervalSince1970
+        recheck(serves: false, at: now)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: record.path))
+        recheck(serves: false, at: now + 8 * 86_400)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: record.path))
+    }
+
     // MARK: The receiver
+
+    /// What the installed hook of `agent` prints for `payload`, run by
+    /// `launcher` or by this process.
+    private func receive(
+        _ payload: [String: Any], from agent: [String] = ["claude"], under launcher: [String] = [], environment: [String: String] = [:]
+    ) throws -> [String: Any]? {
+        let process = Process()
+        let line = launcher + [try niruxExecutable(), "--hook"] + agent
+        process.executableURL = URL(fileURLWithPath: line[0])
+        process.environment = [
+            "NIRUX_STATE_DIR": state.path, "NIRUX_AGENT_UUID": "uuid-1", "NIRUX_PROFILE_ID": spaceID, "NIRUX_WORKSPACE_ID": "w1",
+            "HOME": root.path, "PATH": "/usr/bin:/bin"
+        ].merging(environment) { $1 }
+        let input = try JSONSerialization.data(withJSONObject: payload)
+        let isCodex = agent == ["codex"]
+        process.arguments = line.dropFirst() + (isCodex ? [String(decoding: input, as: UTF8.self)] : [])
+        let stdin = Pipe()
+        let stdout = Pipe()
+        process.standardInput = stdin
+        process.standardOutput = stdout
+        try process.run()
+        if !isCodex { stdin.fileHandleForWriting.write(input) }
+        try stdin.fileHandleForWriting.close()
+        let output = stdout.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0)
+        return output.isEmpty ? nil : try XCTUnwrap(JSONSerialization.jsonObject(with: output) as? [String: Any])
+    }
+
+    private func context(_ answer: [String: Any]?, at event: String) -> String? {
+        let specific = answer?["hookSpecificOutput"] as? [String: Any]
+        return specific?["hookEventName"] as? String == event ? specific?["additionalContext"] as? String : nil
+    }
 
     func testTheReceiverHandsClaudeTheBrickAboutTheFileItRead() throws {
         try validated(brick())
@@ -297,32 +398,118 @@ final class SpaceKnowledgeTests: XCTestCase {
             "hook_event_name": "PostToolUse", "session_id": "s1", "tool_name": "Read", "cwd": repo.path,
             "tool_input": ["file_path": "Sources/Views/Glass.swift"], "tool_use_id": "t1"
         ]
-        func receive() throws -> Data {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: try niruxExecutable())
-            process.arguments = ["--hook", "claude"]
-            process.environment = [
-                "NIRUX_STATE_DIR": state.path, "NIRUX_AGENT_UUID": "uuid-1", "NIRUX_PROFILE_ID": spaceID, "NIRUX_WORKSPACE_ID": "w1",
-                "HOME": root.path, "PATH": "/usr/bin:/bin"
-            ]
-            let stdin = Pipe()
-            let stdout = Pipe()
-            process.standardInput = stdin
-            process.standardOutput = stdout
-            try process.run()
-            stdin.fileHandleForWriting.write(try JSONSerialization.data(withJSONObject: payload))
-            try stdin.fileHandleForWriting.close()
-            let output = stdout.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            return output
-        }
-        let output = try receive()
-        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: output) as? [String: Any])
-        let specific = try XCTUnwrap(json["hookSpecificOutput"] as? [String: Any])
-        XCTAssertEqual(specific["hookEventName"] as? String, "PostToolUse")
-        XCTAssertTrue((specific["additionalContext"] as? String)?.contains("AppKit rewrites a view's backing layer") == true)
+        XCTAssertTrue(try context(receive(payload), at: "PostToolUse")?.contains("AppKit rewrites a view's backing layer") == true)
         XCTAssertEqual(KnowledgeUse.load(in: store).map(\.task), ["w1"])
-        XCTAssertTrue(try receive().isEmpty, "once per session")
+        XCTAssertNil(try receive(payload), "once per session")
+    }
+
+    func testClaudeAndItsSubagentsStartWithTheSpacesFacts() throws {
+        let fact = try kept()
+        recheck(at: Date().timeIntervalSince1970)
+        let session = try receive(["hook_event_name": "SessionStart", "session_id": "s1", "source": "startup", "cwd": repo.path])
+        XCTAssertTrue(context(session, at: "SessionStart")?.contains("[\(fact)] The filters are K120/30 B7.") == true)
+        let subagent = try receive(["hook_event_name": "SubagentStart", "session_id": "s1", "agent_id": "a1", "agent_type": "Explore", "cwd": repo.path])
+        XCTAssertEqual(context(subagent, at: "SubagentStart"), context(session, at: "SessionStart"))
+        let events = try String(contentsOf: state.appendingPathComponent("hook-events.jsonl"), encoding: .utf8)
+        XCTAssertTrue(events.contains(#""subagentStart""#), "the row shows it at work")
+        XCTAssertEqual(KnowledgeUse.load(in: store).map(\.brick), [fact], "one task")
+    }
+
+    /// Claude reads one answer of a hook.
+    func testSeveralContextsAreOneAnswer() throws {
+        let answers = [KnowledgeHook.claudeContext("One", at: "SessionStart"), nil, KnowledgeHook.claudeContext("Two", at: "SessionStart")]
+        let joined = try XCTUnwrap(AgentHookCLI.contexts(answers, at: "SessionStart"))
+        XCTAssertEqual(context(try JSONSerialization.jsonObject(with: joined) as? [String: Any], at: "SessionStart"), "One\n\nTwo")
+        XCTAssertNil(AgentHookCLI.contexts([nil, nil], at: "SessionStart"))
+    }
+
+    /// The conversation the user types in learns how to keep a fact, its
+    /// subagents and `agy -p` don't; each gets the facts before its first
+    /// model call.
+    func testAntigravityStartsWithTheSpacesFactsAndAWayToKeepOne() throws {
+        let (user, subagent) = (UUID().uuidString.lowercased(), UUID().uuidString.lowercased())
+        func given(_ conversation: String, root: String? = nil, under launcher: [String] = []) throws -> [String] {
+            let answer = try receive([
+                "hookEventName": "PreInvocation", "conversationId": conversation, "rootConversationId": root ?? user, "invocationNum": 0,
+                "lastUserInput": "The filters are K120/30 B7", "cwd": repo.path
+            ], from: ["claude", "--agy"], under: launcher)
+            return (answer?["injectSteps"] as? [[String: Any]] ?? []).compactMap { ($0["systemMessage"] as? [String: Any])?["systemMessage"] as? String }
+        }
+        let told = try given(user)
+        XCTAssertTrue(told.count == 1 && told[0].contains("/Nirux' --keep-fact \(user) <<'END'\n"), "in a space that holds no fact yet too: \(told)")
+        XCTAssertEqual(try given(subagent), [])
+        let fact = try kept()
+        recheck(at: Date().timeIntervalSince1970)
+        let headless = UUID().uuidString.lowercased()
+        for answer in [try given(subagent), try given(headless, root: headless, under: ["/usr/bin/perl", "-e", "shift; system @ARGV", "--", "-p"])] {
+            XCTAssertTrue(answer.count == 1 && answer[0].contains("[\(fact)] The filters are K120/30 B7."), "\(answer)")
+        }
+        XCTAssertEqual(KnowledgeUse.load(in: store).map(\.kind), [.got, .got], "an agent wrote those")
+        XCTAssertEqual(try given(user).count, 1)
+        XCTAssertEqual(try given(user), [])
+        XCTAssertEqual(KnowledgeUse.load(in: store).map(\.kind), [.got, .got, .got, .repeated, .repeated])
+    }
+
+    func testAPromptAnAgentGivesToClaudeIsNotTheUsers() throws {
+        let fact = try kept()
+        recheck(at: Date().timeIntervalSince1970)
+        let prompt = "Order them.\nThe filters are K120/30 B7"
+        let runs: [(entry: String, launchedWith: String, kinds: [KnowledgeUse.Kind])] = [
+            ("sdk-cli", "", []), ("cli", prompt, []), ("cli", "Order them.", [.repeated])
+        ]
+        for run in runs {
+            XCTAssertNil(try receive(
+                ["hook_event_name": "UserPromptSubmit", "session_id": "s1", "prompt": prompt, "cwd": repo.path],
+                under: ["/usr/bin/perl", "-e", "shift; system @ARGV", "--", run.launchedWith], environment: ["CLAUDE_CODE_ENTRYPOINT": run.entry]
+            ))
+            let uses = KnowledgeUse.load(in: store)
+            XCTAssertTrue(uses.map(\.kind) == run.kinds && uses.allSatisfy { $0.brick == fact }, "\(run)")
+        }
+    }
+
+    /// Nirux types a parent agent's words with no mark of its own.
+    func testWhatAnAgentTellsATaskIsNotTheUsers() throws {
+        let fact = try kept()
+        recheck(at: Date().timeIntervalSince1970)
+        let told = MissionEvent(
+            id: "e", missionID: "m", childWorkspaceID: "w1", childAgentUUID: "uuid-1", kind: .instruction,
+            message: "Order them:\r\nthe filters are K120/30 B7 ", timestamp: 1
+        )
+        let mission = Mission(
+            id: "m", parentWorkspaceID: "lead", parentAgentUUID: "l", childWorkspaceID: "w1", childAgentUUID: "uuid-1", childAgentKind: "claude",
+            branch: "b", status: .active, createdAt: 0, updatedAt: 0, events: [told]
+        )
+        try JSONEncoder().encode([mission]).write(to: MissionStore.fileURL(in: state))
+        for (prompt, bricks) in [("Order them:\nthe filters are K120/30 B7", []), ("The filters are K120/30 B7", [fact])] {
+            _ = try receive(["hook_event_name": "UserPromptSubmit", "session_id": "s1", "prompt": prompt, "cwd": repo.path])
+            XCTAssertEqual(KnowledgeUse.load(in: store).map(\.brick), bricks, prompt)
+        }
+    }
+
+    /// Codex tells of the turns of its subagents and of `codex exec` too:
+    /// what those are told, an agent wrote.
+    func testOnlyTheUsersCodexThreadSaysAFactAgain() throws {
+        let fact = try kept()
+        recheck(at: Date().timeIntervalSince1970)
+        let sessions = root.appendingPathComponent("codex-home/sessions/2026/12/26")
+        try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+        func says(from source: Any?) throws -> [KnowledgeUse.Kind] {
+            let thread = UUID().uuidString.lowercased()
+            if let source {
+                let meta: [String: Any] = ["type": "session_meta", "payload": ["id": thread, "cwd": repo.path, "source": source]]
+                try JSONSerialization.data(withJSONObject: meta).write(to: sessions.appendingPathComponent("rollout-2026-12-26T09-30-00-\(thread).jsonl"))
+            }
+            let before = KnowledgeUse.load(in: store).count
+            XCTAssertNil(try receive(
+                ["type": "agent-turn-complete", "thread-id": thread, "input-messages": ["I told you: the filters are K120/30 B7"]],
+                from: ["codex"], environment: ["CODEX_HOME": root.appendingPathComponent("codex-home").path]
+            ))
+            let since = KnowledgeUse.load(in: store).dropFirst(before)
+            XCTAssertTrue(since.allSatisfy { $0.brick == fact && $0.agent == "codex" })
+            return since.map(\.kind)
+        }
+        XCTAssertEqual(try says(from: "cli"), [.repeated])
+        for other in [["subagent": "review"], "exec", nil] as [Any?] { XCTAssertEqual(try says(from: other), [], "\(String(describing: other))") }
     }
 }
 

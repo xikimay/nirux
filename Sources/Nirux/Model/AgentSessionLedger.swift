@@ -135,10 +135,16 @@ final class AgentSessionLedger {
     /// in `spaceID` as its agent resumes. A session the history has
     /// already keeps its record.
     func importSession(_ record: AgentSessionRecord, spaceID: String) {
+        guard session(agent: record.agent, sessionID: record.sessionID) == nil else { return }
+        noteReopened(record, spaceID: spaceID)
+    }
+
+    /// A session Nirux reopened itself: `record` takes the place of what the history had.
+    func noteReopened(_ record: AgentSessionRecord, spaceID: String) {
         loadIfNeeded()
         let key = record.key
-        guard locate(key) == nil, !spaces.values.contains(where: { $0.foreignLines[key] != nil }), prepareSpace(spaceID)
-        else { return }
+        guard !spaces.values.contains(where: { $0.foreignLines[key] != nil }), prepareSpace(spaceID) else { return }
+        if let existing = locate(key), existing.spaceID != spaceID { spaces[existing.spaceID]?.records[key] = nil }
         store(record, in: spaceID)
     }
 

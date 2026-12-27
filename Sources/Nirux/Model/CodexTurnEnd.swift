@@ -16,8 +16,7 @@ struct CodexTurnEnd: Equatable {
     static func last(inRolloutAt path: String) -> CodexTurnEnd? {
         guard let tail = TranscriptLastMessage.tail(of: path, bytes: tailBytes) else { return nil }
         for line in tail.data.split(separator: UInt8(ascii: "\n")).reversed() {
-            guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any], object["type"] as? String == "event_msg",
-                  let payload = object["payload"] as? [String: Any], let event = payload["type"] as? String else { continue }
+            guard let (object, payload, event) = Self.event(in: line) else { continue }
             if starts.contains(event) { return nil }
             guard ends.contains(event) else { continue }
             let cause = (payload["error"] as? [String: Any])?["codex_error_info"] as? String
@@ -26,4 +25,32 @@ struct CodexTurnEnd: Equatable {
         }
         return nil
     }
+
+    /// A turn's start or end; nil for any other line.
+    static func boundary(in line: Data) -> (starts: Bool, at: TimeInterval)? {
+        guard let (object, _, event) = event(in: line), starts.contains(event) || ends.contains(event),
+              let at = (object["timestamp"] as? String).flatMap({ ISO8601Timestamp.parse($0) }) else { return nil }
+        return (starts.contains(event), at)
+    }
+
+    private static func event(in line: Data) -> (object: [String: Any], payload: [String: Any], name: String)? {
+        guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any], object["type"] as? String == "event_msg",
+              let payload = object["payload"] as? [String: Any], let name = payload["type"] as? String else { return nil }
+        return (object, payload, name)
+    }
+
+    /// What became of the turn that ran where the reads start.
+    struct Parser: TranscriptLineParser {
+        /// Nil while it runs.
+        private(set) var wasStopped: Bool?
+        private(set) var startedAgain = false
+
+        mutating func consume(line: Data) {
+            guard let name = CodexTurnEnd.event(in: line)?.name else { return }
+            if wasStopped == nil, CodexTurnEnd.ends.contains(name) { wasStopped = name == "turn_aborted" }
+            if wasStopped != nil, CodexTurnEnd.starts.contains(name) { startedAgain = true }
+        }
+    }
 }
+
+typealias CodexTurnReader = TranscriptLineReader<CodexTurnEnd.Parser>

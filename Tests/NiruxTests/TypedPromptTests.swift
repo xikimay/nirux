@@ -46,5 +46,6 @@ final class TypedPromptTests: XCTestCase {
         let framed = TypedPromptSanitizer.terminalInput(for: input)
         XCTAssertEqual(framed, "\u{1B}[200~explain[31m this\ncarefully\u{1B}[201~\r")
         XCTAssertNil(TypedPromptSanitizer.terminalInput(for: "\u{1B}\u{0}"))
+        XCTAssertEqual(TypedPromptSanitizer.sanitize("call \u{202A}06 12\u{202C} \u{2066}now\u{2069}\u{200F}"), "call 06 12 now", "direction marks")
     }
 }

@@ -74,7 +74,7 @@ final class OnboardingChecklistView: NSView {
         let title = label(
             "GETTING STARTED",
             font: Theme.Font.label,
-            color: NSColor.white.withAlphaComponent(0.55)
+            color: Theme.SidebarColor.textTertiary
         )
         title.frame = NSRect(
             x: Metrics.insetX, y: Metrics.insetY + 2,
@@ -114,7 +114,7 @@ final class OnboardingChecklistView: NSView {
             let detailLabel = wrappingLabel(
                 detail,
                 font: Theme.Font.caption,
-                color: NSColor.white.withAlphaComponent(0.50),
+                color: Theme.SidebarColor.textTertiary,
                 width: textWidth
             )
             detailLabel.frame.origin = NSPoint(x: textX, y: currentY + Metrics.titleDetailGap)

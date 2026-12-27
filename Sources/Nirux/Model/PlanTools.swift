@@ -6,9 +6,8 @@ enum PlanTools {
     static let readPlan = "read_plan"
     static let addToPlan = "add_to_plan"
     static let checkPlanLine = "check_plan_line"
-    static let sortProposals = "sort_proposals"
     static let taskSteps = "task_steps"
-    static let leadNames = [readPlan, addToPlan, checkPlanLine, sortProposals]
+    static let leadNames = [readPlan, addToPlan, checkPlanLine]
     static let taskNames = [taskSteps]
     static let names = leadNames + taskNames
 
@@ -18,10 +17,11 @@ enum PlanTools {
                 readPlan, title: "Read the day plan",
                 description: """
                     The space's day plan as Nirux keeps it: features, to-dos for the user, your own lines, sessions \
-                    (planned, or a task's) with their steps, each with its id, then what you proposed that the user \
-                    hasn't taken, yesterday's completed lines and recent history. Read it after a restart or a /clear rather than rebuilding the plan. When the user \
+                    (planned, or a task's) with their steps, each with its id, then yesterday's completed lines and \
+                    recent history. Read it after a restart or a /clear rather than rebuilding the plan. When the user \
                     plans the day with you, read it, go round the running tasks and what your connectors reach \
-                    (GitHub, Linear, Slack, mail, Figma), then propose each thing to do with add_to_plan, in its feature.
+                    (GitHub, Linear, Slack, mail, Figma), then propose each thing to do in your reply, by feature, with \
+                    its link and why. What they say yes to goes in with add_to_plan.
                     """,
                 properties: [:], required: [], readOnly: true
             ),
@@ -29,9 +29,8 @@ enum PlanTools {
                 addToPlan, title: "Add to the day plan",
                 description: """
                     Add a line at the end of its place in the day plan the user sees, as you plan the day together. \
-                    Nothing moves or goes by itself: only the user reorders or removes lines. With propose, it waits \
-                    in the morning triage for the user to take or drop: use that for what you read in GitHub, Linear, \
-                    Slack, mail or Figma, with source, url and why.
+                    Nothing moves or goes by itself: only the user reorders or removes lines. What you read in GitHub, \
+                    Linear, Slack, mail or Figma goes in once they say yes, with source, url and why.
                     """,
                 properties: [
                     "kind": ["type": "string", "enum": ["todo", "lead", "session", "step"], "description": """
@@ -49,8 +48,7 @@ enum PlanTools {
                     "detail": ["type": "string", "description": "What a planned session will do, as you would tell its agent."],
                     "source": ["type": "string", "description": "Where you read it: GitHub, Linear, Slack, Mail, Figma."],
                     "url": ["type": "string", "description": "A link to it, http or https."],
-                    "why": ["type": "string", "description": "Why it belongs on the plan, in a few words."],
-                    "propose": ["type": "boolean", "description": "true: the user takes or drops it in the triage."]
+                    "why": ["type": "string", "description": "Why it belongs on the plan, in a few words."]
                 ],
                 required: ["kind"]
             ),
@@ -66,19 +64,6 @@ enum PlanTools {
                     "done": ["type": "boolean", "description": "false unchecks it. Defaults to true."]
                 ],
                 required: ["line"]
-            ),
-            LeadTools.definition(
-                sortProposals, title: "Take or drop proposals",
-                description: """
-                    Take or drop what you proposed, on the user's word only ("all but Figma"), as they would in the \
-                    island: a line taken goes at the end of its place. A planned session taken whose line is checked \
-                    starts by itself, as the answer says; start another with start_task's plan_line.
-                    """,
-                properties: [
-                    "take": ["type": "array", "items": ["type": "string"], "description": "The ids of the proposals to add, as read_plan shows them."],
-                    "drop": ["type": "array", "items": ["type": "string"], "description": "The ids of the proposals to drop."]
-                ],
-                required: []
             )
         ]
     }

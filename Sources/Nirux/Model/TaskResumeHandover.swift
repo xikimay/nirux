@@ -44,11 +44,12 @@ enum TaskResumeHandover {
     /// Only the sentences that hold one go: the rest of a request still says
     /// what to do.
     static func withholdingSecrets(_ text: String) -> String {
-        guard HistorySearch.holdsSecret(text) else { return text }
+        guard HistorySearch.holdsOrAssignsSecret(text) else { return text }
         let sentences = text.replacingOccurrences(of: #"(?<=[.!?;])\s+"#, with: "\n", options: .regularExpression)
         let kept = TranscriptLastMessage.withholdingSecrets(sentences).text
-        // One cut in two by the split shows once the lines are joined again.
-        let joined = kept.replacingOccurrences(of: "\n", with: " ")
+        // One cut in two by the split shows once the lines are joined again:
+        // close ones only, a blank line or an indent starts a block of its own.
+        let joined = kept.replacingOccurrences(of: #"(?<!\s)\s{1,3}(?!\s)"#, with: " ", options: .regularExpression)
         return HistorySearch.holdsSecret(joined) ? "[withheld: it looks like a secret]" : kept
     }
 }

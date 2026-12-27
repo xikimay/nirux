@@ -59,8 +59,8 @@ and moves:
 
 - **Interface:** four tiles, Opaque, Tinted, Glass and Clear, as macOS's own
   Appearance pane shows Light and Dark. Each is a miniature drawn in code: the
-  sidebar and the bar at the level's tint over an invented desktop, a column
-  of work solid. One line says what the level picked shows. VoiceOver reads
+  sidebar and the bar as the level draws them, over an invented desktop, a
+  column of work solid. One line says what the level picked shows. VoiceOver reads
   a radio group; with Full Keyboard Access, ← and → pick. A pick applies at
   once and is saved (`settings.interfaceTransparency`, a raw string a newer
   build's level survives). While Reduce transparency or Increase contrast is
@@ -86,11 +86,14 @@ and moves:
 included (a full-size content view); the shell sits below the toolbar.
 Above Opaque, one behind-window frost (`NSVisualEffectView`) tinted with the
 canvas at the level's chrome alpha lets the desktop through, and the window
-turns non-opaque; the canvas and the sidebar let that frost show. The chrome
+turns non-opaque; the canvas and the sidebar let that frost show. The open
+sidebar's rows lie on a veil of canvas that leaves them the same share of the
+frost at every level (`SidebarColor.frostShare`, 38 %, which is Tinted's own:
+no veil there), so that small text keeps a contrast of 4.5 over a white
+desktop (`SidebarContrastTests` reads it from the pixels). The chrome
 lies on it: macOS 26's glass (kept until the user's look and the bench; else
 tint and rim as on 14 and 15), or on macOS 14 and 15 only its rim, so that
-one level reads the same on the bar, the rail and the open sidebar, and
-nothing blurs twice. The window and its glass draw the level through one
+one level reads the same on the bar and the rail, and nothing blurs twice. The window and its glass draw the level through one
 resolver (the shell's). What floats in a window of its own (the
 inbox, a callout, ⌘P) keeps its frost and its thick tint, and its window
 casts the shadow. Every column is opaque under its content (the canvas's
@@ -128,8 +131,9 @@ the window's edge.
 ## Button
 
 `NiruxButton` is the one button: a capsule, 24 or 20 pt, primary (a light
-slab for the one action a view is for), secondary, quiet, danger, and glass
-(macOS 26's own glass bezel; the secondary look on 14 and 15). It is never
+slab for the one action a view is for), secondary, quiet, danger, floating
+(an opaque one, over rows that scroll), and glass (macOS 26's own glass
+bezel; the secondary look on 14 and 15). It is never
 amber. A click leaves the keyboard where it was unless the button is created
 `focusable` (a sheet's, Settings' buttons). For the rows (3.4): the sidebar's
 drawn Allow / Deny / Yes / No take their colours from `NiruxButton.look` and
@@ -140,21 +144,27 @@ do.
 
 ## Rows on glass
 
-The unfolded sidebar (3.4) keeps November's readable rows, their lines and
-their motions (the working line, the turn's check, the ready check, the
-merge sweep, the birth), and changes what frames them:
+The unfolded sidebar (3.4) keeps the rows' motions (the turn's check, the
+ready check, the merge sweep, the birth) and changes what frames them. Since
+2026-12-25 a row is a title and one sentence
+([spaces.md](spaces.md#interface)):
 
+- **Header (`SidebarHeader`):** the space's name and the amber count of
+  requests stay over the list, behind quiet `NiruxButton`s, and a thin line
+  shows once rows are scrolled past. The count opens its requests over the
+  rows and moves none. The way back to the open row is a floating button on
+  the list, shown while less than one row of it is in sight.
 - **State icons:** each row's mark is its `StateIcon` at 14 pt, centred where
   the dot was, so the text doesn't move; a wait's reason comes from the
   column the row opens on, as on the rail. Checks that run show an arc that
   turns at the family's size while rows may move, and the family's dashed
   ring (`StateIcon`'s waiting icon) while they may not: Reduce motion, a
   window out of sight, an archived task. The catch-up card shows the same
-  icons. The Lead keeps its sparkle; its state is a 12 pt icon at the end of
-  its line.
-- **Selection:** the selected row lies on a pane of glass: a white fill at
-  10 %, a 1 pt rim (`line`) and the light on its top edge (`lineStrong`),
-  at every level, Opaque included.
+  icons. At rest the mark is a small grey dot, on the rail too. The Lead keeps
+  its sparkle: its sentence says its state.
+- **Grounds:** light, the row on screen (a white fill at 10 %, 6 % over
+  amber); amber, the row waits for the user. No rim, no shine, at every
+  level.
 - **Buttons:** the rows' drawn Allow / Deny / Yes / No / Dismiss take
   `NiruxButton.look`'s colours and its small size, in a capsule.
 - **Navigator rows (3.4b):** the sidebar navigates the main area, as Linear,
@@ -278,7 +288,7 @@ sign too, at most 15 frames a second (the sidebar's old dots' cap), and only
 while the interface may move; a new task's ⌘N sheet folds onto its icon,
 which opens with a spring as it lands while the icons under it give way (not
 in a list that scrolls), as its row does unfolded. The rows' other moments (a
-turn end's check and the working line of M5, the merge's sweep of M10) stay
+turn end's check of M5, the merge's sweep of M10) stay
 the unfolded rows', as with the rail of initials; the icon shows the state
 they end on (a grey check, a violet merged disc).
 

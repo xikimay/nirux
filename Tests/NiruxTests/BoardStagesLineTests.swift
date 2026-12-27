@@ -315,7 +315,7 @@ final class BoardStagesLineTests: XCTestCase {
             (facts(red, activity: .needsYou(" swift test \\\n  --filter Board ")), .needsYou,
              "Reply · swift test \\ --filter Board", "the user before a red check, on one line"),
             (facts(pullRequest(merged: true), activity: .needsYou("", action: .inspect)), .needsYou, "Check terminal", "amber is never hidden, even once merged"),
-            (facts(red, activity: .failed("Stopped on an API error")), .failed, "Stopped on an API error", "an agent that stopped"),
+            (facts(red, activity: .failed("Stopped · API error")), .failed, "Stopped · API error", "an agent that stopped"),
             (facts(pullRequest(), activity: .failed(" ")), .failed, "Stopped", "whatever it said"),
             (with(facts(red, activity: .working(since: nil))) { $0.statusLine = "Waits for the go-ahead"; $0.blocker = "upstream" },
              .working, "Agent working · Checks failed", "work goes on, and the last turn's line is about the turn before"),

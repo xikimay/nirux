@@ -39,10 +39,10 @@ final class ThemeGuardTests: XCTestCase {
     /// state's dot (`WorkspaceProfile.palette`; hex strings, not seen here).
     static let amberFiles: Set<String> = [
         "Views/AgentCharacterView.swift", "Views/BoardStagesLineView.swift", "Views/BoardStagesMergedView.swift", "Views/CloudTaskOverlay.swift", "Views/ColumnHeaderView.swift",
-        "Views/CountBadge.swift", "Views/IconRail.swift", "Views/ProductRegisterView+Evidence.swift", "Views/SidebarApprovalBlockRenderer.swift",
+        "Views/CountBadge.swift", "Views/IconRail.swift", "Views/ProductRegisterView+Evidence.swift",
         "Views/SidebarCardLayout.swift", "Views/SidebarCatchUp.swift", "Views/SidebarFeatureDots.swift", "Views/SidebarPlanRowRenderer.swift",
-        "Views/SidebarRenderer.swift",
-        "Views/SidebarView+Rendering.swift", "Views/SidebarWorkspaceCardRenderer.swift", "Views/StateIcon.swift",
+        "Views/SidebarHeader.swift", "Views/SidebarRenderer.swift",
+        "Views/SidebarWorkspaceCardRenderer.swift", "Views/StateIcon.swift",
         "Views/WaitingTaskView.swift"
     ]
 

@@ -115,11 +115,13 @@ struct SessionPullRequests {
     }
 
     struct Task {
+        let reference: String
         let title: String
         let sessions: [String]
         let pulls: [Reading]
 
         init(_ task: ProductTask) {
+            reference = task.reference
             title = "\(task.reference) · \(task.brief.title)"
             sessions = task.sessions.map(\.id)
             var dates: [String: Date] = [:]
@@ -151,36 +153,63 @@ struct SessionPullRequests {
 
     struct Summary: Hashable {
         let count: Int
-        let repository: String
-        let number: Int
-        let status: Status
-        let cached: Bool
+        let references: [String]
+        struct Issue: Hashable {
+            let reference: String?
+            let status: Status
+            let cached: Bool
+
+            var label: String { (cached ? "Last known · " : "") + status.label }
+        }
+
+        let taskIssues: [Issue]
+        let currentIssue: Issue?
+        let otherIssue: Issue?
+
+        /// "P-22, 2 PRs, Other PR · Conflict".
+        var detail: String {
+            let issues = [currentIssue.map { "Current PR · " + $0.label }, otherIssue.map { "Other PR · " + $0.label }]
+            return (references + [countText] + issues.compactMap(\.self)).joined(separator: ", ")
+        }
+
+        var countText: String { count == 1 ? "1 PR" : "\(count) PRs" }
     }
 
     struct Group {
+        let reference: String?
         let title: String
         let pulls: [Reading]
     }
 
     let groups: [Group]
+    let references: [String]
     let count: Int
     let current: Key?
     let linked: Set<Key>
     let observed: Set<Key>
 
     func summary(at date: Date) -> Summary? {
-        guard let first = groups.first?.pulls.first, count > 1 || current == nil else { return nil }
-        let repo = first.key.repository
-        let ambiguous = groups.contains { group in
-            group.pulls.contains { $0.key.repository.name == repo.name && $0.key.repository != repo }
+        guard !references.isEmpty || count > (current == nil ? 0 : 1) else { return nil }
+        func issue(_ group: Group, _ reading: Reading) -> Summary.Issue {
+            .init(reference: group.reference, status: reading.status, cached: reading.isCached(at: date))
         }
-        return Summary(count: count, repository: ambiguous ? first.key.repositoryName : repo.name, number: first.key.number,
-                       status: first.status, cached: !first.status.isFinal && first.isCached(at: date))
+        let tasks = groups.compactMap { group -> Summary.Issue? in
+            guard group.reference != nil, let first = group.pulls.first, first.status.needsAttention else { return nil }
+            return issue(group, first)
+        }
+        let owner = groups.lazy.compactMap { group in
+            group.pulls.first { $0.key == current && $0.status.needsAttention }.map { issue(group, $0) }
+        }.first
+        let separate = groups.first { $0.reference == nil }.flatMap { group in
+            group.pulls.first { $0.key != current && $0.status.needsAttention }.map { issue(group, $0) }
+        }
+        return Summary(count: count, references: references, taskIssues: tasks, currentIssue: owner, otherIssue: separate)
     }
 
-    init(session: String, tasks: [Task], history: [String: [AgentSessionRecord.PullRequest]],
+    /// A Product list has no checkout and includes every session of its task.
+    init(session: String?, tasks: [Task], history: [String: [AgentSessionRecord.PullRequest]],
          saved: [Observation], live: [String: Reading]) {
-        current = live[session]?.key
+        current = session.flatMap { live[$0]?.key }
         linked = Set(saved.filter(\.linked).compactMap { Key($0.url) })
         var readings: [Key: Reading] = [:]
         func include(_ new: Reading) {
@@ -208,7 +237,7 @@ struct SessionPullRequests {
             if let reading = live[id] { keys.insert(reading.key); include(reading) }
             return keys
         }
-        var own = addSession(session)
+        var own = session.map(addSession) ?? []
         for record in saved {
             guard let key = Key(record.url) else { continue }
             own.insert(key)
@@ -217,19 +246,21 @@ struct SessionPullRequests {
         }
         observed = own
         var remaining = own
-        var sections: [(String, Set<Key>)] = []
-        for task in tasks where task.sessions.contains(session) {
+        var sections: [(String?, String, Set<Key>)] = []
+        let attached = session.map { id in tasks.filter { $0.sessions.contains(id) } } ?? tasks
+        references = attached.map(\.reference)
+        for task in attached {
             var keys = Set(task.pulls.map(\.key))
             task.pulls.forEach(include)
             for sibling in task.sessions where sibling != session { keys.formUnion(addSession(sibling)) }
-            sections.append((task.title, keys))
+            sections.append((task.reference, task.title, keys))
             remaining.subtract(keys)
         }
-        sections.append(("This session", remaining))
+        sections.append((nil, "This session", remaining))
         count = readings.count
-        groups = sections.compactMap { title, keys -> Group? in
+        groups = sections.compactMap { reference, title, keys -> Group? in
             let pulls = keys.compactMap { readings[$0] }.sorted { $0.precedes($1) }
-            return pulls.isEmpty ? nil : Group(title: title, pulls: pulls)
+            return pulls.isEmpty ? nil : Group(reference: reference, title: title, pulls: pulls)
         }.sorted { $0.pulls[0].precedes($1.pulls[0]) }
     }
 }

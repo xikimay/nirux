@@ -232,7 +232,7 @@ final class CloudSnapshotTests: XCTestCase {
     func testTheServerClonesOriginOverHTTPS() throws {
         try git(["remote", "set-url", "origin", "git@github.com:acme/web.git"], at: work)
         XCTAssertEqual(try CloudSnapshot.originURL(in: work), "https://github.com/acme/web.git")
-        try git(["remote", "set-url", "origin", "https://me:t0ken@git.example.com/acme/web.git"], at: work)
+        try git(["remote", "set-url", "origin", "https://me:t0ken@git.example.com/acme/web.git?private_token=t0ken#t0ken"], at: work)
         XCTAssertEqual(try CloudSnapshot.originURL(in: work), "https://git.example.com/acme/web.git")
         try git(["remote", "set-url", "origin", "https://github.com/acme/web.git"], at: work)
         try git(["config", "url.\(root)/origin.git.insteadOf", "https://github.com/acme/web.git"], at: work)
@@ -375,7 +375,7 @@ final class CloudSnapshotTests: XCTestCase {
         let returned = try CloudSnapshot.returnedRepository(URL(fileURLWithPath: stage), taken: taken, sessionID: "secret", in: work)
         for retry in [false, true] {
             XCTAssertThrowsError(try CloudSnapshot.applyReturn(head: returned.head, tree: returned.tree, taken: taken, in: work, retry: retry)) {
-                XCTAssertEqual($0 as? CloudSnapshot.Failure, CloudSnapshot.changedHere)
+                XCTAssertEqual($0.localizedDescription.hasPrefix("git ignores .env here"), true, $0.localizedDescription)
             }
         }
         XCTAssertEqual(try String(contentsOfFile: work + "/.env", encoding: .utf8), "TOKEN=here\n")

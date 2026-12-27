@@ -102,6 +102,7 @@ struct ReplyPhotoPicker: View {
                 .controlSize(.large)
             }
         }
+        .preference(key: ThreadCovered.self, value: showingPhotos || showingFiles)
         .photosPicker(
             isPresented: $showingPhotos, selection: $selection,
             maxSelectionCount: max(1, NiruxCloud.Picture.perMessage - photos.pictures.count),
@@ -246,6 +247,7 @@ struct ReplyPhoto: View {
                         .frame(maxWidth: 250, maxHeight: 240).clipShape(.rect(cornerRadius: 12))
                 }
                 .buttonStyle(.plain).accessibilityLabel("View photo")
+                .preference(key: ThreadCovered.self, value: expanded)
                 .sheet(isPresented: $expanded) {
                     NavigationStack {
                         Image(uiImage: image).resizable().scaledToFit()

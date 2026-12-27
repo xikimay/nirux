@@ -7,15 +7,21 @@ extension TaskList {
         let id = UUID()
     }
 
-    func readLeads() async throws -> [NiruxCloud.TaskSummary]? {
+    func fetchLeads() async throws -> [NiruxCloud.TaskSummary]? {
         guard let activation = notes.activation else { throw CancellationError() }
+        let check: @Sendable () async throws -> Void = { [weak self] in
+            guard await self?.notes.isActive(activation) == true else { throw CancellationError() }
+        }
+        let features = try await link.call(checking: check) { try await $0.capabilities() }
+        guard features.offersLeadConversations else { return nil }
+        return try await link.call(checking: check) {
+            try await $0.leads(includingAgy: features.offersLeadConversation(for: .agy))
+        }
+    }
+
+    func readLeads() async throws -> [NiruxCloud.TaskSummary]? {
         do {
-            let check: @Sendable () async throws -> Void = { [weak self] in
-                guard await self?.notes.isActive(activation) == true else { throw CancellationError() }
-            }
-            let features = try await link.call(checking: check) { try await $0.capabilities() }
-            guard features.offersLeadConversations else { return nil }
-            return try await link.call(checking: check) { try await $0.leads() }
+            return try await fetchLeads()
         } catch let failure as NiruxCloudClient.Failure where failure.saysThePhoneIsGone {
             throw failure
         } catch {

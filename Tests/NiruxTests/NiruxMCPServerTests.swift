@@ -130,9 +130,9 @@ final class NiruxMCPServerTests: XCTestCase {
         XCTAssertEqual(try payload(), withoutKey)
 
         try Data(#"{"team": false, \#(everything)}"#.utf8).write(to: store.fileURL)
-        XCTAssertEqual(result(try send(initialize, context: task))?["instructions"] as? String, NiruxMCPServer.instructions)
+        XCTAssertEqual(result(try send(initialize, context: task))?["instructions"] as? String, NiruxMCPServer.instructions + " " + KeepFactTool.instructions)
         let tools = try XCTUnwrap(result(try send(list, context: task))?["tools"] as? [[String: Any]])
-        XCTAssertEqual(tools.map { $0["name"] as? String }, [HistorySearchTool.name, MemorySearchTool.name, FlagKnowledgeTool.name, CIStatusTool.name])
+        XCTAssertEqual(tools.map { $0["name"] as? String }, [HistorySearchTool.name, MemorySearchTool.name, FlagKnowledgeTool.name, CIStatusTool.name, KeepFactTool.name])
         func answer(_ name: String, _ arguments: [String: Any] = [:]) -> String? {
             let call: [String: Any] = ["jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": ["name": name, "arguments": arguments]]
             return ((try? result(send(call, context: task)))?["content"] as? [[String: String]])?.first?["text"]

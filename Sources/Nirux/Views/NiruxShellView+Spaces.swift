@@ -82,6 +82,7 @@ extension NiruxShellView {
         }
         guard workspaceStore.deleteProfile(id: profileID) else { return false }
         productSelections.removeValue(forKey: profileID)
+        knowledgeSelections.removeValue(forKey: profileID)
         projectStore.markDeleted(profileID)
         SpaceDefaultsStore.removeFiles(ofSpace: profileID)
         refreshAfterWorkspaceMutation(refocusing: refocusing)

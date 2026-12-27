@@ -284,7 +284,11 @@ extension NiruxShellView {
     /// message started is over; one after the question it took, still
     /// unanswered, tells its asker so.
     func agentTurnEnded(in task: WorkspaceState, column: ColumnState, at endedAt: TimeInterval, failed: Bool = false) {
-        if let turn = task.talkTurn, turn.agentUUID.map({ $0 == column.agentUUID }) ?? true, turn.startedAt < endedAt { task.talkTurn = nil }
+        if let turn = task.talkTurn, turn.agentUUID.map({ $0 == column.agentUUID }) ?? true, turn.startedAt < endedAt {
+            // Sent on, it could ask other agents, which a turn an agent's message started may not.
+            if failed, column.agentUUID.map({ isTalkTurn(of: task, agentUUID: $0) }) == true { column.pty?.leaveCutTurnToUser() }
+            task.talkTurn = nil
+        }
         guard let asker = asker(answeredBy: task), let question = asker.asking, let went = question.wentAt, went < endedAt,
               question.wentTo.map({ $0 == column.agentUUID }) ?? true else { return }
         endQuestion(of: asker, failed ? .turnFailed : .noAnswer)

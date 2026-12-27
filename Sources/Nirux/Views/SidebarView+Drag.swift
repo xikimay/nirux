@@ -135,7 +135,7 @@ extension SidebarView {
         // of the list in view: past its edge, the row goes to the last slot
         // the user sees, its ghost and the line stay in view. (Autoscroll
         // reveals the pointer's place at once; this holds if it stops short.)
-        let visible = contentScrollView.documentVisibleRect
+        let visible = visibleList
         let y = min(max(contentDocumentView.convert(event.locationInWindow, from: nil).y, visible.minY), visible.maxY)
         dragGhostView?.frame.origin.y = dragGhostOriginY + (y - start.y)
         return y
@@ -188,12 +188,11 @@ extension SidebarView {
         }
     }
 
-    /// A click on a row: the workspace, on the column that waits on the
-    /// user or broke when another row was selected (its chips only show
-    /// once it is), else on its focused column.
+    /// A click on a row: the workspace, on its `clickedColumn` when another
+    /// row was selected (its chips only show once it is).
     func clickRow(_ workspaceIndex: Int) {
         if let info = lastInfos.first(where: { $0.index == workspaceIndex }), !info.isActive,
-           let column = info.rowSummary.focusColumn {
+           let column = info.clickedColumn {
             onColumnClicked?(workspaceIndex, column)
         } else {
             onWorkspaceClicked?(workspaceIndex)
@@ -215,6 +214,7 @@ extension SidebarView {
         indicator.isHidden = true
         contentDocumentView.addSubview(indicator)
         dragInsertionView = indicator
+        followScroll()
 
         NSCursor.closedHand.set()
     }
@@ -324,5 +324,6 @@ extension SidebarView {
             )
         }
         if rebuildSkippedDuringDrag { rebuildContent() }
+        followScroll()
     }
 }

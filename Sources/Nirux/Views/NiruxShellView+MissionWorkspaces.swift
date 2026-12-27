@@ -283,6 +283,7 @@ extension NiruxShellView {
     /// in on their word.
     @discardableResult
     func typeMissionMessages(seenAtPrompt: UUID? = nil) -> TypedOnSight? {
+        typeAgainOnceOffersDrew()
         var onSight = typeLeadNotices(seenAtPrompt: seenAtPrompt)
         typeRuleDecisions()
         let handoffsEnabled = Self.currentMissionHandoffsEnabled()
@@ -324,9 +325,7 @@ extension NiruxShellView {
             if agent == .claude, leaveToHook(
                 delivery, in: recipient, foreground: pty.foregroundProcess(snapshot: snapshot), places: places, now: now, enabled: hooksOn,
                 text: {
-                    MissionStore.shared.pendingPromptDelivery(delivery).flatMap {
-                        MissionPromptText.hookText(for: $0, childTitle: childWorkspace?.title, parentTitle: parentWorkspace?.title)
-                    }
+                    MissionStore.shared.pendingPromptDelivery(delivery).flatMap { missionText(for: $0, byHook: true) }
                 }
             ) {
                 if recipient.id == seenAtPrompt, onSight == nil { onSight = .typed }
@@ -341,20 +340,17 @@ extension NiruxShellView {
             guard refusal == nil, !pty.isPasting, let delivery = MissionStore.shared.pendingPromptDelivery(delivery) else { continue }
             // A Lead's grouped results, in one prompt: one wake for them all.
             let together = results.together(with: delivery).enumerated().compactMap { index, item -> (MissionStore.AcceptedEvent, String)? in
-                let childTitle = workspaces.first { $0.id == item.mission.childWorkspaceID }?.title
                 // A joined result the hook has, or may have claimed, isn't typed again.
                 guard index == 0 || (!missionWaits.typing.contains(item.event.id) && missionWaits.handedToHooks[item.event.id] == nil
                           && !(agent == .claude && leaveToHook(
                               item, in: recipient, foreground: pty.foregroundProcess(snapshot: snapshot), places: places, now: now,
                               enabled: hooksOn,
                               text: {
-                                  MissionStore.shared.pendingPromptDelivery(item).flatMap {
-                                      MissionPromptText.hookText(for: $0, childTitle: childTitle, parentTitle: parentWorkspace?.title)
-                                  }
+                                  MissionStore.shared.pendingPromptDelivery(item).flatMap { missionText(for: $0, byHook: true) }
                               }
                           ))),
                       let item = MissionStore.shared.pendingPromptDelivery(item),
-                      let text = MissionPromptText.text(for: item, childTitle: childTitle, parentTitle: parentWorkspace?.title)
+                      let text = missionText(for: item, byHook: false)
                 else { return nil }
                 return (item, text)
             }
@@ -443,6 +439,20 @@ extension NiruxShellView {
         }
     }
 
+    /// Another pass, for the prompts this one leaves alone as their turn just
+    /// ended (`PtySession.offerMayDraw`).
+    private func typeAgainOnceOffersDrew() {
+        let now = Date().timeIntervalSince1970
+        let wait = workspaces.flatMap(\.columns).compactMap { $0.pty?.offerMayDraw(for: now) }.max() ?? 0
+        guard wait > 0, !missionWaits.offerPassSoon else { return }
+        missionWaits.offerPassSoon = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+            self?.missionWaits.offerPassSoon = false
+            self?.typeMissionMessages()
+            self?.checkAgentWakes()
+        }
+    }
+
     func typeMissionMessagesSoon() {
         guard !missionWaits.typingPassSoon else { return }
         missionWaits.typingPassSoon = true
@@ -463,7 +473,7 @@ extension NiruxShellView {
     ) {
         let id = delivery.event.id
         guard !missionWaits.typing.contains(id), let column = missionRecipient(of: delivery),
-              let text = MissionPromptText.text(for: delivery, childTitle: childTitle, parentTitle: parentTitle)
+              let text = missionText(for: delivery, byHook: false)
         else { return }
         let toParent = Self.goesToParent(delivery.event)
         let sender = toParent || delivery.event.answeredByUser == true ? nil : delivery.event.leadSender
@@ -531,6 +541,7 @@ extension NiruxShellView {
         else { return false }
         let columnID = column.id
         missionWaits.codexQueuing.insert(columnID)
+        pty.noteDelivered(message)
         let request = CodexQueue.Request(
             command: command, thread: thread, message: message, codexHome: ProcessSnapshot.environment(of: codex.instance.pid)["CODEX_HOME"]
         )
@@ -575,7 +586,7 @@ extension NiruxShellView {
         switch typed {
         case .left:
             break
-        case .sent, .inPrompt, .cut, .endedBeforeEnter:
+        case .sent, .inPrompt, .beforeOffer, .cut, .endedBeforeEnter:
             let recorded = typed != .sent && delivery.event.kind == .instruction
                 ? store.noteInstructions(heldNotice: [], expired: [id], at: Date().timeIntervalSince1970)
                 : store.markTyped(delivery, at: takenAt ?? (delivery.event.kind == .question ? timestamp : Date().timeIntervalSince1970))
@@ -601,6 +612,10 @@ extension NiruxShellView {
             user = "All of \(what) for “\(recipient)” is in its prompt, unsent: \(why). Press Enter there to send it."
             writer = "Your message to “\(recipient)” is in its prompt but wasn't sent: \(why). "
                 + "It waits there for someone to press Enter or clear it."
+        case .beforeOffer:
+            user = "All of \(what) for “\(recipient)” is in its prompt, unsent: Claude Code makes an offer there. Answer the offer, then press Enter to send it."
+            writer = "Your message to “\(recipient)” is in its prompt but wasn't sent: Claude Code makes an offer there, which Enter would accept. "
+                + "It waits there for someone to answer the offer, then press Enter or clear it."
         case .cut:
             user = "Only the start of \(what) for “\(recipient)” went into its prompt: it stopped taking it. Clear it there."
             writer = "Your message to “\(recipient)” was cut off: only its start reached its prompt, and Nirux won't type it again. "
@@ -622,6 +637,9 @@ extension NiruxShellView {
         case left
         /// All of it is in the prompt: Nirux didn't press Enter, for `why`.
         case inPrompt(why: String)
+        /// All of it is in the prompt, beside an offer of Claude Code's that
+        /// came up since and would take the Enter (`ClaudePromptScreen`).
+        case beforeOffer
         /// Only its start reached the prompt.
         case cut
         /// All of it went in, and its agent ended before Enter.
@@ -681,6 +699,7 @@ extension NiruxShellView {
         guard !snapshot.isEmpty else { return done(.inPrompt(why: "Nirux couldn't read the running processes")) }
         // Its agent ended after the paste, its exit maybe not read yet.
         if let process, !snapshot.contains(process) { return done(.endedBeforeEnter) }
+        guard !pty.showsClaudeOffer(of: pty.foregroundProcess(snapshot: snapshot)) else { return done(.beforeOffer) }
         // The paste's own keys are the last: anything since is someone's.
         guard pty.mayPressEnter(after: typedAt, for: process, snapshot: snapshot)
         else { return done(.inPrompt(why: "someone typed meanwhile or a dialog opened")) }

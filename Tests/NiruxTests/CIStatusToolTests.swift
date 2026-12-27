@@ -45,14 +45,16 @@ final class CIStatusToolTests: XCTestCase {
             var gh: [[String]] = []
             var sleeps: [TimeInterval] = []
             var clock: TimeInterval = 0
+            var latestEnd: TimeInterval = 0
         }
 
         private let state = OSAllocatedUnfairLock(initialState: State())
 
         /// How many times the pull request has been read, this one included.
-        func ask(_ arguments: [String], taking seconds: TimeInterval) -> Int {
+        func ask(_ call: GitHub.CLI.Call, taking seconds: TimeInterval) -> Int {
             state.withLock { state in
-                state.gh.append(arguments)
+                state.gh.append(call.arguments)
+                state.latestEnd = max(state.latestEnd, state.clock + call.timeout)
                 state.clock += seconds
                 return state.gh.filter { $0.first == "pr" }.count
             }
@@ -68,14 +70,19 @@ final class CIStatusToolTests: XCTestCase {
         var now: TimeInterval { state.withLock { $0.clock } }
         var gh: [[String]] { state.withLock { $0.gh } }
         var sleeps: [TimeInterval] { state.withLock { $0.sleeps } }
+        /// When the last of gh's reads would time out.
+        var latestEnd: TimeInterval { state.withLock { $0.latestEnd } }
     }
 
-    private func call(_ arguments: [String: Any], _ world: World, _ calls: Calls = Calls()) -> NiruxMCPServer.ToolResult {
+    private func call(
+        _ arguments: [String: Any], _ world: World, _ calls: Calls = Calls(), context: NiruxMCPServer.Context? = nil
+    ) -> NiruxMCPServer.ToolResult {
         let effects = CIStatusTool.Effects(
             gh: { call in
                 let arguments = call.arguments
                 let isPullRequest = arguments.first == "pr"
-                let reads = calls.ask(arguments, taking: isPullRequest ? 0 : world.runReadTime)
+                let reads = calls.ask(call, taking: isPullRequest ? 0 : world.runReadTime)
+                if arguments.contains("--log-failed"), world.runReadTime > call.timeout { return .failure(.noAnswer("too slow")) }
                 let run = arguments.count > 2 ? Int(arguments[2]) : nil
                 let answer: String?
                 if isPullRequest {
@@ -100,7 +107,7 @@ final class CIStatusToolTests: XCTestCase {
             pushed: { _, _ in world.pushed },
             sleep: { calls.sleep($0) }, now: { calls.now }
         )
-        let context = NiruxMCPServer.Context(
+        let context = context ?? NiruxMCPServer.Context(
             workingDirectory: "/nonexistent/repo", environment: [:], stateDirectory: URL(fileURLWithPath: "/nonexistent/state"),
             claudeProjects: URL(fileURLWithPath: "/nonexistent/projects")
         )
@@ -209,7 +216,7 @@ final class CIStatusToolTests: XCTestCase {
             Queued (no runner yet): Tests / riders
             Passed: Tests / lint
             Skipped or neutral: CodeQL
-            Pass wait (seconds) to wait for them.
+            Pass wait (seconds) to be told when they end.
             """)
         XCTAssertEqual(calls.gh, [
             ["pr", "list", "--head", Self.branch, "--state", "open", "--json", CIStatusTool.fields, "--limit", "100"],
@@ -242,6 +249,78 @@ final class CIStatusToolTests: XCTestCase {
             """)
     }
 
+    // MARK: - A wait Nirux takes over
+
+    /// The running app as the tool sees it: what it was asked, each request
+    /// answered "Noted." or refused, until the test ends.
+    private func startApp(refusing: Bool = false) throws -> (context: NiruxMCPServer.Context, asked: OSAllocatedUnfairLock<[LeadChannel.Request]>) {
+        let state = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-ci-status-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+        let asked = OSAllocatedUnfairLock(initialState: [LeadChannel.Request]())
+        let answerRequests: @Sendable () -> Void = {
+            while !Thread.current.isCancelled {
+                for request in LeadChannel.takeRequests(stateDirectory: state) {
+                    asked.withLock { $0.append(request) }
+                    LeadChannel.respond(.init(id: request.id, text: "Noted.", isError: refusing), stateDirectory: state)
+                }
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+        }
+        let app = Thread(block: answerRequests)
+        app.start()
+        addTeardownBlock {
+            app.cancel()
+            try? FileManager.default.removeItem(at: state)
+        }
+        var context = NiruxMCPServer.Context(
+            workingDirectory: "/nonexistent/repo",
+            environment: ["NIRUX_WORKSPACE_ID": "task", "NIRUX_AGENT_UUID": "agent-1", NiruxLaunchAuthorization.environmentKey: "launch"],
+            stateDirectory: state, claudeProjects: state
+        )
+        context.leadTimeout = 10
+        return (context, asked)
+    }
+
+    func testAWaitForPendingChecksIsNiruxsAndTheCallAnswersAtOnce() throws {
+        let app = try startApp()
+        let running = World(pullRequests: [Self.pullRequest([Self.check("core", run: 7, status: "IN_PROGRESS")])])
+        let calls = Calls()
+        XCTAssertEqual(call(["wait": 45], running, calls, context: app.context).text, """
+            PR #52 (open) at aaaaaaa: 1 running.
+            Noted.
+            Running: Tests / core
+            """)
+        XCTAssertEqual(calls.sleeps, [])
+        let request = try XCTUnwrap(app.asked.withLock { $0 }.first)
+        XCTAssertEqual(request.tool, CIStatusTool.name)
+        XCTAssertEqual(request.argumentObject as NSDictionary, [
+            "url": "\(Self.repository)/pull/52", "head": Self.head, "shownHead": Self.head, "branch": Self.branch
+        ])
+
+        // Just pushed: the checks to come are the pushed commit's.
+        var pushed = running
+        pushed.checkout = Self.checkout(head: Self.pushed)
+        pushed.ancestors = [Self.head]
+        pushed.pushed = Self.pushed
+        XCTAssertTrue(call(["wait": 45], pushed, context: app.context).text.contains("\nNoted.\n"))
+        let last = app.asked.withLock { $0 }.last?.argumentObject
+        XCTAssertEqual(last?["head"] as? String, Self.pushed)
+        XCTAssertEqual(last?["shownHead"] as? String, Self.head)
+
+        // Read once, and with nothing pending: nothing to take over.
+        _ = call([:], running, context: app.context)
+        _ = call(["wait": 45], World(pullRequests: [Self.pullRequest([Self.check("core", run: 7, conclusion: "SUCCESS")])]), context: app.context)
+        XCTAssertEqual(app.asked.withLock { $0 }.count, 2)
+    }
+
+    func testTheCallWaitsWhereNiruxCantTellTheAgent() throws {
+        let app = try startApp(refusing: true)
+        let calls = Calls()
+        let world = World(pullRequests: [Self.pullRequest([Self.check("core", run: 7, status: "IN_PROGRESS")])])
+        XCTAssertTrue(call(["wait": 45], world, calls, context: app.context).text.contains("Still pending after 45 s"))
+        XCTAssertEqual(calls.sleeps, [30, 15])
+    }
+
     // MARK: - A separate run that skipped every job
 
     private static let later = "2026-12-14T10:05:00Z"
@@ -260,7 +339,7 @@ final class CIStatusToolTests: XCTestCase {
             Self.check("test (selected)", run: 7, conclusion: "SUCCESS")
         ])
         let calls = Calls()
-        let result = call(["pull_request": 52, "wait": 600], World(pullRequests: [pullRequest]), calls)
+        let result = call(["pull_request": 52, "wait": CIStatusTool.maxWait], World(pullRequests: [pullRequest]), calls)
         XCTAssertEqual(result.text, """
             PR #52 (open) at aaaaaaa: 2 passed, 3 skipped.
             Passed: Tests / core (run 7), Tests / test (selected)
@@ -278,7 +357,7 @@ final class CIStatusToolTests: XCTestCase {
             PR #52 (open) at aaaaaaa: 1 running, 1 skipped.
             Running: Tests / core (run 7)
             Skipped or neutral: Tests / core (run 8, all reported jobs skipped)
-            Still pending after 45 s: call ci_status again with wait to keep waiting.
+            Still pending after 45 s, and Nirux can't tell you when they end: call ci_status again with wait to keep waiting.
             """)
         XCTAssertEqual(calls.sleeps, [30, 15])
         XCTAssertEqual(calls.gh.count, 3)
@@ -286,7 +365,7 @@ final class CIStatusToolTests: XCTestCase {
         let next = Self.pullRequest([Self.check("core", run: 9, conclusion: "SKIPPED")], head: Self.pushed)
         let moved = Calls()
         let world = World(pullRequests: [running, next], checkout: nil)
-        XCTAssertEqual(call(["pull_request": 52, "wait": 600], world, moved).text, """
+        XCTAssertEqual(call(["pull_request": 52, "wait": CIStatusTool.maxWait], world, moved).text, """
             PR #52 (open) at bbbbbbb: 1 skipped.
             Skipped or neutral: Tests / core
             """)
@@ -391,12 +470,12 @@ final class CIStatusToolTests: XCTestCase {
     /// a person's approval isn't waited for.
     func testAWaitEndsOnceNoCheckIsPending() {
         let calls = Calls()
-        let result = call(["wait": 600], World(pullRequests: [Self.running, Self.running, Self.passing]), calls)
+        let result = call(["wait": CIStatusTool.maxWait], World(pullRequests: [Self.running, Self.running, Self.passing]), calls)
         XCTAssertEqual(result.text, "PR #52 (open) at aaaaaaa: 1 passed.\nPassed: Tests / lint")
         XCTAssertEqual(calls.sleeps, [30, 30])
 
         let approval = Calls()
-        let waiting = call(["wait": 600], World(pullRequests: [Self.pullRequest([Self.check("deploy", run: 10, status: "WAITING")])]), approval)
+        let waiting = call(["wait": CIStatusTool.maxWait], World(pullRequests: [Self.pullRequest([Self.check("deploy", run: 10, status: "WAITING")])]), approval)
         XCTAssertEqual(waiting.text, "PR #52 (open) at aaaaaaa: 1 awaiting approval.\nWaiting for an approval: Tests / deploy")
         XCTAssertEqual(approval.sleeps, [])
     }
@@ -409,7 +488,7 @@ final class CIStatusToolTests: XCTestCase {
         XCTAssertEqual(result.text, """
             PR #52 (open) at aaaaaaa: 1 running.
             Running: Tests / lint
-            Still pending after 45 s: call ci_status again with wait to keep waiting.
+            Still pending after 45 s, and Nirux can't tell you when they end: call ci_status again with wait to keep waiting.
             """)
         XCTAssertEqual(calls.sleeps, [30, 15])
 
@@ -417,7 +496,7 @@ final class CIStatusToolTests: XCTestCase {
             PR #52 (open) at aaaaaaa: 1 running.
             Reading GitHub again failed (gh: Not Found (HTTP 404)): this is what it said 45 s ago.
             Running: Tests / lint
-            Still pending after 45 s: call ci_status again with wait to keep waiting.
+            Still pending after 45 s, and Nirux can't tell you when they end: call ci_status again with wait to keep waiting.
             """)
     }
 
@@ -432,13 +511,13 @@ final class CIStatusToolTests: XCTestCase {
         world.ancestors = [Self.head]
         world.pushed = Self.pushed
         let calls = Calls()
-        XCTAssertEqual(call(["wait": 600], world, calls).text, "PR #52 (open) at bbbbbbb: 1 passed.\nPassed: Tests / lint")
+        XCTAssertEqual(call(["wait": CIStatusTool.maxWait], world, calls).text, "PR #52 (open) at bbbbbbb: 1 passed.\nPassed: Tests / lint")
         XCTAssertEqual(calls.sleeps, [30, 30])
 
         world.pullRequests = [Self.passing]
         (world.ancestors, world.others) = ([], [Self.head])
         let notShown = Calls()
-        XCTAssertEqual(call(["wait": 600], world, notShown).text, """
+        XCTAssertEqual(call(["wait": CIStatusTool.maxWait], world, notShown).text, """
             PR #52 (open) at aaaaaaa: 1 passed.
             GitHub doesn't show your push of bbbbbbb on the pull request yet: these checks don't test it.
             Passed: Tests / lint
@@ -447,7 +526,7 @@ final class CIStatusToolTests: XCTestCase {
 
         (world.pushed, world.ancestors, world.others) = (Self.head, [Self.head], [])
         let unpushed = Calls()
-        XCTAssertEqual(call(["wait": 600], world, unpushed).text, """
+        XCTAssertEqual(call(["wait": CIStatusTool.maxWait], world, unpushed).text, """
             PR #52 (open) at aaaaaaa: 1 passed.
             Your checkout's HEAD bbbbbbb is past the pull request's head: push it.
             Passed: Tests / lint
@@ -456,7 +535,7 @@ final class CIStatusToolTests: XCTestCase {
 
         (world.pushed, world.ancestors) = (Self.pushed, [])
         let behind = Calls()
-        XCTAssertEqual(call(["wait": 600], world, behind).text, """
+        XCTAssertEqual(call(["wait": CIStatusTool.maxWait], world, behind).text, """
             PR #52 (open) at aaaaaaa: 1 passed.
             Your checkout's HEAD is bbbbbbb, not the pull request's head: these checks don't test it.
             Passed: Tests / lint
@@ -464,8 +543,27 @@ final class CIStatusToolTests: XCTestCase {
         XCTAssertEqual(behind.sleeps, [])
     }
 
-    /// Reads of failed runs start within `readTime` of the wait's end, so a
-    /// call ends within Codex's timeout.
+    /// Claude Code drops the answer of a call from a script after 600 s: a
+    /// whole wait that ends red still answers before, however slow GitHub is.
+    func testAWholeWaitAnswersBeforeClaudeCodesLimit() {
+        let polls = CIStatusTool.maxWait / Int(CIStatusTool.pollInterval)
+        var world = World(
+            pullRequests: Array(repeating: Self.running, count: polls)
+                + [Self.pullRequest([Self.check("test", run: 7, conclusion: "FAILURE")])],
+            runViews: [7: Self.runView([("test", "failure", "Run tests")])]
+        )
+        world.runReadTime = 26
+        let calls = Calls()
+        XCTAssertEqual(call(["wait": CIStatusTool.maxWait], world, calls).text, """
+            PR #52 (open) at aaaaaaa: 1 failed.
+            Failed:
+            - Tests / test: run 7, attempt 1
+                Its log couldn't be read: no time was left in this call, call ci_status again without wait
+            """)
+        XCTAssertLessThan(calls.latestEnd, 600)
+    }
+
+    /// Reads of failed runs start within `readTime` of the wait's end.
     func testReadsAfterTheWaitStopInTime() {
         var world = World(
             pullRequests: [Self.pullRequest([Self.check("test", run: 7, conclusion: "FAILURE"), Self.check("other", run: 8, conclusion: "FAILURE")])],
@@ -514,7 +612,7 @@ final class CIStatusToolTests: XCTestCase {
             Your checkout's HEAD bbbbbbb is past the pull request's head: push it.
             Passed: Tests / lint
             """)
-        for arguments: [String: Any] in [["wait": 601], ["wait": -1], ["wait": true], ["wait": 1.5], ["pull_request": 0], ["pull_request": "52"], ["since": 1]] {
+        for arguments: [String: Any] in [["wait": CIStatusTool.maxWait + 1], ["wait": -1], ["wait": true], ["wait": 1.5], ["pull_request": 0], ["pull_request": "52"], ["since": 1]] {
             let refused = call(arguments, world)
             XCTAssertTrue(refused.isError, "\(arguments)")
         }

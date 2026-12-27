@@ -267,7 +267,7 @@ extension BoardStages {
         /// An agent waits for the user: "a question", the command to allow;
         /// `reason`, its icon's glyph, as the row's.
         case needsYou(String, action: InputAction = .reply)
-        /// An agent stopped: "Stopped on an API error".
+        /// An agent stopped: "Stopped · API error".
         case failed(String)
         /// An agent asked the agent that started it, named here, and
         /// waits for its answer.

@@ -27,11 +27,15 @@ struct TaskView: View {
     @Binding var opening: Ringer.Opened?
     /// Whether this is the task on screen: a task twice in the stack opens a ring's wait once.
     @State private var visible = false
+    @State private var covered = false
+    @State private var unlocked = false
+    let frontmost: Bool
     @Environment(\.scenePhase) private var phase
 
     init(task: NiruxCloud.TaskSummary, list: TaskList, opening: Binding<Ringer.Opened?>,
-         question: NiruxCloud.Wait?, writes: Bool, origin: String?, browse: @escaping () -> Void) {
+         question: NiruxCloud.Wait?, writes: Bool, origin: String?, frontmost: Bool, browse: @escaping () -> Void) {
         self.origin = origin
+        self.frontmost = frontmost
         self.browse = browse
         self.task = task
         self.list = list
@@ -53,11 +57,12 @@ struct TaskView: View {
     private var leadReadOnly: Bool { task.requiresLeadAccess && list.destination(task.id) == nil }
 
     private var state: ThreadState {
-        ThreadState(
-            owner: task.owner, status: live.status ?? TaskList.status(task), waits: task.requiresLeadAccess
+        let status = live.status ?? TaskList.status(task)
+        return ThreadState(
+            owner: task.owner, status: status, waits: task.requiresLeadAccess
                 ? live.digest.current.filter { ($0 == live.digest.question && list.destination(task.id) != nil) || $0.answered } : live.digest.current,
             target: list.destination(task.id), selection: selection, dialogOnMac: live.hasTerminalDialog(in: list),
-            suggests: { list.suggests($0, in: task) }
+            isAway: list.isAway(task), closing: task.closing(live.digest, status: status), suggests: { list.suggests($0, in: task) }
         ) {
             list.isAnswered($0, in: task)
         }
@@ -71,10 +76,16 @@ struct TaskView: View {
         return waits.sorted { ($0 ?? "") < ($1 ?? "") }
     }
 
+    private var screenScope: ScreenFeed.Scope? {
+        guard visible, frontmost, unlocked, phase == .active, !covered, !navigation.searching, !showingDrafts,
+              reviewing == nil, live.trouble == nil, (live.status ?? TaskList.status(task)) == .working else { return nil }
+        return list.screenScope(for: task, visit: visit)
+    }
+
     private var conversation: some View {
         VStack(spacing: 0) {
             Divider()
-            ThreadView(task: task, list: list, live: live, state: state, navigation: navigation, visit: visit,
+            ThreadView(task: task, list: list, live: live, state: state, navigation: navigation, visit: visit, scope: screenScope,
                        recovered: openRecovered, review: reviewPermission)
                 .environment(\.allowsQuotes, state.available && !sending && editing == nil)
                 .onChange(of: navigation.citedPassage) {
@@ -92,6 +103,17 @@ struct TaskView: View {
             }
         }
         .onChange(of: selection, initial: true) { list.remember(selection, in: task.id) }
+        .modifier(BarMotion(shown: stopBar.map(\.state)))
+        .modifier(BarMotion(shown: moveBar.map(\.move)))
+        .onChange(of: Field(owner: task.owner, input: state.input)) { old, new in
+            guard old.owner != new.owner else { return }
+            let saved = list.notes.value
+            selection = old.input.kept(by: new.owner) { !saved.text(task.id, wait: $0).isEmpty || !saved.pictures(task.id, wait: $0).isEmpty }
+        }
+        .task(id: live.workSequence) { await readTurn() }
+        .task(id: live.moveSequence) {
+            if live.moveSequence != nil { await Task { await list.load() }.value }
+        }
         .navigationTitle(task.space?.name ?? task.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.visible, for: .navigationBar)
@@ -162,6 +184,24 @@ struct TaskView: View {
     private var session: some View {
         let activation = list.notes.activation
         return conversation
+            .onPreferenceChange(ThreadCovered.self) { covered = $0 }
+            .onChange(of: screenScope, initial: true) {
+                live.screen.watch(screenScope, task: task, list: list)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
+                unlocked = false
+                live.screen.stop()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+                unlocked = true
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+                unlocked = false
+                live.screen.stop()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                unlocked = UIApplication.shared.isProtectedDataAvailable
+            }
             .task(id: task.requiresLeadAccess && phase != .active ? nil : activation) {
                 guard current, !task.requiresLeadAccess || phase == .active else { return }
                 await live.follow(through: list, activation: activation)
@@ -171,6 +211,7 @@ struct TaskView: View {
             .onChange(of: opening) { review() }
             .onChange(of: visible) { review() }
             .onAppear {
+                unlocked = UIApplication.shared.isProtectedDataAvailable
                 visible = true
                 markRead()
             }
@@ -190,7 +231,10 @@ struct TaskView: View {
             }
             .sheet(item: $reviewing) { PermissionSheet(request: $0, list: list) }
             // Why: a task pushed over this one (a ring tapped) shows, not this one's sheet.
-            .onDisappear { (reviewing, confirmingStop, showingDrafts, visible) = (nil, false, false, false) }
+            .onDisappear {
+                live.screen.stop()
+                (reviewing, confirmingStop, showingDrafts, visible) = (nil, false, false, false)
+            }
             .confirmationDialog("Stop “\(task.title)”?", isPresented: $confirmingStop, titleVisibility: .visible) {
                 Button("Stop", role: .destructive) {
                     Task {
@@ -200,7 +244,7 @@ struct TaskView: View {
                     }
                 }
             } message: {
-                Text("Stops the agent now. You can message it later.")
+                Text(task.stopWarning)
             }
     }
 
@@ -328,11 +372,12 @@ struct TaskView: View {
         let submit = { send(state.input, draft: draft, photos: pictures, activation: activation) }
         let action: ThreadComposerAction
         if sending { action = .sending }
+        else if list.isMoving(task.id) { action = .held }
         else if case .direct(let address) = state.input, address.mode == .resume { action = .resumeAndSend(submit) }
         else { action = .send(submit) }
         return ThreadComposer(
             state: state, destination: [task.space?.name, task.title, task.role == nil ? task.agentName : nil].compactMap { $0 }.joined(separator: " · "),
-            leadReadOnly: leadReadOnly, navigation: navigation, notice: sending ? nil : notice,
+            leadReadOnly: leadReadOnly, navigation: navigation, notice: sending ? nil : notice, stop: stopBar, move: moveBar,
             note: problems.isEmpty ? nil : problems.joined(separator: "\n"),
             draft: draft, photos: pictures,
             choose: {
@@ -346,6 +391,30 @@ struct TaskView: View {
                 selection = state.input
             }
         }
+    }
+
+    /// The list is read every 10 s: until then it names no turn, or the one before.
+    private func readTurn() async {
+        guard live.workSequence != nil else { return }
+        // Why: a load cut short by the next status would also have cut the regular one.
+        await Task { await list.load() }.value
+        try? await Task.sleep(for: .seconds(2))
+        if !Task.isCancelled { await Task { await list.load() }.value }
+    }
+
+    private var moveBar: MoveBar? {
+        list.moveOffer(task).map { offer in
+            MoveBar(offer: offer, move: list.moves[task.id]) { machine in Task { await list.move(task, to: machine) } }
+        }
+    }
+
+    private var stopBar: StopBar? {
+        let status = live.status ?? TaskList.status(task)
+        let offer = list.stopOffer(task.id, status: status, history: live.history)
+        let stop = list.stopState(in: task.id, status: status, history: live.history)
+        guard offer != nil || stop != nil else { return nil }
+        return StopBar(agent: task.role == nil ? task.agentName : task.title, state: stop, answersHere: list.asksPermission(task),
+                       action: offer.map { offer in { _ = Task { await list.stopTurn(offer, in: task.id) } } })
     }
 
     private func send(_ input: ThreadState.Input, draft: Binding<String>, photos: Binding<ReplyPhotos>, activation: UUID?) {
@@ -406,6 +475,12 @@ struct TaskView: View {
         list.notes.clearSubmitted(failed, in: task.id)
         self.failed = nil
     }
+}
+
+/// Where the words being written go.
+private struct Field: Equatable {
+    let owner: NiruxCloud.Side
+    let input: ThreadState.Input
 }
 
 struct PermissionCard: View {

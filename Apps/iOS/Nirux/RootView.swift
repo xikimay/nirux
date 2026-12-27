@@ -5,6 +5,7 @@ import SwiftUI
 struct RootView: View {
     let phone: Phone
     let ringer: Ringer
+    @State private var approval = ""
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -26,6 +27,20 @@ struct RootView: View {
                     Button("Try Again", action: phone.reread)
                 }
             case .scanning: ScanView(phone: phone)
+            case .verifyScreen(let server):
+                PairingPage {
+                    Text("Link Live Text?").font(.title.bold())
+                    Text(server).font(.headline)
+                    Text("Only continue if you scanned the code on your Mac. Live text can include secrets. This replaces any previous live text link for this pairing.")
+                    Text("Enter the six digits shown on your Mac after you choose Allow.")
+                    TextField("Six digits", text: $approval)
+                        .keyboardType(.numberPad).textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 180).onDisappear { approval = "" }
+                } action: {
+                    Button("Link This Mac") { phone.confirmLiveScreen(approval) }
+                        .buttonStyle(.glassProminent).disabled(approval.count != 6)
+                    Button("Cancel", role: .cancel, action: phone.cancel)
+                }
             case .claiming: WaitView(title: "Pairing…", code: nil, cancel: phone.cancel)
             case .waiting(let code): WaitView(title: "Compare codes", code: code, cancel: phone.cancel)
             }
@@ -54,6 +69,7 @@ struct RootView: View {
         }
         .onChange(of: phase) {
             if phase == .active { phone.reread() }
+            else if case .verifyScreen = phone.stage { phone.cancel() }
             if phase == .background { for list in phone.lists.values { list.notes.finishSaving() } }
         }
         .onChange(of: phone.stage == .ready ? ringer.tapped : nil, initial: true) { _, tap in

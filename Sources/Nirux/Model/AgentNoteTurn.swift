@@ -10,7 +10,8 @@ enum AgentNoteTurn {
     case running(sessionID: String, context: AgentNoteSource.Context, at: TimeInterval)
 
     init(_ prompt: String, context: AgentNoteSource.Context, at time: TimeInterval, delivery: Delivery) {
-        self = .expected(digest: CodexLaunch.promptDigest(prompt), context: context, at: time, delivery: delivery)
+        let typed = if case .typed = delivery { TypedPromptSanitizer.sanitize(prompt) } else { String?.none }
+        self = .expected(digest: CodexLaunch.promptDigest(typed ?? prompt), context: context, at: time, delivery: delivery)
     }
 
     func after(_ event: AgentHookEvent, process: ProcessInstance, inputAt: TimeInterval) -> Self? {

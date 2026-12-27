@@ -392,7 +392,7 @@ final class SettingsWindowTests: XCTestCase {
             try click(app.settingsTriageCIFailuresCheckbox)
             XCTAssertTrue(shell.ciTriageCenter.isEnabled)
             XCTAssertEqual(prepared, 1)
-            // Hook receivers are told while either option needs the agent's account.
+            // Hook receivers tell the agent's account whatever the options.
             let me = try XCTUnwrap(ProcessInstance.running(pid: getpid()))
             let marker = TurnEndMarker.directory.appendingPathComponent("\(me.pid)-\(Int(me.startedAt)).json")
             func readsFinalMessages() throws -> Bool? {
@@ -404,7 +404,7 @@ final class SettingsWindowTests: XCTestCase {
             try click(app.settingsTurnStatusCheckbox)
             XCTAssertEqual(try readsFinalMessages(), false, "the triage alone")
             try click(app.settingsTriageCIFailuresCheckbox)
-            XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path), "none")
+            XCTAssertEqual(try readsFinalMessages(), false, "none")
             try click(app.settingsTurnStatusCheckbox)
             XCTAssertEqual(try readsFinalMessages(), true)
             try click(app.settingsTurnStatusCheckbox)

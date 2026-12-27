@@ -434,40 +434,25 @@ final class TurnStatusLineTests: XCTestCase {
         XCTAssertFalse(try JSONDecoder().decode(PersistedSettings.self, from: JSONEncoder().encode(settings)).showTurnStatus)
     }
 
-    /// VoiceOver hears what the grey check shows.
-    func testFinishedTurnsLineSaysDoneToVoiceOver() throws {
-        let column = ColumnInfo(
-            index: 0, processName: "claude", abbreviatedCwd: nil, isFocused: false, isWebView: false, webTitle: nil,
-            terminalTitle: nil, agentStatus: .needsAttention, isEditor: false, editorFileName: nil, attentionReason: .turnFinished
-        )
-        var info = WorkspaceInfo(
-            id: "ws", index: 0, title: "checkout", profileID: WorkspaceProfile.defaultID, isInactive: false,
-            columnCount: 1, focusedColumn: 0, gitBranch: "feat/checkout", notification: nil, isActive: false,
-            columns: [column], prInfo: nil, diffStats: nil, purpose: nil, nextStep: nil, blocker: nil,
-            phase: .active, lastSummary: nil, lastActivityAt: nil
-        )
-        info.statusLine = "fix pushed, CI green"
-        info.turnStatusLine = "fix pushed, CI green"
-        let views = SidebarWorkspaceCardRenderer(workspace: info, sidebarWidth: 260, yOffset: 500).render().views
-        let line = try XCTUnwrap(views.compactMap { $0 as? NSTextField }.first { $0.stringValue == "fix pushed, CI green" })
-        XCTAssertEqual(line.accessibilityLabel(), "Done: fix pushed, CI green")
-    }
-
     /// The title's tooltip says the last summary when the row doesn't.
     func testTitleTooltipSaysTheSummaryTheRowDoesNot() throws {
-        func tooltip(statusLine: String?) throws -> String {
+        func tooltip(turnStatusLine: String?) throws -> String {
+            let finished = ColumnInfo(
+                index: 0, processName: "claude", abbreviatedCwd: nil, isFocused: false, isWebView: false, webTitle: nil,
+                terminalTitle: nil, agentStatus: .needsAttention, isEditor: false, editorFileName: nil, attentionReason: .turnFinished
+            )
             var info = WorkspaceInfo(
                 id: "ws", index: 0, title: "checkout", profileID: WorkspaceProfile.defaultID, isInactive: false,
-                columnCount: 0, focusedColumn: 0, gitBranch: "feat/checkout", notification: nil, isActive: false,
-                columns: [], prInfo: nil, diffStats: nil, purpose: nil, nextStep: nil, blocker: nil,
+                columnCount: 1, focusedColumn: 0, gitBranch: "feat/checkout", notification: nil, isActive: false,
+                columns: [finished], prInfo: nil, diffStats: nil, purpose: nil, nextStep: nil, blocker: nil,
                 phase: .active, lastSummary: "fix pushed, CI green", lastActivityAt: nil
             )
-            info.statusLine = statusLine
+            info.turnStatusLine = turnStatusLine
             let views = SidebarWorkspaceCardRenderer(workspace: info, sidebarWidth: 260, yOffset: 500).render().views
             return try XCTUnwrap(views.compactMap { $0 as? NSTextField }.first { $0.stringValue == "checkout" }?.toolTip)
         }
-        XCTAssertTrue(try tooltip(statusLine: nil).contains("Last: fix pushed, CI green"))
-        XCTAssertFalse(try tooltip(statusLine: "fix pushed, CI green").contains("Last:"), "the row says it")
+        XCTAssertTrue(try tooltip(turnStatusLine: nil).contains("Last: fix pushed, CI green"))
+        XCTAssertFalse(try tooltip(turnStatusLine: "fix pushed, CI green").contains("Last:"), "the row says it")
     }
 }
 

@@ -122,6 +122,23 @@ struct KnowledgeLinksTests {
         }
     }
 
+    @Test func brokenBricksAndProposalsWaitForTheUserOldestFirst() {
+        let bricks = (1...3).map { Self.brick($0, validatedAt: Double(10 - $0)) }
+        var loaded = KnowledgeStore.Loaded(bricks: Dictionary(uniqueKeysWithValues: bricks.map { ($0.id, $0) }))
+        for brick in bricks {
+            loaded.state.bricks[brick.id] = BrickState()
+            loaded.state.bricks[brick.id]?.failedAt = 20
+        }
+        loaded.state.bricks[bricks[0].id]?.closedAt = 30
+        let proposals = [Self.brick(4), Self.brick(5), Self.brick(6)]
+        loaded.state.proposals = zip(proposals, [3.0, 1, 2]).map { BrickProposal(brick: $0, proposedAt: $1) }
+        loaded.state.proposals[2].dismissedAt = 4
+        #expect(loaded.waiting?.broken == [bricks[2].id, bricks[1].id])
+        #expect(loaded.waiting?.proposed == [proposals[1].id, proposals[0].id])
+        loaded.readOnlyReason = "A newer Nirux keeps this space’s knowledge."
+        #expect(loaded.waiting == nil)
+    }
+
     @Test func flagsAreKeptNinetyDaysAndOnlyThoseOnABrickFaultIt() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("kf-\(UUID().uuidString)")
         let store = KnowledgeStore(spaceFolder: folder)

@@ -1,0 +1,1824 @@
+== prompt: plain
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ question
+
+⏺ q01 the river runs past the old mill.
+
+  q02 the river runs past the old mill.
+
+  q03 the river runs past the old mill.
+
+  q04 the river runs past the old mill.
+
+  q05 the river runs past the old mill.
+
+  q06 the river runs past the old mill.
+
+✻ Cooked for 1s · done 10:51 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts · ← for agents
+== prompt: narrow 28
+           Claude Code
+ ▐▛███▛█   v2.1.353
+▝▜██████▀  Haiku 5.5
+ ▝▝   ▝▝   API Usage Billing
+           /tmp/project
+
+
+❯ question
+
+⏺ q01 the river runs past
+  the old mill.
+
+  q02 the river runs past
+  the old mill.
+
+  q03 the river runs past
+  the old mill.
+
+  q04 the river runs past
+  the old mill.
+
+  q05 the river runs past
+  the old mill.
+
+  q06 the river runs past
+  the old mill.
+
+✻ Brewed for 0s · done 10:41
+  PM
+
+
+
+
+
+        ◐ medium · /effort
+────────────────────────────
+❯
+────────────────────────────
+  ⏸ manual mode on · ? fo…
+== prompt: narrow 40
+           Claude Code v2.1.353
+ ▐▛███▛█   Haiku 5.5
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ question
+
+⏺ q01 the river runs past the old mill.
+
+  q02 the river runs past the old mill.
+
+  q03 the river runs past the old mill.
+
+  q04 the river runs past the old mill.
+
+  q05 the river runs past the old mill.
+
+  q06 the river runs past the old mill.
+
+✻ Worked for 0s · done 10:41 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+                    ◐ medium · /effort
+────────────────────────────────────────
+❯
+────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts …
+== prompt: short 12 rows
+  q04 the river runs past the old mill.
+
+  q05 the river runs past the old mill.
+
+  q06 the river runs past the old mill.
+
+✻ Brewed for 0s · done 10:41 PM
+                                                                                ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts · ← for agents
+== prompt: inline
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ question
+
+⏺ q01 the river runs past the old mill.
+
+  q02 the river runs past the old mill.
+
+  q03 the river runs past the old mill.
+
+  q04 the river runs past the old mill.
+
+  q05 the river runs past the old mill.
+
+  q06 the river runs past the old mill.
+
+✻ Cooked for 0s · done 10:51 PM
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts · ← for agents                             ◐ medium · /effort
+== prompt: vim
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ question
+
+⏺ q01 the river runs past the old mill.
+
+  q02 the river runs past the old mill.
+
+  q03 the river runs past the old mill.
+
+  q04 the river runs past the old mill.
+
+  q05 the river runs past the old mill.
+
+  q06 the river runs past the old mill.
+
+✻ Cogitated for 0s · done 10:52 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  -- INSERT -- ⏸ manual mode on · ← for agents
+== prompt: draft
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ question
+
+⏺ q01 the river runs past the old mill.
+
+  q02 the river runs past the old mill.
+
+  q03 the river runs past the old mill.
+
+  q04 the river runs past the old mill.
+
+  q05 the river runs past the old mill.
+
+  q06 the river runs past the old mill.
+
+✻ Brewed for 0s · done 10:43 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ half a thought
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on
+== prompt: ran tools
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ question
+
+  Ran 1 shell command
+
+⏺ it ran
+
+✻ Brewed for 1s · done 10:42 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts · ← for agents
+== prompt: named
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ question
+
+⏺ q01 the river runs past the old mill.
+
+  q02 the river runs past the old mill.
+
+  q03 the river runs past the old mill.
+
+  q04 the river runs past the old mill.
+
+  q05 the river runs past the old mill.
+
+  q06 the river runs past the old mill.
+
+✻ Cooked for 0s · done 10:42 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                ◐ medium · /effort
+─────────────────────────────────────────────────────────────────────────────────────── my session ─
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts · ← for agents
+== prompt: named narrow
+           Claude Code v2.1.353
+ ▐▛███▛█   Haiku 5.5
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ question
+
+⏺ q01 the river runs past the old mill.
+
+  q02 the river runs past the old mill.
+
+  q03 the river runs past the old mill.
+
+  q04 the river runs past the old mill.
+
+  q05 the river runs past the old mill.
+
+  q06 the river runs past the old mill.
+
+✻ Churned for 0s · done 10:51 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+                    ◐ medium · /effort
+────── a rather long session name here ─
+❯
+────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts …
+== prompt: plan mode
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ question
+
+⏺ q01 the river runs past the old mill.
+
+  q02 the river runs past the old mill.
+
+  q03 the river runs past the old mill.
+
+  q04 the river runs past the old mill.
+
+  q05 the river runs past the old mill.
+
+  q06 the river runs past the old mill.
+
+✻ Cooked for 0s · done 10:41 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ plan mode on (shift+tab to cycle) · ← for agents
+== prompt: accept edits
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ question
+
+⏺ q01 the river runs past the old mill.
+
+  q02 the river runs past the old mill.
+
+  q03 the river runs past the old mill.
+
+  q04 the river runs past the old mill.
+
+  q05 the river runs past the old mill.
+
+  q06 the river runs past the old mill.
+
+✻ Churned for 0s · done 10:42 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ accept edits on (shift+tab to cycle) · ← for agents
+== prompt: auto mode
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Sonnet 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ question
+
+⏺ q01 the river runs past the old mill.
+
+  q02 the river runs past the old mill.
+
+  q03 the river runs past the old mill.
+
+  q04 the river runs past the old mill.
+
+  q05 the river runs past the old mill.
+
+  q06 the river runs past the old mill.
+
+✻ Brewed for 0s · done 10:42 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents
+== prompt: status line
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ question
+
+⏺ q01 the river runs past the old mill.
+
+  q02 the river runs past the old mill.
+
+  q03 the river runs past the old mill.
+
+  q04 the river runs past the old mill.
+
+  q05 the river runs past the old mill.
+
+  q06 the river runs past the old mill.
+
+✻ Cooked for 0s · done 10:41 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  main  12%  haiku
+  ⏸ manual mode on · ← for agents
+== prompt: status line of three
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ question
+
+⏺ q01 the river runs past the old mill.
+
+  q02 the river runs past the old mill.
+
+  q03 the river runs past the old mill.
+
+  q04 the river runs past the old mill.
+
+  q05 the river runs past the old mill.
+
+  q06 the river runs past the old mill.
+
+✻ Cogitated for 0s · done 10:41 PM
+
+
+
+
+
+
+
+
+
+
+
+                                                                                ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  one
+  two
+  three
+  ⏸ manual mode on · ← for agents
+== prompt: status line with a rule
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ question
+
+⏺ q01 the river runs past the old mill.
+
+  q02 the river runs past the old mill.
+
+  q03 the river runs past the old mill.
+
+  q04 the river runs past the old mill.
+
+  q05 the river runs past the old mill.
+
+  q06 the river runs past the old mill.
+
+✻ Brewed for 0s · done 10:41 PM
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ───────────────────────────────────────────────────────────────────────────────────────────────…
+  main
+  ⏸ manual mode on · ← for agents
+== prompt: status line unindented
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ question
+
+⏺ q01 the river runs past the old mill.
+
+  q02 the river runs past the old mill.
+
+  q03 the river runs past the old mill.
+
+  q04 the river runs past the old mill.
+
+  q05 the river runs past the old mill.
+
+  q06 the river runs past the old mill.
+
+✻ Cogitated for 0s · done 10:51 PM
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+────────────────────────────────────────────────────────────────────────────────────────────────────
+main
+  ⏸ manual mode on · ← for agents
+== prompt: status line like a menu
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ question
+
+⏺ q01 the river runs past the old mill.
+
+  q02 the river runs past the old mill.
+
+  q03 the river runs past the old mill.
+
+  q04 the river runs past the old mill.
+
+  q05 the river runs past the old mill.
+
+  q06 the river runs past the old mill.
+
+✻ Cogitated for 0s · done 10:41 PM
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ❯ main
+  ───────────────────────────────────────────────────────────────────────────────────────────────…
+  ⏸ manual mode on · ← for agents
+== prompt: status line no padding
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ question
+
+⏺ q01 the river runs past the old mill.
+
+  q02 the river runs past the old mill.
+
+  q03 the river runs past the old mill.
+
+  q04 the river runs past the old mill.
+
+  q05 the river runs past the old mill.
+
+  q06 the river runs past the old mill.
+
+✻ Worked for 0s · done 10:43 PM
+
+
+
+
+
+
+
+
+
+
+
+                                                                                ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ───────────────────────────────────────────────────────────────────────────────────────────────…
+  ❯ 1. main
+  ───────────────────────────────────────────────────────────────────────────────────────────────…
+  ⏸ manual mode on · ← for agents
+== prompt: ends with a rule
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ question
+
+⏺ Done.
+
+  ---
+
+✻ Crunched for 0s · done 10:42 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts · ← for agents
+== prompt: ends with a table
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ question
+
+⏺ Done.
+
+  ┌─────┬─────┐
+  │  a  │  b  │
+  ├─────┼─────┤
+  │ 1   │ 2   │
+  └─────┴─────┘
+
+✻ Brewed for 0s · done 10:42 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts · ← for agents
+== prompt: ends with a raw rule
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ question
+
+⏺ Done.
+
+  ──────────────────────────────────────────────────────────────────────────────────────────────────
+  ──
+
+✻ Sautéed for 0s · done 10:42 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts · ← for agents
+== prompt: ends with a long raw rule
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ question
+
+⏺ Done.
+
+  ──────────────────────────────────────────────────────────────────────────────────────────────────
+  ──────────────────────────────────────────────────────────────────────────────────────────────────
+  ────────────────────────────────────────────────────────────────
+
+✻ Brewed for 0s · done 10:52 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts · ← for agents
+== prompt: list with arrows
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ question
+
+⏺ Pick:
+
+  ❯ 1. Yes
+    2. No
+
+  ---
+
+  ❯ one
+
+  ---
+
+✻ Worked for 0s · done 10:42 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts · ← for agents
+== prompt: ends with a menu and no duration
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ question
+
+⏺ Pick:
+
+  ❯ 1. Yes
+    2. No
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts · ← for agents
+== prompt: quotes the offer
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ question
+
+⏺ It looked like this:
+
+  ──────────────────────────────────────────────────────────────────────────────────────────────────
+  ──
+    Teach auto mode about your environment?
+    ❯ 1. Yes
+      2. Not now
+  ──────────────────────────────────────────────────────────────────────────────────────────────────
+  ──
+  ❯
+  ──────────────────────────────────────────────────────────────────────────────────────────────────
+  ──
+
+  ──────────────────────────────────────────────────────────────────────────────────────────────────
+  ────────────────────────────────
+
+✻ Baked for 0s · done 10:42 PM
+
+
+
+
+
+
+
+
+
+
+                                                                                ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts · ← for agents
+== prompt: quotes the offer narrow
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ question
+
+⏺ It looked like this:
+
+  ──────────────────────────────────────────────────────────
+  ──────────────────────────────────────────
+    Teach auto mode about your environment?
+    ❯ 1. Yes
+      2. Not now
+  ──────────────────────────────────────────────────────────
+  ──────────────────────────────────────────
+  ❯
+  ──────────────────────────────────────────────────────────
+  ──────────────────────────────────────────
+
+  ──────────────────────────────────────────────────────────
+  ──────────────────────────────────────────────────────────
+  ──────────────
+
+✻ Sautéed for 0s · done 10:42 PM
+
+
+
+
+
+
+
+
+
+                                        ◐ medium · /effort
+────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts · ← for agents
+== prompt: prompt quotes the offer
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ It looked like this:
+
+  ─────────────────────────────────────────────────────────────────────────────────────────────────
+  ───
+    Teach auto mode about your environment?
+    ❯ 1. Yes
+      2. Not now
+  ─────────────────────────────────────────────────────────────────────────────────────────────────
+  ───
+  ❯
+  ─────────────────────────────────────────────────────────────────────────────────────────────────
+  ───
+
+  ─────────────────────────────────────────────────────────────────────────────────────────────────
+  ─────────────────────────────────
+
+⏺ q01 the river runs past the old mill.
+
+  q02 the river runs past the old mill.
+
+  q03 the river runs past the old mill.
+
+  q04 the river runs past the old mill.
+
+  q05 the river runs past the old mill.
+
+  q06 the river runs past the old mill.
+
+✻ Worked for 0s · done 10:42 PM
+                                                                                ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts · ← for agents
+== offer: offer
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Sonnet 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ question
+
+⏺ q01 the river runs past the old mill.
+
+  q02 the river runs past the old mill.
+
+  q03 the river runs past the old mill.
+
+  q04 the river runs past the old mill.
+
+  q05 the river runs past the old mill.
+
+  q06 the river runs past the old mill.
+
+✻ Cogitated for 0s · done 10:52 PM
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Teach auto mode about your environment?
+
+  Auto mode works better when it knows your environment. Takes about a minute.
+
+  ❯ 1. Yes
+    2. Not now
+    3. Don't show again
+
+  enter to confirm · esc to cancel
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents
+== offer: offer narrow 28
+           Claude Code
+           v2.1.353
+ ▐▛███▛█   Sonnet 5.5
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+           -28
+
+
+❯ question
+
+⏺ q01 the river runs past
+  the old mill.
+
+  q02 the river runs past
+  the old mill.
+
+  q03 the river runs past
+  the old mill.
+
+
+────────────────────────────
+  Teach auto mode about
+  your environment?
+
+  Auto mode works better
+  when it knows your
+  environment. Takes about
+  a minute.
+
+  ❯ 1. Yes
+    2. Not now
+    3. Don't show again
+
+  enter to confirm · esc
+  to cancel
+────────────────────────────
+❯
+────────────────────────────
+  ⏵⏵ auto mode on · ← for…
+== offer: offer narrow 40
+           Claude Code v2.1.353
+ ▐▛███▛█   Sonnet 5.5
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ question
+
+⏺ q01 the river runs past the old mill.
+
+  q02 the river runs past the old mill.
+
+  q03 the river runs past the old mill.
+
+  q04 the river runs past the old mill.
+
+  q05 the river runs past the old mill.
+
+  q06 the river runs past the old mill.
+
+✻ Sautéed for 0s · done 10:42 PM
+
+────────────────────────────────────────
+  Teach auto mode about your
+  environment?
+
+  Auto mode works better when it knows
+  your environment. Takes about a
+  minute.
+
+  ❯ 1. Yes
+    2. Not now
+    3. Don't show again
+
+  enter to confirm · esc to cancel
+────────────────────────────────────────
+❯
+────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+== offer: offer short
+  q02 the river runs past the old mill.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Teach auto mode about your environment?
+
+  Auto mode works better when it knows your environment. Takes about a minute.
+
+  ❯ 1. Yes
+    2. Not now
+    3. Don't show again
+
+  enter to confirm · esc to cancel
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents
+== offer: offer inline
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Sonnet 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ question
+
+⏺ q01 the river runs past the old mill.
+
+  q02 the river runs past the old mill.
+
+  q03 the river runs past the old mill.
+
+  q04 the river runs past the old mill.
+
+  q05 the river runs past the old mill.
+
+  q06 the river runs past the old mill.
+
+✻ Brewed for 0s · done 10:52 PM
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents                           ◐ medium · /effort
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Teach auto mode about your environment?
+
+  Auto mode works better when it knows your environment. Takes about a minute.
+
+  ❯ 1. Yes
+    2. Not now
+    3. Don't show again
+
+  enter to confirm · esc to cancel
+== offer: offer named
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Sonnet 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ question
+
+⏺ q01 the river runs past the old mill.
+
+  q02 the river runs past the old mill.
+
+  q03 the river runs past the old mill.
+
+  q04 the river runs past the old mill.
+
+  q05 the river runs past the old mill.
+
+  q06 the river runs past the old mill.
+
+✻ Cooked for 0s · done 10:42 PM
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Teach auto mode about your environment?
+
+  Auto mode works better when it knows your environment. Takes about a minute.
+
+  ❯ 1. Yes
+    2. Not now
+    3. Don't show again
+
+  enter to confirm · esc to cancel
+─────────────────────────────────────────────────────────────────────────────────────── my session ─
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents
+== offer: offer named narrow
+           Claude Code v2.1.353
+ ▐▛███▛█   Sonnet 5.5
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ question
+
+⏺ q01 the river runs past the old mill.
+
+  q02 the river runs past the old mill.
+
+  q03 the river runs past the old mill.
+
+  q04 the river runs past the old mill.
+
+  q05 the river runs past the old mill.
+
+  q06 the river runs past the old mill.
+
+✻ Baked for 0s · done 10:52 PM
+
+────────────────────────────────────────
+  Teach auto mode about your
+  environment?
+
+  Auto mode works better when it knows
+  your environment. Takes about a
+  minute.
+
+  ❯ 1. Yes
+    2. Not now
+    3. Don't show again
+
+  enter to confirm · esc to cancel
+────── a rather long session name here ─
+❯
+────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+== offer: offer moved
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Sonnet 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ question
+
+⏺ q01 the river runs past the old mill.
+
+  q02 the river runs past the old mill.
+
+  q03 the river runs past the old mill.
+
+  q04 the river runs past the old mill.
+
+  q05 the river runs past the old mill.
+
+  q06 the river runs past the old mill.
+
+✻ Baked for 0s · done 10:42 PM
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Teach auto mode about your environment?
+
+  Auto mode works better when it knows your environment. Takes about a minute.
+
+    1. Yes
+  ❯ 2. Not now
+    3. Don't show again
+
+  enter to confirm · esc to cancel
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents
+== offer: offer status line
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Sonnet 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ question
+
+⏺ q01 the river runs past the old mill.
+
+  q02 the river runs past the old mill.
+
+  q03 the river runs past the old mill.
+
+  q04 the river runs past the old mill.
+
+  q05 the river runs past the old mill.
+
+  q06 the river runs past the old mill.
+
+✻ Cooked for 0s · done 10:42 PM
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Teach auto mode about your environment?
+
+  Auto mode works better when it knows your environment. Takes about a minute.
+
+  ❯ 1. Yes
+    2. Not now
+    3. Don't show again
+
+  enter to confirm · esc to cancel
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  one
+  two
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents
+== offer: offer status rule
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Sonnet 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ question
+
+⏺ q01 the river runs past the old mill.
+
+  q02 the river runs past the old mill.
+
+  q03 the river runs past the old mill.
+
+  q04 the river runs past the old mill.
+
+  q05 the river runs past the old mill.
+
+  q06 the river runs past the old mill.
+
+✻ Sautéed for 0s · done 10:52 PM
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Teach auto mode about your environment?
+
+  Auto mode works better when it knows your environment. Takes about a minute.
+
+  ❯ 1. Yes
+    2. Not now
+    3. Don't show again
+
+  enter to confirm · esc to cancel
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ───────────────────────────────────────────────────────────────────────────────────────────────…
+  main
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents
+== offer: offer after a rule
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Sonnet 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ question
+
+⏺ Done.
+
+  ---
+
+✻ Sautéed for 0s · done 10:42 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Teach auto mode about your environment?
+
+  Auto mode works better when it knows your environment. Takes about a minute.
+
+  ❯ 1. Yes
+    2. Not now
+    3. Don't show again
+
+  enter to confirm · esc to cancel
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents
+== offer: offer over a draft
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Sonnet 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ question
+
+⏺ q01 the river runs past the old mill.
+
+  q02 the river runs past the old mill.
+
+  q03 the river runs past the old mill.
+
+  q04 the river runs past the old mill.
+
+  q05 the river runs past the old mill.
+
+  q06 the river runs past the old mill.
+
+✻ Churned for 0s · done 10:43 PM
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Teach auto mode about your environment?
+
+  Auto mode works better when it knows your environment. Takes about a minute.
+
+  ❯ 1. Yes
+    2. Not now
+    3. Don't show again
+
+  enter to confirm · esc to cancel
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents
+== offer: offer 14 rows
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Teach auto mode about your environment?
+
+  Auto mode works better when it knows your environment. Takes about a minute.
+
+  ❯ 1. Yes
+    2. Not now
+    3. Don't show again
+
+  enter to confirm · esc to cancel
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents
+== offer: offer 12 rows
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Teach auto mode about your environment?
+
+  Auto mode works better when it knows your environment. Takes about a minute.
+
+  ❯ 1. Yes
+    2. Not now
+    3. Don't show again
+
+  enter to confirm · esc to cancel
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents
+== offer: offer 8 rows
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Teach auto mode about your environment?
+
+  Auto mode works better when it knows your environment. Takes about a minute.
+
+  ❯ 1. Yes
+== offer: offer 18 rows narrow 28
+────────────────────────────
+  Teach auto mode about
+  your environment?
+
+  Auto mode works better
+  when it knows your
+  environment. Takes about
+  a minute.
+
+  ❯ 1. Yes
+    2. Not now
+    3. Don't show again
+
+  enter to confirm · esc
+  to cancel
+────────────────────────────
+  ⏵⏵ auto mode on · ← for…
+== offer: offer inline status unindented
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Sonnet 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ question
+
+⏺ q01 the river runs past the old mill.
+
+  q02 the river runs past the old mill.
+
+  q03 the river runs past the old mill.
+
+  q04 the river runs past the old mill.
+
+  q05 the river runs past the old mill.
+
+  q06 the river runs past the old mill.
+
+✻ Crunched for 0s · done 12:18 AM
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+────────────────────────────────────────────────────────────────────────────────────────────────────
+main
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents
+                                                                                ◐ medium · /effort
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Teach auto mode about your environment?
+
+  Auto mode works better when it knows your environment. Takes about a minute.
+
+  ❯ 1. Yes
+    2. Not now
+    3. Don't show again
+
+  enter to confirm · esc to cancel
+== prompt: slash menu
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ earlier question
+
+⏺ earlier answer
+
+✻ Worked for 0s · done 10:30 PM
+
+❯ go
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ❯ /add-dir                    Add a working directory
+    /auto-mode-setup            Teach auto mode about your environment
+    /autocompact                Set how full the context gets before auto-summarizing
+    /background                 Send this session to the background and free the terminal
+    /branch                     Create a branch of the current conversation at this point
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ /
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on
+== prompt: shortcuts turn
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ earlier question
+
+⏺ earlier answer
+
+✻ Baked for 0s · done 10:31 PM
+
+❯ go
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+· Cogitating…
+  ⎿  Tip: Start small, ask Claude for a plan, and check its edits
+                                                                                ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ ?
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on
+== none: permission
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ earlier question
+
+⏺ earlier answer
+
+✻ Cogitated for 0s · done 10:30 PM
+
+❯ go
+
+⏺ Probing step
+  ⎿  $ touch made.txt
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Bash command
+ Probe step
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ touch made.txt
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and always allow access to
+      /tmp/project
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+
+ tab to amend · esc to cancel
+== offer: question
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ earlier question
+
+⏺ earlier answer
+
+✻ Brewed for 0s · done 10:30 PM
+
+❯ go
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Fruit
+
+  Which fruit?
+  ❯ 1. Apple
+       An apple
+    2. Pear
+       A pear
+    3. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel
+== none: bash mode idle
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /tmp/project
+
+
+❯ earlier question
+
+⏺ earlier answer
+
+✻ Cooked for 0s · done 10:31 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────
+!
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ! for shell mode

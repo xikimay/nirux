@@ -7,6 +7,49 @@ import XCTest
 final class PhonePairingTests: XCTestCase {
     private let fixture = PairingFixture()
 
+    func testLiveTextNeedsExplicitConfirmationAndKeepsThePairingOnFailure() throws {
+        defer { fixture.clean() }
+        let legacy = try fixture.installLegacy()
+        let phone = fixture.launch()
+        let list = try fixture.open(phone)
+        let saved = try XCTUnwrap(phone.pairings.saved.first)
+        let signer = try P256.Signing.PrivateKey(rawRepresentation: saved.keyData)
+        let device = try JSONDecoder().decode(NiruxCloud.Device.self, from: JSONSerialization.data(withJSONObject: [
+            "id": saved.phone.device, "state": "approved", "screenKey": signer.point.base64URL, "createdAt": "", "expiresAt": ""
+        ]))
+        func scan() throws -> String {
+            let grant = try XCTUnwrap(LiveScreenGrant(server: saved.phone.server, device: device, installation: UUID(), now: Date()))
+            phone.scan()
+            XCTAssertTrue(try phone.scanned(grant.code()))
+            XCTAssertEqual(phone.stage, .verifyScreen(saved.address))
+            return grant.approvalCode
+        }
+        let approved = try scan()
+        XCTAssertNil(list.screenGrant)
+        phone.confirmLiveScreen(approved)
+        let first = try XCTUnwrap(list.screenGrant?.channel)
+        let cancelled = try scan()
+        phone.confirmLiveScreen(cancelled == "000000" ? "000001" : "000000")
+        XCTAssertEqual(phone.stage, .verifyScreen(saved.address))
+        XCTAssertEqual(list.screenGrant?.channel, first)
+        XCTAssertEqual(fixture.launch().active?.screenGrant?.channel, first)
+        phone.cancel()
+        XCTAssertEqual(list.screenGrant?.channel, first)
+        let failed = try scan()
+        fixture.failWrites = true
+        phone.confirmLiveScreen(failed)
+        XCTAssertEqual(list.screenGrant?.channel, first)
+        XCTAssertEqual(fixture.launch().active?.screenGrant?.channel, first)
+        fixture.failWrites = false
+        phone.confirmLiveScreen(try scan())
+        XCTAssertNotEqual(list.screenGrant?.channel, first)
+        phone.removeLiveScreen()
+        XCTAssertNil(list.screenGrant)
+        XCTAssertNil(fixture.launch().active?.screenGrant)
+        XCTAssertEqual(fixture.data, legacy)
+        XCTAssertTrue(fixture.requests.isEmpty)
+    }
+
     func testHidingOneReplySurvivesRefreshAndLaunchWithoutSendingOrHidingAPermission() async throws {
         defer { fixture.clean() }
         let (phone, a, b, task) = try await fixture.twoLists()
@@ -560,6 +603,7 @@ private final class PairingFixture {
     var data: Data?
     var locked: Data?
     var failWrites = false
+    var grants: [String: LiveScreenGrant] = [:]
     var offline: String?
     var claim = "approved"
     var requests: [URL] = []
@@ -607,6 +651,9 @@ private final class PairingFixture {
         }, restore: { [self] data in
             if data == locked { throw CocoaError(.fileReadNoPermission) }
             return try P256.Signing.PrivateKey(rawRepresentation: data)
+        }, liveGrant: { [self] in grants[$0] }, saveGrant: { [self] id, grant in
+            if failWrites { throw CocoaError(.fileWriteNoPermission) }
+            grants[id] = grant
         })
         let files = NoteFiles(root: root, defaults: UserDefaults(suiteName: root.lastPathComponent)!, protection: [])
         return Phone(store: store, noteFiles: files, deviceName: "iPhone", transport: { [self] in try await respond($0) },

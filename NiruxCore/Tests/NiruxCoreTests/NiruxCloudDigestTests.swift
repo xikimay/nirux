@@ -79,6 +79,15 @@ struct NiruxCloudDigestTests {
         #expect(journal[3].data == .steps([.tool("Edit", target: "b.swift"), .unread("todo")], skipped: 2))
     }
 
+    @Test func aSessionThatCouldntGoBackSaysWhy() throws {
+        let journal = try JSONDecoder().decode([NiruxCloud.Entry].self, from: Data(#"""
+        [{"seq":4,"type":"owner.requested","data":{"side":"mac"}},
+         {"seq":5,"type":"handover.failed","data":{"reason":"the server refused it."}},
+         {"seq":6,"type":"handover.failed","data":{}}]
+        """#.utf8))
+        #expect(NiruxCloud.Moment.timeline(journal) == [.stayed(seq: 5, reason: "the server refused it.")])
+    }
+
     @Test func onlyAnAllowThatPushesAsksForTheOwner() {
         let push = NiruxCloud.Wait(id: "w1", ask: .permission(tool: "Bash", summary: "git push"), answered: false)
         let test = NiruxCloud.Wait(id: "w2", ask: .permission(tool: "Bash", summary: "swift test"), answered: false)

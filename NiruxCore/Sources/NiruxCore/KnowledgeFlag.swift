@@ -6,7 +6,7 @@ import Foundation
 /// wrong (error), two that disagree or a brick the code contradicts
 /// (contradiction); or what in its environment got in its way and isn't
 /// its task's to fix (environment). One line of `knowledge/flags.jsonl`,
-/// kept 90 days. The user sees them in Space Memory; an error or
+/// kept 90 days. The user sees them in Knowledge; an error or
 /// contradiction on a brick in two tasks makes it suspect, as corrections
 /// do.
 public struct KnowledgeFlag: Codable, Equatable, Sendable {
@@ -147,34 +147,50 @@ extension KnowledgeText {
         let oneOf: [UInt8]
     }
 
-    private static let privateRules: [PrivateRule] = {
-        let defs: [(String, needs: String, oneOf: String)] = [
-            (#"-----BEGIN [A-Z ]*PRIVATE KEY"#, "-B", ""),
-            (#"\bgh[pousr]_[A-Za-z0-9]{20,}"#, "_g", ""),
-            (#"\bgithub_pat_[A-Za-z0-9_]{20,}"#, "_g", ""),
-            (#"\bsk-[A-Za-z0-9_-]{20,}"#, "-s", ""),
-            (#"\bxox[abprs]-[A-Za-z0-9-]{10,}"#, "-x", ""),
-            (#"\bAKIA[0-9A-Z]{16}\b"#, "AK", ""),
-            (#"\bAIza[0-9A-Za-z_-]{30,}"#, "AI", ""),
-            // A value given, quoted or with a digit: not "token = makeToken()".
-            (#"(?i)\b(password|passwd|secret|token|api[_-]?key)\s*[:=]\s*(["'][^"'\s]{6,}["']|(?=[A-Za-z_./+-]*\d)[A-Za-z0-9_./+-]{8,}(?![\w(]))"#, "", ":="),
-            (#"\bBearer\s+[A-Za-z0-9._~+/-]{20,}"#, "Br", ""),
-            (#"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"#, "J.", ""),
-            // An address: a domain of words, not "icon@2x.png".
-            // (not a git remote, not a noreply address)
-            (#"(?<![\w.%+-])(?!git@)(?![\w.+-]*no-?reply@)[A-Za-z0-9._%+-]+@[A-Za-z][A-Za-z0-9-]*(\.[A-Za-z0-9-]+)*\.(?!(png|jpe?g|gif|svg|pdf|swift|json|md|txt|html?|js|css)\b)[A-Za-z]{2,}\b"#, "@.", ""),
-            // An international number: "+33 6 12 34 56 78", not "+0000 2026-11-27".
-            (#"\+\d{1,3}[ .]?\d(?:[ .]?\d){7,12}\b"#, "+", ""),
-            (#"\b0[1-9](?:[ .]\d{2}){4}\b"#, "0", ""),
-        ]
-        return defs.compactMap { pattern, needs, oneOf in
+    private static let secretRules = rules([
+        (#"-----BEGIN [A-Z ]*PRIVATE KEY"#, "-B", ""),
+        (#"\bgh[pousr]_[A-Za-z0-9]{20,}"#, "_g", ""),
+        (#"\bgithub_pat_[A-Za-z0-9_]{20,}"#, "_g", ""),
+        (#"\bsk-[A-Za-z0-9_-]{20,}"#, "-s", ""),
+        (#"\bxox[abprs]-[A-Za-z0-9-]{10,}"#, "-x", ""),
+        (#"\bAKIA[0-9A-Z]{16}\b"#, "AK", ""),
+        (#"\bAIza[0-9A-Za-z_-]{30,}"#, "AI", ""),
+        // A value given, quoted or with a digit: not "token = makeToken()".
+        (#"(?i)\b(password|passwd|secret|token|api[_-]?key)\s*[:=]\s*(["'][^"'\s]{6,}["']|(?=[A-Za-z_./+-]*\d)[A-Za-z0-9_./+-]{8,}(?![\w(]))"#, "", ":="),
+        (#"\bBearer\s+[A-Za-z0-9._~+/-]{20,}"#, "Br", ""),
+        (#"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"#, "J.", "")
+    ])
+
+    /// Told in a sentence: a password with a digit or a sign, not "the password
+    /// is in 1Password"; a key of letters and digits, not "the token limit is 2048".
+    private static let spokenRules = rules([
+        (#"(?i)\b(password|passphrase|passcode|mot de passe|contraseña|passwort|kennwort|senha|code pin|pin code|(my|mon) pin)\b[^.;!?]{0,40}?(\s(is|it['’]s|est|c['’]est|es|ist|è|é)|\s?[:=])\s*["'«“]?\s?(?=\S*[\d!@#$%^&*])\S{4,}"#, "", ""),
+        (#"(?i)\b(token|api[ _-]?key|secret key|clé (d['’]api|api|secrète))\b[^.;!?]{0,40}?(\s(is|it['’]s|est|c['’]est|es|ist|è|é)|\s?[:=])\s*["'«“]?\s?(?=[A-Z_+/-]*\d)(?=[\d_+/-]*[A-Z])[A-Z0-9_+/-]{8,}"#, "", "")
+    ])
+
+    private static let personalRules = rules([
+        // An address: a domain of words, not "icon@2x.png".
+        // (not a git remote, not a noreply address)
+        (#"(?<![\w.%+-])(?!git@)(?![\w.+-]*no-?reply@)[A-Za-z0-9._%+-]+@[A-Za-z][A-Za-z0-9-]*(\.[A-Za-z0-9-]+)*\.(?!(png|jpe?g|gif|svg|pdf|swift|json|md|txt|html?|js|css)\b)[A-Za-z]{2,}\b"#, "@.", ""),
+        // An international number: "+33 6 12 34 56 78", not "+0000 2026-11-27".
+        (#"\+\d{1,3}[ .]?\d(?:[ .]?\d){7,12}\b"#, "+", ""),
+        (#"\b0[1-9](?:[ .]\d{2}){4}\b"#, "0", "")
+    ])
+
+    private static func rules(_ definitions: [(pattern: String, needs: String, oneOf: String)]) -> [PrivateRule] {
+        definitions.compactMap { pattern, needs, oneOf in
             (try? NSRegularExpression(pattern: pattern)).map { PrivateRule(regex: $0, needs: Array(needs.utf8), oneOf: Array(oneOf.utf8)) }
         }
-    }()
+    }
 
     /// A secret (a key, a token, a private key block, "password = …") or
     /// personal details (an email address, a phone number).
-    public static func looksPrivate(_ text: String) -> Bool {
+    public static func looksPrivate(_ text: String) -> Bool { matches(secretRules + personalRules, text) }
+
+    /// A secret alone: what the user may not ask a space to keep.
+    public static func looksSecret(_ text: String) -> Bool { matches(secretRules + spokenRules, text) }
+
+    private static func matches(_ rules: [PrivateRule], _ text: String) -> Bool {
         var present: (low: UInt64, high: UInt64) = (0, 0)
         for byte in text.utf8 where byte < 128 {
             if byte < 64 { present.low |= 1 &<< byte } else { present.high |= 1 &<< (byte - 64) }
@@ -183,7 +199,7 @@ extension KnowledgeText {
             byte < 64 ? present.low & (1 &<< byte) != 0 : present.high & (1 &<< (byte - 64)) != 0
         }
         let range = NSRange(location: 0, length: text.utf16.count)
-        return privateRules.contains { rule in
+        return rules.contains { rule in
             rule.needs.allSatisfy(has) && (rule.oneOf.isEmpty || rule.oneOf.contains(where: has))
                 && rule.regex.firstMatch(in: text, range: range) != nil
         }

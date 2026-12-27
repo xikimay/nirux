@@ -239,8 +239,4 @@ struct SidebarHandoffOffer: Hashable {
         return "\(to) starts a new conversation in this terminal, with the request, progress and next step. Same branch, changes and "
             + "pull request; \(to)’s default model and this space’s \(to) permissions. \(from)’s conversation stays in Session History." + warning + unread
     }
-
-    func accessibilityLabel(of title: String) -> String {
-        step.isQueued ? "Cancel the switch to \(QuotaHandoff.name(handoff.to)) for \(title)" : "\(button): \(title)"
-    }
 }

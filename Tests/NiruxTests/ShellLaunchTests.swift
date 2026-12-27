@@ -283,19 +283,11 @@ final class ShellLaunchTests: XCTestCase {
                 phase: .active, lastSummary: nil, lastActivityAt: nil
             )
         }
-        func links(_ info: WorkspaceInfo) -> [String] {
-            SidebarWorkspaceCardRenderer(workspace: info, sidebarWidth: 260, yOffset: 800).render().hitAreas.compactMap {
-                if case .link(let url, _) = $0.region { return url }
-                return nil
-            }
-        }
         let didNotStart = info(.didNotStart(agent: .claude))
         XCTAssertEqual(didNotStart.cardState, .error)
-        XCTAssertEqual(didNotStart.cardActions, [.startAgain(columnIndex: 0, agent: .claude)])
-        XCTAssertTrue(links(didNotStart).contains(SidebarView.startAgainActionURL(workspaceIndex: 0, columnIndex: 0)))
+        XCTAssertEqual(didNotStart.choices.map(\.action), [.startAgain(columnIndex: 0)])
         let waits = info(.waitsOnStartup(agent: .claude))
         XCTAssertFalse(SidebarStuckState.waitsOnStartup(agent: .claude).isFailure, "it waits on the user")
-        XCTAssertEqual(waits.cardActions, [.showStartup(columnIndex: 0, agent: .claude)])
-        XCTAssertTrue(links(waits).contains(SidebarView.showStartupActionURL(workspaceIndex: 0, columnIndex: 0)))
+        XCTAssertEqual(waits.choices.map(\.action), [.showStartup(columnIndex: 0)])
     }
 }

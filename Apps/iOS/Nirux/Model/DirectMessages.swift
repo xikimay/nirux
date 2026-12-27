@@ -18,6 +18,7 @@ extension TaskList {
 
     private func enqueue(_ message: NiruxCloud.DirectMessage, in task: String, from draft: PhoneNotes.RecoveredDraft?) -> String? {
         guard notes.activation != nil, message.matches(destination(task)) else { return String(localized: "The conversation changed. Check the Mac before sending.") }
+        guard !isMoving(task) else { return String(localized: "The session is on its way. Send again in a moment.") }
         guard !NiruxCloud.DirectMessage.readsAsCommand(message.text) else { return String(localized: "Run commands on your Mac. Send only messages here.") }
         guard message.valid else { return String(localized: "Shorten the message or remove an attachment. Draft kept.") }
         guard notes.value.stage(message, in: task, from: draft) else { return String(localized: "The draft changed. Check it before sending.") }
@@ -120,7 +121,7 @@ extension TaskList {
     }
 
     func retryDirect(_ id: UUID) {
-        guard notes.activation != nil else { return }
+        guard notes.activation != nil, let letter = notes.value.letters.first(where: { $0.id == id }), !isMoving(letter.task) else { return }
         notes.value.retry(id)
         flushOutbox()
     }
@@ -133,9 +134,21 @@ extension TaskList {
     func flushOutbox() {
         guard let activation = notes.activation, notes.belongs(to: link.phone) else { return }
         for task in Set(notes.value.letters.map(\.task)) {
-            guard !sendingDirect.contains(task), nextDirect(task) != nil else { continue }
-            sendingDirect.insert(task)
-            Task { [weak self] in await self?.flush(task, activation: activation) }
+            guard sendingDirect[task] == nil, nextDirect(task) != nil else { continue }
+            sendingDirect[task] = Task { [weak self] in await self?.flush(task, activation: activation) }
+        }
+    }
+
+    /// Whether every message that waits here for `task` left. One refused earlier waits no more.
+    func emptyOutbox(_ task: String) async -> Bool {
+        let waiting = Set(notes.value.letters.filter { $0.task == task && [.local, .cancelling].contains($0.phase) }.map(\.id))
+        flushOutbox()
+        await sendingDirect[task]?.value
+        return notes.value.letters.allSatisfy { letter in
+            switch letter.phase {
+            case .local, .cancelling, .failed: !waiting.contains(letter.id)
+            case .unconfirmed, .recorded: true
+            }
         }
     }
 
@@ -165,7 +178,7 @@ extension TaskList {
     private func flush(_ task: String, activation: UUID) async {
         let visit = visits[task]
         defer {
-            sendingDirect.remove(task)
+            sendingDirect[task] = nil
             if let visit, visits[task] == visit, destination(task) == nil { notes.value.holdLeadDrafts(in: task) }
         }
         while !Task.isCancelled, notes.isActive(activation), visits[task] == visit, let letter = nextDirect(task) {

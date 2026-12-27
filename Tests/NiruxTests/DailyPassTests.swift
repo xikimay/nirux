@@ -170,6 +170,9 @@ final class DailyPassTests: XCTestCase {
         quickTell.childConsumedAt = now - 10 * hour + 60
         var lostTell = event(.instruction, "Lost", at: now - 30 * hour)
         lostTell.expiredAt = now - 6 * hour
+        var takenBack = event(.instruction, "Merge it", at: now - 12 * hour)
+        takenBack.expiredAt = now - 11 * hour
+        takenBack.withdrawn = true
         var oldTell = event(.instruction, "Before the window", at: now - 40 * hour)
         oldTell.childConsumedAt = now - 30 * hour
         var crossingTell = event(.instruction, "Also do Y", at: now - 5 * hour)
@@ -191,12 +194,15 @@ final class DailyPassTests: XCTestCase {
         subtask.reportsToLead = nil
         subtask.reportsToTask = true
         let facts = DailyPass.missionFacts(
-            [mission([lateTell, quickTell, lostTell, oldTell, crossingTell, result, waiting, lateQuestion, newer, answer, late, lateAnswer]), subtask],
+            [mission([
+                lateTell, quickTell, lostTell, takenBack, oldTell, crossingTell, result, waiting, lateQuestion, newer, answer, late, lateAnswer
+            ]), subtask],
             window: window, timeZone: utc
         )
         let summary = facts.map { "\($0.kind.rawValue) \($0.message) \($0.excerpt): \($0.detail)" }
         XCTAssertEqual(summary, [
             "given up tell to feat/x Lost: given up after 1 d",
+            "withdrawn tell to feat/x Merge it: taken back untyped after 1 h",
             "held tell to feat/x Fix the layer: typed 3 h later",
             "held question from feat/x Which base?: typed into its parent 3 h later",
             "held question from feat/x And the tests?: not typed into its parent after 8 h",
@@ -275,7 +281,7 @@ final class DailyPassTests: XCTestCase {
         )
     }
 
-    func testCarriedAndCompletedLinesAloneCallForMorningTriage() {
+    func testCarriedAndCompletedLinesAloneCallForAPass() {
         var facts = DailyPass.Facts(spaceName: "Export", window: window, findings: [], repositories: [], triagedRuns: [],
                                     flakyTests: [], missions: [], proposals: [], briefRules: [])
         XCTAssertFalse(facts.needsPass)
@@ -283,7 +289,7 @@ final class DailyPassTests: XCTestCase {
         XCTAssertTrue(facts.needsPass)
         let digest = DailyPass.digest(facts).text
         XCTAssertTrue(digest.contains(facts.planLines.joined(separator: "\n")))
-        XCTAssertTrue(digest.contains("morning triage"))
+        XCTAssertTrue(digest.contains("what to close or carry forward"))
     }
 
     /// What an agent flagged in its environment is news once (what stays

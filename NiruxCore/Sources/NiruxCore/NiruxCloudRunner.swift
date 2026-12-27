@@ -144,6 +144,8 @@ extension NiruxCloud {
         /// Words kept but never typed, at a turn's end a restart found the
         /// agent still at (`resuming`).
         private var owed: [Answer] = []
+        /// The first entry that answers each stop the agent is still at, given or not.
+        private var answered: [String: Int] = [:]
         private var status: String?
         private var metadata = TaskMetadata()
         private var session: String?
@@ -158,6 +160,17 @@ extension NiruxCloud {
         /// and the oldest a screen sent to each wait it is at. Each goes in
         /// only at its stop, once the agent can take it there.
         public var toGive: [Answer] { (owed + open.compactMap(\.answers.first)).sorted { $0.seq < $1.seq } }
+
+        /// The last journal entry the agent's conversation can hold: an answer to a stop it is still at, typed but unsent too, isn't there.
+        public var given: Int { answered.values.min().map { $0 - 1 } ?? seen }
+
+        private static func stop(answeredBy entry: Entry) -> String? {
+            switch entry.data {
+            case .message(.user, _, let stop, _): stop
+            case .permissionAnswered(let stop, _): stop
+            default: nil
+            }
+        }
 
         /// A runner that starts on `journal`, whole, with the agent at
         /// `stops`: a wait the journal left open stays open when its stop
@@ -185,6 +198,7 @@ extension NiruxCloud {
                 guard case .waitClosed(let name, let by?) = entry.data else { return [] }
                 return Wait(name: name, asksPermission: false).reading(bySeq[by].map { [$0] } ?? []).answers
             }
+            runner.answered = Dictionary(journal.compactMap { entry in stop(answeredBy: entry).map { ($0, entry.seq) } }) { first, _ in first }
             return runner.after(.waits(at: stops))
         }
 
@@ -196,6 +210,7 @@ extension NiruxCloud {
                 guard entry.seq == seen + 1 else { return (self, []) }
                 next.seen = entry.seq
                 next.open = open.map { $0.reading([entry]) }
+                if let stop = Self.stop(answeredBy: entry), waits.contains(stop), answered[stop] == nil { next.answered[stop] = entry.seq }
                 return (next, [])
             case .waits(let stops):
                 let left = open.filter { wait in !stops.contains { $0.name == wait.name } }
@@ -204,6 +219,7 @@ extension NiruxCloud {
                 next.open = open.filter { !left.contains($0) } + met.map { Wait(name: $0.name, asksPermission: $0.permission != nil) }
                 next.closed.formUnion(left.map(\.name))
                 next.owed = owed.filter { answer in stops.contains { $0.name == answer.stop } }
+                next.answered = answered.filter { answer in stops.contains { $0.name == answer.key } }
                 return (next, left.map { .waitClosed($0.name, by: nil) } + met.map { stop in
                     stop.permission.map { .permissionRequested(wait: stop.name, tool: $0.tool, summary: $0.summary) }
                         ?? .waitOpened(stop.name)

@@ -132,6 +132,44 @@ final class MergeQueueBoardTests: XCTestCase {
         XCTAssertEqual(queue.selection, [3, 9])
     }
 
+    func testTheListIsTheLeadsAsLongAsTheUserChangesNothingOfIt() {
+        // The user's train of #7; what the Lead adds waits behind it.
+        var list = MergeQueue.NextList()
+        list.set([7], by: .user)
+        list.add(9, by: .lead)
+        list.add(3, by: .lead)
+        XCTAssertEqual(list.numbers, [3, 7, 9])
+        var reordered = list
+        // Its sheet, confirmed as it was, or in another order.
+        list.append([3, 9], by: .user)
+        reordered.append([9, 3], by: .user)
+        XCTAssertFalse(list.isLeads, "#7 is the user's")
+        for number in [7, 3] { list.remove { $0 == number } }
+        reordered.remove { $0 == 7 }
+        XCTAssertTrue(list.isLeads, "what GitHub merged or closed changes no owner")
+        XCTAssertFalse(reordered.isLeads)
+
+        list.append([11], by: .lead)
+        XCTAssertTrue(list.isLeads)
+        let before = list
+        list.add(8, by: .user)
+        list.remove { $0 == 8 }
+        XCTAssertEqual(list.numbers, before.numbers)
+        XCTAssertNotEqual(list, before, "the same numbers, the user's now")
+
+        list.append([9, 4], by: .lead)
+        list.remove { $0 == 11 }
+        XCTAssertFalse(list.isLeads, "#9 stays the user's, whoever confirms it")
+        list.set(list.numbers, by: .lead)
+        XCTAssertTrue(list.isLeads, "the user's own list, which they had the Lead start")
+        list.set([4], by: .user)
+        XCTAssertTrue(list.isLeads, "the Lead's proposal, started without what the sheet left out")
+        list.set([4, 6], by: .user)
+        XCTAssertFalse(list.isLeads)
+        list.remove { _ in true }
+        XCTAssertTrue(list.isLeads, "an empty list is anyone's")
+    }
+
     @MainActor
     func testTheListBelongsToItsRepository() {
         let queue = controller()

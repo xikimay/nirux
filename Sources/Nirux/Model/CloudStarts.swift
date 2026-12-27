@@ -44,6 +44,8 @@ final class CloudStarts {
     /// The last one used: a server no longer set hears the rest with it, its token gone from the Keychain.
     var client: NiruxCloudClient?
     var supported = false
+    /// Whether the server takes where to clone each place (`machinesV1`).
+    var takesRepositories = false
 
     /// The server may still offer sessions here, or wait for how one ended.
     var pending: Bool { ledger.offer?.on == true || ledger.acknowledged != ledger.revision || !ledger.entries.isEmpty }
@@ -61,6 +63,11 @@ final class CloudStarts {
     }
 
     func syncSoon() { next = .distantPast }
+
+    /// Where a machine clones `place`, as last offered.
+    func repository(of place: String, in space: String) -> NiruxCloud.StartOffer.Repository? {
+        ledger.offer?.spaces?.first { $0.id == space }?.places.first { $0.id == place }?.repository
+    }
 
     func sync(_ client: NiruxCloudClient, secret: String, now: Date, retry: TimeInterval, shell: Shell) {
         guard !syncing, now >= next else { return }
@@ -98,6 +105,8 @@ final class CloudStarts {
         } catch let error as NiruxCloudClient.Failure {
             // The server holds a later revision than a ledger read back from a backup.
             if case .answered(status: 409, _) = error { try change { $0.offer = nil; $0.acknowledged = 0 } }
+            // One from before machines, or stricter than this Mac: starts here go on without them.
+            if case .answered(status: 400, _) = error { takesRepositories = false }
             throw error
         }
     }

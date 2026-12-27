@@ -82,7 +82,7 @@ extension SidebarView {
         let tops = Dictionary(built.map { ($0.id, height - $0.frame.maxY) }, uniquingKeysWith: { first, _ in first })
         let heights = Dictionary(built.map { ($0.id, $0.frame.height) }, uniquingKeysWith: { first, _ in first })
         let railFrames = isExpanded || isRailHidden ? [:] : iconRail.placeFrames
-        let fitted = contentDocumentView.frame.height <= bounds.height + 0.5
+        let fitted = contentDocumentView.frame.height <= listFrame.height + 0.5
         let paneHeight = isExpanded ? glassPane?.frame.height : nil
         residentMoves += moved.map {
             ResidentMove(
@@ -101,7 +101,7 @@ extension SidebarView {
     func applyResidentMotion() {
         guard animates, isExpanded, !residentMoves.isEmpty else { return }
         let now = clock()
-        let fits = contentDocumentView.frame.height <= bounds.height + 0.5
+        let fits = contentDocumentView.frame.height <= listFrame.height + 0.5
         guard fits, residentMoves.contains(where: { now - $0.startedAt < Self.residentMoveDuration && $0.fitted }) else { return }
         let height = contentDocumentView.bounds.height
         let rows = builtRows()
@@ -134,7 +134,8 @@ extension SidebarView {
             let block = shifts.first { wasPassed(top($0.frame), down: $0.down) }?.down
                 ?? (overEdge.map { $0.now - $0.was } ?? 0) + (rises ? mover.height + gap : -((move.heights[move.workspaceID] ?? mover.height) + gap))
             let own = mover.insetBy(dx: -1, dy: -1)
-            let changeTop = height - min(oldTop, newTop)
+            // The row over it may end higher now.
+            let changeTop = height - (overEdge?.now ?? min(oldTop, newTop))
             // The agents' pane keeps its top: it follows by its own edge, below.
             for view in expandedViews where !(view is GlassPaneView) {
                 if own.contains(view.frame) {

@@ -5,7 +5,7 @@ struct ThreadTitle: View {
     let task: NiruxCloud.TaskSummary
     let activity: TaskList.Activity
     var readOnly = false
-    private var status: String { readOnly ? String(localized: "Read-only") : activity.title }
+    private var status: String { readOnly && activity != .away ? String(localized: "Read-only") : activity.title(of: task) }
     @AppStorage("animatesInterface") private var animates = true
 
     var body: some View {
@@ -18,13 +18,16 @@ struct ThreadTitle: View {
                 )
                 .padding(2)
                 .background { AgentPane(character: task.role?.character).clipShape(.circle) }
+                .opacity(activity.opacity)
                 .accessibilityHidden(true)
             }
             VStack(alignment: task.role != nil ? .leading : .center, spacing: 1) {
                 Text(task.title).font(.headline).truncationMode(.middle)
                 HStack(spacing: 4) {
                     if readOnly { Image(systemName: "lock") }
-                    Text(task.space?.name ?? String(localized: "No Space"))
+                    let machine = task.owner == .cloud ? task.machine?.name : nil
+                    let away = activity == .away ? activity.title(of: task) : nil
+                    Text([task.space?.name ?? String(localized: "No Space"), machine, away].compactMap(\.self).joined(separator: " · "))
                     Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
                 }
                 .font(.caption.weight(.medium))
@@ -36,7 +39,7 @@ struct ThreadTitle: View {
             .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(task.title), \(task.space?.name ?? String(localized: "No Space")), \(task.agentName), \(task.owner == .mac ? "Mac" : "Cloud"), \(status)")
+        .accessibilityLabel("\(task.title), \(task.space?.name ?? String(localized: "No Space")), \(task.agentName), \(task.owner == .mac ? "Mac" : task.machine?.name ?? "Cloud"), \(status)")
         .accessibilityAddTraits(.isHeader)
         .accessibilityShowsLargeContentViewer {
             VStack {
@@ -55,6 +58,7 @@ struct ThreadView: View {
     let state: ThreadState
     @Bindable var navigation: ThreadNavigation
     let visit: UUID?
+    let scope: ScreenFeed.Scope?
     var recovered: ((TaskList.LocalMessage) -> Void)?
     var review: ((TaskRequest) -> Void)?
     private enum Extent { case fits, end, earlier }
@@ -72,10 +76,10 @@ struct ThreadView: View {
                     VStack(alignment: .leading, spacing: 10) { row(line) }
                         .padding(.horizontal, 20)
                         .padding(.top, line.id == lines.first?.id ? 16 : 0)
-                        .padding(.bottom, line.id == lines.last?.id ? 16 : 0)
                         .background {
                             if let target = navigation.target, target.line == line.id, target.block == nil {
-                                ThreadLocator(navigation: navigation, passage: target, last: line.id == lines.last?.id)
+                                let last = line.id == lines.last?.id && live.screen.preview(for: scope, journal: live.journal) == nil
+                                ThreadLocator(navigation: navigation, passage: target, last: last)
                             }
                         }
                         .onGeometryChange(for: CGFloat?.self) { proxy in
@@ -87,9 +91,14 @@ struct ThreadView: View {
                             list.notes.readings.remember(mark, in: task.id, visit: visit)
                         }
                 }
+                if let scope {
+                    ThreadScreenView(live: live, scope: scope, author: task.role != nil ? task.title : task.agentName)
+                        .padding(.top, lines.isEmpty ? 16 : 0)
+                }
             }
             .scrollTargetLayout()
             .coordinateSpace(name: "Transcript")
+            .padding(.bottom, 16)
         }
         .scrollDismissesKeyboard(.interactively)
         .defaultScrollAnchor(reading == .latest ? .bottom : .top, for: .initialOffset)
@@ -139,7 +148,7 @@ struct ThreadView: View {
             }
         }
         .overlay {
-            if lines.isEmpty {
+            if lines.isEmpty && live.screen.preview(for: scope, journal: live.journal) == nil {
                 ContentUnavailableView(
                     "Nothing Yet", systemImage: "text.bubble",
                     description: Text("Live updates from the agent appear here.")
@@ -161,6 +170,7 @@ struct ThreadView: View {
     }
 
     private var waitingForMac: Bool {
+        guard task.owner == .mac else { return false }
         guard let seen = list.destination(task.id)?.seenAt,
               let at = try? Date(seen, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) else { return true }
         return (list.readAt ?? .now).timeIntervalSince(at) > 30
@@ -178,19 +188,19 @@ struct ThreadView: View {
         let retry = { if list.notes.isActive(activation) { list.retryDirect(id) } }
         switch phase {
         case .local: return .pending(cancel: cancel)
-        case .unconfirmed: return list.sendingDirect.contains(task.id) ? .pending(cancel: nil) : .uncertain
+        case .unconfirmed: return list.sendingDirect[task.id] != nil ? .pending(cancel: nil) : .uncertain
         case .cancelling:
             if case .retry(let reason) = list.directProblem(id) {
                 return .failed(reason: reason, retry: retry)
             }
             return .cancelling
         case .failed(let reason): return .failed(reason: reason, retry: retry)
-        case .recorded(.queued): return waitingForMac ? .deferred(cancel: cancel) : .queued(cancel: cancel)
+        case .recorded(.queued): return waitingForMac ? .deferred(cancel: cancel) : .queued(live.history.reasons[id], cancel: cancel)
         case .recorded(.claimed): return .claimed
         case .recorded(.delivered): return .delivered
         case .recorded(.active): return .active
         case .recorded(.cancelled): return .cancelled
-        case .recorded(.refused): return .refused
+        case .recorded(.refused): return .refused(live.history.reasons[id])
         case .recorded(.uncertain): return .uncertain
         }
     }
@@ -258,6 +268,8 @@ struct ThreadView: View {
                 tool: tool, summary: summary, allowed: allowed,
                 request: open.map { TaskRequest(task: task, wait: $0, visit: visit) }, list: list, review: review
             )
+        case .stayed(_, let reason):
+            Label("The session couldn’t go back to the Mac: \(reason)", systemImage: "exclamationmark.triangle").font(.footnote)
         }
     }
 }

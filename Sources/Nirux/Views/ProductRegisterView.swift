@@ -1,6 +1,6 @@
 import AppKit
 
-final class ProductRegisterView: NSView, NSSearchFieldDelegate {
+final class ProductRegisterView: NSView, NSSearchFieldDelegate, ShellPlace {
     typealias Item = ProductRegister.Item
     struct Selection {
         var id: UUID?

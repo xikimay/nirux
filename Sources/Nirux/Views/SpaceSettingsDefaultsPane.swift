@@ -54,7 +54,8 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
     let profilesSwitch = NSSwitch()
     let leadProfileSwitch = NSSwitch()
     let conversationSwitch = NSSwitch()
-    private let conversationScope = NSTextField(wrappingLabelWithString: "")
+    let conversationScope = NSTextField(wrappingLabelWithString: "")
+    private var conversationProblem: String?
     private var choosingPhone: Task<Void, Never>?
     private let leadScope = NSTextField(wrappingLabelWithString: "")
     private var leadServer: URL?
@@ -131,23 +132,28 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         refreshCloudProblem()
     }
 
-    func refreshConversation() {
+    func refreshConversation(problem: String? = nil) {
+        if let problem { conversationProblem = problem }
         let active = actions.conversation()
         let waiting = actions.withdrawing()
         conversationSwitch.state = active != nil ? .on : .off
         conversationSwitch.isEnabled = active != nil || (waiting == nil && choosingPhone == nil && loaded.isRead && loaded.isWritable
             && loaded.defaults.hasTeam && leadServer != nil)
-        let server = leadServer.map { CloudSettingsPane.name($0) } ?? "Connect a server in Settings › Nirux Cloud."
-        let sharing = active ?? (choosingPhone != nil ? "Checking access…" : server)
-        if let waiting {
-            let name = CloudSettingsPane.name(waiting)
-            conversationScope.stringValue = sharing + "\nWaiting for \(name) to confirm thread removal."
-        } else {
-            conversationScope.stringValue = sharing
-        }
+        let message: String
+        if let active { message = active }
+        else if choosingPhone != nil { message = "Checking access…" }
+        else if let problem = conversationProblem { message = problem.asWarning }
+        else if let problem = loaded.problem { message = problem.asWarning }
+        else if !loaded.defaults.hasTeam { message = "Enable the team in Space Settings › Lead first." }
+        else { message = leadServer.map { CloudSettingsPane.name($0) } ?? "Connect a server in Settings › Nirux Cloud." }
+        let note = message + (waiting.map { "\nWaiting for \(CloudSettingsPane.name($0)) to confirm thread removal." } ?? "")
+        guard conversationScope.stringValue != note else { return }
+        conversationScope.stringValue = note
+        onResize?()
     }
 
     private func cancelChoice() {
+        conversationProblem = nil
         choosingPhone?.cancel()
         choosingPhone = nil
     }
@@ -163,8 +169,7 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
             let problem = await share(server)
             guard !Task.isCancelled, let self else { return }
             choosingPhone = nil
-            refreshConversation()
-            if let problem { conversationScope.stringValue = problem.asWarning }
+            refreshConversation(problem: problem)
         }
         refreshConversation()
     }
@@ -533,7 +538,8 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         )
         let relaunch = switchRow(
             relaunchSwitch, action: #selector(relaunchChanged(_:)), title: "Resume work on relaunch",
-            hint: "Restarts the Lead, active tasks and tasks with pending Mission messages."
+            hint: "Restarts the Lead, active tasks and tasks with pending Mission messages. "
+                + "Also continues Claude replies cut off when your Mac slept or Claude was signed out."
         )
         let planLimit = switchRow(
             planLimitSwitch, action: #selector(planLimitChanged(_:)), title: "Continue with the other agent at a plan limit",
@@ -552,16 +558,16 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         )
         let knowledge = switchRow(
             knowledgeSwitch, action: #selector(knowledgeChanged(_:)), title: "Give agents the space’s bricks",
-            hint: "Agents get relevant facts on file access (once per session, up to about 750 tokens). "
+            hint: "Agents get the facts you kept as they start, and those about a file when they open it (up to about 750 tokens per session). "
                 + "Turning this off also stops daily checks and checks on base branch changes."
         )
         let delivery = "With a draft or after Ctrl-G or Ctrl-Z, click Paste it, then press Enter in Claude. "
             + "Connect in Settings › Nirux Cloud. Task sharing is off by default unless Show all my spaces is on."
         let cloud = switchRow(
             cloudSwitch, action: #selector(cloudChanged(_:)), title: "Show tasks in Nirux Cloud",
-            hint: "Shares Claude and Codex task titles, repository URLs, branches, status, space, Claude conversation IDs, "
+            hint: "Shares Claude, Codex and Antigravity task titles, repository URLs, branches, status, space, Claude conversation IDs, "
                 + "tools, targets, updates and final messages. Any connected screen can reply. "
-                + "Codex queues replies. Claude accepts them at an empty prompt.",
+                + "Codex queues replies. Claude accepts them at an empty prompt. Antigravity threads are read-only.",
             details: delivery, note: cloudProblemLabel
         )
 
@@ -578,10 +584,11 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         )
         let conversation = switchRow(
             conversationSwitch, action: #selector(conversationChanged(_:)), title: "Share Lead thread…",
-            hint: "One paired iPhone can read new replies, answer questions and send messages and photos. Requires a running "
-                + "Claude or Codex Lead. The card is optional.",
+            hint: "Choose one paired iPhone for this space’s Claude, Codex or Antigravity Lead. It stays on until you turn it off, "
+                + "even after a restart. Read new replies, answer questions and send messages and photos. The card is optional. Antigravity needs an updated iPhone app and takes messages between turns.",
             note: conversationScope
         )
+        conversationScope.widthAnchor.constraint(equalToConstant: Self.contentWidth - 60).isActive = true
         conversation.isHidden = !NiruxShellView.spaceCanHaveLead(spaceID)
         lead.isHidden = !NiruxShellView.spaceCanHaveLead(spaceID)
 

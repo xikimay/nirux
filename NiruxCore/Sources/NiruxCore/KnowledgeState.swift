@@ -16,11 +16,15 @@ public struct KnowledgeState: Codable, Equatable, Sendable {
     public var dailyChecks: [String: TimeInterval]?
     /// Flags the user dismissed (KnowledgeFlag ids).
     public var dismissedFlags: [String]?
+    /// When the messages were sent whose fact the user undid.
+    public var undoneRequests: [TimeInterval]?
 
     public init() {}
 }
 
 public struct BrickState: Codable, Equatable, Sendable {
+    /// When the message that asked for it was sent.
+    public var askedAt: TimeInterval?
     public var checkedAt: TimeInterval?
     /// The base commit its proofs held at.
     public var checkedTip: String?
@@ -31,6 +35,9 @@ public struct BrickState: Codable, Equatable, Sendable {
     /// never closes a brick for good.
     public var failedAt: TimeInterval?
     public var failedBecause: String?
+    /// The proofs that check failed for, by their place in the brick; nil
+    /// from a Nirux that didn't record them.
+    public var failedProofs: [Int]?
     public var replacedBy: String?
     public var suspectAt: TimeInterval?
     public var suspectBecause: String?
@@ -118,10 +125,19 @@ public struct BrickProposal: Codable, Equatable, Sendable {
     public var leadAgentUUID: String?
     public var dismissedAt: TimeInterval?
     public var validatedAt: TimeInterval?
+    /// Its agent says the user asked for it.
+    public var isRequested: Bool?
+    /// When the message that asked for it was sent.
+    public var askedAt: TimeInterval?
 
-    public init(brick: KnowledgeBrick, proposedAt: TimeInterval, leadWorkspaceID: String? = nil, leadAgentUUID: String? = nil) {
+    public init(
+        brick: KnowledgeBrick, proposedAt: TimeInterval, leadWorkspaceID: String? = nil, leadAgentUUID: String? = nil, isRequested: Bool? = nil,
+        askedAt: TimeInterval? = nil
+    ) {
         self.brick = brick
         self.proposedAt = proposedAt
+        self.isRequested = isRequested
+        self.askedAt = askedAt
         self.leadWorkspaceID = leadWorkspaceID
         self.leadAgentUUID = leadAgentUUID
     }
