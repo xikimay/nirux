@@ -31,6 +31,11 @@ extension KnowledgeView {
             }
             y += 38
         }
+        func said(_ decision: String, _ press: @escaping () -> Void) {
+            let button = page.button(decision, NSRect(x: 20, y: y, width: 104, height: 24), kind: .secondary, action: press)
+            button.isEnabled = !isDeciding && bricks.loaded.readOnlyReason == nil
+            y += 38
+        }
         func links(_ title: String, _ ids: [String]) {
             guard !ids.isEmpty else { return }
             heading(title)
@@ -65,13 +70,18 @@ extension KnowledgeView {
         case .proposal(let proposal):
             paragraph(proposal.brick.sentence, font: Theme.Font.display, color: Theme.Color.textPrimary, after: 14)
             buttons([(.validate, .primary), (.dismiss, .secondary)])
-            paragraph("Proposed by \(proposal.brick.proposedBy ?? "an agent") on \(Self.day(proposal.proposedAt)). No agent gets it until you validate it.")
+            let agent = proposal.brick.proposedBy ?? "An agent"
+            paragraph(proposal.isRequested == true
+                ? "\(agent.capitalizedFirst) says you asked for it on \(Self.day(proposal.proposedAt)), but Nirux can’t tell that you typed it. "
+                    + "No agent gets it until you validate it."
+                : "Proposed by \(agent == "An agent" ? "an agent" : agent) on \(Self.day(proposal.proposedAt)). No agent gets it until you validate it.")
         case .brick(_, let brick, let status):
             paragraph(brick.sentence, font: Theme.Font.display, color: Theme.Color.textPrimary, after: 14)
             if let reason = status.reason {
                 paragraph(reason, color: status.standing == .proofBroke ? Theme.Color.error : Theme.Color.textSecondary, after: 14)
             }
             if let standing = status.standing, standing != .stands { buttons([(.reconfirm, .primary)]) }
+            if status.standing != nil, brick.scope.isSpace { said("It Changed…") { [weak self] in self?.askWhatChanged(card.id, brick) } }
         case .flag(let flag):
             paragraph(flag.text, font: Theme.Font.display, color: Theme.Color.textPrimary, after: 14)
             if let evidence = flag.evidence { paragraph("Seen in \(evidence)") }
@@ -84,21 +94,22 @@ extension KnowledgeView {
         if let brick = card.brick {
             heading("Proof", state.checkedTip.map { "checked at \($0.prefix(7)), \(Self.day(state.checkedAt ?? 0))" } ?? "")
             for (place, proof) in brick.proofs.enumerated() {
-                // A file opens in the task in front.
-                let path = shell?.activeWorkspace == nil ? nil : proof.path
-                let mark = state.mark(ofProof: place)
+                let open = opening(proof, of: brick)
+                let mark = state.mark(of: proof, at: place)
                 let row = ProductChoice(selected: false, frame: NSRect(x: 12, y: y, width: body + 16, height: 40))
-                row.text.label(mark.sign, NSRect(x: 8, y: 4, width: 14, height: 16), color: mark.color)
-                let text = row.text.label(proof.label, NSRect(x: 26, y: 4, width: body - 18, height: 34),
-                                          color: path == nil ? Theme.Color.textPrimary : Theme.Color.accent, wrap: true)
-                row.frame.size.height = text.frame.maxY + 4
+                let text = row.text.label(proof.statement, NSRect(x: 8, y: 4, width: body, height: 200),
+                                          color: open == nil ? Theme.Color.textPrimary : Theme.Color.accent, wrap: true)
+                let word = [mark.word, proof.day].compactMap(\.self).joined(separator: ", ")
+                row.text.label(word, NSRect(x: 8, y: text.frame.maxY + 1, width: body, height: 15), font: Theme.Font.caption, color: mark.color)
+                row.frame.size.height = text.frame.maxY + 20
                 row.toolTip = proof.isRechecked ? "Checked again when the base branch moves" : "It was true then: not checked again"
-                row.setAccessibilityLabel([proof.label, mark.word].joined(separator: ", "))
-                row.isEnabled = path != nil
-                row.choose = { [weak self] in path.map { self?.open($0, of: brick) } }
+                row.setAccessibilityLabel([proof.statement, word].joined(separator: ", "))
+                row.isEnabled = open != nil
+                row.choose = { open?() }
                 page.addSubview(row)
                 y = row.frame.maxY
             }
+            y += 6
             if !card.isProposal, let expiry = brick.expiry(state) {
                 paragraph("No check can contradict it: agents get it until \(Self.day(expiry)), then you say whether it still holds.")
             }
@@ -107,7 +118,8 @@ extension KnowledgeView {
             links("Replaces", brick.replaces.map { [$0] } ?? [])
             links("Replaced by", state.replacedBy.map { [$0] } ?? [])
             heading("Agents")
-            let opening = "get it when they open \(Self.list(brick.scope.paths))\(brick.macOS == nil ? "" : ", until the next macOS")."
+            let opening = brick.scope.isSpace ? "find it when they search this space’s knowledge."
+                : "get it when they open \(Self.list(brick.scope.paths))\(brick.macOS == nil ? "" : ", until the next macOS")."
             switch card {
             case _ where !bricks.serves: paragraph("They get none of this space’s bricks: its switch is off (Space Settings › Defaults).")
             case .brick(_, _, .open): paragraph("They " + opening)
@@ -116,9 +128,11 @@ extension KnowledgeView {
             case .proposal, .flag: paragraph("Once validated, they " + opening)
             }
             if case .brick(let id, _, let status) = card {
-                let reach = bricks.reach[id] ?? .init()
-                paragraph(reach.tasks == 0 ? "It hasn’t reached a task yet." : "It reached \(reach.tasks) task\(reach.tasks == 1 ? "" : "s")"
-                    + (reach.corrections == 0 ? "." : "; you corrected the agent after it in \(reach.corrections)."))
+                if !brick.scope.isSpace {
+                    let reach = bricks.reach[id] ?? .init()
+                    paragraph(reach.tasks == 0 ? "It hasn’t reached a task yet." : "It reached \(reach.tasks) task\(reach.tasks == 1 ? "" : "s")"
+                        + (reach.corrections == 0 ? "." : "; you corrected the agent after it in \(reach.corrections)."))
+                }
                 for flag in bricks.flags.filter({ $0.brick == id && $0.time > (state.reconfirmedAt ?? 0) }).suffix(3) {
                     paragraph("\(flag.kind.word), said an agent on \(Self.day(flag.time)): \(flag.text)")
                 }
@@ -134,10 +148,19 @@ extension KnowledgeView {
         inspector.finish(height: y + 20)
     }
 
-    private func open(_ path: String, of brick: KnowledgeBrick) {
-        guard let shell, let folder = SpaceKnowledge.anchor(key: brick.scope.anchor)?.folder else { return }
-        shell.dismissKnowledge()
-        shell.openInEditorColumn(path: URL(fileURLWithPath: folder).appendingPathComponent(path).path)
+    /// What a press on a proof opens: a file in the task in front, or the copy kept.
+    private func opening(_ proof: Proof, of brick: KnowledgeBrick) -> (() -> Void)? {
+        guard let shell else { return nil }
+        if case .document(_, let sha256) = proof {
+            guard let copy = SpaceKnowledge.store(spaceID: space.id)?.document(sha256) else { return nil }
+            return { [weak shell] in shell?.sideEffects.openURL(copy) }
+        }
+        guard shell.activeWorkspace != nil, let path = proof.path,
+              let folder = SpaceKnowledge.anchor(key: brick.scope.anchor)?.folder else { return nil }
+        return { [weak shell] in
+            shell?.dismissKnowledge()
+            shell?.openInEditorColumn(path: URL(fileURLWithPath: folder).appendingPathComponent(path).path)
+        }
     }
 
     private static func day(_ time: TimeInterval) -> String {

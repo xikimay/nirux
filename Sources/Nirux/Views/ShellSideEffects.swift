@@ -119,6 +119,13 @@ struct ShellSideEffects {
     /// Off in a dark wake, which ends within seconds and would cut a turn again.
     var isScreenOn: @MainActor () -> Bool = { CGDisplayIsActive(CGMainDisplayID()) != 0 && CGDisplayIsAsleep(CGMainDisplayID()) == 0 }
 
+    /// When the Mac last went to sleep.
+    var sleptAt: @MainActor () -> TimeInterval = {
+        var (time, size) = (timeval(), MemoryLayout<timeval>.size)
+        guard sysctlbyname("kern.sleeptime", &time, &size, nil, 0) == 0 else { return 0 }
+        return TimeInterval(time.tv_sec) + TimeInterval(time.tv_usec) / 1_000_000
+    }
+
     /// Asks with a DNS lookup of Claude's API, which sends nothing of the user's.
     var askNetwork: @MainActor () async -> NetworkAnswer = {
         await withCheckedContinuation { continuation in

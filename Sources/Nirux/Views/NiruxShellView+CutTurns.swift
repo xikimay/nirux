@@ -76,7 +76,7 @@ extension NiruxShellView {
             guard !isHeld(task, now: now), isKnownHere(task, now: now) else { continue }
             // One an agent's message started becomes the user's once its end is heard (`agentTurnEnded`).
             if let column = cut.first(where: { column in
-                column.pty?.goesOnByItself(snapshot: snapshot, now: now) == true
+                column.pty?.goesOnByItself(sleptAt: sideEffects.sleptAt(), snapshot: snapshot, now: now) == true
                     && column.agentUUID.map { isTalkTurn(of: task, agentUUID: $0) } != true
             }) { return (task, column) }
         }

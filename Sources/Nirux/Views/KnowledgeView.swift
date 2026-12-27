@@ -166,17 +166,55 @@ final class KnowledgeView: NSView, NSSearchFieldDelegate, ShellPlace {
 
     /// The user's alone: no agent's tool reaches it.
     func decide(_ decision: NiruxShellView.BrickDecision, on card: Bricks.Card) {
+        let spaceID = space.id
+        change(card.id, done: decision.done(card.title)) { shell, completion in
+            shell.decideBrick(decision, card.id, inSpace: spaceID, completion: completion)
+        }
+    }
+
+    /// The user writes how a fact reads now: a brick of theirs replaces it.
+    func askWhatChanged(_ id: String, _ brick: KnowledgeBrick) {
+        guard !isDeciding, let shell else { return }
+        var (sentence, problem) = (brick.sentence, String?.none)
+        while true {
+            let alert = NSAlert()
+            alert.messageText = "What is true now about “\(brick.title)”?"
+            alert.informativeText = problem ?? "A new brick replaces this one, with your words as its proof. Undo brings this one back."
+            let form = ProductForm()
+            let text = form.text("In one sentence", sentence)
+            alert.accessoryView = form
+            alert.addButton(withTitle: "Replace")
+            alert.addButton(withTitle: "Cancel")
+            alert.window.initialFirstResponder = text
+            guard shell.runModal(alert) == .alertFirstButtonReturn else { return }
+            sentence = text.string.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard sentence != brick.sentence else { return }
+            let changed = KnowledgeBrick(
+                sentence: sentence, subject: brick.subject, scope: brick.scope, proofs: [.written(day: LearnedRules.dayText(Date()))], replaces: id
+            )
+            problem = changed.problem
+            guard problem == nil else { continue }
+            let spaceID = space.id
+            return change(id, done: "Replaced “\(brick.title)”") { shell, completion in
+                shell.replaceFact(id, by: changed, inSpace: spaceID, completion: completion)
+            }
+        }
+    }
+
+    private func change(
+        _ id: String, done: String,
+        _ write: (NiruxShellView, @escaping @MainActor (Result<KnowledgeChange, any Error>) -> Void) -> Void
+    ) {
         guard !isDeciding, let shell else { return }
         deciding = .writing
         render()
         takeFocus()
         let (undo, spaceID) = (selection.undo, space.id)
-        shell.decideBrick(decision, card.id, inSpace: spaceID) { [weak self, weak shell] result in
+        write(shell) { [weak self, weak shell] result in
             guard let shell else { return }
             if case .success(let change) = result {
-                let done = decision.done(card.title)
                 undo.registerUndo(withTarget: shell) { shell in
-                    MainActor.assumeIsolated { shell.undoKnowledge(change, of: card.id, inSpace: spaceID) }
+                    MainActor.assumeIsolated { shell.undoKnowledge(change, of: id, inSpace: spaceID) }
                 }
                 undo.setActionName(done)
                 // ⌘Z may have taken it back before the click.

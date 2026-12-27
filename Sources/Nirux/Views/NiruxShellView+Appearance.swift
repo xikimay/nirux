@@ -22,7 +22,7 @@ extension NiruxShellView {
         // One resolver for the window and its glass.
         let resolve = sideEffects.drawnTransparency
         let chrome: [(any GlassBacked)?] = [
-            commandBarToolbar?.bar, commandBarToolbar?.island, requestsState.inbox, requestsState.callout, titleBarReadout
+            commandBarToolbar?.bar, requestsState.inbox, requestsState.callout, titleBarReadout
         ]
         for view in chrome {
             view?.resolveLevel = resolve

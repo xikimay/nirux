@@ -59,6 +59,8 @@ final class SidebarView: NSView {
     var onShowStartup: ((Int, Int) -> Void)?
     var onContextOffer: ((Int, Int, ContextOffer.Choice) -> Void)?
     var onBudgetChoice: ((String, BudgetChoice) -> Void)?
+    /// Undo clicked on a fact just kept: workspace and brick.
+    var onUndoKept: ((String, String) -> Void)?
     /// Type it now clicked on a row of waiting Mission messages:
     /// (workspaceIndex, columnIndex, since).
     var onMissionTypeNow: ((Int, Int, TimeInterval) -> Void)?
@@ -227,8 +229,6 @@ final class SidebarView: NSView {
     lazy var planField: NSTextField = makePlanField()
     /// Each feature row's "+", lit while its row is hovered.
     var featurePlusViews: [String: SidebarBadgeView] = [:]
-    /// The Lead island shows the Lead's open lines: they leave its row.
-    var leadLinesInIsland = false
     /// A planned session's Start, or Make It a Task: the New sheet with the line, whose place its task takes.
     var onStartTaskFromLine: ((String) -> Void)?
     /// Delete, on a line's right-click menu.
@@ -763,7 +763,6 @@ final class SidebarView: NSView {
             hasher.combine(doneYesterday)
             hasher.combine(showsDoneYesterday)
             hasher.combine(showsFinished)
-            hasher.combine(leadLinesInIsland)
             hasher.combine(planComposer)
         }
         hasher.combine(animates)

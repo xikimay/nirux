@@ -559,7 +559,7 @@ enum DailyPass {
         let header = "# Daily pass · \(facts.spaceName) · since \(since)"
         let forgotten = forgottenTasks(facts.tasks, now: window.end, timeZone: timeZone)
         let planSection = facts.planLines.isEmpty ? nil
-            : (["## Day plan"] + facts.planLines + ["Propose what to close or carry forward in morning triage."]).joined(separator: "\n")
+            : (["## Day plan"] + facts.planLines + ["Propose to the user what to close or carry forward."]).joined(separator: "\n")
         guard facts.hasNews else {
             let merged = facts.repositories.contains { !$0.problems.isEmpty } ? "" : "no pull request merged, "
             let failure = facts.waits.redCI.isEmpty ? "no CI failure, " : ""

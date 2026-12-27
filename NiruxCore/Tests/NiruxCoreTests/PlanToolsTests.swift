@@ -102,13 +102,11 @@ struct PlanToolsTests {
             == "Added d at the end of “feat/page-breaks”.")
         #expect(try plan.add(["kind": "session", "title": "Fonts", "detail": "Embed the two fonts", "after": "a"], task: nil, newID: ids.make, at: 4)
             == "Added e at the end of the plan.")
-        #expect(try plan.add(["kind": "lead", "title": "Relaunch #415", "source": "GitHub", "propose": true], task: nil, newID: ids.make, at: 5)
-            == "Proposed f for the plan: the user takes or drops it.")
         #expect(plan.line("a")?.origin.source == Plan.Source(name: "Slack", url: "https://example.slack.com/p1", why: "a mention at 08:12"))
         #expect(plan.line("c")?.workspaceID == "w1")
         #expect(plan.line("d")?.isForUser == true)
         _ = try plan.add(["kind": "session", "title": "Fonts again", "detail": "Embed both fonts.\n- Inter\n\t- Mono\u{202E}"], task: nil, newID: ids.make, at: 5)
-        #expect(plan.line("g")?.detail == "Embed both fonts.\n- Inter\n- Mono")
+        #expect(plan.line("f")?.detail == "Embed both fonts.\n- Inter\n- Mono")
         #expect(plan.text(tasks: { _ in nil }).contains("“Embed both fonts. / - Inter / - Mono”"))
 
         #expect(throws: Plan.Problem("under must be a line's id, as read_plan shows it.")) {
@@ -120,15 +118,6 @@ struct PlanToolsTests {
         #expect(throws: Plan.Problem("feat/page-breaks is in the plan already, as c: only the user moves lines.")) {
             try plan.add(["kind": "session"], task: task, newID: ids.make, at: 6)
         }
-        #expect(throws: Plan.Problem("Propose new work only: put a running task's line in the plan without propose.")) {
-            try plan.add(["kind": "session", "propose": true], task: Plan.Task(workspaceID: "w9", title: "feat/other"), newID: ids.make, at: 6)
-        }
-        #expect(throws: Plan.Problem("feat/other has no line in the plan yet: add it first, as a session with task.")) {
-            try plan.add(["kind": "step", "title": "x", "propose": true], task: Plan.Task(workspaceID: "w9", title: "feat/other"), newID: ids.make, at: 6)
-        }
-        #expect(plan.line(ofWorkspace: "w9") == nil)
-        #expect(try plan.add(["kind": "step", "title": "Answer the review", "propose": true], task: task, newID: ids.make, at: 6)
-            .hasSuffix("for “feat/page-breaks”: the user takes or drops it."))
         #expect(throws: Plan.Problem("task goes with a session or a step.")) {
             try plan.add(["kind": "todo", "title": "x"], task: task, newID: ids.make, at: 6)
         }
@@ -158,29 +147,6 @@ struct PlanToolsTests {
         #expect(throws: Plan.Problem("done must be true or false.")) { try plan.check(["line": "a", "done": "yes"], by: .lead, at: 8) }
     }
 
-    /// sort_proposals takes, then drops, on the user's word: all of it or nothing.
-    @Test func theLeadTakesAndDropsItsProposalsAllOrNothing() throws {
-        var plan = Plan()
-        let ids = IDs()
-        for title in ["Relaunch #415", "Reply to Léa", "Two Figma comments"] {
-            _ = try plan.add(["kind": "todo", "title": title, "feature": "Export PDF", "source": "Slack", "propose": true], task: nil, newID: ids.make, at: 1)
-        }
-        let proposed = plan.proposals.map(\.id)
-        let before = plan
-        #expect(throws: Plan.Refusal.noProposal("zz")) { try plan.sort(["take": [proposed[0], "zz"]], by: .lead) }
-        #expect(plan == before)
-        #expect(throws: Plan.Problem("A proposal is taken or dropped, not both.")) {
-            try plan.sort(["take": [proposed[0]], "drop": [proposed[0]]], by: .lead)
-        }
-        #expect(throws: Plan.Problem("take or drop must list proposals' ids, as read_plan shows them.")) { try plan.sort([:], by: .lead) }
-        #expect(throws: Plan.Refusal.notAllowed(.take)) { try plan.sort(["drop": [proposed[2]]], by: .agent) }
-        #expect(try plan.sort(["take": [proposed[0], proposed[1], proposed[0]], "drop": [proposed[2]]], by: .lead)
-            == "Took “Relaunch #415”, “Reply to Léa”, each at the end of its place. Dropped “Two Figma comments”.")
-        #expect(plan.proposals.isEmpty)
-        #expect(plan.lines.first?.children.map(\.title) == ["Relaunch #415", "Reply to Léa"])
-        #expect(plan.lines.first?.children.first?.origin.source?.name == "Slack")
-    }
-
     @Test func anAgentReachesOnlyItsOwnStepsAndGetsALineWithItsFirstOne() throws {
         var plan = Plan()
         let ids = IDs()
@@ -208,7 +174,7 @@ struct PlanToolsTests {
         #expect(listed.hasSuffix("- [ ] Fonts (session sub: feat/fonts, working)"), "a sub-task runs")
     }
 
-    @Test func readPlanShowsEveryLineWithItsIdAndTheProposalsApart() throws {
+    @Test func readPlanShowsEveryLineWithItsId() throws {
         var plan = Plan()
         let ids = IDs()
         let task = Plan.Task(workspaceID: "w1", title: "feat/page-breaks")
@@ -217,7 +183,6 @@ struct PlanToolsTests {
         _ = try plan.steps(["check": ["c"]], of: task, tasks: { _ in nil }, newID: ids.make, at: 3)
         _ = try plan.add(["kind": "todo", "title": "Reply to the printer", "source": "Mail", "why": "received 07:50"], task: nil, newID: ids.make, at: 4)
         _ = try plan.add(["kind": "session", "title": "Fonts", "detail": "Embed them", "after": "e"], task: nil, newID: ids.make, at: 5)
-        _ = try plan.add(["kind": "lead", "title": "Relaunch #415", "feature": "Export PDF", "propose": true], task: nil, newID: ids.make, at: 6)
         #expect(plan.text(tasks: { $0 == "w1" ? "feat/page-breaks, working" : nil }) == """
             - Export PDF (feature b, 0/1 done)
               - [ ] feat/page-breaks (session a: feat/page-breaks, working, 1/2 steps)
@@ -225,8 +190,6 @@ struct PlanToolsTests {
                 - [ ] Fix the height (step d, current)
             - [ ] Reply to the printer (to-do e, Mail received 07:50)
             - [ ] Fonts (planned session f, starts once e is checked, “Embed them”)
-            Proposed, for the user to take or drop:
-            - [ ] Relaunch #415 (Lead line g, for feature “Export PDF”)
             """)
         #expect(Plan().text(tasks: { _ in nil }) == "The plan is empty.")
 
@@ -238,14 +201,6 @@ struct PlanToolsTests {
         let text = long.text(tasks: { _ in nil })
         #expect(text.count < Plan.maxTextLength + 40)
         #expect(text.components(separatedBy: "\n").last?.hasPrefix("… and ") == true && text.hasSuffix(" more lines."))
-    }
-
-    @Test func anIDAProposalHoldsForANewFeatureIsNeverHandedOut() throws {
-        var plan = Plan()
-        var ids = ["a", "b", "b", "c"]
-        let make = { ids.removeFirst() }
-        _ = try plan.add(["kind": "todo", "title": "Reply", "feature": "Sync", "propose": true], task: nil, newID: make, at: 1)
-        #expect(try plan.add(["kind": "todo", "title": "Call"], task: nil, newID: make, at: 2) == "Added c at the end of the plan.")
     }
 
     @Test func theStoreNeverReplacesAPlanItCantRead() throws {

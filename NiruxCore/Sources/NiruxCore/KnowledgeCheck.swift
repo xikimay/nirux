@@ -89,7 +89,7 @@ extension Proof {
                 return KnowledgeText.normalized(KnowledgeText.pageText(String(decoding: data, as: UTF8.self))).contains(words)
                     ? .holds : .fails("\(url) no longer says “\(Proof.clipped(quote, 60))”.")
             }
-        case .said:
+        case .said, .typed, .written, .document:
             return .holds
         }
     }

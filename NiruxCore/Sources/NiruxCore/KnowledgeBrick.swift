@@ -55,6 +55,10 @@ public struct KnowledgeBrick: Codable, Equatable, Sendable {
             self.name = name
             self.paths = paths
         }
+
+        /// The whole space: a fact about no repository, folder or file.
+        public static let space = Scope(anchor: "space", name: "this space", paths: [])
+        public var isSpace: Bool { anchor == Self.space.anchor }
     }
 
     /// The content a brick is known by: the same fact on the same proofs is
@@ -70,6 +74,19 @@ public struct KnowledgeBrick: Codable, Equatable, Sendable {
             restsOn: restsOn.flatMap { $0.isEmpty ? nil : $0 }
         ))) ?? Data()
         return "b-" + SHA256.hash(data: data).prefix(6).map { String(format: "%02x", $0) }.joined()
+    }
+
+    public static let secretProblem = "This looks like a password or a key: Nirux keeps none."
+
+    /// What it says, and the words that prove it.
+    public var words: [String] {
+        let quotes = proofs.compactMap { proof -> String? in
+            switch proof {
+            case .said(let quote, _), .typed(let quote, _): quote
+            default: nil
+            }
+        }
+        return [sentence, subject] + quotes
     }
 
     /// Whether some proof is checked again: without one, the brick expires.
@@ -94,15 +111,21 @@ public enum Proof: Equatable, Sendable {
     case test(path: String, name: String)
     /// Words a web page shows.
     case page(url: String, quote: String)
-    /// What the user said, on a day (YYYY-MM-DD).
+    /// What an agent says the user said, on a day (YYYY-MM-DD).
     case said(quote: String, day: String)
+    /// What the user typed to an agent: Nirux found it there itself.
+    case typed(quote: String, day: String)
+    /// The user wrote the brick's sentence in Knowledge.
+    case written(day: String)
+    /// A picture or a PDF the user gave, copied beside the bricks.
+    case document(name: String, sha256: String)
 
     /// Checked again at each merge, or each day for a page. The others prove
     /// the fact was true, not that it still is.
     public var isRechecked: Bool {
         switch self {
         case .file, .text, .test, .page: return true
-        case .pullRequest, .commit, .said: return false
+        case .pullRequest, .commit, .said, .typed, .written, .document: return false
         }
     }
 
@@ -110,7 +133,22 @@ public enum Proof: Equatable, Sendable {
     public var readsHistory: Bool {
         switch self {
         case .pullRequest, .commit: return true
-        case .file, .text, .test, .page, .said: return false
+        case .file, .text, .test, .page, .said, .typed, .written, .document: return false
+        }
+    }
+
+    /// What Nirux saw when it checked it; nil when no check exists.
+    public var finding: String? {
+        switch self {
+        case .pullRequest: return "merged"
+        case .commit: return "in the history"
+        case .file: return "file found"
+        case .text, .page: return "text found"
+        case .test: return "test found"
+        case .typed: return "typed by you"
+        case .written: return "written by you"
+        case .document: return "copy kept"
+        case .said: return nil
         }
     }
 
@@ -123,7 +161,8 @@ public enum Proof: Equatable, Sendable {
         case .text(let path, let text): return "“\(Self.clipped(text, 40))” in \((path as NSString).lastPathComponent)"
         case .test(let path, let name): return "test \(name) in \((path as NSString).lastPathComponent)"
         case .page(let url, _): return "page " + (URL(string: url)?.host ?? url)
-        case .said(_, let day): return "you, \(day)"
+        case .said(_, let day), .typed(_, let day), .written(let day): return "you, \(day)"
+        case .document(let name, _): return name
         }
     }
 
@@ -134,7 +173,7 @@ public enum Proof: Equatable, Sendable {
 
 extension Proof: Codable {
     private enum CodingKeys: String, CodingKey {
-        case kind, number, sha, path, text, name, url, quote, day
+        case kind, number, sha, path, text, name, url, quote, day, sha256
     }
 
     public init(from decoder: Decoder) throws {
@@ -148,6 +187,9 @@ extension Proof: Codable {
         case "test": self = .test(path: try string(.path), name: try string(.name))
         case "page": self = .page(url: try string(.url), quote: try string(.quote))
         case "said": self = .said(quote: try string(.quote), day: try string(.day))
+        case "typed": self = .typed(quote: try string(.quote), day: try string(.day))
+        case "written": self = .written(day: try string(.day))
+        case "document": self = .document(name: try string(.name), sha256: try string(.sha256))
         case let kind: throw DecodingError.dataCorruptedError(forKey: .kind, in: container, debugDescription: "Unknown proof \(kind)")
         }
     }
@@ -180,6 +222,17 @@ extension Proof: Codable {
             try container.encode("said", forKey: .kind)
             try container.encode(quote, forKey: .quote)
             try container.encode(day, forKey: .day)
+        case .typed(let quote, let day):
+            try container.encode("typed", forKey: .kind)
+            try container.encode(quote, forKey: .quote)
+            try container.encode(day, forKey: .day)
+        case .written(let day):
+            try container.encode("written", forKey: .kind)
+            try container.encode(day, forKey: .day)
+        case .document(let name, let sha256):
+            try container.encode("document", forKey: .kind)
+            try container.encode(name, forKey: .name)
+            try container.encode(sha256, forKey: .sha256)
         }
     }
 }
@@ -193,6 +246,7 @@ extension KnowledgeBrick {
     public static let maxProofs = 6
     public static let maxQuoteLength = 300
     public static let maxBases = 5
+    public static let maxDocumentNameLength = 120
 
     /// Why it can't be a brick, or nil: one sentence, a subject, the files
     /// it concerns, at least one proof, each well formed.
@@ -202,7 +256,9 @@ extension KnowledgeBrick {
             return "sentence must be one sentence: put another fact in a brick of its own."
         }
         if let problem = Self.lineProblem(subject, name: "subject", range: 2...Self.maxSubjectLength) { return problem }
-        guard (1...Self.maxPaths).contains(scope.paths.count) else { return "paths must name 1 to \(Self.maxPaths) files or folders." }
+        guard scope.isSpace ? scope.paths.isEmpty : (1...Self.maxPaths).contains(scope.paths.count) else {
+            return "paths must name 1 to \(Self.maxPaths) files or folders."
+        }
         if let path = scope.paths.first(where: { !Self.isRelativePath($0) }) {
             return "“\(path)” must be a path relative to the repository’s top, without “..”."
         }
@@ -256,12 +312,18 @@ extension KnowledgeBrick {
                 return "A page proof needs an https URL."
             }
             return lineProblem(quote, name: "A page proof’s quote", range: 10...maxQuoteLength)
-        case .said(let quote, let day):
-            guard day.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil else {
-                return "A said proof needs its day as YYYY-MM-DD."
-            }
-            return lineProblem(quote, name: "A said proof’s quote", range: 3...maxQuoteLength)
+        case .said(let quote, let day), .typed(let quote, let day):
+            return isDay(day) ? lineProblem(quote, name: "The user’s words", range: 3...maxQuoteLength) : "The user’s words need their day as YYYY-MM-DD."
+        case .written(let day):
+            return isDay(day) ? nil : "What the user wrote needs its day as YYYY-MM-DD."
+        case .document(let name, let sha256):
+            return sha256.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil
+                ? lineProblem(name, name: "A document’s name", range: 1...maxDocumentNameLength) : "A document needs its SHA-256."
         }
+    }
+
+    private static func isDay(_ day: String) -> Bool {
+        day.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil
     }
 
     private static func lineProblem(_ text: String, name: String, range: ClosedRange<Int>) -> String? {

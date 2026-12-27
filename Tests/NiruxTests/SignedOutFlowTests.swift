@@ -193,6 +193,21 @@ final class SignedOutFlowTests: XCTestCase {
         }
     }
 
+    /// Unlike after a sleep: no newer sleep to wait for, and Esc leaves a sign-in menu.
+    func testASecondSignInSendsATurnOnAgainWhateverTheSleepOrAnEsc() throws {
+        try run { harness, _ in
+            let agent = try agent("Taxes", in: harness), start = Date().timeIntervalSince1970
+            harness.shell.sideEffects.sleptAt = { 0 }
+            for nth in [1.0, 2] {
+                agent.fail()
+                agent.pty.sendRaw("\u{1B}")
+                agent.hear(.notification, notification: "auth_success")
+                check(nth, since: start, harness)
+                XCTAssertTrue(agent.wentOn, "sign-in \(nth)")
+            }
+        }
+    }
+
     /// Signed in outside Nirux: the first of them the user sends on says it.
     func testOneThatWorksAgainSaysTheUserSignedIn() throws {
         try run { harness, banners in

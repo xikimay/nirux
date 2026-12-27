@@ -304,8 +304,6 @@ final class NiruxShellView: NSView {
     var pendingLeadProposals: [LeadProposal] = []
     /// The day plan's lines whose task is being made: none starts twice.
     var startingPlanLines: Set<PlannedLine> = []
-    /// The Lead island's panel, kept so that a second press closes it and it follows the plan.
-    var leadIslandPopover: NSPopover?
     var leadProposalTimer: Timer?
     /// Sub-tasks a task's `start_task` is starting (fetching, making the
     /// worktree), by the task's id: they count against its limit before
@@ -339,6 +337,8 @@ final class NiruxShellView: NSView {
     /// The bricks that wait for the user, by space id, read once and kept
     /// current by `showWaitingBricks`, as `ruleProposals`.
     var waitingBricks: [String: KnowledgeStore.Loaded.Waiting] = [:]
+    /// What agents kept at the user's request, by workspace, oldest first.
+    var keptFacts: [String: [KeptFact]] = [:]
     /// Spaces whose bricks are being rechecked.
     var knowledgeChecks: Set<String> = []
     var dailyPassWakeObservers: [NSObjectProtocol] = []
@@ -670,6 +670,9 @@ final class NiruxShellView: NSView {
         }
         sidebar.onBudgetChoice = { [weak self] workspaceID, choice in
             self?.takeBudgetChoice(choice, workspaceID: workspaceID)
+        }
+        sidebar.onUndoKept = { [weak self] workspaceID, brick in
+            self?.undoKeptFact(brick, workspaceID: workspaceID)
         }
         sidebar.onContextOffer = { [weak self] wsIndex, colIndex, choice in
             self?.takeContextOffer(choice, workspaceIndex: wsIndex, columnIndex: colIndex)

@@ -1,14 +1,12 @@
 import Foundation
 
 /// A space's plan (docs/design/plan.md): features, the lines in them, the steps
-/// under those lines, and what the Lead proposes. It changes only through the
-/// methods of Plan+Changes.swift, which keep its rules.
+/// under those lines. It changes only through the methods of
+/// Plan+Changes.swift, which keep its rules.
 public struct Plan: Codable, Hashable, Sendable {
     public typealias Author = TaskThread.Author
 
     public internal(set) var lines: [Line] = []
-    /// Oldest first, until the user takes or drops them.
-    public internal(set) var proposals: [Proposal] = []
 
     public init() {}
 
@@ -107,18 +105,12 @@ public struct Plan: Codable, Hashable, Sendable {
         }
     }
 
-    public enum Place: Codable, Hashable, Sendable {
+    public enum Place: Hashable, Sendable {
         /// Outside any feature.
         case top
         case under(String)
         /// In the feature of this title, or in a new one with this id at the end of the plan.
         case feature(title: String, id: String)
-    }
-
-    public struct Proposal: Codable, Hashable, Sendable, Identifiable {
-        public var line: Line
-        public var place: Place
-        public var id: String { line.id }
     }
 
     public func line(_ id: String) -> Line? {

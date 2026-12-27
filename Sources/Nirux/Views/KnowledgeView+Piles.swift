@@ -65,22 +65,39 @@ extension BrickStanding {
 }
 
 extension BrickState {
-    /// How the last check left a proof: unknown when an earlier Nirux kept
-    /// that one failed, not which.
-    func mark(ofProof place: Int) -> (sign: String, word: String, color: NSColor) {
-        guard failedAt == nil || failedProofs != nil else { return ("–", "one of these broke", Theme.Color.textSecondary) }
-        return failedProofs?.contains(place) == true ? ("✕", "broke", Theme.Color.error) : ("✓", "holds", Theme.Color.success)
+    /// What the last check saw of the proof at `place`; an earlier Nirux
+    /// kept that one failed, not which.
+    func mark(of proof: Proof, at place: Int) -> (word: String, color: NSColor) {
+        if failedProofs?.contains(place) == true { return ("not found", Theme.Color.error) }
+        let isDoubtful = failedAt != nil && failedProofs == nil && proof.isRechecked
+        return (isDoubtful ? "one of these broke" : proof.finding ?? "unknown", Theme.Color.textSecondary)
     }
 }
 
 extension Proof {
     /// Where to look, without the text found there.
-    var place: String { path.map { ($0 as NSString).lastPathComponent } ?? label }
+    var place: String { path.map { ($0 as NSString).lastPathComponent } ?? day ?? label }
+
+    /// The user's words, or what holds the fact.
+    var statement: String {
+        switch self {
+        case .said(let quote, _), .typed(let quote, _): "“\(quote)”"
+        case .written: "Your sentence, in Knowledge"
+        case .pullRequest, .commit, .file, .text, .test, .page, .document: label
+        }
+    }
+
+    var day: String? {
+        switch self {
+        case .said(_, let day), .typed(_, let day), .written(let day): day
+        case .pullRequest, .commit, .file, .text, .test, .page, .document: nil
+        }
+    }
 
     var path: String? {
         switch self {
         case .file(let path), .text(let path, _), .test(let path, _): path
-        case .pullRequest, .commit, .page, .said: nil
+        case .pullRequest, .commit, .page, .said, .typed, .written, .document: nil
         }
     }
 }
@@ -166,16 +183,12 @@ extension KnowledgeView {
 
     private func drawEmpty(width: CGFloat, top: CGFloat) -> CGFloat {
         let page = list.page
-        let mayHaveSome = shell?.showsKnowledge(inSpace: space.id) == true
-        page.label("Nothing to validate", NSRect(x: 20, y: top + 60, width: width - 40, height: 22), font: Theme.Font.display, alignment: .center)
-        let text = mayHaveSome ? "A fact the Lead proves about your code waits here for you." : "Only a Lead proposes bricks, and this space has none."
-        page.label(text, NSRect(x: 20, y: top + 90, width: width - 40, height: 40), color: Theme.Color.textSecondary, alignment: .center, wrap: true)
-        if !mayHaveSome, NiruxShellView.spaceCanHaveLead(space.id) {
-            page.button("Space Settings…", NSRect(x: floor((width - 130) / 2), y: top + 124, width: 130, height: 24), kind: .secondary) { [weak self] in
-                guard let self else { return }
-                shell?.showSpaceSettings(profileID: space.id)
-            }
-        }
+        page.label("Nothing kept yet", NSRect(x: 20, y: top + 60, width: width - 40, height: 22), font: Theme.Font.display, alignment: .center)
+        let textWidth = min(420, width - 40)
+        page.label(
+            "Tell an agent of this space to keep a fact: it stands here at once, with your words as its proof. What an agent proposes waits here for you.",
+            NSRect(x: floor((width - textWidth) / 2), y: top + 90, width: textWidth, height: 60), color: Theme.Color.textSecondary, alignment: .center, wrap: true
+        )
         return top + 180
     }
 
@@ -240,18 +253,16 @@ extension KnowledgeView {
     private func drawGround(_ brick: KnowledgeBrick, state: BrickState, at point: NSPoint, width: CGFloat) {
         list.page.fill(NSRect(x: point.x, y: point.y + 3, width: width, height: 2), Theme.Color.lineStrong)
         let text = NSMutableAttributedString()
+        let cut = NSMutableParagraphStyle()
+        cut.lineBreakMode = .byTruncatingTail
         for (place, proof) in brick.proofs.enumerated() {
-            let mark = state.mark(ofProof: place)
-            text.append(NSAttributedString(string: mark.sign + " ", attributes: [
-                .font: Theme.Font.captionEmphasized, .foregroundColor: mark.color
-            ]))
-            text.append(NSAttributedString(string: proof.place + "   ", attributes: [
-                .font: Theme.Font.caption, .foregroundColor: Theme.Color.textSecondary
+            let mark = state.mark(of: proof, at: place)
+            text.append(NSAttributedString(string: (place == 0 ? "" : "    ") + "\(proof.place) · \(mark.word)", attributes: [
+                .font: Theme.Font.caption, .foregroundColor: mark.color, .paragraphStyle: cut
             ]))
         }
         let field = list.page.label("", NSRect(x: point.x + 2, y: point.y + 9, width: width - 4, height: 15))
         field.attributedStringValue = text
-        field.lineBreakMode = .byTruncatingTail
     }
 
     // MARK: A block with its sentence

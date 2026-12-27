@@ -8,10 +8,11 @@ import Foundation
 /// code points.
 enum CIStatusTool {
     static let name = "ci_status"
-    /// Seconds: Claude Code's own cap on a shell command. With the reads
-    /// after it (`readTime`), a call ends within Codex's
-    /// `NiruxMCPServer.codexToolTimeout`.
-    static let maxWait = 600
+    /// Seconds one call may take, its reads included: a script of Claude
+    /// Code's loses the answer of a call still running after 600.
+    static let callTime: TimeInterval = 590
+    /// Seconds: leaves the reads after it the rest of `callTime`.
+    static let maxWait = 540
     static let pollInterval: TimeInterval = 30
     /// How long a wait gives GitHub to show a push: checks that haven't
     /// appeared, or a head that isn't the checkout's yet, may never come.
@@ -49,6 +50,21 @@ enum CIStatusTool {
             pushed: { lastPush(in: $0, of: $1) },
             sleep: { Thread.sleep(forTimeInterval: $0) }, now: { ProcessInfo.processInfo.systemUptime }
         )
+
+        /// The same, each read of GitHub cut at `end`.
+        func ending(by end: TimeInterval) -> Effects {
+            var bounded = self
+            bounded.gh = { [gh, now] call in
+                let left = end - now()
+                guard left < call.timeout else { return gh(call) }
+                var cut = call
+                cut.timeout = left
+                return gh(cut).mapError { failure in
+                    now() < end ? failure : .noAnswer("no time was left in this call, call ci_status again without wait")
+                }
+            }
+            return bounded
+        }
     }
 
     private static func git(_ arguments: [String], in folder: String) -> BoundedProcessResult? {
@@ -120,6 +136,8 @@ enum CIStatusTool {
         guard (0...maxWait).contains(wait) else { return refused("wait must be from 0 to \(maxWait) seconds.") }
 
         let start = effects.now()
+        let end = start + callTime
+        let effects = effects.ending(by: end)
         var elapsed: TimeInterval { effects.now() - start }
         let folder = context.workingDirectory
         let checkout = effects.checkout(folder)
@@ -147,7 +165,8 @@ enum CIStatusTool {
         }
         let text = report(
             pullRequest, gap: gap(pullRequest), waited: wait > 0 ? Int(elapsed.rounded()) : nil,
-            stale: failure.map { (age: Int((elapsed - readAt).rounded()), failure: $0) }, effects: effects
+            stale: failure.map { (age: Int((elapsed - readAt).rounded()), failure: $0) },
+            readsEnd: min(effects.now() + readTime, end), effects: effects
         )
         return .init(text: text.count > maxLength ? String(text.prefix(maxLength)) + "\n… (cut)" : text, isError: false)
     }
@@ -328,7 +347,7 @@ enum CIStatusTool {
     // MARK: - The report
 
     static func report(
-        _ pullRequest: PRInfo, gap: HeadGap?, waited: Int?, stale: (age: Int, failure: String)?, effects: Effects
+        _ pullRequest: PRInfo, gap: HeadGap?, waited: Int?, stale: (age: Int, failure: String)?, readsEnd: TimeInterval, effects: Effects
     ) -> String {
         let standings = pullRequest.checks.map { (check: $0, standing: standing(of: $0)) }
         let counts = Standing.allCases.compactMap { standing in
@@ -350,7 +369,6 @@ enum CIStatusTool {
             lines.append("Your checkout's HEAD is \(short(head)), not the pull request's head: these checks don't test it.")
         case nil: break
         }
-        let readsEnd = effects.now() + readTime
         let hasTime = { effects.now() < readsEnd }
         var readings: [CIFailure.Run: Result<RunReading, Refusal>] = [:]
         for run in failedRuns(pullRequest) where hasTime() {
