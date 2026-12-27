@@ -11,6 +11,7 @@ extension NiruxShellView {
     typealias LeadAnswer = @MainActor (_ text: String, _ isError: Bool) -> Void
 
     func handleLeadRequest(_ request: LeadChannel.Request, answer: @escaping LeadAnswer) {
+        if request.tool == CIStatusTool.name { return noteChecksAsk(request, answer: answer) }
         if request.tool == KeepFactTool.name { return keepFact(request, answer: answer) }
         if let caller = workspaces.first(where: { $0.id == request.workspaceID && !$0.isLead && !$0.isClosing }),
            caller.columns.contains(where: { $0.agentUUID == request.agentUUID }) {
@@ -578,6 +579,9 @@ extension NiruxShellView {
             return "\(failed.name) \(failure)"
         }
         if let working = agents.first(where: { $0.status == AgentStatus.working }) { return "\(working.name) working" }
+        if let waiting = agents.first(where: { $0.awaitedChecks != nil }), let number = waiting.awaitedChecks {
+            return "\(waiting.name) waits for the checks of #\(number) (Nirux tells it when they end)"
+        }
         if let quiet = agents.first(where: \.isQuiet) { return "\(quiet.name) is quiet (it may be waiting on you in its terminal)" }
         return "\(first.name) idle"
     }
@@ -605,6 +609,8 @@ extension NiruxShellView {
         var isQuiet = false
         /// Since when it reads so (see `clock`), where Nirux knows.
         var since: TimeInterval?
+        /// The pull request whose checks it waits for (`ChecksAsk`).
+        var awaitedChecks: Int?
 
         /// A failure needs the user too, but says what broke instead.
         var needsUser: Bool { dialog != nil || (status == .needsAttention && failure == nil) }
@@ -622,7 +628,8 @@ extension NiruxShellView {
     func agentReadings(
         of workspace: WorkspaceState, snapshot: ProcessSnapshot, now: TimeInterval = Date().timeIntervalSince1970
     ) -> [AgentReading] {
-        workspace.columns.compactMap { column in
+        let awaited = awaitedChecks(in: workspace, snapshot: snapshot, now: now)
+        return workspace.columns.compactMap { column in
             guard let pty = column.pty else { return nil }
             let inFront = pty.foregroundProcess(snapshot: snapshot)
             let stuck = sidebarStuckState(of: column, foregroundProcess: inFront, snapshot: snapshot, now: now)
@@ -649,13 +656,15 @@ extension NiruxShellView {
             let quiet = agent.statusSource == .output
                 && pty.cachedAgentState == .needsAttention && pty.agentAttentionReason == nil
             let finished = pty.agentAttentionReason == .turnFinished
-            let status = pty.isQuietTurnEnd || quiet || (finished && activity.status != .working) ? AgentStatus.idle : activity.status
+            let status = pty.goesOn(foreground: foreground, main: activity) ? AgentStatus.working
+                : pty.isQuietTurnEnd || quiet || (finished && activity.status != .working) ? .idle : activity.status
             let name = column.taskAgentSelection(foreground: foreground).flatMap { $0.model == nil ? nil : $0.label } ?? foreground.name
             var reading = AgentReading(name: name, status: status, dialog: dialog, failure: failure, isQuiet: quiet)
             reading.since = reading.clock(
                 blockedSince: wait?.since, turnStartedAt: pty.agentTurnStartedAt?.timeIntervalSince1970,
                 lastTurnEndedAt: pty.agentLastTurnEndedAt > 0 ? pty.agentLastTurnEndedAt : nil
             )
+            reading.awaitedChecks = column.agentUUID.flatMap { awaited[$0] }
             return reading
         }
     }
@@ -1229,7 +1238,8 @@ extension NiruxShellView {
             dismissedMergeQueueNotices.remove(key)
             mergeQueueDidChange(projectID: key.projectID)
             answer("Started the " + cadence.title + " merge queue for " + settings.repository + " with "
-                + numbers.map { "#\($0)" }.joined(separator: ", ") + ". Stop is available on the Board and status bar." + left, false)
+                + numbers.map { "#\($0)" }.joined(separator: ", ") + ". Stop is available on the Board and status bar. "
+                + "A line comes to you when it ends, or stops by itself: don't wait for it awake." + left, false)
         }
     }
 }

@@ -304,7 +304,7 @@ struct KnowledgeBrickTests {
         // One that waited meanwhile can't stand beside it.
         loaded.state.proposals = [BrickProposal(brick: second, proposedAt: 1, isRequested: true)]
         #expect(loaded.refusal(of: second, now: 3, macOS: 27, for: .validation) == .alreadyAbout(changed.id, sentence: changed.sentence, .open))
-        #expect(ServedKnowledge.compile(loaded, now: 3, macOS: 27).bricks.isEmpty, "no file brings it")
+        #expect(ServedKnowledge.compile(loaded, now: 3, macOS: 27).bricks.map(\.id) == [changed.id])
     }
 
     @Test func aFactRetiredThenAskedForAgainStandsAgain() throws {
@@ -357,6 +357,33 @@ struct KnowledgeBrickTests {
         #expect(replaced.refusal(of: reworded, now: 15, macOS: 27, for: .keeping, askedAt: 11.5) == .takenBack, "nor is the first back")
         _ = loaded.close(fact.id, because: "Retired by you.", now: 13)
         #expect(loaded.refusal(of: reworded, now: 14, macOS: 27, for: .keeping, askedAt: 11.5) == .takenBack)
+    }
+
+    /// One that waited for them too, dismissed or validated then retired.
+    @Test func whatTheUserDismissedComesBackOnlyIfTheyAskAgain() {
+        let (fact, reworded) = (Self.fact(proofs: [.said(quote: "Keep this", day: "2026-12-04")]), Self.fact("Our filters are B7.", subject: "B7"))
+        var waiting = KnowledgeStore.Loaded()
+        waiting.state.proposals = [BrickProposal(brick: fact, proposedAt: 6, isRequested: true, askedAt: 5)]
+        #expect(waiting.refusal(of: reworded, now: 7, macOS: 27, for: .request, askedAt: 5) == nil, "a second fact of the message")
+        var dismissed = waiting
+        dismissed.dismiss(fact.id, now: 8)
+        var retired = waiting
+        _ = retired.validate(fact.id, now: 8)
+        #expect(retired.refusal(of: reworded, now: 9, macOS: 27, for: .request, askedAt: 5) == nil)
+        let waitsAgain = retired.undoing(KnowledgeChange(from: waiting, to: retired))
+        #expect(waitsAgain?.refusal(of: reworded, now: 9, macOS: 27, for: .request, askedAt: 5) == nil && waitsAgain?.pending.count == 1)
+        var kept = waiting
+        kept.keep(fact, now: 8, askedAt: 7)
+        let takenBack = kept.undoing(KnowledgeChange(from: waiting, to: kept))
+        #expect(takenBack?.refusal(of: reworded, now: 9, macOS: 27, for: .request, askedAt: 7) == .takenBack, "another message, which kept it")
+        _ = retired.close(fact.id, because: "Retired by you.", now: 9)
+        for loaded in [dismissed, retired] {
+            for step in [KnowledgeStore.Loaded.Step.keeping, .request, .proposal] {
+                #expect(loaded.refusal(of: reworded, now: 10, macOS: 27, for: step, askedAt: 5) == .takenBack)
+                #expect(loaded.refusal(of: reworded, now: 10, macOS: 27, for: step, askedAt: 9.5) == nil)
+            }
+            #expect(loaded.refusal(of: reworded, now: 10, macOS: 27) == nil, "an agent's own idea")
+        }
     }
 
     @Test func aFactThatCouldNotBeWrittenLeavesNothing() throws {

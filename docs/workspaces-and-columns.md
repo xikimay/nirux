@@ -17,6 +17,7 @@ The space's name stays at the top while the rows scroll: a click lists the space
 | `Paused` | its agent hasn't resumed since Nirux started |
 | `Blocked · waits for #212` | the blocker noted in the workspace's context |
 | `Over budget` | the task spent its space's week budget |
+| `Waits for its checks · #39` | its agent ended its turn, and Nirux wakes it when they end |
 | `Ready to merge · #39`, `Checks running · #39` | the state of its pull request |
 | `Done · fix pushed, CI green` | where the last Claude Code turn left the task, in about 20 characters, with **Show a one-line status per task** on (Settings › Notifications) |
 

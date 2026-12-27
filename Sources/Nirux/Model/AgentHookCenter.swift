@@ -75,6 +75,11 @@ final class AgentHookCenter {
     var onTurnStatus: ((WorkspaceState) -> Void)?
     /// A Claude's main turn ended in this column, at this time; failed: on an error.
     var onClaudeTurnEnd: ((WorkspaceState, ColumnState, TimeInterval, Bool) -> Void)?
+    /// A Claude's turn failed on Nirux's own login (`usesNiruxLogin`), and
+    /// whether that alerts: in place of the column.
+    var onSignedOut: ((WorkspaceState, ColumnState, Bool) -> Void)?
+    /// That login worked at this time.
+    var onSignedIn: ((TimeInterval) -> Void)?
     /// A turn end got its verdict: its prompt, which Nirux leaves alone
     /// meanwhile (`AgentStatusMachine.awaitsAnyVerdict`), may take the
     /// messages waiting for it.
@@ -216,7 +221,7 @@ final class AgentHookCenter {
                 }
                 if isFromOwnClaude, event.reportsAccount, let onNiruxAccount = event.onNiruxAccount, let foregroundProcess {
                     resolution.column.noteClaudeAccount(
-                        onNiruxAccount: onNiruxAccount, of: foregroundProcess.instance, cwd: event.cwd
+                        onNiruxAccount: onNiruxAccount, of: foregroundProcess.instance, emitter: event.emitterProcess, cwd: event.cwd
                     )
                 }
                 if event.name == .stop, !Self.keepsFinalMessage(readsFinalMessages: true, foreground: foregroundProcess) {
@@ -249,7 +254,7 @@ final class AgentHookCenter {
             event.approvalDeadline = nil
             event.approvalText = nil
         }
-        // Antigravity's hooks only bind its conversation: OSC 7501 drives its status.
+        // Antigravity's hooks only bind its conversation and tell its agents: OSC 7501 drives its status.
         if let resolution, event.kind.statusSource == .hooks { _ = apply(event, to: resolution) }
         return resolution.map {
             AppliedEvent(
@@ -302,9 +307,13 @@ final class AgentHookCenter {
         for request in outcome.abandonedApprovals {
             release(request, agentUUID: event.agentUUID)
         }
-        if outcome.firedAttention {
+        if let onSignedOut, event.name == .stopFailure, resolution.column.failedSignedOut {
+            onSignedOut(resolution.workspace, resolution.column, outcome.firedAttention)
+        } else if outcome.firedAttention {
             resolution.column.notifyAgentAttention(reason: outcome.attention)
         }
+        if event.kind == .claude, event.agentID == nil, resolution.column.usesNiruxLogin(event.emitterProcess),
+           let time = signInTime(of: event, in: pty) { onSignedIn?(time) }
         // (Read only for an event that ends a turn.)
         settleTurnEnd(
             of: event, outcome: outcome, in: resolution,
@@ -429,6 +438,17 @@ final class AgentHookCenter {
             // Turned off meanwhile: no words.
             guard let self, let workspace, workspace.wakeTurnEnded(wokeAt: wokeAt, self.turnStatusWriter == nil ? nil : found) else { return }
             self.onTurnStatus?(workspace)
+        }
+    }
+
+    /// When `event` proves the user signed in: its `claude` says so, or had
+    /// failed signed out and ended well the turn begun then. Not any turn's
+    /// end: another `claude` may still hold a login that worked.
+    private func signInTime(of event: AgentHookEvent, in pty: PtySession) -> TimeInterval? {
+        switch event.name {
+        case .notification: event.notificationType == "auth_success" ? event.timestamp : nil
+        case .stop: pty.isCurrentTurnEnd(event.timestamp) ? pty.takeSignInProof() : nil
+        default: nil
         }
     }
 

@@ -20,9 +20,9 @@ Settings › Agents sets the permission and sandbox mode Claude Code, Codex and 
 
 Claude Code can run a command when a turn (one prompt and the work that follows) starts, stops or asks for permission, and Codex when a turn completes. Nirux adds itself as one such command. The installed app writes to these files when it starts its first agent, then at every launch:
 
-- `~/.claude/settings.json` gains `hooks` entries that run `Nirux --hook claude` on session start, prompt submit, tool use, permission request, notification, subagent stop, stop and session end. When every `claude` a Nirux terminal could run is recent enough, two more: a turn that ends on an API error (2.1.78 or later) and a tool call auto mode refused (2.1.89 or later). Your own hooks are kept.
+- `~/.claude/settings.json` gains `hooks` entries that run `Nirux --hook claude` on session start, prompt submit, tool use, permission request, notification, subagent start and stop, stop and session end. When every `claude` a Nirux terminal could run is recent enough, two more: a turn that ends on an API error (2.1.78 or later) and a tool call auto mode refused (2.1.89 or later). Your own hooks are kept.
 - `~/.codex/config.toml` gains a `notify` entry that runs `Nirux --hook codex` when a turn completes. If you already have a `notify`, Nirux leaves the file alone.
-- `~/.gemini/config/hooks.json`, once Antigravity has run on the Mac (`~/.gemini/antigravity-cli` exists when Nirux launches), gains a hook named `nirux` that runs `Nirux --hook claude --agy` (also written when Nirux starts an agy; `"enabled": false` in that hook turns it off). `SessionStart` and `Stop` tell Nirux which conversation each column runs, so that it can resume it. When the space serves [knowledge bricks](design/knowledge-bricks.md#reaching-agents), `PostToolUse` picks those about the file a tool just used, and the next `PreInvocation` hands them to the model. None of these events reports the agent’s status. Your own hooks in that file are kept.
+- `~/.gemini/config/hooks.json`, once Antigravity has run on the Mac (`~/.gemini/antigravity-cli` exists when Nirux launches), gains a hook named `nirux` that runs `Nirux --hook claude --agy` (also written when Nirux starts an agy; `"enabled": false` in that hook turns it off). `SessionStart` and `Stop` tell Nirux which conversation each column runs, so that it can resume it, and which [subagents](#several-agents-in-one-session) are at work, which the end of an `invoke_subagent` call names. The first `PreInvocation` of a conversation tells the model how to keep a fact when you ask it to. When the space serves [knowledge bricks](design/knowledge-bricks.md#reaching-agents), `PostToolUse` picks those about the file a tool just used, and the next `PreInvocation` hands them to the model with the space's facts. None of these events reports the agent’s status. Your own hooks in that file are kept.
 
 These files are global, so every Claude Code, Codex and Antigravity session on the Mac runs these entries. Each entry first tests `NIRUX_AGENT_UUID`, a variable only Nirux terminals set, and does nothing anywhere else. Symlinked config files are updated in place and the link is kept.
 
@@ -45,6 +45,12 @@ With **Settings › Appearance › Animate the interface** off, or macOS's Reduc
 
 While Nirux is in the background, it also sends a macOS notification (a click focuses the right workspace and column) and shows on its Dock icon how many workspaces need attention.
 
+## Several agents in one session
+
+A session can run other agents beside its main one: subagents, or a Claude Code skill that runs as a fork. Its row then counts them: `2/3` is three agents, the main one included, two of them at work. The open row lists each by its name, or its type, with its state: working, needs you, or at rest (a main agent whose turn is over). An agent that ends leaves the list, and a session with its main agent alone shows no count and no list. The row reads `Working` while any of them works, even once the main agent’s turn is over. These go by the main agent alone: other spaces’ rings, `Cmd+P`, the Dock badge and the merge queue.
+
+Claude Code and Antigravity report their agents through the hooks above. Codex writes them in its session files, which Nirux reads while Codex runs. Two cases don’t show: a session that Claude Code’s `/fork` opens in the background, and an Antigravity subagent sent another message once it was done.
+
 ## Agents that wait or stop
 
 `Cmd+J` goes through all of these: first those you have not seen on screen yet, then those that still stand, the longest wait first in each.
@@ -52,7 +58,7 @@ While Nirux is in the background, it also sends a macOS notification (a click fo
 - **A question at the end of a turn.** When Claude Code needs a decision, information, access or approval to continue, its row stays amber and shows the request, with **Reply…**, and **Yes** and **No** when either answers it. When the question names a choice ("which", "option") and the message lists the choices right next to it, the row shows them above the question. Clicking the row, or looking at its column afterwards, takes nothing away: it stays until you answer (on the row, in the notification or in the terminal) or the agent moves on. Optional offers after completed work stay quiet. If you are already looking at the column, a required reply stays on the row without a notification. An open dialog takes priority. **Dismiss**, on the row and as **Dismiss Question** in its menu, takes it off the row without answering, and so does archiving the task.
 - **A question dialog.** When Claude Code asks with its question dialog, the task's row shows each of the dialog's questions whole (it can hold several) with every option it lists, numbered as in the terminal. A dialog too tall for the sidebar gives way by steps: each description cut to two lines, then the options' labels alone, then the first questions and how many more the terminal shows; the tooltips have the rest. The column you are looking at shows its dialog's line only. The row doesn't answer it: click the questions to bring the dialog's column up and answer there. The questions stay on the row while you answer in the terminal, until the dialog sends its answers or Esc or Ctrl-C closes it. An MCP server's form stays the same way until it is sent or closed. An Esc that only leaves a text field of the dialog (as in Claude Code's vim mode) takes it off the row until you send it.
 - **A long wait.** A Claude Code permission or question left open longer than **Settings › Agents › Flag unanswered requests after** (10 minutes by default) keeps its row amber and notifies once. On the row of the workspace on screen, `waiting 2h05m` shows next to its column.
-- **An API error.** After a Claude Code turn that ended on an API error, the row reads `Stopped · API error`. For transient errors (overloaded, server error) a **Resume** button at its right types `continue`, on your click and once Claude Code is back at an empty prompt. Nirux types it without a click for one error only: a reply [your Mac’s sleep cut](#after-the-mac-sleeps). Nirux learns of these errors only when it can read the version of every `claude` a Nirux terminal could run, and each is 2.1.78 or later.
+- **An API error.** After a Claude Code turn that ended on an API error, the row reads `Stopped · API error`. For transient errors (overloaded, server error) a **Resume** button at its right types `continue`, on your click and once Claude Code is back at an empty prompt. Nirux types it without a click in two cases only: a reply [your Mac’s sleep cut](#after-the-mac-sleeps), and one a sign-out cut, [once you signed in again](#when-claude-is-signed-out). Nirux learns of these errors only when it can read the version of every `claude` a Nirux terminal could run, and each is 2.1.78 or later.
 - **An exit mid-turn.** A `claude` that died during a turn gets an overlay that resumes its conversation in the same permission mode.
 - **A silent turn.** A Claude Code request can hang without an error. When a turn waits on the model with no sign of life (no hook event, no new line in its transcript) for as long as **Settings › Agents › Flag unanswered requests after**, and 20 minutes at least (20 minutes with that setting off), while its transcript ends on a prompt or a tool result rather than on Claude's reply, its row reads `Silent for 4h45m` in red instead of `Working` and notifies once. A tool still running (a long build), an open dialog or an Esc you pressed is no silence, nor is time the Mac spends asleep. **Interrupt**, at the right of its row, presses Esc in its terminal (never Enter) while that silence lasts. Claude Code gives back a prompt it hadn't answered, ready to send again; after a tool call the box stays empty. Interrupt isn't offered where Esc could land elsewhere: a turn Claude started by itself, or keys typed at its prompt since.
 
@@ -81,13 +87,25 @@ Closing the lid or an empty battery cuts the replies Claude Code was writing. On
 
 Codex and Antigravity don’t say that sleep cut a turn, so Nirux leaves theirs to you.
 
+## When Claude is signed out
+
+One login serves all your Claude Code agents, so a sign-out stops each of them at its next request. Nirux alerts once for all, `Claude is signed out: 3 tasks stopped`, and keeps the count up to date without another sound.
+
+Sign in yourself, with `/login` in one of them or anywhere else. Nirux never signs in for you, never types into a sign-in menu and reads no credential. It knows you are signed in when Claude Code says so in a Nirux terminal, or when one of the stopped agents ends a turn well once you send it on. It then types `continue` for the agents that had stopped, once per sign-in, under the rules of [After the Mac sleeps](#after-the-mac-sleeps), and only where the terminal shows Claude Code’s empty prompt. Where the space’s **Resume work on relaunch** is off, their rows offer **Resume** instead.
+
+- An agent on a login of its own (an API key, another configuration folder) alerts for itself and waits for you.
+- Codex and Antigravity have their own logins and tell Nirux nothing of a sign-out: theirs stay yours to send on.
+
 ## Keep the Mac awake
 
 While an agent is working or a merge queue is running, Nirux prevents idle sleep and shows a cup at the right end of the title bar. Hover the cup for what keeps the Mac awake. When the plan limits show there too ([Plan usage limits](#plan-usage-limits)), the cup sits in their capsule and their panel says the same.
 
 - An agent that is waiting for you doesn't count, nor does one that has printed nothing and sent no hook event for 10 minutes.
+- Once its turn is over, an agent still counts while [agents it started](#several-agents-in-one-session) work.
 - Nirux lets the Mac sleep again a minute after the last agent stops, and at once when you turn the setting off or quit.
 - Only idle sleep is prevented. The display still turns off on its schedule, and closing a MacBook's lid still puts it to sleep, except in clamshell mode.
+
+Nirux can't keep a Mac with an empty battery awake. When agents work on battery and the charge is at 20% or less, a notification warns you, in Nirux too: once, until you plug the Mac in.
 
 The setting is **Settings › General › Keep Mac awake while agents work or a merge queue runs**, on by default. `pmset -g assertions | grep Nirux` shows whether Nirux is holding the Mac awake.
 

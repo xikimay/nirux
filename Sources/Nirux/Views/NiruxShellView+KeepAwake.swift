@@ -11,19 +11,24 @@ extension NiruxShellView {
         Persistence.load()?.settings?.keepMacAwakeWhileChecksRun ?? true
     }
 
-    /// Agents mid-turn in every workspace, other spaces included, as of the
-    /// last sidebar refresh (which ticks them all). An agent waiting on the
-    /// user is not working.
-    var workingAgentCount: Int {
-        Self.workingAgentCount(of: workspaces.flatMap { $0.columns.compactMap(\.pty) })
+    /// Sessions at work in every workspace, other spaces included, as of the
+    /// last sidebar refresh (which ticks them all): mid-turn, or past it
+    /// while agents they started work on. One waiting on the user is not
+    /// working.
+    func workingAgentCount(snapshot: ProcessSnapshot = ProcessSnapshot(), now: Date = Date()) -> Int {
+        workspaces.flatMap(\.columns).filter { column in
+            guard let pty = column.pty else { return false }
+            let foreground = column.shownProcess(inFront: pty.foregroundProcess(snapshot: snapshot), snapshot: snapshot)
+            return Self.countsAsWorking(pty, foreground: foreground, now: now)
+        }.count
     }
 
-    static func workingAgentCount(of ptys: [PtySession], now: Date = Date()) -> Int {
-        ptys.filter { pty in
-            KeepAwakeController.countsAsWorking(
-                pty.cachedAgentState, lastActivityAt: pty.lastAgentActivityAt, now: now.timeIntervalSince1970
-            )
-        }.count
+    static func countsAsWorking(_ pty: PtySession, foreground: ForegroundProcess?, now: Date) -> Bool {
+        let main = pty.taskActivity(foreground: foreground, status: pty.cachedAgentState)
+        return KeepAwakeController.countsAsWorking(
+            pty.goesOn(foreground: foreground, main: main) ? .working : main.status,
+            lastActivityAt: pty.lastAgentActivityAt, now: now.timeIntervalSince1970
+        )
     }
 
     /// The title bar's readout draws the chrome's level, moves when the
@@ -40,15 +45,16 @@ extension NiruxShellView {
         Set(workspaces.flatMap { $0.columns.compactMap(\.pty) }.compactMap(\.lastSeenAgent))
     }
 
-    func updateKeepAwake() {
-        keepAwake?.update(workingAgentCount: workingAgentCount)
+    func updateKeepAwake(snapshot: ProcessSnapshot = ProcessSnapshot()) {
+        keepAwake?.update(workingAgentCount: workingAgentCount(snapshot: snapshot))
         let reads = workspaces.map { workspace in
             ChecksWatch.Read(
                 id: workspace.id, pullRequest: workspace.prInfo, readAt: workspace.pullRequestReadAt,
                 push: gitRefresh.recentPush(workspace)
             )
         }
-        keepAwake?.update(awaitingChecks: checksWatch.awaits(reads, now: Date().timeIntervalSince1970))
+        let now = Date().timeIntervalSince1970
+        keepAwake?.update(awaitingChecks: checksWatch.awaits(reads, now: now) || awaitsAskedChecks(at: now))
     }
 
     /// Longer than the heartbeat's 2 s, with slack for a busy main thread.
@@ -70,7 +76,9 @@ extension NiruxShellView {
             updateKeepAwake()
             return
         }
-        updateSidebar()
+        let snapshot = ProcessSnapshot()
+        updateSidebar(snapshot: snapshot)
+        readCodexAgents(snapshot: snapshot)
     }
 
     /// A turn in progress, to see it end; or an agent whose turn would

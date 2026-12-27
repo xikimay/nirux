@@ -23,10 +23,11 @@ struct MergeWaitTracking {
 extension NiruxShellView {
     private static let mergeWaitLog = Logger(subsystem: "com.xikimay.nirux", category: "mergeWait")
 
-    /// The workspaces a wait follows: their pull request is read at the
-    /// hot cadence, archived or not, away from Nirux too.
+    /// The workspaces a wait follows, for a merge or for checks: their pull
+    /// request is read at the hot cadence, archived or not, away from Nirux too.
     var awaitedWorkspaceIDs: Set<String> {
         Set(workspaces.lazy.flatMap(\.mergeWaits).filter { $0.mergedAt == nil && $0.failure == nil }.map(\.awaited.workspaceID))
+            .union(askedWorkspaceIDs)
     }
 
     /// Whether reads of `workspace`'s pull request go on.
@@ -173,7 +174,7 @@ extension NiruxShellView {
     /// needs: no tick keeps it current meanwhile.
     func refreshPullRequestsAway() {
         let awaited = awaitedWorkspaceIDs
-        // On battery, those a merge wait follows only.
+        // On battery, those a wait follows only.
         let tiers = isOnACPower() ? gitRefreshTiers : gitRefreshTiers.filter { awaited.contains($0.workspace.id) }
         let due = gitRefresh.pullRequestsDue(tiers, awaited: awaited)
         for (workspace, tier) in tiers where due.contains(where: { $0 === workspace }) {
