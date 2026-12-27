@@ -410,7 +410,7 @@ final class CloudHandoffFlowTests: XCTestCase {
                 input.yield(#"{"type":"entry","entry":{"taskId":"\#(id)","seq":\#(index + 1),"type":"\#(type)"}}"#)
             }
             harness.waitUntil("a live signal re-reads the new wait") {
-                shell.cloudJournalRead[id]?.seq == 3 && !shell.cloudNewsReading
+                shell.cloudJournalRead[id]?.seq == 3 && !shell.cloudNewsReading && !shell.cloudStatusesRefreshing && !shell.cloudLivePending
             }
             shell.sideEffects.cloudToken = { _ in nil }
             shell.refreshCloudStatuses()
