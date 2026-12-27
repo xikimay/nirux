@@ -200,8 +200,9 @@ extension NiruxShellView {
         // waits even while subagents work, as the header and ⌘J
         // say; behind a dialog, the dialog is what waits.
         let activity = col.pty?.taskActivity(foreground: foregroundProcess, status: agentStatus)
-        let agentStatus = activity?.status ?? agentStatus
         let agentProcess = col.shownProcess(inFront: foregroundProcess, snapshot: snapshot)
+        let goesOn = activity.flatMap { col.pty?.goesOn(foreground: agentProcess, main: $0) } == true
+        let agentStatus = goesOn ? .working : activity?.status ?? agentStatus
         let dialog = agentStatus == .working ? nil : col.pty?.agentVisibleDialog(foreground: agentProcess)
         let asked = dialog == nil ? col.pty?.agentQuestion(foreground: agentProcess) : nil
         return ColumnInfo(
@@ -234,7 +235,8 @@ extension NiruxShellView {
             questionAskedAt: asked?.since,
             dialog: showsDialog ? dialog?.dialog : nil,
             waitingMessages: waitingMessages,
-            id: col.id
+            id: col.id,
+            agents: activity.flatMap { col.pty?.sidebarAgents(foreground: agentProcess, main: $0) } ?? []
         )
     }
 
@@ -600,7 +602,8 @@ extension NiruxShellView {
             let event = appliedEvent.event
             if appliedEvent.restoreChanged { changed = true }
             if event.kind == .agy {
-                if appliedEvent.resolution.column.captureAgySession(
+                let column = appliedEvent.resolution.column
+                if event.name != .postToolUse, column.captureAgySession(
                     sessionID: event.sessionID,
                     rootSessionID: event.rootSessionID,
                     at: event.timestamp,
@@ -617,6 +620,11 @@ extension NiruxShellView {
                         pauseLeadShare(in: space)
                     }
                     changed = true
+                }
+                // `/new` leaves the last conversation's agents at work out of sight.
+                if let pty = column.pty, let agy = pty.foregroundProcess(snapshot: snapshot)?.instance, agy == event.emitterProcess,
+                   [nil, event.rootSessionID ?? event.sessionID].contains(column.boundAgySessionID(of: agy)) {
+                    pty.noteAgents(of: event)
                 }
                 continue
             }
@@ -810,6 +818,19 @@ extension NiruxShellView {
         return reading
     }
 
+    /// Codex tells its agents in its files only, read off the main thread.
+    func readCodexAgents(snapshot: ProcessSnapshot) {
+        for pty in workspaces.flatMap(\.columns).compactMap(\.pty) {
+            guard let codex = pty.foregroundProcess(snapshot: snapshot), codex.interactiveAgent == .codex,
+                  let held = pty.beginCodexAgentsRead(of: codex.instance) else { continue }
+            let rollouts = Set(Self.rollouts(heldBy: codex.instance, in: snapshot))
+            Task { [weak self, weak pty] in
+                let read = await Task.detached(priority: .utility) { held.reading(rollouts) }.value
+                if pty?.noteCodexAgents(read) == true { self?.scheduleMetadataRefresh() }
+            }
+        }
+    }
+
     /// One process-table scan shared by the headers and the sidebar.
     func refreshMetadata(snapshot: ProcessSnapshot? = nil) {
         isMetadataRefreshScheduled = false
@@ -827,6 +848,7 @@ extension NiruxShellView {
         noticeInstalledAgent(snapshot: snapshot)
         refreshHeaderTitles(snapshot: snapshot)
         updateSidebar(snapshot: snapshot)
+        readCodexAgents(snapshot: snapshot)
     }
 
     // MARK: - Git & PR Refresh

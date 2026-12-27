@@ -69,6 +69,63 @@ final class PtySession: @unchecked Sendable {
         state.machine.noteCodexStatus(status, from: process, now: state.now.timeIntervalSince1970)
     }
 
+    /// See `AgentStatusMachine.agentsAtWork`.
+    func agentsAtWork(foreground: ForegroundProcess?) -> [SessionAgent] { state.machine.agentsAtWork(foreground: foreground) }
+
+    /// The session's agents: empty when its main one is alone.
+    func sidebarAgents(foreground: ForegroundProcess?, main: AgentActivity) -> [SidebarAgent] {
+        let waiting = Set(state.machine.waitingDialogs(foreground: foreground).map(\.agentID))
+        let asks = waiting.contains(nil) || mainAsks(foreground: foreground, main: main)
+        let isAtWork = state.machine.isMainAtWork ?? (main.status == .working)
+        // Without Claude's hooks, only the main agent is known to wait.
+        let waits = state.machine.isMainAtWork == nil && main.status == .needsAttention && agentAttentionReason.map { !$0.isTurnEnd && !$0.isFailure } == true
+        return SidebarAgent.session(
+            started: agentsAtWork(foreground: foreground), waiting: waiting, main: asks || waits ? .needsYou : isAtWork ? .working : .atRest
+        )
+    }
+
+    /// Whether its session works on past its main turn's end: an agent it
+    /// started does, and nothing waits on the user.
+    func goesOn(foreground: ForegroundProcess?, main: AgentActivity) -> Bool {
+        (agentAttentionReason?.isTurnEnd ?? (main.status == .idle)) && agentTurnFailure == nil && programStatus(of: foreground)?.state != .error
+            && agentVisibleDialog(foreground: foreground) == nil && !mainAsks(foreground: foreground, main: main)
+            && !agentsAtWork(foreground: foreground).isEmpty
+    }
+
+    private func mainAsks(foreground: ForegroundProcess?, main: AgentActivity) -> Bool {
+        main.codexChoice != nil || agentQuestion(foreground: foreground) != nil
+            || foreground.map { agyDialogWaits(of: $0.instance) } == true
+    }
+
+    /// Antigravity's hooks tell its agents, not its status.
+    func noteAgents(of event: AgentHookEvent) {
+        var agents = state.machine.agents
+        agents.apply(event)
+        state.machine.noteAgents(agents)
+    }
+
+    /// What `codex` runs, as last read.
+    private func codexAgents(of codex: ProcessInstance) -> CodexAgents {
+        state.codexAgents.flatMap { $0.process == codex ? $0 : nil } ?? CodexAgents(process: codex)
+    }
+
+    /// What to read them from, unless a read is on its way: a later one could land first.
+    func beginCodexAgentsRead(of codex: ProcessInstance) -> CodexAgents? {
+        guard !state.codexAgentsReadInFlight else { return nil }
+        state.codexAgentsReadInFlight = true
+        return codexAgents(of: codex)
+    }
+
+    /// Whether the agents at work changed.
+    func noteCodexAgents(_ read: CodexAgents) -> Bool {
+        state.codexAgentsReadInFlight = false
+        state.codexAgents = read
+        let agents = SessionAgents(atWork: read.atWork)
+        guard agents != state.machine.agents else { return false }
+        state.machine.noteAgents(agents)
+        return true
+    }
+
     func codexStatus(of process: ProcessInstance) -> AgentProgramStatus? {
         guard let report = state.machine.codexStatus, report.isFrom(process) else { return nil }
         return report.status
@@ -390,8 +447,10 @@ final class PtySession: @unchecked Sendable {
         state.machine.visibleDialog(foreground: foreground)
     }
 
+    typealias AgentActivity = (status: AgentStatus, codexChoice: AgentAttentionReason?)
+
     /// Read the foreground Codex's own state between heartbeat ticks, including a dialog over a working turn.
-    func taskActivity(foreground: ForegroundProcess?, status: AgentStatus) -> (status: AgentStatus, codexChoice: AgentAttentionReason?) {
+    func taskActivity(foreground: ForegroundProcess?, status: AgentStatus) -> AgentActivity {
         guard let report = state.machine.codexReport(foreground: foreground)?.status else { return (status, nil) }
         if let choice = report.codexChoice { return (.needsAttention, choice) }
         switch report.state {
@@ -1659,6 +1718,8 @@ private final class PtyState: @unchecked Sendable {
     /// The transcript the `claude` in front writes, as far as read (main
     /// thread only).
     var transcriptPrompts: TranscriptPromptReader?
+    var codexAgents: CodexAgents?
+    var codexAgentsReadInFlight = false
 
     /// Background pastes running (`PtySession.pasteInBackground`).
     let pasting = OSAllocatedUnfairLock(initialState: 0)
@@ -1777,6 +1838,7 @@ private final class PtyState: @unchecked Sendable {
         noteSaid(nil)
         lifeSigns = AgentLifeSigns()
         transcriptPrompts = nil
+        codexAgents = nil
         expirePromptWatchers()
         localServerStateIsStale = true
         hasTypedInput = false

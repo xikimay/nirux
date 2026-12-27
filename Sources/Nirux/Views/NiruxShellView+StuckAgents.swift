@@ -82,6 +82,7 @@ extension NiruxShellView {
                 guard let self else { return }
                 let snapshot = self.readsProcesses()
                 self.refreshStuckAgents(snapshot: snapshot)
+                self.readCodexAgents(snapshot: snapshot)
                 self.resumeCutTurns(snapshot: snapshot)
                 self.syncCloudJournalsAway(snapshot: snapshot)
                 self.refreshCloudStatuses()

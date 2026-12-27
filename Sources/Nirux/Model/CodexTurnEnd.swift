@@ -26,6 +26,13 @@ struct CodexTurnEnd: Equatable {
         return nil
     }
 
+    /// A turn's start or end; nil for any other line.
+    static func boundary(in line: Data) -> (starts: Bool, at: TimeInterval)? {
+        guard let (object, _, event) = event(in: line), starts.contains(event) || ends.contains(event),
+              let at = (object["timestamp"] as? String).flatMap({ ISO8601Timestamp.parse($0) }) else { return nil }
+        return (starts.contains(event), at)
+    }
+
     private static func event(in line: Data) -> (object: [String: Any], payload: [String: Any], name: String)? {
         guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any], object["type"] as? String == "event_msg",
               let payload = object["payload"] as? [String: Any], let name = payload["type"] as? String else { return nil }

@@ -10,7 +10,7 @@ struct AgentHookEvent: Codable, Equatable {
     /// has a single "agent turn complete" notification.
     enum Name: String, Codable {
         case sessionStart, userPromptSubmit, preToolUse, notification, stop, sessionEnd
-        case permissionRequest, postToolUse, subagentStop
+        case permissionRequest, postToolUse, subagentStart, subagentStop
         /// Auto mode refused a tool call: it ends without a PostToolUse.
         case permissionDenied
         /// The turn ended on an API error (rate limit, auth, overload…):
@@ -135,10 +135,14 @@ struct AgentHookEvent: Codable, Equatable {
     /// Stop hook blocked its end, and this is the end of that continuation
     /// (the end of the turn, unless a hook blocks again).
     let stopHookActive: Bool?
-    /// On a Stop, the subagents its `background_tasks` still lists at work
-    /// (their ids, the subagents' `agent_id`: measured on Claude 2.1.325),
-    /// empty once none is: a review run in the background outlives the turn
-    /// that started it. Nil from older receivers and on other events.
+    /// The agent the event says is at work: one its session started.
+    var workingAgent: SessionAgent?
+    /// On a Stop, the subagents its `background_tasks` still lists at work,
+    /// empty once none is; on Antigravity's, empty once nothing works. Nil
+    /// from older receivers and on other events.
+    var listedAgents: [SessionAgent]?
+    /// The ids of Claude's `listedAgents` (the subagents' `agent_id`): a
+    /// review run in the background outlives the turn that started it.
     var backgroundAgents: [String]?
     /// On a Stop, whether its `background_tasks` lists any work still going
     /// on: a command run in the background too. Nil as for `backgroundAgents`.
@@ -267,9 +271,9 @@ struct AgentHookEvent: Codable, Equatable {
             finalMessage = message.flatMap { TurnEndText.excerpt($0) }
             withheldMessage = message.flatMap(TurnEndText.withheldExcerpt)
             stopHookActive = name == .stop ? payload["stop_hook_active"] as? Bool : nil
-            backgroundAgents = name == .stop ? (payload["background_tasks"] as? [[String: Any]])?.compactMap { task in
-                task["type"] as? String == "subagent" ? task["id"] as? String : nil
-            } : nil
+            workingAgent = SessionAgent.working(claude: payload, at: name, now: now)
+            listedAgents = name == .stop ? SessionAgent.listed(claude: payload, at: now) : nil
+            backgroundAgents = listedAgents?.map(\.id)
             hasBackgroundWork = name == .stop ? (payload["background_tasks"] as? [[String: Any]]).map { !$0.isEmpty } : nil
             let errorTexts = name == .stopFailure ? ["error_details", "last_assistant_message"].compactMap { payload[$0] as? String } : nil
             reachedUsageLimit = errorTexts?.contains(where: BranchReview.isUsageLimit)
@@ -332,16 +336,25 @@ struct AgentHookEvent: Codable, Equatable {
             // Stop captures --continue and /resume conversations. Before agy
             // 1.6.0 a subagent's events look the same:
             // ForegroundSessionTracker filters them.
+            let conversation = payload["conversationId"] as? String
+            let root = payload["rootConversationId"] as? String
+            let subagent = root == conversation || root == nil ? nil : conversation
+            let isIdle = payload["fullyIdle"] as? Bool
+            let invoked = SessionAgent.invoked(agy: payload, at: now)
             guard let hookName = payload["hookEventName"] as? String,
                   let name: Name = switch hookName {
-                  case "SessionStart": .sessionStart
-                  case "Stop": .stop
+                  case "SessionStart": subagent == nil ? .sessionStart : .subagentStart
+                  // One whose own work goes on takes another turn, and tells no start then.
+                  case "Stop": subagent == nil ? .stop : isIdle == false ? nil : .subagentStop
+                  case "PostToolUse": invoked == nil ? nil : .postToolUse
                   default: nil
                   }
             else { return nil }
             self.name = name
-            sessionID = payload["conversationId"] as? String
-            rootSessionID = payload["rootConversationId"] as? String
+            sessionID = conversation
+            rootSessionID = root
+            workingAgent = name == .subagentStart ? subagent.map { SessionAgent(id: $0, startedAt: now) } : invoked
+            listedAgents = name == .stop && isIdle == true ? [] : nil
             cwd = payload["cwd"] as? String
             source = nil
             detail = nil
@@ -352,7 +365,7 @@ struct AgentHookEvent: Codable, Equatable {
             toolFamily = nil
             toolCommandKey = nil
             toolUseID = nil
-            agentID = nil
+            agentID = subagent
             notificationType = nil
             errorKind = nil
             promptID = nil
@@ -470,6 +483,7 @@ struct AgentHookEvent: Codable, Equatable {
         case "PostToolUse", "PostToolUseFailure": return .postToolUse
         case "PermissionDenied": return .permissionDenied
         case "Notification": return .notification
+        case "SubagentStart": return .subagentStart
         case "SubagentStop": return .subagentStop
         case "Stop": return .stop
         case "StopFailure": return .stopFailure
@@ -599,16 +613,6 @@ enum AgentHookCLI {
         // Grok can run the hooks from ~/.claude/settings.json with a Claude-compatible payload.
         if kind == .claude, env["GROK_HOOK_EVENT"] != nil { return 0 }
         let now = Date().timeIntervalSince1970
-        // Every subagent gets the space's facts, a review's fork its list too.
-        if kind == .claude, raw["hook_event_name"] as? String == "SubagentStart" {
-            if let context = contexts([
-                ReviewChecklist.subagentStartOutput(raw, environment: env, now: now),
-                SpaceKnowledge.hookOutput(kind: kind, payload: raw, environment: env, now: now)
-            ], at: "SubagentStart") {
-                try? FileHandle.standardOutput.write(contentsOf: context)
-            }
-            return 0
-        }
         let emitterProcess = ProcessInstance.hookEmitter(for: kind)
         let launch = emitterProcess.map { ProcessSnapshot.arguments(of: $0.pid, maxArgs: 256) } ?? []
         // The space's facts and its bricks about a file the agent just
@@ -616,6 +620,10 @@ enum AgentHookCLI {
         // PermissionRequest.
         var knowledge = SpaceKnowledge.hookOutput(kind: kind, payload: raw, environment: env, launch: launch, now: now)
         if kind == .agy { knowledge = AgyMessageHook.output(payload: raw, from: emitterProcess, after: knowledge, now: now) }
+        // A review's fork gets its list with the facts.
+        if kind == .claude, raw["hook_event_name"] as? String == "SubagentStart" {
+            knowledge = contexts([ReviewChecklist.subagentStartOutput(raw, environment: env, now: now), knowledge], at: "SubagentStart")
+        }
         guard var event = AgentHookEvent(
             kind: kind,
             payload: raw,

@@ -60,6 +60,8 @@ struct ColumnInfo: Hashable {
     var isLeadTerminal = false
     /// Its Claude session at rest costs to go on with: Compact / Fresh start.
     var contextOffer: ContextOffer?
+    /// Its session's agents, the main one first; empty when that one is alone.
+    var agents: [SidebarAgent] = []
 
     /// At its prompt, asking nothing: no turn, dialog, permission prompt,
     /// question or failed turn.
@@ -110,6 +112,7 @@ struct ColumnInfo: Hashable {
             && lhs.waitingMessages == rhs.waitingMessages
             && lhs.isLeadTerminal == rhs.isLeadTerminal
             && lhs.contextOffer == rhs.contextOffer
+            && lhs.agents == rhs.agents
     }
 
     func hash(into hasher: inout Hasher) {
@@ -141,6 +144,28 @@ struct ColumnInfo: Hashable {
         hasher.combine(waitingMessages)
         hasher.combine(isLeadTerminal)
         hasher.combine(contextOffer)
+        hasher.combine(agents)
+    }
+}
+
+/// One of the agents a column's session runs, on its row.
+struct SidebarAgent: Hashable {
+    enum State: String { case working = "working", needsYou = "needs you", atRest = "at rest" }
+
+    let name: String
+    /// Its type, where its name doesn't say it.
+    var type: String?
+    let state: State
+
+    /// Empty for a session that started no other agent.
+    static func session(started: [SessionAgent], waiting: Set<String?>, main: State) -> [SidebarAgent] {
+        guard !started.isEmpty else { return [] }
+        return [SidebarAgent(name: "Main agent", state: waiting.contains(nil) ? .needsYou : main)] + started.map { agent in
+            SidebarAgent(
+                name: agent.name ?? agent.type ?? "Subagent", type: agent.name == nil ? nil : agent.type,
+                state: waiting.contains(agent.id) ? .needsYou : .working
+            )
+        }
     }
 }
 

@@ -274,6 +274,7 @@ enum Theme {
         static let renderedText = "doc.richtext"
         static let webInspector = "ladybug"
         static let branch = "arrow.triangle.branch"
+        static let sessionAgents = "point.3.filled.connected.trianglepath.dotted"
         static let openWorktree = "folder"
         static let link = "link"
         static let pullRequest = "arrow.triangle.pull"

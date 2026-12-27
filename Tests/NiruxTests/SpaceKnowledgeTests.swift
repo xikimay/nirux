@@ -410,6 +410,8 @@ final class SpaceKnowledgeTests: XCTestCase {
         XCTAssertTrue(context(session, at: "SessionStart")?.contains("[\(fact)] The filters are K120/30 B7.") == true)
         let subagent = try receive(["hook_event_name": "SubagentStart", "session_id": "s1", "agent_id": "a1", "agent_type": "Explore", "cwd": repo.path])
         XCTAssertEqual(context(subagent, at: "SubagentStart"), context(session, at: "SessionStart"))
+        let events = try String(contentsOf: state.appendingPathComponent("hook-events.jsonl"), encoding: .utf8)
+        XCTAssertTrue(events.contains(#""subagentStart""#), "the row shows it at work")
         XCTAssertEqual(KnowledgeUse.load(in: store).map(\.brick), [fact], "one task")
     }
 
