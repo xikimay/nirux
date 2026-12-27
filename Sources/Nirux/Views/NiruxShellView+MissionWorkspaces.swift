@@ -137,6 +137,7 @@ extension NiruxShellView {
                             worktreeBranch: checkedOutBranch,
                             startedOutsideNirux: startedOutsideNirux,
                             codexMode: mode, startedByAgent: !startedOutsideNirux,
+                            taskStart: TaskStart(at: Date().timeIntervalSince1970, askedBy: requester?.workspace.id),
                             setupScript: firstSetup ? self.setupScript(for: decision) : nil
                         )
                         self.saveState()

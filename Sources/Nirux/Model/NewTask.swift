@@ -71,6 +71,9 @@ enum NewTask {
         /// A task's agent started it by itself (`start_task`): it opens
         /// behind what the user is doing, as a Lead's task does.
         var startedByTaskAgent = false
+        /// The workspace whose agent started it, or proposed it in the
+        /// sheet (`TaskStart.askedBy`). Nil: the user.
+        var askedBy: String?
         /// A paired iPhone asked for it: it opens behind what the user is
         /// doing, and its journal on `server` takes the request's id, as
         /// its workspace does.

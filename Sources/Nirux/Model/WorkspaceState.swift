@@ -117,6 +117,9 @@ final class WorkspaceState {
     /// Nirux: the Lead's `list_tasks` says who started it. Kept across
     /// launches.
     let startedByAgent: Bool
+    /// Nil: a waiting task, a workspace that isn't one, or a task an older
+    /// build started. Kept across launches.
+    private(set) var taskStart: TaskStart?
     /// Opened by the import list (`showConversationImport`): Nirux didn't
     /// make its checkout, so nothing removes it without the user's click.
     /// The Lead's close_task only closes it; neither the daily pass nor
@@ -351,6 +354,7 @@ final class WorkspaceState {
     /// its first terminal opens there.
     func beginTask(at cwd: String, mission: Mission?) {
         self.cwd = cwd
+        taskStart = TaskStart(at: Date().timeIntervalSince1970, askedBy: mission?.parentWorkspaceID)
         self.missionID = mission?.id
         reportsToLead = mission?.reportsToLead == true
         taskLocationCache = nil
@@ -416,6 +420,7 @@ final class WorkspaceState {
         missionHandoffsEnabled: Bool = false,
         startedOutsideNirux: Bool = false,
         startedByAgent: Bool = false,
+        taskStart: TaskStart? = nil,
         isLead: Bool = false,
         reportsToLead: Bool = false,
         reportsToTask: Bool = false,
@@ -429,6 +434,7 @@ final class WorkspaceState {
         // Before the first column: its shell reads them.
         self.startedOutsideNirux = startedOutsideNirux
         self.startedByAgent = startedByAgent
+        self.taskStart = taskStart
         self.isLead = isLead
         self.leadAgentUUID = isLead ? initialAgentUUID : nil
         self.reportsToLead = reportsToLead

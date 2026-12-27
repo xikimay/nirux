@@ -57,6 +57,7 @@ extension NiruxShellView {
         case LeadTools.startTask:
             if request.spaceID != nil && request.spaceID != caller.profileID { return answer("The calling task changed space.", true) }
             if arguments["after"] != nil { return answer("Only the space’s Lead can start a waiting task.", true) }
+            let answer = withRecentStarts(for: caller, answer)
             selectTaskAgent(arguments, parent: parent, spaceID: caller.profileID, answer: answer) { selection in
                 self.taskStartSubtask(arguments, selection: selection, from: caller, place: self.subtaskPlace(of: caller),
                                       subtasks: self.subtasks(of: caller), parent: parent, answer: answer)
@@ -198,6 +199,7 @@ extension NiruxShellView {
                     request.parentWorkspaceID = callerID
                     request.reportsToTask = true
                     request.startedByTaskAgent = true
+                    request.askedBy = callerID
                 }, answer: answer
             )
         }
