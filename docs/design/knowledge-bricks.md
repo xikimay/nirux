@@ -112,11 +112,14 @@ thread Nirux can't tell from its subagents'.
 
 **Antigravity** takes its tools from the user's own configuration, which
 Nirux leaves alone: its agents run `Nirux --keep-fact` instead
-(`KeepFactCLI`), which asks the app the same thing. Its SessionStart hook
-tells each conversation the user types in how (agy 1.6.4 gives the hook's
-`injectSteps` to the model before the first call, and names a subagent's root
-conversation). Its transcript tells a step the user typed (`USER_EXPLICIT`)
-from one a hook injected.
+(`KeepFactCLI`), which asks the app the same thing. The fact goes in as JSON
+on its standard input, where the shell expands nothing: "$100" stays as the
+user said it. The PreInvocation hook before a model call tells each
+conversation the user types in how, once: a new one, one resumed, one begun
+outside Nirux (measured on 1.6.4, which names a subagent's root
+conversation). The command names its conversation: after a `/resume`, nothing
+tells the column which one runs until the turn ends. Its transcript tells a
+step the user typed (`USER_EXPLICIT`) from one a hook injected.
 
 - One fact stands per subject of the space: another is refused with the
   brick that stands, to pass in `replaces`. The new one takes its scope. A
@@ -139,11 +142,12 @@ from one a hook injected.
 A fact of the space reaches an agent as it starts, a brick about files when
 the agent reads or edits one under its paths; each once per session (a
 compacted Claude conversation gets it again), all within 3,000 bytes per
-session (about 750 tokens). The facts come first, the newest first; when
+session (about 750 tokens). The facts come first, the newest first; where
+the space serves bricks about files too, they leave those 1,000 bytes. When
 some don't fit, the agent is told how many, for `memory_search` to find, and
 Knowledge says which don't. Each line gives the brick's id, its sentence and
 its proof ("the user, 2026-12-04"). A conversation that got a fact before it
-changed is told which one the new one replaces.
+changed, even twice since, is told which one the new one replaces.
 
 - **Claude Code**: the SessionStart hook returns the facts as
   `additionalContext`, a subagent's SubagentStart too (its own conversation
@@ -154,8 +158,10 @@ changed is told which one the new one replaces.
 - **agy**: the PreInvocation before a model call injects the facts the
   conversation hasn't had, a subagent's or a resumed one's too, as a system
   message (measured on 1.6.4). A file tool's PostToolUse sets the bricks
-  about its file aside for the next one. Both hooks are guarded on the space
-  serving bricks, so a model call doesn't start Nirux for nothing.
+  about its file aside for the next one. Both hooks are guarded, so a model
+  call doesn't start Nirux for nothing: on the space serving bricks and, for
+  PreInvocation, on a conversation without a record yet (to tell it how to
+  keep a fact) or a phone's message waiting.
 - **Codex** opens files through its shell, where Nirux doesn't see them. It
   gets, at a new thread's start, the facts then the bricks about the files
   its branch already changes, after the brief in its
@@ -174,7 +180,8 @@ turns it all off: nothing is served, searched or rechecked.
 
 ## Measure
 
-`uses.jsonl` (90 days, the newest 10,000 lines) records each brick reaching
+`uses.jsonl` (90 days, about 10,000 lines: past them, a brick reaching a task
+again is dropped first, and what the user said last) records each brick reaching
 a task (at its start, on a file, or found by `memory_search`), each
 correction after it, and each time the user **said a fact again** although
 it is kept; never a prompt's text. Knowledge shows, per brick, how many
@@ -182,11 +189,13 @@ tasks it reached and in how many a correction followed.
 
 A line of a prompt says a fact again (`KnowledgeRepeat`) when it holds every
 word of it with a digit, and two thirds of those with its words of four
-letters and more, and denies nothing ("no longer", "ne… pas"). In other
-words, it isn't seen. Claude's and agy's prompt hooks tell what the user
-typed; Codex's `notify` tells it at the end of a turn, and counts for a
-thread its rollout says a person writes in, not a subagent's or `codex
-exec`'s.
+letters and more, and denies nothing ("no longer", "ne… pas", "wrong"). A
+prompt that corrects ("No, …") must hold all of them: the word that misses
+may be the one that changed. In other words, it isn't seen. Claude's and
+agy's prompt hooks tell what the user typed; Codex's `notify` tells it at the
+end of a turn. What an agent writes counts for nothing, here or as a
+correction: a subagent's prompt, a headless run's (`claude -p`, `agy -p`,
+`codex exec`).
 
 Under the piles, Knowledge gives the last 30 days (`KnowledgeTally`), to
 judge the whole by: how many tasks got a brick, and how often a fact kept

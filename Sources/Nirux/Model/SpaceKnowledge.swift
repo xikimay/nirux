@@ -23,9 +23,10 @@ enum SpaceKnowledge {
 
     /// What the hook receiver prints for a hook of an agent in a terminal of
     /// `environment`'s space, recording the bricks it hands over and what
-    /// the user says of them; nil for nothing.
+    /// the user says of them, which is nothing in a headless run; nil for
+    /// nothing.
     static func hookOutput(
-        kind: CodingAgent, payload: [String: Any], environment: [String: String], now: TimeInterval,
+        kind: CodingAgent, payload: [String: Any], environment: [String: String], isHeadless: Bool = false, now: TimeInterval,
         stateDirectory: URL = Persistence.stateDirectory
     ) -> Data? {
         let agent: KnowledgeHook.Agent
@@ -38,7 +39,8 @@ enum SpaceKnowledge {
         guard let spaceID = environment["NIRUX_PROFILE_ID"], let store = store(spaceID: spaceID, stateDirectory: stateDirectory) else { return nil }
         let answer = KnowledgeHook.answer(
             agent: agent, payload: payload, store: store, task: environment["NIRUX_WORKSPACE_ID"], now: now, macOS: macOS,
-            typedByNirux: isTypedByNirux
+            howToKeep: isHeadless ? nil : (payload["conversationId"] as? String).map(KeepFactCLI.instructions),
+            typedByNirux: { isHeadless || isTypedByNirux($0) }
         )
         guard !answer.uses.isEmpty else { return answer.output }
         // Codex reports the turns of its subagents and of `codex exec` too.
@@ -348,6 +350,7 @@ enum SpaceKnowledge {
         else { return Pass() }
         guard serves else {
             try? serve(KnowledgeStore.Loaded(), in: store, serves: false, now: now)
+            store.removeSessions(olderThan: 7, now: now)
             return Pass()
         }
         var loaded = store.load()

@@ -25,11 +25,11 @@ final class KeepFactFlowTests: XCTestCase {
         let clock: OSAllocatedUnfairLock<Date>
 
         /// A step of an Antigravity conversation, timed to the second.
-        func recordInAgy(_ message: String, source: String = "USER_EXPLICIT") throws {
+        func recordInAgy(_ message: String, source: String = "USER_EXPLICIT", to file: URL? = nil) throws {
             try write([
                 "type": "USER_INPUT", "source": source, "status": "DONE", "created_at": clock.withLock { $0 }.formatted(.iso8601),
                 "content": "<USER_REQUEST>\n\(message)\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe time.\n</ADDITIONAL_METADATA>"
-            ])
+            ], to: file)
         }
 
         /// Between two messages.
@@ -420,9 +420,9 @@ final class KeepFactFlowTests: XCTestCase {
 
     /// Its transcript tells whose words a step holds.
     func testAntigravityKeepsWhatTheUserTypedOnly() throws {
-        let id = UUID().uuidString.lowercased()
-        let transcript = ".gemini/antigravity-cli/brain/\(id)/.system_generated/logs/transcript_full.jsonl"
-        try withConversation(.agy, transcript: transcript, arguments: ["--conversation", id]) { chat in
+        let (id, resumed) = (UUID().uuidString.lowercased(), UUID().uuidString.lowercased())
+        func transcript(_ id: String) -> String { ".gemini/antigravity-cli/brain/\(id)/.system_generated/logs/transcript_full.jsonl" }
+        try withConversation(.agy, transcript: transcript(id), subagent: transcript(resumed), arguments: ["--conversation", id]) { chat in
             try chat.recordInAgy(Self.asked, source: "SYSTEM_SDK")
             chat.type(Self.draft)
             chat.pty.sendRaw("\r")
@@ -443,6 +443,17 @@ final class KeepFactFlowTests: XCTestCase {
             XCTAssertFalse(answer.isError, answer.text)
             XCTAssertEqual(chat.kept.map(\.proposedBy), ["Antigravity"])
             XCTAssertEqual(chat.kept.first?.proofs, [.typed(quote: Self.asked, day: LearnedRules.dayText(chat.clock.withLock { $0 }))])
+
+            // After a `/resume`, which nothing tells the column.
+            let asked = "Retiens que ceux de la cave sont des K140/20 B9."
+            chat.pass()
+            chat.type(asked)
+            chat.pty.sendRaw("\r")
+            try chat.recordInAgy(asked, to: URL(fileURLWithPath: chat.harness.home).appendingPathComponent(transcript(resumed)))
+            let cellar = ["fact": "Les filtres de la cave sont des K140/20 B9.", "subject": "cave", "request": asked]
+            XCTAssertTrue(try chat.keep(cellar, thread: id).isError)
+            XCTAssertFalse(try chat.keep(cellar, thread: resumed).isError)
+            XCTAssertEqual(chat.kept.map(\.subject), ["filtres", "cave"])
         }
     }
 

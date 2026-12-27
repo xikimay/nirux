@@ -149,6 +149,27 @@ struct KnowledgeHookTests {
         KnowledgeUse.trim(in: space.store, now: 2.5 + Double(KnowledgeUse.keptDays) * 86_400)
         #expect(KnowledgeUse.load(in: space.store).map(\.time) == [3, 4])
     }
+
+    /// A busy space's log keeps what the user said, and each task once.
+    @Test func aFullUseLogDropsWhatTellsNothingNew() throws {
+        let space = try Space()
+        func trimmed(_ uses: [KnowledgeUse]) throws -> [KnowledgeUse] {
+            let url = space.store.folder.appendingPathComponent(KnowledgeUse.fileName)
+            try KnowledgeStore.writePrivately(Data.encodeJSONLines(uses, capacityHint: uses.count * 128), to: url)
+            KnowledgeUse.trim(in: space.store, now: 100_000)
+            return KnowledgeUse.load(in: space.store)
+        }
+        let said = KnowledgeUse(time: 1, brick: "b-1", kind: .repeated, task: "w1", agent: "claude")
+        func got(_ count: Int, tasks: Int) -> [KnowledgeUse] {
+            (0..<count).map { KnowledgeUse(time: 2 + Double($0), brick: "b-1", kind: .got, task: "w\($0 % tasks)", agent: "claude") }
+        }
+        let same = got(KnowledgeUse.maxKeptLines, tasks: 2)
+        #expect(try trimmed([said] + same) == [said] + same.suffix(2))
+        let others = got(KnowledgeUse.maxKeptLines, tasks: KnowledgeUse.maxKeptLines)
+        #expect(try trimmed([said] + others) == [said] + others.dropFirst())
+        #expect(try trimmed(Array(same)) == same, "with room, as it was")
+    }
+
     /// A key of a log line: its right value first, then odd ones.
     struct LogKey {
         let name: String

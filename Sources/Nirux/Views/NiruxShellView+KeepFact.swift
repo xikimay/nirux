@@ -107,7 +107,9 @@ extension NiruxShellView {
             guard let thread, column.provenCodexSessionID(of: agent).map({ $0 == thread }) ?? (Set(rollouts).count == 1) else { return nil }
             return rollouts.first { $0.hasSuffix("-\(thread).jsonl") }.map { .init(agent: .codex, path: $0) }
         case .agy:
-            return conversation(of: column, foreground: agent).flatMap(UUID.init(uuidString:)).map {
+            // The column learns of a `/resume` at its turn's end only: the
+            // conversation names itself.
+            return (thread ?? conversation(of: column, foreground: agent)).flatMap(UUID.init(uuidString:)).map {
                 .init(agent: .agy, path: agyTranscript(of: $0.uuidString.lowercased()))
             }
         case .grok, .gemini, .opencode, nil:

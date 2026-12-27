@@ -7,6 +7,7 @@ import Foundation
 /// 0700, files 0600. Only the app writes the bricks and the state.
 public struct KnowledgeStore: Sendable {
     public static let folderName = "knowledge"
+    public static let sessionsFolderName = "sessions"
     /// Bricks not closed, at most: the user validates each.
     public static let maxBricks = 20
     /// Proposals waiting for the user, at most: of the agents' own, and of
@@ -31,7 +32,7 @@ public struct KnowledgeStore: Sendable {
     var bricksFolder: URL { folder.appendingPathComponent("bricks", isDirectory: true) }
     var stateURL: URL { folder.appendingPathComponent("state.json") }
     public var servedURL: URL { folder.appendingPathComponent(ServedKnowledge.fileName) }
-    public var sessionsFolder: URL { folder.appendingPathComponent("sessions", isDirectory: true) }
+    public var sessionsFolder: URL { folder.appendingPathComponent(Self.sessionsFolderName, isDirectory: true) }
 
     /// The bricks and their state, as read.
     public struct Loaded: Equatable, Sendable {

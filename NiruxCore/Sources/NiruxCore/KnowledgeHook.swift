@@ -38,8 +38,10 @@ public struct KnowledgeUse: Codable, Equatable, Sendable {
     }
 
     public static func load(in store: KnowledgeStore) -> [KnowledgeUse] {
-        guard let data = RegularFileRead.read(store.folder.appendingPathComponent(fileName), maxBytes: maxFileBytes + 65_536).contents
-        else { return [] }
+        RegularFileRead.read(store.folder.appendingPathComponent(fileName), maxBytes: maxFileBytes + 65_536).contents.map(decoded) ?? []
+    }
+
+    private static func decoded(_ data: Data) -> [KnowledgeUse] {
         let decoder = JSONDecoder()
         var uses: [KnowledgeUse] = []
         data.forEachLine { line in
@@ -52,19 +54,30 @@ public struct KnowledgeUse: Codable, Equatable, Sendable {
     /// past which nothing more is recorded.
     static let maxKeptLines = 10_000
 
-    /// Rewrites the file without the lines past `keptDays`, and without the
-    /// oldest past `maxKeptLines`, when it has some.
+    /// Rewrites the file without the lines past `keptDays`, and thinned past
+    /// `maxKeptLines`, when it has some.
     public static func trim(in store: KnowledgeStore, now: TimeInterval) {
         store.locked("uses.lock", attempts: 300) {
             let url = store.folder.appendingPathComponent(fileName)
-            guard let data = RegularFileRead.read(url, maxBytes: maxFileBytes + 65_536).contents,
-                  let trimmed = KnowledgeLog.trimmed(
-                      data, as: KnowledgeUse.self, keys: logKeys, time: \.time,
-                      keptFor: Double(keptDays) * 86_400, maxKept: maxKeptLines, now: now
-                  )
-            else { return }
-            try? KnowledgeStore.writePrivately(trimmed, to: url)
+            guard let data = RegularFileRead.read(url, maxBytes: maxFileBytes + 65_536).contents else { return }
+            let recent = KnowledgeLog.trimmed(
+                data, as: KnowledgeUse.self, keys: logKeys, time: \.time, keptFor: Double(keptDays) * 86_400, maxKept: .max, now: now
+            )
+            let uses = decoded(recent ?? data)
+            let fewer = uses.count > maxKeptLines ? Data.encodeJSONLines(thinned(uses), capacityHint: maxKeptLines * 128) : nil
+            guard let left = fewer ?? recent else { return }
+            try? KnowledgeStore.writePrivately(left, to: url)
         }
+    }
+
+    /// At most `maxKeptLines` of `uses`: the last time a brick reached a
+    /// task tells as much as every time, and what agents got makes room for
+    /// what the user said.
+    static func thinned(_ uses: [KnowledgeUse]) -> [KnowledgeUse] {
+        var seen = Set<[String?]>()
+        let newest = uses.sorted { $0.time > $1.time }
+        let got = newest.filter { $0.kind == .got && seen.insert([$0.brick, $0.task]).inserted }
+        return (newest.filter { $0.kind != .got } + got).prefix(maxKeptLines).sorted { $0.time < $1.time }
     }
 
     static let logKeys: KnowledgeLog.Keys = [
@@ -94,10 +107,11 @@ public struct KnowledgeUse: Codable, Equatable, Sendable {
 /// to agy at a conversation's first model call. Claude's PostToolUse after
 /// it read or edited a file gets the bricks about that file as additional
 /// context. agy's PostToolUse sets them aside, and its next model call's
-/// PreInvocation injects them. A prompt the user typed (Claude's
-/// UserPromptSubmit, agy's first model call of a turn, the last of Codex's
-/// turn) can correct a brick the session got, or say a fact again. Nothing
-/// is read past `served.json` when it is absent.
+/// PreInvocation injects them; the first of a conversation also tells how to
+/// keep a fact. A prompt the user typed (Claude's UserPromptSubmit, agy's
+/// first model call of a turn, the last of Codex's turn) can correct a brick
+/// the session got, or say a fact again. Little is read past `served.json`
+/// when it is absent.
 public enum KnowledgeHook {
     /// Codex's is its `notify` command, which hands it nothing.
     public enum Agent: String, Sendable { case claude, agy, codex }
@@ -126,10 +140,11 @@ public enum KnowledgeHook {
     static let agyPathArguments = ["Path", "AbsolutePath", "TargetFile", "FilePath", "File"]
 
     /// `typedByNirux`: a prompt Nirux typed (a Mission's, a pull request
-    /// round's), never the user's correction.
+    /// round's), never the user's correction. `howToKeep`: told once to each
+    /// agy conversation the user types in.
     public static func answer(
         agent: Agent, payload: [String: Any], store: KnowledgeStore, task: String?, now: TimeInterval, macOS: Int,
-        typedByNirux: (String) -> Bool = { $0.hasPrefix("[Nirux") }
+        howToKeep: String? = nil, typedByNirux: (String) -> Bool = { $0.hasPrefix("[Nirux") }
     ) -> Answer {
         let event = (payload["hook_event_name"] ?? payload["hookEventName"] ?? payload["type"]) as? String
         func isTypedByUser(_ prompt: String) -> Bool { !typedByNirux(prompt.trimmingCharacters(in: .whitespacesAndNewlines)) }
@@ -156,8 +171,8 @@ public enum KnowledgeHook {
                   agyPathArguments.contains(where: { arguments[$0] is String })
             else { return Answer() }
         }
-        guard let served = ServedKnowledge.read(store.servedURL), !served.bricks.isEmpty
-        else { return Answer() }
+        let served = ServedKnowledge.read(store.servedURL) ?? ServedKnowledge(bricks: [])
+        guard !served.bricks.isEmpty || (agent == .agy && event == "PreInvocation") else { return Answer() }
         func uses(_ ids: [String], _ kind: KnowledgeUse.Kind) -> [KnowledgeUse] {
             ids.map { KnowledgeUse(time: now, brick: $0, kind: kind, task: task, agent: agent.rawValue) }
         }
@@ -226,18 +241,24 @@ public enum KnowledgeHook {
         case (.agy, "PreInvocation"):
             guard let session = payload["conversationId"] as? String else { return Answer() }
             let url = KnowledgeSession.url(in: store.sessionsFolder, agent: agent.rawValue, session: session, subagent: nil)
+            // A subagent's prompt is written by the agent that started it.
+            let isUsers = payload["rootConversationId"] as? String ?? session == session
             var heard: [KnowledgeUse] = []
-            if payload["invocationNum"] as? Int == 0, let prompt = payload["lastUserInput"] as? String, isTypedByUser(prompt) {
+            if isUsers, payload["invocationNum"] as? Int == 0, let prompt = payload["lastUserInput"] as? String, isTypedByUser(prompt) {
                 heard = said(prompt, session: url)
             }
+            // Leaves a record in any case: without one, the hook starts again.
             let given = KnowledgeSession.update(url) { session -> [(text: String, ids: [String])] in
+                let told = isUsers && session.isTold != true ? howToKeep.map { (text: $0, ids: [String]()) } : nil
+                if told != nil { session.isTold = true }
                 let facts = KnowledgeDelivery.giveFacts(of: served, to: &session, now: now, macOS: macOS)
                 let bricks = served.bricks.filter { session.pending.contains($0.id) && $0.isServed(now: now, macOS: macOS) }
                 session.pending = []
                 for brick in bricks { session.delivered[brick.id] = now }
-                guard !bricks.isEmpty else { return [facts].compactMap(\.self) }
+                guard !bricks.isEmpty else { return [told, facts].compactMap(\.self) }
                 session.bytes += KnowledgeDelivery.cost(KnowledgeDelivery.text([], about: KnowledgeDelivery.openedFiles))
-                return [facts, (KnowledgeDelivery.text(bricks, about: KnowledgeDelivery.openedFiles), bricks.map(\.id))].compactMap(\.self)
+                let opened = (text: KnowledgeDelivery.text(bricks, about: KnowledgeDelivery.openedFiles), ids: bricks.map(\.id))
+                return [told, facts, opened].compactMap(\.self)
             } ?? []
             return Answer(output: agySteps(given.map(\.text)), uses: uses(given.flatMap(\.ids), .got) + heard)
         default:

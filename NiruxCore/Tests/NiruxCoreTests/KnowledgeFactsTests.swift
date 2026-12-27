@@ -7,7 +7,7 @@ import Testing
 struct KnowledgeFactsTests {
     private typealias Brick = ServedKnowledge.Brick
     private static let filters = fact("b-filters", "Les filtres de l'atelier sont des K120/30 B7.", subject: "filtres")
-    private static let opening = fact("b-opening", "The workshop opens at 8 on Mondays.", subject: "opening")
+    private static let opening = fact("b-opening", "The workshop opens at 8 on Mondays.", subject: "workshop")
     private static let views = Brick(
         id: "b-views", sentence: "AppKit rewrites a view's backing layer at each layout.", subject: "backing layer",
         anchor: "", name: "repo", paths: ["Sources/Views/**"], proof: "PR #582"
@@ -32,11 +32,13 @@ struct KnowledgeFactsTests {
             try base.store.writeServed(ServedKnowledge(bricks: facts + [views]))
         }
 
-        func answer(_ agent: KnowledgeHook.Agent, _ payload: [String: Any]) -> (texts: [String], uses: [String], event: String?) {
+        func answer(
+            _ agent: KnowledgeHook.Agent, _ payload: [String: Any], howToKeep: String? = nil
+        ) -> (texts: [String], uses: [String], event: String?) {
             time.now += 1
-            let answer = KnowledgeHook.answer(agent: agent, payload: payload, store: base.store, task: "w1", now: time.now, macOS: 27) {
-                $0.hasPrefix("[Nirux")
-            }
+            let answer = KnowledgeHook.answer(
+                agent: agent, payload: payload, store: base.store, task: "w1", now: time.now, macOS: 27, howToKeep: howToKeep
+            ) { $0.hasPrefix("[Nirux") }
             let json = answer.output.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
             let context = json?["hookSpecificOutput"] as? [String: Any]
             let steps = (json?["injectSteps"] as? [[String: Any]] ?? []).compactMap { ($0["systemMessage"] as? [String: Any])?["systemMessage"] as? String }
@@ -84,10 +86,18 @@ struct KnowledgeFactsTests {
         let space = try Space([Self.filters])
         _ = space.agy()
         var newer = Self.fact("b-newer", "Les filtres de l'atelier sont des K140/20 B9.", subject: "filtres")
-        newer.replaces = "b-filters"
+        newer.replaces = ["b-between", "b-filters"]
         try space.base.store.writeServed(ServedKnowledge(bricks: [newer]))
         #expect(space.agy(1).texts.first?.hasSuffix("B9. (proof: the user, 2026-12-04) It replaces [b-filters].") == true)
         #expect(space.agy(conversation: "c2").texts.first?.contains("replaces") == false, "one that never read it")
+        var loaded = KnowledgeStore.Loaded()
+        var chain: [String] = []
+        for (day, value) in ["B7", "B8", "B9"].enumerated() {
+            let fact = KnowledgeBrickTests.fact("The filters are K120/30 \(value).", replaces: chain.first)
+            loaded.keep(fact, now: Double(day))
+            chain.insert(fact.id, at: 0)
+        }
+        #expect(ServedKnowledge.compile(loaded, now: 5, macOS: 27).bricks.map { [$0.id] + ($0.replaces ?? []) } == [chain])
     }
 
     /// Its own conversation holds none of them; its task is counted once.
@@ -119,12 +129,29 @@ struct KnowledgeFactsTests {
         #expect(other.uses == ["got b-opening", "got b-filters", "got b-views"])
     }
 
+    /// Even where nothing is served; its record tells the hook's command.
+    @Test func anAgyConversationIsToldOnceHowToKeepAFact() throws {
+        let space = try Space()
+        try space.base.store.writeServed(nil)
+        let (user, subagent) = (UUID().uuidString.lowercased(), UUID().uuidString.lowercased())
+        func told(_ conversation: String) -> [String] {
+            space.answer(.agy, ["hookEventName": "PreInvocation", "conversationId": conversation, "rootConversationId": user, "invocationNum": 0,
+                                "lastUserInput": "Bonjour"], howToKeep: "So").texts
+        }
+        #expect(told(user) == ["So"])
+        #expect(told(user).isEmpty && told(subagent).isEmpty)
+        let records = try FileManager.default.contentsOfDirectory(atPath: space.base.store.sessionsFolder.path)
+        #expect(Set(records) == [KnowledgeSession.agyName(user), KnowledgeSession.agyName(subagent)])
+        #expect(space.claude("SessionStart", ["source": "startup"]).texts.isEmpty)
+    }
+
     @Test func oneAgentsMayNoLongerGetIsNotGiven() throws {
         let space = try Space([Self.fact("b-old", "It was so.", until: 1), Self.fact("b-other", "On macOS 26.", macOS: 26), Self.filters])
         #expect(space.claude("SessionStart", ["source": "startup"]).uses == ["got b-filters"])
     }
 
-    /// With the bricks about files after them, a session never gets more than its budget.
+    /// With the bricks about files after them, a session never gets more than
+    /// its budget, and those have their share of it.
     @Test func theyFillWhatIsLeftOfTheBudget() {
         var random = SeededRandom(state: 7)
         for _ in 0..<300 {
@@ -134,17 +161,30 @@ struct KnowledgeFactsTests {
             var session = KnowledgeSession()
             session.bytes = Int.random(in: 0...KnowledgeDelivery.budget, using: &random)
             let before = session.bytes
-            guard let (text, ids) = KnowledgeDelivery.giveFacts(of: ServedKnowledge(bricks: facts), to: &session, now: 5, macOS: 27) else {
+            let files = Bool.random(using: &random) ? [Self.views] : []
+            let room = min(KnowledgeDelivery.budget - before, KnowledgeDelivery.budget - (files.isEmpty ? 0 : KnowledgeDelivery.filesShare))
+            guard let (text, ids) = KnowledgeDelivery.giveFacts(of: ServedKnowledge(bricks: facts + files), to: &session, now: 5, macOS: 27) else {
                 #expect(session == { var same = KnowledgeSession(); same.bytes = before; return same }())
                 continue
             }
-            #expect(session.bytes == before + text.utf8.count && session.bytes <= KnowledgeDelivery.budget)
+            #expect(session.bytes == before + text.utf8.count && text.utf8.count <= room)
             #expect(Set(session.delivered.keys) == Set(ids) && ids.count == Set(ids).count)
             let left = facts.filter { !ids.contains($0.id) }
             #expect(ids == facts.reversed().map(\.id).filter(ids.contains), "the newest first")
             #expect(text.hasSuffix(KnowledgeDelivery.leftOut(left.count)) == !left.isEmpty)
-            for fact in left { #expect(session.bytes + fact.line.utf8.count + 3 > KnowledgeDelivery.budget, "it had room") }
+            for fact in left { #expect(text.utf8.count + fact.line.utf8.count + 3 > room, "it had room") }
         }
+    }
+
+    /// Whichever came first.
+    @Test func aBrickAboutAFileStillReachesASessionFullOfFacts() throws {
+        let space = try Space((0..<20).map { Self.fact("b-\($0)", String(repeating: "word ", count: 50)) })
+        let read = KnowledgeHookTests.claudeRead(space.base.path("Sources/Views/Glass.swift"))
+        #expect(space.claude("SessionStart", ["source": "startup"]).uses.count == 6)
+        #expect(space.answer(.claude, read).uses == ["got b-views"])
+        #expect(space.claude("SessionStart", ["source": "resume"]).uses.isEmpty, "their share is used")
+        #expect(space.answer(.claude, read.merging(["session_id": "s2"]) { $1 }).uses == ["got b-views"])
+        #expect(space.claude("SessionStart", session: "s2", ["source": "resume"]).uses.count == 6)
     }
 
     // MARK: What the user says of them
@@ -158,14 +198,23 @@ struct KnowledgeFactsTests {
             "Quels filtres pour l'atelier ?", "La référence K120/30 B7, c'est quoi ?", "[Nirux Mission] Les filtres de l'atelier sont des K120/30 B7.",
             "Les filtres\nde l'atelier\nsont des\nK120/30\nB7", "Les filtres de l'atelier sont des K120/30 B9",
             "The workshop no longer opens at 8 on Mondays", "The workshop doesn't open at 8 on Mondays",
-            "Les filtres de l'atelier ne sont pas des K120/30 B7", "AppKit rewrites a view's backing layer at each layout."
+            "Les filtres de l'atelier ne sont pas des K120/30 B7", "AppKit rewrites a view's backing layer at each layout.",
+            "No, the workshop opens at 8 on Tuesdays", "Thanks. No. The workshop opens at 8 on Tuesdays"
         ] { #expect(prompt(other).isEmpty, "\(other)") }
         // Once the agent has it, the user's word on its subject corrects it.
         _ = space.claude("SessionStart", ["source": "startup"])
         func reply(_ text: String) -> [String] { space.claude("UserPromptSubmit", ["prompt": text]).uses }
         #expect(reply("Non, je te l'ai dit : les filtres de l'atelier sont des K120/30 B7.") == ["repeated b-filters"], "forgotten, not wrong")
         #expect(reply("Non, les filtres de l'atelier sont des K120/30 B9") == ["corrected b-filters"])
+        #expect(reply("No, the workshop opens at 8 on Tuesdays") == ["corrected b-opening"], "one word changed")
+        for (session, wrong) in ["Les filtres de l'atelier sont des K120/30 B7 : c'est une erreur", "Les filtres sont des K120/30 B7 is incorrect"].enumerated() {
+            _ = space.claude("SessionStart", session: "w\(session)", ["source": "startup"])
+            #expect(space.claude("UserPromptSubmit", session: "w\(session)", ["prompt": wrong]).uses == ["corrected b-filters"], "\(wrong)")
+        }
         #expect(space.agy(said: "The workshop opens at 8 on Mondays").uses == ["got b-opening", "got b-filters", "repeated b-opening"])
+        let subagent = space.answer(.agy, ["hookEventName": "PreInvocation", "conversationId": "c3", "rootConversationId": "c1", "invocationNum": 0,
+                                           "lastUserInput": "Check it: the workshop opens at 8 on Mondays"])
+        #expect(subagent.uses == ["got b-opening", "got b-filters"], "its agent wrote that")
     }
 
     @Test func codexSaysWhatTheUserSaidAtItsTurnsEnd() throws {
