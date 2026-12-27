@@ -36,6 +36,7 @@ extension NiruxShellView {
         let parent = NewTask.MissionParent(workspaceID: lead.id, agentUUID: request.agentUUID)
         switch request.tool {
         case LeadTools.startTask:
+            let answer = withRecentStarts(for: lead, agentUUID: request.agentUUID, answer)
             selectTaskAgent(arguments, parent: parent, spaceID: space.id, answer: answer) { selection in
                 self.startProductIfRequested(arguments, in: space.id, answer: answer) { start, reply in
                     self.leadStartTask(arguments, selection: selection, in: space, parent: parent, product: start, answer: reply)
@@ -165,6 +166,7 @@ extension NiruxShellView {
                 description, options: options, templateName: templateName, info: info, selection: selection, spaceID: space.id, parent: parent,
                 folder: folder, repository: repository, configure: { request in
                     request.startedByLead = true
+                    request.askedBy = parent
                     request.planLine = planLine
                 }, answer: answer
             )
@@ -413,11 +415,7 @@ extension NiruxShellView {
         _ = store.ensureLoaded()
         let tasks = workspaceStore.visibleWorkspaceIndices(in: space.id).map { workspaces[$0] }
             .filter { !$0.isLead && !$0.isClosing }
-        // As the sidebar lists them, a kept agent's too.
-        let parentTitles = Dictionary(
-            workspaceStore.namedParents(in: space.id).map { (workspaces[$0.key].id, workspaces[$0.value].title) },
-            uniquingKeysWith: { first, _ in first }
-        )
+        let parentTitles = listedParentTitles(in: space.id)
         var lines: [String] = []
         for task in tasks {
             if let wait = task.waitingStart, let state = wait.waitingState {
@@ -455,6 +453,15 @@ extension NiruxShellView {
         return ([header] + lines + [repositoryLine]).joined(separator: "\n")
     }
 
+    /// Each sub-task's id and its parent's title, as the sidebar lists them,
+    /// a kept agent's too.
+    func listedParentTitles(in spaceID: String) -> [String: String] {
+        Dictionary(
+            workspaceStore.namedParents(in: spaceID).map { (workspaces[$0.key].id, workspaces[$0.value].title) },
+            uniquingKeysWith: { first, _ in first }
+        )
+    }
+
     /// list_tasks' words for a task the user keeps as an agent.
     static let residentListing = "kept by the user as an agent: never close it"
 
@@ -463,11 +470,8 @@ extension NiruxShellView {
         startedByAgent ? "not yours (another agent started it)" : "not yours (started by the user)"
     }
 
-    /// A task's line in list_tasks, up to its pull request: what it is,
-    /// where it works, and what its agents do.
-    func taskListHead(
-        _ task: WorkspaceState, in space: WorkspaceProfile, parentTitle: String?, reference: String? = nil, snapshot: ProcessSnapshot
-    ) -> String {
+    /// How a task's line begins: what it is and where it works.
+    func taskListPlace(_ task: WorkspaceState, in space: WorkspaceProfile, parentTitle: String?) -> String {
         var line = "- “\(MissionPromptText.quoted(task.title))”"
         if let parentTitle { line += " · sub-task of “\(MissionPromptText.quoted(parentTitle))”" }
         if let branch = task.gitBranch { line += " · branch \(MissionPromptText.quoted(branch))" }
@@ -476,6 +480,15 @@ extension NiruxShellView {
         } else if let repository = repositoryAnchor(of: task, in: space)?.name {
             line += " · \(repository)"
         }
+        return line
+    }
+
+    /// A task's line in list_tasks, up to its pull request: its place, and
+    /// what its agents do.
+    func taskListHead(
+        _ task: WorkspaceState, in space: WorkspaceProfile, parentTitle: String?, reference: String? = nil, snapshot: ProcessSnapshot
+    ) -> String {
+        var line = taskListPlace(task, in: space, parentTitle: parentTitle)
         if let reference { line += " · \(reference)" }
         if task.isResident { line += " · " + Self.residentListing }
         if task.isInactive { line += " · inactive" }
