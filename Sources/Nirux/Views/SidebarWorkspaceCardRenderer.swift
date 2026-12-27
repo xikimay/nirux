@@ -555,11 +555,43 @@ final class SidebarWorkspaceCardRenderer {
             )
             steps.views.forEach(append)
             hitAreas += steps.hitAreas
+        case .agents(let agents):
+            for (index, agent) in agents.enumerated() {
+                buildAgent(agent, top: top - CGFloat(index) * SidebarPlanRowRenderer.stepHeight)
+            }
         case let .strip(chips, links):
             buildChips(chips, top: top)
             let width = SidebarCardLayout.width(of: links, gap: Metrics.linkGap, \.width)
             buildLinks(links, x: chips.isEmpty ? layout.textX + Metrics.labelInset : layout.maxX - width, top: top, height: piece.height)
         }
+    }
+
+    private func buildAgent(_ agent: SidebarAgent, top: CGFloat) {
+        let height = SidebarPlanRowRenderer.stepHeight
+        let (markState, color): (SidebarStepMark.State, NSColor) = switch agent.state {
+        case .working: (.working, Theme.SidebarColor.textOnPane)
+        case .needsYou: (.forUser, Theme.SidebarColor.waiting)
+        case .atRest: (.open, Theme.SidebarColor.textOnPane)
+        }
+        let mark = SidebarStepMark(state: markState)
+        mark.frame = NSRect(x: layout.textX + Metrics.labelInset, y: top - (height + 10) / 2, width: 10, height: 10)
+        append(mark)
+        let state = NSTextField.sidebarLine(NSAttributedString(
+            string: agent.state.rawValue, attributes: [.font: Theme.Font.caption, .foregroundColor: color]
+        ))
+        let stateSize = NSSize(width: ceil(state.fittingSize.width), height: ceil(state.fittingSize.height))
+        state.frame = NSRect(origin: NSPoint(x: layout.maxX - stateSize.width, y: top - (height + stateSize.height) / 2), size: stateSize)
+        state.setAccessibilityElement(false)
+        append(state)
+        let name = NSTextField.sidebarLine(NSAttributedString(
+            string: agent.name, attributes: [.font: Theme.Font.body, .foregroundColor: Theme.Color.textPrimary]
+        ))
+        let x = mark.frame.maxX + Theme.Space.xs
+        let nameHeight = ceil(name.fittingSize.height)
+        name.frame = NSRect(x: x, y: top - (height + nameHeight) / 2, width: max(0, state.frame.minX - Theme.Space.xs - x), height: nameHeight)
+        name.toolTip = [agent.name, agent.type].compactMap(\.self).joined(separator: "\n")
+        name.setAccessibilityLabel("\(agent.name), \(agent.state.rawValue)")
+        append(name)
     }
 
     /// Whole for VoiceOver and the tooltip, cut or not.
