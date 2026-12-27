@@ -22,6 +22,7 @@ enum SidebarRowAction: Hashable {
     case wake
     case recoverLead(LeadLaunchIssue)
     case reviewProposals
+    case undoKept(brick: String)
     case cleanUp
     case seeCheck(url: String)
     case seeChanges
@@ -47,7 +48,7 @@ struct SidebarRowOffer: Hashable {
 
     /// Empty: the row only says the reason.
     var choices: [Choice] = []
-    /// Something stays stopped until the user chooses.
+    /// Something stays stopped until the user chooses, or was just done in their name.
     var isNeeded = true
     /// Follows the sentence, unless the sentence says it.
     var reason: String?
@@ -121,6 +122,13 @@ extension WorkspaceInfo {
         }
         if isLead { offers += leadOffers }
         if mergedCleanup == .inProgress { offers.append(SidebarRowOffer(reason: "cleaning up…")) }
+        if let kept {
+            // What waits for the user keeps the corner.
+            offers.append(SidebarRowOffer(
+                choices: [Choice(action: .undoKept(brick: kept.id), title: "Undo", toolTip: "Take “\(kept.title)” out of Knowledge: no agent gets it")],
+                isNeeded: !offers.contains(where: \.isNeeded), reason: kept.line, explanation: kept.sentence
+            ))
+        }
 
         if let page = prInfo?.failedCheckPage {
             offers.append(SidebarRowOffer(

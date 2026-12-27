@@ -57,6 +57,19 @@ final class MemorySearchToolTests: XCTestCase {
         XCTAssertTrue(search(["query": "missing term"]).contains("No matching"))
     }
 
+    func testAFactOfTheSpaceIsFoundWithNoFile() throws {
+        let store = try XCTUnwrap(SpaceKnowledge.store(spaceID: "sample", stateDirectory: state))
+        let sentence = "The café opens at 8, " + String(repeating: "and closes late, ", count: 14) + "next to the garage."
+        let fact = KnowledgeBrick(
+            sentence: sentence, subject: "café", scope: .space, proofs: [.typed(quote: "Keep that the café opens at 8", day: "2026-12-26")],
+            validatedAt: Date().timeIntervalSince1970
+        )
+        var knowledge = KnowledgeState()
+        knowledge.bricks[try store.add(fact)] = BrickState()
+        try store.save(knowledge, now: Date().timeIntervalSince1970)
+        XCTAssertEqual(search(["query": "garage"]), "[When relevant · brick \(fact.id)] \(sentence) (proof: you, 2026-12-26)", "whole")
+    }
+
     func testBricksAreFoundOnlyWhileAgentsMayGetThem() throws {
         let store = try XCTUnwrap(SpaceKnowledge.store(spaceID: "sample", stateDirectory: state))
         func brick(_ sentence: String, _ number: Int, validated: Bool = true) -> KnowledgeBrick {

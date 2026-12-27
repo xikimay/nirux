@@ -75,7 +75,7 @@ final class QuotaHandoffFlowTests: XCTestCase {
         let pty = try XCTUnwrap(column.pty)
         let rollout = URL(fileURLWithPath: task.cwd).appendingPathComponent("rollout-\(UUID().uuidString).jsonl")
         try Data().write(to: rollout)
-        standIn.launch(in: column, as: agent, holding: agent == .codex ? rollout : nil)
+        standIn.launch(in: column, as: agent, holding: agent == .codex ? [rollout] : [])
         harness.waitUntil("the original worker") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == agent.rawValue }
         let process = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
         return Worker(harness: harness, lead: lead, task: task, column: column, pty: pty, process: process, standIn: standIn, rollout: rollout)

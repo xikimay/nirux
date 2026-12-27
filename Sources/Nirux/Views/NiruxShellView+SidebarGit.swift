@@ -345,6 +345,7 @@ extension NiruxShellView {
         let heldGoOn = heldGoOn(of: workspace, now: now).map { hold in
             SidebarWake(state: .held(hold), line: AgentWake(at: now, reason: RelaunchResume.continueText).line(.held(hold), when: ""))
         }
+        info.kept = keptFact(of: workspace, now: now)
         info.hasOwnWake = workspace.wake != nil
         info.watch = workspace.watch?.watchLine
         info.wake = heldGoOn ?? workspace.nextWake.map { wake in

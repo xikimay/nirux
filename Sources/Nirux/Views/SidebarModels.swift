@@ -490,6 +490,8 @@ struct WorkspaceInfo: Hashable {
     var leadReview = LeadReview()
     /// The Lead's row: its space's last daily pass, for a day after it.
     var dailyPassNote: String?
+    /// What its agent just kept at the user's request.
+    var kept: SidebarKeptFact?
     /// Its pull request's automatic follow-up, when the row says it.
     var followUp: SidebarFollowUp?
     /// The Lead's messages it holds until other tasks' pull requests merge.

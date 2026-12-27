@@ -36,7 +36,7 @@ enum ResidentTools {
     /// Its role, after the server's own instructions.
     static let instructions = """
         The user keeps this task as an agent: a conversation ends, its folder stays. Before resting, write what you need \
-        next time in your memory notes and note your next wake with wake_me if the subject needs one. End on a question \
+        next in your memory notes, and note your next wake with wake_me if one is needed. End on a question \
         only when the user is needed.
         """
 

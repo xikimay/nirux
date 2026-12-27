@@ -187,6 +187,9 @@ struct AgentStatusMachine {
     /// The Enters Nirux pressed after a message it typed, newest last (a
     /// few).
     private var niruxSubmitKeys: [TimeInterval] = []
+    /// The Enter that sent on a cut turn by itself: the turn stays whoever's
+    /// it was.
+    private var goingOnKey: TimeInterval?
 
     enum PromptTyper: Equatable {
         /// None typed yet: a first prompt given at launch (a task's
@@ -698,7 +701,12 @@ struct AgentStatusMachine {
         if saidByTranscript { readEnters = Array((readEnters + [enter]).suffix(Self.promptMemory)) }
         lastUserPromptAt = hook.at
         if niruxSubmitKeys.contains(enter) {
-            lastPromptByNiruxAt = hook.at
+            let readAt = readAt ?? hook.at
+            if enter != goingOnKey {
+                lastPromptByNiruxAt = hook.at
+            } else if let sent = promptsRead.last(where: { $0.at < enter - Self.transcriptTimeResolution })?.sentByUserAt {
+                noteRead(at: readAt, sentByUserAt: sent)
+            }
         } else {
             lastPromptByUserAt = hook.at
             noteRead(at: readAt ?? hook.at, sentByUserAt: hook.at)
@@ -801,7 +809,7 @@ struct AgentStatusMachine {
         turnFailure = event.name == .stopFailure
             ? AgentTurnFailure(
                 kind: event.errorKind, detail: event.detail, failedAt: now, emitter: event.emitterProcess,
-                reachedUsageLimit: event.reachedUsageLimit == true
+                reachedUsageLimit: event.reachedUsageLimit == true, cutBySleep: event.cutBySleep == true
             )
             : nil
         let reason = turnFailure?.reason ?? .turnFinished
@@ -1977,7 +1985,18 @@ struct AgentStatusMachine {
         turnFailure?.resumeSentAt = now
     }
 
-    mutating func noteResumeTyped() {
+    /// Whether its cut turn may go on without the user: no Esc since its
+    /// prompt, and the Mac slept (`sleptAt`) since the last one Nirux sent on.
+    func mayGoOnAfterSleep(at sleptAt: TimeInterval) -> Bool {
+        turnInterruptedAt <= lastPromptAt ?? 0 && goingOnKey.map { sleptAt > $0 } ?? true
+    }
+
+    mutating func leaveSleepCutToUser() {
+        turnFailure?.cutBySleep = false
+    }
+
+    mutating func noteResumeTyped(byItself: Bool = false) {
+        if byItself { goingOnKey = submitKeys.last }
         turnFailure?.resumeKeystrokeAt = lastDraftInputAt
     }
 
@@ -2034,6 +2053,7 @@ struct AgentStatusMachine {
         lastPromptByNiruxAt = nil
         submitKeys = []
         niruxSubmitKeys = []
+        goingOnKey = nil
         readEnters = []
         readsTranscript = false
         unreadPrompts = []

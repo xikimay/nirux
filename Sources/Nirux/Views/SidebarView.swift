@@ -59,6 +59,8 @@ final class SidebarView: NSView {
     var onShowStartup: ((Int, Int) -> Void)?
     var onContextOffer: ((Int, Int, ContextOffer.Choice) -> Void)?
     var onBudgetChoice: ((String, BudgetChoice) -> Void)?
+    /// Undo clicked on a fact just kept: workspace and brick.
+    var onUndoKept: ((String, String) -> Void)?
     /// Type it now clicked on a row of waiting Mission messages:
     /// (workspaceIndex, columnIndex, since).
     var onMissionTypeNow: ((Int, Int, TimeInterval) -> Void)?
