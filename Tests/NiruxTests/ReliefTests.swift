@@ -55,6 +55,13 @@ final class ReliefTests: XCTestCase {
         view?.layer?.sublayers?.first { $0.name == Relief.shadowName }
     }
 
+    /// What a fade check saw, for a failure only CI shows.
+    private func fadeSeen(on icon: RailItemView) -> String {
+        let shadow = shadow(of: icon)
+        return "shadow \(shadow == nil ? "gone" : "there"), its animations \(shadow?.animationKeys() ?? []), "
+            + "the icon's \(icon.layer?.animationKeys() ?? []), under the pointer: \(!icon.halo.isHidden)"
+    }
+
     func testARailIconRisesUnderThePointerAndSinksPressed() throws {
         let icon = RailItemView(frame: NSRect(x: 100, y: 80, width: IconRail.width, height: 36))
         let window = window(holding: icon, flipped: true)
@@ -69,10 +76,12 @@ final class ReliefTests: XCTestCase {
         XCTAssertEqual(icon.layer?.masksToBounds, false, "which nothing cuts")
         // Once committed, a shadow fades by itself: away, then back.
         CATransaction.flush()
-        icon.mouseExited(with: Self.exit)
-        XCTAssertEqual(shadow(of: icon)?.animationKeys(), [Relief.key], "one fade, not CA's own beside it")
+        // On macOS 15 the flush reads the real pointer, which is elsewhere.
         icon.mouseEntered(with: Self.enter)
-        XCTAssertEqual(shadow(of: icon)?.animationKeys(), [Relief.key])
+        icon.mouseExited(with: Self.exit)
+        XCTAssertEqual(shadow(of: icon)?.animationKeys(), [Relief.key], "one fade, not CA's own beside it: \(fadeSeen(on: icon))")
+        icon.mouseEntered(with: Self.enter)
+        XCTAssertEqual(shadow(of: icon)?.animationKeys(), [Relief.key], fadeSeen(on: icon))
         icon.frame.origin.x += 3
         icon.frame.size.width += 2
         XCTAssertEqual(try shownMidY(of: icon.iconView), rest + RailItemView.liftHeight, accuracy: 0.01, "a new frame keeps it up")
