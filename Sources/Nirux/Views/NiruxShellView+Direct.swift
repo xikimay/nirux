@@ -32,7 +32,7 @@ final class DirectMailbox {
     struct Resume {
         let message: NiruxCloud.DirectMessage
         let words: String
-        let until: Date
+        var until: Date
         var process: ProcessInstance?
         /// What last kept it from the prompt.
         var reason: NiruxCloud.DirectReason? = .agentGone
@@ -193,7 +193,10 @@ extension NiruxShellView {
             let snapshot = readsProcesses()
             guard case .foreground(let column, _, let front)? = cloudAgent(in: task, snapshot: snapshot),
                   column.agentUUID == binding.worker, conversation(of: column, foreground: front) == binding.session,
-                  front.instance != binding.process else { return }
+                  front.instance != binding.process else {
+                box.resuming?.reason = .agentGone
+                return
+            }
             if resume.process == nil || resume.process == front.instance {
                 box.resuming?.process = front.instance
                 let ready: DirectPrompt
@@ -205,9 +208,10 @@ extension NiruxShellView {
                 await deliverDirect(resume.message.id, words: resume.words, to: ready, in: task, journal: journal, box: box)
                 return
             }
+            box.resuming?.reason = .agentGone
         }
+        box.receipt = .init(resume.message.id, .refused, box.resuming?.reason)
         box.resuming = nil
-        box.receipt = .init(resume.message.id, .refused, resume.reason)
     }
 
     func directAllowed(_ task: WorkspaceState, journal: CloudJournal) -> Bool {
@@ -280,7 +284,7 @@ extension NiruxShellView {
             box.watch == nil && directAllowed(task, journal: journal) && task.cloudJournal?.conversation == binding
         }
         func readHooks() throws(DirectObstacle) {
-            guard hooksReadBeforeTyping() else { throw .busy }
+            guard hooksReadBeforeTyping() else { throw .hooks }
         }
         func freePrompt() throws(DirectObstacle) -> DirectPrompt {
             guard isOpen() else { throw .stands(nil) }
@@ -328,7 +332,11 @@ extension NiruxShellView {
                 guard try await proof.current(line: line, target: binding.target) else { return }
             }
             // An agent at work may be redrawing its prompt, or have just ended its turn.
-            switch try await waitOut(within: prompt?.pty.promptPatience ?? 0, all: prompt?.isMidTurn == true, while: isOpen, freePrompt) {
+            let found = try await waitOut(
+                within: prompt?.pty.promptPatience ?? 0, all: prompt?.isMidTurn == true, while: isOpen,
+                isAllowed: { try await proof?.current(line: line, target: binding.target) ?? true }, freePrompt
+            )
+            switch found {
             case .success(let ready): await deliverDirect(message.id, words: words, to: ready, in: task, journal: journal, box: box, proof: proof)
             case .failure(let obstacle):
                 box.receipt = .init(message.id, .refused, obstacle.reason)
@@ -343,24 +351,31 @@ extension NiruxShellView {
         let reason: NiruxCloud.DirectReason?
         /// It goes by itself in a moment.
         let passes: Bool
+        var nextLook = Duration.milliseconds(20)
 
         static let busy = Self(reason: .turnRunning, passes: true)
+        /// Too many looks in a row take the queue from its writer (`QueueFile.busyDrainsBeforeTaking`).
+        static let hooks = Self(reason: .turnRunning, passes: true, nextLook: .milliseconds(200))
 
         static func stands(_ reason: NiruxCloud.DirectReason?) -> Self { .init(reason: reason, passes: false) }
 
-        /// Keys still coming may end in an Enter; once they stop, their text stays.
-        static func draft(in pty: PtySession) -> Self {
+        /// Keys still coming may end in an Enter; once they stop, their text
+        /// stays, unless Claude's prompt shows that they left none.
+        static func draft(in pty: PtySession, at front: ForegroundProcess) -> Self {
             let quiet = Date().timeIntervalSince1970 - pty.lastDraftInputAt
-            return .init(reason: .draft, passes: quiet < AgentStatusMachine.quietBeforeQuickAnswer)
+            let leftNone = front.interactiveAgent == .claude && pty.promptShows(nil, of: front)
+            return .init(reason: leftNone ? nil : .draft, passes: quiet < AgentStatusMachine.quietBeforeQuickAnswer)
         }
 
         static func refusal(_ refusal: AgentPromptRefusal, of pty: PtySession, _ front: ForegroundProcess) -> Self {
             switch refusal {
             case _ where pty.showsDialog(front): .stands(.question)
-            case .working where pty.hasPromptDraft: .draft(in: pty)
+            case .working where pty.hasPromptDraft: .draft(in: pty, at: front)
             case .working, .verdict, .noPromptYet, .noConversation: .busy
             case .dialog, .offer: .stands(.question)
-            case .draft: .draft(in: pty)
+            // Its box may hold the stopped prompt again.
+            case .draft where front.interactiveAgent == .agy && pty.agyTurn?.process == front.instance && pty.agyTurn?.ended == .idle: .stands(.turnOver)
+            case .draft: .draft(in: pty, at: front)
             case .failedTurn: .stands(nil)
             case .noClaude, .restarted: .stands(.agentGone)
             }
@@ -368,14 +383,19 @@ extension NiruxShellView {
     }
 
     /// What `look` finds once nothing is in its way: only what passes by
-    /// itself is waited for, or `all`.
+    /// itself is waited for, or `all`. After a wait, `isAllowed` has its say
+    /// before the last look.
     private func waitOut<Found>(
-        within patience: TimeInterval, all: Bool = false, while isOpen: () -> Bool, _ look: () throws(DirectObstacle) -> Found
+        within patience: TimeInterval, all: Bool = false, while isOpen: () -> Bool, isAllowed: () async throws -> Bool = { true },
+        _ look: () throws(DirectObstacle) -> Found
     ) async throws -> Result<Found, DirectObstacle> {
         let until = Date().addingTimeInterval(patience)
         var found = Result(catching: look)
         while case .failure(let obstacle) = found, all || obstacle.passes, isOpen(), Date() < until {
-            try await Task.sleep(for: .milliseconds(20))
+            try await Task.sleep(for: obstacle.nextLook)
+            found = Result(catching: look)
+            guard case .success = found else { continue }
+            guard try await isAllowed() else { return .failure(.stands(nil)) }
             found = Result(catching: look)
         }
         return found
@@ -496,7 +516,8 @@ extension NiruxShellView {
             if !isMidTurn, let refusal = column.codexMissionRefusal(runningSince: now, snapshot: snapshot) { throw .refusal(refusal, of: pty, front) }
         case .claude?:
             guard !pty.showsClaudeOffer(of: front) else { throw .stands(.question) }
-            guard !pty.cloudAnswerNeedsClick(at: front) else { throw .draft(in: pty) }
+            guard !pty.hasPromptDraft else { throw .draft(in: pty, at: front) }
+            guard !pty.cloudAnswerNeedsClick(at: front) else { throw .stands(nil) }
             guard !sharesInput else { throw .busy }
             if !isMidTurn, let refusal = pty.missionPromptRefusal(runningSince: now, snapshot: snapshot) { throw .refusal(refusal, of: pty, front) }
             guard !PtySession.sessionRecord(of: front.instance).showsWait(of: front.instance) else { throw .stands(.question) }
@@ -572,9 +593,9 @@ extension NiruxShellView {
         guard box.handed?.transcript.parser.isRead == true || !runsItsTurn(), takeBack(in: box), binding == handed.binding,
               let pty = taskWorker(task, snapshot: readsProcesses())?.pty else { return }
         func isOpen() -> Bool { directAllowed(task, journal: journal) && task.cloudJournal?.conversation == binding }
-        let found = try await waitOut(within: pty.promptPatience, all: true, while: isOpen) { () throws(DirectObstacle) in
+        let found = try await waitOut(within: pty.promptPatience, while: isOpen) { () throws(DirectObstacle) in
             guard isOpen() else { throw .stands(nil) }
-            guard hooksReadBeforeTyping() else { throw .busy }
+            guard hooksReadBeforeTyping() else { throw .hooks }
             return try directPrompt(task, binding: binding, process: binding.process, snapshot: readsProcesses())
         }
         switch found {
@@ -707,13 +728,15 @@ extension NiruxShellView {
             }
         }
         guard result.written > 0 else { return (.refused, result.outcome == .agentLeft ? .agentGone : nil) }
-        func leftUnsent(_ what: String = "The message") -> DirectOutcome {
+        let isWhole = result.outcome == .pasted && result.written == paste.utf8.count
+        func leftUnsent() -> DirectOutcome {
             guard result.outcome != .agentLeft, !task.isClosing, pty.keepsPaste(since: typedAt, of: process, snapshot: readsProcesses())
             else { return (.uncertain, nil) }
-            showToast("\(what) from your iPhone stayed in the prompt of “\(task.title)”, unsent")
-            return (.uncertain, .returned)
+            showToast("\(isWhole ? "The message" : "Part of the message") from your iPhone stayed in the prompt of “\(task.title)”, unsent")
+            // Only Claude's prompt can be read.
+            return (.uncertain, isWhole && agent == .claude && pty.promptShows(text, of: prompt.foreground) ? .returned : nil)
         }
-        guard result.outcome == .pasted, result.written == paste.utf8.count else { return leftUnsent("Part of the message") }
+        guard isWhole else { return leftUnsent() }
         let limit = agent == .codex ? typedAt + pty.codexPatience : Date().timeIntervalSince1970 + pty.promptPatience
         async let access = recheck()
         if readsFirst { try? await Task.sleep(for: .seconds(pty.midTurnPause)) }
