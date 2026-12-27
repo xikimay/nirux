@@ -76,6 +76,7 @@ final class ReliefTests: XCTestCase {
         XCTAssertEqual(icon.layer?.masksToBounds, false, "which nothing cuts")
         // Once committed, a shadow fades by itself: away, then back.
         CATransaction.flush()
+        XCTAssertNotNil(shadow(of: icon), "the flush keeps it: \(fadeSeen(on: icon))")
         // On macOS 15 the flush reads the real pointer, which is elsewhere.
         icon.mouseEntered(with: Self.enter)
         icon.mouseExited(with: Self.exit)
