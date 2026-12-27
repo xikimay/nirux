@@ -62,6 +62,78 @@ final class PRFollowUpTests: XCTestCase {
                          settledAt: settled ? now - endedAgo + 20 : nil)
     }
 
+    // MARK: - An agent that waits for its checks
+
+    private func ask(_ agent: String = "agent-1", shownHead: String? = nil) -> ChecksAsk {
+        ChecksAsk(workspaceID: "task", agentUUID: agent, sessionID: nil, head: head, shownHead: shownHead, askedAt: now)
+    }
+
+    func testAnAgentIsToldOnceItsChecksEnded() throws {
+        func line(_ rollup: [[String: Any]], after seconds: TimeInterval = 600, head: String? = nil, shownHead: String? = nil) throws -> String? {
+            ask(shownHead: shownHead).line(try pullRequest(rollup: rollup, head: head), readAt: now + seconds)
+        }
+        let passed = checkRun("lint", conclusion: "SUCCESS")
+        let running = checkRun("test", conclusion: "", status: "IN_PROGRESS")
+        XCTAssertEqual(try line([passed]), "The checks you waited for ended. PR #52 (open) at aaaaaaa: 1 passed.")
+        XCTAssertEqual(try line([passed] + red), "The checks you waited for ended. PR #52 (open) at aaaaaaa: 1 failed, 1 passed. ci_status says why.")
+        XCTAssertNil(try line([passed, running]))
+        XCTAssertNil(try line([passed], after: -5), "a read from before the ask")
+
+        // A job that needs others is listed once they ended, a push's
+        // workflows after its first statuses.
+        var justEnded = passed
+        justEnded["completedAt"] = Date(timeIntervalSince1970: now + 590).ISO8601Format()
+        XCTAssertNil(try line([justEnded]))
+        XCTAssertNotNil(try line([justEnded], after: 700))
+        XCTAssertNil(try line([passed], after: 10))
+        // A commit status has no end, only its own time.
+        let status = ["__typename": "StatusContext", "context": "ci/deploy", "state": "SUCCESS",
+                      "startedAt": Date(timeIntervalSince1970: now + 590).ISO8601Format()]
+        XCTAssertNil(try line([status]))
+        XCTAssertNotNil(try line([status], after: 700))
+
+        // A label's run that skips every job hides no check.
+        var skip = checkRun("test", conclusion: "SKIPPED", run: 8)
+        skip["startedAt"] = "2026-11-19T10:05:00Z"
+        XCTAssertNil(try line([running, skip]))
+        XCTAssertEqual(try line(red + [skip]), "The checks you waited for ended. PR #52 (open) at aaaaaaa: 1 failed, 1 skipped. ci_status says why.")
+
+        // GitHub shows a push late; a head that moved on is waited for.
+        XCTAssertNil(try line([passed], head: pushed, shownHead: pushed))
+        XCTAssertEqual(try line([passed], head: pushed), "The checks you waited for ended. PR #52 (open) at bbbbbbb: 1 passed.")
+
+        // Never left waiting: no check at all, a pull request merged or closed.
+        XCTAssertNil(try line([], after: 60))
+        XCTAssertEqual(try line([], after: ChecksAsk.emptyLimit),
+                       "No check started. PR #52 (open) at aaaaaaa: no checks yet.")
+        XCTAssertNil(try line([], head: pushed), "a push since: its checks are to come")
+        let closed = try XCTUnwrap(PRDetect.pullRequestInfo(from: ["number": 52, "state": "CLOSED", "headRefOid": head]))
+        XCTAssertEqual(ask().line(closed, readAt: now + 5),
+                       "The pull request whose checks you waited for isn't open any more. PR #52 (closed) at aaaaaaa: no checks yet.")
+    }
+
+    /// One message for one failure: a round that went in while other checks
+    /// still ran told its agent; another that asked is still told, and so is
+    /// its own when the round didn't go in.
+    @MainActor
+    func testARoundOnAFailureEndsTheAskOfItsAgent() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let center = PRFollowUpCenter(trackedSince: now - 3600)
+        center.file.url = folder.appendingPathComponent("pr-follow-up.json")
+        let url = "https://github.com/acme/widgets/pull/52"
+        let asks = [ask(), ask("lead")]
+        func asksLeft(by typed: NiruxShellView.TypedMessage, of kind: PRFollowUp.Kind) -> [ChecksAsk]? {
+            let round = PRFollowUp.Round(kind: kind, head: head, typedAt: now, agent: "agent-1")
+            center.file.update { $0.pullRequests[url] = PRFollowUp.Entry(rounds: [round], asks: asks) }
+            center.noteTyped(typed, round: round, url: url, now: now)
+            return PRFollowUpStore.load(from: center.file.url).pullRequests[url]?.asks
+        }
+        XCTAssertEqual(asksLeft(by: .sent, of: .ci), [asks[1]])
+        XCTAssertEqual(asksLeft(by: .left, of: .ci), asks)
+        XCTAssertEqual(asksLeft(by: .sent, of: .conflict), asks)
+    }
+
     // MARK: - Which round
 
     /// A conflicting pull request runs no pull_request workflow: the merge

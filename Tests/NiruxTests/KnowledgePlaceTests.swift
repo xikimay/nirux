@@ -345,8 +345,10 @@ final class KnowledgePlaceTests: XCTestCase {
             XCTAssertEqual(loaded.state(of: fact.id).replacedBy, view.selectedCard?.id)
             XCTAssertEqual(loaded.bricks[fact.id]?.sentence, fact.sentence, "never edited")
             view.decisions?.undo()
-            harness.waitUntil("the first brick") { !view.isDeciding && store.load().bricks.count == 1 }
-            XCTAssertNil(store.load().state(of: fact.id).closedAt)
+            harness.waitUntil("the first brick") { view.bricks.map { $0.loaded.state(of: fact.id).closedAt == nil } == true }
+            let undone = store.load()
+            XCTAssertEqual(undone.bricks.count, 1)
+            XCTAssertNil(undone.state(of: fact.id).closedAt)
         }
     }
 

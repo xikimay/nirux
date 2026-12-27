@@ -15,6 +15,11 @@ struct AgentTurnFailure: Equatable, Sendable {
     var reachedUsageLimit = false
     /// See `AgentHookEvent.cutBySleep`.
     var cutBySleep = false
+    /// When Nirux heard that the user signed Claude in again since:
+    /// `continue` gets past it.
+    var signInHeardAt: TimeInterval?
+    /// Nirux doesn't send it on by itself, whatever cut it.
+    var leftToUser = false
     /// When Resume last typed `continue` (epoch seconds), and the
     /// keystroke time that left: a later keystroke is the user's.
     var resumeSentAt: TimeInterval?
@@ -29,6 +34,11 @@ struct AgentTurnFailure: Equatable, Sendable {
     var isRateLimit: Bool { kind == "rate_limit" }
 
     var isResumable: Bool { kind.map(Self.resumableKinds.contains) ?? true }
+
+    var isSignedOut: Bool { kind == "authentication_failed" }
+
+    /// Nirux may send it on once.
+    var waitsToGoOn: Bool { (cutBySleep || signInHeardAt != nil) && !leftToUser && resumeSentAt == nil }
 
     var reason: AgentAttentionReason { .apiError(kind: kind, detail: detail) }
 }

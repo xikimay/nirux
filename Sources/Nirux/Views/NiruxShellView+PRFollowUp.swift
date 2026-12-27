@@ -55,9 +55,13 @@ final class PRFollowUpCenter {
     /// counts (Claude gets it if someone presses Enter), but no turn of the
     /// agent is its, so it neither holds other tasks nor is judged.
     func noteTyped(_ typed: NiruxShellView.TypedMessage, round: PRFollowUp.Round, url: String, now: TimeInterval) {
-        guard typed != .sent else { return }
         file.update { store in
             store.update(url, now: now) { entry in
+                guard typed != .sent else {
+                    // One message for one failure.
+                    if round.kind == .ci { entry.asks.removeAll { $0.agentUUID == round.agent } }
+                    return
+                }
                 guard let last = entry.rounds.indices.last, entry.rounds[last].typedAt == round.typedAt else { return }
                 guard typed != .left else { return entry.cancelRound() }
                 entry.rounds[last].endedAt = entry.rounds[last].endedAt ?? now
@@ -65,6 +69,8 @@ final class PRFollowUpCenter {
             }
         }
     }
+
+    var asks: [ChecksAsk] { file.value.pullRequests.values.flatMap(\.asks) }
 
     /// Where a space's follow-up starts (`PRFollowUpStore.followedSince`),
     /// this launch kept as the first one of the follow-up if none was.
@@ -103,10 +109,14 @@ extension NiruxShellView {
     func followUpPullRequest(of workspace: WorkspaceState, snapshot given: ProcessSnapshot? = nil) {
         guard let pullRequest = workspace.prInfo, !pullRequest.url.isEmpty else { return }
         let center = prFollowUpCenter
+        tellAskers(snapshot: given)
         guard pullRequest.state == .open else {
-            if let entry = center.file.value.pullRequests[pullRequest.url] {
+            if let entry = center.file.value.pullRequests[pullRequest.url], entry.asks.isEmpty || !entry.rounds.isEmpty {
                 if keepsThread(workspace) { recordThread(TaskThread.followUpEvents(entry, url: pullRequest.url), of: workspace) }
-                center.file.update { $0.pullRequests[pullRequest.url] = nil }
+                // Its asks stay until their agents heard of it.
+                center.file.update { store in
+                    store.pullRequests[pullRequest.url] = entry.asks.isEmpty ? nil : PRFollowUp.Entry(asks: entry.asks, updatedAt: entry.updatedAt)
+                }
             }
             return
         }
@@ -179,7 +189,7 @@ extension NiruxShellView {
 
     /// The pull requests open in a workspace, followed or not: their entries
     /// outlive a quiet month.
-    private var openPullRequests: Set<String> {
+    var openPullRequests: Set<String> {
         Set(workspaces.compactMap { $0.isClosing || $0.prInfo?.state != .open ? nil : $0.prInfo?.url })
     }
 
@@ -361,14 +371,16 @@ extension NiruxShellView {
 
     /// The user's Address or Why Failed took that feedback, that failure:
     /// no round takes them, the setting on or not yet.
-    func noteFollowUpTakenByUser(in workspace: WorkspaceState, feedback: [String] = [], failure: Bool = false) {
+    func noteFollowUpTakenByUser(in workspace: WorkspaceState, feedback: [String] = [], failureBy agentUUID: String? = nil) {
         guard let pullRequest = workspace.prInfo, pullRequest.state == .open else { return }
         let signature = PRFollowUp.failureSignature(pullRequest)
         prFollowUpCenter.updateEntry(
             pullRequest.url, space: workspace.profileID, now: Date().timeIntervalSince1970, open: openPullRequests
         ) { entry in
             entry.handedFeedback += feedback.filter { !entry.handedFeedback.contains($0) }
-            if failure, !signature.isEmpty, !entry.userFailures.contains(signature) { entry.userFailures.append(signature) }
+            guard let agentUUID else { return }
+            entry.asks.removeAll { $0.agentUUID == agentUUID }
+            if !signature.isEmpty, !entry.userFailures.contains(signature) { entry.userFailures.append(signature) }
         }
     }
 

@@ -309,6 +309,9 @@ struct AgentStatusMachine {
     /// attention it raised, it lasts until the agent moves again: a new
     /// prompt or tool call, another turn's end, the session's end.
     private(set) var turnFailure: AgentTurnFailure?
+    /// When a prompt followed a turn that failed signed out: the end of its
+    /// turn says whether the user signed in.
+    private var signInTriedAt: TimeInterval?
     /// Antigravity's last word on its state (OSC 7501) and when it came,
     /// until another process comes to the front.
     private(set) var programStatus: ReportedStatus?
@@ -593,6 +596,7 @@ struct AgentStatusMachine {
         hookAgent = event.kind
         turnStartedAt = now
         hookTurnInFlight = true
+        if turnFailure?.isSignedOut == true || signInTriedAt != nil { signInTriedAt = now }
         turnFailure = nil
         if event.agentID == nil {
             settleQuietTurnEnd(isUserFocused: isUserFocused, outcome: &outcome)
@@ -763,6 +767,7 @@ struct AgentStatusMachine {
         closeDialogs { _ in true }
         lastAttentionReason = nil
         turnFailure = nil
+        signInTriedAt = nil
         midTurnExit = nil
         state = .idle
     }
@@ -1985,14 +1990,26 @@ struct AgentStatusMachine {
         turnFailure?.resumeSentAt = now
     }
 
+    mutating func leaveCutTurnToUser() {
+        turnFailure?.leftToUser = true
+    }
+
+    /// Its turn just ended well: since when the login is known to work again.
+    mutating func takeSignInProof() -> TimeInterval? {
+        defer { signInTriedAt = nil }
+        return signInTriedAt
+    }
+
+    mutating func noteSignedIn(at time: TimeInterval, heardAt: TimeInterval) {
+        // A turn begun before kept the login it began with.
+        guard let turnFailure, turnFailure.isSignedOut, (lastPromptAt ?? turnFailure.failedAt) < time else { return }
+        self.turnFailure?.signInHeardAt = heardAt
+    }
+
     /// Whether its cut turn may go on without the user: no Esc since its
     /// prompt, and the Mac slept (`sleptAt`) since the last one Nirux sent on.
     func mayGoOnAfterSleep(at sleptAt: TimeInterval) -> Bool {
         turnInterruptedAt <= lastPromptAt ?? 0 && goingOnKey.map { sleptAt > $0 } ?? true
-    }
-
-    mutating func leaveSleepCutToUser() {
-        turnFailure?.cutBySleep = false
     }
 
     mutating func noteResumeTyped(byItself: Bool = false) {
@@ -2040,6 +2057,7 @@ struct AgentStatusMachine {
         lastForegroundName = nil
         foregroundSince = nil
         turnFailure = nil
+        signInTriedAt = nil
         midTurnExit = nil
         longWaitAlerted = []
         silenceAlertedSince = nil

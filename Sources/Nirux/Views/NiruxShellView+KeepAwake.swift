@@ -48,7 +48,8 @@ extension NiruxShellView {
                 push: gitRefresh.recentPush(workspace)
             )
         }
-        keepAwake?.update(awaitingChecks: checksWatch.awaits(reads, now: Date().timeIntervalSince1970))
+        let now = Date().timeIntervalSince1970
+        keepAwake?.update(awaitingChecks: checksWatch.awaits(reads, now: now) || awaitsAskedChecks(at: now))
     }
 
     /// Longer than the heartbeat's 2 s, with slack for a busy main thread.
