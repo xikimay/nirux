@@ -81,6 +81,8 @@ final class ChecksAskFlowTests: XCTestCase {
             try hook(.sessionStart)
             try hook(.userPromptSubmit)
             XCTAssertFalse(try ask(Self.first), "a pull request no workspace shows")
+            let page = ["url": "https://github.com/acme/widgets", "head": Self.first, "branch": try XCTUnwrap(task.gitBranch)]
+            XCTAssertTrue(try harness.callLeadTool(CIStatusTool.name, page, from: task, agentUUID: agent).isError, "no pull request's")
             XCTAssertTrue(try ask(Self.first, branch: task.gitBranch))
             XCTAssertTrue(shell.awaitedWorkspaceIDs.contains(task.id), "read at the hot cadence")
             read(until: "the running check") { task.prInfo?.ciStatus == "PENDING" }
@@ -95,10 +97,20 @@ final class ChecksAskFlowTests: XCTestCase {
             XCTAssertFalse(shell.awaitedWorkspaceIDs.contains(task.id))
 
             // Its next push fails: told once, and no round takes the failure too.
+            // Until then its row and list_tasks say what it waits for.
             try hook(.userPromptSubmit)
             XCTAssertTrue(try ask(Self.second))
-            (answer.head, answer.conclusion) = (Self.second, "FAILURE")
             try hook(.stop)
+            harness.waitUntil("its row") {
+                shell.updateSidebar()
+                return shell.sidebar.lastInfos.first { $0.id == task.id }?.rowSummary.status.text == "Waits for its checks · #7"
+            }
+            let space = try XCTUnwrap(shell.workspaceStore.profiles.first { $0.id == task.profileID })
+            harness.waitUntil("its line in list_tasks") {
+                shell.taskListHead(task, in: space, parentTitle: nil, snapshot: harness.shownReading())
+                    .contains(" waits for the checks of #7 (Nirux tells it when they end)")
+            }
+            (answer.head, answer.conclusion) = (Self.second, "FAILURE")
             read(until: "the red line") {
                 claude.input.contains("The checks you waited for ended. PR #7 (open) at bbbbbbb: 1 failed. ci_status says why.")
             }

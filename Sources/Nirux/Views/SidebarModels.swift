@@ -494,6 +494,8 @@ struct WorkspaceInfo: Hashable {
     var kept: SidebarKeptFact?
     /// Its pull request's automatic follow-up, when the row says it.
     var followUp: SidebarFollowUp?
+    /// The pull request whose checks one of its agents waits for (`ChecksAsk`).
+    var awaitedChecks: Int?
     /// The Lead's messages it holds until other tasks' pull requests merge.
     var heldMessages: SidebarHeldMessages?
     var waitingTask: MergeWait.WaitingState?

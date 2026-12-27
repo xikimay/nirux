@@ -139,13 +139,17 @@ to do.
   runner, those a label's skipped run hides included, and the last one ended
   30 s before the read: GitHub lists a job that needs others only once those
   ended. The commit just pushed counts, not the head GitHub still shows; a
-  head that moved since is waited for in turn.
+  head that moved since is waited for in turn. A cancelled check, with none
+  failed, waits 3 minutes: a rerun or a new run often takes its place.
 - **Held,** on disk, until the agent can take it: its turn over and its prompt
   free, its task within its week budget, and no merge queue holding the pull
   request.
 - **One message for one failure:** a CI round goes once the failing workflow is
   over, as without an ask, and ends the ask of its agent, as does the user's
   Why Failed; no round goes on a failure its agent was told of.
+- **Shown:** its turn over, its row says "Waits for its checks · #39" and
+  `list_tasks` says the same, not that it is done. A failure already read
+  stays red.
 - Its pull request is read as one a merge wait follows, away from Nirux and
   on battery too; the Mac stays awake for it as for running checks; a
   relaunch resumes the agent as one a Mission message waits for.

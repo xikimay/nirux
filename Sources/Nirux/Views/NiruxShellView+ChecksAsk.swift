@@ -6,8 +6,8 @@ extension NiruxShellView {
     /// ci_status called with `wait` hands the wait over.
     func noteChecksAsk(_ request: LeadChannel.Request, answer: LeadAnswer) {
         let arguments = request.argumentObject
-        guard let url = LeadTools.string(arguments, "url"), let head = GitHub.objectID(arguments["head"]),
-              let caller = asker(request.workspaceID), !caller.startedOutsideNirux,
+        guard let url = LeadTools.string(arguments, "url"), CIFailure.pullRequest(url: url) != nil,
+              let head = GitHub.objectID(arguments["head"]), let caller = asker(request.workspaceID), !caller.startedOutsideNirux,
               let column = caller.columns.first(where: { $0.agentUUID == request.agentUUID })
         else { return answer("Nirux can't tell which agent asks, or about what.", true) }
         let snapshot = ProcessSnapshot()
@@ -58,11 +58,13 @@ extension NiruxShellView {
         }.map(\.id))
     }
 
-    /// Checks an agent asked about haven't ended yet, as far as a read says:
-    /// ended, they are read once more before it is told.
-    func awaitsAskedChecks(at now: TimeInterval) -> Bool {
-        prFollowUpCenter.file.value.pullRequests.contains { url, entry in
-            entry.asks.contains { !$0.isLate(at: now) && line(for: $0, readIn: reader(of: url)) == nil }
+    /// By agent, the number of the pull request whose checks it waits for,
+    /// until a read says they ended: they are read once more before it is told.
+    func awaitedChecks(at now: TimeInterval) -> [String: Int] {
+        prFollowUpCenter.file.value.pullRequests.reduce(into: [:]) { awaited, asked in
+            for ask in asked.value.asks where !ask.isLate(at: now) && line(for: ask, readIn: reader(of: asked.key)) == nil {
+                awaited[ask.agentUUID] = CIFailure.pullRequest(url: asked.key)?.number
+            }
         }
     }
 

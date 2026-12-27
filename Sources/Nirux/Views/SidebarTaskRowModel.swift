@@ -115,7 +115,7 @@ extension WorkspaceInfo {
     /// circles: it doesn't ask the user either), then a pull request's
     /// failure, then the user's step, then an agent to resume, then the
     /// blocker (grey: it doesn't ask the user), then a budget spent, then
-    /// messages it holds, then a finished turn, then the pull request, then
+    /// the checks an agent waits for, then messages it holds, then a finished turn, then the pull request, then
     /// the next step, then where the task stands, else the branch.
     var rowSummary: SidebarRowSummary { rowSummary(now: Date()) }
 
@@ -236,6 +236,7 @@ extension WorkspaceInfo {
             let mark = pullRequest.flatMap { $0.mark == .idle ? nil : $0.mark } ?? (isUnread ? .finished : .blocked)
             return row(mark, mark == .merged ? "Merged · over budget" : "Over budget", .neutral)
         }
+        if let awaitedChecks { return row(.checksRunning, "Waits for its checks · #\(awaitedChecks)", .neutral) }
         if let pullRequest, [.readyToMerge, .checksRunning].contains(pullRequest.mark) { return row(pullRequest.mark, pullRequest.status) }
         // Its question to another agent waits on the user, or on that agent;
         // a wake of its own that needs the user says so first.
