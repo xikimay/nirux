@@ -117,9 +117,10 @@ final class WorkspaceState {
     /// Nirux: the Lead's `list_tasks` says who started it. Kept across
     /// launches.
     let startedByAgent: Bool
-    /// Nil: a waiting task, a workspace that isn't one, or a task an older
-    /// build started. Kept across launches.
-    private(set) var taskStart: TaskStart?
+    /// Nil: a waiting task, a workspace not opened as a task (⌘T, a resumed
+    /// session, `nirux://new-workspace`, which doesn't say who asks), or a
+    /// task an older build started. Kept across launches.
+    var taskStart: TaskStart?
     /// Opened by the import list (`showConversationImport`): Nirux didn't
     /// make its checkout, so nothing removes it without the user's click.
     /// The Lead's close_task only closes it; neither the daily pass nor

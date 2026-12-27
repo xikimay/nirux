@@ -36,7 +36,7 @@ enum RecentStarts {
         }
         let more = recent.count > maxListed ? ["(and \(recent.count - maxListed) more)"] : []
         return (["Others started these in this space recently, and they are still open:"] + lines + more
-            + ["If one of them is the same work, only one should go on: tell \(listener), and stop the new one."])
+            + ["If one of them is the same work, only one should go on: tell \(listener), and stop the new one if you can."])
             .joined(separator: "\n")
     }
 }

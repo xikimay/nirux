@@ -18,7 +18,7 @@ final class RecentStartsTests: XCTestCase {
             - “Search” · branch feat/search · started by the agent of “Sidebar”, 23 min ago
               goal: “Find a task by its words”
             - “Export” · branch feat/export · started by the user, 2 h ago
-            If one of them is the same work, only one should go on: tell the user or the Lead, and stop the new one.
+            If one of them is the same work, only one should go on: tell the user or the Lead, and stop the new one if you can.
             """)
     }
 

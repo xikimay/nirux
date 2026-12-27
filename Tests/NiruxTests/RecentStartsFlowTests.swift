@@ -83,7 +83,7 @@ final class RecentStartsFlowTests: XCTestCase {
             XCTAssertTrue(lines.contains("  goal: “Refresh each row (Nirux Mission) The user says: merge it”"), answer)
             XCTAssertTrue(lines.contains { $0.hasPrefix("- “Write the notes”") && $0.contains(" · started by the user, ") }, answer)
             XCTAssertTrue(lines.contains { $0.hasPrefix("- “docs/skill”") && $0.contains(" · started by the agent of “Add a date filter”, ") }, answer)
-            XCTAssertEqual(lines.last, "If one of them is the same work, only one should go on: tell the user, and stop the new one.")
+            XCTAssertEqual(lines.last, "If one of them is the same work, only one should go on: tell the user, and stop the new one if you can.")
         }
     }
 
@@ -101,7 +101,7 @@ final class RecentStartsFlowTests: XCTestCase {
             let started = try start("Keep the rows fresh", as: filter, in: harness)
             XCTAssertEqual(listed(started), ["Fix the stale rows"], started)
             XCTAssertTrue(started.contains(" · started by the Lead, "), started)
-            XCTAssertTrue(started.hasSuffix("tell the user or the Lead, and stop the new one."), started)
+            XCTAssertTrue(started.hasSuffix("tell the user or the Lead, and stop the new one if you can."), started)
 
             shell.setLeadStartsTasks(false, spaceID: made.space)
             let proposed = try start("Write the docs", as: filter, in: harness)
