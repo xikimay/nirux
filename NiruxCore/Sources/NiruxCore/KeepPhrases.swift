@@ -29,10 +29,10 @@ enum KeepPhrases {
         }
     }
 
-    /// Whether `text` says that something changed, or isn't so.
-    static func denies(_ text: String) -> Bool {
+    /// How many times `text` says that something changed, or isn't so.
+    static func denials(in text: String) -> Int {
         let text = folded(text)
-        return (changing + denying).contains { !matches(of: $0, in: text).isEmpty }
+        return (changing + denying).map { matches(of: $0, in: text).count }.reduce(0, +)
     }
 
     static func folded(_ text: String) -> String {

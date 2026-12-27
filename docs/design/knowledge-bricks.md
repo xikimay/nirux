@@ -118,7 +118,8 @@ user said it. The PreInvocation hook before a model call tells each
 conversation the user types in how, once: a new one, one resumed, one begun
 outside Nirux (measured on 1.6.4, which names a subagent's root
 conversation). The command names its conversation: after a `/resume`, nothing
-tells the column which one runs until the turn ends. Its transcript tells a
+tells the column which one runs until the turn ends; and the program, since a
+terminal has `NIRUX_CLI_PATH` only where it carries Missions. Its transcript tells a
 step the user typed (`USER_EXPLICIT`) from one a hook injected.
 
 - One fact stands per subject of the space: another is refused with the
@@ -147,7 +148,8 @@ the space serves bricks about files too, they leave those 1,000 bytes. When
 some don't fit, the agent is told how many, for `memory_search` to find, and
 Knowledge says which don't. Each line gives the brick's id, its sentence and
 its proof ("the user, 2026-12-04"). A conversation that got a fact before it
-changed, even twice since, is told which one the new one replaces.
+changed, even twice since, is told which one the new one replaces: first,
+and past the 3,000 bytes if need be, as it would go on with the old one.
 
 - **Claude Code**: the SessionStart hook returns the facts as
   `additionalContext`, a subagent's SubagentStart too (its own conversation
@@ -161,7 +163,8 @@ changed, even twice since, is told which one the new one replaces.
   about its file aside for the next one. Both hooks are guarded, so a model
   call doesn't start Nirux for nothing: on the space serving bricks and, for
   PreInvocation, on a conversation without a record yet (to tell it how to
-  keep a fact) or a phone's message waiting.
+  keep a fact; a headless one leaves none, as the user may go on with it) or
+  a phone's message waiting.
 - **Codex** opens files through its shell, where Nirux doesn't see them. It
   gets, at a new thread's start, the facts then the bricks about the files
   its branch already changes, after the brief in its
@@ -189,13 +192,16 @@ tasks it reached and in how many a correction followed.
 
 A line of a prompt says a fact again (`KnowledgeRepeat`) when it holds every
 word of it with a digit, and two thirds of those with its words of four
-letters and more, and denies nothing ("no longer", "ne… pas", "wrong"). A
-prompt that corrects ("No, …") must hold all of them: the word that misses
-may be the one that changed. In other words, it isn't seen. Claude's and
-agy's prompt hooks tell what the user typed; Codex's `notify` tells it at the
-end of a turn. What an agent writes counts for nothing, here or as a
-correction: a subagent's prompt, a headless run's (`claude -p`, `agy -p`,
-`codex exec`).
+letters and more, and denies ("no longer", "ne… pas", "wrong") as many times
+as the fact itself does. A prompt that corrects ("No, …") must hold all of
+them: the word that misses may be the one that changed. In other words, it
+isn't seen. A correction of a fact of the space, which every session holds,
+names its subject with half of those words: "No, run the tests first" says
+nothing of a fact about the tests. Claude's and agy's prompt hooks tell what
+the user typed; Codex's `notify` tells it at the end of a turn. What an
+agent writes counts for nothing, here or as a correction: a subagent's
+prompt, a headless run's (`claude -p`, `agy -p`, `codex exec`), what a Lead
+or a task tells another (the Missions' ledger holds it).
 
 Under the piles, Knowledge gives the last 30 days (`KnowledgeTally`), to
 judge the whole by: how many tasks got a brick, and how often a fact kept
@@ -220,6 +226,7 @@ read it, and goes 7 days after the last.
   when it starts anew, is compacted or, for Claude, resumed. An agy
   conversation gets it before its next model call; but no hook says that agy
   compacted one, so nothing is given to it again.
+- A conversation that holds a fact isn't told that the user retired it.
 
 ## Links
 
@@ -283,7 +290,7 @@ field has the keyboard. "Still True" gives a brick on hold back to agents;
 "Retire Brick" closes one, and what rests on it goes on hold. Each decision
 offers Undo, and ⌘Z in the place takes back the last ones
 (`KnowledgeStore.Loaded.undoing`): what it changed goes back as it was, a
-check that held meanwhile kept. A brick it reopens has its proofs checked
+check that held meanwhile kept; a proposal waits again. A brick it reopens has its proofs checked
 again. Nothing is undone once what it changed moved on, or once another brick
 rests on one it added.
 

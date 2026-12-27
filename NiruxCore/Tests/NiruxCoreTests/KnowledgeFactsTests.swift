@@ -100,6 +100,23 @@ struct KnowledgeFactsTests {
         #expect(ServedKnowledge.compile(loaded, now: 5, macOS: 27).bricks.map { [$0.id] + ($0.replaces ?? []) } == [chain])
     }
 
+    /// Its share of the budget used, or all of it: the one it holds no
+    /// longer stands.
+    @Test func aFactThatChangedReachesASessionFullOfFacts() throws {
+        let many = (0..<20).map { Self.fact("b-\($0)", String(repeating: "word ", count: 50)) }
+        let space = try Space([Self.filters] + many.prefix(1) + [Self.views])
+        _ = space.agy()
+        try space.base.store.writeServed(ServedKnowledge(bricks: [Self.filters] + many + [Self.views]))
+        _ = space.agy(1)
+        var newer = Self.fact("b-newer", "Les filtres de l'atelier sont des K140/20 B9.", subject: "filtres")
+        newer.replaces = ["b-filters"]
+        try space.base.store.writeServed(ServedKnowledge(bricks: many + [Self.views, newer]))
+        let told = space.agy(2)
+        #expect(told.uses == ["got b-newer"])
+        #expect(told.texts.first?.contains("B9. (proof: the user, 2026-12-04) It replaces [b-filters].") == true)
+        #expect(space.agy(3).texts.isEmpty)
+    }
+
     /// Its own conversation holds none of them; its task is counted once.
     @Test func aSubagentGetsThemToo() throws {
         let space = try Space()
@@ -143,6 +160,10 @@ struct KnowledgeFactsTests {
         let records = try FileManager.default.contentsOfDirectory(atPath: space.base.store.sessionsFolder.path)
         #expect(Set(records) == [KnowledgeSession.agyName(user), KnowledgeSession.agyName(subagent)])
         #expect(space.claude("SessionStart", ["source": "startup"]).texts.isEmpty)
+        // A headless one, which the user may go on with: the hook runs again.
+        let headless = UUID().uuidString.lowercased()
+        #expect(space.agy(conversation: headless).texts.isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: space.base.store.sessionsFolder.path).count == 2)
     }
 
     @Test func oneAgentsMayNoLongerGetIsNotGiven() throws {
@@ -155,22 +176,26 @@ struct KnowledgeFactsTests {
     @Test func theyFillWhatIsLeftOfTheBudget() {
         var random = SeededRandom(state: 7)
         for _ in 0..<300 {
-            let facts = (0..<Int.random(in: 1...20, using: &random)).map { number in
+            var facts = (0..<Int.random(in: 1...20, using: &random)).map { number in
                 Self.fact("b-\(number)", String(repeating: "é", count: Int.random(in: 10...300, using: &random)))
             }
             var session = KnowledgeSession()
+            session.delivered["b-before"] = 1
+            let changed = Bool.random(using: &random) ? facts.indices.randomElement(using: &random) : nil
+            if let changed { facts[changed].replaces = ["b-before"] }
             session.bytes = Int.random(in: 0...KnowledgeDelivery.budget, using: &random)
             let before = session.bytes
             let files = Bool.random(using: &random) ? [Self.views] : []
             let room = min(KnowledgeDelivery.budget - before, KnowledgeDelivery.budget - (files.isEmpty ? 0 : KnowledgeDelivery.filesShare))
             guard let (text, ids) = KnowledgeDelivery.giveFacts(of: ServedKnowledge(bricks: facts + files), to: &session, now: 5, macOS: 27) else {
-                #expect(session == { var same = KnowledgeSession(); same.bytes = before; return same }())
+                #expect(changed == nil && session.bytes == before && session.delivered.count == 1)
                 continue
             }
-            #expect(session.bytes == before + text.utf8.count && text.utf8.count <= room)
-            #expect(Set(session.delivered.keys) == Set(ids) && ids.count == Set(ids).count)
+            let first = changed.map { [facts[$0].id] } ?? []
+            #expect(session.bytes == before + text.utf8.count && (text.utf8.count <= room || ids == first))
+            #expect(Set(session.delivered.keys) == Set(ids + ["b-before"]) && ids.count == Set(ids).count)
             let left = facts.filter { !ids.contains($0.id) }
-            #expect(ids == facts.reversed().map(\.id).filter(ids.contains), "the newest first")
+            #expect(ids == first + facts.reversed().map(\.id).filter { ids.contains($0) && !first.contains($0) }, "then the newest first")
             #expect(text.hasSuffix(KnowledgeDelivery.leftOut(left.count)) == !left.isEmpty)
             for fact in left { #expect(text.utf8.count + fact.line.utf8.count + 3 > room, "it had room") }
         }
@@ -207,14 +232,36 @@ struct KnowledgeFactsTests {
         #expect(reply("Non, je te l'ai dit : les filtres de l'atelier sont des K120/30 B7.") == ["repeated b-filters"], "forgotten, not wrong")
         #expect(reply("Non, les filtres de l'atelier sont des K120/30 B9") == ["corrected b-filters"])
         #expect(reply("No, the workshop opens at 8 on Tuesdays") == ["corrected b-opening"], "one word changed")
+        #expect(reply("No, the workshop opens at 8 on Sundays").isEmpty, "once per conversation")
         for (session, wrong) in ["Les filtres de l'atelier sont des K120/30 B7 : c'est une erreur", "Les filtres sont des K120/30 B7 is incorrect"].enumerated() {
             _ = space.claude("SessionStart", session: "w\(session)", ["source": "startup"])
             #expect(space.claude("UserPromptSubmit", session: "w\(session)", ["prompt": wrong]).uses == ["corrected b-filters"], "\(wrong)")
         }
         #expect(space.agy(said: "The workshop opens at 8 on Mondays").uses == ["got b-opening", "got b-filters", "repeated b-opening"])
+        #expect(space.agy(1, said: "The workshop opens at 8 on Mondays").uses.isEmpty, "a later model call of the same turn")
         let subagent = space.answer(.agy, ["hookEventName": "PreInvocation", "conversationId": "c3", "rootConversationId": "c1", "invocationNum": 0,
                                            "lastUserInput": "Check it: the workshop opens at 8 on Mondays"])
         #expect(subagent.uses == ["got b-opening", "got b-filters"], "its agent wrote that")
+    }
+
+    /// "Never", "not" or "wrong" in the fact itself deny nothing of it.
+    @Test func aFactThatForbidsIsSaidAgainInItsOwnWords() throws {
+        let space = try Space([
+            Self.fact("b-friday", "Never push to main on Fridays.", subject: "main"),
+            Self.fact("b-tests", "The tests run with the workshop's own settings.", subject: "tests")
+        ])
+        var number = 0
+        func reply(_ text: String) -> [String] {
+            number += 1
+            _ = space.claude("SessionStart", session: "s\(number)", ["source": "startup"])
+            return space.claude("UserPromptSubmit", session: "s\(number)", ["prompt": text]).uses
+        }
+        #expect(reply("Never push to main on Fridays!") == ["repeated b-friday"])
+        #expect(reply("No, I told you: never push to main on Fridays.") == ["repeated b-friday"])
+        #expect(reply("No, push to main on Fridays.") == ["corrected b-friday"])
+        #expect(reply("Push to main on Fridays.").isEmpty)
+        #expect(reply("No, run the tests first").isEmpty, "of the same subject, no word on the fact")
+        #expect(reply("No, the tests don't run with the settings") == ["corrected b-tests"])
     }
 
     @Test func codexSaysWhatTheUserSaidAtItsTurnsEnd() throws {

@@ -55,6 +55,14 @@ public struct ServedKnowledge: Codable, Equatable, Sendable {
 
         /// What an agent reads of it: one line, with the id it names it by.
         public var line: String { "- [\(id)] \(sentence) (proof: \(proof))" }
+
+        /// The words that tell it: its `values`, which hold a digit, and those
+        /// of four letters and more.
+        var telling: (values: Set<String>, all: Set<String>) {
+            let words = Set(KnowledgeCorrection.words(of: sentence))
+            let values = words.filter { $0.contains(where: \.isNumber) }
+            return (values, values.union(words.filter { $0.count > 3 }))
+        }
     }
 
     /// The open bricks of `loaded`, oldest first.
@@ -107,20 +115,22 @@ public enum KnowledgeDelivery {
 
     /// Gives `session` the facts of the space it hasn't had, the newest
     /// first, while they fit what is left of the budget and of their share
-    /// of it; nil for none.
+    /// of it; nil for none. One that replaces a fact it holds comes first,
+    /// room or not: the session would go on with what no longer stands.
     public static func giveFacts(
         of served: ServedKnowledge, to session: inout KnowledgeSession, now: TimeInterval, macOS: Int
     ) -> (text: String, ids: [String])? {
         let due = served.bricks.filter { $0.isOfSpace && $0.isServed(now: now, macOS: macOS) && session.delivered[$0.id] == nil }
+        var given: [(id: String, line: String)] = due.reversed().compactMap { brick in
+            brick.replaces?.first { session.delivered[$0] != nil }.map { (brick.id, brick.line + " It replaces [\($0)].") }
+        }
         let share = served.bricks.allSatisfy(\.isOfSpace) ? budget : budget - filesShare
         var room = min(budget - session.bytes, share - (session.factBytes ?? 0)) - cost(factsHeader) - cost(leftOut(due.count)) - 1
-        var given: [(id: String, line: String)] = []
-        for brick in due.reversed() {
-            let changed = brick.replaces?.first { session.delivered[$0] != nil }.map { " It replaces [\($0)]." } ?? ""
-            let line = brick.line + changed
-            guard cost(line) + 1 <= room else { continue }
-            room -= cost(line) + 1
-            given.append((brick.id, line))
+        for line in given.map(\.line) { room -= cost(line) + 1 }
+        for brick in due.reversed() where !given.contains(where: { $0.id == brick.id }) {
+            guard cost(brick.line) + 1 <= room else { continue }
+            room -= cost(brick.line) + 1
+            given.append((brick.id, brick.line))
         }
         guard !given.isEmpty else { return nil }
         let text = ([factsHeader] + given.map(\.line) + (given.count < due.count ? [leftOut(due.count - given.count)] : [])).joined(separator: "\n")
@@ -482,14 +492,20 @@ public enum KnowledgeCorrection {
     static let noes: Set<String> = ["no", "non", "nope", "nah"]
 
     /// The bricks whose subject a sentence of `prompt` that corrects names,
-    /// whole words, in any case and accent. Conservative by design: a missed
+    /// whole words, in any case and accent, with half of what tells a fact of
+    /// the space: every session holds those, and "No, run the tests first"
+    /// corrects nothing about the tests. Conservative by design: a missed
     /// correction costs less than knowledge taken away by a misread
     /// instruction.
     public static func named(in prompt: String, among bricks: [ServedKnowledge.Brick]) -> [String] {
-        let correcting = sentences(correctingIn: prompt)
+        let correcting = sentences(correctingIn: prompt).map { (text: $0, words: Set($0.split(separator: " ").map(String.init))) }
+        guard !correcting.isEmpty else { return [] }
         return bricks.filter { brick in
             let subject = folded(brick.subject).trimmingCharacters(in: .whitespaces)
-            return subject.count > 2 && correcting.contains { $0.contains(" \(subject) ") }
+            let telling = brick.isOfSpace ? brick.telling.all : []
+            return subject.count > 2 && correcting.contains {
+                $0.text.contains(" \(subject) ") && 2 * $0.words.intersection(telling).count >= telling.count
+            }
         }.map(\.id)
     }
 
@@ -524,25 +540,25 @@ public enum KnowledgeCorrection {
 // MARK: - Facts said again
 
 public enum KnowledgeRepeat {
-    /// The space's facts a line of `prompt` says again, denying nothing: all
-    /// the words of one that hold a digit, and two thirds of those with the
-    /// ones of four letters and more; every one in a prompt that corrects
-    /// ("No, …"), where the word that misses may be the one that changed.
-    /// One told in other words isn't seen.
+    /// The space's facts a line of `prompt` says again, denying no more than
+    /// they do: all the words of one that hold a digit, and two thirds of
+    /// those that tell it; every one in a prompt that corrects ("No, …"),
+    /// where the word that misses may be the one that changed. One told in
+    /// other words isn't seen.
     public static func named(in prompt: String, among bricks: [ServedKnowledge.Brick]) -> [String] {
         let corrects = !KnowledgeCorrection.sentences(correctingIn: prompt).isEmpty
-        let facts = bricks.filter(\.isOfSpace).map { brick in
-            let words = Set(KnowledgeCorrection.words(of: brick.sentence))
-            let values = words.filter { $0.contains(where: \.isNumber) }
-            return (id: brick.id, values: values, telling: values.union(words.filter { $0.count > 3 }))
-        }
         let lines = prompt.components(separatedBy: .newlines).map { (text: $0, words: Set(KnowledgeCorrection.words(of: $0))) }
-        return facts.filter { fact in
-            fact.telling.count > 1 && lines.contains { line in
-                let missing = fact.telling.subtracting(line.words)
-                return missing.isDisjoint(with: fact.values) && (corrects ? missing.isEmpty : 3 * missing.count <= fact.telling.count)
-                    && line.words.isDisjoint(with: KnowledgeCorrection.cues) && !KeepPhrases.denies(line.text)
+        return bricks.filter { brick in
+            let telling = brick.telling
+            return brick.isOfSpace && telling.all.count > 1 && lines.contains { line in
+                let missing = telling.all.subtracting(line.words)
+                return missing.isDisjoint(with: telling.values) && (corrects ? missing.isEmpty : 3 * missing.count <= telling.all.count)
+                    && denials(line.text) == denials(brick.sentence)
             }
         }.map(\.id)
+    }
+
+    private static func denials(_ text: String) -> Int {
+        KeepPhrases.denials(in: text) + KnowledgeCorrection.words(of: text).count(where: KnowledgeCorrection.cues.contains)
     }
 }

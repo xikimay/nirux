@@ -370,6 +370,12 @@ struct KnowledgeBrickTests {
         var retired = waiting
         _ = retired.validate(fact.id, now: 8)
         #expect(retired.refusal(of: reworded, now: 9, macOS: 27, for: .request, askedAt: 5) == nil)
+        let waitsAgain = retired.undoing(KnowledgeChange(from: waiting, to: retired))
+        #expect(waitsAgain?.refusal(of: reworded, now: 9, macOS: 27, for: .request, askedAt: 5) == nil && waitsAgain?.pending.count == 1)
+        var kept = waiting
+        kept.keep(fact, now: 8, askedAt: 7)
+        let takenBack = kept.undoing(KnowledgeChange(from: waiting, to: kept))
+        #expect(takenBack?.refusal(of: reworded, now: 9, macOS: 27, for: .request, askedAt: 7) == .takenBack, "another message, which kept it")
         _ = retired.close(fact.id, because: "Retired by you.", now: 9)
         for loaded in [dismissed, retired] {
             for step in [KnowledgeStore.Loaded.Step.keeping, .request, .proposal] {

@@ -40,7 +40,10 @@ enum SpaceKnowledge {
         let answer = KnowledgeHook.answer(
             agent: agent, payload: payload, store: store, task: environment["NIRUX_WORKSPACE_ID"], now: now, macOS: macOS,
             howToKeep: isHeadless ? nil : (payload["conversationId"] as? String).map(KeepFactCLI.instructions),
-            typedByNirux: { isHeadless || isTypedByNirux($0) }
+            typedByNirux: { prompt in
+                isHeadless || isTypedByNirux(prompt)
+                    || isTold(prompt, in: environment["NIRUX_WORKSPACE_ID"], missionsURL: MissionStore.fileURL(in: stateDirectory))
+            }
         )
         guard !answer.uses.isEmpty else { return answer.output }
         // Codex reports the turns of its subagents and of `codex exec` too.
@@ -60,6 +63,17 @@ enum SpaceKnowledge {
     static func isTypedByNirux(_ prompt: String) -> Bool {
         prompt.hasPrefix("[Nirux") || prompt.hasPrefix("CI failed on PR #") || prompt.hasPrefix("/receiving-code-review ")
             || prompt.range(of: #"^PR #\d+ conflicts with "#, options: .regularExpression) != nil
+    }
+
+    /// Whether an agent told `prompt` to the task (MissionPromptText types
+    /// it with no mark of its own).
+    private static func isTold(_ prompt: String, in workspaceID: String?, missionsURL: URL) -> Bool {
+        var ledger = MissionLedgerReader(url: missionsURL)
+        ledger.refresh()
+        func words(_ text: String) -> [Substring] { text.split(whereSeparator: \.isWhitespace) }
+        return ledger.missions.filter { $0.childWorkspaceID == workspaceID }.flatMap(\.events).contains { event in
+            event.kind == .instruction && TypedPromptSanitizer.sanitize(event.message).map(words) == words(prompt)
+        }
     }
 
     // MARK: Reading a repository

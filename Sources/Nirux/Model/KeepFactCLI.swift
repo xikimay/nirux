@@ -21,9 +21,11 @@ enum KeepFactCLI {
         return result.isError ? 1 : 0
     }
 
-    static func command(for conversation: String) -> String {
+    /// Names the program: a terminal has NIRUX_CLI_PATH only where it carries
+    /// Missions.
+    static func command(for conversation: String, executablePath: String = AgentHookInstaller.defaultExecutablePath) -> String {
         """
-        "$NIRUX_CLI_PATH" \(argument) \(conversation) <<'END'
+        \(executablePath.shellQuoted) \(argument) \(conversation) <<'END'
         {"fact": "…", "subject": "…", "request": "…"}
         END
         """

@@ -59,11 +59,12 @@ final class LeadChannelTests: XCTestCase {
         func start(_ json: String) throws -> (process: Process, output: Pipe) {
             let (process, output) = (Process(), Pipe())
             process.executableURL = URL(fileURLWithPath: "/bin/sh")
-            let example = try XCTUnwrap(KeepFactCLI.command(for: conversation).split(separator: "\n").first { $0.hasPrefix("{") })
-            process.arguments = ["-c", KeepFactCLI.command(for: conversation).replacingOccurrences(of: example, with: json)]
+            let command = KeepFactCLI.command(for: conversation, executablePath: try niruxExecutable())
+            let example = try XCTUnwrap(command.split(separator: "\n").first { $0.hasPrefix("{") })
+            process.arguments = ["-c", command.replacingOccurrences(of: example, with: json)]
             process.environment = [
-                "NIRUX_CLI_PATH": try niruxExecutable(), "NIRUX_STATE_DIR": stateDirectory.path, "NIRUX_WORKSPACE_ID": "w1", "NIRUX_AGENT_UUID": "a1",
-                "HOME": stateDirectory.path, "PATH": "/usr/bin:/bin"
+                "NIRUX_STATE_DIR": stateDirectory.path, "NIRUX_WORKSPACE_ID": "w1", "NIRUX_AGENT_UUID": "a1", "HOME": stateDirectory.path,
+                "PATH": "/usr/bin:/bin"
             ]
             (process.standardOutput, process.standardError) = (output, FileHandle.nullDevice)
             try process.run()

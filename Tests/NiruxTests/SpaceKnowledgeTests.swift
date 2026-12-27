@@ -433,7 +433,8 @@ final class SpaceKnowledgeTests: XCTestCase {
             ], from: ["claude", "--agy"], under: launcher)
             return (answer?["injectSteps"] as? [[String: Any]] ?? []).compactMap { ($0["systemMessage"] as? [String: Any])?["systemMessage"] as? String }
         }
-        XCTAssertEqual(try given(user), [KeepFactCLI.instructions(for: user)], "in a space that holds no fact yet too")
+        let told = try given(user)
+        XCTAssertTrue(told.count == 1 && told[0].contains("/Nirux' --keep-fact \(user) <<'END'\n"), "in a space that holds no fact yet too: \(told)")
         XCTAssertEqual(try given(subagent), [])
         let fact = try kept()
         recheck(at: Date().timeIntervalSince1970)
@@ -457,6 +458,25 @@ final class SpaceKnowledgeTests: XCTestCase {
             ))
             let uses = KnowledgeUse.load(in: store)
             XCTAssertTrue(uses.map(\.kind) == kinds && uses.allSatisfy { $0.brick == fact }, entry)
+        }
+    }
+
+    /// Nirux types a parent agent's words with no mark of its own.
+    func testWhatAnAgentTellsATaskIsNotTheUsers() throws {
+        let fact = try kept()
+        recheck(at: Date().timeIntervalSince1970)
+        let told = MissionEvent(
+            id: "e", missionID: "m", childWorkspaceID: "w1", childAgentUUID: "uuid-1", kind: .instruction,
+            message: "Order them:\r\nthe filters are K120/30 B7 ", timestamp: 1
+        )
+        let mission = Mission(
+            id: "m", parentWorkspaceID: "lead", parentAgentUUID: "l", childWorkspaceID: "w1", childAgentUUID: "uuid-1", childAgentKind: "claude",
+            branch: "b", status: .active, createdAt: 0, updatedAt: 0, events: [told]
+        )
+        try JSONEncoder().encode([mission]).write(to: MissionStore.fileURL(in: state))
+        for (prompt, bricks) in [("Order them:\nthe filters are K120/30 B7", []), ("The filters are K120/30 B7", [fact])] {
+            _ = try receive(["hook_event_name": "UserPromptSubmit", "session_id": "s1", "prompt": prompt, "cwd": repo.path])
+            XCTAssertEqual(KnowledgeUse.load(in: store).map(\.brick), bricks, prompt)
         }
     }
 

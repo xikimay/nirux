@@ -147,7 +147,6 @@ public enum KnowledgeHook {
         howToKeep: String? = nil, typedByNirux: (String) -> Bool = { $0.hasPrefix("[Nirux") }
     ) -> Answer {
         let event = (payload["hook_event_name"] ?? payload["hookEventName"] ?? payload["type"]) as? String
-        func isTypedByUser(_ prompt: String) -> Bool { !typedByNirux(prompt.trimmingCharacters(in: .whitespacesAndNewlines)) }
         // A compacted conversation lost what it got: it may get it again.
         if agent == .claude, event == "SessionStart", payload["source"] as? String == "compact", let session = payload["session_id"] as? String {
             let url = KnowledgeSession.url(in: store.sessionsFolder, agent: agent.rawValue, session: session, subagent: nil)
@@ -176,12 +175,14 @@ public enum KnowledgeHook {
         func uses(_ ids: [String], _ kind: KnowledgeUse.Kind) -> [KnowledgeUse] {
             ids.map { KnowledgeUse(time: now, brick: $0, kind: kind, task: task, agent: agent.rawValue) }
         }
-        /// What a prompt of the user's says of the bricks.
-        func said(_ prompt: String, session url: URL) -> [KnowledgeUse] {
-            // "No, I told you: it is B7" says it again.
+        /// What `prompt` says of the bricks, when the user wrote it; of what
+        /// it corrects, those the session of `record` got.
+        func said(_ prompt: String, record: URL?) -> [KnowledgeUse] {
             let again = KnowledgeRepeat.named(in: prompt, among: served.bricks)
-            let others = ServedKnowledge(bricks: served.bricks.filter { !again.contains($0.id) })
-            return uses(corrections(prompt, served: others, session: url), .corrected) + uses(again, .repeated)
+            // "No, I told you: it is B7" says it again.
+            let wrong = record == nil ? [] : KnowledgeCorrection.named(in: prompt, among: served.bricks.filter { !again.contains($0.id) })
+            guard !again.isEmpty || !wrong.isEmpty, !typedByNirux(prompt.trimmingCharacters(in: .whitespacesAndNewlines)) else { return [] }
+            return uses(record.map { corrected(wrong, session: $0) } ?? [], .corrected) + uses(again, .repeated)
         }
         switch (agent, event) {
         case (.claude, "SessionStart"), (.claude, "SubagentStart"):
@@ -213,13 +214,11 @@ public enum KnowledgeHook {
             return Answer(output: claudeContext(text, at: event), uses: uses(picked.map(\.id), .got))
         case (.claude, "UserPromptSubmit"):
             guard let session = payload["session_id"] as? String, payload["source"] as? String != "poll_event",
-                  let prompt = payload["prompt"] as? String, isTypedByUser(prompt)
+                  let prompt = payload["prompt"] as? String
             else { return Answer() }
-            let url = KnowledgeSession.url(in: store.sessionsFolder, agent: agent.rawValue, session: session, subagent: nil)
-            return Answer(uses: said(prompt, session: url))
+            return Answer(uses: said(prompt, record: KnowledgeSession.url(in: store.sessionsFolder, agent: agent.rawValue, session: session, subagent: nil)))
         case (.codex, _):
-            guard let prompt = (payload["input-messages"] as? [String])?.last, isTypedByUser(prompt) else { return Answer() }
-            return Answer(uses: uses(KnowledgeRepeat.named(in: prompt, among: served.bricks), .repeated))
+            return Answer(uses: (payload["input-messages"] as? [String])?.last.map { said($0, record: nil) } ?? [])
         case (.agy, "PostToolUse"):
             guard let session = payload["conversationId"] as? String, let call = payload["toolCall"] as? [String: Any],
                   (payload["error"] as? String ?? "").isEmpty,
@@ -243,10 +242,10 @@ public enum KnowledgeHook {
             let url = KnowledgeSession.url(in: store.sessionsFolder, agent: agent.rawValue, session: session, subagent: nil)
             // A subagent's prompt is written by the agent that started it.
             let isUsers = payload["rootConversationId"] as? String ?? session == session
-            var heard: [KnowledgeUse] = []
-            if isUsers, payload["invocationNum"] as? Int == 0, let prompt = payload["lastUserInput"] as? String, isTypedByUser(prompt) {
-                heard = said(prompt, session: url)
-            }
+            // The user may go on with a headless one: no record, so that it is told then.
+            guard !served.bricks.isEmpty || howToKeep != nil else { return Answer() }
+            let prompt = isUsers && payload["invocationNum"] as? Int == 0 ? payload["lastUserInput"] as? String : nil
+            let heard = prompt.map { said($0, record: url) } ?? []
             // Leaves a record in any case: without one, the hook starts again.
             let given = KnowledgeSession.update(url) { session -> [(text: String, ids: [String])] in
                 let told = isUsers && session.isTold != true ? howToKeep.map { (text: $0, ids: [String]()) } : nil
@@ -266,14 +265,14 @@ public enum KnowledgeHook {
         }
     }
 
-    /// The bricks the session got and no correction followed yet whose
-    /// subject `prompt` names, recorded as corrected.
-    private static func corrections(_ prompt: String, served: ServedKnowledge, session url: URL) -> [String] {
-        KnowledgeSession.update(url) { session -> [String] in
-            let got = served.bricks.filter { session.delivered[$0.id] != nil && !session.corrected.contains($0.id) }
-            let named = KnowledgeCorrection.named(in: prompt, among: got)
-            session.corrected += named
-            return named
+    /// Those of `bricks` the session got and no correction followed yet,
+    /// recorded as corrected.
+    private static func corrected(_ bricks: [String], session url: URL) -> [String] {
+        guard !bricks.isEmpty else { return [] }
+        return KnowledgeSession.update(url) { session -> [String] in
+            let new = bricks.filter { session.delivered[$0] != nil && !session.corrected.contains($0) }
+            session.corrected += new
+            return new
         } ?? []
     }
 
