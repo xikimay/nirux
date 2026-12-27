@@ -579,6 +579,9 @@ extension NiruxShellView {
             return "\(failed.name) \(failure)"
         }
         if let working = agents.first(where: { $0.status == AgentStatus.working }) { return "\(working.name) working" }
+        if let waiting = agents.first(where: { $0.awaitedChecks != nil }), let number = waiting.awaitedChecks {
+            return "\(waiting.name) waits for the checks of #\(number) (Nirux tells it when they end)"
+        }
         if let quiet = agents.first(where: \.isQuiet) { return "\(quiet.name) is quiet (it may be waiting on you in its terminal)" }
         return "\(first.name) idle"
     }
@@ -606,6 +609,8 @@ extension NiruxShellView {
         var isQuiet = false
         /// Since when it reads so (see `clock`), where Nirux knows.
         var since: TimeInterval?
+        /// The pull request whose checks it waits for (`ChecksAsk`).
+        var awaitedChecks: Int?
 
         /// A failure needs the user too, but says what broke instead.
         var needsUser: Bool { dialog != nil || (status == .needsAttention && failure == nil) }
@@ -623,7 +628,8 @@ extension NiruxShellView {
     func agentReadings(
         of workspace: WorkspaceState, snapshot: ProcessSnapshot, now: TimeInterval = Date().timeIntervalSince1970
     ) -> [AgentReading] {
-        workspace.columns.compactMap { column in
+        let awaited = awaitedChecks(in: workspace, snapshot: snapshot, now: now)
+        return workspace.columns.compactMap { column in
             guard let pty = column.pty else { return nil }
             let inFront = pty.foregroundProcess(snapshot: snapshot)
             let stuck = sidebarStuckState(of: column, foregroundProcess: inFront, snapshot: snapshot, now: now)
@@ -658,6 +664,7 @@ extension NiruxShellView {
                 blockedSince: wait?.since, turnStartedAt: pty.agentTurnStartedAt?.timeIntervalSince1970,
                 lastTurnEndedAt: pty.agentLastTurnEndedAt > 0 ? pty.agentLastTurnEndedAt : nil
             )
+            reading.awaitedChecks = column.agentUUID.flatMap { awaited[$0] }
             return reading
         }
     }
