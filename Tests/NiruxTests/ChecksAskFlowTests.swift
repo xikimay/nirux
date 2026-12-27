@@ -106,10 +106,19 @@ final class ChecksAskFlowTests: XCTestCase {
                 return shell.sidebar.lastInfos.first { $0.id == task.id }?.rowSummary.status.text == "Waits for its checks · #7"
             }
             let space = try XCTUnwrap(shell.workspaceStore.profiles.first { $0.id == task.profileID })
+            var reading = ProcessSnapshot()
             harness.waitUntil("its line in list_tasks") {
-                shell.taskListHead(task, in: space, parentTitle: nil, snapshot: harness.shownReading())
+                reading = harness.shownReading()
+                return shell.taskListHead(task, in: space, parentTitle: nil, snapshot: reading)
                     .contains(" waits for the checks of #7 (Nirux tells it when they end)")
             }
+            let asked = try XCTUnwrap(entry()?.asks.first)
+            let another = ChecksAsk(workspaceID: task.id, agentUUID: agent, sessionID: "another", head: asked.head, shownHead: asked.shownHead,
+                                    askedAt: asked.askedAt)
+            shell.prFollowUpCenter.file.update { $0.pullRequests[Self.url]?.asks = [another] }
+            XCTAssertEqual(shell.awaitedChecks(in: task, snapshot: reading, now: asked.askedAt), [:], "another conversation's")
+            shell.prFollowUpCenter.file.update { $0.pullRequests[Self.url]?.asks = [asked] }
+            XCTAssertEqual(shell.awaitedChecks(in: task, snapshot: reading, now: asked.askedAt), [agent: 7])
             (answer.head, answer.conclusion) = (Self.second, "FAILURE")
             read(until: "the red line") {
                 claude.input.contains("The checks you waited for ended. PR #7 (open) at bbbbbbb: 1 failed. ci_status says why.")

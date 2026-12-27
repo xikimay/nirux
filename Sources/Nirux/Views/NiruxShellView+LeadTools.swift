@@ -628,7 +628,7 @@ extension NiruxShellView {
     func agentReadings(
         of workspace: WorkspaceState, snapshot: ProcessSnapshot, now: TimeInterval = Date().timeIntervalSince1970
     ) -> [AgentReading] {
-        let awaited = awaitedChecks(at: now)
+        let awaited = awaitedChecks(in: workspace, snapshot: snapshot, now: now)
         return workspace.columns.compactMap { column in
             guard let pty = column.pty else { return nil }
             let inFront = pty.foregroundProcess(snapshot: snapshot)

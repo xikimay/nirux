@@ -18,13 +18,19 @@ struct ChecksAsk: Codable, Equatable, Sendable {
     /// GitHub lists a job that needs others only once they ended, and a
     /// push's workflows after its first statuses.
     static let settle: TimeInterval = 30
-    /// A cancelled check often runs again: a rerun or a new run takes its place.
+    /// For a rerun or a new run to take a cancelled check's place.
     static let cancelledSettle: TimeInterval = 3 * 60
     /// Without a check by then, the repository may run none.
     static let emptyLimit: TimeInterval = 5 * 60
 
     /// Checks that never end, or that Nirux can't read, leave no agent waiting.
     func isLate(at now: TimeInterval) -> Bool { now - askedAt >= ChecksWatch.pendingLimit }
+
+    /// Checks were cancelled, and nothing calls for a fix: no failure, no conflict.
+    static func mayRunAgain(_ pullRequest: PRInfo) -> Bool {
+        let standings = Set((pullRequest.checks + pullRequest.hiddenChecks).map(CIStatusTool.standing))
+        return standings.contains(.cancelled) && !standings.contains(.failed) && pullRequest.mergeable != "CONFLICTING"
+    }
 
     /// What a read of its pull request started at `readAt` has to tell it;
     /// nil: nothing yet. A head that moved since is waited for in turn.
@@ -40,8 +46,7 @@ struct ChecksAsk: Codable, Equatable, Sendable {
         }
         let standings = Set(checks.map(CIStatusTool.standing))
         let ends = checks.compactMap { ($0.completedAt ?? $0.startedAt).flatMap { try? Date($0, strategy: .iso8601).timeIntervalSince1970 } }
-        // Beside a failure, a rerun changes nothing: the agent has work.
-        let settle = standings.contains(.cancelled) && !standings.contains(.failed) ? Self.cancelledSettle : Self.settle
+        let settle = Self.mayRunAgain(pullRequest) ? Self.cancelledSettle : Self.settle
         guard standings.isDisjoint(with: CIStatusTool.Standing.awaited), readAt - max(askedAt, ends.max() ?? 0) >= settle else { return nil }
         return "The checks you waited for ended. " + summary
             + (standings.isSubset(of: [.passed, .skipped]) ? "" : " ci_status says why.")

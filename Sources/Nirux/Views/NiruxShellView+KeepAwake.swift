@@ -49,7 +49,7 @@ extension NiruxShellView {
             )
         }
         let now = Date().timeIntervalSince1970
-        keepAwake?.update(awaitingChecks: checksWatch.awaits(reads, now: now) || !awaitedChecks(at: now).isEmpty)
+        keepAwake?.update(awaitingChecks: checksWatch.awaits(reads, now: now) || awaitsAskedChecks(at: now))
     }
 
     /// Longer than the heartbeat's 2 s, with slack for a busy main thread.

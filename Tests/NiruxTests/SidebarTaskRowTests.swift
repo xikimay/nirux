@@ -25,11 +25,12 @@ final class SidebarTaskRowTests: XCTestCase {
     }
 
     private func pullRequest(
-        _ state: GitHub.PullRequestState = .open, ci: String? = nil, review: String? = nil, mergeable: String? = nil, draft: Bool = false
+        _ state: GitHub.PullRequestState = .open, ci: String? = nil, review: String? = nil, mergeable: String? = nil, draft: Bool = false,
+        conclusion: String? = nil
     ) -> PRInfo {
         PRInfo(
             number: 39, state: state, isDraft: draft, ciStatus: ci,
-            checks: [GitHub.Check(name: "test", workflowName: "Tests", result: .failure, startedAt: nil, url: "https://ci.test/8")],
+            checks: [GitHub.Check(name: "test", workflowName: "Tests", result: .failure, startedAt: nil, url: "https://ci.test/8", conclusion: conclusion)],
             reviewDecision: review, mergeable: mergeable, url: "https://example.test/pull/39",
             additions: nil, deletions: nil, changedFiles: nil
         )
@@ -267,6 +268,17 @@ final class SidebarTaskRowTests: XCTestCase {
         }
         XCTAssertEqual(status(waiting(workspace([column(0, .working)]))), "Working")
         XCTAssertEqual(status(waiting(workspace([finished], pr: pullRequest(ci: "FAILURE")))), "Checks failed · #39")
+        let cancelled = pullRequest(ci: "FAILURE", conclusion: "CANCELLED")
+        XCTAssertEqual(status(waiting(workspace([finished], pr: cancelled))), "Waits for its checks · #39", "it may run again")
+        XCTAssertEqual(status(workspace([finished], pr: cancelled)), "Checks failed · #39", "no agent hears of it")
+        var held = waiting(workspace([finished]))
+        held.wake = SidebarWake(state: .held(.dailyCap), line: "Held")
+        XCTAssertEqual(status(held), "Held", "the user's to let go")
+        var asking = waiting(workspace([finished]))
+        asking.talk = SidebarTalk(questionID: "q", answerer: "Moving", line: "wants to ask Moving", consent: SidebarTalkConsent(
+            questionID: "q", asker: "Upkeep", answerer: "Moving", subject: "The lease", fields: nil
+        ))
+        XCTAssertEqual(asking.rowSummary.mark, .needsYou)
         XCTAssertEqual(status(waiting(workspace([finished], blocker: "no API key"))), "Blocked · no API key")
     }
 

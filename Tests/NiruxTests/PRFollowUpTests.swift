@@ -92,7 +92,7 @@ final class PRFollowUpTests: XCTestCase {
         XCTAssertNil(try line([status]))
         XCTAssertNotNil(try line([status], after: 700))
 
-        // A cancelled check often runs again; one beside a failure waits for nothing.
+        // A cancelled check often runs again; beside a failure the agent has work.
         var cancelled = checkRun("build", conclusion: "CANCELLED")
         cancelled["completedAt"] = Date(timeIntervalSince1970: now + 590).ISO8601Format()
         XCTAssertNil(try line([cancelled, passed], after: 700))

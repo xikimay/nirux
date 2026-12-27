@@ -205,7 +205,7 @@ extension WorkspaceInfo {
                 isPlanStep: step != nil
             )
         }
-        if let prInfo, let problem = prInfo.problem {
+        if let prInfo, let problem = prInfo.problem, awaitedChecks == nil || !ChecksAsk.mayRunAgain(prInfo) {
             let flaky = prInfo.mergeable != "CONFLICTING" && ciFlakyReason != nil ? " · likely flaky" : ""
             let end = prInfo.sentenceEnd + flaky
             return row(.error, SidebarStatusLine(text: problem.capitalizedFirst + end, tone: .error, greyEnd: end))
@@ -236,11 +236,13 @@ extension WorkspaceInfo {
             let mark = pullRequest.flatMap { $0.mark == .idle ? nil : $0.mark } ?? (isUnread ? .finished : .blocked)
             return row(mark, mark == .merged ? "Merged · over budget" : "Over budget", .neutral)
         }
-        if let awaitedChecks { return row(.checksRunning, "Waits for its checks · #\(awaitedChecks)", .neutral) }
+        let wakeNeedsYou = switch wake?.state { case .failed?, .held?: true; default: false }
+        if let awaitedChecks, talk?.consent == nil, !wakeNeedsYou {
+            return row(.checksRunning, "Waits for its checks · #\(awaitedChecks)", .neutral)
+        }
         if let pullRequest, [.readyToMerge, .checksRunning].contains(pullRequest.mark) { return row(pullRequest.mark, pullRequest.status) }
         // Its question to another agent waits on the user, or on that agent;
         // a wake of its own that needs the user says so first.
-        let wakeNeedsYou = switch wake?.state { case .failed?, .held?: true; default: false }
         if let talk, talk.consent != nil || !wakeNeedsYou {
             var summary = talk.consent == nil ? row(.idle, talk.line, .neutral) : row(.needsYou, talk.line, .needsYou)
             summary.saysWake = true
