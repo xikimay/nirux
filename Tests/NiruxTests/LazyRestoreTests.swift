@@ -476,6 +476,13 @@ final class LazyRestoreTests: XCTestCase {
             XCTAssertEqual(told.map(\.agentUUID).sorted(), [try column(shell, 1, 0).agentUUID, try column(shell, 2, 0).agentUUID].compactMap { $0 }.sorted(),
                            "once each, typed when their prompt is free")
             XCTAssertEqual(Set(told.compactMap(\.forSessionID)), [Self.sessionA, Self.sessionB], "for the conversation it resumed")
+
+            let idle = try column(shell, 2, 1)
+            let ask = ChecksAsk(workspaceID: shell.workspaces[2].id, agentUUID: try XCTUnwrap(idle.agentUUID), sessionID: Self.sessionC,
+                                head: "a", shownHead: nil, askedAt: Date().timeIntervalSince1970)
+            shell.prFollowUpCenter.file.update { $0.pullRequests["https://github.com/acme/widgets/pull/7"] = PRFollowUp.Entry(asks: [ask]) }
+            shell.resumeAfterLaunch(all: false, afterUncleanExit: true)
+            XCTAssertFalse(idle.isAwaitingResume, "one that waits for its checks")
         }
 
         // The user quit Nirux: nothing resumes but what shows.

@@ -169,7 +169,8 @@ enum PRDetect {
     ) -> PRInfo? {
         guard let state = GitHub.PullRequestState(candidate["state"] as? String) else { return nil }
         let rollup = candidate["statusCheckRollup"] as? [[String: Any]] ?? []
-        let checks = selectingChecks(rollup.compactMap(GitHub.check(from:)))
+        let runs = rollup.compactMap(GitHub.check(from:))
+        let checks = selectingChecks(runs)
         let unnamed = rollup.filter { $0["name"] == nil && $0["context"] == nil }
         let ciStatus: String? = switch (checks.map(\.result) + unnamed.map(GitHub.checkResult(from:))).max() {
         case .failure: "FAILURE"
@@ -184,6 +185,7 @@ enum PRDetect {
             isDraft: candidate["isDraft"] as? Bool ?? false,
             ciStatus: ciStatus,
             checks: checks,
+            hiddenChecks: CIStatusTool.reportedChecks(runs, of: candidate).filter { !checks.contains($0) },
             reviewDecision: candidate["reviewDecision"] as? String,
             mergeable: candidate["mergeable"] as? String,
             mergeStateStatus: candidate["mergeStateStatus"] as? String,

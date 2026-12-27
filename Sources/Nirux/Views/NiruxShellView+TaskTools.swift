@@ -229,10 +229,10 @@ extension NiruxShellView {
 
     /// A line for the agent that proposed a sub-task (`parent`), handed to
     /// its waiter hook or typed once its prompt is free, as a Lead's notices are.
-    func tellProposer(_ parent: NewTask.MissionParent, _ text: String) {
+    func tellProposer(_ parent: NewTask.MissionParent, _ text: String, forSessionID: String? = nil) {
         pendingLeadNotices.append(LeadNotice(
             workspaceID: parent.workspaceID, agentUUID: parent.agentUUID,
-            text: "\(MissionPromptText.prefix) \(text)", queuedAt: Date().timeIntervalSince1970
+            text: "\(MissionPromptText.prefix) \(text)", queuedAt: Date().timeIntervalSince1970, forSessionID: forSessionID
         ))
         typeLeadNotices()
     }

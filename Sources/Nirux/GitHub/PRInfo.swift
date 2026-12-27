@@ -8,6 +8,9 @@ struct PRInfo: Hashable, Sendable {
     let ciStatus: String?
     /// The latest run of each check (docs/design/ci-failure-actions.md).
     let checks: [GitHub.Check]
+    /// Those a newer run that skipped every job (a label's) hides from
+    /// `checks`; ci_status shows both.
+    var hiddenChecks: [GitHub.Check] = []
     let reviewDecision: String?
     let mergeable: String?
     var mergeStateStatus: String?

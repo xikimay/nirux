@@ -84,7 +84,7 @@ enum PullRequestRefreshPolicy {
     /// Right after a push GitHub may still report the previous head.
     static let pushSettleDelay: TimeInterval = 10
 
-    /// `awaited`: a merge wait follows the pull request.
+    /// `awaited`: a wait for its merge or its checks follows the pull request.
     static func interval(
         for tier: GitRefreshTier,
         pullRequest: PRInfo?,
