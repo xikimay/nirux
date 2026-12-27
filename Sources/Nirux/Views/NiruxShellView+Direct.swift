@@ -32,8 +32,10 @@ final class DirectMailbox {
     struct Resume {
         let message: NiruxCloud.DirectMessage
         let words: String
-        let until: Date
+        var until: Date
         var process: ProcessInstance?
+        /// What last kept it from the prompt.
+        var reason: NiruxCloud.DirectReason? = .agentGone
     }
 
     init(receipt: NiruxCloud.DirectReceipt? = nil) {
@@ -70,7 +72,8 @@ final class DirectMailbox {
     }
 
     /// Tells the server what became of the message and the Stop it granted.
-    func tell(_ client: NiruxCloudClient, in task: String, line: UUID) async throws {
+    /// `withReason`: it takes why, which an older one refuses.
+    func tell(_ client: NiruxCloudClient, in task: String, line: UUID, withReason: Bool) async throws {
         if let stopped {
             do {
                 try await client.finishInterrupt(stopped, in: task, line: line)
@@ -80,7 +83,7 @@ final class DirectMailbox {
             self.stopped = nil
         }
         if let receipt {
-            try await client.finishDirect(receipt, in: task, line: line)
+            try await client.finishDirect(withReason ? receipt : .init(receipt.id, receipt.state), in: task, line: line)
             self.receipt = nil
         }
     }
@@ -136,7 +139,7 @@ extension NiruxShellView {
             }
             guard let self else { return }
             do {
-                try await box.tell(client, in: id, line: line)
+                try await box.tell(client, in: id, line: line, withReason: center.stopServers.contains(journal.server))
                 if task.isInactive && !task.isLead {
                     _ = try await client.directMail(id, line: line, offering: nil)
                     box.next = Date().addingTimeInterval(30)
@@ -159,7 +162,7 @@ extension NiruxShellView {
                     box.watch = box.watch.flatMap { Self.stillWatched($0, agent: agent, now: now.timeIntervalSince1970) }
                     try await readDirect(in: task, journal: journal, binding: binding, box: box, client: client, id: id)
                 }
-                try await box.tell(client, in: id, line: line)
+                try await box.tell(client, in: id, line: line, withReason: center.stopServers.contains(journal.server))
             } catch NiruxCloudClient.Failure.answered(let status, _) where [403, 404, 409].contains(status) {
                 if journal.leadGeneration != nil, task.cloudJournal?.line.key == line {
                     (box.receipt, box.stopped) = (nil, nil)
@@ -190,17 +193,25 @@ extension NiruxShellView {
             let snapshot = readsProcesses()
             guard case .foreground(let column, _, let front)? = cloudAgent(in: task, snapshot: snapshot),
                   column.agentUUID == binding.worker, conversation(of: column, foreground: front) == binding.session,
-                  front.instance != binding.process else { return }
+                  front.instance != binding.process else {
+                box.resuming?.reason = .agentGone
+                return
+            }
             if resume.process == nil || resume.process == front.instance {
                 box.resuming?.process = front.instance
-                guard let ready = directPrompt(task, binding: binding, process: front.instance, snapshot: snapshot) else { return }
+                let ready: DirectPrompt
+                do { ready = try directPrompt(task, binding: binding, process: front.instance, snapshot: snapshot) } catch {
+                    box.resuming?.reason = error.reason
+                    return
+                }
                 box.resuming = nil
                 await deliverDirect(resume.message.id, words: resume.words, to: ready, in: task, journal: journal, box: box)
                 return
             }
+            box.resuming?.reason = .agentGone
         }
+        box.receipt = .init(resume.message.id, .refused, box.resuming?.reason)
         box.resuming = nil
-        box.receipt = .init(resume.message.id, .refused)
     }
 
     func directAllowed(_ task: WorkspaceState, journal: CloudJournal) -> Bool {
@@ -272,12 +283,16 @@ extension NiruxShellView {
         func isOpen() -> Bool {
             box.watch == nil && directAllowed(task, journal: journal) && task.cloudJournal?.conversation == binding
         }
-        func freePrompt() -> DirectPrompt? {
-            guard isOpen(), hooksReadBeforeTyping() else { return nil }
-            return directPrompt(task, binding: binding, process: binding.process, snapshot: readsProcesses())
+        func readHooks() throws(DirectObstacle) {
+            guard hooksReadBeforeTyping() else { throw .hooks }
+        }
+        func freePrompt() throws(DirectObstacle) -> DirectPrompt {
+            guard isOpen() else { throw .stands(nil) }
+            try readHooks()
+            return try directPrompt(task, binding: binding, process: binding.process, snapshot: readsProcesses())
         }
         func readyToTake() -> Bool {
-            guard message.mode == .resume else { return freePrompt() != nil }
+            guard message.mode == .resume else { return (try? freePrompt()) != nil }
             return isOpen() && hooksReadBeforeTyping() && stoppedWorker(task, binding: binding, journal: journal, snapshot: readsProcesses()) != nil
         }
         guard readyToTake() else { return }
@@ -290,13 +305,18 @@ extension NiruxShellView {
         }
         let reply = NiruxCloud.Runner.Reply.text(message.text, images: message.images)
         guard let words = CloudReplyPictures.prompt(reply, seq: 0, pictures: .ready(0, paths)) else { return }
-        let prompt = freePrompt()
+        let prompt = try? freePrompt()
         guard message.mode == .send ? prompt != nil : readyToTake(),
               try await client.takeDirect(message, in: id, line: line) else { return }
         // The server grants one attempt. A crash or a lost grant can never cause another paste.
         box.receipt = .init(message.id, .refused)
-        guard directAllowed(task, journal: journal), hooksReadBeforeTyping() else { return }
+        guard directAllowed(task, journal: journal) else { return }
         if message.mode == .resume {
+            let patience = stoppedWorker(task, binding: binding, journal: journal, snapshot: readsProcesses())?.pty?.promptPatience ?? 0
+            if case .failure(let obstacle) = try await waitOut(within: patience, while: isOpen, readHooks) {
+                box.receipt = .init(message.id, .refused, obstacle.reason)
+                return
+            }
             guard await canResumeDirect(task, binding: binding, journal: journal), directAllowed(task, journal: journal),
                   resumeDirect(task, binding: binding, journal: journal) else { return }
             box.resuming = .init(message: message, words: words, until: Date().addingTimeInterval(60))
@@ -312,23 +332,73 @@ extension NiruxShellView {
                 guard try await proof.current(line: line, target: binding.target) else { return }
             }
             // An agent at work may be redrawing its prompt, or have just ended its turn.
-            let patience = prompt.map { $0.isMidTurn ? $0.pty.midTurnPatience : 0 } ?? 0
-            guard let ready = try await firstPrompt(within: patience, while: isOpen, freePrompt) else { return }
-            await deliverDirect(message.id, words: words, to: ready, in: task, journal: journal, box: box, proof: proof)
+            let found = try await waitOut(
+                within: prompt?.pty.promptPatience ?? 0, all: prompt?.isMidTurn == true, while: isOpen,
+                isAllowed: { try await proof?.current(line: line, target: binding.target) ?? true }, freePrompt
+            )
+            switch found {
+            case .success(let ready): await deliverDirect(message.id, words: words, to: ready, in: task, journal: journal, box: box, proof: proof)
+            case .failure(let obstacle):
+                box.receipt = .init(message.id, .refused, obstacle.reason)
+                return
+            }
         }
         keepFiles = true
     }
 
-    private func firstPrompt(
-        within patience: TimeInterval, while isOpen: () -> Bool, _ look: () -> DirectPrompt?
-    ) async throws -> DirectPrompt? {
-        let until = Date().addingTimeInterval(patience)
-        var prompt = look()
-        while prompt == nil, isOpen(), Date() < until {
-            try await Task.sleep(for: .milliseconds(20))
-            prompt = look()
+    /// What keeps a message from an agent's prompt, `reason` as the phone hears it.
+    private struct DirectObstacle: Error {
+        let reason: NiruxCloud.DirectReason?
+        /// It goes by itself in a moment.
+        let passes: Bool
+        var nextLook = Duration.milliseconds(20)
+
+        static let busy = Self(reason: .turnRunning, passes: true)
+        /// Too many looks in a row take the queue from its writer (`QueueFile.busyDrainsBeforeTaking`).
+        static let hooks = Self(reason: .turnRunning, passes: true, nextLook: .milliseconds(200))
+
+        static func stands(_ reason: NiruxCloud.DirectReason?) -> Self { .init(reason: reason, passes: false) }
+
+        /// Keys still coming may end in an Enter; once they stop, their text
+        /// stays, unless Claude's prompt shows that they left none.
+        static func draft(in pty: PtySession, at front: ForegroundProcess) -> Self {
+            let quiet = Date().timeIntervalSince1970 - pty.lastDraftInputAt
+            let leftNone = front.interactiveAgent == .claude && pty.promptShows(nil, of: front)
+            return .init(reason: leftNone ? nil : .draft, passes: quiet < AgentStatusMachine.quietBeforeQuickAnswer)
         }
-        return prompt
+
+        static func refusal(_ refusal: AgentPromptRefusal, of pty: PtySession, _ front: ForegroundProcess) -> Self {
+            switch refusal {
+            case _ where pty.showsDialog(front): .stands(.question)
+            case .working where pty.hasPromptDraft: .draft(in: pty, at: front)
+            case .working, .verdict, .noPromptYet, .noConversation: .busy
+            case .dialog, .offer: .stands(.question)
+            // Its box may hold the stopped prompt again.
+            case .draft where front.interactiveAgent == .agy && pty.agyTurn?.process == front.instance && pty.agyTurn?.ended == .idle: .stands(.turnOver)
+            case .draft: .draft(in: pty, at: front)
+            case .failedTurn: .stands(nil)
+            case .noClaude, .restarted: .stands(.agentGone)
+            }
+        }
+    }
+
+    /// What `look` finds once nothing is in its way: only what passes by
+    /// itself is waited for, or `all`. After a wait, `isAllowed` has its say
+    /// before the last look.
+    private func waitOut<Found>(
+        within patience: TimeInterval, all: Bool = false, while isOpen: () -> Bool, isAllowed: () async throws -> Bool = { true },
+        _ look: () throws(DirectObstacle) -> Found
+    ) async throws -> Result<Found, DirectObstacle> {
+        let until = Date().addingTimeInterval(patience)
+        var found = Result(catching: look)
+        while case .failure(let obstacle) = found, all || obstacle.passes, isOpen(), Date() < until {
+            try await Task.sleep(for: obstacle.nextLook)
+            found = Result(catching: look)
+            guard case .success = found else { continue }
+            guard try await isAllowed() else { return .failure(.stands(nil)) }
+            found = Result(catching: look)
+        }
+        return found
     }
 
     private enum LeadProof {
@@ -352,7 +422,7 @@ extension NiruxShellView {
               (share.withdrawal.lastAnswer ?? 0) < answer.seq else { return }
         func ready() -> DirectPrompt? {
             guard hooksReadBeforeTyping(), leadShare(task, journal: journal) === share else { return nil }
-            return directPrompt(task, binding: binding, process: binding.process, snapshot: readsProcesses(), answer: answer)
+            return try? directPrompt(task, binding: binding, process: binding.process, snapshot: readsProcesses(), answer: answer)
         }
         guard ready() != nil else { return }
         let paths = images.isEmpty ? [] : try await CloudReplyPictures.fetch(
@@ -379,8 +449,8 @@ extension NiruxShellView {
         }
         guard try await proof.current(line: share.line, target: binding.target), let prompt = ready() else { return }
         let result = await handMessage(words, to: prompt, in: task, journal: journal, proof: proof)
-        keepFiles = result != .refused
-        delivered = result == .delivered
+        keepFiles = result.state != .refused
+        delivered = result.state == .delivered
     }
 
     private struct DirectPrompt {
@@ -416,47 +486,54 @@ extension NiruxShellView {
     private func directPrompt(
         _ task: WorkspaceState, binding: CloudJournal.Conversation, process: ProcessInstance?, snapshot: ProcessSnapshot,
         answer: NiruxCloud.Runner.Answer? = nil
-    ) -> DirectPrompt? {
-        guard let journal = task.cloudJournal, journal.line.runner?.toGive == (answer.map { [$0] } ?? []),
-              let (column, pty, front) = directAgent(task, binding: binding, process: process, snapshot: snapshot),
-              !pty.dialogWaitsForKeys, pty.agentVisibleDialog(foreground: front) == nil else { return nil }
+    ) throws(DirectObstacle) -> DirectPrompt {
+        guard let journal = task.cloudJournal, journal.line.runner?.toGive == (answer.map { [$0] } ?? []), !snapshot.isEmpty else { throw .busy }
+        guard let (column, pty, front) = directAgent(task, binding: binding, process: process, snapshot: snapshot) else {
+            throw process.flatMap { away($0, from: task, snapshot: snapshot) }.map(DirectObstacle.stands) ?? .busy
+        }
+        guard !pty.dialogWaitsForKeys, pty.agentVisibleDialog(foreground: front) == nil else { throw .stands(.question) }
+        let sharesInput = sideEffects.sharesTerminalInput(snapshot, front.instance)
         if task.isLead {
-            guard let share = leadShare(task, journal: journal), !sideEffects.sharesTerminalInput(snapshot, front.instance) else { return nil }
+            guard let share = leadShare(task, journal: journal) else { throw .stands(nil) }
+            guard !sharesInput else { throw .busy }
             if let answer {
                 guard share.question == answer.stop,
                       let turn = leadTurnEnd(of: column, pty: pty, foreground: front, snapshot: snapshot),
-                      Self.cloudTurnStop(turn) == answer.stop else { return nil }
+                      Self.cloudTurnStop(turn) == answer.stop else { throw .stands(nil) }
             }
         }
         let now = Date().timeIntervalSince1970
         // A wake's turn ends as the wake's only with no message typed into it.
-        let takesMidTurn = answer == nil && column.wakeTurn == nil && !pty.hasPromptDraft
-            && !sideEffects.sharesTerminalInput(snapshot, front.instance)
+        let takesMidTurn = answer == nil && column.wakeTurn == nil && !pty.hasPromptDraft && !sharesInput
             && pty.worksAtPrompt(front, runningSince: now, snapshot: snapshot) && pty.promptShows(nil, of: front)
         let rollout = takesMidTurn && front.interactiveAgent == .codex
             ? codexRollout(of: binding, heldBy: front.instance, in: snapshot) : nil
         let isMidTurn = takesMidTurn && (front.interactiveAgent != .codex || rollout != nil)
-        let isStopped = answer == nil && column.wakeTurn == nil && pty.restsAfterEsc(front) && !sideEffects.sharesTerminalInput(snapshot, front.instance)
+        let isStopped = answer == nil && column.wakeTurn == nil && pty.restsAfterEsc(front) && !sharesInput
         switch front.interactiveAgent {
         case .codex?:
-            guard !missionWaits.codexQueuing.contains(column.id),
-                  isMidTurn || column.codexMissionRefusal(runningSince: now, snapshot: snapshot) == nil else { return nil }
+            guard !missionWaits.codexQueuing.contains(column.id) else { throw .busy }
+            if !isMidTurn, let refusal = column.codexMissionRefusal(runningSince: now, snapshot: snapshot) { throw .refusal(refusal, of: pty, front) }
         case .claude?:
-            guard !pty.cloudAnswerNeedsClick(at: front), !sideEffects.sharesTerminalInput(snapshot, front.instance),
-                  isMidTurn || pty.missionPromptRefusal(runningSince: now, snapshot: snapshot) == nil,
-                  !PtySession.sessionRecord(of: front.instance).showsWait(of: front.instance) else { return nil }
+            guard !pty.showsClaudeOffer(of: front) else { throw .stands(.question) }
+            guard !pty.hasPromptDraft else { throw .draft(in: pty, at: front) }
+            guard !pty.cloudAnswerNeedsClick(at: front) else { throw .stands(nil) }
+            guard !sharesInput else { throw .busy }
+            if !isMidTurn, let refusal = pty.missionPromptRefusal(runningSince: now, snapshot: snapshot) { throw .refusal(refusal, of: pty, front) }
+            guard !PtySession.sessionRecord(of: front.instance).showsWait(of: front.instance) else { throw .stands(.question) }
             if !isMidTurn, pty.agentLastTurnEndedAt > 0 {
-                guard pty.acceptsCloudAnswer(to: pty.agentLastTurnEndedAt, foreground: front, clicked: false) else { return nil }
+                guard pty.acceptsCloudAnswer(to: pty.agentLastTurnEndedAt, foreground: front, clicked: false) else { throw .busy }
             }
         case .agy?:
             let refusal = pty.missionPromptRefusal(runningSince: now, snapshot: snapshot, agent: .agy)
             // The hook can claim a letter later without rechecking the Lead grant. Keep it on the server until idle.
             let takesHook = refusal == .working && journal.leadGeneration == nil && !task.isLead
-            guard takesHook || refusal == nil && !sideEffects.sharesTerminalInput(snapshot, front.instance) else { return nil }
+            if !takesHook, let refusal { throw .refusal(refusal, of: pty, front) }
+            guard takesHook || !sharesInput else { throw .busy }
             return DirectPrompt(
                 column: column, pty: pty, foreground: front, snapshot: snapshot, isMidTurn: refusal != nil, isStopped: false, rollout: nil
             )
-        default: return nil
+        default: throw .stands(.agentGone)
         }
         return DirectPrompt(
             column: column, pty: pty, foreground: front, snapshot: snapshot, isMidTurn: isMidTurn,
@@ -476,8 +553,8 @@ extension NiruxShellView {
         let since = Date().timeIntervalSince1970
         let rollout = prompt.rollout.flatMap { Self.codexPromptReader(of: words, in: $0) }
         let result = await handMessage(words, to: prompt, in: task, journal: journal, proof: proof)
-        box.receipt = .init(id, result)
-        if result == .delivered {
+        box.receipt = .init(id, result.state, result.reason)
+        if result.state == .delivered {
             box.watch = .init(
                 id: id, process: prompt.foreground.instance, since: prompt.isMidTurn ? prompt.pty.lastInputAt : since,
                 turnBefore: prompt.isMidTurn ? prompt.pty.agentLastTurnEndedAt : nil, rollout: rollout, until: since + CodexQueue.timeout
@@ -516,22 +593,26 @@ extension NiruxShellView {
         guard box.handed?.transcript.parser.isRead == true || !runsItsTurn(), takeBack(in: box), binding == handed.binding,
               let pty = taskWorker(task, snapshot: readsProcesses())?.pty else { return }
         func isOpen() -> Bool { directAllowed(task, journal: journal) && task.cloudJournal?.conversation == binding }
-        let ready = try await firstPrompt(within: pty.midTurnPatience, while: isOpen) {
-            guard isOpen(), hooksReadBeforeTyping() else { return nil }
-            return directPrompt(task, binding: binding, process: binding.process, snapshot: readsProcesses())
+        let found = try await waitOut(within: pty.promptPatience, while: isOpen) { () throws(DirectObstacle) in
+            guard isOpen() else { throw .stands(nil) }
+            guard hooksReadBeforeTyping() else { throw .hooks }
+            return try directPrompt(task, binding: binding, process: binding.process, snapshot: readsProcesses())
         }
-        if let ready { await deliverDirect(handed.id, words: handed.words, to: ready, in: task, journal: journal, box: box) }
+        switch found {
+        case .success(let ready): await deliverDirect(handed.id, words: handed.words, to: ready, in: task, journal: journal, box: box)
+        case .failure(let obstacle): box.receipt = .init(handed.id, .refused, obstacle.reason)
+        }
     }
 
     /// Ends the wait on agy's hook: true when it hadn't taken the message,
     /// which no longer can be read.
     @discardableResult
-    func takeBack(in box: DirectMailbox) -> Bool {
+    func takeBack(in box: DirectMailbox, because reason: NiruxCloud.DirectReason? = nil) -> Bool {
         guard var handed = box.handed else { return false }
         box.handed = nil
         let isBack = AgyMessageHook.takeBack(handed.id.uuidString, from: handed.address)
         if !isBack { while !handed.transcript.readAppended(budget: Self.cloudStepBudget) {} }
-        box.receipt = .init(handed.id, isBack ? .refused : handed.transcript.parser.isRead ? .active : .uncertain)
+        box.receipt = isBack ? .init(handed.id, .refused, reason) : .init(handed.id, handed.transcript.parser.isRead ? .active : .uncertain)
         return isBack
     }
 
@@ -546,7 +627,7 @@ extension NiruxShellView {
     func settleHanded(in task: WorkspaceState) {
         guard let journal = task.cloudJournal, let box = cloudJournalCenter.mail[journal.line.key], box.handed != nil,
               taskWorker(task, snapshot: readsProcesses())?.pty?.agyTurn?.ended == .idle else { return }
-        takeBack(in: box)
+        takeBack(in: box, because: .turnOver)
     }
 
     /// Reads `rollout` from its end now.
@@ -557,15 +638,17 @@ extension NiruxShellView {
         return reader
     }
 
+    private typealias DirectOutcome = (state: NiruxCloud.DirectReceipt.State, reason: NiruxCloud.DirectReason?)
+
     private func handMessage(
         _ words: String, to prompt: DirectPrompt, in task: WorkspaceState, journal: CloudJournal, proof: LeadProof?
-    ) async -> NiruxCloud.DirectReceipt.State {
+    ) async -> DirectOutcome {
         let now = Date().timeIntervalSince1970
         let process = prompt.foreground.instance
         let agent = prompt.foreground.interactiveAgent
         let line = journal.line.key
         let share = task.isLead ? leadShare(task, journal: journal) : nil
-        guard (!task.isLead && journal.leadGeneration == nil) || (proof != nil && share != nil) else { return .refused }
+        guard (!task.isLead && journal.leadGeneration == nil) || (proof != nil && share != nil) else { return (.refused, nil) }
         cloudJournalCenter.pasting.insert(line)
         defer { cloudJournalCenter.pasting.remove(line) }
         let recheck: @MainActor @Sendable () async -> Bool = { [self] in
@@ -603,18 +686,18 @@ extension NiruxShellView {
                     switch $0 {
                     case .queued:
                         noteCodexInput()
-                        done.resume(returning: .delivered)
-                    case .refused: done.resume(returning: .refused)
-                    case .unconfirmed: done.resume(returning: .uncertain)
+                        done.resume(returning: (.delivered, nil))
+                    case .refused: done.resume(returning: (.refused, nil))
+                    case .unconfirmed: done.resume(returning: (.uncertain, nil))
                     }
                 }
-                if !sent { done.resume(returning: .refused) }
+                if !sent { done.resume(returning: (.refused, nil)) }
             }
         case .claude?, .codex?, .agy?:
             let result = await typeMessage(words, to: prompt, in: task, journal: journal, cancelled: share?.cancelled, recheck: recheck)
-            if result == .delivered, agent == .codex { noteCodexInput() }
+            if result.state == .delivered, agent == .codex { noteCodexInput() }
             return result
-        default: return .refused
+        default: return (.refused, nil)
         }
     }
 
@@ -622,10 +705,10 @@ extension NiruxShellView {
     private func typeMessage(
         _ words: String, to prompt: DirectPrompt, in task: WorkspaceState, journal: CloudJournal,
         cancelled: OSAllocatedUnfairLock<Bool>?, recheck: @escaping @MainActor @Sendable () async -> Bool
-    ) async -> NiruxCloud.DirectReceipt.State {
+    ) async -> DirectOutcome {
         let agent = prompt.foreground.interactiveAgent
         guard let text = TypedPromptSanitizer.sanitize(words),
-              let paste = TypedPromptSanitizer.bracketedPaste(for: text, to: agent) else { return .refused }
+              let paste = TypedPromptSanitizer.bracketedPaste(for: text, to: agent) else { return (.refused, nil) }
         let now = Date().timeIntervalSince1970
         let pty = prompt.pty
         let process = prompt.foreground.instance
@@ -644,15 +727,17 @@ extension NiruxShellView {
                 sideEffects.pasteCloudAnswer(pty, paste, process) { done.resume(returning: ($0, $1)) }
             }
         }
-        guard result.written > 0 else { return .refused }
-        func leftUnsent(_ what: String = "The message") -> NiruxCloud.DirectReceipt.State {
-            if result.outcome != .agentLeft, !task.isClosing, pty.keepsPaste(since: typedAt, of: process, snapshot: readsProcesses()) {
-                showToast("\(what) from your iPhone stayed in the prompt of “\(task.title)”, unsent")
-            }
-            return .uncertain
+        guard result.written > 0 else { return (.refused, result.outcome == .agentLeft ? .agentGone : nil) }
+        let isWhole = result.outcome == .pasted && result.written == paste.utf8.count
+        func leftUnsent() -> DirectOutcome {
+            guard result.outcome != .agentLeft, !task.isClosing, pty.keepsPaste(since: typedAt, of: process, snapshot: readsProcesses())
+            else { return (.uncertain, nil) }
+            showToast("\(isWhole ? "The message" : "Part of the message") from your iPhone stayed in the prompt of “\(task.title)”, unsent")
+            // Only Claude's prompt can be read.
+            return (.uncertain, isWhole && agent == .claude && pty.promptShows(text, of: prompt.foreground) ? .returned : nil)
         }
-        guard result.outcome == .pasted, result.written == paste.utf8.count else { return leftUnsent("Part of the message") }
-        let limit = agent == .codex ? typedAt + pty.codexPatience : Date().timeIntervalSince1970 + pty.midTurnPatience
+        guard isWhole else { return leftUnsent() }
+        let limit = agent == .codex ? typedAt + pty.codexPatience : Date().timeIntervalSince1970 + pty.promptPatience
         async let access = recheck()
         if readsFirst { try? await Task.sleep(for: .seconds(pty.midTurnPause)) }
         let isAllowed = await access
@@ -678,7 +763,7 @@ extension NiruxShellView {
             if isRead, !readsFirst || pty.promptShows(text, of: front) {
                 guard pty.submitPastedPrompt(keepingInFront: process) else { break }
                 missionWaits.noteTyped(into: prompt.column, at: now)
-                return .delivered
+                return (.delivered, nil)
             }
             try? await Task.sleep(for: .milliseconds(20))
         }
@@ -725,7 +810,7 @@ extension NiruxShellView {
         Task {
             defer { box.busy = false }
             do {
-                try await box.tell(client, in: id, line: key)
+                try await box.tell(client, in: id, line: key, withReason: center.stopServers.contains(journal.server))
                 _ = try await client.directMail(id, line: key, offering: nil)
             } catch NiruxCloudClient.Failure.answered(409, _) {
                 (box.receipt, box.stopped) = (nil, nil)
@@ -777,7 +862,7 @@ extension NiruxShellView {
             directAllowed(task, journal: journal) && task.cloudJournal?.conversation == binding && column.agentUUID == binding.worker
         }) { [weak self] _, failed in
             guard failed, let box = self?.cloudJournalCenter.mail[journal.line.key], let resume = box.resuming else { return }
-            box.receipt = .init(resume.message.id, .refused)
+            box.receipt = .init(resume.message.id, .refused, resume.reason)
             box.resuming = nil
         }
         return resumingTasks.contains(task.id)

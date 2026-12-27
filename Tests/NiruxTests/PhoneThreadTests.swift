@@ -170,6 +170,19 @@ final class PhoneThreadTests: XCTestCase {
         }
     }
 
+    func testADeclinedMessageKeepsTheReasonThisBuildKnows() throws {
+        let known: [(json: String, reason: NiruxCloud.DirectReason?)] = [
+            (#","reason":"turn-running""#, .turnRunning), (#","reason":"newer""#, nil), ("", nil)
+        ]
+        for (json, reason) in known {
+            let id = UUID()
+            let entry = #"{"seq":1,"type":"direct.receipt","data":{"id":"\#(id)","state":"refused"\#(json)}}"#
+            let history = ThreadHistory([try JSONDecoder().decode(NiruxCloud.Entry.self, from: Data(entry.utf8))])
+            XCTAssertEqual(history.deliveries[id], .refused, json)
+            XCTAssertEqual(history.reasons[id], reason, json)
+        }
+    }
+
     func testMacRequiresAnOpenReplyAndNeverTreatsPermissionAsOne() {
         for status: NiruxCloud.Status? in [.working, .idle, .needsYou, .stopped, nil] {
             XCTAssertEqual(state(status).input, .readOnly)

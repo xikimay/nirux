@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import os
 @testable import NiruxCore
 
 struct DirectMessageTests {
@@ -210,16 +211,21 @@ struct DirectMessageTests {
     }
 
     @Test func aReasonChangesNoReceiptOfTheMac() async throws {
+        let said = OSAllocatedUnfairLock<[String?]>(initialState: [])
         let message = NiruxCloud.DirectMessage(id: UUID(), to: target, text: "continue", images: [])
         let client = NiruxCloudClient(server: URL(string: "https://example.invalid")!, token: .init(clientID: "", clientSecret: "")) { request in
             let body = try #require(JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any])
             let state = body["type"] as? String == "take" ? "claimed" : "refused"
+            let reason = body["reason"] as? String
+            if body["type"] as? String == "finish" { said.withLock { $0.append(reason) } }
             let url = try #require(request.url)
             let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
             return (Data(#"{"granted":true,"receipt":{"id":"\#(message.id)","state":"\#(state)","reason":"question"}}"#.utf8), response)
         }
         #expect(try await client.takeDirect(message, in: task, line: UUID()))
         try await client.finishDirect(.init(message.id, .refused), in: task, line: UUID())
+        try await client.finishDirect(.init(message.id, .refused, .agentGone), in: task, line: UUID())
+        #expect(said.withLock { $0 } == [nil, "agent-gone"])
         await #expect(throws: NiruxCloudClient.Failure.self) {
             try await client.finishDirect(.init(message.id, .delivered), in: task, line: UUID())
         }
