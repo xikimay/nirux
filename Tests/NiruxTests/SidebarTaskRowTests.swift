@@ -270,7 +270,9 @@ final class SidebarTaskRowTests: XCTestCase {
         XCTAssertEqual(status(waiting(workspace([finished], pr: pullRequest(ci: "FAILURE")))), "Checks failed · #39")
         let cancelled = pullRequest(ci: "FAILURE", conclusion: "CANCELLED")
         XCTAssertEqual(status(waiting(workspace([finished], pr: cancelled))), "Waits for its checks · #39", "it may run again")
-        XCTAssertEqual(status(workspace([finished], pr: cancelled)), "Checks failed · #39", "no agent hears of it")
+        var elsewhere = waiting(workspace([finished], pr: cancelled))
+        elsewhere.awaitedChecks = 40
+        XCTAssertEqual(status(elsewhere), "Checks failed · #39", "no agent hears of it")
         var held = waiting(workspace([finished]))
         held.wake = SidebarWake(state: .held(.dailyCap), line: "Held")
         XCTAssertEqual(status(held), "Held", "the user's to let go")

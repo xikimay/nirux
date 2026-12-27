@@ -205,7 +205,7 @@ extension WorkspaceInfo {
                 isPlanStep: step != nil
             )
         }
-        if let prInfo, let problem = prInfo.problem, awaitedChecks == nil || !ChecksAsk.mayRunAgain(prInfo) {
+        if let prInfo, let problem = prInfo.problem, awaitedChecks != prInfo.number || !ChecksAsk.mayRunAgain(prInfo) {
             let flaky = prInfo.mergeable != "CONFLICTING" && ciFlakyReason != nil ? " · likely flaky" : ""
             let end = prInfo.sentenceEnd + flaky
             return row(.error, SidebarStatusLine(text: problem.capitalizedFirst + end, tone: .error, greyEnd: end))
