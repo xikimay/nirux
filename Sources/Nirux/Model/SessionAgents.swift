@@ -125,25 +125,25 @@ struct CodexAgents: Sendable {
     }
 
     struct Parser: TranscriptLineParser {
-        private enum Thread { case unread, another, agent(SessionAgent, isAtWork: Bool) }
+        private enum Rollout { case unread, another, agent(SessionAgent, isAtWork: Bool) }
 
-        private var thread = Thread.unread
+        private var rollout = Rollout.unread
 
-        var isAnotherThread: Bool { if case .another = thread { true } else { false } }
-        var atWork: SessionAgent? { if case .agent(let agent, isAtWork: true) = thread { agent } else { nil } }
+        var isAnotherThread: Bool { if case .another = rollout { true } else { false } }
+        var atWork: SessionAgent? { if case .agent(let agent, isAtWork: true) = rollout { agent } else { nil } }
 
         mutating func consume(line: Data) {
-            switch thread {
+            switch rollout {
             case .another:
                 break
             case .unread:
                 guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
                       object["type"] as? String == "session_meta", let meta = object["payload"] as? [String: Any] else { return }
-                thread = SessionAgent(codexThread: meta).map { .agent($0, isAtWork: false) } ?? .another
+                rollout = SessionAgent(codexThread: meta).map { .agent($0, isAtWork: false) } ?? .another
             case .agent(var agent, _):
                 guard let turn = CodexTurnEnd.boundary(in: line) else { return }
                 if turn.starts { agent.startedAt = turn.at }
-                thread = .agent(agent, isAtWork: turn.starts)
+                rollout = .agent(agent, isAtWork: turn.starts)
             }
         }
     }
