@@ -15,7 +15,8 @@ struct SentMessageParser: TranscriptLineParser {
         let message = switch agent {
         case .claude: claude(line)
         case .codex: Self.codex(line)
-        case .agy, .grok, .gemini, .opencode: SentMessage?.none
+        case .agy: Self.agy(line)
+        case .grok, .gemini, .opencode: SentMessage?.none
         }
         if let message { messages = (messages + [message]).suffix(Self.kept) }
     }
@@ -28,6 +29,9 @@ struct SentMessageParser: TranscriptLineParser {
         _ = reader.readAppended(budget: tailBytes)
         return reader.parser.messages.sorted { $0.at < $1.at }
     }
+
+    /// How finely `agent`'s transcript tells when a message was sent.
+    static func stampStep(of agent: CodingAgent) -> TimeInterval { agent == .agy ? 1 : 0.001 }
 
     /// One queued while Claude worked was sent when it was submitted.
     private mutating func claude(_ line: Data) -> SentMessage? {
@@ -52,6 +56,17 @@ struct SentMessageParser: TranscriptLineParser {
               let at = date(object(line)?["timestamp"]) else { return nil }
         let picture = (item["content"] as? [[String: Any]] ?? []).last { $0["type"] as? String == "local_image" }?["path"] as? String
         return SentMessage(text: texts.joined(separator: "\n"), at: at.timeIntervalSince1970, picture: picture.map(SentMessage.Picture.file))
+    }
+
+    /// A step the user typed (agy 1.6): what a hook or another agent injects
+    /// has another source.
+    private static func agy(_ line: Data) -> SentMessage? {
+        guard line.range(of: Data(#""USER_INPUT""#.utf8)) != nil, let step = object(line), step["type"] as? String == "USER_INPUT",
+              step["source"] as? String == "USER_EXPLICIT", let at = date(step["created_at"]), let content = step["content"] as? String,
+              let start = content.range(of: "<USER_REQUEST>\n", options: .anchored),
+              let end = content.range(of: "\n</USER_REQUEST>", options: .backwards, range: start.upperBound..<content.endIndex)
+        else { return nil }
+        return SentMessage(text: String(content[start.upperBound..<end.lowerBound]), at: at.timeIntervalSince1970)
     }
 
     private static func object(_ line: Data) -> [String: Any]? { line.withUnsafeBytes(TranscriptSearch.object) }

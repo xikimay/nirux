@@ -38,7 +38,10 @@ public enum KeepRequest: Equatable, Sendable {
 
     /// `input`: what reached the agent's terminal; nil when nothing tells.
     /// `corrects`: words that say a fact changed ask for it too.
-    public static func find(_ words: String, in messages: [SentMessage], input: TypedInput?, corrects: Bool = false) -> KeepRequest {
+    /// `stampStep`: how finely the transcript tells time.
+    public static func find(
+        _ words: String, in messages: [SentMessage], input: TypedInput?, corrects: Bool = false, stampStep: TimeInterval = 0.001
+    ) -> KeepRequest {
         for index in messages.indices.reversed().prefix(reach) {
             let message = messages[index]
             guard let (sentence, quotes) = place(of: words, in: message.text), let whole = quotes.first else { continue }
@@ -46,7 +49,7 @@ public enum KeepRequest: Equatable, Sendable {
             guard !asking.isEmpty else { return .asksNothing(quote: whole, at: message.at) }
             let previous = index > 0 ? messages[index - 1].at : message.at - firstMessageWindow
             let typed = asking.first { ask in
-                ask.phrases.contains { input?.typed(ask.quote, asking: $0, in: message.text, sentAt: message.at, after: previous) == true }
+                ask.phrases.contains { input?.typed(ask.quote, asking: $0, in: message.text, sentAt: message.at, after: previous, stampStep: stampStep) == true }
             }
             return typed.map { .typed(quote: $0.quote, at: message.at) } ?? .sent(quote: whole, at: message.at)
         }

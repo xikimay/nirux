@@ -50,6 +50,34 @@ final class LeadChannelTests: XCTestCase {
         XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, 0o700)
     }
 
+    /// Antigravity keeps a fact with a command (KeepFactCLI).
+    @MainActor
+    func testKeepFactRunsFromTheCommandLine() throws {
+        let given = ["fact": "The filters are K120/30 B7.", "subject": "filters", "request": "keep this: \"it's B7\""]
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: try niruxExecutable())
+        process.arguments = [KeepFactCLI.argument] + given.flatMap { ["--" + $0.key, $0.value] }
+        process.environment = [
+            "NIRUX_STATE_DIR": stateDirectory.path, "NIRUX_WORKSPACE_ID": "w1", "NIRUX_AGENT_UUID": "a1", "HOME": stateDirectory.path, "PATH": "/usr/bin:/bin"
+        ]
+        let output = Pipe()
+        process.standardOutput = output
+        try process.run()
+        var requests: [LeadChannel.Request] = []
+        waitUntil("its request") {
+            requests += LeadChannel.takeRequests(stateDirectory: stateDirectory)
+            return !requests.isEmpty || !process.isRunning
+        }
+        let request = try XCTUnwrap(requests.first)
+        XCTAssertEqual([request.tool, request.workspaceID, request.agentUUID], [KeepFactTool.name, "w1", "a1"])
+        XCTAssertEqual(request.argumentObject as? [String: String], given)
+        LeadChannel.respond(.init(id: request.id, text: "Not kept.", isError: true), stateDirectory: stateDirectory)
+        XCTAssertEqual(String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self), "Not kept.\n")
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 1)
+        for wrong in [[], ["--fact"], ["fact", "x"]] { XCTAssertNil(KeepFactCLI.parse(wrong)) }
+    }
+
     /// Nobody takes it: the caller takes its request back, so a late app
     /// never acts on it. Taken but not answered: the caller says it may
     /// still happen.

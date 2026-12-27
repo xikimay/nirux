@@ -599,18 +599,24 @@ enum AgentHookCLI {
         // Grok can run the hooks from ~/.claude/settings.json with a Claude-compatible payload.
         if kind == .claude, env["GROK_HOOK_EVENT"] != nil { return 0 }
         let now = Date().timeIntervalSince1970
-        // Every subagent: only a review's fork reads further.
+        // Every subagent gets the space's facts, a review's fork its list too.
         if kind == .claude, raw["hook_event_name"] as? String == "SubagentStart" {
-            if let context = ReviewChecklist.subagentStartOutput(raw, environment: env, now: now) {
+            if let context = contexts([
+                ReviewChecklist.subagentStartOutput(raw, environment: env, now: now),
+                SpaceKnowledge.hookOutput(kind: kind, payload: raw, environment: env, now: now)
+            ], at: "SubagentStart") {
                 try? FileHandle.standardOutput.write(contentsOf: context)
             }
             return 0
         }
         let emitterProcess = ProcessInstance.hookEmitter(for: kind)
-        // The space's bricks about a file the agent just opened, for it to
-        // read (see KnowledgeHook): never on a PermissionRequest.
+        // The space's facts and its bricks about a file the agent just
+        // opened, for it to read (see KnowledgeHook): never on a
+        // PermissionRequest.
         var knowledge = SpaceKnowledge.hookOutput(kind: kind, payload: raw, environment: env, now: now)
-        if kind == .agy { knowledge = AgyMessageHook.output(payload: raw, from: emitterProcess, after: knowledge, now: now) }
+        if kind == .agy {
+            knowledge = KeepFactCLI.agyInstructions(raw) ?? AgyMessageHook.output(payload: raw, from: emitterProcess, after: knowledge, now: now)
+        }
         guard var event = AgentHookEvent(
             kind: kind,
             payload: raw,
@@ -641,11 +647,10 @@ enum AgentHookCLI {
             // `claude -p` its agent runs, which inherits the terminal's
             // variables.
             if event.name == .sessionStart, event.agentID == nil, !TurnEndText.isHeadless(env),
-               let context = MissionAnswerContext.hookOutput(source: event.source, environment: env) {
-                try? FileHandle.standardOutput.write(contentsOf: context)
-            } else if let knowledge {
-                try? FileHandle.standardOutput.write(contentsOf: knowledge)
+               let answers = MissionAnswerContext.hookOutput(source: event.source, environment: env) {
+                knowledge = contexts([answers, knowledge], at: "SessionStart")
             }
+            if let knowledge { try? FileHandle.standardOutput.write(contentsOf: knowledge) }
             return 0
         }
         defer { termination.stop() }
@@ -750,6 +755,16 @@ enum AgentHookCLI {
     /// whole payload as failed (EPIPE).
     static func isFromNiruxTerminal(env: [String: String]) -> Bool {
         env["NIRUX_AGENT_UUID"]?.isEmpty == false
+    }
+
+    /// Claude reads one answer of a hook: the contexts of `answers` in one,
+    /// for `event`; nil for none.
+    static func contexts(_ answers: [Data?], at event: String) -> Data? {
+        let texts = answers.compactMap { answer -> String? in
+            let object = answer.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+            return (object?["hookSpecificOutput"] as? [String: Any])?["additionalContext"] as? String
+        }
+        return texts.isEmpty ? nil : KnowledgeHook.claudeContext(texts.joined(separator: "\n\n"), at: event)
     }
 
     /// Append one JSON line (`QueueFile`). Lines are small: a Stop's final

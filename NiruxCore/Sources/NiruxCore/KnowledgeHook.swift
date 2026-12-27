@@ -1,11 +1,11 @@
 import Foundation
 
 /// One line of `knowledge/uses.jsonl`: a brick reached an agent's session,
-/// or the user then wrote about its subject (a correction). The hook
-/// receiver appends them; the app counts them per brick, and makes a brick
-/// a correction followed suspect.
+/// the user then wrote that it is wrong (a correction), or said it again
+/// although it is kept. The hook receiver appends them, and memory_search;
+/// the app counts them, and makes a brick a correction followed suspect.
 public struct KnowledgeUse: Codable, Equatable, Sendable {
-    public enum Kind: String, Codable, Sendable { case got, corrected }
+    public enum Kind: String, Codable, Sendable { case got, corrected, repeated }
 
     public var time: TimeInterval
     public var brick: String
@@ -68,7 +68,7 @@ public struct KnowledgeUse: Codable, Equatable, Sendable {
     }
 
     static let logKeys: KnowledgeLog.Keys = [
-        ("t", .time), ("brick", .string), ("kind", .word(["got", "corrected"])), ("task", .optionalString), ("agent", .string)
+        ("t", .time), ("brick", .string), ("kind", .word(["got", "corrected", "repeated"])), ("task", .optionalString), ("agent", .string)
     ]
 
     /// Per brick: the tasks it reached, and those where a correction followed.
@@ -80,6 +80,7 @@ public struct KnowledgeUse: Codable, Equatable, Sendable {
             switch use.kind {
             case .got: tasks[use.brick, default: []].insert(task)
             case .corrected: corrected[use.brick, default: []].insert(task)
+            case .repeated: break
             }
         }
         return Dictionary(uniqueKeysWithValues: Set(tasks.keys).union(corrected.keys).map {
@@ -89,14 +90,17 @@ public struct KnowledgeUse: Codable, Equatable, Sendable {
 }
 
 /// What the hook receiver does with a space's served bricks for one hook
-/// call. Claude's PostToolUse after it read or edited a file gets the
-/// bricks about that file as additional context. agy's PostToolUse sets
-/// them aside, and its next model call's PreInvocation injects them. A
-/// prompt the user typed (Claude's UserPromptSubmit, agy's first model call
-/// of a turn) that names the subject of a brick the session got is a
-/// correction. Nothing is read past `served.json` when it is absent.
+/// call. The space's facts go to Claude as its session or a subagent starts,
+/// to agy at a conversation's first model call. Claude's PostToolUse after
+/// it read or edited a file gets the bricks about that file as additional
+/// context. agy's PostToolUse sets them aside, and its next model call's
+/// PreInvocation injects them. A prompt the user typed (Claude's
+/// UserPromptSubmit, agy's first model call of a turn, the last of Codex's
+/// turn) can correct a brick the session got, or say a fact again. Nothing
+/// is read past `served.json` when it is absent.
 public enum KnowledgeHook {
-    public enum Agent: String, Sendable { case claude, agy }
+    /// Codex's is its `notify` command, which hands it nothing.
+    public enum Agent: String, Sendable { case claude, agy, codex }
 
     public struct Answer: Equatable {
         /// What the hook prints.
@@ -109,7 +113,10 @@ public enum KnowledgeHook {
         }
     }
 
-    static let handled: [Agent: Set<String>] = [.claude: ["PostToolUse", "UserPromptSubmit"], .agy: ["PostToolUse", "PreInvocation"]]
+    static let handled: [Agent: Set<String>] = [
+        .claude: ["SessionStart", "SubagentStart", "PostToolUse", "UserPromptSubmit"], .agy: ["PostToolUse", "PreInvocation"],
+        .codex: ["agent-turn-complete"]
+    ]
 
     /// Claude's file tools, and the input naming their file.
     static let claudeFileTools = ["Read": "file_path", "Edit": "file_path", "MultiEdit": "file_path", "Write": "file_path",
@@ -124,13 +131,12 @@ public enum KnowledgeHook {
         agent: Agent, payload: [String: Any], store: KnowledgeStore, task: String?, now: TimeInterval, macOS: Int,
         typedByNirux: (String) -> Bool = { $0.hasPrefix("[Nirux") }
     ) -> Answer {
-        let event = payload["hook_event_name"] as? String ?? payload["hookEventName"] as? String
+        let event = (payload["hook_event_name"] ?? payload["hookEventName"] ?? payload["type"]) as? String
         func isTypedByUser(_ prompt: String) -> Bool { !typedByNirux(prompt.trimmingCharacters(in: .whitespacesAndNewlines)) }
         // A compacted conversation lost what it got: it may get it again.
         if agent == .claude, event == "SessionStart", payload["source"] as? String == "compact", let session = payload["session_id"] as? String {
             let url = KnowledgeSession.url(in: store.sessionsFolder, agent: agent.rawValue, session: session, subagent: nil)
             if FileManager.default.fileExists(atPath: url.path) { _ = KnowledgeSession.update(url) { $0 = KnowledgeSession() } }
-            return Answer()
         }
         // Most hook calls are none of these: they read nothing.
         guard let event, handled[agent]?.contains(event) == true else { return Answer() }
@@ -155,7 +161,26 @@ public enum KnowledgeHook {
         func uses(_ ids: [String], _ kind: KnowledgeUse.Kind) -> [KnowledgeUse] {
             ids.map { KnowledgeUse(time: now, brick: $0, kind: kind, task: task, agent: agent.rawValue) }
         }
+        /// What a prompt of the user's says of the bricks.
+        func said(_ prompt: String, session url: URL) -> [KnowledgeUse] {
+            // "No, I told you: it is B7" says it again.
+            let again = KnowledgeRepeat.named(in: prompt, among: served.bricks)
+            let others = ServedKnowledge(bricks: served.bricks.filter { !again.contains($0.id) })
+            return uses(corrections(prompt, served: others, session: url), .corrected) + uses(again, .repeated)
+        }
         switch (agent, event) {
+        case (.claude, "SessionStart"), (.claude, "SubagentStart"):
+            let subagent = payload["agent_id"] as? String
+            guard let session = payload["session_id"] as? String, event == "SessionStart" || subagent != nil else { return Answer() }
+            func record(_ subagent: String?) -> URL {
+                KnowledgeSession.url(in: store.sessionsFolder, agent: agent.rawValue, session: session, subagent: subagent)
+            }
+            guard let given = KnowledgeSession.update(record(subagent), {
+                KnowledgeDelivery.giveFacts(of: served, to: &$0, now: now, macOS: macOS)
+            }) ?? nil else { return Answer() }
+            // What its session got too is recorded: the count is per task.
+            let known = subagent == nil ? [] : KnowledgeSession.delivered(at: record(nil))
+            return Answer(output: claudeContext(given.text, at: event), uses: uses(given.ids.filter { !known.contains($0) }, .got))
         case (.claude, "PostToolUse"):
             guard let session = payload["session_id"] as? String, let tool = payload["tool_name"] as? String,
                   let key = claudeFileTools[tool], let named = (payload["tool_input"] as? [String: Any])?[key] as? String,
@@ -170,16 +195,16 @@ public enum KnowledgeHook {
                 for brick in picked { session.delivered[brick.id] = now }
                 return (picked, text)
             }) ?? nil else { return Answer() }
-            let output = try? JSONSerialization.data(withJSONObject: [
-                "hookSpecificOutput": ["hookEventName": "PostToolUse", "additionalContext": text]
-            ])
-            return Answer(output: output, uses: uses(picked.map(\.id), .got))
+            return Answer(output: claudeContext(text, at: event), uses: uses(picked.map(\.id), .got))
         case (.claude, "UserPromptSubmit"):
             guard let session = payload["session_id"] as? String, payload["source"] as? String != "poll_event",
                   let prompt = payload["prompt"] as? String, isTypedByUser(prompt)
             else { return Answer() }
             let url = KnowledgeSession.url(in: store.sessionsFolder, agent: agent.rawValue, session: session, subagent: nil)
-            return Answer(uses: uses(corrections(prompt, served: served, session: url), .corrected))
+            return Answer(uses: said(prompt, session: url))
+        case (.codex, _):
+            guard let prompt = (payload["input-messages"] as? [String])?.last, isTypedByUser(prompt) else { return Answer() }
+            return Answer(uses: uses(KnowledgeRepeat.named(in: prompt, among: served.bricks), .repeated))
         case (.agy, "PostToolUse"):
             guard let session = payload["conversationId"] as? String, let call = payload["toolCall"] as? [String: Any],
                   (payload["error"] as? String ?? "").isEmpty,
@@ -201,22 +226,20 @@ public enum KnowledgeHook {
         case (.agy, "PreInvocation"):
             guard let session = payload["conversationId"] as? String else { return Answer() }
             let url = KnowledgeSession.url(in: store.sessionsFolder, agent: agent.rawValue, session: session, subagent: nil)
-            var corrected: [String] = []
+            var heard: [KnowledgeUse] = []
             if payload["invocationNum"] as? Int == 0, let prompt = payload["lastUserInput"] as? String, isTypedByUser(prompt) {
-                corrected = corrections(prompt, served: served, session: url)
+                heard = said(prompt, session: url)
             }
-            let pending = KnowledgeSession.update(url) { session -> [ServedKnowledge.Brick] in
+            let given = KnowledgeSession.update(url) { session -> [(text: String, ids: [String])] in
+                let facts = KnowledgeDelivery.giveFacts(of: served, to: &session, now: now, macOS: macOS)
                 let bricks = served.bricks.filter { session.pending.contains($0.id) && $0.isServed(now: now, macOS: macOS) }
                 session.pending = []
                 for brick in bricks { session.delivered[brick.id] = now }
-                if !bricks.isEmpty { session.bytes += KnowledgeDelivery.cost(KnowledgeDelivery.text([], about: KnowledgeDelivery.openedFiles)) }
-                return bricks
+                guard !bricks.isEmpty else { return [facts].compactMap(\.self) }
+                session.bytes += KnowledgeDelivery.cost(KnowledgeDelivery.text([], about: KnowledgeDelivery.openedFiles))
+                return [facts, (KnowledgeDelivery.text(bricks, about: KnowledgeDelivery.openedFiles), bricks.map(\.id))].compactMap(\.self)
             } ?? []
-            guard !pending.isEmpty else { return Answer(uses: uses(corrected, .corrected)) }
-            let output = try? JSONSerialization.data(withJSONObject: [
-                "injectSteps": [["systemMessage": ["systemMessage": KnowledgeDelivery.text(pending, about: KnowledgeDelivery.openedFiles)]]]
-            ])
-            return Answer(output: output, uses: uses(pending.map(\.id), .got) + uses(corrected, .corrected))
+            return Answer(output: agySteps(given.map(\.text)), uses: uses(given.flatMap(\.ids), .got) + heard)
         default:
             return Answer()
         }
@@ -231,6 +254,17 @@ public enum KnowledgeHook {
             session.corrected += named
             return named
         } ?? []
+    }
+
+    /// `text` as Claude's hook of `event` adds it to the conversation.
+    public static func claudeContext(_ text: String, at event: String) -> Data? {
+        try? JSONSerialization.data(withJSONObject: ["hookSpecificOutput": ["hookEventName": event, "additionalContext": text]])
+    }
+
+    /// `texts` as agy's hook adds them, each a system message; nil for none.
+    public static func agySteps(_ texts: [String]) -> Data? {
+        guard !texts.isEmpty else { return nil }
+        return try? JSONSerialization.data(withJSONObject: ["injectSteps": texts.map { ["systemMessage": ["systemMessage": $0]] }])
     }
 
     static func absolute(_ path: String, cwd: String?) -> String {

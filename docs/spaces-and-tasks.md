@@ -149,7 +149,7 @@ You can search the list, filter it by scope and follow `[[links]]`. Return opens
 
 ### Knowledge
 
-**Knowledge** (`Ctrl+Cmd+K`, or its row in the sidebar) shows the space's bricks: facts about your code that the Lead proved and you validated. An agent gets a brick when it opens a file the brick is about.
+**Knowledge** (`Ctrl+Cmd+K`, or its row in the sidebar) shows the space's bricks: facts about your code that the Lead proved and you validated, and what you told an agent to keep. Every agent of the space gets what you kept as it starts, and a brick about your code when it opens a file the brick is about.
 
 Proposals wait at the top; no agent gets one before you validate it. Under them, each brick sits on the one it rests on, and piles with a broken proof come first. Select a brick to see its proofs, retire it, or say it is still true. Every decision can be undone with `Cmd+Z`.
 

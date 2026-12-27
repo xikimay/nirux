@@ -12,6 +12,7 @@ struct KeepRequestTests {
     private struct Prompt {
         var input = TypedInput(since: KeepRequestTests.start)
         var messages: [SentMessage] = []
+        var stampStep: TimeInterval = 0.001
         private(set) var time = KeepRequestTests.start + 1
 
         mutating func type(_ text: String) {
@@ -37,7 +38,7 @@ struct KeepRequestTests {
         }
 
         func find(_ words: String, corrects: Bool = false) -> KeepRequest {
-            KeepRequest.find(words, in: messages, input: input, corrects: corrects)
+            KeepRequest.find(words, in: messages, input: input, corrects: corrects, stampStep: stampStep)
         }
     }
 
@@ -144,17 +145,18 @@ struct KeepRequestTests {
         #expect(!isTyped(prompt.find(Self.asked)))
     }
 
-    /// A launch prompt, one queued from outside, one from another device.
-    /// The Enter was noted late: the app was busy.
-    @Test func anEnterNotedAMomentAfterTheMessageSendsIt() {
-        for (late, isSent) in [(0.5, true), (3, false)] {
-            var prompt = Prompt()
+    /// An Enter is noted before the agent can read it: only the transcript's
+    /// rounding, to a millisecond or a second (agy), puts a message before its own.
+    @Test func anEnterAfterTheMessageDidNotSendIt() {
+        for (late, step, isSent) in [(0.0005, 0.001, true), (0.5, 0.001, false), (0.9, 1, true), (1.5, 1, false)] {
+            var prompt = Prompt(stampStep: step)
             prompt.type(Self.asked)
             prompt.send(Self.asked, stampedAfter: -late)
-            #expect(isTyped(prompt.find(Self.asked)) == isSent, "\(late)")
+            #expect(isTyped(prompt.find(Self.asked)) == isSent, "\(late) by \(step)")
         }
     }
 
+    /// A launch prompt, one queued from outside, one from another device.
     @Test func aMessageNoEnterSentIsNotTheUsers() {
         var launched = Prompt()
         launched.record(Self.asked)
@@ -200,13 +202,13 @@ struct KeepRequestTests {
             #expect(!isTyped(prompt.find("Retiens que")) && prompt.find("Retiens que") != .missing, "\(unsent)")
         }
         // The transcript rounded the first message's time down.
-        for later in [relayed, Self.asked] {
-            var prompt = Prompt()
+        for (later, rounded) in [(relayed, 0.001), (Self.asked, 0.001), (relayed, 1), (Self.asked, 1)] {
+            var prompt = Prompt(stampStep: rounded)
             prompt.type(Self.asked)
-            prompt.send(Self.asked, stampedAfter: -0.02)
+            prompt.send(Self.asked, stampedAfter: -0.9 * rounded)
             #expect(isTyped(prompt.find(Self.asked)))
             prompt.record(later, after: 150)
-            #expect(!isTyped(prompt.find(Self.asked)), "\(later)")
+            #expect(!isTyped(prompt.find(Self.asked)), "\(later) by \(rounded)")
         }
     }
 

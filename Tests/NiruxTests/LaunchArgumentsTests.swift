@@ -24,6 +24,7 @@ final class LaunchArgumentsTests: XCTestCase {
         XCTAssertEqual(decision("--hook", "codex", "--newer-flag", "{}"), .mode(.hook(.codex, payload: "{}")))
         XCTAssertEqual(decision("--mission", "ask", "--message", "x"), .mode(.mission(["ask", "--message", "x"])))
         XCTAssertEqual(decision("--mission"), .mode(.mission([])))
+        XCTAssertEqual(decision("--keep-fact", "--fact", "x"), .mode(.keepFact(["--fact", "x"])))
         XCTAssertEqual(decision("--check-terminal-runtime"), .mode(.checkTerminalRuntime))
         XCTAssertEqual(decision("--check-release-signature", "/tmp/Nirux.app"), .mode(.checkReleaseSignature(["/tmp/Nirux.app"])))
     }

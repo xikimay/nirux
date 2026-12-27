@@ -105,6 +105,8 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
             exit(AgentHookCLI.run(kind: kind, payload: payload))
         case .mode(.mission(let arguments)):
             exit(MissionEventCLI.main(arguments))
+        case .mode(.keepFact(let arguments)):
+            exit(KeepFactCLI.run(arguments))
         case .mode(.checkTerminalRuntime):
             // A terminal runtime that doesn't load (libghostty-spm's
             // resources left out of the app) fails the nightly, not users'

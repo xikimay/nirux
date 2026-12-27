@@ -73,6 +73,14 @@ final class SpaceKnowledgeTests: XCTestCase {
         SpaceKnowledge.recheck(spaceID: spaceID, serves: serves, now: now, stateDirectory: state)
     }
 
+    @discardableResult
+    private func kept(_ sentence: String = "The filters are K120/30 B7.", subject: String = "filters") throws -> String {
+        try validated(KnowledgeBrick(
+            sentence: sentence, subject: subject, scope: .space, proofs: [.typed(quote: "Keep this", day: "2026-12-04")], proposedBy: "Codex",
+            validatedAt: Date().timeIntervalSince1970
+        ))
+    }
+
     private var served: [String] { ServedKnowledge.read(store.servedURL)?.bricks.map(\.id) ?? [] }
 
     // MARK: Recheck
@@ -309,7 +317,64 @@ final class SpaceKnowledgeTests: XCTestCase {
         XCTAssertFalse(replayed.contains("backing layer"), replayed)
     }
 
+    /// Its first turn can't miss them: they are there before the branch is
+    /// read, and stay when a restarted column replays its launch.
+    func testCodexGetsTheSpacesFactsAtOnce() throws {
+        let fact = try kept()
+        let file = try validated(brick())
+        recheck(at: Date().timeIntervalSince1970)
+        let now = Date().timeIntervalSince1970
+        func text() throws -> String { try String(contentsOf: SpaceKnowledge.codexFile(in: store, task: "w1"), encoding: .utf8) }
+        XCTAssertEqual(try SpaceKnowledge.writeCodexFile(in: store, task: "w1", withBrief: false, now: now), [fact])
+        XCTAssertTrue(try text().contains("[\(fact)] The filters are K120/30 B7. (proof: the user, 2026-12-04)"))
+        XCTAssertEqual(KnowledgeUse.load(in: store), [], "not started yet")
+
+        try git("checkout", "-q", "-b", "task")
+        try Data("func glass() { }\n".utf8).write(to: repo.appendingPathComponent("Sources/Views/Glass.swift"))
+        let given = SpaceKnowledge.writeCodexInstructions(
+            spaceID: spaceID, task: "w1", launchDirectory: repo.path, withBrief: false, gitTimeout: gitTimeout, stateDirectory: state
+        )
+        XCTAssertEqual(given, [fact, file])
+        XCTAssertTrue(try text().contains("The filters are") && text().contains("backing layer"))
+        XCTAssertEqual(KnowledgeUse.load(in: store).map(\.brick), given)
+
+        let newer = try kept("The van is blue.", subject: "van")
+        recheck(at: now + 1)
+        XCTAssertTrue(try text().contains("[\(newer)]") && text().contains("[\(fact)]"))
+        recheck(serves: false, at: now + 2)
+        XCTAssertEqual(try text(), "\"\"", "the space's switch is off")
+    }
+
     // MARK: The receiver
+
+    /// What the installed hook of `agent` prints for `payload`.
+    private func receive(_ payload: [String: Any], from agent: [String] = ["claude"], environment: [String: String] = [:]) throws -> [String: Any]? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: try niruxExecutable())
+        process.environment = [
+            "NIRUX_STATE_DIR": state.path, "NIRUX_AGENT_UUID": "uuid-1", "NIRUX_PROFILE_ID": spaceID, "NIRUX_WORKSPACE_ID": "w1",
+            "HOME": root.path, "PATH": "/usr/bin:/bin"
+        ].merging(environment) { $1 }
+        let input = try JSONSerialization.data(withJSONObject: payload)
+        let isCodex = agent == ["codex"]
+        process.arguments = ["--hook"] + agent + (isCodex ? [String(decoding: input, as: UTF8.self)] : [])
+        let stdin = Pipe()
+        let stdout = Pipe()
+        process.standardInput = stdin
+        process.standardOutput = stdout
+        try process.run()
+        if !isCodex { stdin.fileHandleForWriting.write(input) }
+        try stdin.fileHandleForWriting.close()
+        let output = stdout.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0)
+        return output.isEmpty ? nil : try XCTUnwrap(JSONSerialization.jsonObject(with: output) as? [String: Any])
+    }
+
+    private func context(_ answer: [String: Any]?, at event: String) -> String? {
+        let specific = answer?["hookSpecificOutput"] as? [String: Any]
+        return specific?["hookEventName"] as? String == event ? specific?["additionalContext"] as? String : nil
+    }
 
     func testTheReceiverHandsClaudeTheBrickAboutTheFileItRead() throws {
         try validated(brick())
@@ -318,32 +383,74 @@ final class SpaceKnowledgeTests: XCTestCase {
             "hook_event_name": "PostToolUse", "session_id": "s1", "tool_name": "Read", "cwd": repo.path,
             "tool_input": ["file_path": "Sources/Views/Glass.swift"], "tool_use_id": "t1"
         ]
-        func receive() throws -> Data {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: try niruxExecutable())
-            process.arguments = ["--hook", "claude"]
-            process.environment = [
-                "NIRUX_STATE_DIR": state.path, "NIRUX_AGENT_UUID": "uuid-1", "NIRUX_PROFILE_ID": spaceID, "NIRUX_WORKSPACE_ID": "w1",
-                "HOME": root.path, "PATH": "/usr/bin:/bin"
-            ]
-            let stdin = Pipe()
-            let stdout = Pipe()
-            process.standardInput = stdin
-            process.standardOutput = stdout
-            try process.run()
-            stdin.fileHandleForWriting.write(try JSONSerialization.data(withJSONObject: payload))
-            try stdin.fileHandleForWriting.close()
-            let output = stdout.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            return output
-        }
-        let output = try receive()
-        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: output) as? [String: Any])
-        let specific = try XCTUnwrap(json["hookSpecificOutput"] as? [String: Any])
-        XCTAssertEqual(specific["hookEventName"] as? String, "PostToolUse")
-        XCTAssertTrue((specific["additionalContext"] as? String)?.contains("AppKit rewrites a view's backing layer") == true)
+        XCTAssertTrue(try context(receive(payload), at: "PostToolUse")?.contains("AppKit rewrites a view's backing layer") == true)
         XCTAssertEqual(KnowledgeUse.load(in: store).map(\.task), ["w1"])
-        XCTAssertTrue(try receive().isEmpty, "once per session")
+        XCTAssertNil(try receive(payload), "once per session")
+    }
+
+    func testClaudeAndItsSubagentsStartWithTheSpacesFacts() throws {
+        let fact = try kept()
+        recheck(at: Date().timeIntervalSince1970)
+        let session = try receive(["hook_event_name": "SessionStart", "session_id": "s1", "source": "startup", "cwd": repo.path])
+        XCTAssertTrue(context(session, at: "SessionStart")?.contains("[\(fact)] The filters are K120/30 B7.") == true)
+        let subagent = try receive(["hook_event_name": "SubagentStart", "session_id": "s1", "agent_id": "a1", "agent_type": "Explore", "cwd": repo.path])
+        XCTAssertEqual(context(subagent, at: "SubagentStart"), context(session, at: "SessionStart"))
+        XCTAssertEqual(KnowledgeUse.load(in: store).map(\.brick), [fact], "one task")
+    }
+
+    /// Claude reads one answer of a hook.
+    func testSeveralContextsAreOneAnswer() throws {
+        let answers = [KnowledgeHook.claudeContext("One", at: "SessionStart"), nil, KnowledgeHook.claudeContext("Two", at: "SessionStart")]
+        let joined = try XCTUnwrap(AgentHookCLI.contexts(answers, at: "SessionStart"))
+        XCTAssertEqual(context(try JSONSerialization.jsonObject(with: joined) as? [String: Any], at: "SessionStart"), "One\n\nTwo")
+        XCTAssertNil(AgentHookCLI.contexts([nil, nil], at: "SessionStart"))
+    }
+
+    /// The conversation the user types in learns how to keep a fact, its
+    /// subagents don't; each gets the facts before its first model call.
+    func testAntigravityStartsWithTheSpacesFactsAndAWayToKeepOne() throws {
+        func steps(_ event: String, _ conversation: String) throws -> [String] {
+            let answer = try receive(
+                ["hookEventName": event, "conversationId": conversation, "rootConversationId": "c1", "invocationNum": 0, "cwd": repo.path],
+                from: ["claude", "--agy"]
+            )
+            return (answer?["injectSteps"] as? [[String: Any]] ?? []).compactMap { ($0["systemMessage"] as? [String: Any])?["systemMessage"] as? String }
+        }
+        XCTAssertEqual(try steps("SessionStart", "c1"), [KeepFactCLI.instructions], "in a space that holds no fact yet too")
+        XCTAssertEqual(try steps("SessionStart", "c2"), [])
+        let fact = try kept()
+        recheck(at: Date().timeIntervalSince1970)
+        for conversation in ["c1", "c2"] {
+            let given = try steps("PreInvocation", conversation)
+            XCTAssertTrue(given.count == 1 && given[0].contains("[\(fact)] The filters are K120/30 B7."), "\(given)")
+        }
+        XCTAssertEqual(try steps("PreInvocation", "c1"), [])
+    }
+
+    /// Codex tells of the turns of its subagents and of `codex exec` too:
+    /// what those are told, an agent wrote.
+    func testOnlyTheUsersCodexThreadSaysAFactAgain() throws {
+        let fact = try kept()
+        recheck(at: Date().timeIntervalSince1970)
+        let sessions = root.appendingPathComponent("codex-home/sessions/2026/12/26")
+        try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+        func says(from source: Any?) throws -> [KnowledgeUse.Kind] {
+            let thread = UUID().uuidString.lowercased()
+            if let source {
+                let meta: [String: Any] = ["type": "session_meta", "payload": ["id": thread, "cwd": repo.path, "source": source]]
+                try JSONSerialization.data(withJSONObject: meta).write(to: sessions.appendingPathComponent("rollout-2026-12-26T09-30-00-\(thread).jsonl"))
+            }
+            let before = KnowledgeUse.load(in: store).count
+            XCTAssertNil(try receive(
+                ["type": "agent-turn-complete", "thread-id": thread, "input-messages": ["I told you: the filters are K120/30 B7"]],
+                from: ["codex"], environment: ["CODEX_HOME": root.appendingPathComponent("codex-home").path]
+            ))
+            let since = KnowledgeUse.load(in: store).dropFirst(before)
+            XCTAssertTrue(since.allSatisfy { $0.brick == fact && $0.agent == "codex" })
+            return since.map(\.kind)
+        }
+        XCTAssertEqual(try says(from: "cli"), [.repeated])
+        for other in [["subagent": "review"], "exec", nil] as [Any?] { XCTAssertEqual(try says(from: other), [], "\(String(describing: other))") }
     }
 }
 

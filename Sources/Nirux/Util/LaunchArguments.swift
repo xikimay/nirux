@@ -34,6 +34,8 @@ enum LaunchArguments {
         case hook(CodingAgent, payload: String?)
         /// `--mission <command> [options]` (MissionEventCLI).
         case mission([String])
+        /// `--keep-fact --fact … --subject … --request …` (KeepFactCLI).
+        case keepFact([String])
         /// `--check-terminal-runtime`: the nightly runs it on the app it
         /// packaged, before notarizing.
         case checkTerminalRuntime
@@ -93,6 +95,7 @@ enum LaunchArguments {
             return .hook(agent, payload: args.count > 3 ? args.last : nil)
         }
         if args.count >= 2, args[1] == "--mission" { return .mission(Array(args.dropFirst(2))) }
+        if args.count >= 2, args[1] == KeepFactCLI.argument { return .keepFact(Array(args.dropFirst(2))) }
         if args.count == 2, args[1] == "--check-terminal-runtime" { return .checkTerminalRuntime }
         if args.count >= 2, args[1] == "--check-release-signature" { return .checkReleaseSignature(Array(args.dropFirst(2))) }
         return nil
@@ -116,6 +119,7 @@ enum LaunchArguments {
                                                  (-IgnoreGhosttyConfig YES). Only the installed app opens your workspaces.
           Nirux --mission <command> [options]    Mission messages between an agent and a task it started:
                                                  ask, completed, reply, tell, receive (see the nirux-worktree skill).
+          Nirux --keep-fact [options]            Keeps a fact the user asked an agent to keep (see the space's knowledge).
           Nirux --check-terminal-runtime         Checks that the terminal engine loads (release checks).
           Nirux --check-release-signature [app]  Checks a release's signature (release checks).
         Agents' hooks, status line and tools run it with --hook: not for direct use.
