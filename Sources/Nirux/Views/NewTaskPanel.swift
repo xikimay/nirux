@@ -996,6 +996,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         if let proposal, taskText.firstLine == (proposal.options.title ?? proposal.description.firstLine) {
             request.title = proposal.options.title
             request.goal = proposal.options.goal
+            request.askedBy = proposal.parent
         }
         return request
     }
