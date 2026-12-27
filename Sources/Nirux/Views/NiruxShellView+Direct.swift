@@ -362,7 +362,7 @@ extension NiruxShellView {
         /// Keys still coming may end in an Enter; once they stop, their text
         /// stays, unless Claude's prompt shows that they left none.
         static func draft(in pty: PtySession, at front: ForegroundProcess) -> Self {
-            let quiet = Date().timeIntervalSince1970 - pty.lastDraftInputAt
+            let quiet = pty.clock().timeIntervalSince1970 - pty.lastDraftInputAt
             let leftNone = front.interactiveAgent == .claude && pty.promptShows(nil, of: front)
             return .init(reason: leftNone ? nil : .draft, passes: quiet < AgentStatusMachine.quietBeforeQuickAnswer)
         }

@@ -136,6 +136,7 @@ final class CloudJournalFlowTests: XCTestCase {
         try withResumedCodex { harness, column, cloud, _, queued in
             let pty = try XCTUnwrap(column.pty)
             @MainActor func box() -> DirectMailbox? { harness.shell.cloudJournalCenter.mail.values.first { $0.resuming != nil } }
+            box()?.resuming?.until = .distantFuture
             pty.onProgramStatus?(.init(state: .blocked, kind: "permission", message: nil, agent: .codex))
             sync(harness, until: "its dialog") { box()?.resuming?.reason == .question }
             kill(try XCTUnwrap(pty.foregroundProcess(snapshot: harness.shownReading())).instance.pid, SIGKILL)
@@ -875,22 +876,31 @@ extension CloudJournalFlowTests {
             let shell = harness.shell
             let pty = try XCTUnwrap(column.pty)
             let front = try XCTUnwrap(pty.foregroundProcess(snapshot: harness.shownReading()))
-            @MainActor func say(_ words: String) throws {
-                try claude.printer.say(words)
-                harness.waitUntil("all said") { claude.printer.hasSaidAll && pty.readWritten() == true }
-            }
             try hook(.userPromptSubmit, of: column, in: shell, transcript: claude.transcript.path, promptID: "turn")
             try hook(.stop, of: column, in: shell, saying: "Ready.")
             try claude.record(WorkingClaude.idling(), of: front.instance)
-            try say(WorkingClaude.done + WorkingClaude.screen())
+            try claude.printer.say(WorkingClaude.done + WorkingClaude.screen())
             pty.promptPatience = 60
-            cloud.onTake = { try say(" ") }
+            var (isHeld, looks) = (false, 0)
+            shell.sideEffects.sharesTerminalInput = { _, _ in
+                if isHeld { looks += 1 }
+                return isHeld
+            }
+            cloud.onTake = { isHeld = true }
             defer { cloud.onTake = nil }
-            cloud.expiresOnceChecked = true
             cloud.directText = "Check my notebook"
-            sync(harness, seeing: cloud, until: "its access checked twice") { cloud.checks == 2 }
+            sync(harness, seeing: cloud, until: "the grant") { cloud.takes == 1 }
+            // No heartbeat runs from here: only the wait looks.
+            let before = looks
+            harness.waitUntil("a look that finds it held") { looks > before }
+            XCTAssertEqual(cloud.checks, 1)
+            cloud.expireClaim = true
+            isHeld = false
+            sync(harness, seeing: cloud, until: "its access checked again") { cloud.checks == 2 }
             let polls = cloud.polls
             sync(harness, until: "the next offer") { cloud.polls > polls }
+            pty.sendRaw("d")
+            harness.waitUntil("all it was sent") { claude.printer.received.hasSuffix("d") }
             XCTAssertEqual(cloud.takes, 1)
             XCTAssertFalse(claude.printer.received.contains("Check my notebook"))
         }
@@ -4808,6 +4818,12 @@ final class DirectMidTurnFlowTests: XCTestCase {
         var received: String { printer.received }
         var box: DirectMailbox? { task.cloudJournal.flatMap { shell.cloudJournalCenter.mail[$0.line.key] } }
 
+        /// Its terminal's clock stands still: what just happened there stays recent.
+        func stopClock() {
+            let now = pty.clock()
+            pty.clock = { now }
+        }
+
         /// The message left in its box goes, sent from the Mac, then `read`: as before it came.
         func clear(saying words: String, read: () throws -> Void) throws {
             cloud.directText = nil
@@ -5475,9 +5491,15 @@ final class DirectMidTurnFlowTests: XCTestCase {
             defer { cloud.onTake = nil }
             var receiver: Int32 = -1
             let passing: [(why: String, comes: @MainActor () throws -> Void, goes: @MainActor () throws -> Void)] = [
-                ("words just printed", { try self.say(" ", turn) }, {}),
+                ("words just printed", {
+                    turn.stopClock()
+                    try self.say(" ", turn)
+                }, {}),
                 ("hooks not read", { receiver = try self.holdHooks() }, { close(receiver) }),
-                ("a key just typed", { turn.pty.sendRaw("d") }, {
+                ("a key just typed", {
+                    turn.stopClock()
+                    turn.pty.sendRaw("d")
+                }, {
                     turn.pty.sendRaw("\r")
                     try self.opensTurn(turn)
                     try self.rest(turn)
@@ -5487,8 +5509,11 @@ final class DirectMidTurnFlowTests: XCTestCase {
                 try rest(turn)
                 cloud.onTake = comes
                 cloud.directText = Self.text
-                poll(turn, until: "a first look: \(why)") { cloud.takes == index + 1 && (turn.box?.receipt != nil || cloud.outcomes.count > 2 * index) }
+                // The receipt set at the grant shows once the first look is over.
+                poll(turn, until: "a first look: \(why)") { cloud.takes == index + 1 && turn.box?.receipt != nil }
+                XCTAssertEqual(cloud.outcomes.count, 2 * index, "it waits: \(why)")
                 try goes()
+                turn.pty.clock = { Date() }
                 poll(turn, until: "typed: \(why)") { cloud.outcomes.count > 2 * index }
                 XCTAssertEqual(cloud.outcomes.last, "delivered", why)
                 try opensTurn(turn)
@@ -5515,7 +5540,6 @@ final class DirectMidTurnFlowTests: XCTestCase {
                 ("a key that left no text", nil, 60, { turn.pty.sendRaw("\u{07}") }),
                 ("hooks never read", "turn-running", 0.1, { receiver = try self.holdHooks() }),
                 ("another program in front", "agent-gone", 60, {
-                    close(receiver)
                     XCTAssertEqual(kill(turn.front.instance.pid, SIGSTOP), 0)
                     turn.harness.waitUntil("its shell in front") { turn.pty.foregroundProcess(snapshot: turn.harness.shownReading())?.name != "claude" }
                 })
@@ -5528,6 +5552,8 @@ final class DirectMidTurnFlowTests: XCTestCase {
                 cloud.onTake = act
                 cloud.directText = Self.text
                 poll(turn, until: why) { cloud.outcomes.count > index }
+                if receiver >= 0 { close(receiver) }
+                receiver = -1
                 XCTAssertEqual(cloud.reasons, holds.prefix(index + 1).map(\.reason), why)
             }
             XCTAssertEqual(cloud.outcomes, holds.map { _ in "refused" })
@@ -5572,6 +5598,7 @@ final class DirectMidTurnFlowTests: XCTestCase {
                 turn.harness.waitUntil("its shell in front") { turn.pty.foregroundProcess(snapshot: turn.harness.shownReading())?.name != "claude" }
             })
         ]
+        let stillWriting = ["a dialog written, not read yet", "another program in front"]
         let last: [(why: String, answer: String, act: @MainActor (Turn) throws -> Void)] = [
             ("the task no longer shared", pasted, { try self.show($0.task, false) })
         ]
@@ -5588,7 +5615,7 @@ final class DirectMidTurnFlowTests: XCTestCase {
                         }
                     }
                     try turn.printer.answer(paste: answer)
-                    checkUnsent(turn, why, isSeen: answer.hasPrefix(pasted), since: act)
+                    checkUnsent(turn, why, isSeen: stillWriting.contains(why) ? nil : answer.hasPrefix(pasted), since: act)
                     let takes = turn.cloud.takes
                     turn.cloud.directText = Self.text
                     turn.box?.next = .distantPast
@@ -5601,9 +5628,9 @@ final class DirectMidTurnFlowTests: XCTestCase {
     }
 
     /// Its Enter never comes once `act` ran, after the paste.
-    /// `isSeen`: its prompt shows the message.
+    /// `isSeen`: its prompt shows the message; nil when `act` may leave output not read yet.
     private func checkUnsent(
-        _ turn: Turn, _ why: String, staysThere: Bool = true, isSeen: Bool = false, since act: @escaping @MainActor (Turn) throws -> Void
+        _ turn: Turn, _ why: String, staysThere: Bool = true, isSeen: Bool? = false, since act: @escaping @MainActor (Turn) throws -> Void
     ) {
         let (outcomes, takes, received) = (turn.cloud.outcomes, turn.cloud.takes, turn.received)
         let paste = turn.shell.sideEffects.pasteCloudAnswer
@@ -5611,7 +5638,7 @@ final class DirectMidTurnFlowTests: XCTestCase {
         turn.shell.sideEffects.pasteCloudAnswer = { pty, text, process, done in
             paste(pty, text, process) { result, at in
                 turn.harness.waitUntil("the paste read: \(why)") {
-                    turn.received.dropFirst(received.count).contains("\u{1B}[201~") && (!isSeen || turn.pty.promptShows(Self.text, of: turn.front))
+                    turn.received.dropFirst(received.count).contains("\u{1B}[201~") && (isSeen != true || turn.pty.promptShows(Self.text, of: turn.front))
                 }
                 do { try act(turn) } catch { XCTFail("\(why): \(error)") }
                 done(result, at)
@@ -5621,7 +5648,7 @@ final class DirectMidTurnFlowTests: XCTestCase {
         poll(turn, until: why) { turn.cloud.outcomes == outcomes + ["uncertain"] }
         let notice = "The message from your iPhone stayed in the prompt of “\(turn.task.title)”, unsent"
         XCTAssertEqual(turn.shell.toast?.message == notice, staysThere, why)
-        XCTAssertEqual(turn.cloud.reasons.last, isSeen ? "returned" : .some(nil), why)
+        if let isSeen { XCTAssertEqual(turn.cloud.reasons.last, isSeen ? "returned" : .some(nil), why) }
         XCTAssertEqual(turn.cloud.takes, takes + 1, why)
         let typed = turn.received.dropFirst(received.count)
         XCTAssertEqual(typed.components(separatedBy: "\u{1B}[200~").count, 2, why)
