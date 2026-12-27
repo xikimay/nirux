@@ -372,6 +372,7 @@ final class RailItemView: NSView {
             updateRelief(animated: moves)
         }
     }
+    static func trace(_ text: String) { print(String(format: "TRACE %.1f ms ", CACurrentMediaTime() * 1000) + text) }
     static let liftHeight: CGFloat = 1.5
     private(set) var item: IconRail.Item?
     let iconView = StateIconView(StateIcon(.idle), size: IconRail.iconSize)
@@ -384,6 +385,7 @@ final class RailItemView: NSView {
     private var isSelected = false
     private var isHovered = false {
         didSet {
+            Self.trace("isHovered \(oldValue) -> \(isHovered)")
             updateHalo()
             if isHovered != oldValue {
                 updateRelief()
@@ -547,6 +549,7 @@ final class RailItemView: NSView {
     /// pointer or not, from where the pointer is now.
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
+        Self.trace("updateTrackingAreas, app active \(NSApp.isActive), pointer \(NSEvent.mouseLocation)\n" + Thread.callStackSymbols.dropFirst().prefix(24).joined(separator: "\n"))
         guard let window else { return }
         isHovered = NSApp.isActive && bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
     }

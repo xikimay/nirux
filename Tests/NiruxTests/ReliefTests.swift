@@ -55,6 +55,32 @@ final class ReliefTests: XCTestCase {
         view?.layer?.sublayers?.first { $0.name == Relief.shadowName }
     }
 
+    private func saw(_ icon: RailItemView, _ when: String) {
+        let shadow = shadow(of: icon)
+        RailItemView.trace("\(when): shadow \(shadow == nil ? "gone" : "there"), its keys \(shadow?.animationKeys() ?? []), the icon's \(icon.layer?.animationKeys() ?? []), under the pointer \(!icon.halo.isHidden), layer \(icon.layer.map { "\(ObjectIdentifier($0).hashValue)" } ?? "none")")
+    }
+
+    private func fade(pause: TimeInterval, reenters: Bool) {
+        print("TRACE ---- pause \(pause) reenters \(reenters)")
+        let icon = RailItemView(frame: NSRect(x: 100, y: 80, width: IconRail.width, height: 36))
+        let window = window(holding: icon, flipped: true)
+        defer { window.close() }
+        icon.layoutSubtreeIfNeeded()
+        icon.mouseEntered(with: Self.enter)
+        saw(icon, "entered")
+        CATransaction.flush()
+        saw(icon, "flushed")
+        Thread.sleep(forTimeInterval: pause)
+        saw(icon, "paused")
+        if reenters { icon.mouseEntered(with: Self.enter) }
+        icon.mouseExited(with: Self.exit)
+        saw(icon, "exited")
+    }
+
+    func testDiagnosticAPlain() { fade(pause: 0, reenters: false) }
+    func testDiagnosticBPaused() { fade(pause: 0.3, reenters: false) }
+    func testDiagnosticCPausedThenReentered() { fade(pause: 0.3, reenters: true) }
+
     func testARailIconRisesUnderThePointerAndSinksPressed() throws {
         let icon = RailItemView(frame: NSRect(x: 100, y: 80, width: IconRail.width, height: 36))
         let window = window(holding: icon, flipped: true)
