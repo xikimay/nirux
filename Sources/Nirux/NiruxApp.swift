@@ -211,6 +211,7 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
         window.setFrame(rect, display: false)
         setUpUsageLimits(window: window)
         setUpKeepAwake(shell: shellView)
+        watchBattery()
         setupStatusBarNotices()
         // Copies of a branch an Explain run left when Nirux quit or crashed.
         BranchReview.ExplainCopy.sweepInBackground()

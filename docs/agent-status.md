@@ -98,6 +98,8 @@ While an agent is working or a merge queue is running, Nirux prevents idle sleep
 - Nirux lets the Mac sleep again a minute after the last agent stops, and at once when you turn the setting off or quit.
 - Only idle sleep is prevented. The display still turns off on its schedule, and closing a MacBook's lid still puts it to sleep, except in clamshell mode.
 
+Nirux can't keep a Mac with an empty battery awake. When agents work on battery and the charge is at 20% or less, a notification warns you, in Nirux too: once, until you plug the Mac in.
+
 The setting is **Settings › General › Keep Mac awake while agents work or a merge queue runs**, on by default. `pmset -g assertions | grep Nirux` shows whether Nirux is holding the Mac awake.
 
 ## Claude Code context usage
