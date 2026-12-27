@@ -118,7 +118,9 @@ extension KnowledgeView {
             links("Replaces", brick.replaces.map { [$0] } ?? [])
             links("Replaced by", state.replacedBy.map { [$0] } ?? [])
             heading("Agents")
-            let opening = brick.scope.isSpace ? "find it when they search this space’s knowledge."
+            let leavesOut = if case .brick(_, _, .open) = card { !bricks.givenAtStart.contains(card.id) } else { false }
+            let opening = brick.scope.isSpace ? "\(leavesOut ? "find" : "get it as they start, or find") it when they search this space’s knowledge."
+                    + (leavesOut ? " Newer facts fill what an agent gets as it starts." : "")
                 : "get it when they open \(Self.list(brick.scope.paths))\(brick.macOS == nil ? "" : ", until the next macOS")."
             switch card {
             case _ where !bricks.serves: paragraph("They get none of this space’s bricks: its switch is off (Space Settings › Defaults).")
@@ -128,11 +130,9 @@ extension KnowledgeView {
             case .proposal, .flag: paragraph("Once validated, they " + opening)
             }
             if case .brick(let id, _, let status) = card {
-                if !brick.scope.isSpace {
-                    let reach = bricks.reach[id] ?? .init()
-                    paragraph(reach.tasks == 0 ? "It hasn’t reached a task yet." : "It reached \(reach.tasks) task\(reach.tasks == 1 ? "" : "s")"
-                        + (reach.corrections == 0 ? "." : "; you corrected the agent after it in \(reach.corrections)."))
-                }
+                let reach = bricks.reach[id] ?? .init()
+                paragraph(reach.tasks == 0 ? "It hasn’t reached a task yet." : "It reached \(reach.tasks) task\(reach.tasks == 1 ? "" : "s")"
+                    + (reach.corrections == 0 ? "." : "; you corrected the agent after it in \(reach.corrections)."))
                 for flag in bricks.flags.filter({ $0.brick == id && $0.time > (state.reconfirmedAt ?? 0) }).suffix(3) {
                     paragraph("\(flag.kind.word), said an agent on \(Self.day(flag.time)): \(flag.text)")
                 }

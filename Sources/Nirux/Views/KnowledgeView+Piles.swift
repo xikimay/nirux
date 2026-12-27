@@ -102,6 +102,14 @@ extension Proof {
     }
 }
 
+extension KnowledgeTally {
+    var sentence: String {
+        guard tasks > 0 || repeats > 0 else { return "Last 30 days: no task got one of them yet." }
+        let again = repeats == 0 ? "You never had to repeat one." : "You had to repeat one \(repeats == 1 ? "once" : "\(repeats) times")."
+        return "Last 30 days: \(tasks) task\(tasks == 1 ? "" : "s") got one or more of them. " + again
+    }
+}
+
 extension KnowledgeView {
     private static let titleHeight: CGFloat = 28
     private static let margin: CGFloat = 20
@@ -170,6 +178,7 @@ extension KnowledgeView {
             heading("\(count) brick\(count == 1 ? "" : "s")", piles.contains { !$0.above.isEmpty } ? "Each rests on the one under it." : "")
             stops += drawPiles(piles, in: bricks, top: y, width: body)
             y = (stops.map(\.frame.maxY).max() ?? y) + 48
+            if let tally = bricks.tally { notice(tally.sentence) }
         }
         if pending.isEmpty, piles.isEmpty { y = drawEmpty(width: w, top: y) }
         let flags = bricks.looseFlags.map { flag in

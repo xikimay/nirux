@@ -1319,9 +1319,9 @@ final class PtySession: @unchecked Sendable {
     var cachedAgentState: AgentStatus { state.machine.state }
 
     /// Epoch seconds of the agent's last sign of life: output that wasn't
-    /// input echo (since the foreground command started), or a hook event
-    /// (of any command). 0 = none.
-    var lastAgentActivityAt: TimeInterval { max(state.machine.lastReadAt, state.machine.lastEventAt) }
+    /// input echo (since the foreground command started), a hook event (of
+    /// any command), or an agent of Codex's read at work. 0 = none.
+    var lastAgentActivityAt: TimeInterval { max(state.machine.lastReadAt, state.machine.lastEventAt, state.codexAgents?.seenAtWorkAt ?? 0) }
 
     /// The recognized agent the last status tick saw in the foreground.
     var lastSeenAgent: CodingAgent? { state.machine.lastForegroundName.flatMap(CodingAgent.init(rawValue:)) }
@@ -1781,18 +1781,19 @@ private final class PtyState: @unchecked Sendable {
 
     private static let redrawNudge = Data([0x0C])
 
-    private let pendingTerminalInput = OSAllocatedUnfairLock(initialState: [Data]())
+    private let pendingTerminalInput = OSAllocatedUnfairLock(initialState: [(data: Data, at: Date)]())
 
     /// Ghostty writes to the PTY for text the user enters through it — a
     /// paste (any way: ⌘V, the Edit menu, a right-click), dictation, the
     /// emoji picker — and for its own replies to terminal queries, which
     /// may come on the read queue. The user's text counts as a keystroke,
-    /// noted on the main queue like every other; arrows from a wheel scroll
-    /// count as what may be at the prompt.
+    /// noted on the main queue like every other, at the time it was written;
+    /// arrows from a wheel scroll count as what may be at the prompt.
     func noteTerminalWrite(_ data: Data) {
         guard PtySession.isUserText(data) || data == TypedInput.pasteEnd || AgentStatusMachine.isUpDownArrows(data)
                 || AgentStatusMachine.isPromptShortcut(data) else { return }
-        pendingTerminalInput.withLock { $0.append(data) }
+        let time = now
+        pendingTerminalInput.withLock { $0.append((data, time)) }
         if Thread.isMainThread {
             recordPendingTerminalInput()
         } else {
@@ -1807,8 +1808,8 @@ private final class PtyState: @unchecked Sendable {
             $0 = []
             return writes
         }
-        for data in writes {
-            noteInput(data, at: now)
+        for (data, time) in writes {
+            noteInput(data, at: time)
             if data == TypedInput.pasteEnd { continue }
             if PtySession.isUserText(data) || AgentStatusMachine.isPromptShortcut(data) {
                 machine.noteKeystroke(now: now, keys: data)

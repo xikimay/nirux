@@ -12,6 +12,10 @@ extension SpaceKnowledge {
         let macOS: Int
         /// What agents flagged, the user's dismissals left out.
         var flags: [KnowledgeFlag] = []
+        /// The facts of the space that fit what an agent gets as it starts.
+        var givenAtStart: Set<String> = []
+        /// Its last 30 days.
+        var tally: KnowledgeTally?
 
         struct Reach: Equatable, Sendable {
             var tasks = 0
@@ -35,13 +39,16 @@ extension SpaceKnowledge {
     /// Nil when the space can't keep bricks.
     static func bricks(spaceID: String, stateDirectory: URL = Persistence.stateDirectory) -> Bricks? {
         guard let store = store(spaceID: spaceID, stateDirectory: stateDirectory) else { return nil }
-        let loaded = store.load()
+        let (loaded, uses, now) = (store.load(), KnowledgeUse.load(in: store), Date().timeIntervalSince1970)
+        var session = KnowledgeSession()
+        let facts = KnowledgeDelivery.giveFacts(of: .compile(loaded, now: now, macOS: macOS), to: &session, now: now, macOS: macOS)
         return Bricks(
             loaded: loaded,
-            reach: KnowledgeUse.reach(KnowledgeUse.load(in: store)).mapValues { .init(tasks: $0.tasks, corrections: $0.corrections) },
+            reach: KnowledgeUse.reach(uses).mapValues { .init(tasks: $0.tasks, corrections: $0.corrections) },
             serves: SpaceDefaultsStore.defaults(forSpace: spaceID, stateDirectory: stateDirectory).servesKnowledge,
-            now: Date().timeIntervalSince1970, macOS: macOS,
-            flags: loaded.state.undismissed(KnowledgeFlag.load(in: store))
+            now: now, macOS: macOS,
+            flags: loaded.state.undismissed(KnowledgeFlag.load(in: store)),
+            givenAtStart: Set(facts?.ids ?? []), tally: KnowledgeTally(loaded, uses: uses, now: now, macOS: macOS)
         )
     }
 }

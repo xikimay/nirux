@@ -297,6 +297,34 @@ final class KnowledgePlaceTests: XCTestCase {
         }
     }
 
+    /// Which facts an agent starts with, and what the bricks came to.
+    func testTheFactsOfTheSpaceSayHowAgentsGetThem() throws {
+        try UIFlowHarness.run { harness in
+            let facts = (0..<14).map { number in
+                KnowledgeBrick(
+                    sentence: "Machine \(number) takes a K\(100 + number)/30 B7 filter" + String(repeating: ", checked again each month", count: 7) + ".",
+                    subject: "machine \(number)", scope: .space, proofs: [.typed(quote: "Keep my filters", day: "2026-12-26")],
+                    validatedAt: Date().timeIntervalSince1970 + Double(number)
+                )
+            }
+            let (view, store) = try open(harness, bricks: facts)
+            @MainActor func says(_ words: String, in part: NSView) -> Bool { texts(in: part).contains { $0.field.stringValue.hasPrefix(words) } }
+            view.select(try XCTUnwrap(facts.last).id)
+            XCTAssertTrue(says("They get it as they start, or find it", in: view.inspector))
+            view.select(facts[0].id)
+            XCTAssertTrue(says("They find it when they search", in: view.inspector), "the newest fill the start")
+            XCTAssertTrue(says("Last 30 days: no task got one", in: view.list))
+            let now = Date().timeIntervalSince1970
+            KnowledgeUse.append([
+                .init(time: now, brick: facts[0].id, kind: .got, task: "w1", agent: "claude"),
+                .init(time: now + 7_200, brick: facts[0].id, kind: .repeated, task: "w1", agent: "claude")
+            ], in: store)
+            view.read()
+            harness.waitUntil("the uses") { says("Last 30 days: 1 task got one or more of them. You had to repeat one once.", in: view.list) }
+            XCTAssertTrue(says("It reached 1 task.", in: view.inspector))
+        }
+    }
+
     /// A recheck that ends as Review opens the place reads it again: still on
     /// the brick asked for.
     func testAReadMeanwhileKeepsTheBrickAskedFor() throws {

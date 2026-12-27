@@ -176,14 +176,18 @@ final class SessionAgentsTests: XCTestCase {
             try rollout("2", source: agent(nil, nickname: "Singer"), [("task_started", 103)]),
             try rollout("3", source: agent("/root/old", nickname: "Kant"), [("task_started", 50)]),
         ]
-        var agents = CodexAgents(process: ProcessInstance(pid: 1, startedAt: 100)).reading(Set(paths))
+        var agents = CodexAgents(process: ProcessInstance(pid: 1, startedAt: 100)).reading(Set(paths), at: 200)
         XCTAssertEqual(agents.atWork.map(\.name), ["read_parser", "Singer"], "a turn a dead codex left open is none of this one's")
         try write([("event_msg", ["type": "task_complete"], 110)], to: URL(fileURLWithPath: paths[1]))
-        agents = agents.reading(Set(paths))
+        agents = agents.reading(Set(paths), at: 210)
         XCTAssertEqual(agents.atWork.map(\.name), ["Singer"])
+        XCTAssertEqual(agents.seenAtWorkAt, 210, "silent since, but at work")
         try write([("event_msg", ["type": "task_started"], 120)], to: URL(fileURLWithPath: paths[1]))
-        XCTAssertEqual(agents.reading(Set(paths)).atWork.map(\.name), ["read_parser", "Singer"], "a follow-up woke it")
-        XCTAssertEqual(agents.reading(Set(paths.prefix(1))).atWork, [], "closed with it")
+        agents = agents.reading(Set(paths), at: 220)
+        XCTAssertEqual(agents.atWork.map(\.name), ["read_parser", "Singer"], "a follow-up woke it")
+        agents = agents.reading(Set(paths.prefix(1)), at: 230)
+        XCTAssertEqual(agents.atWork, [], "closed with it")
+        XCTAssertEqual(agents.seenAtWorkAt, 220)
     }
 
     private func write(_ lines: [(type: String, payload: [String: Any], at: TimeInterval)], to url: URL) throws {

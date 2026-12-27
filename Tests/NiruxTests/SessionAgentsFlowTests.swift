@@ -64,7 +64,14 @@ final class SessionAgentsFlowTests: XCTestCase {
             try hook("Stop", ["background_tasks": listed("a1", "a2")])
             XCTAssertEqual(session.agents, ["Main agent: at rest", "Read a1: working", "Read a2: working"])
             XCTAssertEqual(session.row?.rowSummary.mark, .working, "its turn is over, not its agents' work")
-            XCTAssertEqual(session.harness.shell.agentReadings(of: session.task, snapshot: ProcessSnapshot()).map(\.status), [.working], "what the Lead reads")
+            let shell = session.harness.shell
+            XCTAssertEqual(shell.agentReadings(of: session.task, snapshot: ProcessSnapshot()).map(\.status), [.working], "what the Lead reads")
+            let awake = KeepAwakeController(enabled: true, assertions: FakeSleepAssertions(), schedule: ManualSchedule().schedule)
+            shell.keepAwake = awake
+            shell.lastMetadataRefreshAt = ProcessInfo.processInfo.systemUptime - NiruxShellView.heartbeatStaleAfter - 1
+            shell.refreshAgentStatusInBackground()
+            XCTAssertEqual(awake.workingAgentCount, 1, "in the background")
+            XCTAssertEqual(shell.workingAgentCount(now: Date().addingTimeInterval(KeepAwakeController.activityTimeout)), 0, "gone silent")
 
             let nested = try XCTUnwrap(AgentHookEvent(
                 kind: .agy, payload: ["hookEventName": "SessionStart", "conversationId": "c0", "rootConversationId": "c0"],
@@ -77,7 +84,9 @@ final class SessionAgentsFlowTests: XCTestCase {
             try hook("PermissionRequest", ["agent_id": "a2", "agent_type": "Explore", "tool_name": "Bash", "tool_input": ["command": "npm test"]])
             XCTAssertEqual(session.agents, ["Main agent: at rest", "Read a1: working", "Read a2: needs you"])
             XCTAssertEqual(session.row?.rowSummary.mark, .needsYou)
+            XCTAssertEqual(awake.workingAgentCount, 0, "it waits on the user")
             try hook("PostToolUse", ["agent_id": "a2", "agent_type": "Explore", "tool_name": "Bash", "tool_input": ["command": "npm test"]])
+            XCTAssertEqual(awake.workingAgentCount, 1)
 
             for (id, left) in [("a1", listed("a1", "a2")), ("a2", listed("a2"))] {
                 try hook("SubagentStop", ["agent_id": id, "agent_type": "Explore", "background_tasks": left])
@@ -86,6 +95,7 @@ final class SessionAgentsFlowTests: XCTestCase {
             try hook("UserPromptSubmit", ["prompt": "<task-notification>"])
             try hook("Stop", ["background_tasks": listed()])
             XCTAssertNotEqual(session.row?.rowSummary.mark, .working)
+            XCTAssertEqual(awake.workingAgentCount, 0)
         }
     }
 
@@ -102,11 +112,20 @@ final class SessionAgentsFlowTests: XCTestCase {
             for url in rollouts { try write("event_msg", ["type": "task_started"], to: url) }
             session.harness.waitUntil("its two agents at work") { session.agents.suffix(2) == ["part_1: working", "part_2: working"] }
             XCTAssertEqual(session.row?.rowSummary.mark, .working)
-            let pty = try XCTUnwrap(session.column.pty)
+            let shell = session.harness.shell, pty = try XCTUnwrap(session.column.pty)
+            @MainActor func waitForRead(_ what: String, by refresh: () -> Void) {
+                let last = pty.lastAgentActivityAt
+                refresh()
+                session.harness.waitUntil(what) { pty.lastAgentActivityAt > last }
+            }
+            waitForRead("no read on its way") { shell.refreshMetadata() }
+            shell.lastMetadataRefreshAt = ProcessInfo.processInfo.systemUptime - NiruxShellView.heartbeatStaleAfter - 1
+            waitForRead("its agents read in the background") { shell.refreshAgentStatusInBackground() }
             for (state, kind, main) in [(AgentProgramStatus.State.done, nil, "at rest"), (.blocked, "permission", "needs you"), (.working, nil, "working")] {
                 pty.onProgramStatus?(.init(state: state, kind: kind, message: nil, agent: .codex))
                 XCTAssertEqual(session.agents.first, "Main agent: \(main)", "\(state)")
                 XCTAssertEqual(session.row?.rowSummary.mark == .working, state != .blocked, "\(state)")
+                XCTAssertEqual(shell.workingAgentCount(), state == .blocked ? 0 : 1, "\(state)")
             }
             let front = pty.foregroundProcess(snapshot: ProcessSnapshot())
             XCTAssertFalse(pty.goesOn(foreground: front, main: (.needsAttention, nil)), "it may wait on the user")
