@@ -495,13 +495,13 @@ final class KeepAwakeShellTests: XCTestCase {
             )
             XCTAssertEqual(pty.cachedAgentState, .working)
             shell.updateKeepAwake()
-            XCTAssertEqual(shell.workingAgentCount, 1)
+            XCTAssertEqual(shell.workingAgentCount(), 1)
             XCTAssertTrue(controller.isActive)
 
             // No claude in that terminal: a refresh sees the turn is over.
             shell.updateSidebar()
             XCTAssertEqual(pty.cachedAgentState, .idle)
-            XCTAssertEqual(shell.workingAgentCount, 0)
+            XCTAssertEqual(shell.workingAgentCount(), 0)
             clock.advance(by: KeepAwakeController.gracePeriod)
             XCTAssertFalse(controller.isActive)
             XCTAssertTrue(assertions.held.isEmpty)
@@ -605,8 +605,8 @@ final class KeepAwakeShellTests: XCTestCase {
         }
     }
 
-    /// Through the shell's count: a "working" column silent for longer
-    /// than the timeout (a Claude turn interrupted with Esc) is dropped.
+    /// A "working" column silent for longer than the timeout (a Claude turn
+    /// interrupted with Esc) is dropped.
     func testShellCountDropsSilentWorkingColumns() {
         let now = Date()
         let prompt = { (secondsAgo: TimeInterval) -> PtySession in
@@ -620,7 +620,7 @@ final class KeepAwakeShellTests: XCTestCase {
         let fresh = prompt(5)
         let silent = prompt(KeepAwakeController.activityTimeout + 1)
         XCTAssertEqual(silent.cachedAgentState, .working)
-        XCTAssertEqual(NiruxShellView.workingAgentCount(of: [fresh, silent, PtySession()], now: now), 1)
+        XCTAssertEqual([fresh, silent, PtySession()].map { NiruxShellView.countsAsWorking($0, foreground: nil, now: now) }, [true, false, false])
     }
 
     /// The background poll skips an idle Claude with hooks (its hook
