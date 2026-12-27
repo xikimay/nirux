@@ -99,6 +99,7 @@ enum MemorySearchTool {
     ) -> String? {
         let source: String
         let text: String
+        var terms = terms
         switch entry.source {
         case .rule:
             guard let (ruleFile, rule) = knowledge.rule(of: entry) else { return nil }
@@ -113,7 +114,9 @@ enum MemorySearchTool {
             text = "\(entry.title) — \(entry.detail). \(line.target) \(line.hook)"
         case .brick(let id):
             guard let brick = knowledge.bricks?.loaded.bricks[id] else { return nil }
-            source = "brick \(id), " + brick.scope.paths.joined(separator: ", ")
+            source = (["brick \(id)"] + brick.scope.paths).joined(separator: ", ")
+            // From its start: a fact cut short says something else.
+            terms = []
             text = "\(brick.sentence) (proof: \(brick.proofs.map(\.label).joined(separator: " · ")))"
         }
         let excerpt = HistorySearch.excerpt(of: text, terms: terms) ?? "[Excerpt withheld.]"

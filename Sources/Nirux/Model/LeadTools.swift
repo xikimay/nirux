@@ -851,6 +851,9 @@ enum LeadTools {
             }
         case _ where spaceNames.contains(tool):
             return spaceToolProblem(tool: tool, arguments: arguments)
+        case KeepFactTool.name:
+            guard case .failure(let problem) = KeepFactTool.parse(arguments) else { return nil }
+            return problem.message
         case _ where ResidentTools.names.contains(tool):
             return ResidentTools.argumentProblem(tool, arguments)
         case _ where PlanTools.names.contains(tool) || ProductTools.names.contains(tool):

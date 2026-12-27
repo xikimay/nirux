@@ -310,14 +310,44 @@ final class KnowledgePlaceTests: XCTestCase {
         }
     }
 
-    /// An earlier Nirux kept that a proof failed, not which: none is said to hold.
-    func testNoProofHoldsWhileOneOfThemBrokeUnnamed() {
+    /// Each says what was seen of it, "unknown" when nothing looked. An earlier
+    /// Nirux kept that a proof failed, not which: none it checks is said found.
+    func testAProofSaysWhatWasChecked() {
+        let proofs: [Proof] = [.text(path: "a.swift", text: "let a"), .typed(quote: "Keep it", day: "2026-12-26"), .said(quote: "Keep it", day: "2026-12-26")]
+        func words(_ state: BrickState) -> [String] { proofs.enumerated().map { state.mark(of: $1, at: $0).word } }
         var state = BrickState()
-        XCTAssertEqual(state.mark(ofProof: 0).word, "holds")
+        XCTAssertEqual(words(state), ["text found", "typed by you", "unknown"])
         state.failedAt = 1
-        XCTAssertEqual(state.mark(ofProof: 0).sign, "–")
-        state.failedProofs = [1]
-        XCTAssertEqual([0, 1].map { state.mark(ofProof: $0).word }, ["holds", "broke"])
+        XCTAssertEqual(words(state), ["one of these broke", "typed by you", "unknown"])
+        state.failedProofs = [0]
+        XCTAssertEqual(words(state), ["not found", "typed by you", "unknown"])
+    }
+
+    /// "It Changed…" keeps the first brick, closed, under a new one the user wrote; Undo takes that back.
+    func testAFactThatChangedIsReplacedByWhatTheUserWrites() throws {
+        try UIFlowHarness.run { harness in
+            let fact = KnowledgeBrick(
+                sentence: "The filters are K120/30 B7.", subject: "filters", scope: .space, proofs: [.typed(quote: "Keep my filters", day: "2026-12-26")], validatedAt: 1
+            )
+            let (view, store) = try open(harness, bricks: [fact])
+            var answers = ["Two sentences. In one brick.", "The filters are K140/20 B9."]
+            var asked: [String] = []
+            harness.shell.sideEffects.runModal = { alert in
+                asked.append(alert.informativeText)
+                let text = alert.accessoryView?.subviews.lazy.compactMap { ($0 as? NSScrollView)?.documentView as? NSTextView }.first
+                text?.string = answers.removeFirst()
+                return .alertFirstButtonReturn
+            }
+            try XCTUnwrap(UIFlowHarness.button(titled: "It Changed…", in: view.inspector)).performClick(nil)
+            harness.waitUntil("the new brick") { !view.isDeciding && view.selectedCard?.brick?.sentence == "The filters are K140/20 B9." }
+            XCTAssertTrue(asked.last?.contains("one sentence") == true, "\(asked)")
+            let loaded = store.load()
+            XCTAssertEqual(loaded.state(of: fact.id).replacedBy, view.selectedCard?.id)
+            XCTAssertEqual(loaded.bricks[fact.id]?.sentence, fact.sentence, "never edited")
+            view.decisions?.undo()
+            harness.waitUntil("the first brick") { !view.isDeciding && store.load().bricks.count == 1 }
+            XCTAssertNil(store.load().state(of: fact.id).closedAt)
+        }
     }
 
     private func blocks(in view: NSView) -> [BrickBlock] {

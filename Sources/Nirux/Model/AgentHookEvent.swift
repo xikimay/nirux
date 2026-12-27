@@ -147,6 +147,9 @@ struct AgentHookEvent: Codable, Equatable {
     /// a `rate_limit` may be the servers' for a moment. Nil from older
     /// receivers and on other events.
     var reachedUsageLimit: Bool?
+    /// On a StopFailure, whether Claude's words say the Mac's sleep cut the
+    /// reply: its kind is any server error's. Nil as for `reachedUsageLimit`.
+    var cutBySleep: Bool?
     /// On a Codex turn end whose thread holds one message, its
     /// `CodexLaunch.promptDigest`, never the text: it proves the thread its
     /// launch prompt started (a fork holds the forked ones too). Nil from
@@ -268,9 +271,10 @@ struct AgentHookEvent: Codable, Equatable {
                 task["type"] as? String == "subagent" ? task["id"] as? String : nil
             } : nil
             hasBackgroundWork = name == .stop ? (payload["background_tasks"] as? [[String: Any]]).map { !$0.isEmpty } : nil
-            reachedUsageLimit = name == .stopFailure
-                ? ["error_details", "last_assistant_message"].contains { (payload[$0] as? String).map(BranchReview.isUsageLimit) ?? false }
-                : nil
+            let errorTexts = name == .stopFailure ? ["error_details", "last_assistant_message"].compactMap { payload[$0] as? String } : nil
+            reachedUsageLimit = errorTexts?.contains(where: BranchReview.isUsageLimit)
+            let isServerError = payload["error"] as? String == "server_error"
+            cutBySleep = errorTexts?.contains { isServerError && $0.contains("Your computer went to sleep") }
             reviewPasses = switch name {
             case .userPromptSubmit:
                 (payload["prompt"] as? String).flatMap(ReviewPass.passes(inPrompt:))?.map(\.rawValue)

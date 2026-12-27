@@ -17,10 +17,9 @@ enum NiruxMCPServer {
     /// What Claude adds to the system prompt for this server.
     static let instructions = """
         history_search reads this project's past Claude conversations: use it when a task builds on earlier \
-        work, or the user or the code brings up a past decision. memory_search finds project rules and notes. \
+        work or a past decision comes up. memory_search finds project rules and notes. \
         Nirux's binary ($NIRUX_CLI_PATH) starts no task: run it only for the --mission commands Nirux \
-        gives you, and never launch the app itself (open -a Nirux, open -n) to start work: that can open a \
-        second Nirux.
+        gives you, and never launch the app itself (open -a Nirux, open -n): that can open a second one.
         """
 
     /// For the agent of a Nirux workspace that isn't a space's Lead: its
@@ -29,15 +28,14 @@ enum NiruxMCPServer {
         You can hand part of your task to another agent: start_task starts a sub-task under your task, in its \
         own worktree; list_tasks shows your sub-tasks; tell gives one more work; reply answers their questions, \
         and ask_user hands one you can't settle to the user. Their questions and \
-        results arrive as [Nirux Mission] messages, typed into your prompt once your turn is over or brought in \
-        by Nirux's hook: after \
+        results arrive as [Nirux Mission] messages, typed into your prompt or brought in by Nirux's hook: after \
         starting sub-tasks, go on with your own work or end your turn; don't poll or sleep. Report your own \
         result only once the sub-tasks you need are done. A sub-task can't start sub-tasks of its own. When you ask the agent \
         that started you with --mission ask, add --kind (decision, access or spec-mismatch) and --recommend: the \
         answer you'd pick, or for access exactly what is needed and where. When Nirux's merge queue lands your pull \
         request, merge the base branch into yours only when it conflicts, the queue left it out of a red train, or you \
-        build on what just landed: the queue lands it up to date. ci_status reads your pull request's CI and why it \
-        failed. Never wait awake: call it with wait and end your turn.
+        build on what just landed: the queue lands it up to date. For CI, use ci_status, not gh. \
+        Never wait awake: call it with wait and end your turn.
         """
 
     /// Added for a task whose space lets its tasks manage spaces.
@@ -61,7 +59,7 @@ enum NiruxMCPServer {
         Omit product for questions and independent technical operations. Group related fixes. Follow up and review \
         with tell, the user's tasks too. This checkout is the user's own and work goes to tasks: don't edit, commit or switch \
         branches in it. Tasks' \
-        questions and results arrive as [Nirux Mission] messages, typed once your turn is over or brought in by Nirux's hook: \
+        questions and results arrive as [Nirux Mission] messages, typed or brought in by Nirux's hook: \
         end your turn after starting or telling tasks, and don't poll or sleep. Use reply when the brief, code or conversation \
         answers a question; otherwise ask_user and explain why, so the user isn't asked what you can settle, nor bypassed on what \
         is theirs. The user follows the space from the sidebar: when a task's next step or blocker changes, record it with \
@@ -79,8 +77,9 @@ enum NiruxMCPServer {
     /// task's agent in a space without its team learns neither, as in its
     /// terminal.
     static func instructions(for context: Context) -> String {
-        if context.isLead { return leadInstructions + "\n\n" + instructions }
+        if context.isLead { return leadInstructions + "\n\n" + instructions + " " + KeepFactTool.instructions }
         guard context.isWorkspaceAgent else { return instructions + "\n\n" + skillInstructions }
+        let instructions = instructions + " " + KeepFactTool.instructions
         // A kept task's role, team on or off.
         let resident = context.isResident ? "\n\n" + ResidentTools.instructions : ""
         guard context.hasTeam else { return instructions + resident }
@@ -133,7 +132,7 @@ enum NiruxMCPServer {
     /// Every tool, pre-allowed for every Claude Nirux launches; the Lead's
     /// are listed to a Lead only, a task's (the same names) to the agent of
     /// any other Nirux workspace, and the app checks each call.
-    static let toolNames = localToolNames + LeadTools.names + PlanTools.names + ProductTools.names + ResidentTools.names
+    static let toolNames = localToolNames + [KeepFactTool.name] + LeadTools.names + PlanTools.names + ProductTools.names + ResidentTools.names
 
     /// Who runs the server, and where.
     struct Context: Sendable {
@@ -224,23 +223,23 @@ enum NiruxMCPServer {
         /// while the space's day plan is off; this server refuses those
         /// that start new work while its space's team is off.
         var appToolNames: [String] {
-            if isLead { return LeadTools.names + PlanTools.leadNames + ProductTools.names }
-            return isWorkspaceAgent ? TaskTools.callableNames + PlanTools.taskNames + ProductTools.taskNames + ResidentTools.names : []
+            if isLead { return [KeepFactTool.name] + LeadTools.names + PlanTools.leadNames + ProductTools.names }
+            return isWorkspaceAgent ? [KeepFactTool.name] + TaskTools.callableNames + PlanTools.taskNames + ProductTools.taskNames + ResidentTools.names : []
         }
 
         /// Their definitions, for `tools/list`.
         var appToolDefinitions: [[String: Any]] {
             let listing = listing
             if isLead {
-                return LeadTools.definitions + (plansTheDay ? PlanTools.leadDefinitions : [])
+                return [KeepFactTool.definition] + LeadTools.definitions + (plansTheDay ? PlanTools.leadDefinitions : [])
                     + ProductTools.leadDefinitions
             }
             guard isWorkspaceAgent else { return [] }
-            // Neither needs the team.
+            // None needs the team.
             let own = (listing.worksOnProduct ? ProductTools.taskDefinitions : [])
                 + (listing.isResident ? ResidentTools.definitions(answering: listing.isAsked) : [])
-            guard hasTeam else { return own }
-            return TaskTools.definitions(managingSpaces: tasksManageSpaces) + (plansTheDay ? PlanTools.taskDefinitions : []) + own
+            guard hasTeam else { return [KeepFactTool.definition] + own }
+            return [KeepFactTool.definition] + TaskTools.definitions(managingSpaces: tasksManageSpaces) + (plansTheDay ? PlanTools.taskDefinitions : []) + own
         }
         /// Tests shorten the Lead's calls' wait for the app.
         var leadTimeout: TimeInterval?
@@ -359,16 +358,16 @@ enum NiruxMCPServer {
     /// A Lead's or a task's tool: checked here, then sent to the running
     /// app, which acts and answers (see LeadChannel).
     static func callAppTool(_ name: String, arguments: [String: Any], context: Context, callerThreadID: String? = nil) -> ToolResult {
-        // An agent started while the team was on still lists them. A kept
-        // task's tools don't need the team.
-        if !context.isLead, !(ResidentTools.names + ProductTools.taskNames).contains(name), !context.hasTeam,
+        // An agent started while the team was on still lists them.
+        let needsNoTeam = [KeepFactTool.name] + ResidentTools.names + ProductTools.taskNames
+        if !context.isLead, !needsNoTeam.contains(name), !context.hasTeam,
            !TaskTools.followUpNames.contains(name) || LeadTools.isSpaceCall(name, arguments) {
             return ToolResult(text: teamOffAnswer(name), isError: true)
         }
         if let problem = LeadTools.problem(tool: name, arguments: arguments, subtask: !context.isLead) {
             return ToolResult(text: problem, isError: true)
         }
-        switch send(name, arguments, context: context, callerThreadID: ResidentTools.names.contains(name) ? callerThreadID : nil) {
+        switch send(name, arguments, context: context, callerThreadID: ([KeepFactTool.name] + ResidentTools.names).contains(name) ? callerThreadID : nil) {
         case nil:
             return ToolResult(text: "This terminal isn't one of Nirux's.", isError: true)
         case .answered(let response):

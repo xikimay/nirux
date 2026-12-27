@@ -15,6 +15,11 @@ extension NiruxShellView {
         return bricks.broken.count + bricks.proposed.count
     }
 
+    func holdsBricks(inSpace spaceID: String) -> Bool {
+        let bricks = waitingBricks(inSpace: spaceID)
+        return bricks.standing + bricks.proposed.count > 0
+    }
+
     private func waitingBricks(inSpace spaceID: String) -> KnowledgeStore.Loaded.Waiting {
         if let known = waitingBricks[spaceID] { return known }
         let read = readWaitingBricks(inSpace: spaceID) ?? .init()

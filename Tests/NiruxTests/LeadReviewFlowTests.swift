@@ -71,7 +71,9 @@ final class LeadReviewFlowTests: XCTestCase {
             shell.recheckKnowledge(spaceIDs: [lead.space])
             harness.waitUntil("the check", timeout: .gitWork) { self.review(shell) == LeadReview(brokenProofs: 1) }
 
-            XCTAssertEqual(SpaceKnowledge.waiting(spaceID: lead.space, serves: false), .init())
+            let unserved = SpaceKnowledge.waiting(spaceID: lead.space, serves: false)
+            XCTAssertEqual(unserved?.broken, [])
+            XCTAssertEqual(unserved?.standing, 1, "Knowledge still shows it")
 
             let menu = try XCTUnwrap(shell.sidebar.leadReviewMenu?(lead.space))
             harness.perform(["Review Broken Proof…"], in: menu)

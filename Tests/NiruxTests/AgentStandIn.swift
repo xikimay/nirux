@@ -32,9 +32,9 @@ struct AgentStandIn {
     }
 
     @MainActor
-    /// `holding`: a file it keeps open, as Codex does its thread's rollout.
-    func launch(in column: ColumnState, as agent: CodingAgent = .claude, arguments: [String] = [], holding file: URL? = nil) {
-        let hold = file.map { "exec 7<'\($0.path)'; " } ?? ""
+    /// `holding`: files it keeps open, as Codex does its threads' rollouts.
+    func launch(in column: ColumnState, as agent: CodingAgent = .claude, arguments: [String] = [], holding files: [URL] = []) {
+        let hold = files.enumerated().map { "exec \(7 + $0.offset)<'\($0.element.path)'; " }.joined()
         column.launch("(\(hold)\(command(named: agent.rawValue, arguments: arguments)))", agent: agent)
     }
 
