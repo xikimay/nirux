@@ -74,7 +74,9 @@ final class CIStatusToolTests: XCTestCase {
         var latestEnd: TimeInterval { state.withLock { $0.latestEnd } }
     }
 
-    private func call(_ arguments: [String: Any], _ world: World, _ calls: Calls = Calls()) -> NiruxMCPServer.ToolResult {
+    private func call(
+        _ arguments: [String: Any], _ world: World, _ calls: Calls = Calls(), context: NiruxMCPServer.Context? = nil
+    ) -> NiruxMCPServer.ToolResult {
         let effects = CIStatusTool.Effects(
             gh: { call in
                 let arguments = call.arguments
@@ -105,7 +107,7 @@ final class CIStatusToolTests: XCTestCase {
             pushed: { _, _ in world.pushed },
             sleep: { calls.sleep($0) }, now: { calls.now }
         )
-        let context = NiruxMCPServer.Context(
+        let context = context ?? NiruxMCPServer.Context(
             workingDirectory: "/nonexistent/repo", environment: [:], stateDirectory: URL(fileURLWithPath: "/nonexistent/state"),
             claudeProjects: URL(fileURLWithPath: "/nonexistent/projects")
         )
@@ -214,7 +216,7 @@ final class CIStatusToolTests: XCTestCase {
             Queued (no runner yet): Tests / riders
             Passed: Tests / lint
             Skipped or neutral: CodeQL
-            Pass wait (seconds) to wait for them.
+            Pass wait (seconds) to be told when they end.
             """)
         XCTAssertEqual(calls.gh, [
             ["pr", "list", "--head", Self.branch, "--state", "open", "--json", CIStatusTool.fields, "--limit", "100"],
@@ -245,6 +247,78 @@ final class CIStatusToolTests: XCTestCase {
             - Tests / ui: run 7, attempt 1 (it tested bbbbbbb, not the head)
                 Not red in this attempt: a new one may be running.
             """)
+    }
+
+    // MARK: - A wait Nirux takes over
+
+    /// The running app as the tool sees it: what it was asked, each request
+    /// answered "Noted." or refused, until the test ends.
+    private func startApp(refusing: Bool = false) throws -> (context: NiruxMCPServer.Context, asked: OSAllocatedUnfairLock<[LeadChannel.Request]>) {
+        let state = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-ci-status-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+        let asked = OSAllocatedUnfairLock(initialState: [LeadChannel.Request]())
+        let answerRequests: @Sendable () -> Void = {
+            while !Thread.current.isCancelled {
+                for request in LeadChannel.takeRequests(stateDirectory: state) {
+                    asked.withLock { $0.append(request) }
+                    LeadChannel.respond(.init(id: request.id, text: "Noted.", isError: refusing), stateDirectory: state)
+                }
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+        }
+        let app = Thread(block: answerRequests)
+        app.start()
+        addTeardownBlock {
+            app.cancel()
+            try? FileManager.default.removeItem(at: state)
+        }
+        var context = NiruxMCPServer.Context(
+            workingDirectory: "/nonexistent/repo",
+            environment: ["NIRUX_WORKSPACE_ID": "task", "NIRUX_AGENT_UUID": "agent-1", NiruxLaunchAuthorization.environmentKey: "launch"],
+            stateDirectory: state, claudeProjects: state
+        )
+        context.leadTimeout = 10
+        return (context, asked)
+    }
+
+    func testAWaitForPendingChecksIsNiruxsAndTheCallAnswersAtOnce() throws {
+        let app = try startApp()
+        let running = World(pullRequests: [Self.pullRequest([Self.check("core", run: 7, status: "IN_PROGRESS")])])
+        let calls = Calls()
+        XCTAssertEqual(call(["wait": 45], running, calls, context: app.context).text, """
+            PR #52 (open) at aaaaaaa: 1 running.
+            Noted.
+            Running: Tests / core
+            """)
+        XCTAssertEqual(calls.sleeps, [])
+        let request = try XCTUnwrap(app.asked.withLock { $0 }.first)
+        XCTAssertEqual(request.tool, CIStatusTool.name)
+        XCTAssertEqual(request.argumentObject as NSDictionary, [
+            "url": "\(Self.repository)/pull/52", "head": Self.head, "shownHead": Self.head, "branch": Self.branch
+        ])
+
+        // Just pushed: the checks to come are the pushed commit's.
+        var pushed = running
+        pushed.checkout = Self.checkout(head: Self.pushed)
+        pushed.ancestors = [Self.head]
+        pushed.pushed = Self.pushed
+        XCTAssertTrue(call(["wait": 45], pushed, context: app.context).text.contains("\nNoted.\n"))
+        let last = app.asked.withLock { $0 }.last?.argumentObject
+        XCTAssertEqual(last?["head"] as? String, Self.pushed)
+        XCTAssertEqual(last?["shownHead"] as? String, Self.head)
+
+        // Read once, and with nothing pending: nothing to take over.
+        _ = call([:], running, context: app.context)
+        _ = call(["wait": 45], World(pullRequests: [Self.pullRequest([Self.check("core", run: 7, conclusion: "SUCCESS")])]), context: app.context)
+        XCTAssertEqual(app.asked.withLock { $0 }.count, 2)
+    }
+
+    func testTheCallWaitsWhereNiruxCantTellTheAgent() throws {
+        let app = try startApp(refusing: true)
+        let calls = Calls()
+        let world = World(pullRequests: [Self.pullRequest([Self.check("core", run: 7, status: "IN_PROGRESS")])])
+        XCTAssertTrue(call(["wait": 45], world, calls, context: app.context).text.contains("Still pending after 45 s"))
+        XCTAssertEqual(calls.sleeps, [30, 15])
     }
 
     // MARK: - A separate run that skipped every job
@@ -283,7 +357,7 @@ final class CIStatusToolTests: XCTestCase {
             PR #52 (open) at aaaaaaa: 1 running, 1 skipped.
             Running: Tests / core (run 7)
             Skipped or neutral: Tests / core (run 8, all reported jobs skipped)
-            Still pending after 45 s: call ci_status again with wait to keep waiting.
+            Still pending after 45 s, and Nirux can't tell you when they end: call ci_status again with wait to keep waiting.
             """)
         XCTAssertEqual(calls.sleeps, [30, 15])
         XCTAssertEqual(calls.gh.count, 3)
@@ -414,7 +488,7 @@ final class CIStatusToolTests: XCTestCase {
         XCTAssertEqual(result.text, """
             PR #52 (open) at aaaaaaa: 1 running.
             Running: Tests / lint
-            Still pending after 45 s: call ci_status again with wait to keep waiting.
+            Still pending after 45 s, and Nirux can't tell you when they end: call ci_status again with wait to keep waiting.
             """)
         XCTAssertEqual(calls.sleeps, [30, 15])
 
@@ -422,7 +496,7 @@ final class CIStatusToolTests: XCTestCase {
             PR #52 (open) at aaaaaaa: 1 running.
             Reading GitHub again failed (gh: Not Found (HTTP 404)): this is what it said 45 s ago.
             Running: Tests / lint
-            Still pending after 45 s: call ci_status again with wait to keep waiting.
+            Still pending after 45 s, and Nirux can't tell you when they end: call ci_status again with wait to keep waiting.
             """)
     }
 

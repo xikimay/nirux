@@ -157,7 +157,7 @@ Order:
     merged or closed.
 - **Resume** (#55) sends `continue` to an agent stopped on an API error, only
   if it is back at its prompt (Nirux does it without a click for a reply the
-  Mac's sleep cut: [After the Mac sleeps](../agent-status.md#after-the-mac-sleeps)),
+  Mac's sleep or a sign-out cut: [After the Mac sleeps](../agent-status.md#after-the-mac-sleeps)),
   and reopens the conversation of a `claude` that
   exited mid-turn. It uses the sidebar's actions and refusals: a refused Resume
   shows disabled, with the reason.

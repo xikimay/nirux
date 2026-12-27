@@ -630,7 +630,7 @@ extension NiruxShellView {
         let hooks = AgentHookCenter.shared
         guard hooks.journalsFinalMessages != journals else { return }
         hooks.journalsFinalMessages = journals
-        NiruxApp.publishAccountMarker(readsFinalMessages: hooks.readsFinalMessages, triagesCI: NiruxApp.currentTriageCIFailures())
+        NiruxApp.publishAccountMarker(readsFinalMessages: hooks.readsFinalMessages)
     }
 
     /// While Nirux is in the background, without its heartbeat, the journals

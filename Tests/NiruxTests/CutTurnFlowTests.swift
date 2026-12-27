@@ -4,10 +4,10 @@ import XCTest
 @testable import Nirux
 
 /// Turns the Mac's sleep cut go on by themselves
-/// (NiruxShellView+SleepCuts), their Claudes stand-ins, the wake and the
+/// (NiruxShellView+CutTurns), their Claudes stand-ins, the wake and the
 /// network made up.
 @MainActor
-final class SleepCutFlowTests: XCTestCase {
+final class CutTurnFlowTests: XCTestCase {
     private struct Cut {
         let task: WorkspaceState
         let pty: PtySession
@@ -80,12 +80,12 @@ final class SleepCutFlowTests: XCTestCase {
         return cut
     }
 
-    private static let step = 1.5 * NiruxShellView.sleepCutSpacing
+    private static let step = 1.5 * NiruxShellView.cutTurnSpacing
 
     /// The nth check since `start`, each past the last one's spacing.
     private func check(_ nth: Double, since start: TimeInterval, _ harness: UIFlowHarness) {
-        harness.shell.resumeSleepCuts(snapshot: ProcessSnapshot(), now: start + nth * Self.step)
-        harness.waitUntil("the check over") { !harness.shell.sleepCutPace.isAsking }
+        harness.shell.resumeCutTurns(snapshot: ProcessSnapshot(), now: start + nth * Self.step)
+        harness.waitUntil("the check over") { !harness.shell.cutTurnPace.isAsking }
     }
 
     func testCutTurnsGoOnOnceEachAndOneAtATimeOnceTheMacIsAwake() throws {
@@ -108,7 +108,7 @@ final class SleepCutFlowTests: XCTestCase {
             mac.network = .answers
             check(2, since: start, harness)
             XCTAssertEqual([first.wentOn, second.wentOn].filter { $0 }.count, 1)
-            shell.resumeSleepCuts(snapshot: ProcessSnapshot(), now: start + 2 * Self.step + 1)
+            shell.resumeCutTurns(snapshot: ProcessSnapshot(), now: start + 2 * Self.step + 1)
             XCTAssertEqual(mac.lookups, 2, "too soon for the next")
             check(3, since: start, harness)
             for cut in [first, second] {
@@ -132,7 +132,7 @@ final class SleepCutFlowTests: XCTestCase {
             let start = Date().timeIntervalSince1970
             mac.lookupTime = .milliseconds(200)
             check(1, since: start, harness)
-            XCTAssertGreaterThanOrEqual(harness.shell.sleepCutPace.askedAt, start + Self.step + 0.2)
+            XCTAssertGreaterThanOrEqual(harness.shell.cutTurnPace.askedAt, start + Self.step + 0.2)
         }
     }
 
@@ -417,7 +417,7 @@ final class SleepCutFlowTests: XCTestCase {
             shell.hearDeparture(of: key)
             check(4, since: start, harness)
             XCTAssertFalse(cut.wentOn)
-            XCTAssertFalse(cut.pty.waitsAfterSleep, "it goes on there")
+            XCTAssertFalse(cut.pty.waitsToGoOn, "it goes on there")
         }
     }
 
