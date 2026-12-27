@@ -31,7 +31,7 @@ final class CloudJournalFlowTests: XCTestCase {
                 done(.init(outcome: .cancelled, written: 1), Date().timeIntervalSince1970)
             }
             try hook(.stop, of: column, in: shell, saying: "Finished")
-            sync(harness, until: "interrupted paste recorded") { cloud.outcomes == ["uncertain"] }
+            sync(harness, seeing: cloud, until: "interrupted paste recorded") { cloud.outcomes == ["uncertain"] }
             XCTAssertEqual(cloud.takes, 1)
             XCTAssertEqual(pastes, [TypedPromptSanitizer.bracketedPaste(for: "Please check again")!])
             XCTAssertEqual(shell.toast?.message, "Part of the message from your iPhone stayed in the prompt of “\(task.title)”, unsent")
@@ -49,10 +49,10 @@ final class CloudJournalFlowTests: XCTestCase {
             cloud.direct = true
             _ = try question(in: task, harness, cloud)
             cloud.directText = "Check my notebook"
-            sync(harness, until: "the prompt was submitted") { cloud.outcomes == ["delivered"] && worker.input.contains("Check my notebook") }
+            sync(harness, seeing: cloud, until: "the prompt was submitted") { cloud.outcomes == ["delivered"] && worker.input.contains("Check my notebook") }
             let column = try XCTUnwrap(task.columns.first)
             try hook(.userPromptSubmit, of: column, in: harness.shell)
-            sync(harness, until: "the agent started") { cloud.outcomes.last == "active" }
+            sync(harness, seeing: cloud, until: "the agent started") { cloud.outcomes.last == "active" }
             XCTAssertEqual(cloud.takes, 1)
             XCTAssertEqual(worker.input.components(separatedBy: "Check my notebook").count, 2)
         }
@@ -65,7 +65,7 @@ final class CloudJournalFlowTests: XCTestCase {
             _ = try question(in: task, harness, cloud)
             cloud.onTake = { try self.show(task, false) }
             cloud.directText = "Stay private"
-            sync(harness, until: "the claim was refused and retired") { cloud.outcomes == ["refused"] && cloud.offered == nil }
+            sync(harness, seeing: cloud, until: "the claim was refused and retired") { cloud.outcomes == ["refused"] && cloud.offered == nil }
             XCTAssertEqual(cloud.takes, 1)
             XCTAssertFalse(worker.input.contains("Stay private"))
         }
@@ -114,7 +114,7 @@ final class CloudJournalFlowTests: XCTestCase {
             XCTAssertTrue(launch.contains("resume") && launch.contains(rollout.thread), launch)
             XCTAssertFalse(launch.contains("Check the elevation"))
             column.pty?.onProgramStatus?(.init(state: .idle, kind: nil, message: nil, agent: .codex))
-            sync(harness, until: "one submission to the resumed thread") { cloud.outcomes == ["delivered"] }
+            sync(harness, seeing: cloud, until: "one submission to the resumed thread") { cloud.outcomes == ["delivered"] }
             XCTAssertEqual(requests.map(\.thread), [rollout.thread])
             XCTAssertEqual(requests.map(\.message), ["Check the elevation"])
             XCTAssertEqual(cloud.takes, 1)
@@ -195,7 +195,7 @@ final class CloudJournalFlowTests: XCTestCase {
             sync(harness, until: "Codex proved its thread") { cloud.offered != nil }
             XCTAssertTrue(requests.isEmpty)
             pty.onProgramStatus?(.init(state: .done, kind: nil, message: nil, agent: .codex))
-            sync(harness, until: "CLI delivery") { cloud.outcomes == ["delivered"] }
+            sync(harness, seeing: cloud, until: "CLI delivery") { cloud.outcomes == ["delivered"] }
             XCTAssertEqual(requests.map(\.thread), [thread])
             XCTAssertEqual(requests.map(\.message), ["Try once"])
             XCTAssertFalse(worker.input.contains("Try once"))
@@ -204,7 +204,7 @@ final class CloudJournalFlowTests: XCTestCase {
             sync(harness, until: "a poll before its turn starts") { cloud.polls > polls + 1 }
             XCTAssertEqual(cloud.takes, 1)
             pty.onProgramStatus?(.init(state: .working, kind: nil, message: nil, agent: .codex))
-            sync(harness, until: "activity after delivery") { cloud.outcomes.last == "active" }
+            sync(harness, seeing: cloud, until: "activity after delivery") { cloud.outcomes.last == "active" }
             XCTAssertEqual(cloud.takes, 1)
         }
     }
@@ -785,7 +785,7 @@ extension CloudJournalFlowTests {
             XCTAssertEqual(cloud.takes, 0)
             XCTAssertNotNil(cloud.offered)
             try hook(.stop, of: column, in: shell, saying: "Ready.")
-            sync(harness, until: "the Lead gets one message") { cloud.outcomes == ["delivered"] }
+            sync(harness, seeing: cloud, until: "the Lead gets one message") { cloud.outcomes == ["delivered"] }
             XCTAssertEqual(cloud.takes, 1)
             XCTAssertTrue(worker.input.contains("Check my notebook"))
             XCTAssertEqual(cloud.checks, 2)
@@ -820,7 +820,7 @@ extension CloudJournalFlowTests {
                 try claude.printer.answer(paste: WorkingClaude.screen(words), enter: WorkingClaude.screen())
                 let outcomes = cloud.outcomes
                 cloud.directText = words
-                sync(harness, until: "typed in its turn") { cloud.outcomes == outcomes + [expires ? "uncertain" : "delivered"] }
+                sync(harness, seeing: cloud, until: "typed in its turn") { cloud.outcomes == outcomes + [expires ? "uncertain" : "delivered"] }
                 if expires {
                     XCTAssertFalse(claude.printer.received.contains("\n"))
                     (cloud.directText, cloud.expireClaim) = (nil, false)
@@ -1073,9 +1073,9 @@ extension CloudJournalFlowTests {
             sync(harness, until: "the pairing not checked") { shares.setbacks[space] != nil }
             XCTAssertEqual(shell.leadSharePause(in: space), shares.setbacks[space]?.problem)
             cloud.isDown = false
-            sync(harness, until: "the last run's receipt") { cloud.outcomes == ["delivered"] }
+            sync(harness, seeing: cloud, until: "the last run's receipt") { cloud.outcomes == ["delivered"] }
             cloud.send("Check my notebook", to: target)
-            sync(harness, until: "the message for this conversation") { cloud.outcomes == ["delivered", "delivered"] }
+            sync(harness, seeing: cloud, until: "the message for this conversation") { cloud.outcomes == ["delivered", "delivered"] }
 
             XCTAssertEqual(cloud.generation, generation)
             XCTAssertEqual(cloud.offered, target.uuidString)
@@ -1097,7 +1097,7 @@ extension CloudJournalFlowTests {
             try hook(.userPromptSubmit, of: column, in: harness.shell)
             cloud.send("For the last conversation", to: target)
             let second = try restartLeadClaude(harness, column, session: UUID().uuidString.lowercased())
-            sync(harness, until: "the old message declined") { cloud.outcomes == ["refused"] }
+            sync(harness, seeing: cloud, until: "the old message declined") { cloud.outcomes == ["refused"] }
             let sinceChecked = try XCTUnwrap(cloud.requests.lastIndex(of: "GET /devices"))
             let asked = cloud.requests[sinceChecked...].first { $0.hasSuffix("/journal") || $0.hasSuffix("/direct/mac") }
             XCTAssertEqual(asked?.hasSuffix("/journal"), true, "the thread is read before its messages")
@@ -1109,7 +1109,7 @@ extension CloudJournalFlowTests {
             sync(harness, until: "the third conversation offered") { cloud.polls > polls && lead.cloudJournal != nil }
             XCTAssertEqual(notices(), 1, "nothing was said since")
             cloud.send("For this one", to: target)
-            sync(harness, until: "the new message delivered") { cloud.outcomes == ["refused", "delivered"] }
+            sync(harness, seeing: cloud, until: "the new message delivered") { cloud.outcomes == ["refused", "delivered"] }
             XCTAssertTrue(third.input.contains("For this one"))
             for input in [worker.input, second.input, third.input] { XCTAssertFalse(input.contains("For the last conversation")) }
             XCTAssertEqual(cloud.generation, generation)
@@ -1130,7 +1130,7 @@ extension CloudJournalFlowTests {
             sync(harness, until: "the question closed") { cloud.entries.contains { $0.type == "wait.closed" } }
             XCTAssertFalse(cloud.entries.contains { $0.fields["by"] != nil })
             cloud.send("Go on", to: try XCTUnwrap(lead.cloudJournal?.conversation?.target))
-            sync(harness, until: "a free message") { cloud.outcomes == ["delivered"] }
+            sync(harness, seeing: cloud, until: "a free message") { cloud.outcomes == ["delivered"] }
             XCTAssertTrue(cloud.checkedAnswers.isEmpty)
             XCTAssertTrue(worker.input.contains("Go on"))
             XCTAssertFalse(worker.input.contains("Send it"))
@@ -1296,7 +1296,7 @@ extension CloudJournalFlowTests {
             sync(harness, until: "the queue accepted the message but the receipt was lost") { cloud.missed > 0 }
             XCTAssertEqual(submitted, ["Check that"])
             cloud.isDown = false
-            sync(harness, until: "the original receipt is acknowledged") { !cloud.outcomes.isEmpty }
+            sync(harness, seeing: cloud, until: "the original receipt is acknowledged") { !cloud.outcomes.isEmpty }
             XCTAssertEqual(receipts.count, 2)
             XCTAssertEqual(receipts.first, receipts.last)
             XCTAssertEqual(cloud.takes, 1)
@@ -1320,7 +1320,7 @@ extension CloudJournalFlowTests {
             let pty = try XCTUnwrap(column.pty)
             pty.codexPatience = 5
             cloud.directText = words
-            sync(harness, until: "typed in its turn") { cloud.outcomes == ["delivered"] }
+            sync(harness, seeing: cloud, until: "typed in its turn") { cloud.outcomes == ["delivered"] }
             harness.waitUntil("its Enter") { printer.received == "\u{1B}[200~\(words) \u{1B}[201~\n" }
             XCTAssertEqual(cloud.checks, 2)
             try ends("Typed before sharing", "Private.")
@@ -4800,7 +4800,7 @@ final class DirectMidTurnFlowTests: XCTestCase {
 
     /// Heartbeats, the next poll due at once, until `done`.
     private func poll(_ turn: Turn, until what: String, _ done: @escaping @MainActor () -> Bool) {
-        sync(turn.harness, until: what) {
+        sync(turn.harness, seeing: turn.cloud, until: what) {
             turn.box?.next = .distantPast
             return done()
         }
@@ -5736,8 +5736,8 @@ private extension XCTestCase {
 
     /// Heartbeats until `done`: the rows read each agent's status, then
     /// the journals sync.
-    func sync(_ harness: UIFlowHarness, until what: String, _ done: @escaping @MainActor () -> Bool) {
-        harness.waitUntil(what) {
+    func sync(_ harness: UIFlowHarness, seeing cloud: JournalCloud? = nil, until what: String, _ done: @escaping @MainActor () -> Bool) {
+        waitUntil(cloud.map { "\(what) (outcomes: \($0.outcomes))" } ?? what) {
             harness.shell.updateSidebar()
             harness.shell.syncCloudJournals(snapshot: harness.shownReading())
             return done()
@@ -6288,7 +6288,7 @@ final class DirectAntigravityFlowTests: XCTestCase {
             AgentHookCenter.shared.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
             let column = try XCTUnwrap(task.columns.first)
             let pty = try XCTUnwrap(column.pty)
-            (pty.midTurnPause, pty.midTurnPatience) = (0.02, 0.3)
+            pty.midTurnPause = 0.02
             let front = try XCTUnwrap(pty.foregroundProcess(snapshot: harness.shownReading()))
             let start = try XCTUnwrap(AgentHookEvent(
                 kind: .agy, payload: ["hookEventName": "SessionStart", "conversationId": conversation, "cwd": task.cwd],
@@ -6307,7 +6307,7 @@ final class DirectAntigravityFlowTests: XCTestCase {
 
     /// Heartbeats, the next poll due at once, until `done`.
     private func poll(_ agy: Agy, until what: String, _ done: @escaping @MainActor () -> Bool) {
-        sync(agy.harness, until: what) {
+        sync(agy.harness, seeing: agy.cloud, until: what) {
             agy.box?.next = .distantPast
             return done()
         }
@@ -6533,6 +6533,7 @@ final class DirectAntigravityFlowTests: XCTestCase {
             })
         ]
         try withAgy { agy in
+            agy.pty.midTurnPatience = 0.3
             for (why, taken, outcome, act) in ends {
                 agy.cloud.outcomes = []
                 try hand(agy)
@@ -6696,6 +6697,7 @@ private final class JournalCloud {
     var takes = 0
     var outcomes: [String] = []
     private var directID = UUID().uuidString
+    private var receipts: [String: String] = [:]
     var pictures: [String: Data] = [:]
     /// Out: each request fails as a lost connection does.
     var isDown = false
@@ -6884,9 +6886,10 @@ private final class JournalCloud {
                 return try reply(["granted": true, "receipt": ["id": directID, "state": "claimed"]])
             case "finish":
                 try onFinish?(XCTUnwrap(body as? [String: String]))
-                let state = try XCTUnwrap(body["state"] as? String)
-                outcomes.append(state)
-                return try reply(["receipt": ["id": XCTUnwrap(body["id"] as? String), "state": state]])
+                let (id, state) = (try XCTUnwrap(body["id"] as? String), try XCTUnwrap(body["state"] as? String))
+                // As on the server, the same receipt sent again changes nothing.
+                if receipts.updateValue(state, forKey: id) != state { outcomes.append(state) }
+                return try reply(["receipt": ["id": id, "state": state]])
             default: throw URLError(.badURL)
             }
         }
