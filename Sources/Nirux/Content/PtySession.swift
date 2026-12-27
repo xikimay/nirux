@@ -75,7 +75,7 @@ final class PtySession: @unchecked Sendable {
     /// The session's agents: empty when its main one is alone.
     func sidebarAgents(foreground: ForegroundProcess?, main: AgentActivity) -> [SidebarAgent] {
         let waiting = Set(state.machine.waitingDialogs(foreground: foreground).map(\.agentID))
-        let asks = waiting.contains(nil) || main.codexChoice != nil || agentQuestion(foreground: foreground) != nil
+        let asks = waiting.contains(nil) || mainAsks(foreground: foreground, main: main)
         let isAtWork = state.machine.isMainAtWork ?? (main.status == .working)
         // Without Claude's hooks, only the main agent is known to wait.
         let waits = state.machine.isMainAtWork == nil && main.status == .needsAttention && agentAttentionReason.map { !$0.isTurnEnd && !$0.isFailure } == true
@@ -87,9 +87,14 @@ final class PtySession: @unchecked Sendable {
     /// Whether its session works on past its main turn's end: an agent it
     /// started does, and nothing waits on the user.
     func goesOn(foreground: ForegroundProcess?, main: AgentActivity) -> Bool {
-        (main.status == .idle || agentAttentionReason == .turnFinished) && main.codexChoice == nil
-            && agentVisibleDialog(foreground: foreground) == nil && agentQuestion(foreground: foreground) == nil
+        (agentAttentionReason?.isTurnEnd ?? (main.status == .idle)) && agentTurnFailure == nil && programStatus(of: foreground)?.state != .error
+            && agentVisibleDialog(foreground: foreground) == nil && !mainAsks(foreground: foreground, main: main)
             && !agentsAtWork(foreground: foreground).isEmpty
+    }
+
+    private func mainAsks(foreground: ForegroundProcess?, main: AgentActivity) -> Bool {
+        main.codexChoice != nil || agentQuestion(foreground: foreground) != nil
+            || foreground.map { agyDialogWaits(of: $0.instance) } == true
     }
 
     /// Antigravity's hooks tell its agents, not its status.
@@ -100,12 +105,20 @@ final class PtySession: @unchecked Sendable {
     }
 
     /// What `codex` runs, as last read.
-    func codexAgents(of codex: ProcessInstance) -> CodexAgents {
+    private func codexAgents(of codex: ProcessInstance) -> CodexAgents {
         state.codexAgents.flatMap { $0.process == codex ? $0 : nil } ?? CodexAgents(process: codex)
+    }
+
+    /// What to read them from, unless a read is on its way: a later one could land first.
+    func beginCodexAgentsRead(of codex: ProcessInstance) -> CodexAgents? {
+        guard !state.codexAgentsReadInFlight else { return nil }
+        state.codexAgentsReadInFlight = true
+        return codexAgents(of: codex)
     }
 
     /// Whether the agents at work changed.
     func noteCodexAgents(_ read: CodexAgents) -> Bool {
+        state.codexAgentsReadInFlight = false
         state.codexAgents = read
         let agents = SessionAgents(atWork: read.atWork)
         guard agents != state.machine.agents else { return false }
@@ -1706,6 +1719,7 @@ private final class PtyState: @unchecked Sendable {
     /// thread only).
     var transcriptPrompts: TranscriptPromptReader?
     var codexAgents: CodexAgents?
+    var codexAgentsReadInFlight = false
 
     /// Background pastes running (`PtySession.pasteInBackground`).
     let pasting = OSAllocatedUnfairLock(initialState: 0)

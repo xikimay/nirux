@@ -622,8 +622,9 @@ extension NiruxShellView {
                     changed = true
                 }
                 // `/new` leaves the last conversation's agents at work out of sight.
-                if let agy = event.emitterProcess, [nil, event.rootSessionID ?? event.sessionID].contains(column.boundAgySessionID(of: agy)) {
-                    column.pty?.noteAgents(of: event)
+                if let pty = column.pty, let agy = pty.foregroundProcess(snapshot: snapshot)?.instance, agy == event.emitterProcess,
+                   [nil, event.rootSessionID ?? event.sessionID].contains(column.boundAgySessionID(of: agy)) {
+                    pty.noteAgents(of: event)
                 }
                 continue
             }
@@ -820,8 +821,9 @@ extension NiruxShellView {
     /// Codex tells its agents in its files only, read off the main thread.
     func readCodexAgents(snapshot: ProcessSnapshot) {
         for pty in workspaces.flatMap(\.columns).compactMap(\.pty) {
-            guard let codex = pty.foregroundProcess(snapshot: snapshot), codex.interactiveAgent == .codex else { continue }
-            let (held, rollouts) = (pty.codexAgents(of: codex.instance), Set(Self.rollouts(heldBy: codex.instance, in: snapshot)))
+            guard let codex = pty.foregroundProcess(snapshot: snapshot), codex.interactiveAgent == .codex,
+                  let held = pty.beginCodexAgentsRead(of: codex.instance) else { continue }
+            let rollouts = Set(Self.rollouts(heldBy: codex.instance, in: snapshot))
             Task { [weak self, weak pty] in
                 let read = await Task.detached(priority: .utility) { held.reading(rollouts) }.value
                 if pty?.noteCodexAgents(read) == true { self?.scheduleMetadataRefresh() }

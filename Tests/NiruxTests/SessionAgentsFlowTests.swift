@@ -66,6 +66,14 @@ final class SessionAgentsFlowTests: XCTestCase {
             XCTAssertEqual(session.row?.rowSummary.mark, .working, "its turn is over, not its agents' work")
             XCTAssertEqual(session.harness.shell.agentReadings(of: session.task, snapshot: ProcessSnapshot()).map(\.status), [.working], "what the Lead reads")
 
+            let nested = try XCTUnwrap(AgentHookEvent(
+                kind: .agy, payload: ["hookEventName": "SessionStart", "conversationId": "c0", "rootConversationId": "c0"],
+                env: ["NIRUX_AGENT_UUID": try XCTUnwrap(session.column.agentUUID)], now: Date().timeIntervalSince1970,
+                emitterProcess: ProcessInstance(pid: 1, startedAt: 1)
+            ))
+            session.harness.shell.applyAgentHookEvents([try XCTUnwrap(AgentHookCenter.shared.dispatch(nested))])
+            XCTAssertEqual(session.agents.count, 3, "an agy that Claude runs")
+
             try hook("PermissionRequest", ["agent_id": "a2", "agent_type": "Explore", "tool_name": "Bash", "tool_input": ["command": "npm test"]])
             XCTAssertEqual(session.agents, ["Main agent: at rest", "Read a1: working", "Read a2: needs you"])
             XCTAssertEqual(session.row?.rowSummary.mark, .needsYou)
@@ -141,6 +149,13 @@ final class SessionAgentsFlowTests: XCTestCase {
             XCTAssertEqual(session.agents.dropFirst(), ["Subagent: working"], "/new: the last conversation's work ends out of sight")
             session.column.pty?.onProgramStatus?(.init(state: .blocked, kind: "permission", message: "npm test", agent: .agy))
             XCTAssertEqual(session.agents, ["Main agent: needs you", "Subagent: working"])
+            let pty = try XCTUnwrap(session.column.pty)
+            let front = pty.foregroundProcess(snapshot: ProcessSnapshot())
+            for (state, main) in [(AgentProgramStatus.State.error, "at rest"), (.done, "at rest"), (.working, "working")] {
+                pty.onProgramStatus?(.init(state: state, kind: nil, message: nil, agent: .agy))
+                XCTAssertEqual(session.agents, ["Main agent: \(main)", "Subagent: working"], "\(state)")
+                XCTAssertEqual(pty.goesOn(foreground: front, main: pty.taskActivity(foreground: front, status: pty.cachedAgentState)), state == .done, "\(state)")
+            }
         }
     }
 }

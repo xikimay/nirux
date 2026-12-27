@@ -101,6 +101,11 @@ final class SessionAgentsTests: XCTestCase {
         )
         XCTAssertEqual(Set(ids(machine)), ["a1", "a2"], "it works on: the turn does")
         XCTAssertEqual(machine.isMainAtWork, true)
+        machine.noteKeystroke(now: Date(timeIntervalSince1970: 105), keys: esc)
+        _ = machine.apply(try claude("PostToolUseFailure", [
+            "agent_id": "a1", "agent_type": "Explore", "tool_name": "Bash", "tool_use_id": "u", "is_interrupt": true,
+        ], at: 106), isUserFocused: true)
+        XCTAssertEqual(ids(machine), ["a2"], "the call the key cut")
 
         machine = try waiting()
         _ = machine.apply(try claude("PermissionRequest", [
@@ -109,8 +114,10 @@ final class SessionAgentsTests: XCTestCase {
         XCTAssertEqual(machine.waitingDialogs(foreground: front).map(\.agentID), ["a2"])
         machine.noteKeystroke(now: Date(timeIntervalSince1970: 104), keys: esc)
         XCTAssertEqual(ids(machine), ["a1", "a2"], "the key closed a2's dialog")
+        _ = machine.apply(try claude("SubagentStop", ["agent_id": "a1", "agent_type": "Explore"], at: 105), isUserFocused: true)
         XCTAssertEqual(machine.isMainAtWork, true)
         XCTAssertEqual(machine.waitingDialogs(foreground: front), [], "answered, though no hook says so")
+        XCTAssertEqual(machine.turnInterruptedAt, 104, "what goes on after a sleep still counts it")
     }
 
     func testASkillRunAsAForkIsNamedAfterItsSkill() throws {
@@ -237,8 +244,9 @@ final class SessionAgentsTests: XCTestCase {
 
     func testALongListEndsWithHowManyMore() {
         for (count, more) in [(9, "1 more agent"), (11, "3 more agents")] {
-            let many = (0..<count).map { SidebarAgent(name: "Agent \($0)", state: .working) }
+            let many = (0..<count).map { SidebarAgent(name: "Agent \($0)", state: $0 == 8 ? .needsYou : .working) }
             let open = labels(row(many, isOpen: true)).map(\.stringValue)
+            XCTAssertTrue(open.contains("Agent 8"), "it needs the user: \(open)")
             XCTAssertEqual(open.filter { $0.hasPrefix("Agent ") }.count, 8)
             XCTAssertTrue(open.contains(more), "\(open)")
         }

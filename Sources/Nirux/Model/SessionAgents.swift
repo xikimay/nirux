@@ -37,7 +37,7 @@ struct SessionAgents: Equatable {
         default:
             break
         }
-        if let working = event.workingAgent { note(working) }
+        if let working = event.workingAgent, event.toolEnd != AgentToolEnd.interrupted.rawValue { note(working) }
         if let listed = event.listedAgents {
             atWork.removeAll { agent in agent.isInBackground && !listed.contains { $0.id == agent.id } }
             listed.forEach { note($0) }

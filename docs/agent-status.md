@@ -47,7 +47,7 @@ While Nirux is in the background, it also sends a macOS notification (a click fo
 
 ## Several agents in one session
 
-A session can run other agents beside its main one: subagents, or a Claude Code skill that runs as a fork. Its row then counts them: `2/3` is three agents, the main one included, two of them at work. The open row lists each by its name, or its type, with its state: working, needs you, or at rest (a main agent whose turn is over). An agent that ends leaves the list, and a session with its main agent alone shows no count and no list. The row reads `Working` while any of them works, even once the main agent’s turn is over.
+A session can run other agents beside its main one: subagents, or a Claude Code skill that runs as a fork. Its row then counts them: `2/3` is three agents, the main one included, two of them at work. The open row lists each by its name, or its type, with its state: working, needs you, or at rest (a main agent whose turn is over). An agent that ends leaves the list, and a session with its main agent alone shows no count and no list. The row reads `Working` while any of them works, even once the main agent’s turn is over. These go by the main agent alone: other spaces’ rings, `Cmd+P`, the Dock badge, the merge queue and Keep Mac awake.
 
 Claude Code and Antigravity report their agents through the hooks above. Codex writes them in its session files, which Nirux reads while Codex runs. Two cases don’t show: a session that Claude Code’s `/fork` opens in the background, and an Antigravity subagent sent another message once it was done.
 

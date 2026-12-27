@@ -366,9 +366,12 @@ struct SidebarCardLayout {
             addCaption(reason.capitalizedFirst, limit: 2)
         }
         if isOpen, !workspace.agents.isEmpty {
-            let shown = workspace.agents.prefix(Metrics.agentsShown)
+            // Cut short, the list keeps those that need the user.
+            let all = workspace.agents
+            let shown = (all.count > Metrics.agentsShown ? all.filter { $0.state == .needsYou } + all.filter { $0.state != .needsYou } : all)
+                .prefix(Metrics.agentsShown)
             add(.agents(Array(shown)), height: CGFloat(shown.count) * SidebarPlanRowRenderer.stepHeight)
-            let more = workspace.agents.count - shown.count
+            let more = all.count - shown.count
             if more > 0 { addCaption("\(more) more \(more == 1 ? "agent" : "agents")") }
         }
         let isDetailed = isOpen && !workspace.isLead
