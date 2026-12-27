@@ -805,6 +805,8 @@ struct PersistedWorkspace: Codable {
     var startedOutsideNirux: Bool
     /// See `WorkspaceState.startedByAgent`. Written only when true.
     var startedByAgent: Bool
+    /// See `WorkspaceState.taskStart`.
+    var taskStart: TaskStart?
     /// See `WorkspaceState.isImported`. Written only when true.
     var isImported: Bool
     /// See `WorkspaceState.isResident`. Written only when true: a build
@@ -891,6 +893,7 @@ struct PersistedWorkspace: Codable {
         reviewRuns: [String: ReviewRun]? = nil,
         startedOutsideNirux: Bool = false,
         startedByAgent: Bool = false,
+        taskStart: TaskStart? = nil,
         isImported: Bool = false,
         isResident: Bool = false,
         wake: AgentWake? = nil,
@@ -946,6 +949,7 @@ struct PersistedWorkspace: Codable {
         self.reviewRuns = reviewRuns
         self.startedOutsideNirux = startedOutsideNirux
         self.startedByAgent = startedByAgent
+        self.taskStart = taskStart
         self.isImported = isImported
         self.isResident = isResident
         self.wake = wake
@@ -976,7 +980,7 @@ struct PersistedWorkspace: Codable {
     enum CodingKeys: String, CodingKey {
         case id, title, cwd, columns, focusedColumnIndex, profileID, isInactive, missionID, parentWorkspaceID, parentIsSettled
         case purpose, phase, lastSummary, lastSummaryIsManual, lastSummaryIsStatus, lastActivityAt
-        case nextStep, blocker, nextStepIsFromLead, blockerIsFromLead, reviewRuns, startedOutsideNirux, startedByAgent, isImported, isLead
+        case nextStep, blocker, nextStepIsFromLead, blockerIsFromLead, reviewRuns, startedOutsideNirux, startedByAgent, taskStart, isImported, isLead
         case isResident, wake, character, wokeAt, last, watch, mergeTold, message, asking, mayAsk, talkTurn
         case budgetPassedAt, keptInTasksAt, lastFinish, lastMergedAt, sessionPulls
         case leadAgentUUID
@@ -1019,6 +1023,7 @@ struct PersistedWorkspace: Codable {
         reviewRuns = (try? container.decodeIfPresent([String: ReviewRun].self, forKey: .reviewRuns)) ?? nil
         startedOutsideNirux = (try? container.decodeIfPresent(Bool.self, forKey: .startedOutsideNirux)) ?? false
         startedByAgent = (try? container.decodeIfPresent(Bool.self, forKey: .startedByAgent)) ?? false
+        taskStart = (try? container.decodeIfPresent(TaskStart.self, forKey: .taskStart)) ?? nil
         isImported = (try? container.decodeIfPresent(Bool.self, forKey: .isImported)) ?? false
         isResident = (try? container.decodeIfPresent(Bool.self, forKey: .isResident)) ?? false
         wake = (try? container.decodeIfPresent(AgentWake.self, forKey: .wake)) ?? nil
@@ -1083,6 +1088,7 @@ struct PersistedWorkspace: Codable {
         try container.encodeIfPresent(reviewRuns, forKey: .reviewRuns)
         if startedOutsideNirux { try container.encode(true, forKey: .startedOutsideNirux) }
         if startedByAgent { try container.encode(true, forKey: .startedByAgent) }
+        try container.encodeIfPresent(taskStart, forKey: .taskStart)
         if isImported { try container.encode(true, forKey: .isImported) }
         if isResident { try container.encode(true, forKey: .isResident) }
         try container.encodeIfPresent(wake, forKey: .wake)

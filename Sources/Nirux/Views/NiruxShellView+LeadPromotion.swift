@@ -209,6 +209,11 @@ extension NiruxShellView {
             fromWorkspace: task.id, agentUUID: workerUUID, toLead: lead.id, leadAgentUUID: leadAgentUUID, at: Date().timeIntervalSince1970
         )
         for subtask in workspaces where subtask.parentWorkspaceID == task.id { subtask.parentWorkspaceID = nil }
+        let worker = NewTask.MissionParent(workspaceID: task.id, agentUUID: workerUUID)
+        for started in workspaces {
+            guard let start = started.taskStart, start.askedBy == worker else { continue }
+            started.taskStart = TaskStart(at: start.at, askedBy: NewTask.MissionParent(workspaceID: lead.id, agentUUID: leadAgentUUID))
+        }
         saveState()
         updateSidebar()
         return had
