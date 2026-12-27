@@ -196,6 +196,7 @@ final class SignedOutFlowTests: XCTestCase {
             try waits.show(Self.menu, harness)
             signsIn.pty.sendRaw("/login\r")
             signsIn.hear(.notification, notification: "auth_success")
+            signsIn.pty.sendRaw("\r")
             for nth in [2.0, 3] { check(nth, since: start, harness) }
             XCTAssertTrue(signsIn.wentOn, "its /login left nothing at its prompt")
             XCTAssertFalse(waits.wentOn, "a menu")

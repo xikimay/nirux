@@ -82,7 +82,9 @@ extension AgentStatusMachine {
         // send it. Keys that answered a dialog aren't, nor those of a
         // sign-in, whose box the screen shows empty (`agentResumeRefusal`).
         let emptiedAt = max(boxEmptiedAt ?? 0, turnFailure.resumeKeystrokeAt ?? 0, turnFailure.signInHeardAt ?? 0)
-        guard lastDraftInputAt <= emptiedAt else { return .userTyped }
+        // Claude's sign-in may end on "Press Enter to continue".
+        let typedAt = turnFailure.signInHeardAt == nil ? lastDraftInputAt : lastTextInputAt
+        guard typedAt <= emptiedAt else { return .userTyped }
         return nil
     }
 
