@@ -29,6 +29,12 @@ enum KeepPhrases {
         }
     }
 
+    /// How many times `text` says that something changed, or isn't so.
+    static func denials(in text: String) -> Int {
+        let text = folded(text)
+        return (changing + denying).map { matches(of: $0, in: text).count }.reduce(0, +)
+    }
+
     static func folded(_ text: String) -> String {
         KnowledgeText.normalized(text).folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
     }
@@ -70,6 +76,7 @@ enum KeepPhrases {
         #"\b(e|sono) cambiat[aoie]\b"#, #"\b(adesso|ora) (e|sono)\b"#, #"\bnon (e|sono) piu\b"#,
         #"\b(mudou|mudaram)\b"#, #"\bagora (e|sao)\b"#, #"\bnao (e|sao) mais\b"#
     ])
+    private static let denying = compiled([#"\b(not|never|pas|plus|jamais|nicht|nie|nunca|nao|falsch|falso)\b|n't\b"#])
     private static let refusingBefore = #"(\b((\w+n't|not|cannot|dont|never)( ((need|have) )?to)?|no need to|ne|pas|jamais|no|non|nao|nicht|nie) |\bn'|\b(pas besoin|pas la peine|inutile|arretez?|evitez?) d(e |'))"#
         + #"(le |la |les |l'|te |ti |lo |me |se )?$"#
     private static let refusingAfter = #"^( surtout)? pas\b|^((?!\bdass\b)[^.,:;!?–—]){0,30}\bnicht\b"#

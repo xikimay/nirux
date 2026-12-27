@@ -24,6 +24,14 @@ final class KeepFactFlowTests: XCTestCase {
         /// The terminal's, and what the agent stamps its messages with.
         let clock: OSAllocatedUnfairLock<Date>
 
+        /// A step of an Antigravity conversation, timed to the second.
+        func recordInAgy(_ message: String, source: String = "USER_EXPLICIT", to file: URL? = nil) throws {
+            try write([
+                "type": "USER_INPUT", "source": source, "status": "DONE", "created_at": clock.withLock { $0 }.formatted(.iso8601),
+                "content": "<USER_REQUEST>\n\(message)\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe time.\n</ADDITIONAL_METADATA>"
+            ], to: file)
+        }
+
         /// Between two messages.
         func pass() { clock.withLock { $0 = max($0, Date()) + 2 } }
 
@@ -94,7 +102,10 @@ final class KeepFactFlowTests: XCTestCase {
             let column = try XCTUnwrap(task.columns.first)
             let pty = try XCTUnwrap(column.pty)
             let transcripts = [name, subagent].compactMap { $0 }.map { URL(fileURLWithPath: harness.home).appendingPathComponent($0) }
-            for file in transcripts { try Data().write(to: file) }
+            for file in transcripts {
+                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data().write(to: file)
+            }
             let transcript = transcripts[0]
             let standIn = AgentStandIn()
             defer { standIn.remove() }
@@ -404,6 +415,85 @@ final class KeepFactFlowTests: XCTestCase {
             try chat.recordInCodex(Self.asked)
             XCTAssertFalse(try chat.keep(thread: thread).isError)
             XCTAssertEqual(chat.kept.count, 1, "the user's own message")
+        }
+    }
+
+    /// Its transcript tells whose words a step holds.
+    func testAntigravityKeepsWhatTheUserTypedOnly() throws {
+        let (id, resumed) = (UUID().uuidString.lowercased(), UUID().uuidString.lowercased())
+        func transcript(_ id: String) -> String { ".gemini/antigravity-cli/brain/\(id)/.system_generated/logs/transcript_full.jsonl" }
+        try withConversation(.agy, transcript: transcript(id), subagent: transcript(resumed), arguments: ["--conversation", id]) { chat in
+            // An iPhone's message, which its hook brought in.
+            let sent = "Retiens que le camion est bleu."
+            try chat.recordInAgy(sent, source: "SYSTEM_SDK")
+            chat.type(Self.draft)
+            chat.pty.sendRaw("\r")
+            try chat.recordInAgy(Self.draft)
+            XCTAssertFalse(try chat.keep(["fact": "Le camion est bleu.", "subject": "camion", "request": sent]).isError)
+            XCTAssertEqual(chat.kept, [])
+            XCTAssertEqual(chat.waiting.map(\.isRequested), [true])
+            // As `agy -i` gives one: nothing typed it here.
+            chat.pass()
+            try chat.recordInAgy(Self.asked)
+            XCTAssertFalse(try chat.keep().isError)
+            XCTAssertEqual(chat.kept, [])
+            XCTAssertEqual(chat.waiting.map(\.isRequested), [true, true])
+
+            chat.pass()
+            chat.type(Self.asked)
+            chat.pty.sendRaw("\r")
+            try chat.recordInAgy(Self.asked)
+            let answer = try chat.keep()
+            XCTAssertFalse(answer.isError, answer.text)
+            XCTAssertEqual(chat.kept.map(\.proposedBy), ["Antigravity"])
+            XCTAssertEqual(chat.kept.first?.proofs, [.typed(quote: Self.asked, day: LearnedRules.dayText(chat.clock.withLock { $0 }))])
+
+            // After a `/resume`, which nothing tells the column.
+            let asked = "Retiens que ceux de la cave sont des K140/20 B9."
+            chat.pass()
+            chat.type(asked)
+            chat.pty.sendRaw("\r")
+            try chat.recordInAgy(asked, to: URL(fileURLWithPath: chat.harness.home).appendingPathComponent(transcript(resumed)))
+            let cellar = ["fact": "Les filtres de la cave sont des K140/20 B9.", "subject": "cave", "request": asked]
+            XCTAssertTrue(try chat.keep(cellar, thread: id).isError)
+            XCTAssertFalse(try chat.keep(cellar, thread: resumed).isError)
+            XCTAssertEqual(chat.kept.map(\.subject), ["filtres", "cave"])
+        }
+    }
+
+    /// Ghostty writes some keys itself, off the main thread, which may be busy.
+    func testAnEnterCountsFromWhenItWasWritten() throws {
+        try withConversation { chat in
+            chat.pass()
+            chat.type(Self.asked)
+            let (terminal, written) = (chat.pty.terminalSession, DispatchSemaphore(value: 0))
+            DispatchQueue.global().async {
+                terminal.sendInput(Data("\r".utf8))
+                written.signal()
+            }
+            written.wait()
+            try chat.record(Self.asked)
+            chat.pass()
+            XCTAssertFalse(try chat.keep().isError)
+            XCTAssertEqual(chat.kept.count, 1)
+        }
+    }
+
+    /// In other words either: an agent may ask again after a compaction.
+    func testAFactTheUserDismissedComesBackOnlyIfTheyAskAgain() throws {
+        try withConversation { chat in
+            chat.pass()
+            try chat.record(Self.asked)
+            XCTAssertFalse(try chat.keep().isError)
+            let waiting = try XCTUnwrap(chat.waiting.first)
+            chat.harness.shell.decideBrick(.dismiss, waiting.id, inSpace: chat.task.profileID) { _ in }
+            chat.harness.waitUntil("the dismissal") { chat.waiting.isEmpty }
+            let again = try chat.keep(["fact": "Nos filtres sont des K120/30 B7.", "subject": "atelier"])
+            XCTAssertTrue(again.isError && again.text.contains("took back"), again.text)
+            XCTAssertEqual(chat.waiting, [])
+            try chat.send(Self.asked)
+            XCTAssertFalse(try chat.keep().isError)
+            XCTAssertEqual(chat.kept.count, 1)
         }
     }
 

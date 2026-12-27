@@ -62,7 +62,8 @@ extension NiruxShellView {
                         changed.keep(brick, now: now, askedAt: evidence.at)
                     } else {
                         changed.state.proposals.append(BrickProposal(
-                            brick: brick, proposedAt: now, leadWorkspaceID: task, leadAgentUUID: agentUUID, isRequested: evidence.step == .request ? true : nil
+                            brick: brick, proposedAt: now, leadWorkspaceID: task, leadAgentUUID: agentUUID,
+                            isRequested: evidence.step == .request ? true : nil, askedAt: evidence.at
                         ))
                     }
                     return changed
@@ -105,7 +106,13 @@ extension NiruxShellView {
             let rollouts = Self.rollouts(heldBy: agent.instance, in: snapshot)
             guard let thread, column.provenCodexSessionID(of: agent).map({ $0 == thread }) ?? (Set(rollouts).count == 1) else { return nil }
             return rollouts.first { $0.hasSuffix("-\(thread).jsonl") }.map { .init(agent: .codex, path: $0) }
-        case .agy, .grok, .gemini, .opencode, nil:
+        case .agy:
+            // The column learns of a `/resume` at its turn's end only: the
+            // conversation names itself.
+            return (thread ?? conversation(of: column, foreground: agent)).flatMap(UUID.init(uuidString:)).map {
+                .init(agent: .agy, path: agyTranscript(of: $0.uuidString.lowercased()))
+            }
+        case .grok, .gemini, .opencode, nil:
             return nil
         }
     }

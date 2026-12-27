@@ -13,7 +13,7 @@ struct SidebarCatchUp: Hashable {
         case broken
         /// Its turn is over: its status line, by a grey check.
         case done
-        /// Blocked, or asking its parent: its row's line, by a grey dot.
+        /// Blocked, asking its parent or waiting for its checks: its row's line, by a grey dot.
         case quiet
         /// At work again (green).
         case working
@@ -81,6 +81,7 @@ struct SidebarCatchUp: Hashable {
         case .error: .broken
         case .working: .working
         case .blocked, .asking: .quiet
+        case .checksRunning where info.awaitedChecks != nil: .quiet
         case .idle, .finished, .readyToMerge, .merged, .checksRunning: .done
         }
         let text = kind == .done ? info.turnStatusLine ?? "Done" : summary.statusAlone

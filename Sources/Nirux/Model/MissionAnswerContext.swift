@@ -16,8 +16,8 @@ enum MissionAnswerContext {
     static let maxLaterMessages = 3
     static let maxLaterLength = 300
     /// Under Claude Code's 10,000 UTF-16 units, past which it files the
-    /// context away and shows a preview.
-    static let maxContextUTF16 = 8_000
+    /// context away and shows a preview, with the space's facts beside it.
+    static let maxContextUTF16 = 9_900 - KnowledgeDelivery.budget
 
     /// `mission`'s answered questions, oldest first.
     static func answered(in mission: Mission) -> [(question: MissionEvent, answer: MissionEvent)] {

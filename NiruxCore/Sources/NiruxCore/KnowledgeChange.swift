@@ -41,7 +41,11 @@ extension KnowledgeStore.Loaded {
             guard let index = state.proposals.firstIndex(of: decided) else { return nil }
             undone.state.proposals[index] = proposal
         }
-        let requests: [TimeInterval] = after.state.bricks.compactMap { id, decided in decided.askedAt == before.state.bricks[id]?.askedAt ? nil : decided.askedAt }
+        // A proposal that waits again still holds its message.
+        let requests: [TimeInterval] = after.state.bricks.compactMap { id, decided in
+            let waits = before.state.proposals.contains { $0.id == id && $0.askedAt == decided.askedAt }
+            return waits || decided.askedAt == before.state.bricks[id]?.askedAt ? nil : decided.askedAt
+        }
         if !requests.isEmpty { undone.state.undoneRequests = ((undone.state.undoneRequests ?? []) + requests).suffix(KnowledgeStore.maxUndone) }
         let dismissed = Set(after.state.dismissedFlags ?? []).subtracting(before.state.dismissedFlags ?? [])
         undone.state.dismissedFlags?.removeAll(where: dismissed.contains)

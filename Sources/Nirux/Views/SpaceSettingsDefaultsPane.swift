@@ -558,7 +558,7 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         )
         let knowledge = switchRow(
             knowledgeSwitch, action: #selector(knowledgeChanged(_:)), title: "Give agents the space’s bricks",
-            hint: "Agents get relevant facts on file access (once per session, up to about 750 tokens). "
+            hint: "Agents get the facts you kept as they start, and those about a file when they open it (up to about 750 tokens per session). "
                 + "Turning this off also stops daily checks and checks on base branch changes."
         )
         let delivery = "With a draft or after Ctrl-G or Ctrl-Z, click Paste it, then press Enter in Claude. "

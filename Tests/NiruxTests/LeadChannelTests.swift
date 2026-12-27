@@ -50,6 +50,47 @@ final class LeadChannelTests: XCTestCase {
         XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, 0o700)
     }
 
+    /// Antigravity keeps a fact with a command (KeepFactCLI), through a
+    /// shell that changes none of its words.
+    @MainActor
+    func testKeepFactRunsFromTheCommandLine() throws {
+        let conversation = UUID().uuidString.lowercased()
+        let given = ["fact": #"The "K120" filter costs $100 (`date`, 5 \ 6): it's $HOME."#, "subject": "filters", "request": "keep this"]
+        func start(_ json: String) throws -> (process: Process, output: Pipe) {
+            let (process, output) = (Process(), Pipe())
+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            let command = KeepFactCLI.command(for: conversation, executablePath: try niruxExecutable())
+            let example = try XCTUnwrap(command.split(separator: "\n").first { $0.hasPrefix("{") })
+            process.arguments = ["-c", command.replacingOccurrences(of: example, with: json)]
+            process.environment = [
+                "NIRUX_STATE_DIR": stateDirectory.path, "NIRUX_WORKSPACE_ID": "w1", "NIRUX_AGENT_UUID": "a1", "HOME": stateDirectory.path,
+                "PATH": "/usr/bin:/bin"
+            ]
+            (process.standardOutput, process.standardError) = (output, FileHandle.nullDevice)
+            try process.run()
+            return (process, output)
+        }
+        let (process, output) = try start(String(decoding: JSONSerialization.data(withJSONObject: given), as: UTF8.self))
+        var requests: [LeadChannel.Request] = []
+        waitUntil("its request") {
+            requests += LeadChannel.takeRequests(stateDirectory: stateDirectory)
+            return !requests.isEmpty || !process.isRunning
+        }
+        let request = try XCTUnwrap(requests.first)
+        XCTAssertEqual([request.tool, request.workspaceID, request.agentUUID, request.callerThreadID], [KeepFactTool.name, "w1", "a1", conversation])
+        XCTAssertEqual(request.argumentObject as? [String: String], given)
+        LeadChannel.respond(.init(id: request.id, text: "Not kept.", isError: true), stateDirectory: stateDirectory)
+        XCTAssertEqual(String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self), "Not kept.\n")
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 1)
+        for wrong in ["", "[1]", #"{"fact": "cut"#] {
+            let refused = try start(wrong).process
+            refused.waitUntilExit()
+            XCTAssertEqual(refused.terminationStatus, 2, wrong)
+        }
+        XCTAssertEqual(LeadChannel.takeRequests(stateDirectory: stateDirectory).count, 0)
+    }
+
     /// Nobody takes it: the caller takes its request back, so a late app
     /// never acts on it. Taken but not answered: the caller says it may
     /// still happen.

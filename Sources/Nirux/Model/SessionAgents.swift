@@ -104,6 +104,8 @@ extension SessionAgent {
 struct CodexAgents: Sendable {
     let process: ProcessInstance
     private var readers: [String: TranscriptLineReader<Parser>] = [:]
+    /// When one was last read at work. Silent or not: a rollout tells its turn's end.
+    private(set) var seenAtWorkAt: TimeInterval = 0
 
     init(process: ProcessInstance) {
         self.process = process
@@ -114,13 +116,14 @@ struct CodexAgents: Sendable {
         readers.sorted { $0.key < $1.key }.compactMap(\.value.parser.atWork).filter { $0.startedAt >= process.startedAt }
     }
 
-    func reading(_ rollouts: Set<String>) -> CodexAgents {
+    func reading(_ rollouts: Set<String>, at now: TimeInterval) -> CodexAgents {
         var next = self
         next.readers = Dictionary(uniqueKeysWithValues: rollouts.map { path in
             var reader = readers[path] ?? TranscriptLineReader(path: path)
             if !reader.parser.isAnotherThread { _ = reader.readAppended() }
             return (path, reader)
         })
+        if !next.atWork.isEmpty { next.seenAtWorkAt = now }
         return next
     }
 

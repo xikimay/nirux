@@ -22,7 +22,7 @@ struct LowBatteryWarning {
 extension NiruxShellView {
     /// Called at each change of the power sources.
     func warnOfLowBattery() {
-        let (charge, agents) = (sideEffects.batteryCharge(), workingAgentCount)
+        let (charge, agents) = (sideEffects.batteryCharge(), workingAgentCount())
         guard lowBatteryWarning.isDue(charge: charge, workingAgents: agents), let charge else { return }
         NiruxNotifier.shared.postLowBattery(
             title: "Battery at \(charge)%: \(agents == 1 ? "1 agent is" : "\(agents) agents are") working",

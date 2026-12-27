@@ -25,11 +25,12 @@ final class SidebarTaskRowTests: XCTestCase {
     }
 
     private func pullRequest(
-        _ state: GitHub.PullRequestState = .open, ci: String? = nil, review: String? = nil, mergeable: String? = nil, draft: Bool = false
+        _ state: GitHub.PullRequestState = .open, ci: String? = nil, review: String? = nil, mergeable: String? = nil, draft: Bool = false,
+        conclusion: String? = nil
     ) -> PRInfo {
         PRInfo(
             number: 39, state: state, isDraft: draft, ciStatus: ci,
-            checks: [GitHub.Check(name: "test", workflowName: "Tests", result: .failure, startedAt: nil, url: "https://ci.test/8")],
+            checks: [GitHub.Check(name: "test", workflowName: "Tests", result: .failure, startedAt: nil, url: "https://ci.test/8", conclusion: conclusion)],
             reviewDecision: review, mergeable: mergeable, url: "https://example.test/pull/39",
             additions: nil, deletions: nil, changedFiles: nil
         )
@@ -245,6 +246,42 @@ final class SidebarTaskRowTests: XCTestCase {
         var open = workspace([column()], isActive: true)
         open.statusLine = "Ships Friday"
         XCTAssertTrue(render(open).views.contains { ($0 as? NSTextField)?.stringValue == "Ships Friday" })
+    }
+
+    /// An agent that ended its turn on a ci_status wait goes on by itself:
+    /// never "Done", nor ready to merge before it heard of its checks.
+    func testAnAgentThatWaitsForItsChecksIsNotDone() {
+        func waiting(_ info: WorkspaceInfo) -> WorkspaceInfo {
+            var info = info
+            info.awaitedChecks = 39
+            info.turnStatusLine = "fix pushed"
+            return info
+        }
+        let finished = column(0, .needsAttention, reason: .turnFinished)
+        for pull in [nil, pullRequest(ci: "PENDING"), pullRequest(ci: "SUCCESS")] {
+            let info = waiting(workspace([finished], pr: pull))
+            XCTAssertEqual(status(info), "Waits for its checks · #39")
+            XCTAssertEqual(info.rowSummary.mark, .checksRunning)
+            let away = SidebarCatchUp.row(for: info)
+            XCTAssertEqual(away.kind, .quiet)
+            XCTAssertEqual(away.text, "Waits for its checks · #39")
+        }
+        XCTAssertEqual(status(waiting(workspace([column(0, .working)]))), "Working")
+        XCTAssertEqual(status(waiting(workspace([finished], pr: pullRequest(ci: "FAILURE")))), "Checks failed · #39")
+        let cancelled = pullRequest(ci: "FAILURE", conclusion: "CANCELLED")
+        XCTAssertEqual(status(waiting(workspace([finished], pr: cancelled))), "Waits for its checks · #39", "it may run again")
+        var elsewhere = waiting(workspace([finished], pr: cancelled))
+        elsewhere.awaitedChecks = 40
+        XCTAssertEqual(status(elsewhere), "Checks failed · #39", "no agent hears of it")
+        var held = waiting(workspace([finished]))
+        held.wake = SidebarWake(state: .held(.dailyCap), line: "Held")
+        XCTAssertEqual(status(held), "Held", "the user's to let go")
+        var asking = waiting(workspace([finished]))
+        asking.talk = SidebarTalk(questionID: "q", answerer: "Moving", line: "wants to ask Moving", consent: SidebarTalkConsent(
+            questionID: "q", asker: "Upkeep", answerer: "Moving", subject: "The lease", fields: nil
+        ))
+        XCTAssertEqual(asking.rowSummary.mark, .needsYou)
+        XCTAssertEqual(status(waiting(workspace([finished], blocker: "no API key"))), "Blocked · no API key")
     }
 
     /// The pull request's line, and where a click on it goes.
