@@ -593,7 +593,7 @@ extension NiruxShellView {
         guard box.handed?.transcript.parser.isRead == true || !runsItsTurn(), takeBack(in: box), binding == handed.binding,
               let pty = taskWorker(task, snapshot: readsProcesses())?.pty else { return }
         func isOpen() -> Bool { directAllowed(task, journal: journal) && task.cloudJournal?.conversation == binding }
-        let found = try await waitOut(within: pty.promptPatience, while: isOpen) { () throws(DirectObstacle) in
+        let found = try await waitOut(within: pty.promptPatience, all: true, while: isOpen) { () throws(DirectObstacle) in
             guard isOpen() else { throw .stands(nil) }
             guard hooksReadBeforeTyping() else { throw .hooks }
             return try directPrompt(task, binding: binding, process: binding.process, snapshot: readsProcesses())

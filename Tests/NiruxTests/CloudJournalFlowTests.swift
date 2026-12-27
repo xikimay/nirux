@@ -6727,6 +6727,25 @@ final class DirectAntigravityFlowTests: XCTestCase {
         }
     }
 
+    /// A line begun on the Mac when the turn ends may still be sent: the message goes into the turn it opens.
+    func testAMessageItsHookDidNotTakeWaitsForALineToBeSent() throws {
+        try withAgy { agy in
+            agy.pty.promptPatience = 60
+            try hand(agy)
+            agy.pty.sendRaw("d")
+            // No longer just typed.
+            agy.pty.clock = { Date(timeIntervalSinceNow: 2) }
+            try agy.says("done")
+            poll(agy, until: "taken back") { agy.box?.handed == nil }
+            XCTAssertEqual(agy.cloud.outcomes, [])
+            agy.pty.sendRaw("\r")
+            try agy.says("working")
+            poll(agy, until: "left for its hook again") { agy.box?.handed != nil }
+            XCTAssertEqual(try agy.asksHook(), [Self.text])
+            XCTAssertFalse(agy.isPasted)
+        }
+    }
+
     func testAMessageReadBehindMuchOutputIsSaidReadOnAStop() throws {
         try withAgy { agy in
             try hand(agy)
