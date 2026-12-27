@@ -99,6 +99,21 @@ final class SidebarRowOfferTests: XCTestCase {
         XCTAssertEqual(sentence(task([heavy], isOpen: true)), "Each message rereads 312k")
     }
 
+    /// Said on any row, with Undo at its corner, unless something there waits for the user.
+    func testAFactJustKeptIsSaidWithItsUndo() throws {
+        func kept(_ info: WorkspaceInfo, others: Int = 0) -> SidebarCardLayout {
+            var info = info
+            info.kept = SidebarKeptFact(id: "b-1", title: "Filters", sentence: "The filters are K120/30 B7.", others: others)
+            return layout(info)
+        }
+        let row = kept(task([column()]))
+        XCTAssertEqual(row.sentence?.whole, "Kept: Filters")
+        XCTAssertEqual(row.corner?.action, .undoKept(brick: "b-1"))
+        XCTAssertEqual(row.corner?.hidesUntilHover, false)
+        XCTAssertEqual(kept(task([column(0, .working)]), others: 2).sentence?.whole, "Working · Kept: Filters and 2 more")
+        XCTAssertEqual(kept(task([silent])).corner?.title, "Interrupt")
+    }
+
     /// A question comes first: the row keeps its own buttons, and the menu the rest.
     func testAnAskingRowOffersTheRestInItsMenu() throws {
         var asking = column(1, .needsAttention, reason: .turnFinished)
