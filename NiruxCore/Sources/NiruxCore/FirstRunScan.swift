@@ -251,6 +251,12 @@ extension FirstRunScan {
         }
     }
 
+    /// Whether a person writes in the Codex thread of the rollout at `path`.
+    public static func isInteractiveCodexThread(at path: String) -> Bool {
+        firstJSONLine(of: path, containing: "\"session_meta\"") { $0["type"] as? String == "session_meta" }
+            .map { isInteractive(codexSource: ($0["payload"] as? [String: Any])?["source"]) } == true
+    }
+
     /// Codex reads a missing source as an editor's; `exec`, `mcp` and
     /// objects (`{"subagent": …}`) are scripted.
     static func isInteractive(codexSource source: Any?) -> Bool {

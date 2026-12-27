@@ -167,11 +167,11 @@ extension NiruxShellView {
     // MARK: Codex, at its start
 
     /// Codex's instructions for a launch in `workspace`: in a space serving
-    /// bricks, a file of the task's own, the brief at once and the bricks
-    /// about its branch's changes written off the main thread as the column
-    /// starts (a launch line read first gets the brief alone); else the
-    /// brief file; nil when the user's Codex config sets its own. A resumed
-    /// thread holds what it got.
+    /// bricks, a file of the task's own, the brief and the space's facts at
+    /// once, the bricks about its branch's changes written off the main
+    /// thread as the column starts (a launch line read first goes without
+    /// them); else the brief file; nil when the user's Codex config sets its
+    /// own. A resumed thread holds what it got.
     func codexInstructionsFile(for workspace: WorkspaceState, launchDirectory: String, resumes: Bool) -> String? {
         let injection = spaceBriefInjection(for: workspace)
         guard !Self.codexConfigSetsDeveloperInstructions(launchDirectory: launchDirectory) else { return nil }
@@ -180,14 +180,10 @@ extension NiruxShellView {
               FileManager.default.fileExists(atPath: store.servedURL.path)
         else { return injection?.codexInstructionsFile }
         let file = SpaceKnowledge.codexFile(in: store, task: workspace.id)
-        let brief = injection == nil ? "" : SpaceKnowledge.codexBrief(in: store)
-        do {
-            try KnowledgeStore.writePrivately(Data(SpaceBrief.tomlBasicString(brief).utf8), to: file)
-        } catch {
-            return injection?.codexInstructionsFile
-        }
         let task = workspace.id
         let withBrief = injection != nil
+        guard (try? SpaceKnowledge.writeCodexFile(in: store, task: task, withBrief: withBrief, now: Date().timeIntervalSince1970)) != nil
+        else { return injection?.codexInstructionsFile }
         DispatchQueue.global(qos: .userInitiated).async {
             SpaceKnowledge.writeCodexInstructions(spaceID: spaceID, task: task, launchDirectory: launchDirectory, withBrief: withBrief)
         }

@@ -21,26 +21,43 @@ enum SpaceKnowledge {
     /// that stop serving it.
     static let correctionsToSuspect = 2
 
-    /// What the hook receiver prints for a Claude or agy hook in a terminal
-    /// of `environment`'s space, recording the bricks it hands over and the
-    /// corrections it sees; nil for nothing.
+    /// What the hook receiver prints for a hook of an agent in a terminal of
+    /// `environment`'s space, recording the bricks it hands over and what
+    /// the user says of them; nil for nothing. `launch`: the arguments of
+    /// the agent that ran the hook. What a headless run is asked, and a
+    /// prompt given at launch, may be another agent's words.
     static func hookOutput(
-        kind: CodingAgent, payload: [String: Any], environment: [String: String], now: TimeInterval,
+        kind: CodingAgent, payload: [String: Any], environment: [String: String], launch: [String] = [], now: TimeInterval,
         stateDirectory: URL = Persistence.stateDirectory
     ) -> Data? {
         let agent: KnowledgeHook.Agent
         switch kind {
         case .claude: agent = .claude
         case .agy: agent = .agy
-        case .codex, .grok, .gemini, .opencode: return nil
+        case .codex: agent = .codex
+        case .grok, .gemini, .opencode: return nil
         }
         guard let spaceID = environment["NIRUX_PROFILE_ID"], let store = store(spaceID: spaceID, stateDirectory: stateDirectory) else { return nil }
+        let isHeadless = TurnEndText.isHeadless(environment) || kind.isHeadless(launch)
         let answer = KnowledgeHook.answer(
             agent: agent, payload: payload, store: store, task: environment["NIRUX_WORKSPACE_ID"], now: now, macOS: macOS,
-            typedByNirux: isTypedByNirux
+            howToKeep: isHeadless ? nil : (payload["conversationId"] as? String).map(KeepFactCLI.instructions),
+            typedByNirux: { prompt in
+                isHeadless || isTypedByNirux(prompt) || launch.contains { words($0) == words(prompt) }
+                    || isTold(prompt, in: environment["NIRUX_WORKSPACE_ID"], missionsURL: MissionStore.fileURL(in: stateDirectory))
+            }
         )
-        if !answer.uses.isEmpty { KnowledgeUse.append(answer.uses, in: store) }
+        guard !answer.uses.isEmpty else { return answer.output }
+        // Codex reports the turns of its subagents and of `codex exec` too.
+        if kind == .codex, !isUsersCodexThread(payload["thread-id"] as? String, environment: environment) { return nil }
+        KnowledgeUse.append(answer.uses, in: store)
         return answer.output
+    }
+
+    private static func isUsersCodexThread(_ thread: String?, environment: [String: String]) -> Bool {
+        let home = URL(fileURLWithPath: AgentConversationFile.codexHome(home: environment["HOME"] ?? NSHomeDirectory(), environment: environment))
+        let rollout = thread.flatMap { try? AgentConversationFile.rollout(of: $0, under: home.appendingPathComponent("sessions")) }
+        return rollout.map { FirstRunScan.isInteractiveCodexThread(at: $0.path) } == true
     }
 
     /// The prompts Nirux types into an agent: a Mission's or a restarted
@@ -49,6 +66,18 @@ enum SpaceKnowledge {
         prompt.hasPrefix("[Nirux") || prompt.hasPrefix("CI failed on PR #") || prompt.hasPrefix("/receiving-code-review ")
             || prompt.range(of: #"^PR #\d+ conflicts with "#, options: .regularExpression) != nil
     }
+
+    /// Whether an agent told `prompt` to the task (MissionPromptText types
+    /// it with no mark of its own).
+    private static func isTold(_ prompt: String, in workspaceID: String?, missionsURL: URL) -> Bool {
+        var ledger = MissionLedgerReader(url: missionsURL)
+        ledger.refresh()
+        return ledger.missions.filter { $0.childWorkspaceID == workspaceID }.flatMap(\.events).contains { event in
+            event.kind == .instruction && TypedPromptSanitizer.sanitize(event.message).map(words) == words(prompt)
+        }
+    }
+
+    private static func words(_ text: String) -> [Substring] { text.split(whereSeparator: \.isWhitespace) }
 
     // MARK: Reading a repository
 
@@ -144,38 +173,51 @@ enum SpaceKnowledge {
         return SpaceBrief.readBrief(at: briefURL).flatMap(SpaceBrief.body(of:)).map { SpaceBrief.injectedText(body: $0, briefPath: briefURL.path) } ?? ""
     }
 
-    /// Writes Codex's instructions for a launch of `task` in `launchDirectory`:
-    /// the brief (`withBrief`), then the served bricks about the files its
-    /// branch already changes, if any. Codex opens files through its shell,
-    /// where Nirux doesn't see them: it gets its bricks at its start
-    /// (docs/design/knowledge-bricks.md). Runs git: never on the main
-    /// thread. Returns the bricks it gave.
+    /// Writes the instructions of a Codex launch of `task`: the brief
+    /// (`withBrief`), the space's facts, then the served bricks about the
+    /// files of `branch`. Returns the bricks it gave.
+    @discardableResult
+    static func writeCodexFile(
+        in store: KnowledgeStore, task: String, withBrief: Bool, branch: (anchor: String, files: [String])? = nil, now: TimeInterval
+    ) throws -> [String] {
+        let served = ServedKnowledge.read(store.servedURL)
+        var session = KnowledgeSession()
+        let facts = served.flatMap { KnowledgeDelivery.giveFacts(of: $0, to: &session, now: now, macOS: macOS) }
+        let picked = served.flatMap { served in
+            branch.map { KnowledgeDelivery.pick(served, anchor: $0.anchor, paths: $0.files, session: session, now: now, macOS: macOS) }
+        } ?? []
+        let bricks = picked.isEmpty ? nil : KnowledgeDelivery.text(picked, about: KnowledgeDelivery.branchFiles)
+        let text = [withBrief ? codexBrief(in: store) : "", facts?.text ?? "", bricks ?? ""].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        try KnowledgeStore.writePrivately(Data(SpaceBrief.tomlBasicString(text).utf8), to: codexFile(in: store, task: task))
+        return (facts?.ids ?? []) + picked.map(\.id)
+    }
+
+    /// The same with the bricks about the files the branch of
+    /// `launchDirectory` already changes: Codex opens files through its
+    /// shell, where Nirux doesn't see them, so it gets its bricks at its
+    /// start (docs/design/knowledge-bricks.md). Runs git: never on the main
+    /// thread. Returns the bricks it gave, recorded.
     @discardableResult
     static func writeCodexInstructions(
         spaceID: String, task: String, launchDirectory: String, withBrief: Bool, gitTimeout: TimeInterval = SpaceKnowledge.gitTimeout,
         now: TimeInterval = Date().timeIntervalSince1970, stateDirectory: URL = Persistence.stateDirectory
     ) -> [String] {
         guard let store = store(spaceID: spaceID, stateDirectory: stateDirectory) else { return [] }
-        var picked: [ServedKnowledge.Brick] = []
-        if let served = ServedKnowledge.read(store.servedURL),
-           let repository = KnowledgeLocation.repository(of: (launchDirectory as NSString).appendingPathComponent("launch")),
-           served.bricks.contains(where: { $0.anchor == repository.anchor }) {
-            let changed = changedFiles(in: launchDirectory, timeout: gitTimeout)
-            picked = KnowledgeDelivery.pick(served, anchor: repository.anchor, paths: changed, now: now, macOS: macOS)
+        let repository = KnowledgeLocation.repository(of: (launchDirectory as NSString).appendingPathComponent("launch"))
+        let branch = repository.flatMap { repository in
+            ServedKnowledge.read(store.servedURL)?.bricks.contains { $0.anchor == repository.anchor } == true
+                ? (anchor: repository.anchor, files: changedFiles(in: launchDirectory, timeout: gitTimeout)) : nil
         }
-        let brief = withBrief ? codexBrief(in: store) : ""
-        let bricks = picked.isEmpty ? "" : KnowledgeDelivery.text(picked, about: KnowledgeDelivery.branchFiles)
-        let text = [brief, bricks].filter { !$0.isEmpty }.joined(separator: "\n\n")
         do {
-            try KnowledgeStore.writePrivately(Data(SpaceBrief.tomlBasicString(text).utf8), to: codexFile(in: store, task: task))
+            let given = try writeCodexFile(in: store, task: task, withBrief: withBrief, branch: branch, now: now)
+            if !given.isEmpty {
+                KnowledgeUse.append(given.map { KnowledgeUse(time: now, brick: $0, kind: .got, task: task, agent: "codex") }, in: store)
+            }
+            return given
         } catch {
             NiruxDebugLog.log("SpaceKnowledge: could not write Codex's instructions: \(error)")
             return []
         }
-        if !picked.isEmpty {
-            KnowledgeUse.append(picked.map { KnowledgeUse(time: now, brick: $0.id, kind: .got, task: task, agent: "codex") }, in: store)
-        }
-        return picked.map(\.id)
     }
 
     /// The files the checkout holding `folder` changes from where its branch
@@ -325,6 +367,7 @@ enum SpaceKnowledge {
         else { return Pass() }
         guard serves else {
             try? serve(KnowledgeStore.Loaded(), in: store, serves: false, now: now)
+            store.removeSessions(olderThan: 7, now: now)
             return Pass()
         }
         var loaded = store.load()
@@ -499,16 +542,15 @@ enum SpaceKnowledge {
 
     /// Writes what agents get from `loaded`, unless it says so already.
     /// A Codex column restarted replays its launch, which names its file:
-    /// what it was given then goes back to the brief alone.
+    /// it goes back to the brief and the facts that stand now.
     static func serve(_ loaded: KnowledgeStore.Loaded, in store: KnowledgeStore, serves: Bool, now: TimeInterval) throws {
         let served = serves ? ServedKnowledge.compile(loaded, now: now, macOS: macOS) : nil
         let current = ServedKnowledge.read(store.servedURL)
         guard current != served, !(current == nil && served?.bricks.isEmpty != false) else { return }
         try store.writeServed(served)
         let codex = store.folder.appendingPathComponent("codex")
-        let brief = codexBrief(in: store)
         for name in (try? FileManager.default.contentsOfDirectory(atPath: codex.path)) ?? [] where name.hasSuffix(".toml") {
-            try? KnowledgeStore.writePrivately(Data(SpaceBrief.tomlBasicString(brief).utf8), to: codex.appendingPathComponent(name))
+            try? writeCodexFile(in: store, task: (name as NSString).deletingPathExtension, withBrief: true, now: now)
         }
     }
 }

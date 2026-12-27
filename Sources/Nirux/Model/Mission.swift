@@ -325,7 +325,11 @@ final class MissionStore {
     private var ledgerState: LedgerState
 
     nonisolated static var defaultFileURL: URL {
-        Persistence.stateDirectory.appendingPathComponent("missions.json")
+        fileURL(in: Persistence.stateDirectory)
+    }
+
+    nonisolated static func fileURL(in stateDirectory: URL) -> URL {
+        stateDirectory.appendingPathComponent("missions.json")
     }
 
     init(

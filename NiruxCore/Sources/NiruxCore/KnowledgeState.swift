@@ -127,13 +127,17 @@ public struct BrickProposal: Codable, Equatable, Sendable {
     public var validatedAt: TimeInterval?
     /// Its agent says the user asked for it.
     public var isRequested: Bool?
+    /// When the message that asked for it was sent.
+    public var askedAt: TimeInterval?
 
     public init(
-        brick: KnowledgeBrick, proposedAt: TimeInterval, leadWorkspaceID: String? = nil, leadAgentUUID: String? = nil, isRequested: Bool? = nil
+        brick: KnowledgeBrick, proposedAt: TimeInterval, leadWorkspaceID: String? = nil, leadAgentUUID: String? = nil, isRequested: Bool? = nil,
+        askedAt: TimeInterval? = nil
     ) {
         self.brick = brick
         self.proposedAt = proposedAt
         self.isRequested = isRequested
+        self.askedAt = askedAt
         self.leadWorkspaceID = leadWorkspaceID
         self.leadAgentUUID = leadAgentUUID
     }

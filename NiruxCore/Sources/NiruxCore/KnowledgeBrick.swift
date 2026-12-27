@@ -166,6 +166,15 @@ public enum Proof: Equatable, Sendable {
         }
     }
 
+    /// As an agent reads it, to whom "you" is itself.
+    public var cited: String {
+        switch self {
+        case .said(_, let day), .typed(_, let day), .written(let day): return "the user, \(day)"
+        case .document: return "a picture or PDF of theirs"
+        case .pullRequest, .commit, .file, .text, .test, .page: return label
+        }
+    }
+
     static func clipped(_ text: String, _ limit: Int) -> String {
         text.count <= limit ? text : String(text.prefix(limit - 1)) + "…"
     }

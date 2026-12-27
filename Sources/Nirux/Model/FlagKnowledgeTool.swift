@@ -17,7 +17,7 @@ enum FlagKnowledgeTool {
             "title": "Flag the space's knowledge, or your environment",
             "description": """
                 Flag, for the user, what the space's knowledge (its bricks, the Nirux space knowledge you may get when you \
-                open a file, or memory_search's) got wrong or lacks: "error" when a brick proved wrong (a test, CI, the \
+                start or open a file, or memory_search's) got wrong or lacks: "error" when a brick proved wrong (a test, CI, the \
                 code says otherwise), "contradiction" when two bricks, or a brick and the code, disagree, "gap" when you \
                 needed a fact it didn't have and found it the hard way. Name the brick (b-…) when one is concerned. Or \
                 flag what in your environment got in your way and isn't your task's to fix: "environment", with no brick \

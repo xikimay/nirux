@@ -29,8 +29,6 @@ public struct TypedInput: Equatable, Sendable {
     static let composedLength = 2
     /// A piece this long may come back in a later message: a draft put aside.
     static let recalledLength = 10
-    /// A transcript rounds a message's time down, and a key may be noted late.
-    static let stampSlack: TimeInterval = 1
 
     private static let pasteStart = Data("\u{1B}[200~".utf8)
     /// Ghostty writes it apart from the text it ends.
@@ -109,10 +107,15 @@ public struct TypedInput: Equatable, Sendable {
     /// Enter counts only for the message it sent: it came after the one sent
     /// at `previous` and no later than this one, sent at `time`; and before
     /// it came every word of the `phrase` that asks, and half of the quote
-    /// (a completion types the rest). No part of it came in one piece.
-    func typed(_ quote: String, asking phrase: KeepPhrases.Phrase, in message: String, sentAt time: TimeInterval, after previous: TimeInterval) -> Bool {
+    /// (a completion types the rest). No part of it came in one piece. Each
+    /// key is noted before the agent can read it, so only the transcript's
+    /// rounding, down to its `stampStep`, can put a message before its Enter.
+    func typed(
+        _ quote: String, asking phrase: KeepPhrases.Phrase, in message: String, sentAt time: TimeInterval, after previous: TimeInterval,
+        stampStep: TimeInterval
+    ) -> Bool {
         guard time > knownSince, sent.contains(where: {
-            $0.at > previous + Self.stampSlack && $0.at <= time + Self.stampSlack
+            $0.at > previous + stampStep && $0.at <= time + stampStep
                 && $0.share(of: phrase.text) == 1 && $0.share(of: quote) >= 0.5
         }) else { return false }
         let since = pieces.filter { $0.at > previous }.map { KeepPhrases.folded($0.text) }
