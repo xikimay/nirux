@@ -110,6 +110,18 @@ extension NiruxCloud {
         }
     }
 
+    /// Whether `journal` holds a phone's direct message whose agent has neither got it nor turned it down.
+    public static func holdsDirectMessage(_ journal: [Entry]) -> Bool {
+        let states = journal.reduce(into: [UUID: DirectReceipt.State]()) { states, entry in
+            switch entry.data {
+            case .direct(let message): states[message.id] = .queued
+            case .receipt(let receipt): states[receipt.id] = receipt.state
+            default: break
+            }
+        }
+        return states.values.contains { $0 == .queued || $0 == .claimed }
+    }
+
     /// What the user hears of a task the server runs: a wait its journal
     /// opens and leaves open until the Mac reads it.
     public enum News: Equatable, Sendable {

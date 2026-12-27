@@ -135,9 +135,9 @@ final class CloudHandoffFlowTests: XCTestCase {
             cloud.reachable = false
             let toasts = harness.shell.toastGeneration
             harness.shell.sendOnline(task)
-            XCTAssertEqual(harness.shell.cloudLine(task)?.text, "Going online · checking the server")
+            XCTAssertEqual(harness.shell.cloudLine(task)?.text, "Not sent yet · checking the server")
             harness.shell.sendOnline(task)
-            XCTAssertEqual(harness.shell.toast?.message, "This task is already on its way.", "a second Send Online")
+            XCTAssertEqual(harness.shell.toast?.message, "Send Online is already under way for this task.", "a second Send Online")
             harness.waitUntil("the refusal") { harness.shell.toastGeneration > toasts + 1 }
             XCTAssertTrue(harness.shell.toast?.message.hasPrefix("Couldn’t send the task online:") == true)
             XCTAssertNil(task.cloudTask)
