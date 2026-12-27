@@ -120,6 +120,7 @@ final class WaitingTaskFlowTests: XCTestCase {
             XCTAssertEqual(try UIFlowHarness.git(["rev-parse", "HEAD"], at: restored.cwd), tip)
             XCTAssertEqual(restored.columns.count, 1)
             XCTAssertNil(restored.columns.first?.waitingTask)
+            XCTAssertEqual(restored.taskStart?.askedBy?.workspaceID, lead.workspace.id)
             let mission = try XCTUnwrap(MissionStore.shared.missions.first { $0.id == restored.missionID })
             XCTAssertEqual(mission.parentWorkspaceID, lead.workspace.id)
             XCTAssertEqual(mission.childWorkspaceID, task.id)

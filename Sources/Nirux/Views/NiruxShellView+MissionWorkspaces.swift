@@ -137,6 +137,9 @@ extension NiruxShellView {
                             worktreeBranch: checkedOutBranch,
                             startedOutsideNirux: startedOutsideNirux,
                             codexMode: mode, startedByAgent: !startedOutsideNirux,
+                            taskStart: TaskStart(at: Date().timeIntervalSince1970, askedBy: requester.flatMap { asker in
+                                asker.column.agentUUID.map { NewTask.MissionParent(workspaceID: asker.workspace.id, agentUUID: $0) }
+                            }),
                             setupScript: firstSetup ? self.setupScript(for: decision) : nil
                         )
                         self.saveState()

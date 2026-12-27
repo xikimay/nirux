@@ -515,6 +515,7 @@ extension NiruxShellView {
             effort: request.effort,
             // The Lead's list_tasks says another agent started it.
             startedByAgent: request.startedByTaskAgent,
+            taskStart: TaskStart(at: bornAt.timeIntervalSince1970, askedBy: request.askedBy),
             setupScript: setupScript(for: decision),
             taskFolder: created.folderName == nil ? nil : created.path,
             activate: request.opensInFront,

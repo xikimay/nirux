@@ -343,6 +343,9 @@ New flow, built on the guarded typing `tell` already uses
     off), it opens the New sheet filled in, titled "Proposed by the Lead",
     without taking the keyboard or Return; the task reports to the Lead if
     the user starts it. One sheet at a time: later proposals wait their turn.
+    Its answer, a task's agent's too, ends with the tasks others started in
+    the space in the last 8 hours and that are still open, five at most
+    (`RecentStarts`): the caller's own aren't there, nor those that wait.
   - `list_tasks(space?)`: the space's tasks (title, branch, agent state, pull request
     and checks, the question waiting or the result) and repositories; optional `space`
     (name or `space:<id>`) reads another space as its own Lead would.
