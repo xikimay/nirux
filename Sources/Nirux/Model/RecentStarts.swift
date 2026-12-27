@@ -3,10 +3,9 @@ import Foundation
 /// When a task started, and for whom.
 struct TaskStart: Codable, Equatable {
     let at: TimeInterval
-    /// The workspace whose agent started it, or proposed it in the New
-    /// sheet. Nil: the user, or an agent Nirux can't name
-    /// (`WorkspaceState.startedByAgent`).
-    let askedBy: String?
+    /// The agent that started it, or proposed it in the New sheet. Nil: the
+    /// user, or an agent Nirux can't name (`WorkspaceState.startedByAgent`).
+    let askedBy: NewTask.MissionParent?
 }
 
 /// What start_task's answer adds: the open tasks others just started in the

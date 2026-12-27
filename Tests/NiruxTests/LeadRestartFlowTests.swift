@@ -1100,7 +1100,7 @@ final class LeadRestartFlowTests: XCTestCase {
             shell.addWorkspace(
                 title: "Its part", cwd: harness.worktree, profileID: lead.space, workspaceID: subtaskID,
                 initialAgentUUID: subtaskUUID, missionID: mission.id, parentWorkspaceID: task.id, reportsToTask: true,
-                taskStart: TaskStart(at: 1, askedBy: task.id)
+                taskStart: TaskStart(at: 1, askedBy: .init(workspaceID: task.id, agentUUID: workerUUID))
             )
             let subtask = try XCTUnwrap(shell.workspaces.first { $0.id == subtaskID })
             XCTAssertEqual(subtask.parentWorkspaceID, task.id)
@@ -1125,7 +1125,7 @@ final class LeadRestartFlowTests: XCTestCase {
                 leadPty.foregroundProcess(snapshot: harness.shownReading())?.arguments.contains(sessionID) == true
             }
             XCTAssertNil(subtask.parentWorkspaceID)
-            XCTAssertEqual(subtask.taskStart, TaskStart(at: 1, askedBy: lead.workspace.id))
+            XCTAssertEqual(subtask.taskStart, TaskStart(at: 1, askedBy: .init(workspaceID: lead.workspace.id, agentUUID: lead.agentUUID)))
             let moved = try XCTUnwrap(MissionStore.shared.missions.first { $0.id == mission.id })
             XCTAssertEqual(moved.parentWorkspaceID, lead.workspace.id)
             XCTAssertEqual(moved.parentAgentUUID, lead.agentUUID)

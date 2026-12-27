@@ -355,7 +355,9 @@ final class WorkspaceState {
     /// its first terminal opens there.
     func beginTask(at cwd: String, mission: Mission?) {
         self.cwd = cwd
-        taskStart = TaskStart(at: Date().timeIntervalSince1970, askedBy: mission?.parentWorkspaceID)
+        taskStart = TaskStart(at: Date().timeIntervalSince1970, askedBy: mission.map {
+            NewTask.MissionParent(workspaceID: $0.parentWorkspaceID, agentUUID: $0.parentAgentUUID)
+        })
         self.missionID = mission?.id
         reportsToLead = mission?.reportsToLead == true
         taskLocationCache = nil

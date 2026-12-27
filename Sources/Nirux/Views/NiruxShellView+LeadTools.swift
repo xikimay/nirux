@@ -35,7 +35,7 @@ extension NiruxShellView {
         let parent = NewTask.MissionParent(workspaceID: lead.id, agentUUID: request.agentUUID)
         switch request.tool {
         case LeadTools.startTask:
-            let answer = withRecentStarts(for: lead, answer)
+            let answer = withRecentStarts(for: lead, agentUUID: request.agentUUID, answer)
             selectTaskAgent(arguments, parent: parent, spaceID: space.id, answer: answer) { selection in
                 self.startProductIfRequested(arguments, in: space.id, answer: answer) { start, reply in
                     self.leadStartTask(arguments, selection: selection, in: space, parent: parent, product: start, answer: reply)
@@ -165,7 +165,7 @@ extension NiruxShellView {
                 description, options: options, templateName: templateName, info: info, selection: selection, spaceID: space.id, parent: parent,
                 folder: folder, repository: repository, configure: { request in
                     request.startedByLead = true
-                    request.askedBy = parent.workspaceID
+                    request.askedBy = parent
                     request.planLine = planLine
                 }, answer: answer
             )

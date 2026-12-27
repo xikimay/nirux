@@ -985,7 +985,6 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         request.route(to: selectedElsewhere)
         request.reportsToTask = agentParent != nil
         request.proposedByTaskAgent = reportsToTaskAgent
-        request.askedBy = (reportsToTaskAgent ?? reportsTo)?.workspaceID
         // A plan line is its space's: one opened elsewhere stays planned.
         request.planLine = opensInSheetSpace ? planLine : nil
         request.product = opensInSheetSpace ? product : nil
@@ -997,6 +996,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         if let proposal, taskText.firstLine == (proposal.options.title ?? proposal.description.firstLine) {
             request.title = proposal.options.title
             request.goal = proposal.options.goal
+            request.askedBy = proposal.parent
         }
         return request
     }
