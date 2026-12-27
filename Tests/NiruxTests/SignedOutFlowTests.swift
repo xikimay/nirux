@@ -345,6 +345,22 @@ final class SignedOutFlowTests: XCTestCase {
         }
     }
 
+    func testTheAlertPromisesNothingForATurnAnAgentsMessageStarted() throws {
+        try run { harness, banners in
+            let (own, asked) = (try agent("Taxes", in: harness), try agent("Moving", in: harness))
+            let promise = "Sign in with /login in one of them: they all go on.", noPromise = "Sign in with /login in one of them."
+            own.fail()
+            asked.task.talkTurn = AgentTalkTurn(
+                startedAt: Date().timeIntervalSince1970, agentUUID: try XCTUnwrap(asked.column.agentUUID), inputAt: asked.pty.lastUserInputAt
+            )
+            asked.fail()
+            asked.task.talkTurn = nil
+            asked.pty.leaveCutTurnToUser()
+            own.fail()
+            XCTAssertEqual(banners.posted.map(\.content.body), [promise, noPromise, noPromise])
+        }
+    }
+
     func testAKeyTypedSinceTheSignInHoldsItsAgent() throws {
         try run { harness, _ in
             let agent = try agent("Taxes", in: harness)

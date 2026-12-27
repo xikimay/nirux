@@ -27,8 +27,7 @@ extension NiruxShellView {
         if !workspaces.contains(where: { !$0.isInactive && $0.columns.contains { $0 !== column && $0.isSignedOut(snapshot: snapshot) } }) {
             (signedOutAlert.isRaised, signedOutAlert.isPosted) = (false, false)
         }
-        let goesOn = !column.failedSignedOut && mayGoOnByItself(task)
-            && column.agentUUID.map { isTalkTurn(of: task, agentUUID: $0) } != true
+        let goesOn = !column.failedSignedOut && goesOnOnceSignedIn(column, in: task)
         guard alerts, !goesOn else { return }
         let stopped = workspaces.filter { !$0.isInactive && $0.columns.contains { $0.isSignedOut(snapshot: snapshot) } }
         // Signed in since, archived, or its `claude` gone already.
@@ -38,12 +37,20 @@ extension NiruxShellView {
             task.raiseNotification(.finished)
             if !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) }
         }
-        let goOn = stopped.allSatisfy { SpaceDefaultsStore.defaults(forSpace: $0.profileID).resumesWorkOnRelaunch }
+        let goOn = stopped.allSatisfy { task in
+            task.columns.allSatisfy { !$0.isSignedOut(snapshot: snapshot) || goesOnOnceSignedIn($0, in: task) }
+        }
         if NiruxNotifier.shared.postSignedOut(
             workspaceID: task.id, columnIndex: task.columns.firstIndex { $0 === column }, title: Self.signedOutTitle(tasks: stopped.count),
             body: goOn ? "Sign in with /login in one of them: they all go on." : "Sign in with /login in one of them.",
             isUpdate: signedOutAlert.isPosted
         ) { signedOutAlert.isPosted = true }
+    }
+
+    /// A turn another agent's message started is left to the user.
+    private func goesOnOnceSignedIn(_ column: ColumnState, in task: WorkspaceState) -> Bool {
+        mayGoOnByItself(task) && column.pty?.agentTurnFailure?.leftToUser != true
+            && column.agentUUID.map { isTalkTurn(of: task, agentUUID: $0) } != true
     }
 
     /// Claude was signed in at `time`: a running `claude` takes the new login
