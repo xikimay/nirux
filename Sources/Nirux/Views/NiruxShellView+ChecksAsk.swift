@@ -6,8 +6,8 @@ extension NiruxShellView {
     /// ci_status called with `wait` hands the wait over.
     func noteChecksAsk(_ request: LeadChannel.Request, answer: LeadAnswer) {
         let arguments = request.argumentObject
-        guard let url = LeadTools.string(arguments, "url"), let head = GitHub.objectID(arguments["head"]),
-              let caller = asker(request.workspaceID), !caller.startedOutsideNirux,
+        guard let url = LeadTools.string(arguments, "url"), CIFailure.pullRequest(url: url) != nil,
+              let head = GitHub.objectID(arguments["head"]), let caller = asker(request.workspaceID), !caller.startedOutsideNirux,
               let column = caller.columns.first(where: { $0.agentUUID == request.agentUUID })
         else { return answer("Nirux can't tell which agent asks, or about what.", true) }
         let snapshot = ProcessSnapshot()
@@ -62,8 +62,31 @@ extension NiruxShellView {
     /// ended, they are read once more before it is told.
     func awaitsAskedChecks(at now: TimeInterval) -> Bool {
         prFollowUpCenter.file.value.pullRequests.contains { url, entry in
-            entry.asks.contains { !$0.isLate(at: now) && line(for: $0, readIn: reader(of: url)) == nil }
+            entry.asks.contains { awaitsChecks($0, of: url, at: now) }
         }
+    }
+
+    private func awaitsChecks(_ ask: ChecksAsk, of url: String, at now: TimeInterval) -> Bool {
+        !ask.isLate(at: now) && line(for: ask, readIn: reader(of: url)) == nil
+    }
+
+    /// By agent in front in `workspace`, the number of the pull request
+    /// whose checks it waits for, until `awaitsAskedChecks` says they ended.
+    func awaitedChecks(in workspace: WorkspaceState, snapshot: ProcessSnapshot, now: TimeInterval) -> [String: Int] {
+        prFollowUpCenter.file.value.pullRequests.reduce(into: [:]) { awaited, asked in
+            for ask in asked.value.asks where ask.workspaceID == workspace.id && awaitsChecks(ask, of: asked.key, at: now) {
+                guard let column = workspace.columns.first(where: { $0.agentUUID == ask.agentUUID }),
+                      let process = column.pty?.foregroundProcess(snapshot: snapshot), process.interactiveAgent != nil,
+                      isAsker(ask, process, in: column) else { continue }
+                awaited[ask.agentUUID] = CIFailure.pullRequest(url: asked.key)?.number
+            }
+        }
+    }
+
+    /// Another conversation than the one that asked never did.
+    private func isAsker(_ ask: ChecksAsk, _ process: ForegroundProcess, in column: ColumnState) -> Bool {
+        guard let sessionID = ask.sessionID else { return true }
+        return conversation(of: column, foreground: process).map { $0 == sessionID } ?? process.arguments.contains(sessionID)
     }
 
     /// Tells the agents that wait for checks how they ended: after each read,
@@ -86,8 +109,7 @@ extension NiruxShellView {
                 let late = "Nirux hasn't seen the checks you waited for end: \(url). ci_status says where they stand."
                 guard let line = read ?? (ask.isLate(at: now) ? late : nil), !isQueued, !isOverBudget(asker),
                       let process = column.pty?.foregroundProcess(snapshot: snapshot) else { continue }
-                let current = conversation(of: column, foreground: process)
-                if let sessionID = ask.sessionID, !(current.map { $0 == sessionID } ?? process.arguments.contains(sessionID)) {
+                guard isAsker(ask, process, in: column) else {
                     if process.interactiveAgent != nil { end(ask, of: url, now: now) }
                     continue
                 }

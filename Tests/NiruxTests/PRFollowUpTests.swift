@@ -92,6 +92,14 @@ final class PRFollowUpTests: XCTestCase {
         XCTAssertNil(try line([status]))
         XCTAssertNotNil(try line([status], after: 700))
 
+        // A cancelled check often runs again; beside a failure the agent has work.
+        var cancelled = checkRun("build", conclusion: "CANCELLED")
+        cancelled["completedAt"] = Date(timeIntervalSince1970: now + 590).ISO8601Format()
+        XCTAssertNil(try line([cancelled, passed], after: 700))
+        XCTAssertEqual(try line([cancelled, passed], after: 590 + ChecksAsk.cancelledSettle),
+                       "The checks you waited for ended. PR #52 (open) at aaaaaaa: 1 cancelled, 1 passed. ci_status says why.")
+        XCTAssertNotNil(try line([cancelled] + red, after: 700))
+
         // A label's run that skips every job hides no check.
         var skip = checkRun("test", conclusion: "SKIPPED", run: 8)
         skip["startedAt"] = "2026-11-19T10:05:00Z"
