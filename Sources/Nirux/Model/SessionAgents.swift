@@ -34,18 +34,20 @@ struct SessionAgents: Equatable {
             atWork = []
         case .subagentStop:
             atWork.removeAll { $0.id == event.agentID }
-        // One stopped with Esc sends no SubagentStop.
-        case .userPromptSubmit, .stop where event.agentID == nil, .stopFailure where event.agentID == nil,
-             .notification where event.notificationType == "idle_prompt":
-            atWork.removeAll { !$0.isInBackground }
         default:
             break
         }
-        if let started = event.startedAgent { note(started) }
+        if let working = event.workingAgent { note(working) }
         if let listed = event.listedAgents {
             atWork.removeAll { agent in agent.isInBackground && !listed.contains { $0.id == agent.id } }
             listed.forEach { note($0) }
         }
+    }
+
+    /// Those the main turn waited for end with it: one stopped with Esc
+    /// sends no SubagentStop. If the turn goes on, their next event tells.
+    mutating func endTurn() {
+        atWork.removeAll { !$0.isInBackground }
     }
 
     private mutating func note(_ agent: SessionAgent) {
@@ -59,29 +61,25 @@ struct SessionAgents: Equatable {
 // MARK: - Claude Code's hooks
 
 extension SessionAgent {
-    /// The agent a SubagentStart reports, or the call that sent one to the background, which alone says what for.
-    static func started(claude payload: [String: Any], by name: AgentHookEvent.Name, at now: TimeInterval) -> SessionAgent? {
-        switch name {
-        case .subagentStart:
-            guard let id = payload["agent_id"] as? String, !id.isEmpty else { return nil }
-            let skill = ReviewChecklist.forkedSkill(payload)
-            return SessionAgent(
-                id: id, name: skill.map { "/" + $0 }, type: payload["agent_type"] as? String, isInBackground: skill != nil, startedAt: now
-            )
-        case .postToolUse:
-            guard let answer = payload["tool_response"] as? [String: Any], answer["status"] as? String == "async_launched",
-                  let id = answer["agentId"] as? String else { return nil }
+    /// The agent a call sent to the background, which alone says what for;
+    /// else the one the event comes from, at work since it says something.
+    static func working(claude payload: [String: Any], at name: AgentHookEvent.Name, now: TimeInterval) -> SessionAgent? {
+        if name == .postToolUse, let answer = payload["tool_response"] as? [String: Any], answer["status"] as? String == "async_launched",
+           let id = answer["agentId"] as? String {
             let input = payload["tool_input"] as? [String: Any]
             return SessionAgent(id: id, name: answer["description"] as? String, type: input?["subagent_type"] as? String, startedAt: now)
-        default:
-            return nil
         }
+        // Claude's own side agents have no type.
+        guard ![.subagentStop, .stop, .stopFailure].contains(name), let id = payload["agent_id"] as? String,
+              let type = payload["agent_type"] as? String, !type.isEmpty else { return nil }
+        let skill = name == .subagentStart ? ReviewChecklist.forkedSkill(payload) : nil
+        return SessionAgent(id: id, name: skill.map { "/" + $0 }, type: type, isInBackground: skill != nil, startedAt: now)
     }
 
-    /// The agents `background_tasks` lists at work, less the one a SubagentStop is about.
+    /// The agents `background_tasks` lists at work.
     static func listed(claude payload: [String: Any], at now: TimeInterval) -> [SessionAgent]? {
         (payload["background_tasks"] as? [[String: Any]])?.compactMap { task in
-            guard task["type"] as? String == "subagent", let id = task["id"] as? String, id != payload["agent_id"] as? String else { return nil }
+            guard task["type"] as? String == "subagent", let id = task["id"] as? String else { return nil }
             return SessionAgent(id: id, name: task["description"] as? String, type: task["agent_type"] as? String, startedAt: now)
         }
     }

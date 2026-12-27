@@ -72,11 +72,25 @@ final class PtySession: @unchecked Sendable {
     /// See `AgentStatusMachine.agentsAtWork`.
     func agentsAtWork(foreground: ForegroundProcess?) -> [SessionAgent] { state.machine.agentsAtWork(foreground: foreground) }
 
-    /// Whose dialogs are open: nil, its main agent's.
-    var agentsAtDialogs: Set<String?> { Set(state.machine.openDialogs.map(\.agentID)) }
+    /// The session's agents: empty when its main one is alone.
+    func sidebarAgents(foreground: ForegroundProcess?, main: AgentActivity) -> [SidebarAgent] {
+        let waiting = Set(state.machine.waitingDialogs(foreground: foreground).map(\.agentID))
+        let asks = waiting.contains(nil) || main.codexChoice != nil || agentQuestion(foreground: foreground) != nil
+        let isAtWork = state.machine.isMainAtWork ?? (main.status == .working)
+        // Without Claude's hooks, only the main agent is known to wait.
+        let waits = state.machine.isMainAtWork == nil && main.status == .needsAttention && agentAttentionReason.map { !$0.isTurnEnd && !$0.isFailure } == true
+        return SidebarAgent.session(
+            started: agentsAtWork(foreground: foreground), waiting: waiting, main: asks || waits ? .needsYou : isAtWork ? .working : .atRest
+        )
+    }
 
-    /// See `AgentStatusMachine.isMainAtWork`.
-    var isMainAgentAtWork: Bool? { state.machine.isMainAtWork }
+    /// Whether its session works on past its main turn's end: an agent it
+    /// started does, and nothing waits on the user.
+    func goesOn(foreground: ForegroundProcess?, main: AgentActivity) -> Bool {
+        (main.status == .idle || agentAttentionReason == .turnFinished) && main.codexChoice == nil
+            && agentVisibleDialog(foreground: foreground) == nil && agentQuestion(foreground: foreground) == nil
+            && !agentsAtWork(foreground: foreground).isEmpty
+    }
 
     /// Antigravity's hooks tell its agents, not its status.
     func noteAgents(of event: AgentHookEvent) {
@@ -420,8 +434,10 @@ final class PtySession: @unchecked Sendable {
         state.machine.visibleDialog(foreground: foreground)
     }
 
+    typealias AgentActivity = (status: AgentStatus, codexChoice: AgentAttentionReason?)
+
     /// Read the foreground Codex's own state between heartbeat ticks, including a dialog over a working turn.
-    func taskActivity(foreground: ForegroundProcess?, status: AgentStatus) -> (status: AgentStatus, codexChoice: AgentAttentionReason?) {
+    func taskActivity(foreground: ForegroundProcess?, status: AgentStatus) -> AgentActivity {
         guard let report = state.machine.codexReport(foreground: foreground)?.status else { return (status, nil) }
         if let choice = report.codexChoice { return (.needsAttention, choice) }
         switch report.state {

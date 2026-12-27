@@ -64,6 +64,7 @@ final class SessionAgentsFlowTests: XCTestCase {
             try hook("Stop", ["background_tasks": listed("a1", "a2")])
             XCTAssertEqual(session.agents, ["Main agent: at rest", "Read a1: working", "Read a2: working"])
             XCTAssertEqual(session.row?.rowSummary.mark, .working, "its turn is over, not its agents' work")
+            XCTAssertEqual(session.harness.shell.agentReadings(of: session.task, snapshot: ProcessSnapshot()).map(\.status), [.working], "what the Lead reads")
 
             try hook("PermissionRequest", ["agent_id": "a2", "agent_type": "Explore", "tool_name": "Bash", "tool_input": ["command": "npm test"]])
             XCTAssertEqual(session.agents, ["Main agent: at rest", "Read a1: working", "Read a2: needs you"])
@@ -93,6 +94,14 @@ final class SessionAgentsFlowTests: XCTestCase {
             for url in rollouts { try write("event_msg", ["type": "task_started"], to: url) }
             session.harness.waitUntil("its two agents at work") { session.agents.suffix(2) == ["part_1: working", "part_2: working"] }
             XCTAssertEqual(session.row?.rowSummary.mark, .working)
+            let pty = try XCTUnwrap(session.column.pty)
+            for (state, kind, main) in [(AgentProgramStatus.State.done, nil, "at rest"), (.blocked, "permission", "needs you"), (.working, nil, "working")] {
+                pty.onProgramStatus?(.init(state: state, kind: kind, message: nil, agent: .codex))
+                XCTAssertEqual(session.agents.first, "Main agent: \(main)", "\(state)")
+                XCTAssertEqual(session.row?.rowSummary.mark == .working, state != .blocked, "\(state)")
+            }
+            let front = pty.foregroundProcess(snapshot: ProcessSnapshot())
+            XCTAssertFalse(pty.goesOn(foreground: front, main: (.needsAttention, nil)), "it may wait on the user")
             try write("event_msg", ["type": "task_complete"], to: rollouts[1])
             session.harness.waitUntil("one left") { session.agents.suffix(1) == ["part_2: working"] && session.agents.count == 2 }
             try write("event_msg", ["type": "task_complete"], to: rollouts[2])
@@ -123,6 +132,15 @@ final class SessionAgentsFlowTests: XCTestCase {
             XCTAssertEqual(session.column.boundAgySessionID(of: session.process), "c0", "a subagent's conversation is never the column's")
             try hook("Stop", "c1", ["fullyIdle": true])
             XCTAssertEqual(session.agents, [])
+
+            session.column.pty?.onProgramStatus?(.init(state: .working, kind: nil, message: nil, agent: .agy))
+            try session.hook(["hookEventName": "SessionStart", "conversationId": "d0", "rootConversationId": "d0"])
+            try session.hook(["hookEventName": "SessionStart", "conversationId": "d1", "rootConversationId": "d0"])
+            try hook("SessionStart", "c2")
+            try hook("Stop", "c0", ["fullyIdle": true])
+            XCTAssertEqual(session.agents.dropFirst(), ["Subagent: working"], "/new: the last conversation's work ends out of sight")
+            session.column.pty?.onProgramStatus?(.init(state: .blocked, kind: "permission", message: "npm test", agent: .agy))
+            XCTAssertEqual(session.agents, ["Main agent: needs you", "Subagent: working"])
         }
     }
 }

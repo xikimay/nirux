@@ -200,20 +200,11 @@ extension NiruxShellView {
         // waits even while subagents work, as the header and ⌘J
         // say; behind a dialog, the dialog is what waits.
         let activity = col.pty?.taskActivity(foreground: foregroundProcess, status: agentStatus)
-        let mainStatus = activity?.status ?? agentStatus
         let agentProcess = col.shownProcess(inFront: foregroundProcess, snapshot: snapshot)
-        let shownDialog = col.pty?.agentVisibleDialog(foreground: agentProcess)
-        let dialog = mainStatus == .working ? nil : shownDialog
+        let goesOn = activity.flatMap { col.pty?.goesOn(foreground: agentProcess, main: $0) } == true
+        let agentStatus = goesOn ? .working : activity?.status ?? agentStatus
+        let dialog = agentStatus == .working ? nil : col.pty?.agentVisibleDialog(foreground: agentProcess)
         let asked = dialog == nil ? col.pty?.agentQuestion(foreground: agentProcess) : nil
-        let agents = SidebarAgent.session(
-            started: col.pty?.agentsAtWork(foreground: agentProcess) ?? [], waiting: col.pty?.agentsAtDialogs ?? [],
-            main: asked != nil || activity?.codexChoice != nil ? .needsYou
-                : mainStatus == .working && col.pty?.isMainAgentAtWork != false ? .working : .atRest
-        )
-        // Its turn is over, not its agents' work.
-        let goesOn = !agents.isEmpty && dialog == nil && asked == nil && activity?.codexChoice == nil
-            && [nil, .turnFinished].contains(col.pty?.agentAttentionReason)
-        let agentStatus = goesOn ? .working : mainStatus
         return ColumnInfo(
             index: colIndex,
             processName: agentProcess?.name,
@@ -245,7 +236,7 @@ extension NiruxShellView {
             dialog: showsDialog ? dialog?.dialog : nil,
             waitingMessages: waitingMessages,
             id: col.id,
-            agents: agents
+            agents: activity.flatMap { col.pty?.sidebarAgents(foreground: agentProcess, main: $0) } ?? []
         )
     }
 
@@ -611,7 +602,8 @@ extension NiruxShellView {
             let event = appliedEvent.event
             if appliedEvent.restoreChanged { changed = true }
             if event.kind == .agy {
-                if event.name != .postToolUse, appliedEvent.resolution.column.captureAgySession(
+                let column = appliedEvent.resolution.column
+                if event.name != .postToolUse, column.captureAgySession(
                     sessionID: event.sessionID,
                     rootSessionID: event.rootSessionID,
                     at: event.timestamp,
@@ -628,6 +620,10 @@ extension NiruxShellView {
                         pauseLeadShare(in: space)
                     }
                     changed = true
+                }
+                // `/new` leaves the last conversation's agents at work out of sight.
+                if let agy = event.emitterProcess, [nil, event.rootSessionID ?? event.sessionID].contains(column.boundAgySessionID(of: agy)) {
+                    column.pty?.noteAgents(of: event)
                 }
                 continue
             }

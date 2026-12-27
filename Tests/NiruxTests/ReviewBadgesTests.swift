@@ -187,7 +187,7 @@ final class ReviewBadgesTests: XCTestCase {
         // turn or a permission asked meanwhile change nothing.
         let listing = { (ids: [String]) in
             var made = stop
-            made.listedAgents = ids.map { SessionAgent(id: $0, startedAt: 0) }
+            made.backgroundAgents = ids
             return made
         }
         note([event(.postToolUse, ["codeReview"], nil, nil), event(.notification, nil, nil, "permission_prompt"), listing(["a1", "a2"])],

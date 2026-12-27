@@ -135,15 +135,15 @@ struct AgentHookEvent: Codable, Equatable {
     /// Stop hook blocked its end, and this is the end of that continuation
     /// (the end of the turn, unless a hook blocks again).
     let stopHookActive: Bool?
-    /// The agent the event starts, or says more about.
-    var startedAgent: SessionAgent?
-    /// On a Stop or a SubagentStop, the subagents its `background_tasks`
-    /// still lists at work, empty once none is; on Antigravity's Stop, empty
-    /// once nothing works. Nil from older receivers and on other events.
+    /// The agent the event says is at work: one its session started.
+    var workingAgent: SessionAgent?
+    /// On a Stop, the subagents its `background_tasks` still lists at work,
+    /// empty once none is; on Antigravity's, empty once nothing works. Nil
+    /// from older receivers and on other events.
     var listedAgents: [SessionAgent]?
-    /// On a Stop, the ids of `listedAgents` (the subagents' `agent_id`): a
+    /// The ids of Claude's `listedAgents` (the subagents' `agent_id`): a
     /// review run in the background outlives the turn that started it.
-    var backgroundAgents: [String]? { name == .stop ? listedAgents?.map(\.id) : nil }
+    var backgroundAgents: [String]?
     /// On a Stop, whether its `background_tasks` lists any work still going
     /// on: a command run in the background too. Nil as for `backgroundAgents`.
     var hasBackgroundWork: Bool?
@@ -271,8 +271,9 @@ struct AgentHookEvent: Codable, Equatable {
             finalMessage = message.flatMap { TurnEndText.excerpt($0) }
             withheldMessage = message.flatMap(TurnEndText.withheldExcerpt)
             stopHookActive = name == .stop ? payload["stop_hook_active"] as? Bool : nil
-            startedAgent = SessionAgent.started(claude: payload, by: name, at: now)
-            listedAgents = [.stop, .subagentStop].contains(name) ? SessionAgent.listed(claude: payload, at: now) : nil
+            workingAgent = SessionAgent.working(claude: payload, at: name, now: now)
+            listedAgents = name == .stop ? SessionAgent.listed(claude: payload, at: now) : nil
+            backgroundAgents = listedAgents?.map(\.id)
             hasBackgroundWork = name == .stop ? (payload["background_tasks"] as? [[String: Any]]).map { !$0.isEmpty } : nil
             let errorTexts = name == .stopFailure ? ["error_details", "last_assistant_message"].compactMap { payload[$0] as? String } : nil
             reachedUsageLimit = errorTexts?.contains(where: BranchReview.isUsageLimit)
@@ -352,7 +353,7 @@ struct AgentHookEvent: Codable, Equatable {
             self.name = name
             sessionID = conversation
             rootSessionID = root
-            startedAgent = name == .subagentStart ? subagent.map { SessionAgent(id: $0, startedAt: now) } : invoked
+            workingAgent = name == .subagentStart ? subagent.map { SessionAgent(id: $0, startedAt: now) } : invoked
             listedAgents = name == .stop && isIdle == true ? [] : nil
             cwd = payload["cwd"] as? String
             source = nil

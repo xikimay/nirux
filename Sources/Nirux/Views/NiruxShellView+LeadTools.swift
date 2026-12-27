@@ -650,7 +650,8 @@ extension NiruxShellView {
             let quiet = agent.statusSource == .output
                 && pty.cachedAgentState == .needsAttention && pty.agentAttentionReason == nil
             let finished = pty.agentAttentionReason == .turnFinished
-            let status = pty.isQuietTurnEnd || quiet || (finished && activity.status != .working) ? AgentStatus.idle : activity.status
+            let status = pty.goesOn(foreground: foreground, main: activity) ? AgentStatus.working
+                : pty.isQuietTurnEnd || quiet || (finished && activity.status != .working) ? .idle : activity.status
             let name = column.taskAgentSelection(foreground: foreground).flatMap { $0.model == nil ? nil : $0.label } ?? foreground.name
             var reading = AgentReading(name: name, status: status, dialog: dialog, failure: failure, isQuiet: quiet)
             reading.since = reading.clock(

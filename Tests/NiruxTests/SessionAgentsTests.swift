@@ -40,8 +40,8 @@ final class SessionAgentsTests: XCTestCase {
         XCTAssertEqual(names(agents), ["Read the parser", "Check the tests"], "they outlive the turn; a shell is no agent")
         agents.apply(try claude("SubagentStop", listing([("a1", ""), ("a2", "Check the tests")], ["agent_id": "side", "agent_type": ""])))
         XCTAssertEqual(names(agents), ["Read the parser", "Check the tests"], "Claude's own side agent")
-        agents.apply(try claude("SubagentStop", listing([("a1", "Read the parser"), ("a2", "Check the tests")], ["agent_id": "a1"])))
-        XCTAssertEqual(names(agents), ["Check the tests"], "the list still holds the one that stops")
+        agents.apply(try claude("SubagentStop", listing([("a1", "Read the parser"), ("a3", "Ended just before")], ["agent_id": "a1", "agent_type": "Explore"])))
+        XCTAssertEqual(names(agents), ["Check the tests"], "its list is older than the hooks sent meanwhile")
         agents.apply(try claude("SubagentStart", ["agent_id": "a1", "agent_type": "Explore"]))
         XCTAssertEqual(names(agents), ["Check the tests", "Explore"], "a message woke it")
         agents.apply(try claude("Stop", listing([("a1", "Read the parser")])))
@@ -52,40 +52,65 @@ final class SessionAgentsTests: XCTestCase {
         XCTAssertEqual(names(agents), [])
     }
 
-    func testAnAgentTheTurnWaitsForEndsWithIt() throws {
-        let start = try claude("SubagentStart", ["agent_id": "a1", "agent_type": "Explore"])
-        for end in [
-            try claude("Stop"), try claude("Stop", listing([])), try claude("StopFailure"), try claude("Notification", ["notification_type": "idle_prompt"]),
-            try claude("UserPromptSubmit", ["prompt": "Another thing"]),
-        ] {
-            var agents = SessionAgents()
-            agents.apply(start)
-            agents.apply(try claude("PreToolUse", ["agent_id": "a1", "tool_name": "Bash", "tool_use_id": "t"]))
-            XCTAssertEqual(names(agents), ["Explore"])
-            agents.apply(end)
-            XCTAssertEqual(names(agents), [], "\(end.name)")
-        }
+    private let front = ForegroundProcess(instance: ProcessInstance(pid: 1, startedAt: 50), name: "claude", arguments: ["claude"])
+
+    /// A Claude whose turn waits for `a1`, with `a2` in the background.
+    private func waiting() throws -> AgentStatusMachine {
+        var machine = AgentStatusMachine()
+        for event in [
+            try claude("UserPromptSubmit", ["prompt": "Compare the parsers", "prompt_id": "p1"], at: 100),
+            try claude("SubagentStart", ["agent_id": "a1", "agent_type": "Explore"], at: 101), try claude("PostToolUse", launched("a2", "Check the tests"), at: 102),
+        ] { _ = machine.apply(event, isUserFocused: true) }
+        return machine
     }
 
-    /// Claude tells no hook of an Esc.
-    func testAnInterruptedTurnTakesItsAgentsWithIt() throws {
-        let front = ForegroundProcess(instance: ProcessInstance(pid: 1, startedAt: 50), name: "claude", arguments: ["claude"])
-        var machine = AgentStatusMachine()
-        func hears(_ hook: String, _ payload: [String: Any] = [:], at now: TimeInterval) throws {
-            _ = machine.apply(try claude(hook, payload, at: now), isUserFocused: true)
+    private func ids(_ machine: AgentStatusMachine) -> [String] { machine.agentsAtWork(foreground: front).map(\.id) }
+
+    func testAnAgentTheTurnWaitsForEndsWithIt() throws {
+        let again = try claude("PreToolUse", ["agent_id": "a1", "agent_type": "Explore", "tool_name": "Bash", "tool_use_id": "t"], at: 104)
+        for (end, left) in [
+            (try claude("Stop", listing([("a2", "Check the tests")]), at: 103), ["a2"]), (try claude("Stop", listing([]), at: 103), []),
+            (try claude("StopFailure", at: 103), ["a2"]), (try claude("Notification", ["notification_type": "idle_prompt"], at: 103), ["a2"]),
+            // Claude submits a peer's message while a call runs.
+            (try claude("UserPromptSubmit", ["prompt": "A message", "prompt_id": "p2"], at: 103), ["a1", "a2"]),
+        ] {
+            var machine = try waiting()
+            XCTAssertEqual(ids(machine), ["a1", "a2"])
+            _ = machine.apply(end, isUserFocused: true)
+            XCTAssertEqual(ids(machine), left, "\(end.name)")
         }
-        try hears("UserPromptSubmit", ["prompt": "Compare the parsers"], at: 100)
-        try hears("SubagentStart", ["agent_id": "a1", "agent_type": "Explore"], at: 101)
-        try hears("PostToolUse", launched("a2", "Check the tests"), at: 102)
-        XCTAssertEqual(machine.agentsAtWork(foreground: front).map(\.id), ["a1", "a2"])
-        machine.noteInterruptSent(now: 103)
-        XCTAssertEqual(machine.agentsAtWork(foreground: front).map(\.id), ["a2"], "the turn waited for a1")
-        XCTAssertEqual(machine.isMainAtWork, false)
-        try hears("SubagentStart", ["agent_id": "a3", "agent_type": "Explore"], at: 104)
-        XCTAssertEqual(machine.agentsAtWork(foreground: front).map(\.id), ["a2", "a3"], "woken by another while the main one rests")
+        var machine = try waiting()
+        _ = machine.apply(try claude("UserPromptSubmit", ["prompt": "Again", "prompt_id": "p2"], at: 103), isUserFocused: true)
+        _ = machine.apply(again, isUserFocused: true)
+        _ = machine.apply(try claude("StopFailure", ["prompt_id": "p1"], at: 105), isUserFocused: true)
+        XCTAssertEqual(ids(machine), ["a1", "a2"], "the last turn's failure comes late")
         let next = ForegroundProcess(instance: ProcessInstance(pid: 2, startedAt: 200), name: "claude", arguments: ["claude"])
         XCTAssertEqual(machine.agentsAtWork(foreground: next), [], "another claude's")
         XCTAssertEqual(machine.agentsAtWork(foreground: nil), [])
+    }
+
+    /// Claude tells no hook of an Esc, which may also only close a menu.
+    func testAnInterruptedTurnTakesTheAgentsItWaitsFor() throws {
+        let esc = Data([0x1B])
+        var machine = try waiting()
+        machine.noteKeystroke(now: Date(timeIntervalSince1970: 103), keys: esc)
+        XCTAssertEqual(ids(machine), ["a2"])
+        XCTAssertEqual(machine.isMainAtWork, false)
+        _ = machine.apply(
+            try claude("PostToolUse", ["agent_id": "a1", "agent_type": "Explore", "tool_name": "Bash", "tool_use_id": "t"], at: 104), isUserFocused: true
+        )
+        XCTAssertEqual(Set(ids(machine)), ["a1", "a2"], "it works on: the turn does")
+        XCTAssertEqual(machine.isMainAtWork, true)
+
+        machine = try waiting()
+        _ = machine.apply(try claude("PermissionRequest", [
+            "agent_id": "a2", "agent_type": "Explore", "tool_name": "Bash", "tool_input": ["command": "npm test"],
+        ], at: 103), isUserFocused: true)
+        XCTAssertEqual(machine.waitingDialogs(foreground: front).map(\.agentID), ["a2"])
+        machine.noteKeystroke(now: Date(timeIntervalSince1970: 104), keys: esc)
+        XCTAssertEqual(ids(machine), ["a1", "a2"], "the key closed a2's dialog")
+        XCTAssertEqual(machine.isMainAtWork, true)
+        XCTAssertEqual(machine.waitingDialogs(foreground: front), [], "answered, though no hook says so")
     }
 
     func testASkillRunAsAForkIsNamedAfterItsSkill() throws {
@@ -96,7 +121,7 @@ final class SessionAgentsTests: XCTestCase {
         agents.apply(try claude("SubagentStart", [
             "agent_id": "a1", "agent_type": "general-purpose", "transcript_path": folder.appending(path: "s.jsonl").path,
         ]))
-        agents.apply(try claude("StopFailure"))
+        agents.endTurn()
         XCTAssertEqual(names(agents), ["/tidy"], "it runs in the background")
     }
 
@@ -211,9 +236,11 @@ final class SessionAgentsTests: XCTestCase {
     }
 
     func testALongListEndsWithHowManyMore() {
-        let many = (0..<11).map { SidebarAgent(name: "Agent \($0)", state: .working) }
-        let open = labels(row(many, isOpen: true)).map(\.stringValue)
-        XCTAssertEqual(open.filter { $0.hasPrefix("Agent ") }.count, 8)
-        XCTAssertTrue(open.contains("3 more agents"))
+        for (count, more) in [(9, "1 more agent"), (11, "3 more agents")] {
+            let many = (0..<count).map { SidebarAgent(name: "Agent \($0)", state: .working) }
+            let open = labels(row(many, isOpen: true)).map(\.stringValue)
+            XCTAssertEqual(open.filter { $0.hasPrefix("Agent ") }.count, 8)
+            XCTAssertTrue(open.contains(more), "\(open)")
+        }
     }
 }

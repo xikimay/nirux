@@ -512,6 +512,7 @@ struct AgentStatusMachine {
             if event.agentID == nil, event.toolEnd == AgentToolEnd.interrupted.rawValue {
                 turnInterruptedAt = now
                 turnStoppedAt = now
+                agents.endTurn()
             }
             noteCallOver(event)
             noteProgress(of: event)
@@ -945,17 +946,17 @@ struct AgentStatusMachine {
     }
 
     /// The agents at work that the session in front started: none of one
-    /// that ran here before it, nor one whose turn was interrupted.
+    /// that ran here before it.
     func agentsAtWork(foreground: ForegroundProcess?) -> [SessionAgent] {
         guard let foreground, foreground.agent != nil else { return [] }
-        return agents.atWork.filter { $0.startedAt >= foreground.instance.startedAt && ($0.isInBackground || $0.startedAt > turnInterruptedAt) }
+        return agents.atWork.filter { $0.startedAt >= foreground.instance.startedAt }
     }
 
-    /// Whether Claude's main thread is in a turn, its subagents' work aside;
-    /// nil for an agent whose hooks don't say.
+    /// Whether Claude's main thread is in a turn: moving, or waiting for a
+    /// subagent. Nil for an agent whose hooks don't say.
     var isMainAtWork: Bool? {
         guard hookAgent == .claude else { return nil }
-        return mainTurnMovedAt.map { turnInterruptedAt < $0 } ?? false
+        return mainTurnMovedAt.map { turnInterruptedAt < $0 || agents.atWork.contains { !$0.isInBackground } } ?? false
     }
 
     mutating func noteAgents(_ agents: SessionAgents) {
@@ -1294,6 +1295,7 @@ struct AgentStatusMachine {
         hookTurnInFlight = false
         mainCallsRunning = []
         mainTurnMovedAt = nil
+        agents.endTurn()
         circling.reset()
     }
 
@@ -1327,6 +1329,7 @@ struct AgentStatusMachine {
         lastCancelKeyAt = now
         turnInterruptedAt = now
         turnStoppedAt = now
+        agents.endTurn()
     }
 
     /// Nirux's Esc gave a prompt Claude hadn't answered back to its box: a
@@ -1608,6 +1611,8 @@ struct AgentStatusMachine {
         if keys.map(Self.isCancelKey) ?? true {
             lastCancelKeyAt = time
             turnInterruptedAt = time
+            // A subagent's dialog takes the key for itself.
+            if inFront?.agentID == nil { agents.endTurn() }
             if let inFront, inFront.agentID == nil {
                 dialogCancelledAt = time
                 turnStoppedAt = time

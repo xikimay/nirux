@@ -237,9 +237,7 @@ final class AgentHookCenter {
                     sessionID: event.sessionID, soleInputDigest: event.soleInputDigest,
                     emitterProcess: event.emitterProcess, snapshot: processes
                 )
-            case .agy:
-                if event.emitterProcess == foregroundProcess?.instance { pty.noteAgents(of: event) }
-            case .grok, .gemini, .opencode:
+            case .agy, .grok, .gemini, .opencode:
                 break
             }
         }
