@@ -179,7 +179,7 @@ struct ThreadView: View {
     private func delivery(_ line: ThreadHistory.Line) -> ThreadDelivery? {
         guard let id = line.message, let phase = line.phase else {
             let receipt = live.history.receipts[line.moment.id]
-            if task.requiresLeadAccess, receipt == .missed { return .uncertain }
+            if task.requiresLeadAccess, receipt == .missed { return .uncertain(nil) }
             return receipt.map(ThreadDelivery.reply)
         }
         guard recovered != nil else { return nil }
@@ -188,7 +188,7 @@ struct ThreadView: View {
         let retry = { if list.notes.isActive(activation) { list.retryDirect(id) } }
         switch phase {
         case .local: return .pending(cancel: cancel)
-        case .unconfirmed: return list.sendingDirect[task.id] != nil ? .pending(cancel: nil) : .uncertain
+        case .unconfirmed: return list.sendingDirect[task.id] != nil ? .pending(cancel: nil) : .uncertain(nil)
         case .cancelling:
             if case .retry(let reason) = list.directProblem(id) {
                 return .failed(reason: reason, retry: retry)
@@ -201,7 +201,7 @@ struct ThreadView: View {
         case .recorded(.active): return .active
         case .recorded(.cancelled): return .cancelled
         case .recorded(.refused): return .refused(live.history.reasons[id])
-        case .recorded(.uncertain): return .uncertain
+        case .recorded(.uncertain): return .uncertain(live.history.reasons[id])
         }
     }
 

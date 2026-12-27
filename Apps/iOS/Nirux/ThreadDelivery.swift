@@ -9,7 +9,7 @@ enum ThreadDelivery: View {
     case cancelling, cancelled
     case claimed, delivered, active
     case refused(NiruxCloud.DirectReason?)
-    case uncertain
+    case uncertain(NiruxCloud.DirectReason?)
     case failed(reason: String, retry: () -> Void)
 
     var body: some View {
@@ -54,9 +54,12 @@ enum ThreadDelivery: View {
             case .question: String(localized: "Message declined · the agent was asking something on your Mac")
             case .draft: String(localized: "Message declined · a draft was in the prompt on your Mac")
             case .agentGone: String(localized: "Message declined · the agent wasn’t at the front of its terminal")
+            case .turnRunning: String(localized: "Message declined · the agent was busy on your Mac")
+            case .turnOver: String(localized: "Message declined · that turn was already over")
             default: String(localized: "Message declined")
             }
             Label(text, systemImage: "exclamationmark.circle")
+        case .uncertain(.returned): Label("Not sent · your message is in the prompt on your Mac", systemImage: "questionmark.circle")
         case .uncertain: Label("Delivery unconfirmed · check on Mac before resending", systemImage: "questionmark.circle")
         case .failed(let reason, let retry):
             status(reason, symbol: "exclamationmark.circle", button: "Retry", action: retry)

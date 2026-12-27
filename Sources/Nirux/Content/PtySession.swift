@@ -1007,8 +1007,9 @@ final class PtySession: @unchecked Sendable {
     /// How long a text typed to an agent at work waits for its Enter: a dialog
     /// that opened before the paste has said so by then. A test shortens it.
     var midTurnPause: TimeInterval = 0.15
-    /// How long Enter may still follow that text, its prompt slow to show it.
-    var midTurnPatience: TimeInterval = 5
+    /// How long a phone's message, granted, may wait for the prompt to take it,
+    /// and its Enter for the prompt to show it.
+    var promptPatience: TimeInterval = 5
     /// The same for Codex, the server's check included: a dialog that opens
     /// behind its prompt shows 1 s after the last key, and Enter approves it.
     var codexPatience: TimeInterval = 0.8

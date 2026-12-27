@@ -5181,7 +5181,7 @@ final class DirectMidTurnFlowTests: XCTestCase {
                 turn.cloud.onStopTaken = nil
                 for _ in 0..<2 { isFree.signal() }
             }
-            turn.pty.midTurnPatience = 60
+            turn.pty.promptPatience = 60
             turn.cloud.onStopTaken = { turn.pty.readQueue.async { isFree.wait() } }
             try checkStop(turn, "stuck", "refused", atEsc: nil)
             isFree.signal()
@@ -5398,6 +5398,83 @@ final class DirectMidTurnFlowTests: XCTestCase {
         }
     }
 
+    /// What the last Enter sent opens a turn.
+    private func opensTurn(_ turn: Turn) throws {
+        try turn.claude.reads(enteredAt: turn.pty.lastInputAt)
+        try submit(turn)
+    }
+
+    /// Its turn ends, its prompt empty.
+    private func rest(_ turn: Turn) throws {
+        try hook(.stop, of: turn.column, in: turn.shell)
+        try turn.claude.record(WorkingClaude.idling(), of: turn.front.instance)
+        try say(WorkingClaude.done + WorkingClaude.screen(), turn)
+    }
+
+    /// A message held at rest, once granted, by what passes by itself is typed once it did.
+    func testAMessageToAnAgentAtRestWaitsForWhatPassesByItself() throws {
+        try withClaudeAtWork { turn in
+            let cloud = turn.cloud
+            turn.pty.promptPatience = 60
+            defer { cloud.onTake = nil }
+            var receiver: Int32 = -1
+            let passing: [(why: String, comes: @MainActor () throws -> Void, goes: @MainActor () throws -> Void)] = [
+                ("words just printed", { try self.say(" ", turn) }, {}),
+                ("hooks not read", { receiver = try self.holdHooks() }, { close(receiver) }),
+                ("a key just typed", { turn.pty.sendRaw("d") }, {
+                    turn.pty.sendRaw("\r")
+                    try self.opensTurn(turn)
+                    try self.rest(turn)
+                })
+            ]
+            for (index, (why, comes, goes)) in passing.enumerated() {
+                try rest(turn)
+                cloud.onTake = comes
+                cloud.directText = Self.text
+                poll(turn, until: "a first look: \(why)") { cloud.takes == index + 1 && (turn.box?.receipt != nil || cloud.outcomes.count > 2 * index) }
+                try goes()
+                poll(turn, until: "typed: \(why)") { cloud.outcomes.count > 2 * index }
+                XCTAssertEqual(cloud.outcomes.last, "delivered", why)
+                try opensTurn(turn)
+                poll(turn, until: "read: \(why)") { cloud.outcomes.last == "active" }
+                XCTAssertEqual(turn.received.components(separatedBy: "\u{1B}[200~").count, index + 2, why)
+            }
+            XCTAssertEqual(cloud.takes, passing.count)
+        }
+    }
+
+    /// What doesn't pass by itself declines it at once, what doesn't pass in
+    /// time later: nothing is typed, and the phone hears why.
+    func testADeclinedMessageSaysWhy() throws {
+        try withClaudeAtWork { turn in
+            let cloud = turn.cloud
+            defer { cloud.onTake = nil }
+            var receiver: Int32 = -1
+            let holds: [(why: String, reason: String?, patience: TimeInterval, act: @MainActor () throws -> Void)] = [
+                ("a dialog", "question", 60, { try self.hook(.permissionRequest, of: turn.column, in: turn.shell) }),
+                ("a draft", "draft", 60, { turn.pty.sendRaw("d") }),
+                ("hooks never read", "turn-running", 0.1, { receiver = try self.holdHooks() }),
+                ("another program in front", "agent-gone", 60, {
+                    close(receiver)
+                    XCTAssertEqual(kill(turn.front.instance.pid, SIGSTOP), 0)
+                    turn.harness.waitUntil("its shell in front") { turn.pty.foregroundProcess(snapshot: turn.harness.shownReading())?.name != "claude" }
+                })
+            ]
+            for (index, (why, reason, patience, act)) in holds.enumerated() {
+                turn.pty.sendRaw("\r")
+                try opensTurn(turn)
+                try rest(turn)
+                turn.pty.promptPatience = patience
+                cloud.onTake = act
+                cloud.directText = Self.text
+                poll(turn, until: why) { cloud.outcomes.count > index }
+                XCTAssertEqual(cloud.reasons, holds.prefix(index + 1).map(\.reason), why)
+            }
+            XCTAssertEqual(cloud.outcomes, holds.map { _ in "refused" })
+            XCTAssertFalse(turn.received.contains("\u{1B}[200~"))
+        }
+    }
+
     /// Between the paste and its Enter, anything new leaves the message in the
     /// box, unsent: the phone knows, the Mac says it, and it is never typed again.
     func testAnythingNewSinceThePasteHoldsItsEnter() throws {
@@ -5440,7 +5517,7 @@ final class DirectMidTurnFlowTests: XCTestCase {
         ]
         for holds in [holds, last] {
             try withClaudeAtWork { turn in
-                turn.pty.midTurnPatience = 0.3
+                turn.pty.promptPatience = 0.3
                 for (index, (why, answer, act)) in holds.enumerated() {
                     if index > 0 {
                         try turn.claude.record(WorkingClaude.busy(), of: turn.front.instance)
@@ -5479,6 +5556,7 @@ final class DirectMidTurnFlowTests: XCTestCase {
         poll(turn, until: why) { turn.cloud.outcomes == outcomes + ["uncertain"] }
         let notice = "The message from your iPhone stayed in the prompt of “\(turn.task.title)”, unsent"
         XCTAssertEqual(turn.shell.toast?.message == notice, staysThere, why)
+        XCTAssertEqual(turn.cloud.reasons.last, staysThere ? "returned" : .some(nil), why)
         XCTAssertEqual(turn.cloud.takes, takes + 1, why)
         let typed = turn.received.dropFirst(received.count)
         XCTAssertEqual(typed.components(separatedBy: "\u{1B}[200~").count, 2, why)
@@ -5765,6 +5843,15 @@ private extension XCTestCase {
     /// Settings › Nirux Cloud has `server`.
     func withClaudeTask(beforeWorker: String = "", workerCommand: (AgentStandIn) -> String = { $0.command() }, _ body: (UIFlowHarness, WorkspaceState, JournalCloud, AgentStandIn) throws -> Void) throws {
         try withTask(.claude, beforeWorker: beforeWorker, workerCommand: workerCommand, body)
+    }
+
+    /// A receiver writes to the hooks' queue, until the descriptor closes.
+    func holdHooks() throws -> Int32 {
+        let queue = AgentHookCenter.eventsURL
+        XCTAssertNil(QueueFile.append(Data(), to: queue))
+        let receiver = open(queue.path, O_RDONLY)
+        XCTAssertEqual(flock(receiver, LOCK_EX), 0)
+        return receiver
     }
 
     /// A folder for rollouts, removed at the test's end.
@@ -6523,24 +6610,25 @@ final class DirectAntigravityFlowTests: XCTestCase {
 
     /// Nothing takes a message its user no longer waits for.
     func testAMessageIsWithdrawnOnAStopOrAnExit() throws {
-        let ends: [(why: String, taken: Bool, outcome: String, act: (Agy) throws -> Void)] = [
-            ("a Stop", false, "refused", { try $0.says("idle") }),
-            ("a Stop once its hook took it", true, "uncertain", { try $0.says("idle") }),
-            ("an error", false, "refused", { try $0.says("error") }),
-            ("its exit", false, "refused", { agy in
+        let ends: [(why: String, taken: Bool, outcome: String, reason: String?, act: (Agy) throws -> Void)] = [
+            ("a Stop", false, "refused", "turn-over", { try $0.says("idle") }),
+            ("a Stop once its hook took it", true, "uncertain", nil, { try $0.says("idle") }),
+            ("an error", false, "refused", nil, { try $0.says("error") }),
+            ("its exit", false, "refused", "agent-gone", { agy in
                 kill(agy.front.instance.pid, SIGKILL)
                 agy.harness.waitUntil("its shell") { agy.pty.foregroundProcess(snapshot: agy.harness.shownReading())?.name != "agy" }
             })
         ]
-        try withAgy { agy in
-            agy.pty.midTurnPatience = 0.3
-            for (why, taken, outcome, act) in ends {
+        try withAgy(stops: true) { agy in
+            agy.pty.promptPatience = 0.3
+            for (why, taken, outcome, reason, act) in ends {
                 agy.cloud.outcomes = []
                 try hand(agy)
                 if taken { XCTAssertEqual(try agy.asksHook(), [Self.text]) }
                 try act(agy)
                 if why == "a Stop" { XCTAssertEqual(try agy.asksHook(), [], "at once") }
                 poll(agy, until: why) { agy.cloud.outcomes == [outcome] }
+                XCTAssertEqual(agy.cloud.reasons.last, .some(reason), why)
                 XCTAssertEqual(try agy.asksHook(), [], why)
                 XCTAssertFalse(agy.isPasted, why)
             }
@@ -6697,6 +6785,8 @@ private final class JournalCloud {
     var takes = 0
     var outcomes: [String] = []
     private var directID = UUID().uuidString
+    /// Why, for each outcome.
+    private(set) var reasons: [String?] = []
     private var receipts: [String: String] = [:]
     var pictures: [String: Data] = [:]
     /// Out: each request fails as a lost connection does.
@@ -6886,9 +6976,13 @@ private final class JournalCloud {
                 return try reply(["granted": true, "receipt": ["id": directID, "state": "claimed"]])
             case "finish":
                 try onFinish?(XCTUnwrap(body as? [String: String]))
-                let (id, state) = (try XCTUnwrap(body["id"] as? String), try XCTUnwrap(body["state"] as? String))
+                let (id, state, reason) = (try XCTUnwrap(body["id"] as? String), try XCTUnwrap(body["state"] as? String), body["reason"] as? String)
+                guard stops || reason == nil else { return try reply(["error": "invalid request"], status: 400) }
                 // As on the server, the same receipt sent again changes nothing.
-                if receipts.updateValue(state, forKey: id) != state { outcomes.append(state) }
+                if receipts.updateValue(state, forKey: id) != state {
+                    outcomes.append(state)
+                    reasons.append(reason)
+                }
                 return try reply(["receipt": ["id": id, "state": state]])
             default: throw URLError(.badURL)
             }
