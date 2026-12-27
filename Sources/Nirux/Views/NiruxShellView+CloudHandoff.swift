@@ -619,30 +619,44 @@ extension NiruxShellView {
     /// reading of its journal and still leaves open. A task found online at
     /// launch is first read to its end: what came before is no news.
     private func readNews(of id: String, on server: URL, client: NiruxCloudClient) async {
+        guard !cloudNewsTelling.contains(id) else { return }
         let last = cloudJournalRead[id]
         guard let read = try? await client.wholeJournal(id, after: last?.seq ?? 0) else { return }
         let next = (last ?? NiruxCloud.Reading(seq: 0)).next(read)
-        cloudJournalRead[id] = next.reading
-        guard last != nil, !next.news.isEmpty else { return }
-        Task { for news in next.news { await tell(news, of: id, on: server) } }
+        guard last != nil, !next.news.isEmpty else {
+            cloudJournalRead[id] = next.reading
+            return
+        }
+        cloudNewsTelling.insert(id)
+        Task {
+            defer { cloudNewsTelling.remove(id) }
+            // Why: should the server keep the task, the next reading finds the wait again.
+            for news in next.news { guard await tell(news, of: id, on: server) else { return } }
+            cloudJournalRead[id] = next.reading
+            // Why: no reading was made meanwhile.
+            cloudLivePending = true
+            refreshIfCloudChanged()
+        }
     }
 
     /// A banner, as for a task here, naming the task and nothing its agent
     /// said; none while Nirux is in front. With "Alert only when Claude asks
     /// something", Sonnet reads the turn's last message first, as here.
-    private func tell(_ news: NiruxCloud.News, of id: String, on server: URL) async {
-        guard !NSApp.isActive else { return }
+    /// False once the task is coming back: no banner either.
+    private func tell(_ news: NiruxCloud.News, of id: String, on server: URL) async -> Bool {
+        guard !NSApp.isActive else { return true }
         let reason: AgentAttentionReason? = switch news {
         case .asksPermission: .permission(tool: nil, summary: nil)
         case .turnEnded(let message): await turnEndReason(message)
         }
-        guard let reason, let task = workspaces.first(where: {
-            $0.cloudTask?.id == id && $0.cloudTask?.server == server && $0.cloudTask?.returning == false
-        }) else { return }
+        guard let reason, let task = workspaces.first(where: { $0.cloudTask?.id == id && $0.cloudTask?.server == server }) else { return true }
+        // Why: a return a quit cut stays marked, while the agent may go on there.
+        guard task.cloudTask?.returning == false || cloudMoves[task.id] == nil else { return false }
         NiruxNotifier.shared.postAgentAttention(
             workspaceID: task.id, workspaceTitle: task.title, columnIndex: nil,
             processName: "\(task.cloudTask?.agent.rawValue ?? "") on \(CloudSettingsPane.name(server))", reason: reason
         )
+        return true
     }
 
     /// Nil when Sonnet reads no question in the turn's last message. A turn

@@ -506,6 +506,77 @@ final class CloudHandoffFlowTests: XCTestCase {
         }
     }
 
+    /// A wait read as the task is asked back, or that Sonnet still reads then, gives no banner, and the next reading does should the
+    /// server keep the task. So does one after a return a quit cut.
+    func testAWaitReadWhileAskedBackAlertsOnceTheServerKeepsTheTask() throws {
+        try withClaudeTask { harness, task, cloud, _, _ in
+            let shell = harness.shell, notifier = NiruxNotifier.shared
+            let (deliver, classifier) = (notifier.deliver, AgentHookCenter.shared.turnEndClassifier)
+            defer { (notifier.deliver, AgentHookCenter.shared.turnEndClassifier) = (deliver, classifier) }
+            var banners = 0
+            notifier.isAvailable = true
+            notifier.deliver = { _ in banners += 1 }
+            shell.sendOnline(task)
+            harness.waitUntil("the task online") { task.cloudTask?.id != nil && shell.cloudMoves[task.id] == nil }
+            let id = try XCTUnwrap(task.cloudTask?.id)
+            harness.waitUntil("its journal read") { shell.cloudJournalRead[id]?.seq == 2 && !shell.cloudNewsReading }
+            cloud.stays = "the server refused it."
+
+            let (reading, sonnet) = (Gate(), Gate())
+            shell.sideEffects.cloudTransport = { @MainActor request in
+                let answer = try cloud.answer(request)
+                if request.url?.lastPathComponent == "journal" { await reading.pass() }
+                return answer
+            }
+            AgentHookCenter.shared.turnEndClassifier = HeldTurnEnds(gate: sonnet)
+            let rounds: [(gate: Gate, waits: [FakeCloud.Written])] = [
+                (reading, [("permission.requested", ["requestId": "p1", "tool": "Bash", "summary": "git push"])]),
+                (sonnet, [("message", ["from": "agent", "text": "Ship it?"]), ("wait.opened", ["wait": "turn-1"])])
+            ]
+            for (round, (gate, waits)) in rounds.enumerated() {
+                gate.isHeld = true
+                cloud.written += waits
+                cloud.holdsOn = true
+                shell.refreshCloudStatuses()
+                harness.waitUntil("its wait held") { gate.isWaiting }
+                if gate === sonnet {
+                    cloud.written.append(("task.status", ["status": "needs-you"]))
+                    shell.refreshCloudStatuses()
+                    harness.waitUntil("a reading while Sonnet reads") { !shell.cloudStatusesRefreshing && !shell.cloudNewsReading }
+                }
+                shell.resumeHere(task)
+                harness.waitUntil("asked back") { task.cloudTask?.returning == true }
+                gate.isHeld = false
+                harness.waitUntil("nothing more to read") { !gate.isWaiting && !shell.cloudNewsReading }
+                cloud.holdsOn = false
+                harness.waitUntil("the server keeps it", timeout: 15) { shell.cloudMoves[task.id] == nil }
+                XCTAssertEqual(shell.cloudLine(task)?.text, "Couldn’t come back · the server refused it.")
+                XCTAssertEqual(banners, round, "none while it comes back")
+                harness.waitUntil("its banner") {
+                    shell.refreshCloudStatuses()
+                    return banners == round + 1
+                }
+            }
+
+            task.cloudTask?.returning = true
+            cloud.written.append(("permission.requested", ["requestId": "p2", "tool": "Bash", "summary": "git push"]))
+            harness.waitUntil("the banner after a return a quit cut") {
+                shell.refreshCloudStatuses()
+                return banners == 3
+            }
+
+            sonnet.isHeld = true
+            cloud.written += [("message", ["from": "agent", "text": "Merge it?"]), ("wait.opened", ["wait": "turn-2"])]
+            for _ in 1...2 {
+                shell.refreshCloudStatuses()
+                harness.waitUntil("a reading while Sonnet reads") { sonnet.isWaiting && !shell.cloudStatusesRefreshing && !shell.cloudNewsReading }
+            }
+            sonnet.isHeld = false
+            harness.waitUntil("its wait told") { !sonnet.isWaiting && shell.cloudJournalRead[id]?.seq == 2 + cloud.written.count }
+            XCTAssertEqual(banners, 4, "once, however often it is read meanwhile")
+        }
+    }
+
     /// The titles of the task row's menu.
     private func menu(of task: WorkspaceState, in harness: UIFlowHarness) -> [String] {
         guard let index = harness.shell.workspaces.firstIndex(where: { $0 === task }) else { return [] }
@@ -653,6 +724,28 @@ private final class FakeCloud {
         handBack?(&task.session)
         task.owner = "mac"
         tasks[id] = task
+    }
+}
+
+/// Holds what comes while it `isHeld`.
+@MainActor
+private final class Gate {
+    var isHeld = false
+    private(set) var isWaiting = false
+
+    func pass() async {
+        isWaiting = isHeld
+        while isHeld { try? await Task.sleep(for: .milliseconds(5)) }
+        isWaiting = false
+    }
+}
+
+private struct HeldTurnEnds: TurnEndClassifier {
+    let gate: Gate
+
+    func classify(_ message: String) async -> TurnEndVerdict {
+        await gate.pass()
+        return .asks(nil)
     }
 }
 
