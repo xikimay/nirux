@@ -38,6 +38,19 @@ func isOnPowerAdapter() -> Bool {
     return source as String == kIOPMACPowerKey
 }
 
+/// The charge left, in percent, while the Mac runs on its own battery.
+func chargeOnBattery() -> Int? {
+    guard !isOnPowerAdapter(), let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+          let sources = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] else { return nil }
+    return sources.lazy
+        .compactMap { IOPSGetPowerSourceDescription(info, $0)?.takeUnretainedValue() as? [String: Any] }
+        .first { $0[kIOPSTypeKey] as? String == kIOPSInternalBatteryType }
+        .flatMap { battery in
+            guard let left = battery[kIOPSCurrentCapacityKey] as? Int, let full = battery[kIOPSMaxCapacityKey] as? Int, full > 0 else { return nil }
+            return left * 100 / full
+        }
+}
+
 /// Keeps the Mac from idle-sleeping while at least one agent works, or a
 /// merge queue runs, or (on the power adapter, under its own setting) the
 /// checks of a pull request Nirux follows run: one global assertion, taken

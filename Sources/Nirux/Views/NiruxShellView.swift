@@ -227,6 +227,7 @@ final class NiruxShellView: NSView {
     )
     var cutTurnPace = CutTurnPace()
     var signedOutAlert = SignedOutAlert()
+    var lowBatteryWarning = LowBatteryWarning()
     /// Keeps stuck-agent alerts going while the heartbeat is stopped.
     var stuckWatchTimer: Timer?
     /// Reads of Claude's transcript, half a second apart, before an Esc

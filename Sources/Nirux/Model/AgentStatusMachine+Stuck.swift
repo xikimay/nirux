@@ -42,8 +42,13 @@ extension AgentStatusMachine {
     /// waits until its submit's PostToolUse, or an Esc or Ctrl-C. Claude's
     /// reminder clears the keystroke once a dialog sits unanswered.
     func visibleDialog(foreground: ForegroundProcess?) -> AgentPermissionRequest? {
-        guard let foreground, foreground.agent == .claude else { return nil }
-        return openDialogs.first { $0.requestedAt >= foreground.instance.startedAt && waitsForKeys($0) }
+        waitingDialogs(foreground: foreground).first
+    }
+
+    /// The dialog shown, then those behind it.
+    func waitingDialogs(foreground: ForegroundProcess?) -> [AgentPermissionRequest] {
+        guard let foreground, foreground.agent == .claude else { return [] }
+        return openDialogs.filter { $0.requestedAt >= foreground.instance.startedAt && waitsForKeys($0) }
     }
 
     /// Why Interrupt may not press Esc in a silent turn: as

@@ -416,7 +416,8 @@ enum AgentHookInstaller {
     /// SessionStart). A file tool's PostToolUse sets the space's bricks about
     /// its file aside, and the next PreInvocation hands them to the model
     /// (probed on agy 1.5.18), with a phone's messages (1.6.1). Never PreToolUse, whose hooks must decide on
-    /// the tool call. agy's default timeout (30 s) covers a cold start of the
+    /// the tool call. An `invoke_subagent` call's end alone names the subagent
+    /// it started (1.6.4). agy's default timeout (30 s) covers a cold start of the
     /// receiver.
     static func agyHooks(executablePath: String, stateDirectory: URL = defaultStateDirectory) -> [String: Any] {
         let handler: [String: Any] = ["type": "command", "command": agyHookCommand(executablePath: executablePath)]
@@ -427,7 +428,10 @@ enum AgentHookInstaller {
         }
         return [
             "SessionStart": [handler], "Stop": [handler],
-            "PostToolUse": [["matcher": ".*file.*", "hooks": [knowledge(takesMessages: false)]]],
+            "PostToolUse": [
+                ["matcher": ".*file.*", "hooks": [knowledge(takesMessages: false)]],
+                ["matcher": "invoke_subagent", "hooks": [handler]]
+            ],
             "PreInvocation": [knowledge(takesMessages: true)]
         ]
     }

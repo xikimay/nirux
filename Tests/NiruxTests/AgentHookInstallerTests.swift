@@ -452,6 +452,7 @@ final class AgentHookInstallerTests: XCTestCase {
         XCTAssertNotNil(root["lint"])
         let nirux = try XCTUnwrap(root["nirux"] as? [String: Any])
         XCTAssertEqual(Set(nirux.keys), ["SessionStart", "Stop", "PostToolUse", "PreInvocation", "enabled"], "never PreToolUse, which must decide")
+        XCTAssertEqual((nirux["PostToolUse"] as? [[String: Any]])?.map { $0["matcher"] as? String }, [".*file.*", "invoke_subagent"])
         XCTAssertEqual(nirux["enabled"] as? Bool, false, "agy's own off switch stays")
         XCTAssertTrue(text.contains(#"exec '/Applications/Nirux.app/Contents/MacOS/Nirux' --hook claude --agy"#), text)
         write("{ not json", ".gemini/config/hooks.json")
