@@ -41,6 +41,8 @@ The public point is the standard P-256 generator. The Swift test `PhonePairingsT
 
 Run `scripts/test-core.sh` for the wire format, routing, migration policy and ring actions. Run `NIRUX_PERF_BENCH=1 scripts/test-app.sh 'PhonePairingTests|PhoneTaskListTests|PhoneThreadTests|PhoneDirectTests'` for the phone model and `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer scripts/build-ios.sh` for the app and extension.
 
+To run the app in a simulator, borrow the one this Mac keeps: `scripts/ios-simulator.sh air|se command [arguments]`. The command finds the device's UDID in `NIRUX_SIMULATOR`; put it in single quotes so that your own shell doesn't read the variable first: `scripts/ios-simulator.sh air bash -c 'xcodebuild test … -destination "id=$NIRUX_SIMULATOR"'`. The device comes without the last loan's app and pairing, but with its text size and appearance. A second command waits for the first, and the device shuts down after 15 minutes without a loan. Don't create or delete simulators: each new one makes macOS write crash reports for Apple's daemons.
+
 The [navigation captures](nirux-cloud.md#use-more-than-one-nirux-on-iphone) use synthetic sessions on an iPhone 17 simulator. The model tests inject the network and the owner check. They cover a failed first migration write, cancellation, denial, offline selection, matching task and image IDs, relaunch, a late revocation, an unreadable key, an image upload crossing a ring, and removal through the last pairing.
 
 ## Physical iPhone checks still required
