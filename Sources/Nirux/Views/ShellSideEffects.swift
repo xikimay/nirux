@@ -1,5 +1,6 @@
 import AppKit
 import GhosttyTerminal
+import Network
 import NiruxCore
 
 /// What shell commands do outside Nirux's own window: launch an agent
@@ -113,6 +114,33 @@ struct ShellSideEffects {
     /// command (see `DeferredAgentLaunch`).
     var startRestoredAgent: @MainActor (_ column: ColumnState, _ command: String, _ launch: AgentLaunch) -> Void = { column, command, launch in
         column.launch(command, agent: launch.agent, sessionID: launch.sessionID)
+    }
+
+    /// Off in a dark wake, which ends within seconds and would cut a turn again.
+    var isScreenOn: @MainActor () -> Bool = { CGDisplayIsActive(CGMainDisplayID()) != 0 && CGDisplayIsAsleep(CGMainDisplayID()) == 0 }
+
+    /// When the Mac last went to sleep.
+    var sleptAt: @MainActor () -> TimeInterval = {
+        var (time, size) = (timeval(), MemoryLayout<timeval>.size)
+        guard sysctlbyname("kern.sleeptime", &time, &size, nil, 0) == 0 else { return 0 }
+        return TimeInterval(time.tv_sec) + TimeInterval(time.tv_usec) / 1_000_000
+    }
+
+    /// Asks with a DNS lookup of Claude's API, which sends nothing of the user's.
+    var askNetwork: @MainActor () async -> NetworkAnswer = {
+        await withCheckedContinuation { continuation in
+            let monitor = NWPathMonitor()
+            monitor.pathUpdateHandler = { path in
+                monitor.pathUpdateHandler = nil
+                monitor.cancel()
+                guard path.status == .satisfied else { return continuation.resume(returning: .offline) }
+                var found: UnsafeMutablePointer<addrinfo>?
+                let resolves = getaddrinfo("api.anthropic.com", "443", nil, &found) == 0
+                found.map(freeaddrinfo)
+                continuation.resume(returning: resolves ? .answers : .connected)
+            }
+            monitor.start(queue: DispatchQueue(label: "Nirux.network"))
+        }
     }
 
     /// Tells a terminal the display it is on (see `TerminalDisplayID`).

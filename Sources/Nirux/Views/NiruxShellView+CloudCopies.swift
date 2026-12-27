@@ -50,6 +50,8 @@ final class CloudCopies {
     var told: Set<String> = []
     /// Lines whose session went on on a machine, their agent still to stop here.
     var departed: Set<UUID> = []
+    /// When the server last said a line's session is still this Mac's.
+    var heardHere: [UUID: TimeInterval] = [:]
     /// Those whose Claude waits for the user's words at its prompt.
     var typed: Set<UUID> = []
     /// When the server is asked where a line's session is, after it refused a write.
@@ -75,6 +77,7 @@ final class CloudCopies {
         notices[key] = nil
         asks[key] = nil
         departed.remove(key)
+        heardHere[key] = nil
         typed.remove(key)
     }
 }

@@ -586,15 +586,31 @@ final class PtySession: @unchecked Sendable {
 
     /// Resume a turn that failed on an API error: `continue` and Enter,
     /// typed only when `agentResumeRefusal` allows it. Returns the refusal
-    /// otherwise.
-    func resumeFailedTurn(snapshot: ProcessSnapshot, now: TimeInterval) -> AgentResumeRefusal? {
+    /// otherwise. `byItself`: no click sent it, so the turn stays whoever's
+    /// it was (`agentLastPromptTyper`).
+    func resumeFailedTurn(snapshot: ProcessSnapshot, now: TimeInterval, byItself: Bool = false) -> AgentResumeRefusal? {
+        state.recordPendingTerminalInput()
         let foreground = foregroundProcess(snapshot: snapshot)
         if let refusal = agentResumeRefusal(foreground: foreground, snapshot: snapshot, now: now) { return refusal }
         guard let input = TypedPromptSanitizer.terminalInput(for: "continue") else { return .notStopped }
         state.machine.markResumeSent(now: now)
-        sendRaw(input)
-        state.machine.noteResumeTyped()
+        sendRaw(input, typedByNirux: byItself)
+        state.machine.noteResumeTyped(byItself: byItself)
         return nil
+    }
+
+    /// A turn the Mac's sleep cut, that Nirux hasn't sent on yet.
+    var waitsAfterSleep: Bool { agentTurnFailure.map { $0.cutBySleep && $0.resumeSentAt == nil } ?? false }
+
+    func leaveSleepCutToUser() { state.machine.leaveSleepCutToUser() }
+
+    /// Whether Nirux may send that turn on by itself: where Resume could, and
+    /// with no offer of Claude's on screen, which Enter would accept.
+    func goesOnAfterSleep(at sleptAt: TimeInterval, snapshot: ProcessSnapshot, now: TimeInterval) -> Bool {
+        guard waitsAfterSleep, state.machine.mayGoOnAfterSleep(at: sleptAt), offerMayDraw(for: now) == 0 else { return false }
+        let foreground = foregroundProcess(snapshot: snapshot)
+        return agentResumeRefusal(foreground: foreground, snapshot: snapshot, now: now) == nil
+            && !saysItShowsADialog(foreground) && !showsClaudeOffer(of: foreground)
     }
 
     // MARK: Branch Review comments (docs/design/branch-review.md, section 6.2)

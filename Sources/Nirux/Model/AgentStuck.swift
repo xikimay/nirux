@@ -13,6 +13,8 @@ struct AgentTurnFailure: Equatable, Sendable {
     let emitter: ProcessInstance?
     /// See `AgentHookEvent.reachedUsageLimit`.
     var reachedUsageLimit = false
+    /// See `AgentHookEvent.cutBySleep`.
+    var cutBySleep = false
     /// When Resume last typed `continue` (epoch seconds), and the
     /// keystroke time that left: a later keystroke is the user's.
     var resumeSentAt: TimeInterval?
