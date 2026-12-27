@@ -59,7 +59,7 @@ enum ThreadDelivery: View {
             default: String(localized: "Message declined")
             }
             Label(text, systemImage: "exclamationmark.circle")
-        case .uncertain(.returned): Label("Not sent · your message is in the prompt on your Mac", systemImage: "questionmark.circle")
+        case .uncertain(.returned): Label("Left unsent in the prompt · check on Mac before resending", systemImage: "questionmark.circle")
         case .uncertain: Label("Delivery unconfirmed · check on Mac before resending", systemImage: "questionmark.circle")
         case .failed(let reason, let retry):
             status(reason, symbol: "exclamationmark.circle", button: "Retry", action: retry)
