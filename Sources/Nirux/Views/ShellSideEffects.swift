@@ -119,6 +119,8 @@ struct ShellSideEffects {
     /// Off in a dark wake, which ends within seconds and would cut a turn again.
     var isScreenOn: @MainActor () -> Bool = { CGDisplayIsActive(CGMainDisplayID()) != 0 && CGDisplayIsAsleep(CGMainDisplayID()) == 0 }
 
+    var batteryCharge: @MainActor () -> Int? = { chargeOnBattery() }
+
     /// When the Mac last went to sleep.
     var sleptAt: @MainActor () -> TimeInterval = {
         var (time, size) = (timeval(), MemoryLayout<timeval>.size)
