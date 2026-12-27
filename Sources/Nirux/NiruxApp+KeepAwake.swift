@@ -1,4 +1,5 @@
 import AppKit
+import IOKit.ps
 
 // MARK: - Keep Mac Awake
 
@@ -22,5 +23,15 @@ extension NiruxApp {
         }
         keepAwakeController = controller
         shell.keepAwake = controller
+    }
+
+    /// macOS tells of each percent, and of the adapter plugged in or out.
+    func watchBattery() {
+        guard let source = IOPSNotificationCreateRunLoopSource({ context in
+            guard let context else { return }
+            let app = Unmanaged<NiruxApp>.fromOpaque(context).takeUnretainedValue()
+            MainActor.assumeIsolated { app.shell?.warnOfLowBattery() }
+        }, Unmanaged.passUnretained(self).toOpaque())?.takeRetainedValue() else { return }
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
     }
 }

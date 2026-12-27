@@ -475,7 +475,7 @@ struct ClaudeSessionTracker {
             return boundSessionID == nil ? .accepted : .rejected
         case .sessionEnd:
             return boundSessionID == nil ? .accepted : .rejected
-        case .preToolUse, .permissionRequest, .postToolUse, .permissionDenied, .subagentStop, .turnComplete, .approvalResolved:
+        case .preToolUse, .permissionRequest, .postToolUse, .permissionDenied, .subagentStart, .subagentStop, .turnComplete, .approvalResolved:
             return .accepted
         }
         let changed = session.bind(sessionID: sessionID, process: foregroundProcess.instance)

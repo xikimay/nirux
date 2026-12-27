@@ -919,7 +919,7 @@ extension WorkspaceState {
             return recordAgentActivity(at: event.timestamp, automaticSummary: event.detail)
         case .notification, .permissionRequest, .sessionStart, .userPromptSubmit, .stopFailure:
             return recordAgentActivity(at: event.timestamp, automaticSummary: nil)
-        case .preToolUse, .postToolUse, .permissionDenied, .subagentStop, .approvalResolved:
+        case .preToolUse, .postToolUse, .permissionDenied, .subagentStart, .subagentStop, .approvalResolved:
             return false
         }
     }

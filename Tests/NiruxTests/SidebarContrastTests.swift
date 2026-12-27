@@ -207,6 +207,9 @@ final class SidebarContrastTests: XCTestCase {
         var stopped = column(.needsAttention, reason: .apiError(kind: "overloaded", detail: "Overloaded"))
         stopped.stuck = .stoppedOnError(kind: "overloaded", detail: "Overloaded", failedAt: 0, resume: .offered)
         let broken = column(.needsAttention, reason: .apiError(kind: "overloaded", detail: "Overloaded"), index: 1)
+        var several = column(.working)
+        several.agents = [SidebarAgent(name: "Main agent", state: .atRest)]
+            + (0..<9).map { SidebarAgent(name: "Agent \($0)", state: $0 == 0 ? .needsYou : .working) }
         var paused = column()
         paused.deferredAgent = SidebarDeferredAgent(agent: .claude, summary: "last turn done", columnID: UUID())
 
@@ -248,9 +251,9 @@ final class SidebarContrastTests: XCTestCase {
                 $0.isResident = true
                 $0.character = AgentCharacter(shape: .drop, light: .sky)
             },
-            row(14, "Upkeep", [column(.working), asks, column(.needsAttention, reason: .turnFinished, index: 2)], pull: pull(1362, ci: "PENDING"), full),
+            row(14, "Upkeep", [several, asks, column(.needsAttention, reason: .turnFinished, index: 2)], pull: pull(1362, ci: "PENDING"), full),
             row(15, "Harvest", [question, broken, column(index: 2)], pull: pull(1363, ci: "FAILURE"), full),
-            row(2, "Search speed", [column(.working)], pull: pull(1360, ci: "PENDING"), goal: "Results in under 100 ms") {
+            row(2, "Search speed", [several], pull: pull(1360, ci: "PENDING"), goal: "Results in under 100 ms") {
                 $0.pullSummary = pulls("P-14")
             },
             row(3, "Import CSV files", [question, column(index: 1)], goal: "Let people bring their contacts") { $0.planSteps = steps },

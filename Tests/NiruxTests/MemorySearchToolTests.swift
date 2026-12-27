@@ -67,7 +67,9 @@ final class MemorySearchToolTests: XCTestCase {
         var knowledge = KnowledgeState()
         knowledge.bricks[try store.add(fact)] = BrickState()
         try store.save(knowledge, now: Date().timeIntervalSince1970)
-        XCTAssertEqual(search(["query": "garage"]), "[When relevant · brick \(fact.id)] \(sentence) (proof: you, 2026-12-26)", "whole")
+        XCTAssertEqual(search(["query": "garage"]), "[When relevant · brick \(fact.id)] \(sentence) (proof: the user, 2026-12-26)", "whole")
+        _ = search(["query": "garden"])
+        XCTAssertEqual(KnowledgeUse.load(in: store).map(\.brick), [fact.id], "what it showed reached the agent")
     }
 
     func testBricksAreFoundOnlyWhileAgentsMayGetThem() throws {

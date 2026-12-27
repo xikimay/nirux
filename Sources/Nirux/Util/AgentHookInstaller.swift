@@ -389,21 +389,29 @@ enum AgentHookInstaller {
     }
 
     /// The receiver of the hooks that hand agy the space's bricks
-    /// (KnowledgeHook), guarded on the space serving some: agy runs
-    /// PreInvocation before each model call, which must not start Nirux for
-    /// nothing. `takesMessages`: a phone's message waiting starts it too
-    /// (AgyMessageHook).
+    /// (KnowledgeHook), started only for something: agy runs PreInvocation
+    /// before each model call. The space serves some; or, `beforeModelCall`,
+    /// a phone's message waits (AgyMessageHook), or the conversation has no
+    /// record yet, so it wasn't told how to keep a fact.
     /// The state folder is the receiver's: NIRUX_STATE_DIR when the
     /// terminal has it, else `stateDirectory`.
     static func agyKnowledgeHookCommand(
-        executablePath: String, takesMessages: Bool = false, stateDirectory: URL = defaultStateDirectory
+        executablePath: String, beforeModelCall: Bool = false, stateDirectory: URL = defaultStateDirectory
     ) -> String {
-        let path = executablePath.shellQuoted
-        let served = #""$d/projects/$NIRUX_PROFILE_ID/\#(KnowledgeStore.folderName)/\#(ServedKnowledge.fileName)""#
-        let messages = takesMessages ? #"set -- "$d"/\#(AgyMessageHook.folderName)/*/waiting/*.json; "# : ""
-        let isDue = #"{ [ -n "$NIRUX_PROFILE_ID" ] && [ -f \#(served) ]; }"#
-        let starts = takesMessages ? #"{ \#(isDue) || [ -f "$1" ]; }"# : isDue
-        return #"d=${NIRUX_STATE_DIR:-\#(stateDirectory.path.shellQuoted)}; \#(messages)if [ -n "$NIRUX_AGENT_UUID" ] && \#(starts) && [ -x \#(path) ]; then exec \#(path) --hook claude --agy; else /bin/cat >/dev/null; fi"#
+        let receiver = executablePath.shellQuoted
+        let state = #"d=${NIRUX_STATE_DIR:-\#(stateDirectory.path.shellQuoted)}; "#
+        let isInstalled = #"[ -n "$NIRUX_AGENT_UUID" ] && [ -x \#(receiver) ]"#
+        let knowledge = #"$d/projects/$NIRUX_PROFILE_ID/\#(KnowledgeStore.folderName)"#
+        let serves = #"[ -f "\#(knowledge)/\#(ServedKnowledge.fileName)" ]"#
+        guard beforeModelCall else {
+            return state + #"if \#(isInstalled) && [ -n "$NIRUX_PROFILE_ID" ] && \#(serves); then exec \#(receiver) --hook claude --agy; "#
+                + "else /bin/cat >/dev/null; fi"
+        }
+        let conversation = #"$(printf %s "$p" | LC_ALL=C /usr/bin/sed -n 's/.*"conversationId" *: *"\([^"]*\)".*/\1/p')"#
+        let isNew = #"{ c=\#(conversation); [ ! -e "\#(knowledge)/\#(KnowledgeStore.sessionsFolderName)/\#(KnowledgeSession.agyName("$c"))" ]; }"#
+        return state + #"p=$(/bin/cat); set -- "$d"/\#(AgyMessageHook.folderName)/*/waiting/*.json; "#
+            + #"if \#(isInstalled) && { [ -f "$1" ] || { [ -n "$NIRUX_PROFILE_ID" ] && { \#(serves) || \#(isNew); }; }; }; "#
+            + #"then printf %s "$p" | \#(receiver) --hook claude --agy; fi"#
     }
 
     /// The real state's folder, whatever this build runs on.
@@ -416,19 +424,23 @@ enum AgentHookInstaller {
     /// SessionStart). A file tool's PostToolUse sets the space's bricks about
     /// its file aside, and the next PreInvocation hands them to the model
     /// (probed on agy 1.5.18), with a phone's messages (1.6.1). Never PreToolUse, whose hooks must decide on
-    /// the tool call. agy's default timeout (30 s) covers a cold start of the
+    /// the tool call. An `invoke_subagent` call's end alone names the subagent
+    /// it started (1.6.4). agy's default timeout (30 s) covers a cold start of the
     /// receiver.
     static func agyHooks(executablePath: String, stateDirectory: URL = defaultStateDirectory) -> [String: Any] {
         let handler: [String: Any] = ["type": "command", "command": agyHookCommand(executablePath: executablePath)]
-        func knowledge(takesMessages: Bool) -> [String: Any] {
+        func knowledge(beforeModelCall: Bool) -> [String: Any] {
             ["type": "command", "command": agyKnowledgeHookCommand(
-                executablePath: executablePath, takesMessages: takesMessages, stateDirectory: stateDirectory
+                executablePath: executablePath, beforeModelCall: beforeModelCall, stateDirectory: stateDirectory
             )]
         }
         return [
             "SessionStart": [handler], "Stop": [handler],
-            "PostToolUse": [["matcher": ".*file.*", "hooks": [knowledge(takesMessages: false)]]],
-            "PreInvocation": [knowledge(takesMessages: true)]
+            "PostToolUse": [
+                ["matcher": ".*file.*", "hooks": [knowledge(beforeModelCall: false)]],
+                ["matcher": "invoke_subagent", "hooks": [handler]]
+            ],
+            "PreInvocation": [knowledge(beforeModelCall: true)]
         ]
     }
 

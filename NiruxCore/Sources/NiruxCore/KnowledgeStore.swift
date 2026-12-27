@@ -7,6 +7,7 @@ import Foundation
 /// 0700, files 0600. Only the app writes the bricks and the state.
 public struct KnowledgeStore: Sendable {
     public static let folderName = "knowledge"
+    public static let sessionsFolderName = "sessions"
     /// Bricks not closed, at most: the user validates each.
     public static let maxBricks = 20
     /// Proposals waiting for the user, at most: of the agents' own, and of
@@ -31,7 +32,7 @@ public struct KnowledgeStore: Sendable {
     var bricksFolder: URL { folder.appendingPathComponent("bricks", isDirectory: true) }
     var stateURL: URL { folder.appendingPathComponent("state.json") }
     public var servedURL: URL { folder.appendingPathComponent(ServedKnowledge.fileName) }
-    public var sessionsFolder: URL { folder.appendingPathComponent("sessions", isDirectory: true) }
+    public var sessionsFolder: URL { folder.appendingPathComponent(Self.sessionsFolderName, isDirectory: true) }
 
     /// The bricks and their state, as read.
     public struct Loaded: Equatable, Sendable {
@@ -278,7 +279,7 @@ extension KnowledgeStore.Loaded {
         // Asked for again since it closed, a brick reopens.
         let isAskedAgain = step == .keeping && state(of: id).closedAt.map { askedAt ?? now > $0 } == true
         if let status = status(of: id, now: now, macOS: macOS), !isAskedAgain { return .exists(status) }
-        if step == .request || step == .keeping, let askedAt, tookBack(whatWasAskedAt: askedAt) { return .takenBack }
+        if step != .validation, let askedAt, tookBack(whatWasAskedAt: askedAt) { return .takenBack }
         if step != .validation, let same = state.proposals.first(where: { $0.id == id }) {
             if let dismissed = same.dismissedAt { return .dismissed(at: dismissed) }
             if same.isPending { return .alreadyPending(since: same.proposedAt) }
@@ -317,13 +318,14 @@ extension KnowledgeStore.Loaded {
     public mutating func validate(_ id: String, now: TimeInterval) -> KnowledgeBrick? {
         guard let index = state.proposals.firstIndex(where: { $0.id == id && $0.isPending }) else { return nil }
         state.proposals[index].validatedAt = now
-        return keep(state.proposals[index].brick, now: now)
+        return keep(state.proposals[index].brick, now: now, askedAt: state.proposals[index].askedAt)
     }
 
-    /// A message asks once: what the user undid or retired since isn't kept
-    /// again from it, in other words either.
+    /// A message asks once: what the user undid, retired or dismissed since
+    /// isn't kept again from it, in other words either.
     private func tookBack(whatWasAskedAt time: TimeInterval) -> Bool {
         state.undoneRequests?.contains(time) == true
+            || state.proposals.contains { $0.askedAt == time && $0.dismissedAt != nil }
             || state.bricks.contains { $0.value.askedAt == time && !leavesOneStanding($0.key) }
     }
 

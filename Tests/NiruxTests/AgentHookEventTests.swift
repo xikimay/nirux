@@ -25,7 +25,7 @@ final class AgentHookEventTests: XCTestCase {
             env: ["NIRUX_AGENT_UUID": "u"],
             now: 2
         ))
-        XCTAssertEqual(stop.name, .stop)
+        XCTAssertEqual(stop.name, .subagentStop, "its root is another")
         XCTAssertEqual(stop.sessionID, "c2")
         XCTAssertEqual(stop.rootSessionID, "c1")
         XCTAssertNil(event.rootSessionID, "before agy 1.6.0")
