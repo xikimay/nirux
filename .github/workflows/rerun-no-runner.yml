@@ -32,4 +32,10 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RUN: ${{ github.event.workflow_run.id }}
           ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
-        run: scripts/rerun-no-runner.sh "$RUN" "$ATTEMPT"
+        # Nothing starts this again after a passing error of GitHub's.
+        run: |
+          for pause in 10 60 0; do
+            scripts/rerun-no-runner.sh "$RUN" "$ATTEMPT" && exit
+            sleep "$pause"
+          done
+          exit 1

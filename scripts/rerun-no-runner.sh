@@ -57,11 +57,20 @@ latest_attempt() { gh api "$repo/actions/runs/$id" --jq .run_attempt; }
 latest=$(latest_attempt)
 [[ $latest == "$attempt" ]] || leave "attempt $latest already started"
 
-# The rerun would cancel a newer Tests run of the pull request. A label's run skips every job.
-newer=$(gh api "$repo/actions/workflows/${path##*/}/runs?head_sha=$sha&per_page=100" \
-  --jq "[.workflow_runs[] | select(.id > $id and .conclusion != \"skipped\") | .id] | max // empty")
-[[ -z $newer ]] || leave "run $newer replaced it"
+trains=$(gh api --paginate "$repo/pulls?state=open&per_page=100" --jq '.[].head | select(.ref | startswith("nirux-train/")) | .sha')
+for train in $trains; do
+  position=$(gh api "$repo/compare/$sha...$train" --jq .status)
+  [[ $position != ahead ]] || leave "a merge train tests this commit"
+done
 
+if [[ $event == pull_request ]]; then
+  # The rerun would cancel a newer run of the pull request. A label's run skips every job.
+  newer=$(gh api "$repo/actions/workflows/${path##*/}/runs?head_sha=$sha&per_page=100" \
+    --jq "[.workflow_runs[] | select(.id > $id and .conclusion != \"skipped\") | .id] | max // empty")
+  [[ -z $newer ]] || leave "run $newer replaced it"
+fi
+
+# Read last: after a push, the rerun would cancel the new commit's run.
 pulls=$(gh api --method GET "$repo/pulls" -f state=all -f head="$owner:$branch" --jq ".[] | select(.head.sha == \"$sha\") | .state")
 case $pulls in
 *open*) ;;
@@ -73,12 +82,6 @@ case $pulls in
   grep -qxF -- "$branch" <<<"$branches" || leave "$branch isn't at this commit any more"
   ;;
 esac
-
-trains=$(gh api --paginate "$repo/pulls?state=open&per_page=100" --jq '.[].head | select(.ref | startswith("nirux-train/")) | .sha')
-for train in $trains; do
-  position=$(gh api "$repo/compare/$sha...$train" --jq .status)
-  [[ $position != ahead ]] || leave "a merge train tests this commit"
-done
 
 if [[ -n $dry_run ]]; then
   echo "Would run again: rerun $attempt of $max_reruns"

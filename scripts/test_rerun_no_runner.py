@@ -118,7 +118,8 @@ class RerunNoRunnerTests(unittest.TestCase):
 
     def test_a_flake_gate_needs_no_pull_request(self):
         gate = {"workflow": "flake-gate.yml", "event": "workflow_dispatch"}
-        self.assert_run_again(**gate, pulls=[])
+        # Another gate on the commit repeats other classes.
+        self.assert_run_again(**gate, pulls=[], runs=[{"id": 8, "conclusion": "success"}])
         self.assert_left("feat/x isn't at this commit", **gate, pulls=[], at_head=["feat/x-2"])
         self.assert_left("merged or closed", **gate, pulls=[("closed", SHA)])
 
