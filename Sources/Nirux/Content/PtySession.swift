@@ -577,11 +577,14 @@ final class PtySession: @unchecked Sendable {
     ) -> AgentResumeRefusal? {
         guard !hasExited, let foreground else { return .notClaude }
         readTranscriptPrompts()
-        return state.machine.resumeRefusal(
+        let refusal = state.machine.resumeRefusal(
             foreground: foreground,
             ownsEmitter: { snapshot.ownsEmitter($0, foreground: foreground) },
             now: now
         )
+        guard refusal == nil, agentTurnFailure?.isSignedOut == true else { return refusal }
+        // Claude's sign-in screen fires no hook: only an empty box on screen tells.
+        return promptShows(nil, of: foreground) ? nil : .notAtPrompt
     }
 
     /// Resume a turn that failed on an API error: `continue` and Enter,
@@ -599,15 +602,22 @@ final class PtySession: @unchecked Sendable {
         return nil
     }
 
-    /// A turn the Mac's sleep cut, that Nirux hasn't sent on yet.
-    var waitsAfterSleep: Bool { agentTurnFailure.map { $0.cutBySleep && $0.resumeSentAt == nil } ?? false }
+    var waitsToGoOn: Bool { agentTurnFailure?.waitsToGoOn == true }
 
-    func leaveSleepCutToUser() { state.machine.leaveSleepCutToUser() }
+    /// See `AgentStatusMachine.takeSignInProof`.
+    func takeSignInProof() -> TimeInterval? { state.machine.takeSignInProof() }
+
+    /// See `AgentTurnFailure.signInHeardAt`.
+    func noteSignedIn(at time: TimeInterval, heardAt: TimeInterval) { state.machine.noteSignedIn(at: time, heardAt: heardAt) }
+
+    func leaveCutTurnToUser() { state.machine.leaveCutTurnToUser() }
 
     /// Whether Nirux may send that turn on by itself: where Resume could, and
     /// with no offer of Claude's on screen, which Enter would accept.
-    func goesOnAfterSleep(at sleptAt: TimeInterval, snapshot: ProcessSnapshot, now: TimeInterval) -> Bool {
-        guard waitsAfterSleep, state.machine.mayGoOnAfterSleep(at: sleptAt), offerMayDraw(for: now) == 0 else { return false }
+    /// A turn the sleep cut also needs a sleep Nirux hasn't answered yet (`sleptAt`).
+    func goesOnByItself(sleptAt: TimeInterval, snapshot: ProcessSnapshot, now: TimeInterval) -> Bool {
+        guard let failure = agentTurnFailure, failure.waitsToGoOn, offerMayDraw(for: now) == 0,
+              !failure.cutBySleep || state.machine.mayGoOnAfterSleep(at: sleptAt) else { return false }
         let foreground = foregroundProcess(snapshot: snapshot)
         return agentResumeRefusal(foreground: foreground, snapshot: snapshot, now: now) == nil
             && !saysItShowsADialog(foreground) && !showsClaudeOffer(of: foreground)

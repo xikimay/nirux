@@ -286,7 +286,7 @@ extension NiruxShellView {
     func agentTurnEnded(in task: WorkspaceState, column: ColumnState, at endedAt: TimeInterval, failed: Bool = false) {
         if let turn = task.talkTurn, turn.agentUUID.map({ $0 == column.agentUUID }) ?? true, turn.startedAt < endedAt {
             // Sent on, it could ask other agents, which a turn an agent's message started may not.
-            if failed, column.agentUUID.map({ isTalkTurn(of: task, agentUUID: $0) }) == true { column.pty?.leaveSleepCutToUser() }
+            if failed, column.agentUUID.map({ isTalkTurn(of: task, agentUUID: $0) }) == true { column.pty?.leaveCutTurnToUser() }
             task.talkTurn = nil
         }
         guard let asker = asker(answeredBy: task), let question = asker.asking, let went = question.wentAt, went < endedAt,

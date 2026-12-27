@@ -266,7 +266,8 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
         hooks.applySidebarApprovals(enabled: NiruxShellView.currentSidebarApprovalsEnabled())
         hooks.turnEndClassifier = Self.turnEndClassifier(enabled: Self.currentAlertOnlyWhenClaudeAsks())
         hooks.turnStatusWriter = Self.turnStatusWriter(enabled: Self.currentShowTurnStatus())
-        applyCITriage(enabled: Self.currentTriageCIFailures(), readsFinalMessages: hooks.readsFinalMessages)
+        applyCITriage(enabled: Self.currentTriageCIFailures())
+        Self.publishAccountMarker(readsFinalMessages: hooks.readsFinalMessages)
         hooks.onTurnEndSettled = { [weak shellView] in
             // Not inside the drain that may have settled it.
             DispatchQueue.main.async { shellView?.turnEndSettled() }
@@ -275,6 +276,8 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
         hooks.onClaudeTurnEnd = { [weak shellView] task, column, endedAt, failed in
             shellView?.agentTurnEnded(in: task, column: column, at: endedAt, failed: failed)
         }
+        hooks.onSignedOut = { [weak shellView] task, column, alerts in shellView?.agentSignedOut(in: task, column: column, alerts: alerts) }
+        hooks.onSignedIn = { [weak shellView] time in shellView?.claudeSignedIn(at: time) }
         hooks.onTurnDone = { [weak shellView] resolution, endedAt in
             shellView?.agentTurnDone(in: resolution.column, endedAt: endedAt)
         }
