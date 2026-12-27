@@ -419,7 +419,7 @@ enum CIStatusTool {
             if !names.isEmpty { lines.append(standing.title + ": " + names.joined(separator: ", ")) }
         }
         if taken == nil, standings.contains(where: { Standing.awaited.contains($0.standing) }) {
-            lines.append(waited.map { "Still pending after \($0) s: call ci_status again with wait to keep waiting." }
+            lines.append(waited.map { "Still pending after \($0) s, and Nirux can't tell you when they end: call ci_status again with wait to keep waiting." }
                 ?? "Pass wait (seconds) to be told when they end.")
         }
         return lines.joined(separator: "\n")

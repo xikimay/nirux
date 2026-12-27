@@ -118,12 +118,16 @@ final class ChecksAskFlowTests: XCTestCase {
             task.prInfo = last
             try hook(.userPromptSubmit)
             XCTAssertTrue(try ask(Self.second))
+            shell.prFollowUpCenter.file.update { store in
+                store.pullRequests[Self.url]?.rounds = [PRFollowUp.Round(kind: .ci, head: Self.second, typedAt: 1, agent: agent)]
+            }
             answer.state = "CLOSED"
             read(until: "the closed pull request") { task.prInfo?.state == .closed }
             XCTAssertEqual(entry()?.asks.count, 1, "kept until its turn is over")
+            XCTAssertEqual(entry()?.rounds, [], "the thread's by then")
             try hook(.stop)
             harness.waitUntil("the closed line") { claude.input.contains("isn't open any more. PR #7 (closed)") }
-            XCTAssertNil(entry())
+            XCTAssertEqual(entry()?.asks ?? [], [])
 
             XCTAssertTrue(try ask(Self.second))
             task.isInactive = true

@@ -7,7 +7,7 @@ extension NiruxShellView {
     func noteChecksAsk(_ request: LeadChannel.Request, answer: LeadAnswer) {
         let arguments = request.argumentObject
         guard let url = LeadTools.string(arguments, "url"), let head = GitHub.objectID(arguments["head"]),
-              let caller = asker(request.workspaceID),
+              let caller = asker(request.workspaceID), !caller.startedOutsideNirux,
               let column = caller.columns.first(where: { $0.agentUUID == request.agentUUID })
         else { return answer("Nirux can't tell which agent asks, or about what.", true) }
         let snapshot = ProcessSnapshot()
@@ -98,9 +98,9 @@ extension NiruxShellView {
                 }
                 end(ask, of: url, failure: failure, now: now)
                 Self.followUpLogger.log("checks ask: \(line, privacy: .public)")
-                tellProposer(NewTask.MissionParent(workspaceID: ask.workspaceID, agentUUID: ask.agentUUID), line)
+                tellProposer(NewTask.MissionParent(workspaceID: ask.workspaceID, agentUUID: ask.agentUUID), line,
+                             forSessionID: process.interactiveAgent == .claude ? ask.sessionID : nil)
             }
-            if let reader { forgetEndedPullRequest(of: reader) }
         }
     }
 

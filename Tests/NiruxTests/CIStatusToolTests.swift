@@ -357,7 +357,7 @@ final class CIStatusToolTests: XCTestCase {
             PR #52 (open) at aaaaaaa: 1 running, 1 skipped.
             Running: Tests / core (run 7)
             Skipped or neutral: Tests / core (run 8, all reported jobs skipped)
-            Still pending after 45 s: call ci_status again with wait to keep waiting.
+            Still pending after 45 s, and Nirux can't tell you when they end: call ci_status again with wait to keep waiting.
             """)
         XCTAssertEqual(calls.sleeps, [30, 15])
         XCTAssertEqual(calls.gh.count, 3)
@@ -488,7 +488,7 @@ final class CIStatusToolTests: XCTestCase {
         XCTAssertEqual(result.text, """
             PR #52 (open) at aaaaaaa: 1 running.
             Running: Tests / lint
-            Still pending after 45 s: call ci_status again with wait to keep waiting.
+            Still pending after 45 s, and Nirux can't tell you when they end: call ci_status again with wait to keep waiting.
             """)
         XCTAssertEqual(calls.sleeps, [30, 15])
 
@@ -496,7 +496,7 @@ final class CIStatusToolTests: XCTestCase {
             PR #52 (open) at aaaaaaa: 1 running.
             Reading GitHub again failed (gh: Not Found (HTTP 404)): this is what it said 45 s ago.
             Running: Tests / lint
-            Still pending after 45 s: call ci_status again with wait to keep waiting.
+            Still pending after 45 s, and Nirux can't tell you when they end: call ci_status again with wait to keep waiting.
             """)
     }
 
