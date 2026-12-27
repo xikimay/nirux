@@ -23,10 +23,11 @@ enum SpaceKnowledge {
 
     /// What the hook receiver prints for a hook of an agent in a terminal of
     /// `environment`'s space, recording the bricks it hands over and what
-    /// the user says of them, which is nothing in a headless run; nil for
-    /// nothing.
+    /// the user says of them; nil for nothing. `launch`: the arguments of
+    /// the agent that ran the hook. What a headless run is asked, and a
+    /// prompt given at launch, may be another agent's words.
     static func hookOutput(
-        kind: CodingAgent, payload: [String: Any], environment: [String: String], isHeadless: Bool = false, now: TimeInterval,
+        kind: CodingAgent, payload: [String: Any], environment: [String: String], launch: [String] = [], now: TimeInterval,
         stateDirectory: URL = Persistence.stateDirectory
     ) -> Data? {
         let agent: KnowledgeHook.Agent
@@ -37,11 +38,12 @@ enum SpaceKnowledge {
         case .grok, .gemini, .opencode: return nil
         }
         guard let spaceID = environment["NIRUX_PROFILE_ID"], let store = store(spaceID: spaceID, stateDirectory: stateDirectory) else { return nil }
+        let isHeadless = TurnEndText.isHeadless(environment) || kind.isHeadless(launch)
         let answer = KnowledgeHook.answer(
             agent: agent, payload: payload, store: store, task: environment["NIRUX_WORKSPACE_ID"], now: now, macOS: macOS,
             howToKeep: isHeadless ? nil : (payload["conversationId"] as? String).map(KeepFactCLI.instructions),
             typedByNirux: { prompt in
-                isHeadless || isTypedByNirux(prompt)
+                isHeadless || isTypedByNirux(prompt) || launch.contains { words($0) == words(prompt) }
                     || isTold(prompt, in: environment["NIRUX_WORKSPACE_ID"], missionsURL: MissionStore.fileURL(in: stateDirectory))
             }
         )
@@ -70,11 +72,12 @@ enum SpaceKnowledge {
     private static func isTold(_ prompt: String, in workspaceID: String?, missionsURL: URL) -> Bool {
         var ledger = MissionLedgerReader(url: missionsURL)
         ledger.refresh()
-        func words(_ text: String) -> [Substring] { text.split(whereSeparator: \.isWhitespace) }
         return ledger.missions.filter { $0.childWorkspaceID == workspaceID }.flatMap(\.events).contains { event in
             event.kind == .instruction && TypedPromptSanitizer.sanitize(event.message).map(words) == words(prompt)
         }
     }
+
+    private static func words(_ text: String) -> [Substring] { text.split(whereSeparator: \.isWhitespace) }
 
     // MARK: Reading a repository
 

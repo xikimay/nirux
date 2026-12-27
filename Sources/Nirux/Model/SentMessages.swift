@@ -58,15 +58,16 @@ struct SentMessageParser: TranscriptLineParser {
         return SentMessage(text: texts.joined(separator: "\n"), at: at.timeIntervalSince1970, picture: picture.map(SentMessage.Picture.file))
     }
 
-    /// A step the user typed (agy 1.6): what a hook or another agent injects
-    /// has another source.
+    /// A step the user typed, or a message a hook brought in (agy 1.6), as
+    /// AgyMessageHook does a phone's.
     private static func agy(_ line: Data) -> SentMessage? {
         guard line.range(of: Data(#""USER_INPUT""#.utf8)) != nil, let step = object(line), step["type"] as? String == "USER_INPUT",
-              step["source"] as? String == "USER_EXPLICIT", let at = date(step["created_at"]), let content = step["content"] as? String,
+              let source = step["source"] as? String, ["USER_EXPLICIT", "SYSTEM_SDK"].contains(source),
+              let at = date(step["created_at"]), let content = step["content"] as? String,
               let start = content.range(of: "<USER_REQUEST>\n", options: .anchored),
               let end = content.range(of: "\n</USER_REQUEST>", options: .backwards, range: start.upperBound..<content.endIndex)
         else { return nil }
-        return SentMessage(text: String(content[start.upperBound..<end.lowerBound]), at: at.timeIntervalSince1970)
+        return SentMessage(text: String(content[start.upperBound..<end.lowerBound]), at: at.timeIntervalSince1970, isInjected: source == "SYSTEM_SDK")
     }
 
     private static func object(_ line: Data) -> [String: Any]? { line.withUnsafeBytes(TranscriptSearch.object) }

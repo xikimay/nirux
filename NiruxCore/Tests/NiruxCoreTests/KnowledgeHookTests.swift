@@ -98,6 +98,7 @@ struct KnowledgeHookTests {
         #expect(prompt("Non, le backing layer ne marche pas comme ça").uses
             == [KnowledgeUse(time: 20, brick: "b-views", kind: .corrected, task: "w1", agent: "claude")])
         #expect(prompt("backing layer again").uses.isEmpty)
+        #expect(prompt("The backing layer is wrong").uses.isEmpty, "once per conversation")
     }
 
     @Test func aCompactedConversationMayGetItsBricksAgain() throws {

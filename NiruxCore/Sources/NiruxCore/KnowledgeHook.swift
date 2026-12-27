@@ -175,12 +175,13 @@ public enum KnowledgeHook {
         func uses(_ ids: [String], _ kind: KnowledgeUse.Kind) -> [KnowledgeUse] {
             ids.map { KnowledgeUse(time: now, brick: $0, kind: kind, task: task, agent: agent.rawValue) }
         }
-        /// What `prompt` says of the bricks, when the user wrote it; of what
-        /// it corrects, those the session of `record` got.
+        /// What `prompt` says of the bricks, when the user wrote it: the facts
+        /// it says again, and the bricks about files the session of `record`
+        /// got that it corrects. Never a fact: every session holds them all, and
+        /// what the user asked to keep goes at their word alone.
         func said(_ prompt: String, record: URL?) -> [KnowledgeUse] {
             let again = KnowledgeRepeat.named(in: prompt, among: served.bricks)
-            // "No, I told you: it is B7" says it again.
-            let wrong = record == nil ? [] : KnowledgeCorrection.named(in: prompt, among: served.bricks.filter { !again.contains($0.id) })
+            let wrong = record == nil ? [] : KnowledgeCorrection.named(in: prompt, among: served.bricks.filter { !$0.isOfSpace })
             guard !again.isEmpty || !wrong.isEmpty, !typedByNirux(prompt.trimmingCharacters(in: .whitespacesAndNewlines)) else { return [] }
             return uses(record.map { corrected(wrong, session: $0) } ?? [], .corrected) + uses(again, .repeated)
         }

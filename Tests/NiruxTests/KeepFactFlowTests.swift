@@ -423,17 +423,21 @@ final class KeepFactFlowTests: XCTestCase {
         let (id, resumed) = (UUID().uuidString.lowercased(), UUID().uuidString.lowercased())
         func transcript(_ id: String) -> String { ".gemini/antigravity-cli/brain/\(id)/.system_generated/logs/transcript_full.jsonl" }
         try withConversation(.agy, transcript: transcript(id), subagent: transcript(resumed), arguments: ["--conversation", id]) { chat in
-            try chat.recordInAgy(Self.asked, source: "SYSTEM_SDK")
+            // An iPhone's message, which its hook brought in.
+            let sent = "Retiens que le camion est bleu."
+            try chat.recordInAgy(sent, source: "SYSTEM_SDK")
             chat.type(Self.draft)
             chat.pty.sendRaw("\r")
             try chat.recordInAgy(Self.draft)
-            XCTAssertTrue(try chat.keep().isError, "a phone's message, a hook's")
+            XCTAssertFalse(try chat.keep(["fact": "Le camion est bleu.", "subject": "camion", "request": sent]).isError)
+            XCTAssertEqual(chat.kept, [])
+            XCTAssertEqual(chat.waiting.map(\.isRequested), [true])
             // As `agy -i` gives one: nothing typed it here.
             chat.pass()
             try chat.recordInAgy(Self.asked)
             XCTAssertFalse(try chat.keep().isError)
             XCTAssertEqual(chat.kept, [])
-            XCTAssertEqual(chat.waiting.map(\.isRequested), [true])
+            XCTAssertEqual(chat.waiting.map(\.isRequested), [true, true])
 
             chat.pass()
             chat.type(Self.asked)

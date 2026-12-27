@@ -55,14 +55,6 @@ public struct ServedKnowledge: Codable, Equatable, Sendable {
 
         /// What an agent reads of it: one line, with the id it names it by.
         public var line: String { "- [\(id)] \(sentence) (proof: \(proof))" }
-
-        /// The words that tell it: its `values`, which hold a digit, and those
-        /// of four letters and more.
-        var telling: (values: Set<String>, all: Set<String>) {
-            let words = Set(KnowledgeCorrection.words(of: sentence))
-            let values = words.filter { $0.contains(where: \.isNumber) }
-            return (values, values.union(words.filter { $0.count > 3 }))
-        }
     }
 
     /// The open bricks of `loaded`, oldest first.
@@ -115,15 +107,14 @@ public enum KnowledgeDelivery {
 
     /// Gives `session` the facts of the space it hasn't had, the newest
     /// first, while they fit what is left of the budget and of their share
-    /// of it; nil for none. One that replaces a fact it holds comes first,
-    /// room or not: the session would go on with what no longer stands.
+    /// of it; nil for none. One that takes the place of a fact it holds comes
+    /// first, room or not: it would go on with what no longer stands.
     public static func giveFacts(
         of served: ServedKnowledge, to session: inout KnowledgeSession, now: TimeInterval, macOS: Int
     ) -> (text: String, ids: [String])? {
         let due = served.bricks.filter { $0.isOfSpace && $0.isServed(now: now, macOS: macOS) && session.delivered[$0.id] == nil }
-        var given: [(id: String, line: String)] = due.reversed().compactMap { brick in
-            brick.replaces?.first { session.delivered[$0] != nil }.map { (brick.id, brick.line + " It replaces [\($0)].") }
-        }
+        let changed = due.reversed().compactMap { brick in session.held(replacedBy: brick).map { (id: brick.id, old: $0, line: brick.line) } }
+        var given: [(id: String, line: String)] = changed.map { ($0.id, $0.line + " It replaces [\($0.old)].") }
         let share = served.bricks.allSatisfy(\.isOfSpace) ? budget : budget - filesShare
         var room = min(budget - session.bytes, share - (session.factBytes ?? 0)) - cost(factsHeader) - cost(leftOut(due.count)) - 1
         for line in given.map(\.line) { room -= cost(line) + 1 }
@@ -136,6 +127,7 @@ public enum KnowledgeDelivery {
         let text = ([factsHeader] + given.map(\.line) + (given.count < due.count ? [leftOut(due.count - given.count)] : [])).joined(separator: "\n")
         session.bytes += cost(text)
         session.factBytes = (session.factBytes ?? 0) + cost(text)
+        for fact in changed { session.replace(fact.old, by: fact.id) }
         for fact in given { session.delivered[fact.id] = now }
         return (text, given.map(\.id))
     }
@@ -423,10 +415,23 @@ public struct KnowledgeSession: Codable, Equatable, Sendable {
     public var bytes = 0
     /// Those the space's facts took of `bytes`.
     var factBytes: Int?
+    /// Facts it got, by the id of the one it got in their place.
+    var replaced: [String: String]?
     /// It was told how to keep a fact (agy).
     var isTold: Bool?
 
     public init() {}
+
+    /// The fact it holds whose place `brick` takes: one it replaces, or the
+    /// one that had replaced it, until the user undid that.
+    func held(replacedBy brick: ServedKnowledge.Brick) -> String? {
+        ([brick.id] + (brick.replaces ?? [])).lazy.map { replaced?[$0] ?? $0 }.first { delivered[$0] != nil }
+    }
+
+    mutating func replace(_ old: String, by new: String) {
+        delivered[old] = nil
+        replaced = (replaced ?? [:]).filter { $0.key != new }.merging([old: new]) { $1 }
+    }
 
     /// The file of an agy conversation, by the ID its hook command reads
     /// (AgentHookInstaller).
@@ -492,20 +497,14 @@ public enum KnowledgeCorrection {
     static let noes: Set<String> = ["no", "non", "nope", "nah"]
 
     /// The bricks whose subject a sentence of `prompt` that corrects names,
-    /// whole words, in any case and accent, with half of what tells a fact of
-    /// the space: every session holds those, and "No, run the tests first"
-    /// corrects nothing about the tests. Conservative by design: a missed
+    /// whole words, in any case and accent. Conservative by design: a missed
     /// correction costs less than knowledge taken away by a misread
     /// instruction.
     public static func named(in prompt: String, among bricks: [ServedKnowledge.Brick]) -> [String] {
-        let correcting = sentences(correctingIn: prompt).map { (text: $0, words: Set($0.split(separator: " ").map(String.init))) }
-        guard !correcting.isEmpty else { return [] }
+        let correcting = sentences(correctingIn: prompt)
         return bricks.filter { brick in
             let subject = folded(brick.subject).trimmingCharacters(in: .whitespaces)
-            let telling = brick.isOfSpace ? brick.telling.all : []
-            return subject.count > 2 && correcting.contains {
-                $0.text.contains(" \(subject) ") && 2 * $0.words.intersection(telling).count >= telling.count
-            }
+            return subject.count > 2 && correcting.contains { $0.contains(" \(subject) ") }
         }.map(\.id)
     }
 
@@ -540,20 +539,24 @@ public enum KnowledgeCorrection {
 // MARK: - Facts said again
 
 public enum KnowledgeRepeat {
-    /// The space's facts a line of `prompt` says again, denying no more than
-    /// they do: all the words of one that hold a digit, and two thirds of
-    /// those that tell it; every one in a prompt that corrects ("No, …"),
-    /// where the word that misses may be the one that changed. One told in
-    /// other words isn't seen.
+    /// The space's facts a line of `prompt` says again, denying as many
+    /// times as they do: all the words of one that hold a digit, and two
+    /// thirds of those with the ones of four letters and more; every one in
+    /// a prompt that corrects ("No, …"), where the word that misses may be
+    /// the one that changed. One told in other words isn't seen.
     public static func named(in prompt: String, among bricks: [ServedKnowledge.Brick]) -> [String] {
         let corrects = !KnowledgeCorrection.sentences(correctingIn: prompt).isEmpty
+        let facts = bricks.filter(\.isOfSpace).map { brick in
+            let words = Set(KnowledgeCorrection.words(of: brick.sentence))
+            let values = words.filter { $0.contains(where: \.isNumber) }
+            return (id: brick.id, values: values, telling: values.union(words.filter { $0.count > 3 }), denials: denials(brick.sentence))
+        }
         let lines = prompt.components(separatedBy: .newlines).map { (text: $0, words: Set(KnowledgeCorrection.words(of: $0))) }
-        return bricks.filter { brick in
-            let telling = brick.telling
-            return brick.isOfSpace && telling.all.count > 1 && lines.contains { line in
-                let missing = telling.all.subtracting(line.words)
-                return missing.isDisjoint(with: telling.values) && (corrects ? missing.isEmpty : 3 * missing.count <= telling.all.count)
-                    && denials(line.text) == denials(brick.sentence)
+        return facts.filter { fact in
+            fact.telling.count > 1 && lines.contains { line in
+                let missing = fact.telling.subtracting(line.words)
+                return missing.isDisjoint(with: fact.values) && (corrects ? missing.isEmpty : 3 * missing.count <= fact.telling.count)
+                    && denials(line.text) == fact.denials
             }
         }.map(\.id)
     }

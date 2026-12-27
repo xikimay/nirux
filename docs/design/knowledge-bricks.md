@@ -1,8 +1,8 @@
 # Knowledge bricks
 
 What agents learn in a space, kept as facts that prove themselves: the
-space's own reach every agent as it starts, those about files only when they serve. The user reads and decides them in
-[Knowledge](#shown-in-knowledge).
+space's own reach every agent as it starts, those about files only when they
+serve. The user reads and decides them in [Knowledge](#shown-in-knowledge).
 
 ## The pieces
 
@@ -42,10 +42,13 @@ space's own reach every agent as it starts, those about files only when they ser
 - A brick about something macOS may change (`macos`) expires on another
   major version until confirmed there.
 - **Corrections**: a sentence the user typed (never a line Nirux typed: a
-  Mission's, a pull request round's) in a session that received the brick,
-  naming its subject and saying it is wrong ("wrong", "incorrect", "faux",
-  "erreur"…, or opening on "No," / "Non,"), is recorded on the brick. A
-  plain negation ("the layer is not updating, fix it") never counts.
+  Mission's, a pull request round's) in a session that received a brick
+  about files, naming its subject and saying it is wrong ("wrong",
+  "incorrect", "faux", "erreur"…, or opening on "No," / "Non,"), is recorded
+  on the brick. A plain negation ("the layer is not updating, fix it") never
+  counts. A fact of the space is never read as corrected: every session holds
+  it, so "No, run the tests first" would take away one about the tests; the
+  user says that it changed, or retires it.
   Corrections in two different tasks since the brick was last confirmed
   make it **suspect**: not served until the user confirms it or closes it.
 
@@ -119,8 +122,9 @@ conversation the user types in how, once: a new one, one resumed, one begun
 outside Nirux (measured on 1.6.4, which names a subagent's root
 conversation). The command names its conversation: after a `/resume`, nothing
 tells the column which one runs until the turn ends; and the program, since a
-terminal has `NIRUX_CLI_PATH` only where it carries Missions. Its transcript tells a
-step the user typed (`USER_EXPLICIT`) from one a hook injected.
+terminal has `NIRUX_CLI_PATH` only where it carries Missions. Its transcript
+tells a step the user typed (`USER_EXPLICIT`) from a message a hook brought in
+(`SYSTEM_SDK`), as Nirux's does one from the iPhone in the middle of a turn.
 
 - One fact stands per subject of the space: another is refused with the
   brick that stands, to pass in `replaces`. The new one takes its scope. A
@@ -148,8 +152,9 @@ the space serves bricks about files too, they leave those 1,000 bytes. When
 some don't fit, the agent is told how many, for `memory_search` to find, and
 Knowledge says which don't. Each line gives the brick's id, its sentence and
 its proof ("the user, 2026-12-04"). A conversation that got a fact before it
-changed, even twice since, is told which one the new one replaces: first,
-and past the 3,000 bytes if need be, as it would go on with the old one.
+changed, even twice since, is told which one the new one replaces, and so
+when an Undo brings the old one back: first, and past the 3,000 bytes if need
+be, as it would go on with what no longer stands.
 
 - **Claude Code**: the SessionStart hook returns the facts as
   `additionalContext`, a subagent's SubagentStart too (its own conversation
@@ -194,14 +199,14 @@ A line of a prompt says a fact again (`KnowledgeRepeat`) when it holds every
 word of it with a digit, and two thirds of those with its words of four
 letters and more, and denies ("no longer", "ne… pas", "wrong") as many times
 as the fact itself does. A prompt that corrects ("No, …") must hold all of
-them: the word that misses may be the one that changed. In other words, it
-isn't seen. A correction of a fact of the space, which every session holds,
-names its subject with half of those words: "No, run the tests first" says
-nothing of a fact about the tests. Claude's and agy's prompt hooks tell what
-the user typed; Codex's `notify` tells it at the end of a turn. What an
-agent writes counts for nothing, here or as a correction: a subagent's
-prompt, a headless run's (`claude -p`, `agy -p`, `codex exec`), what a Lead
-or a task tells another (the Missions' ledger holds it).
+them: the word that misses may be the one that changed. So one told in other
+words isn't seen, nor one beside another denial ("B7, not B9"): the count is
+low rather than high. Claude's and agy's prompt hooks tell what the user
+typed; Codex's `notify` tells it at the end of a turn. What an agent writes
+counts for nothing, here or as a correction: a subagent's prompt, a headless
+run's (`claude -p`, `agy -p`, `codex exec`), one given at launch (the
+agent's arguments hold it), what a Lead or a task tells another (the
+Missions' ledger does).
 
 Under the piles, Knowledge gives the last 30 days (`KnowledgeTally`), to
 judge the whole by: how many tasks got a brick, and how often a fact kept

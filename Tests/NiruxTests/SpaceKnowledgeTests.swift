@@ -451,13 +451,17 @@ final class SpaceKnowledgeTests: XCTestCase {
     func testAPromptAnAgentGivesToClaudeIsNotTheUsers() throws {
         let fact = try kept()
         recheck(at: Date().timeIntervalSince1970)
-        for (entry, kinds) in [("sdk-cli", []), ("cli", [.repeated])] as [(String, [KnowledgeUse.Kind])] {
+        let prompt = "Order them.\nThe filters are K120/30 B7"
+        let runs: [(entry: String, launchedWith: String, kinds: [KnowledgeUse.Kind])] = [
+            ("sdk-cli", "", []), ("cli", prompt, []), ("cli", "Order them.", [.repeated])
+        ]
+        for run in runs {
             XCTAssertNil(try receive(
-                ["hook_event_name": "UserPromptSubmit", "session_id": "s1", "prompt": "The filters are K120/30 B7", "cwd": repo.path],
-                environment: ["CLAUDE_CODE_ENTRYPOINT": entry]
+                ["hook_event_name": "UserPromptSubmit", "session_id": "s1", "prompt": prompt, "cwd": repo.path],
+                under: ["/usr/bin/perl", "-e", "shift; system @ARGV", "--", run.launchedWith], environment: ["CLAUDE_CODE_ENTRYPOINT": run.entry]
             ))
             let uses = KnowledgeUse.load(in: store)
-            XCTAssertTrue(uses.map(\.kind) == kinds && uses.allSatisfy { $0.brick == fact }, entry)
+            XCTAssertTrue(uses.map(\.kind) == run.kinds && uses.allSatisfy { $0.brick == fact }, "\(run)")
         }
     }
 

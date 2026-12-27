@@ -610,13 +610,11 @@ enum AgentHookCLI {
             return 0
         }
         let emitterProcess = ProcessInstance.hookEmitter(for: kind)
-        // What a run nobody types in is asked, an agent wrote.
-        let isHeadless = TurnEndText.isHeadless(env)
-            || emitterProcess.map { kind.isHeadless(ProcessSnapshot.arguments(of: $0.pid, maxArgs: 256)) } == true
+        let launch = emitterProcess.map { ProcessSnapshot.arguments(of: $0.pid, maxArgs: 256) } ?? []
         // The space's facts and its bricks about a file the agent just
         // opened, for it to read (see KnowledgeHook): never on a
         // PermissionRequest.
-        var knowledge = SpaceKnowledge.hookOutput(kind: kind, payload: raw, environment: env, isHeadless: isHeadless, now: now)
+        var knowledge = SpaceKnowledge.hookOutput(kind: kind, payload: raw, environment: env, launch: launch, now: now)
         if kind == .agy { knowledge = AgyMessageHook.output(payload: raw, from: emitterProcess, after: knowledge, now: now) }
         guard var event = AgentHookEvent(
             kind: kind,

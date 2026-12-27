@@ -227,6 +227,17 @@ struct KeepRequestTests {
         #expect(isTyped(prompt.find(Self.asked)), "the user's own, since")
     }
 
+    /// An iPhone's message in the middle of an Antigravity turn: it reaches no terminal.
+    @Test func aMessageAHookBroughtInIsNotTyped() {
+        var prompt = Prompt()
+        prompt.type(Self.asked)
+        prompt.write("\r", sends: true)
+        prompt.messages = [SentMessage(text: Self.asked, at: prompt.time, isInjected: true)]
+        #expect(prompt.find(Self.asked) == .sent(quote: Self.asked, at: prompt.time), "keys that answered a dialog")
+        prompt.record(Self.asked)
+        #expect(isTyped(prompt.find(Self.asked)), "sent just before it came")
+    }
+
     @Test func whatCameBeforeTheTerminalIsUnknown() {
         var prompt = Prompt()
         prompt.messages = [SentMessage(text: Self.asked, at: Self.start - 60)]
