@@ -980,15 +980,18 @@ struct AgentStatusMachine {
         visible(askedQuestion, foreground: foreground)
     }
 
-    /// The question on screen that the user's next message answers.
+    /// The question on screen that the user's next message answers: the last
+    /// one, when the classifier may have quoted another.
     func answeredQuestion(foreground: ForegroundProcess?) -> AskedQuestion? {
-        visible(askedQuestion?.text == nil ? writtenQuestion ?? askedQuestion : askedQuestion, foreground: foreground)
+        visible(writtenQuestion ?? askedQuestion, foreground: foreground)
     }
 
     private func visible(_ question: AskedQuestion?, foreground: ForegroundProcess?) -> AskedQuestion? {
         guard let question, let foreground, foreground.agent == .claude, question.since >= foreground.instance.startedAt else { return nil }
         return question
     }
+
+    var dialogWaitsForKeys: Bool { pendingDialogs.contains(where: waitsForKeys) }
 
     /// The user puts the question aside without answering it (Dismiss on
     /// its card, its row's menu, archiving its task): nothing says the

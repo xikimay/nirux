@@ -67,6 +67,15 @@ public struct TypedInput: Equatable, Sendable {
         line = ""
     }
 
+    /// A key a dialog takes: an option's number is no part of the line, and
+    /// its Enter leaves a line under way in the prompt.
+    public mutating func noteDialogKey(_ data: Data, sends: Bool, at time: TimeInterval) {
+        let hasLine = !line.isEmpty
+        guard sends || hasLine else { return }
+        note(data, sends: sends, at: time)
+        if sends, hasLine { endWord() }
+    }
+
     /// Nirux pressed Enter after a paste of its own: the prompt is empty, and
     /// the user sent nothing.
     public mutating func noteEnterByNirux() { line = "" }

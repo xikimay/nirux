@@ -5,11 +5,13 @@ import Foundation
 /// that isn't a letter held down or an unknown word is left to the user.
 enum AgreementPhrases {
     private static let longest = 60
+    /// No question, command, number of a pull request or contrary emoji.
+    private static let plain = CharacterSet.alphanumerics.union(.whitespaces).union(CharacterSet(charactersIn: ",.;:!¡'’…-()\"👍"))
 
     /// "Don't merge" says no whatever was asked. A yes needs a question that
     /// asks to merge; "stop" needs that no other was.
     static func word(_ message: String, answering question: Agreement.Question) -> Agreement.Word {
-        guard message.count <= longest, !message.contains("?") else { return .other }
+        guard message.count <= longest, message.first != "!", message.unicodeScalars.allSatisfy(plain.contains) else { return .other }
         let words = folded(message).replacingOccurrences(of: "'", with: "").split { !$0.isLetter && !$0.isNumber }.map(heldLetterReleased)
         guard !words.isEmpty, words.allSatisfy(known.contains) else { return .other }
         /// A word of each group, one right after the other.

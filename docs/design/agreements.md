@@ -53,7 +53,7 @@ When the user wrote again between a yes and the merge, without a yes or a no, th
 
 Typing never waits for the disk: an Enter goes on after 100 ms at most. The note stays in memory, counts like any other, and is tried again every 10 seconds. A line cut short, a file that is full or can't be read, in any space, a deleted space or a task sent to Nirux Cloud, where the user's words don't pass through this Mac, make the merges of that time unclear.
 
-One case is left open (`Agreements_Buggy_UnwrittenCrash`): the disk refuses a note and Nirux ends before a try that works. That message is lost, and a merge after it can read "none".
+One case is left open (`Agreements_Buggy_UnwrittenCrash`): the disk refuses a note and Nirux ends before a try that works. That message is lost, and a merge after it can read "none". So can a merge of the queue's when its repository was renamed before the list first read it.
 
 ## Reading the merges
 

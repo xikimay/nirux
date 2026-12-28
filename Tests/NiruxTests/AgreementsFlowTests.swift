@@ -35,11 +35,13 @@ final class AgreementsFlowTests: XCTestCase {
         }
     }
 
-    /// A task's Claude that ended its turn on `question`, its pull request #12 on screen.
+    /// A task's Claude that ended its turn on `question`, its pull request #12
+    /// on screen. `last`: what its message ends on, `question` else.
     /// `isClassified`: the turn-end classifier runs, a setting. `pushes`: a
     /// commit was pushed since GitHub was read.
     private func withQuestion(
-        _ question: String = "Shall I merge #12?", isClassified: Bool = true, pushes: Bool = false, _ body: (Asked) throws -> Void
+        _ question: String = "Shall I merge #12?", ending last: String? = nil, isClassified: Bool = true, pushes: Bool = false,
+        _ body: (Asked) throws -> Void
     ) throws {
         try UIFlowHarness.run { harness in
             try UIFlowHarness.git(["remote", "add", "origin", "https://github.com/acme/widgets.git"], at: harness.repo)
@@ -72,7 +74,7 @@ final class AgreementsFlowTests: XCTestCase {
             }
             _ = pty.applyAgentHook(hook(.userPromptSubmit, at: now), isUserFocused: false)
             var stop = hook(.stop, at: now + 0.001, message: isClassified ? question : nil)
-            stop.questionLine = question
+            stop.questionLine = last ?? question
             let turnEnd = pty.applyAgentHook(stop, isUserFocused: false).turnEnd
             if isClassified {
                 pty.applyTurnEndVerdict(.asks(TurnEndQuestion(text: question, isYesNo: true)), for: try XCTUnwrap(turnEnd), isUserFocused: false)
@@ -104,6 +106,30 @@ final class AgreementsFlowTests: XCTestCase {
             asked.type("yes")
             asked.pty.sendRaw("\r")
             XCTAssertTrue(try asked.verdict().hasPrefix("You agreed "))
+        }
+    }
+
+    /// The classifier quoted the first question, the user answers the last.
+    func testAYesToTheMessagesLastQuestionAgreesToNoOther() throws {
+        try withQuestion(ending: "Shall I wait for the review first?") { asked in
+            asked.type("yes")
+            asked.pty.sendRaw("\r")
+            XCTAssertTrue(try asked.verdict().hasPrefix("You wrote to “Lamp” at "))
+        }
+    }
+
+    func testADraftLeftUnderADialogIsPartOfTheAnswer() throws {
+        try withQuestion { asked in
+            asked.type("after CI, ")
+            asked.pty.applyAgentHook(
+                AgentHookEvent(kind: .claude, name: .permissionRequest, sessionID: "s", toolName: "Bash", timestamp: Date().timeIntervalSince1970),
+                isUserFocused: false
+            )
+            XCTAssertTrue(asked.pty.dialogWaitsForKeys)
+            asked.pty.sendRaw("\r")
+            XCTAssertFalse(asked.pty.dialogWaitsForKeys)
+            asked.type("ok")
+            XCTAssertNil(asked.pty.typedInput.typedLine)
         }
     }
 
@@ -205,6 +231,8 @@ final class AgreementsFlowTests: XCTestCase {
         var told: [TimeInterval] = []
         pty.onUserMessage = { told.append($0.at.rounded()) }
         pty.sendRaw("[Nirux Mission] fix it\r", typedByNirux: true)
+        // Under a wrapper that hides the agent: not noted by its Enter.
+        pty.sendRaw("\r")
         let lines = [
             line("resumed", at: now - 500), line("launch", at: now - 99), line("elsewhere", at: now - 20), queued,
             line("here", at: Date().timeIntervalSince1970), line("just after", at: now + 3),
