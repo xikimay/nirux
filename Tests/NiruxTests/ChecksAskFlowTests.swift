@@ -356,9 +356,14 @@ final class ChecksAskFlowTests: XCTestCase {
 
             shell.fetchRun = { _ in nil }
             try askedLongAgo()
+            // The network went as the Mac fell asleep, and isn't back yet.
+            let now = Date().timeIntervalSince1970
+            shell.prFollowUpCenter.runs[Self.run] = PRFollowUpCenter.AskedRun(
+                triedAt: now - 8 * 3_600, isReading: false, last: nil, unansweredSince: now - 8 * 3_600
+            )
             harness.waitUntil("a read GitHub doesn't answer") {
                 shell.refreshAskedRuns()
-                return shell.prFollowUpCenter.runs[Self.run]?.unansweredSince != nil
+                return shell.prFollowUpCenter.runs[Self.run]?.unansweredSince.map { $0 >= now } == true
             }
             shell.tellAskers()
             XCTAssertEqual(shell.prFollowUpCenter.asks.count, 1, "the network may not be back yet")

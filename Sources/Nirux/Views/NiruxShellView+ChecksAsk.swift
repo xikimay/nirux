@@ -95,7 +95,9 @@ extension NiruxShellView {
             Self.offMain({ fetch(run) }) { [weak self] read in
                 guard let self, center.runs[url] != nil else { return }
                 center.runs[url]?.isReading = false
-                center.runs[url]?.unansweredSince = read == nil ? known?.unansweredSince ?? now : nil
+                // A longer gap between two reads is the Mac's sleep, not GitHub's silence.
+                let unanswered = known.flatMap { now - $0.triedAt < ChecksAsk.unreadLimit ? $0.unansweredSince : nil }
+                center.runs[url]?.unansweredSince = read == nil ? unanswered ?? now : nil
                 guard let read else { return }
                 center.runs[url]?.last = (read, now)
                 tellAskers()
