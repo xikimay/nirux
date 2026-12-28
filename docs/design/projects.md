@@ -685,6 +685,19 @@ so a line can still be traced to the words that came with it a year later
   aren't kept. A copy weighs about a tenth of its transcript compressed: on a
   heavy space, 988 MB of transcripts gave 61 MB (2026-12-02), about 0.8 GB a
   month.
+- **Its messages:** `<session id>.messages.jsonl` beside the copy
+  (`ConversationMessages`, 0600, written and renamed the same way): what the
+  user typed and Claude answered, for the agent history search below, which
+  has no time to walk through the tool output. A header line says how far
+  into the transcript they go, with a digest of the bytes before that point
+  and one of the messages. Each pass reads only what a transcript gained
+  since, quiet or not; a transcript that was rewritten, or a file that is
+  missing, damaged or of an older version, is read again whole, from the copy
+  when Claude deleted the transcript. The messages go with the copy (expiry,
+  **Remove**, a move to another space), and at the next pass when there is
+  neither a copy nor a transcript Nirux still keeps. On a heavy Mac
+  (2026-12-28: 11 GB of transcripts, 272 copies) the first pass took 7
+  seconds (6.5 of CPU) and wrote 15 MB; with little new, 0.05 second.
 - **When:** a pass at launch, then hourly, on a utility queue. It reads each
   space's ledger file and takes the prompted Claude sessions with a
   transcript. A session in two spaces' files (it moved with its workspace) is
@@ -694,8 +707,8 @@ so a line can still be traced to the words that came with it a year later
   modification time; a read that stops short, or a transcript that changes
   while being copied, leaves the previous copy for the next pass. What a cut
   copy left is deleted an hour after its last status change. Each pass
-  logs what it copied, failed and deleted (`com.xikimay.nirux`, category
-  `conversations`).
+  logs what it copied, failed and deleted, and how many conversations'
+  messages it wrote (`com.xikimay.nirux`, category `conversations`).
 - **How long:** 365 days after the transcript's last write, or
   `cleanupPeriodDays` when the user's `settings.json` or
   `managed-settings.json` sets it below Claude's default of 30 days. Values
@@ -708,11 +721,13 @@ so a line can still be traced to the words that came with it a year later
   `cleanupPeriodDays`.
 - **Switch:** Space Settings › General, "Keep conversations"
   (`keepsConversations` in the space's `defaults.json`), on by default. Off,
-  the pass copies nothing for the space (its old copies still expire) and
-  Nirux offers to remove the kept ones (`deleteAll`, on the pass's queue,
+  the pass copies nothing for the space (its old copies still expire), the
+  messages without a copy go, and Nirux offers to remove the kept ones
+  (`deleteAll`, on the pass's queue,
   after a pass under way). A `defaults.json` Nirux can't read counts as
-  off. The line under it counts the copies and their size, read off the main
-  thread when General shows. Deleting the folder by hand doesn't stop the
+  off. The line under it counts the copies and their size, messages
+  included, read off the main thread when General shows. Deleting the
+  folder by hand doesn't stop the
   copies: the next pass makes them again from what Claude still holds.
 - **Codex** threads aren't copied yet.
 
@@ -1076,12 +1091,27 @@ Validated by the user on 2026-10-05.
   ledger never adds repositories (a moved workspace leaves lines in the old
   file until a rewrite), and in the default space, where workspaces land
   unless moved, its sessions only count inside the repository. git runs
-  without the server's `GIT_*` variables.
+  without the server's `GIT_*` variables. A conversation Claude deleted
+  counts by the same rules, from the copy Nirux keeps, in any space; the
+  copies in the space's own folder were its ledger's sessions and count even
+  once the ledger forgot them.
+- **What it reads:** each conversation once: the messages the pass wrote (see
+  "Conversations kept by Nirux"), then what the transcript gained since. When
+  they are missing, damaged or not the transcript's beginning, it reads the
+  transcript (at most its last 64 MB), or the copy once Claude deleted it: so
+  with "Keep conversations" off, and until the first pass has run. Five
+  seconds bound it all, and the answer says when they ran out. On a space of
+  251 conversations (7 GB of transcripts, 13 MB of messages) a search takes
+  0.11 second.
+- **Files, not an index:** a full-text index (SQLite's FTS5) finds whole
+  words, or with trigrams nothing under three characters, where `gel` finds
+  "gelé" today. Read in order, a space's messages are fast enough, with the
+  matching that was there.
 - **Matching** uses the messages Search Everywhere reads (above). Every term
   must appear in one message, ignoring case and accents. Double quotes make
-  a phrase one term. The search reads titles first, skips tool results and
-  checks the remaining lines for the terms before decoding candidate messages.
-  It applies Search Everywhere’s limits to the newest 1,000 transcripts in scope.
+  a phrase one term. Only when no message holds every term, up to five
+  messages in a row of one conversation that hold them together come back as a
+  passage, and the answer says so.
   Run `NIRUX_HISTORY_BENCH=1 swift test -c release --filter HistorySearchBenchmarkTests`
   to measure median and p95 search times on synthetic conversations.
 - **Answer:** at most 20 messages (8 by default), newest first; `before`
@@ -1092,8 +1122,9 @@ Validated by the user on 2026-10-05.
   with a password, a `*_TOKEN=` line) shows no excerpt.
 - **Usage:** each call appends a line to
   `<state dir>/projects/<space id>/history-search.jsonl` (0600): time, Claude
-  session, column, workspace, query, results and duration. Past 2 MB it moves
-  to `history-search.1.jsonl`. Calls per session:
+  session, column, workspace, query, results and duration (none found but
+  some shown: passages). Past 2 MB it moves to `history-search.1.jsonl`.
+  Calls per session:
   `jq -r .session history-search.jsonl | sort | uniq -c`.
 - **Not done:** Codex.
 

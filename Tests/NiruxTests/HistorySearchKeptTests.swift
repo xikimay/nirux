@@ -109,11 +109,11 @@ final class HistorySearchKeptTests: XCTestCase {
         let output = #"{"type":"user","message":{"content":[{"type":"tool_result","content":"\#(String(repeating: "x", count: 8192))"}]}}"#
         try conversation.append(output + "\n")
         let added = try line("The parser rounds down now.")
-        // Cut mid-line: Claude is writing it.
-        try conversation.append(String(added.prefix(40)))
+        // Claude is writing it: its newline is still to come.
+        try conversation.append(String(added.dropLast()))
         keep(whileWritten: true)
         XCTAssertNil(try archive().copyModified(sessionID: conversation.id))
-        try conversation.append(String(added.dropFirst(40)))
+        try conversation.append("\n")
         let both = ["The parser rounds down now.", "The parser rounds up."]
         XCTAssertEqual(try found("parser"), both)
         keep(whileWritten: true)
