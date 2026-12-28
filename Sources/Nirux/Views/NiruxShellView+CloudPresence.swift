@@ -161,7 +161,7 @@ extension NiruxShellView {
             let summary = cloudStatuses[online]
             return ("claude", summary?.status.flatMap(NiruxCloud.Status.init), true)
         }
-        guard !cloudHolds(task), !snapshot.isEmpty, task.missionID == nil || MissionStore.shared.ensureLoaded(),
+        guard task.cloudTask == nil, !snapshot.isEmpty, task.missionID == nil || MissionStore.shared.ensureLoaded(),
               let worker = taskWorker(task, snapshot: snapshot), let pty = worker.pty else { return (nil, nil, false) }
         if let deferred = worker.deferredAgent { return (deferred.launch.agent.rawValue, .stopped, false) }
         let front = pty.foregroundProcess(snapshot: snapshot)

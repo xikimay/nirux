@@ -144,7 +144,8 @@ extension NiruxShellView {
     /// Whether `workspace` shows in Nirux Cloud: nil while its space's
     /// switch can't be read.
     func showsInCloud(_ workspace: WorkspaceState) -> Bool? {
-        if workspace.isLead || workspace.isClosing || cloudHolds(workspace) { return false }
+        // Why: a move alone isn't enough. Send Online shows one before the user said yes, and is recorded with the yes.
+        if workspace.isLead || workspace.isClosing || workspace.cloudTask != nil { return false }
         return cloudJournalCenter.showsAllSpaces ? true : showsTasksInCloud(inSpace: workspace.profileID)
     }
 

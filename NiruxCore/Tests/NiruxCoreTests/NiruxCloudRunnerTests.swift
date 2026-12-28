@@ -53,6 +53,16 @@ struct NiruxCloudRunnerTests {
         #expect(throws: EncodingError.self) { try JSONEncoder().encode(Data.unread("task.created")) }
     }
 
+    @Test func aDirectMessageWaitsUntilTheMacSaysWhatBecameOfIt() {
+        let message = NiruxCloud.DirectMessage(id: UUID(), to: .init(target: UUID(), mode: .send), text: "Go on", images: [])
+        let waiting: [NiruxCloud.DirectReceipt.State] = [.queued, .claimed]
+        #expect(!NiruxCloud.holdsDirectMessage([]))
+        #expect(NiruxCloud.holdsDirectMessage(Self.numbered([.direct(message)])))
+        for state in waiting + [.delivered, .active, .cancelled, .refused, .uncertain] {
+            #expect(NiruxCloud.holdsDirectMessage(Self.numbered([.direct(message), .receipt(.init(message.id, state))])) == waiting.contains(state))
+        }
+    }
+
     @Test func anAnswerReachesTheAgentOnlyAtTheWaitItNames() {
         var (runner, written) = Runner().after(.waits(at: [.init(name: "w1")]))
         #expect(written == [.waitOpened("w1")])
