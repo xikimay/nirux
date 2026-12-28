@@ -6,9 +6,7 @@ import Foundation
 enum AgreementPhrases {
     private static let longest = 60
     private static let commandMarks: Set<Character> = ["/", "!", "#", "@"]
-    /// No contrary emoji. An approving one can carry a skin tone.
-    private static let inYes = CharacterSet.alphanumerics.union(.whitespaces).union(CharacterSet(charactersIn: ",.;:!¡'’…-()\"👍👌✅"))
-        .union(CharacterSet(charactersIn: "🏻"..."🏿"))
+    private static let yesMarks = Set(",.;:!¡'’…-()\"👍👌✅".unicodeScalars)
 
     /// "Don't merge" says no whatever was asked. A yes needs a question that
     /// asks to merge; "stop" needs that no other was.
@@ -40,7 +38,13 @@ enum AgreementPhrases {
             if says(yeses) || says(merges) || says(acts) && !says(negations) { return .other }
             return isAsked || says(halts) ? .no : .other
         }
-        return isAsked && (says(yeses) || says(merges) || says(acts)) && message.unicodeScalars.allSatisfy(inYes.contains) ? .yes : .other
+        return isAsked && (says(yeses) || says(merges) || says(acts)) && message.allSatisfy(fitsYes) ? .yes : .other
+    }
+
+    /// Not a contrary emoji. An approving one can carry a skin tone. (No
+    /// `CharacterSet`: on some macOS its unions drop emoji.)
+    private static func fitsYes(_ character: Character) -> Bool {
+        character.isLetter || character.isNumber || character.isWhitespace || character.unicodeScalars.first.map(yesMarks.contains) == true
     }
 
     static func mergesAsked(in question: String) -> [(repository: String?, number: Int)] {
