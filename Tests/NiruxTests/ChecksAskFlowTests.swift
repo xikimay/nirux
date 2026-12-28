@@ -254,16 +254,21 @@ final class ChecksAskFlowTests: XCTestCase {
             XCTAssertFalse(isTold(), "the train has its pull request")
             XCTAssertEqual(shell.prFollowUpCenter.asks.count, 1)
 
-            // Held past the 3 hours, what was read is still what is told.
-            shell.refreshAskedRuns(now: now + 900 + ChecksWatch.pendingLimit)
+            // Held past the 3 hours, it is told as it stands then.
+            let late = now + 900 + ChecksWatch.pendingLimit
+            harness.waitUntil("a read past the 3 hours") {
+                shell.refreshAskedRuns(now: late)
+                return shell.prFollowUpCenter.runs[Self.run]?.last?.at == late
+            }
+            let passed = RunRead.view(attempt: 3, "completed", conclusion: "success", updatedAt: late, [("test", "completed", "success", 3)])
+            try read(passed, at: late + 600, in: shell, until: "its third attempt", isRead)
 
             lock.release()
             released = true
             queue.reloadSaved()
-            harness.waitUntil("the red line") {
+            harness.waitUntil("its line") {
                 shell.tellAskers()
-                return claude.input.contains("[Nirux Mission] The run you waited for ended. Run 7 (attempt 2) at aaaaaaa: failed. Jobs: 1 failed. "
-                    + "ci_status with run \(Self.run) says why.")
+                return claude.input.contains("[Nirux Mission] The run you waited for ended. Run 7 (attempt 3) at aaaaaaa: passed. Jobs: 1 passed.")
             }
             XCTAssertEqual(shell.prFollowUpCenter.asks, [])
             XCTAssertEqual(claude.input.components(separatedBy: "The run you waited for").count - 1, 1)

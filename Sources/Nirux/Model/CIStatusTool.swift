@@ -528,6 +528,7 @@ enum CIStatusTool {
         return report(
             waited, summary: summary(pullRequest), note: note, checks: pullRequest.checks, head: pullRequest.headRefOid,
             repository: CIFailure.pullRequest(url: pullRequest.url)?.repository ?? "",
+            going: Set(pullRequest.checks.filter { $0.result == .pending }.compactMap(run(of:))),
             isPending: pullRequest.checks.contains { Standing.awaited.contains(standing(of: $0)) }, effects: effects
         )
     }
@@ -536,19 +537,20 @@ enum CIStatusTool {
         let run = waited.last
         let isOver = run.isOver(at: effects.date(), askedAt: 0)
         let note = switch run.standing {
-        case .waiting: "It needs an approval, which may take days: Nirux doesn't wait for it. Once it has one, call ci_status with wait."
+        case .waiting: "It needs an approval, which may take days: Nirux doesn't wait for it. "
+            + "Once it has one, call ci_status with run \(run.run.url) and wait."
         case .failed where !isOver, .cancelled where !isOver: "No job failed once started: it may run again in the next 3 minutes."
         default: String?.none
         }
         return report(
             waited, summary: summary(run), note: note, checks: run.jobs, head: run.facts.headSha, repository: run.run.repository,
-            isPending: !isOver, effects: effects
+            going: run.facts.isCompleted ? [] : [run.run], isPending: !isOver, effects: effects
         )
     }
 
     private static func report<Read>(
         _ waited: Waited<Read>, summary: String, note: String?, checks: [GitHub.Check], head: String?, repository: String,
-        isPending: Bool, effects: Effects
+        going: Set<CIFailure.Run>, isPending: Bool, effects: Effects
     ) -> String {
         let standings = checks.map { (check: $0, standing: standing(of: $0)) }
         var lines = [summary] + (waited.taken.map { [$0] } ?? [])
@@ -558,7 +560,7 @@ enum CIStatusTool {
         if let note { lines.append(note) }
         let hasTime = { effects.now() < waited.readsEnd }
         var readings: [CIFailure.Run: Result<RunReading, Refusal>] = [:]
-        for run in failedRuns(checks, in: repository) where hasTime() {
+        for run in failedRuns(checks, in: repository, besides: going) where hasTime() {
             readings[run] = read(run, headSHA: head, gh: effects.gh, hasTime: hasTime)
         }
         for standing in [Standing.failed, .cancelled] {
@@ -566,7 +568,7 @@ enum CIStatusTool {
             guard !red.isEmpty else { continue }
             lines.append(standing.title + ":")
             for check in red {
-                lines.append("- " + displayName(check) + detail(of: check, standing: standing, among: checks, in: repository, readings: readings))
+                lines.append("- " + displayName(check) + detail(of: check, standing: standing, in: repository, going: going, readings: readings))
             }
         }
         let paired = Dictionary(grouping: checks, by: \.rollupKey).filter { $0.value.count > 1 }.keys
@@ -584,24 +586,21 @@ enum CIStatusTool {
     }
 
     /// The Actions runs of `repository` that failed checks belong to, once
-    /// over (as `CIFailure.redChecks`): a run with a job still going has no
-    /// log to read.
-    private static func failedRuns(_ checks: [GitHub.Check], in repository: String) -> [CIFailure.Run] {
-        let going = Set(checks.filter { $0.result == .pending }.compactMap(run(of:)))
+    /// over (as `CIFailure.redChecks`): one of `going` has no log to read.
+    private static func failedRuns(_ checks: [GitHub.Check], in repository: String, besides going: Set<CIFailure.Run>) -> [CIFailure.Run] {
         let red = [Standing.failed, .cancelled].flatMap { standing in checks.filter { self.standing(of: $0) == standing } }
         return Array(CIFailure.runs(of: red, inRepository: repository).filter { !going.contains($0) }.prefix(maxRuns))
     }
 
     private static func detail(
-        of check: GitHub.Check, standing: Standing, among checks: [GitHub.Check], in repository: String,
+        of check: GitHub.Check, standing: Standing, in repository: String, going: Set<CIFailure.Run>,
         readings: [CIFailure.Run: Result<RunReading, Refusal>]
     ) -> String {
         guard let run = run(of: check), run.repository.lowercased() == repository.lowercased() else {
             return standing == .failed ? ": not a GitHub Actions run of this repository, so Nirux doesn't read it." : ""
         }
         guard let reading = readings[run] else {
-            let going = checks.contains { $0.result == .pending && self.run(of: $0) == run }
-            return going ? ": its run \(run.id) is still going; its log is read once the run is over."
+            return going.contains(run) ? ": its run \(run.id) is still going; its log is read once the run is over."
                 : ": run \(run.id), not read: a call reads \(maxRuns) runs, in \(Int(readTime)) s at most."
         }
         switch reading {

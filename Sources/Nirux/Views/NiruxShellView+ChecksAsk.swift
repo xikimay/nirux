@@ -72,21 +72,23 @@ extension NiruxShellView {
     /// while the Mac slept or Nirux was closed.
     private func isGivenUp(_ ask: ChecksAsk, of url: String, at now: TimeInterval) -> Bool {
         guard ask.isLate(at: now), CIFailure.run(checkURL: url) != nil else { return ask.isLate(at: now) }
-        guard let run = prFollowUpCenter.runs[url], !run.isReading else { return false }
+        guard let run = prFollowUpCenter.runs[url], !run.isReading, ask.isLate(at: run.triedAt) else { return false }
         return run.last.map { ask.isLate(at: $0.at) } == true || run.unansweredSince.map { now - $0 >= ChecksAsk.unreadLimit } == true
     }
 
     /// Reads the runs agents wait for, each at the pace of a pull request a
-    /// wait follows, however many agents wait for it.
+    /// wait follows, however many agents wait for it; given up, at the pace
+    /// of any other: a line held may be told much later.
     func refreshAskedRuns(now: TimeInterval = Date().timeIntervalSince1970) {
         let center = prFollowUpCenter
         let asked = center.file.value.runs
         center.runs = center.runs.filter { asked[$0.key] != nil }
-        for (url, asks) in asked where asks.contains(where: { !isGivenUp($0, of: url, at: now) }) {
+        for (url, asks) in asked {
             let known = center.runs[url]
             let isOnScreen = asks.contains { $0.workspaceID == activeWorkspace?.id }
             guard known?.isReading != true, let run = CIFailure.run(checkURL: url), PullRequestRefreshPolicy.isDue(
-                tier: isOnScreen ? .focused : .background, pullRequest: nil, awaited: true, lastRefresh: known?.triedAt, now: now
+                tier: isOnScreen ? .focused : .background, pullRequest: nil,
+                awaited: asks.contains { !isGivenUp($0, of: url, at: now) }, lastRefresh: known?.triedAt, now: now
             ) else { continue }
             center.runs[url] = PRFollowUpCenter.AskedRun(triedAt: now, isReading: true, last: known?.last, unansweredSince: known?.unansweredSince)
             let fetch = fetchRun

@@ -178,7 +178,8 @@ follows the rules above, but:
   waited for: the answer or the line says so.
 - **Given up** after 3 hours, but only once a read started since then doesn't
   show it over, or GitHub answered none for 10 minutes: it may have ended
-  while the Mac slept or Nirux was closed.
+  while the Mac slept or Nirux was closed. A line held longer goes on being
+  read, more slowly, and says how the run stands when it is told.
 - **The line** has the run's id, attempt, commit and counts, never a name from
   GitHub: a pull request from a fork chooses its workflows' and jobs' names.
   The row shows the workflow's name, on screen only.

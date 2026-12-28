@@ -360,6 +360,15 @@ final class CIStatusToolTests: XCTestCase {
             Run 7 at aaaaaaa: queued. No job yet.
             Pass wait (seconds) to be told when they end.
             """)
+        // GitHub lists a job that needs others only once they ended.
+        let reads = Calls()
+        XCTAssertEqual(call(["run": 7], World(pullRequests: [], runViews: [7: Self.run("in_progress", [("test", "completed", "failure", 3)])]), reads).text, """
+            Run 7 at aaaaaaa: running. Jobs: 1 failed.
+            Failed:
+            - Flake gate / test: its run 7 is still going; its log is read once the run is over.
+            Pass wait (seconds) to be told when they end.
+            """)
+        XCTAssertEqual(reads.gh.count, 1)
         XCTAssertEqual(call(["run": 7], World(pullRequests: [], runViews: [7: Self.run("completed", conclusion: "startup_failure", [])])).text,
                        "Run 7 at aaaaaaa: failed. No job ran.")
     }
@@ -462,7 +471,8 @@ final class CIStatusToolTests: XCTestCase {
             let world = World(pullRequests: [], runViews: [7: Self.run(status, conclusion: conclusion, [])])
             let text = call(["run": 7, "wait": 45], world, context: app.context).text
             XCTAssertTrue(text.hasPrefix("Run 7 at aaaaaaa: awaiting approval. No job "), text)
-            XCTAssertTrue(text.hasSuffix("\nIt needs an approval, which may take days: Nirux doesn't wait for it. Once it has one, call ci_status with wait."), text)
+            XCTAssertTrue(text.hasSuffix("\nIt needs an approval, which may take days: Nirux doesn't wait for it. "
+                + "Once it has one, call ci_status with run \(Self.repository)/actions/runs/7 and wait."), text)
         }
         XCTAssertTrue(app.asked.withLock { $0 }.isEmpty)
     }
