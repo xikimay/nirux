@@ -372,6 +372,9 @@
 "Message declined · the agent was asking something on your Mac" = "Message refusé · l’agent posait une question sur le Mac";
 "Message declined · a draft was in the prompt on your Mac" = "Message refusé · un brouillon était au prompt du Mac";
 "Message declined · the agent wasn’t at the front of its terminal" = "Message refusé · l’agent n’était pas au premier plan de son terminal";
+"Message declined · the agent was busy on your Mac" = "Message refusé · l’agent était occupé sur le Mac";
+"Message declined · that turn was already over" = "Message refusé · ce tour était déjà fini";
+"Left unsent in the prompt · check on Mac before resending" = "Resté au prompt sans être envoyé · vérifie sur le Mac avant de renvoyer";
 "Stop %@" = "Arrêter %@";
 "Stops the current turn. You can write again right after." = "Arrête le tour en cours. Tu peux réécrire juste après.";
 "%@ is working" = "%@ travaille";

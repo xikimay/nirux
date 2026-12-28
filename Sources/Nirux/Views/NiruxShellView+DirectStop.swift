@@ -45,7 +45,7 @@ extension NiruxShellView {
     }
 
     /// `.agentGone` unless `agent` is still in front: then its terminal was only busy.
-    private func away(_ agent: ProcessInstance, from task: WorkspaceState, snapshot: ProcessSnapshot) -> NiruxCloud.DirectReason? {
+    func away(_ agent: ProcessInstance, from task: WorkspaceState, snapshot: ProcessSnapshot) -> NiruxCloud.DirectReason? {
         guard case .foreground(_, _, let front)? = cloudAgent(in: task, snapshot: snapshot), front.instance == agent else { return .agentGone }
         return nil
     }
