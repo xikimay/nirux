@@ -45,7 +45,7 @@ final class HistorySearchKeptTests: XCTestCase {
 
     /// A conversation of `space`'s ledger, in a folder of Claude's that names
     /// no repository: only the ledger or its copy can bring it.
-    private func conversation(_ text: String, in space: String = "space", cwd: String? = nil) throws -> Conversation {
+    private func conversation(_ text: String, in spaces: [String] = ["space"], cwd: String? = nil) throws -> Conversation {
         let claude = folder.appendingPathComponent("elsewhere")
         try FileManager.default.createDirectory(at: claude, withIntermediateDirectories: true)
         let conversation = Conversation(in: claude)
@@ -55,10 +55,12 @@ final class HistorySearchKeptTests: XCTestCase {
             transcriptPath: conversation.transcript.path, checkout: nil, pullRequest: nil, startedAt: 0, lastStartAt: 0, lastActivityAt: 0,
             endedAt: nil, status: .idle, hasConversation: true, workspaceID: nil, workspaceTitle: nil, agentUUID: nil, columnIndex: nil
         )
-        let ledger = try XCTUnwrap(AgentSessionLedger.fileURL(spaceID: space, stateDirectory: state))
-        try FileManager.default.createDirectory(at: ledger.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let known = (try? Data(contentsOf: ledger)) ?? Data()
-        try (known + JSONEncoder().encode(record) + [0x0A]).write(to: ledger)
+        for space in spaces {
+            let ledger = try XCTUnwrap(AgentSessionLedger.fileURL(spaceID: space, stateDirectory: state))
+            try FileManager.default.createDirectory(at: ledger.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let known = (try? Data(contentsOf: ledger)) ?? Data()
+            try (known + JSONEncoder().encode(record) + [0x0A]).write(to: ledger)
+        }
         return conversation
     }
 
@@ -113,6 +115,7 @@ final class HistorySearchKeptTests: XCTestCase {
         try conversation.append(String(added.dropLast()))
         keep(whileWritten: true)
         XCTAssertNil(try archive().copyModified(sessionID: conversation.id))
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: archive().folder.path)[.posixPermissions] as? Int, 0o700)
         try conversation.append("\n")
         let both = ["The parser rounds down now.", "The parser rounds up."]
         XCTAssertEqual(try found("parser"), both)
@@ -175,18 +178,31 @@ final class HistorySearchKeptTests: XCTestCase {
     /// the repository its session started in, whichever space keeps it.
     func testCopiesFollowTheScopeOfTheirTranscripts() throws {
         let other = folder.path + "/other"
-        for (text, space, cwd) in [
-            ("parser of the space", "space", repository), ("parser of the space, elsewhere", "space", other),
-            ("parser of another space", "second", repository), ("parser of another space, elsewhere", "second", other),
-            ("parser of the default space", WorkspaceProfile.defaultID, repository),
-            ("parser of the default space, elsewhere", WorkspaceProfile.defaultID, other)
+        for (text, spaces, cwd) in [
+            ("parser of the space", ["space"], repository), ("parser of the space, elsewhere", ["space"], other),
+            ("parser of another space", ["second"], repository), ("parser of another space, elsewhere", ["second"], other),
+            ("parser of the default space", [WorkspaceProfile.defaultID], repository),
+            ("parser of the default space, elsewhere", [WorkspaceProfile.defaultID], other),
+            // Kept in the first alone: neither was active later.
+            ("parser that moved, elsewhere", ["second", "space"], other)
         ] {
-            let conversation = try conversation(text, in: space, cwd: cwd)
+            let conversation = try conversation(text, in: spaces, cwd: cwd)
             keep()
             try FileManager.default.removeItem(at: conversation.transcript)
         }
+        XCTAssertEqual(try archive("second").kept().count, 3)
         let repositorys = ["parser of another space", "parser of the default space", "parser of the space"]
-        XCTAssertEqual(try found("parser", space: "space"), repositorys + ["parser of the space, elsewhere"])
-        XCTAssertEqual(try found("parser", space: WorkspaceProfile.defaultID), repositorys)
+        let spaces = repositorys + ["parser of the space, elsewhere", "parser that moved, elsewhere"]
+        for hasMessages in [true, false] {
+            if !hasMessages {
+                for space in ["space", "second", WorkspaceProfile.defaultID] {
+                    for sessionID in try archive(space).kept().keys {
+                        try FileManager.default.removeItem(at: XCTUnwrap(archive(space).messagesURL(sessionID: sessionID)))
+                    }
+                }
+            }
+            XCTAssertEqual(try found("parser", space: "space"), spaces)
+            XCTAssertEqual(try found("parser", space: WorkspaceProfile.defaultID), repositorys)
+        }
     }
 }

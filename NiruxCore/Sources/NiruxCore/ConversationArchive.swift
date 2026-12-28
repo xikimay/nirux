@@ -85,12 +85,14 @@ public struct ConversationArchive: Equatable, Sendable {
         return reader.parser
     }
 
-    /// Hands each line of a session's copy to `parser`; nil without a
-    /// readable copy, or once `isCancelled`.
-    public func read<Parser: TranscriptLineParser>(sessionID: String, into parser: Parser, isCancelled: () -> Bool = { false }) -> Parser? {
+    /// Hands each line of a session's copy to `parser`, about until it
+    /// `isDone`; nil without a readable copy, or once `isCancelled`.
+    public func read<Parser: TranscriptLineParser>(
+        sessionID: String, into parser: Parser, isCancelled: () -> Bool = { false }, isDone: (Parser) -> Bool = { _ in false }
+    ) -> Parser? {
         var parser = parser
         var pending = Data()
-        let read = decompress(sessionID: sessionID, isCancelled: isCancelled) { chunk in
+        let read = decompress(sessionID: sessionID, isCancelled: { isDone(parser) || isCancelled() }) { chunk in
             if pending.isEmpty {
                 var start = chunk.startIndex
                 while let newline = chunk.firstIndex(of: 0x0A, from: start) {
@@ -119,7 +121,7 @@ public struct ConversationArchive: Equatable, Sendable {
                 pending = Data()
             }
         }
-        return read ? parser : nil
+        return read || isDone(parser) ? parser : nil
     }
 
     /// Writes a session's copy out as the transcript `claude --resume`
@@ -220,9 +222,7 @@ public struct ConversationArchive: Equatable, Sendable {
                   FileState(path: url.path)?.modified.seconds != source.modified.seconds
             else { continue }
             do {
-                try FileManager.default.createDirectory(
-                    at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
-                )
+                try createFolder()
                 try Self.copy(transcript.path, as: source, to: url)
                 pass.copied.append(transcript.sessionID)
             } catch {
@@ -232,6 +232,11 @@ public struct ConversationArchive: Equatable, Sendable {
         pass.deleted = deleteExpired(now: now)
         deleteMessagesWithoutCopy(except: pass.live.map(\.sessionID))
         return pass
+    }
+
+    /// The folder the copies and the messages are written to, 0700.
+    public func createFolder() throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     }
 
     /// The copies of sessions now kept in another space, with their

@@ -120,9 +120,13 @@ final class HistorySearchTests: XCTestCase {
             #"{"type":"assistant","message":{"content":[{"type":"t\u0065xt","t\u0065xt":"target 3"}]}}"#,
             #"{"type":"user","mess\u0061ge":{"content":"target 4"}}"#,
             #"{"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","pr\u006fmpt":"target 5"}}"#,
-            #"{"type":"user","message":{"content":"target 6","content":[]}}"#
+            #"{"type":"user","message":{"content":"target 6","content":[]}}"#,
+            #"{"type":"user","message":{"content":"<command-name>/go</command-name><command-args><system-reminder> target 7</command-args>"}}"#
         ])
-        XCTAssertEqual(try search("target", in: [session]).hits.map(\.message.text), (1...6).reversed().map { "target \($0)" })
+        XCTAssertEqual(
+            try search("target", in: [session]).hits.map(\.message.text),
+            ["<system-reminder> target 7"] + (1...6).reversed().map { "target \($0)" }
+        )
     }
 
     func testMixedTextFoldsAcrossBlockBoundaries() {
@@ -255,6 +259,23 @@ final class HistorySearchTests: XCTestCase {
         XCTAssertEqual(found.total, 1)
     }
 
+    /// The first passage that doesn't fit ends the answer: no older one takes
+    /// its place, and `before` reaches it.
+    func testPassagesThatDontFitAreSaidNotShown() throws {
+        func session(_ day: Int, _ passages: [[String]]) throws -> HistorySearch.Transcript {
+            let spacer = Array(repeating: "…", count: 4)
+            return try transcript("day-\(day)", try passages.flatMap { $0 + spacer }.enumerated().map { minute, text in
+                try Self.answer(text, at: String(format: "2026-10-%02dT09:%02d:00Z", day, minute))
+            })
+        }
+        let sessions = [try session(2, [["one", "two", "three"], ["one two", "three"]]), try session(1, [["one two", "three"]])]
+        let query = try HistorySearch.Query("one two three", limit: 4)
+        let outcome = try search("one two three", limit: 4, in: sessions)
+        XCTAssertEqual(outcome.hits.map(\.neighbours.count), [1])
+        let text = HistorySearch.render(outcome, of: query, transcripts: sessions, currentSession: nil)
+        XCTAssertTrue(text.contains("2 older passages not shown: search again with before \"2026-10-02T09:08:00.000Z\""), text)
+    }
+
     func testASpentBudgetSaysTheSearchWasCut() throws {
         let one = try transcript("one", [try Self.prompt("budget word", at: "2026-10-01T09:00:00Z")])
         var budget = TranscriptSearch.Budget(bytes: 0, deadline: .infinity)
@@ -262,6 +283,7 @@ final class HistorySearchTests: XCTestCase {
         let outcome = HistorySearch.search(query, in: [one], budget: &budget)
         XCTAssertTrue(outcome.isCut)
         XCTAssertEqual(outcome.searched, 0)
+        XCTAssertTrue(HistorySearch.search(query, in: [], budget: &budget).isCut, "spent on finding the conversations")
         XCTAssertTrue(HistorySearch.render(outcome, of: query, transcripts: [one], currentSession: nil).contains("ran out of time"))
     }
 

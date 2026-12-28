@@ -38,6 +38,15 @@ extension HistorySearch {
             }
             return allowed.isSpent ? ConversationMessages.Reading(isCut: true) : nil
         }
+
+        /// Where the session started, as its messages say, or the beginning
+        /// of its copy.
+        fileprivate func start(budget: TranscriptSearch.Budget) -> ConversationMessages.Start? {
+            archive?.messagesURL(sessionID: sessionID).flatMap(ConversationMessages.kept)?.messages.start
+                ?? archive?.read(
+                    sessionID: sessionID, into: ConversationMessages(), isCancelled: { budget.isSpent }, isDone: { $0.start != nil }
+                )?.start
+        }
     }
 
     /// The project's conversations: those Claude filed for a folder of the
@@ -222,30 +231,37 @@ extension HistorySearch {
                 record: records[candidate.sessionID], archive: kept[candidate.sessionID]?.archive
             )
         }
-        for (sessionID, copy) in kept where bySession[sessionID] == nil {
-            guard let modified = copy.modified else { continue }
-            let record = records[sessionID]
-            var transcript = Transcript(
-                path: nil, sessionID: sessionID, modified: modified, cwd: record?.cwd, record: record, archive: copy.archive
-            )
-            let isSpaces = scope.includesLedgerSessions && copy.archive == scope.archive
-            if !isSpaces || transcript.cwd == nil {
-                let start = transcript.messages(budget: &budget)?.messages.start
-                guard isSpaces || start.map({ scope.contains($0.cwd, branch: $0.branch) }) == true else { continue }
-                transcript.cwd = start?.cwd
-            }
-            bySession[sessionID] = transcript
+        let deleted = kept.compactMap { sessionID, copy in
+            bySession[sessionID] == nil ? deletedTranscript(sessionID, copy, record: records[sessionID], in: scope, budget: budget) : nil
         }
-        let sorted = bySession.values.sorted {
+        let sorted = (bySession.values + deleted).sorted {
             $0.modified != $1.modified ? $0.modified > $1.modified : ($0.path ?? $0.sessionID) < ($1.path ?? $1.sessionID)
         }
         return Array(sorted.prefix(limit))
     }
 
-    /// Where each conversation is kept, and the last write its copy
-    /// carries: the latest copy, when a session that moved has two.
-    private static func keptConversations(in scope: Scope) -> [String: (archive: ConversationArchive, modified: Date?)] {
-        var kept: [String: (archive: ConversationArchive, modified: Date?)] = [:]
+    /// A conversation left only in its copy, when it is in `scope`.
+    private static func deletedTranscript(
+        _ sessionID: String, _ copy: KeptConversation, record: AgentSessionRecord?, in scope: Scope, budget: TranscriptSearch.Budget
+    ) -> Transcript? {
+        guard let modified = copy.modified else { return nil }
+        var transcript = Transcript(
+            path: nil, sessionID: sessionID, modified: modified, cwd: record?.cwd, record: record, archive: copy.archive
+        )
+        let isSpaces = scope.includesLedgerSessions && (record != nil || copy.archive == scope.archive)
+        if isSpaces, transcript.cwd != nil { return transcript }
+        let start = transcript.start(budget: budget)
+        guard isSpaces || start.map({ scope.contains($0.cwd, branch: $0.branch) }) == true else { return nil }
+        transcript.cwd = start?.cwd
+        return transcript
+    }
+
+    /// Where a conversation is kept, and the last write its copy carries.
+    private typealias KeptConversation = (archive: ConversationArchive, modified: Date?)
+
+    /// Of a session that moved and has two copies, the latest.
+    private static func keptConversations(in scope: Scope) -> [String: KeptConversation] {
+        var kept: [String: KeptConversation] = [:]
         for archive in [scope.archive].compactMap({ $0 }) + scope.otherArchives {
             for (sessionID, session) in archive.kept() {
                 if let known = kept[sessionID], known.modified ?? .distantPast >= session.copyModified ?? .distantPast { continue }

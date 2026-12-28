@@ -139,7 +139,8 @@ enum HistorySearch {
         maxBytes: Int = TranscriptSearch.maxBytesPerTranscript
     ) -> Outcome {
         var matcher = Matcher(query)
-        var outcome = Outcome()
+        // None may be left by a budget spent on finding them.
+        var outcome = Outcome(isCut: transcripts.isEmpty && budget.isSpent)
         var passages = Outcome()
         for (index, transcript) in transcripts.enumerated() {
             guard !budget.isSpent else {
@@ -155,6 +156,7 @@ enum HistorySearch {
             passages.add(found.passages, titles: reading.messages.titles, limit: query.limit)
         }
         guard outcome.total == 0 else { return outcome }
+        passages.hits = fitting(passages.hits, limit: query.limit)
         passages.searched = outcome.searched
         passages.partial = outcome.partial
         passages.isCut = outcome.isCut
@@ -165,7 +167,6 @@ enum HistorySearch {
         text.range(of: term, options: [.caseInsensitive, .diacriticInsensitive])
     }
 
-    /// The newest, as many as fit in `limit` messages: one at least.
     fileprivate static func newest(_ hits: [Hit], limit: Int) -> [Hit] {
         let sorted = hits.sorted { lhs, rhs in
             let left = lhs.message.timestamp ?? .distantPast, right = rhs.message.timestamp ?? .distantPast
@@ -173,8 +174,13 @@ enum HistorySearch {
             if lhs.transcript != rhs.transcript { return lhs.transcript < rhs.transcript }
             return lhs.line > rhs.line
         }
+        return Array(sorted.prefix(limit))
+    }
+
+    /// The first passages that fit in `limit` messages: one at least.
+    private static func fitting(_ passages: [Hit], limit: Int) -> [Hit] {
         var shown = 0
-        return Array(sorted.prefix { hit in
+        return Array(passages.prefix { hit in
             defer { shown += 1 + hit.neighbours.count }
             return shown == 0 || shown + 1 + hit.neighbours.count <= limit
         })

@@ -64,11 +64,11 @@ extension HistorySearch {
         private func read(_ candidate: inout Candidate, transcript: Int) {
             guard candidate.held != 0, candidate.hit == nil else { return }
             candidate.held = 0
-            guard let object = TranscriptSearch.object(candidate.bytes), let message = TranscriptSearch.message(in: object),
+            guard let (message, branch) = ConversationMessages.message(in: candidate.bytes),
                   query.before.map({ (message.timestamp ?? .distantPast) < $0 }) ?? true
             else { return }
             candidate.held = HistorySearch.bits(query.terms) { HistorySearch.firstMatch(of: $0, in: message.text) != nil }
-            candidate.hit = Hit(message: message, branch: object["gitBranch"] as? String, transcript: transcript, line: candidate.line)
+            candidate.hit = Hit(message: message, branch: branch, transcript: transcript, line: candidate.line)
         }
 
         /// The newest message of `candidates`, with those that hold a term no

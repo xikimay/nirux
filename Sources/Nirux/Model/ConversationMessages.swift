@@ -17,7 +17,7 @@ struct ConversationMessages: Equatable, Sendable {
 
     private(set) var start: Start?
     private(set) var titles = TranscriptSearch.Titles()
-    /// Oldest first, each a line `TranscriptSearch.message(in:)` reads.
+    /// A JSON object each, oldest first, which `message(in:)` reads.
     private(set) var lines = Data()
 
     /// A line of the transcript, or of its copy.
@@ -28,12 +28,19 @@ struct ConversationMessages: Equatable, Sendable {
         guard !TranscriptSearch.isToolResult(bytes), TranscriptSearch.mayContainMessage(bytes),
               let object = TranscriptSearch.object(bytes), let message = TranscriptSearch.message(in: object)
         else { return }
-        var kept: [String: Any] = ["type": message.role == .user ? "user" : "assistant", "message": ["content": message.text]]
+        var kept = ["role": message.role == .user ? "user" : "claude", "text": message.text]
         kept["timestamp"] = message.timestamp.map(HistorySearch.isoTimestamp)
-        kept["gitBranch"] = object["gitBranch"] as? String
+        kept["branch"] = object["gitBranch"] as? String
         guard let line = try? JSONSerialization.data(withJSONObject: kept, options: .withoutEscapingSlashes) else { return }
         lines.append(line)
         lines.append(0x0A)
+    }
+
+    /// The message of one of `lines`, and the branch its transcript named.
+    static func message(in line: UnsafeRawBufferPointer) -> (message: TranscriptSearch.Message, branch: String?)? {
+        guard let kept = TranscriptSearch.object(line) as? [String: String], let text = kept["text"] else { return nil }
+        let timestamp = kept["timestamp"].flatMap(TranscriptSearch.date)
+        return (.init(role: kept["role"] == "user" ? .user : .claude, text: text, timestamp: timestamp), kept["branch"])
     }
 
     static func start(in line: UnsafeRawBufferPointer) -> Start? {
@@ -166,7 +173,7 @@ extension ConversationMessages {
         var budget = TranscriptSearch.Budget(bytes: .max, deadline: .infinity)
         var written = 0
         func write(_ kept: Kept?, to url: URL) {
-            guard let kept, (try? Self.write(kept, to: url)) != nil else { return }
+            guard let kept, (try? archive.createFolder()) != nil, (try? Self.write(kept, to: url)) != nil else { return }
             written += 1
         }
         for transcript in live {
