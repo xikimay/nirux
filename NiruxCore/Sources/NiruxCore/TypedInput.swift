@@ -43,6 +43,10 @@ public struct TypedInput: Equatable, Sendable {
 
     public init(since: TimeInterval) { knownSince = since }
 
+    /// What the next Enter sends, when the user typed all of it key by key;
+    /// nil when any of it came in one piece, or may sit elsewhere.
+    public var typedLine: String? { openPaste == nil && !line.contains(Self.wordEnd) ? line : nil }
+
     /// `sends`: it ends on the Enter that sends the prompt.
     public mutating func note(_ data: Data, sends: Bool, at time: TimeInterval) {
         if let openPaste {

@@ -1134,6 +1134,7 @@ extension NiruxShellView {
         }
         let title = MissionPromptText.quoted(workspace.title)
         cloudJournalCenter.pasting.insert(key)
+        noteUserWords(toAgent: column.agentUUID, in: workspace)
         let handed = enqueueForCodex(words, in: column, runningSince: end, snapshot: heartbeat, now: Date().timeIntervalSince1970, stalled: { shell in
             shell.showToast("Codex in “\(title)” hasn't started the answer from Nirux Cloud yet: it starts it once that conversation is idle.")
         }) { [weak self] outcome in

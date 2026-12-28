@@ -47,6 +47,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             "testCheckpointCommands": ["Save Checkpoint…", "Checkpoints…"],
             "testSessionPullRequestsCommand": ["Session Pull Requests…"],
             "testReviewBranchCommand": ["Review Branch"],
+            "testAgreementsCommand": [NiruxShellView.agreementsTitle],
             "testSetupCommands": [
                 "Show Getting Started", "Install Skills", NiruxShellView.installNiruxCommandTitle, "Open Settings"
             ]
@@ -1298,6 +1299,16 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             XCTAssertTrue(panel.performKeyEquivalent(with: escape))
             XCTAssertNil(panel.parent)
             XCTAssertEqual(workspace.focusedIndex, focus)
+        }
+    }
+
+    func testAgreementsCommand() throws {
+        try UIFlowHarness.run { harness in
+            harness.runPaletteCommand(NiruxShellView.agreementsTitle)
+            harness.waitUntil("the list to say why it is empty") {
+                harness.shell.commandPalette?.isVisible == true
+                    && harness.shell.commandPalette?.filteredActions.map(\.title) == ["No GitHub repository in this space"]
+            }
         }
     }
 

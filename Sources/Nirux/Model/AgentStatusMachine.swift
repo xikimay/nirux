@@ -1416,7 +1416,7 @@ struct AgentStatusMachine {
     }
 
     private static let modeSwitchKey = Data([0x1B, 0x5B, 0x5A])
-    private static let enterKey = Data([0x0D])
+    static let enterKey = Data([0x0D])
 
     /// Esc or Ctrl-C pressed, as Claude Code reads them: the plain byte,
     /// the kitty keyboard protocol's `ESC [ code ; mods u`, or xterm's

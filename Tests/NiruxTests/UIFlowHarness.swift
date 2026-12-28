@@ -260,6 +260,7 @@ final class UIFlowHarness {
         shell.sideEffects.askNetwork = { .offline }
         shell.sideEffects.openURL = { [weak self] url in self?.openedURLs.append(url) }
         shell.sideEffects.comeToFront = {}
+        shell.sideEffects.readMerges = { _, _ in .success([]) }
         shell.sideEffects.rerunFailedJobs = { run in "Run \(run.id) of \(run.repository): refused by the flow test" }
         shell.sideEffects.checkExplain = { .unavailable("Explain doesn’t run in flow tests.") }
         shell.sideEffects.cookieBrowsers = { [weak self] in

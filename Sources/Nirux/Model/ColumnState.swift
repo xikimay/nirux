@@ -78,6 +78,8 @@ final class ColumnState {
     var onProgramTurnOver: (() -> Void)?
     /// The user typed a prompt to its agent (`PtySession.onUserPrompt`).
     var onUserPrompt: ((TimeInterval) -> Void)?
+    /// See `PtySession.onUserMessage`.
+    var onUserMessage: ((PtySession.UserMessage) -> Void)?
 
     /// Fires when the user cmd-clicks an http(s) link in the terminal —
     /// the workspace opens it in a browser column.
@@ -567,6 +569,7 @@ final class ColumnState {
         ptySession.onUserPrompt = { [weak self] typedAt in
             self?.onUserPrompt?(typedAt)
         }
+        ptySession.onUserMessage = { [weak self] in self?.onUserMessage?($0) }
         // Only the agent's own, in front: any program can print the sequence.
         ptySession.onProgramStatus = { [weak self, weak ptySession] status in
             guard let self, let ptySession else { return }

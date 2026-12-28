@@ -39,7 +39,10 @@ struct GitRepositoryLayout: Equatable, Sendable {
     /// The tip of `branch`'s remote-tracking ref that moved last: a push or
     /// a fetch writes it as a loose file. It is what the pull request's head
     /// reads once GitHub has it. Nil when none is loose.
-    func remoteTrackingTip(of branch: String) -> String? {
+    func remoteTrackingTip(of branch: String) -> String? { remoteTrackingRef(of: branch)?.tip }
+
+    /// The same, with when it moved.
+    func remoteTrackingRef(of branch: String) -> (tip: String, movedAt: Date)? {
         guard let commonDirectory else { return nil }
         let remotes = (commonDirectory as NSString).appendingPathComponent("refs/remotes")
         let files = ((try? FileManager.default.contentsOfDirectory(atPath: remotes)) ?? []).map {
@@ -52,7 +55,7 @@ struct GitRepositoryLayout: Equatable, Sendable {
               let tip = ProjectMemory.readText(newest.0, limit: 128)?.trimmingCharacters(in: .whitespacesAndNewlines),
               [40, 64].contains(tip.count), tip.allSatisfy(\.isHexDigit)
         else { return nil }
-        return tip
+        return (tip, newest.1)
     }
 
     private struct LayoutCacheEntry: Sendable {

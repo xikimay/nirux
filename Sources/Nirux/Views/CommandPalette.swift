@@ -105,6 +105,8 @@ final class CommandPalette: NSObject {
     /// Folding sections the user unfolded since the palette opened, by
     /// index in `allSections`.
     private var unfoldedSections: Set<Int> = []
+    /// How many times it was shown: whose rows `refresh` may replace.
+    private(set) var showings = 0
     /// Called when user submits a URL in browser mode
     var onURLSubmit: ((String) -> Void)?
 
@@ -171,6 +173,7 @@ final class CommandPalette: NSObject {
         apply(placement, relativeTo: window)
         guard let panel, let searchField else { return }
 
+        showings += 1
         self.sections = sections
         unfoldedSections = []
 
@@ -372,6 +375,18 @@ final class CommandPalette: NSObject {
         guard let frameView = event.window?.contentView?.superview else { return false }
         let hit = frameView.hitTest(frameView.convert(event.locationInWindow, from: nil))
         return hit?.identifier.map(searchButtonIDs.contains) == true
+    }
+
+    /// New rows for the list `showing` opened, while it is still open: the
+    /// query and the row picked stay.
+    func refresh(_ actions: [PaletteAction], showing: Int) {
+        guard isVisible, showings == showing else { return }
+        let picked = selectedIndex > 0 ? filteredActions[safe: selectedIndex]?.title : nil
+        self.actions = actions
+        filterActions(query: searchField?.stringValue ?? "")
+        guard let row = filteredActions.firstIndex(where: { $0.title == picked }) else { return }
+        selectedIndex = row
+        highlightSelected(animated: false)
     }
 
     func dismiss() {

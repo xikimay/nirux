@@ -411,6 +411,9 @@ extension NiruxShellView {
                 forAgentStartedBy: seenAt
             ))
         }
+        if let child = workspaces.first(where: { $0.id == response.mission.childWorkspaceID }) {
+            noteUserWords(toAgent: response.mission.childAgentUUID, in: child)
+        }
         // Before the sidebar refresh, which would read it as answered by
         // someone else.
         closeMissionReply()

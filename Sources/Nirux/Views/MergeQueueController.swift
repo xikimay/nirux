@@ -76,6 +76,9 @@ final class MergeQueueController {
     var endActivity: (NSObjectProtocol) -> Void = { ProcessInfo.processInfo.endActivity($0) }
     /// After every step: the board draws the queue again.
     var onChange: (() -> Void)?
+    /// Before GitHub is asked to merge these, a train's each: their numbers
+    /// and the heads that are one version to the queue. Never in a dry run.
+    var onMerge: (([(number: Int, heads: [String])]) -> Void)?
 
     private(set) var hasJournalFile = false
     private var journalCheckedAt: TimeInterval?
@@ -549,6 +552,10 @@ final class MergeQueueController {
     }
 
     private func journal(_ mutation: MergeQueue.Mutation, command: String, result: MergeQueue.MutationResult?) {
+        if result == nil, !isDryRun, case .merge(let number, _, _) = mutation, let engine {
+            let parts = engine.train.flatMap { $0.number == number ? $0.parts.map(\.number) : nil } ?? [number]
+            onMerge?(engine.entries.filter { parts.contains($0.number) }.map { ($0.number, $0.heads) })
+        }
         let subject = engine?.subject
         let line = MergeQueue.Journal.line(
             number: subject?.number,

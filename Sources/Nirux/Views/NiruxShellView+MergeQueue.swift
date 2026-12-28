@@ -54,6 +54,7 @@ extension NiruxShellView {
             return self.mergeQueues.values.contains { $0 !== controller && $0.isRunning && $0.repository == repository }
         }
         controller.onChange = { [weak self] in self?.mergeQueueDidChange(projectID: projectID) }
+        controller.onMerge = { Self.noteMerges($0, in: repository, spaceID: projectID) }
         mergeQueues[key] = controller
         return controller
     }
@@ -423,6 +424,7 @@ extension NiruxShellView {
         }
         let controller = mergeQueue(projectID: panel.projectID, repository: panel.repository)
         guard controller.isDryRun == confirmation.isDryRun else { return panel.showError("Cancel, then Start again.") }
+        if !controller.isDryRun { Self.noteMergesConfirmed(confirmation.entries, in: panel.repository, spaceID: panel.projectID) }
         if let refusal = confirmation.joinsRunningTrain ? controller.add(confirmation, byLead: panel.isLeadsAddition)
             : controller.start(confirmation) {
             return panel.showError(refusal.message)

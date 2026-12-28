@@ -238,6 +238,8 @@ final class MergeQueueFlowTests: XCTestCase {
         queue.endActivity = { _ in ended += 1 }
         var changes = 0
         queue.onChange = { changes += 1 }
+        var told: [(merge: Int, heads: [String], mergedThen: [Int])] = []
+        queue.onMerge = { merges in told += merges.map { ($0.number, $0.heads, world.mergedNumbers) } }
 
         XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(52, head: a), MQ.entry(53, head: b)]))
         XCTAssertTrue(queue.isRunning)
@@ -248,6 +250,9 @@ final class MergeQueueFlowTests: XCTestCase {
         waitUntil("the queue to stop") { !queue.isRunning }
         XCTAssertEqual(queue.engine?.phase, .finished)
         XCTAssertEqual(world.mergedNumbers, [52, 53])
+        XCTAssertEqual(told.map(\.merge), [52, 53])
+        XCTAssertEqual(told.map(\.heads), [[a], [b]])
+        XCTAssertEqual(told.map(\.mergedThen), [[], [52]], "each told before its call")
         XCTAssertTrue(world.forbiddenCalls.isEmpty, "\(world.forbiddenCalls)")
         XCTAssertTrue(world.answeredOffMain)
         XCTAssertEqual(world.allCalls.filter { $0.starts(with: ["pr", "merge"]) },

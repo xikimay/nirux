@@ -370,9 +370,11 @@ final class PtySession: @unchecked Sendable {
     /// `turnEndedAt` when it may go in (`AgentStatusMachine
     /// .acceptsQuickAnswer`), as a prompt the user's click sends; false,
     /// and nothing typed, otherwise.
-    func typeQuickAnswer(_ terminalInput: String, to turnEndedAt: TimeInterval, foreground: ForegroundProcess?) -> Bool {
+    func typeQuickAnswer(
+        _ terminalInput: String, words: String? = nil, to turnEndedAt: TimeInterval, foreground: ForegroundProcess?
+    ) -> Bool {
         guard acceptsQuickAnswer(to: turnEndedAt, foreground: foreground) else { return false }
-        typePromptFromUser(terminalInput)
+        typePromptFromUser(terminalInput, words: words)
         return true
     }
 
@@ -414,8 +416,10 @@ final class PtySession: @unchecked Sendable {
     }
 
     /// Types a prompt the user's click sends into this agent (see
-    /// `AgentStatusMachine.notePromptFromUser`).
-    func typePromptFromUser(_ terminalInput: String) {
+    /// `AgentStatusMachine.notePromptFromUser`). `words`: what they answered,
+    /// nil for a prompt Nirux wrote.
+    func typePromptFromUser(_ terminalInput: String, words: String? = nil) {
+        tellUserMessage(words)
         state.machine.notePromptFromUser()
         sendRaw(terminalInput)
     }
@@ -766,6 +770,7 @@ final class PtySession: @unchecked Sendable {
     @discardableResult
     func submitPastedPrompt(keepingInFront process: ProcessInstance) -> Bool {
         let enter: UInt8 = 13
+        tellUserMessage(nil)
         guard press(enter, keepingInFront: process) else { return false }
         state.machine.notePromptFromUser()
         state.noteTypedInput(Data([enter]))
@@ -1236,6 +1241,33 @@ final class PtySession: @unchecked Sendable {
     private func noteUserPrompt(since before: TimeInterval?) {
         guard let typedAt = state.machine.lastPromptByUserAt, typedAt != before else { return }
         onUserPrompt?(typedAt)
+        // Sent from elsewhere (Remote Control): no Enter told of it.
+        if typedAt != state.machine.lastUserPromptAt { onUserMessage?(UserMessage(at: typedAt, text: nil, question: nil)) }
+    }
+
+    /// Something the user sends the agent in front.
+    struct UserMessage {
+        let at: TimeInterval
+        /// Nil unless they typed all of it, or clicked it.
+        let text: String?
+        /// What the agent asked, the message its answer.
+        let question: AgentStatusMachine.AskedQuestion?
+    }
+
+    /// Called before the message reaches the agent (main queue): a merge can
+    /// follow at once.
+    var onUserMessage: ((UserMessage) -> Void)?
+
+    private func tellUserMessage(_ text: String?) {
+        guard let onUserMessage else { return }
+        let snapshot = ProcessSnapshot()
+        let front = foregroundProcess(snapshot: snapshot)
+        guard snapshot.isEmpty || front?.interactiveAgent != nil else { return }
+        // A dialog takes them, not the question. An empty Enter may take in a suggested prompt: nobody knows its words.
+        let isAnswer = !dialogWaitsForKeys && text?.isEmpty != true
+        onUserMessage(UserMessage(
+            at: state.now.timeIntervalSince1970, text: isAnswer ? text : nil, question: isAnswer ? agentQuestion(foreground: front) : nil
+        ))
     }
 
     /// A read on the main queue stays short; a long tool output takes a few.
@@ -1471,6 +1503,13 @@ final class PtySession: @unchecked Sendable {
     /// (e.g. Enter when Claude Code enables kitty keyboard protocol).
     /// `typedByNirux`: a message Nirux types itself, not for the user.
     func sendRaw(_ data: Data, typedByNirux: Bool = false) {
+        if !typedByNirux {
+            if data == AgentStatusMachine.enterKey {
+                tellUserMessage(typedInput.typedLine)
+            } else if dialogWaitsForKeys, AgentStatusMachine.answersApproval(data) {
+                tellUserMessage(nil)
+            }
+        }
         state.noteTypedInput(data, byNirux: typedByNirux)
         state.writeToPty(data)
     }

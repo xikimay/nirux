@@ -383,6 +383,8 @@ final class WorkspaceState {
     var onLaunchFailure: ((ColumnState) -> Void)?
     /// The user typed a prompt to a column's agent (`ColumnState.onUserPrompt`).
     var onUserPrompt: ((ColumnState, TimeInterval) -> Void)?
+    /// See `PtySession.onUserMessage`.
+    var onUserMessage: ((ColumnState, PtySession.UserMessage) -> Void)?
     /// The header follows the terminal title. The sidebar doesn't display it.
     var onColumnTitleChanged: ((ColumnState) -> Void)?
     var onFocusedColumnChanged: (() -> Void)?
@@ -969,6 +971,9 @@ extension WorkspaceState {
         col.onUserPrompt = { [weak self, weak col] typedAt in
             guard let self, let col else { return }
             self.onUserPrompt?(col, typedAt)
+        }
+        col.onUserMessage = { [weak self, weak col] message in
+            if let col { self?.onUserMessage?(col, message) }
         }
         col.onAgentAttention = { [weak self, weak col] reason in
             guard let self else { return }
