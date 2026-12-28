@@ -45,7 +45,7 @@ final class CloudJournalCenter {
     var launchDelay: TimeInterval = 30
     var launchLimit: TimeInterval = 900
     var directServers: Set<URL> = []
-    /// Those where a phone can stop a turn (`directInterruptV1`).
+    /// Those where a phone can stop a turn (`directInterruptV1`): they take why a message was refused too.
     var stopServers: Set<URL> = []
     var screenServers: Set<URL> = []
     /// A poll can keep a message claimed while Antigravity's hook waits.
