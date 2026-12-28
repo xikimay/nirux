@@ -173,7 +173,7 @@ extension NiruxShellView {
 
     /// The session of the line `key` went on on a machine: at the next heartbeat its agent stops here (`followDeparture`).
     func hearDeparture(of key: UUID) {
-        guard let task = cloudTask(holding: key), !cloudHolds(task), let copy = task.cloudJournal?.copy else { return }
+        guard let task = cloudTask(holding: key), task.cloudTask == nil, let copy = task.cloudJournal?.copy else { return }
         // Why: without the copy it went on from, Resume Here couldn't tell this Mac's work from the machine's.
         guard copy.oldest != nil else {
             return tell("\(key) elsewhere", of: key, in: task,

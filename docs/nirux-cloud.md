@@ -245,13 +245,13 @@ A session on a machine of the server has **Stop** in the thread’s menu. If its
 
 Once a server is set, a task whose worker is Claude Code offers **Send Online…** in its row's menu (right-click its row, or **⋯**) and in the command palette (**Send Task Online…**). The task then runs on the server, and you can close your Mac. **Resume Here** brings it back. Only one copy of a task runs at a time: Claude stops here before the server takes the task, and starts here again only after the server gives the conversation back.
 
-Send Online first checks that the server answers. It then measures what it would send, as it would send it, and asks before anything leaves your Mac, naming what goes where:
+Send Online first checks that the server answers. It then measures what it would send, as it would send it; meanwhile the task's row says "Not sent yet", and nothing changes on Nirux Cloud's page or on your iPhone. It asks before anything leaves your Mac, naming what goes where:
 
 - **Code, for a task in a repository:** the task's folder with a `.git` made for the trip: the branch, as much of its history as fits (all of it, else its newest 100 commits, else its last one), and every change git doesn't ignore, left uncommitted as here. It goes straight to the server: no GitHub token, push or origin is needed, and a repository without a remote goes too. This checkout's `.git` doesn't go: no local config, credentials, hooks or other branches. Only origin's address, without credentials, and your git name and email go along, so that commits made online are yours. What git ignores (`.env`, build output, credentials) stays here.
 - **Files, for a task without a repository:** the task's folder, as an archive. What a `.gitignore` in the folder leaves out (and your own git excludes) stays on the Mac, as for a repository.
 - **Conversation:** the Claude conversation, and Claude's memory notes for the project.
 
-Claude must be waiting at its prompt with nothing typed, otherwise Send Online says so and does nothing. For repository tasks, commit or unstage staged changes before sending.
+Claude must be waiting at its prompt with nothing typed, and no message from Nirux Cloud waiting for it, otherwise Send Online says so and does nothing. Nirux checks this again after your yes. For repository tasks, commit or unstage staged changes before sending.
 
 The server takes an archive of at most 24 MB (32 MiB in base64), and Cloudflare at most 100 MB in one request (Free and Pro plans): Nirux keeps the whole request under 90 MB. Past either limit, Send Online refuses before anything leaves your Mac and says the size and the limit. A repository too large for the server can go through origin instead, only once you choose it in a second question that names the destination and what is pushed: the commits not on origin yet, plus every change git doesn't ignore as one more commit, on a hidden branch `nirux/online/<task>`. Anyone who can read that repository can read this branch, workflows that run on any push start for it, and the server needs a GitHub token for a private repository (`NIRUX_GIT_TOKEN`). Nirux deletes the branch once the task is back.
 
