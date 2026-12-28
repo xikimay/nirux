@@ -212,7 +212,8 @@ extension NiruxCloudClient {
     }
 
     public func finishDirect(_ receipt: NiruxCloud.DirectReceipt, in task: String, line: UUID) async throws {
-        let request = ["type": "finish", "id": receipt.id.uuidString, "state": receipt.state.rawValue, "line": line.uuidString]
+        var request = ["type": "finish", "id": receipt.id.uuidString, "state": receipt.state.rawValue, "line": line.uuidString]
+        request["reason"] = receipt.reason?.rawValue
         let reply: MailResponse = try await send("POST", "tasks/\(task)/direct/mac", body: request, timeout: 12)
         guard reply.receipt?.id == receipt.id, reply.receipt?.state == receipt.state else { throw Failure.unreadable("unexpected delivery receipt") }
     }
