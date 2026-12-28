@@ -417,8 +417,10 @@ final class AgentTalkFlowTests: XCTestCase {
             @MainActor func say(_ state: AgentProgramStatus.State, _ agent: Kept, _ message: String? = nil) {
                 agent.column?.pty?.onProgramStatus?(.init(state: state, kind: nil, message: message, agent: .agy))
             }
-            say(.idle, pine)
-            say(.idle, elm)
+            for agent in [pine, elm] {
+                try harness.tellRole(to: [agent.agentUUID], of: agent.task)
+                say(.idle, agent)
+            }
             /// Pine's question, then the turn it starts in Elm.
             @MainActor func ask(_ subject: String) throws {
                 let asked = try self.ask("Elm", subject, from: pine, harness)
@@ -432,11 +434,11 @@ final class AgentTalkFlowTests: XCTestCase {
                 say(.working, elm)
             }
             /// What comes of it, in Pine's prompt, and the turn it starts.
-            @MainActor func told(_ words: String) {
+            @MainActor func told(_ words: String) throws {
                 harness.waitUntil(words) { pine.claude.input.contains(words) && pine.column?.wakeTurn != nil }
                 XCTAssertNil(pine.task.asking)
                 say(.working, pine)
-                say(.done, pine)
+                try harness.endAgyTurn(of: XCTUnwrap(pine.column), in: pine.agentUUID)
                 XCTAssertNil(pine.task.talkTurn)
             }
             try ask("Opening hours")
@@ -446,16 +448,33 @@ final class AgentTalkFlowTests: XCTestCase {
             )
             XCTAssertEqual(wrong.text, "Only the Antigravity conversation that received the question can answer it. Nothing was sent.")
             XCTAssertFalse(try answer(hours, from: elm, harness).isError)
-            say(.done, elm)
-            told("“time”: “nine”")
+            try harness.endAgyTurn(of: XCTUnwrap(elm.column), in: elm.agentUUID)
+            try told("“time”: “nine”")
             try ask("Closing days")
-            say(.done, elm)
-            told("without answering your question about “Closing days”")
+            try harness.endAgyTurn(of: XCTUnwrap(elm.column), in: elm.agentUUID)
+            try told("without answering your question about “Closing days”")
             say(.done, elm, "again")
             try ask("Holidays")
             say(.error, elm)
             harness.waitUntil("Pine hears that the turn failed") { pine.claude.input.components(separatedBy: "“Holidays”").count == 2 }
             XCTAssertNil(elm.task.talkTurn)
+        }
+    }
+
+    /// With its hooks off, nothing proves which conversation an agy resumed
+    /// by ID shows: its answer isn't refused for that.
+    func testAnAntigravityWithItsHooksOffAnswers() throws {
+        try UIFlowHarness.run { harness in
+            let (pine, elm) = (try kept("Pine", harness), try kept("Elm", harness, agent: "agy"))
+            pine.task.mayAsk = [elm.task.id]
+            elm.column?.pty?.onProgramStatus?(.init(state: .idle, kind: nil, message: nil, agent: .agy))
+            XCTAssertFalse(try ask("Elm", "Opening hours", from: pine, harness).isError)
+            elm.task.message?.at = Date().timeIntervalSince1970 - 1
+            harness.shell.checkAgentWakes()
+            harness.waitUntil("the question in Elm’s prompt") { elm.claude.input.contains("about “Opening hours”") && elm.column?.wakeTurn != nil }
+            XCTAssertEqual(pine.task.asking?.deliveredThreadID, elm.agentUUID)
+            let answered = try answer([["name": "time", "value": "nine"]], from: elm, harness)
+            XCTAssertFalse(answered.isError, answered.text)
         }
     }
 

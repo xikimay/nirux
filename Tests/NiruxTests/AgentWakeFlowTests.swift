@@ -2259,12 +2259,11 @@ final class AgentWakeFlowTests: XCTestCase {
     private func newID() -> String { UUID().uuidString.lowercased() }
 
     /// What `kept`'s agy reports in its hooks, waiting to be read.
-    private func queueHook(_ name: AgentHookEvent.Name, _ conversation: String, from kept: Kept) throws {
+    private func queueStopHook(_ conversation: String, at time: TimeInterval, from kept: Kept) throws {
         let agy = try XCTUnwrap(kept.pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
         let event = AgentHookEvent(kind: .agy, payload: [
-            "hookEventName": name == .stop ? "Stop" : "SessionStart", "conversationId": conversation, "rootConversationId": conversation,
-            "cwd": kept.task.cwd
-        ], env: ["NIRUX_AGENT_UUID": kept.agentUUID], now: Date().timeIntervalSince1970, emitterProcess: agy)
+            "hookEventName": "Stop", "conversationId": conversation, "rootConversationId": conversation, "cwd": kept.task.cwd
+        ], env: ["NIRUX_AGENT_UUID": kept.agentUUID], now: time, emitterProcess: agy)
         XCTAssertNil(QueueFile.append(try JSONEncoder().encode(XCTUnwrap(event)) + Data("\n".utf8), to: AgentHookCenter.eventsURL))
     }
 
@@ -2296,13 +2295,13 @@ final class AgentWakeFlowTests: XCTestCase {
             kept.pty.sendRaw("half a prompt")
             say(.working, in: kept.pty)
             kept.pty.sendRaw("half a prompt")
-            say(.done, in: kept.pty)
+            try harness.endAgyTurn(of: XCTUnwrap(kept.column), in: id)
             waits("over a draft")
             XCTAssertEqual(try row(of: kept.task, in: shell).rowSummary.status.text, "Wake waits · prompt busy")
 
             kept.pty.sendRaw("\r")
             say(.working, in: kept.pty)
-            say(.done, in: kept.pty)
+            try harness.endAgyTurn(of: XCTUnwrap(kept.column), in: id)
             harness.waitUntil("the wake in its prompt") { kept.claude.input.contains("You asked to wake for: renewal.") }
             XCTAssertNil(kept.task.wake)
             harness.waitUntil("the turn it starts is the wake's") { kept.column?.wakeTurn != nil }
@@ -2319,8 +2318,8 @@ final class AgentWakeFlowTests: XCTestCase {
     }
 
     /// After /new or /resume, its wake waits for the conversation that noted
-    /// it, even when the terminal says the turn is over before Nirux reads the
-    /// hook that names it.
+    /// it. A turn's end no hook named yet, or ever (a `!command`), doesn't
+    /// tell which one is on screen: the wake waits for that too.
     func testAnAntigravityWakeWaitsForTheConversationThatNotedIt() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -2330,26 +2329,33 @@ final class AgentWakeFlowTests: XCTestCase {
             addTeardownBlock { @MainActor in (AgentHookCenter.shared.resolver, AgentHookCenter.shared.onEventsApplied) = (nil, nil) }
             var wake = AgentWake(at: Date().timeIntervalSince1970 - 1, reason: "renewal", agentUUID: kept.agentUUID, cli: .agy)
             wake.callerThread = .session(id)
-            /// The user takes `conversation` up, and a turn runs in it.
-            @MainActor func resume(_ conversation: String) throws {
+            @MainActor func waits(_ why: String) {
+                XCTAssertEqual(kept.task.wake, wake)
+                XCTAssertEqual(shell.wakeState(wake, of: kept.task, now: Date().timeIntervalSince1970, snapshot: ProcessSnapshot()), .blocked(why: why))
+                XCTAssertFalse(kept.claude.input.contains("[Nirux]"))
+            }
+            /// The user takes `conversation` up, and a turn runs in it; `late`: its hook is written after its terminal says so.
+            @MainActor func resume(_ conversation: String, late: Bool = false) throws {
                 kept.pty.sendRaw("/resume\r")
                 kept.task.wake = wake
                 shell.checkAgentWakes()
                 XCTAssertEqual(kept.task.wake, wake, "no turn ran since /resume")
                 kept.pty.sendRaw("Go on\r")
                 say(.working, in: kept.pty)
-                try queueHook(.stop, conversation, from: kept)
+                let stopped = Date().timeIntervalSince1970
+                if !late { try queueStopHook(conversation, at: stopped, from: kept) }
                 say(.done, in: kept.pty)
                 shell.checkAgentWakes()
+                guard late else { return }
+                waits("send Antigravity a message, so Nirux sees which conversation it shows")
+                try queueStopHook(conversation, at: stopped, from: kept)
+                shell.checkAgentWakes()
             }
-            try resume(other)
-            XCTAssertEqual(kept.task.wake, wake)
-            XCTAssertEqual(
-                shell.wakeState(wake, of: kept.task, now: Date().timeIntervalSince1970, snapshot: ProcessSnapshot()),
-                .blocked(why: "resume the Antigravity conversation that requested this wake")
-            )
-            XCTAssertFalse(kept.claude.input.contains("[Nirux]"))
-            try resume(id)
+            for late in [true, false] {
+                try resume(other, late: late)
+                waits("resume the Antigravity conversation that requested this wake")
+            }
+            try resume(id, late: true)
             harness.waitUntil("the wake in its prompt") { kept.claude.input.contains("You asked to wake for: renewal.") }
         }
     }
@@ -2430,12 +2436,12 @@ final class AgentWakeFlowTests: XCTestCase {
         waitForShell()
         let agy = AgentStandIn()
         addTeardownBlock { agy.remove() }
-        agy.launch(in: column, as: .agy, arguments: ["--conversation", conversation])
+        // Not a launch Nirux follows: one that ends this soon "didn't start".
+        column.runAsShellCommand("(" + agy.command(named: "agy", arguments: ["--conversation", conversation]) + ")", waitingFor: .allDescendants)
         harness.waitUntil("its Antigravity") { pty.runningAgent(snapshot: harness.shownReading()) == .agy }
-        let snapshot = ProcessSnapshot(), front = try XCTUnwrap(pty.foregroundProcess(snapshot: snapshot))
+        let front = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot()))
         say(.working, in: pty)
-        say(.done, in: pty)
-        XCTAssertTrue(column.captureAgySession(sessionID: conversation, rootSessionID: conversation, emitterProcess: front.instance, snapshot: snapshot))
+        try harness.endAgyTurn(of: column, in: conversation)
         XCTAssertEqual(kill(front.instance.pid, SIGTERM), 0)
         waitForShell()
         return (task, column)
@@ -2459,6 +2465,25 @@ final class AgentWakeFlowTests: XCTestCase {
             harness.recordSession("later", of: task)
             XCTAssertEqual(shell.lastCLI(of: column, in: task), .claude)
             XCTAssertNil(shell.persistedColumn(column, in: task, snapshot: ProcessSnapshot()).agySessionID)
+        }
+    }
+
+    /// With its hooks off Nirux saved no conversation: agy goes on in its
+    /// folder's last one, as Resume does.
+    func testAPausedAntigravityWithItsHooksOffResumesForItsWake() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let task = try keptTask(harness, title: "Garden"), uuid = UUID().uuidString, now = Date().timeIntervalSince1970
+            // Selected in its place: nothing resumes the paused one on sight.
+            _ = try keptTask(harness)
+            task.addColumn(
+                deferredAgent: DeferredAgentLaunch(launch: .agy(resume: .picker, mode: .auto), title: nil, lastStatus: .idle),
+                agentUUID: uuid, cwd: task.cwd
+            )
+            shell.usageMonitor = Self.monitor(harness)
+            task.wake = AgentWake(at: now - 1, reason: "renewal", agentUUID: uuid, cli: .agy)
+            shell.checkAgentWakes(now: now)
+            harness.waitUntil("its conversation resumed") { harness.restoredAgentLaunches.contains { $0.contains("--continue") } }
         }
     }
 

@@ -34,11 +34,7 @@ extension UIFlowHarness {
         _ name: String, _ arguments: [String: Any], from workspace: WorkspaceState, agentUUID: String, thread: String, by agent: CodingAgent = .codex
     ) throws -> (text: String, isError: Bool) {
         let store = URL(fileURLWithPath: root).appendingPathComponent("mcp"), subagent = UUID().uuidString
-        if agent == .agy {
-            shell.saveState()
-            let told = AgyRoleHook.folder(ofTask: workspace.id, stateDirectory: Persistence.stateDirectory)
-            for conversation in [thread, subagent] { try Data().write(to: told.appendingPathComponent(conversation)) }
-        }
+        if agent == .agy { try tellRole(to: [thread, subagent], of: workspace) }
         let context = NiruxMCPServer.Context(workingDirectory: workspace.cwd, environment: [
             "NIRUX_WORKSPACE_ID": workspace.id, "NIRUX_AGENT_UUID": agentUUID, "NIRUX_LAUNCH_ID": "test"
         ], stateDirectory: store, claudeProjects: store)
@@ -66,6 +62,23 @@ extension UIFlowHarness {
         let result = try XCTUnwrap(json["result"] as? [String: Any])
         let content = try XCTUnwrap(result["content"] as? [[String: String]])
         return (try XCTUnwrap(content.first?["text"]), try XCTUnwrap(result["isError"] as? Bool))
+    }
+
+    /// What agy's hook leaves once it told `conversations` of the kept `task` their role.
+    func tellRole(to conversations: [String], of task: WorkspaceState) throws {
+        shell.saveState()
+        let told = AgyRoleHook.folder(ofTask: task.id, stateDirectory: Persistence.stateDirectory)
+        for conversation in conversations { try Data().write(to: told.appendingPathComponent(conversation)) }
+    }
+
+    /// The end of a turn as agy tells it: its Stop hook, then its terminal's word.
+    func endAgyTurn(of column: ColumnState, in conversation: String) throws {
+        let snapshot = ProcessSnapshot(), pty = try XCTUnwrap(column.pty)
+        _ = column.captureAgySession(
+            sessionID: conversation, rootSessionID: conversation, at: Date().timeIntervalSince1970, eventName: .stop,
+            emitterProcess: try XCTUnwrap(pty.foregroundProcess(snapshot: snapshot)).instance, snapshot: snapshot
+        )
+        pty.onProgramStatus?(.init(state: .done, kind: nil, message: nil, agent: .agy))
     }
 
     func recordCodexThread(_ id: String, of workspace: WorkspaceState, in column: ColumnState) {

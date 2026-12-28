@@ -123,7 +123,7 @@ extension NiruxShellView {
                 return answer("Only the Codex thread that received the question can answer it. Nothing was sent.", true)
             }
         }
-        if cli == .agy, let received = asker.asking?.deliveredThreadID, thread.map({ AgentWake.CallerThread.session($0).matches(received) }) != true {
+        if cli == .agy, let received = asker.asking?.deliveredThreadID, let thread, !AgentWake.CallerThread.session(thread).matches(received) {
             return answer("Only the Antigravity conversation that received the question can answer it. Nothing was sent.", true)
         }
         switch AgentQuestion.fields(arguments["fields"], required: true) {

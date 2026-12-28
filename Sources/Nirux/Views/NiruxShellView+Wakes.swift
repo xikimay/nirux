@@ -77,7 +77,8 @@ extension NiruxShellView {
     func wake(_ task: WorkspaceState, now: TimeInterval, snapshot: ProcessSnapshot, userWakesOnly: Bool = false) -> AgentWake.Step? {
         guard !task.isTypingMessage else { return nil }
         let due = task.dueWakes(now: now).filter { !userWakesOnly || $0.byUser }
-        // Why: after /resume, only the hook of the turn that just ended names agy's conversation.
+        // Why: after /resume, only a turn's Stop hook names agy's conversation. agy waits for that hook (30 s at most)
+        // before it says the turn is over (1.6.4); a turn with none is `endedUnnamedTurn`.
         if due.contains(where: { $0.cli == .agy }), !hooksReadBeforeTyping() { return nil }
         var waiting: AgentWake.Step?
         for wake in due {
@@ -112,7 +113,9 @@ extension NiruxShellView {
         case .resume:
             let live = Self.liveSessionIDs(in: workspaces)
             if wake.cli != .claude {
-                guard let launch = target.column.deferredAgent?.launch, launch.sessionID != nil, launch.openingElsewhere(live) == launch,
+                // With its hooks off, agy goes on in its folder's last conversation, as Resume does.
+                guard let launch = target.column.deferredAgent?.launch, launch.sessionID != nil || wake.cli == .agy && wake.callerThread == nil,
+                      launch.openingElsewhere(live) == launch,
                       !needsCodexModeConfirmation(target.column, in: task) else { return .wait }
             }
             guard resumeDeferredAgent(target.column, in: task, liveSessions: live) else { return .wait }
@@ -254,6 +257,9 @@ extension NiruxShellView {
             if let front = column.pty?.foregroundProcess(snapshot: snapshot), wake.opens(front.arguments, timeZone: .current) { return nil }
             if column.runningOrDeferredAgent(snapshot: snapshot) == .agy,
                wake.callerThread?.matches(column.wakeThread(snapshot: snapshot)) != true {
+                if let front = column.pty?.foregroundProcess(snapshot: snapshot), column.endedUnnamedTurn(front.instance) {
+                    return "send Antigravity a message, so Nirux sees which conversation it shows"
+                }
                 return "resume the Antigravity conversation that requested this wake"
             }
         case nil:
@@ -677,7 +683,7 @@ private extension ColumnState {
         guard let front = pty?.foregroundProcess(snapshot: snapshot) else { return nil }
         switch front.interactiveAgent {
         case .codex: return provenCodexSessionID(of: front)
-        case .agy: return boundAgySessionID(of: front.instance) ?? AgyLaunch.resumedConversation(in: front.arguments)
+        case .agy: return endedUnnamedTurn(front.instance) ? nil : boundAgySessionID(of: front.instance) ?? AgyLaunch.resumedConversation(in: front.arguments)
         default: return nil
         }
     }

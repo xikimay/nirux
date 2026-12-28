@@ -794,6 +794,13 @@ final class ColumnState {
         agySessionTracker.boundSessionID(for: process)
     }
 
+    /// Whether `agy`'s last turn ended with no hook naming its conversation,
+    /// as a `!command` does (1.6.4): a `/resume` before it went unseen.
+    func endedUnnamedTurn(_ agy: ProcessInstance) -> Bool {
+        guard let turn = pty?.agyTurn, turn.process == agy, turn.ended != nil else { return false }
+        return agySessionTracker.namedAt.map { $0 < turn.startedAt } ?? true
+    }
+
     /// The last conversation of an `agy` here, gone or not.
     var lastAgyConversation: String? { agySessionTracker.lastSessionID ?? restoredAgy?.conversation }
     var lastAgyAt: TimeInterval? { pty?.agyTurn?.saidAt ?? restoredAgy?.at }
