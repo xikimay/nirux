@@ -6,14 +6,38 @@ import Foundation
 extension HistorySearch {
     /// A conversation the search may read.
     struct Transcript: Equatable, Sendable {
-        let path: String
+        /// Nil once Claude deleted it: `archive` holds its copy.
+        let path: String?
         /// Claude's session id: the file's name.
         let sessionID: String
         let modified: Date
         /// Where the session started, as its first lines say.
-        let cwd: String?
+        var cwd: String?
         /// The space's session ledger's record of it, when it has one.
         let record: AgentSessionRecord?
+        /// Where Nirux keeps the conversation, when it does.
+        var archive: ConversationArchive?
+
+        /// Its messages: those kept, with what was written since; read from
+        /// the transcript, or else its copy, when they aren't kept. Nil when
+        /// none can be read.
+        func messages(
+            budget: inout TranscriptSearch.Budget, maxBytes: Int = TranscriptSearch.maxBytesPerTranscript
+        ) -> ConversationMessages.Reading? {
+            let kept = archive?.messagesURL(sessionID: sessionID).flatMap(ConversationMessages.kept)
+            if let path, let reading = ConversationMessages.read(transcriptAt: path, after: kept, budget: &budget, maxBytes: maxBytes) {
+                return reading
+            }
+            guard let archive, let copied = archive.copyModified(sessionID: sessionID) else { return nil }
+            if let kept, kept.mark.modified >= ConversationMessages.Mark(copyModified: copied).modified {
+                return ConversationMessages.Reading(messages: kept.messages)
+            }
+            let allowed = budget
+            if let messages = archive.read(sessionID: sessionID, into: ConversationMessages(), isCancelled: { allowed.isSpent }) {
+                return ConversationMessages.Reading(messages: messages)
+            }
+            return allowed.isSpent ? ConversationMessages.Reading(isCut: true) : nil
+        }
     }
 
     /// The project's conversations: those Claude filed for a folder of the
@@ -37,6 +61,10 @@ extension HistorySearch {
     /// names the repository's sessions. It never adds repositories: a
     /// workspace moved to another space leaves lines behind in the old
     /// file until a rewrite.
+    ///
+    /// A conversation Claude deleted counts by the same rules, from the copy
+    /// Nirux keeps: those in the space's own folder were its ledger's
+    /// sessions, even once the ledger forgot them (`maxRecordsPerSpace`).
     struct Scope: Equatable, Sendable {
         /// Checkouts: the main one and the worktrees.
         var roots: [String] = []
@@ -46,6 +74,9 @@ extension HistorySearch {
         var records: [AgentSessionRecord] = []
         /// The ledger's sessions count whatever their folder.
         var includesLedgerSessions = false
+        /// The conversations the space keeps, and those the others do.
+        var archive: ConversationArchive?
+        var otherArchives: [ConversationArchive] = []
         /// The home folder: a checkout there, or above, holds every project.
         var home = HistorySearch.standardized(FileManager.default.homeDirectoryForCurrentUser.path)
 
@@ -82,7 +113,8 @@ extension HistorySearch {
         }
     }
 
-    static let maxTranscripts = 1_000
+    /// A guard, past a year of conversations: the budget is the real bound.
+    static let maxTranscripts = 10_000
     /// Of a transcript's start, read to find its `cwd`.
     static let maxHeadBytes = 4 * 1024 * 1024
 
@@ -95,7 +127,10 @@ extension HistorySearch {
         if let spaceID {
             scope.records = ledgerRecords(spaceID: spaceID, stateDirectory: stateDirectory)
             scope.includesLedgerSessions = spaceID != WorkspaceProfile.defaultID
+            scope.archive = SpaceConversations.archive(spaceID: spaceID, stateDirectory: stateDirectory)
         }
+        scope.otherArchives = SpaceConversations.spaceIDs(stateDirectory: stateDirectory).filter { $0 != spaceID }
+            .compactMap { SpaceConversations.archive(spaceID: $0, stateDirectory: stateDirectory) }
         let worktrees = worktreePaths(in: workingDirectory, gitPath: gitPath)
         scope.roots = unique(worktrees.filter { $0.hasPrefix("/") }.map(standardized))
         // git lists the main worktree first.
@@ -144,20 +179,22 @@ extension HistorySearch {
         return AgentSessionLedger.parse(data).records.values.filter { $0.agent == .claude }
     }
 
-    /// The project's transcripts, the most recently written first, at most
-    /// `limit`. The heads read to find each one's `cwd` count against
-    /// `budget`.
+    /// The project's conversations, the most recently written first, at most
+    /// `limit`: Claude's transcripts, then the copies of those it deleted.
+    /// The heads read to find each one's `cwd` count against `budget`.
     static func transcripts(
         in scope: Scope, claudeProjects: URL, budget: inout TranscriptSearch.Budget, limit: Int = maxTranscripts
     ) -> [Transcript] {
         let records = Dictionary(scope.records.map { ($0.sessionID, $0) }) { first, _ in first }
+        let kept = keptConversations(in: scope)
         var bySession: [String: Transcript] = [:]
         if scope.includesLedgerSessions {
             for record in scope.records {
                 guard let path = record.transcriptPath, path.hasSuffix(".jsonl"),
                       let modified = regularFileModified(path) else { continue }
                 bySession[record.sessionID] = Transcript(
-                    path: path, sessionID: record.sessionID, modified: modified, cwd: record.cwd, record: record
+                    path: path, sessionID: record.sessionID, modified: modified, cwd: record.cwd, record: record,
+                    archive: kept[record.sessionID]?.archive
                 )
             }
         }
@@ -182,11 +219,40 @@ extension HistorySearch {
             else { continue }
             bySession[candidate.sessionID] = Transcript(
                 path: candidate.path, sessionID: candidate.sessionID, modified: candidate.modified, cwd: start.cwd,
-                record: records[candidate.sessionID]
+                record: records[candidate.sessionID], archive: kept[candidate.sessionID]?.archive
             )
         }
-        let sorted = bySession.values.sorted { $0.modified != $1.modified ? $0.modified > $1.modified : $0.path < $1.path }
+        for (sessionID, copy) in kept where bySession[sessionID] == nil {
+            guard let modified = copy.modified else { continue }
+            let record = records[sessionID]
+            var transcript = Transcript(
+                path: nil, sessionID: sessionID, modified: modified, cwd: record?.cwd, record: record, archive: copy.archive
+            )
+            let isSpaces = scope.includesLedgerSessions && copy.archive == scope.archive
+            if !isSpaces || transcript.cwd == nil {
+                let start = transcript.messages(budget: &budget)?.messages.start
+                guard isSpaces || start.map({ scope.contains($0.cwd, branch: $0.branch) }) == true else { continue }
+                transcript.cwd = start?.cwd
+            }
+            bySession[sessionID] = transcript
+        }
+        let sorted = bySession.values.sorted {
+            $0.modified != $1.modified ? $0.modified > $1.modified : ($0.path ?? $0.sessionID) < ($1.path ?? $1.sessionID)
+        }
         return Array(sorted.prefix(limit))
+    }
+
+    /// Where each conversation is kept, and the last write its copy
+    /// carries: the latest copy, when a session that moved has two.
+    private static func keptConversations(in scope: Scope) -> [String: (archive: ConversationArchive, modified: Date?)] {
+        var kept: [String: (archive: ConversationArchive, modified: Date?)] = [:]
+        for archive in [scope.archive].compactMap({ $0 }) + scope.otherArchives {
+            for (sessionID, session) in archive.kept() {
+                if let known = kept[sessionID], known.modified ?? .distantPast >= session.copyModified ?? .distantPast { continue }
+                kept[sessionID] = (archive, session.copyModified)
+            }
+        }
+        return kept
     }
 
     /// The folder Claude files a session started in `path` under: every
@@ -211,17 +277,12 @@ extension HistorySearch {
     /// the branch that line names.
     static func sessionStart(
         ofTranscriptAt path: String, budget: inout TranscriptSearch.Budget
-    ) -> (cwd: String, branch: String?)? {
-        let marker = Array("\"cwd\":\"".utf8)
-        var found: (cwd: String, branch: String?)?
+    ) -> ConversationMessages.Start? {
+        var found: ConversationMessages.Start?
         _ = TranscriptSearch.readLines(
             transcriptAt: path, budget: &budget, isCancelled: { found != nil }, maxBytes: maxHeadBytes,
             chunkSize: 64 * 1024, fromStart: true,
-            line: { bytes in
-                guard found == nil, bytes.containsBytes(marker), let object = TranscriptSearch.object(bytes),
-                      let cwd = object["cwd"] as? String, cwd.hasPrefix("/") else { return }
-                found = (cwd, object["gitBranch"] as? String)
-            }
+            line: { if found == nil { found = ConversationMessages.start(in: $0) } }
         )
         return found
     }

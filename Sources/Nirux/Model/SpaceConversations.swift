@@ -37,14 +37,20 @@ enum SpaceConversations {
         return days.filter { $0 < claudeDefaultDays }.map { $0 * 86_400 }.min() ?? ConversationArchive.defaultRetention
     }
 
+    /// The spaces with a folder.
+    static func spaceIDs(stateDirectory: URL) -> [String] {
+        let projects = stateDirectory.appendingPathComponent("projects", isDirectory: true)
+        return ((try? FileManager.default.contentsOfDirectory(atPath: projects.path)) ?? []).sorted()
+    }
+
     /// One pass over every space: the prompted Claude sessions of its ledger
-    /// are copied once quiet, and old copies go. A session in two spaces'
+    /// are copied once quiet, old copies go, and the messages the history
+    /// search reads are brought up to date (`ConversationMessages`). A session in two spaces'
     /// files (it moved with its workspace) is kept where it was last active
     /// with a transcript known, and only there. A space whose "Keep
     /// conversations" is off gets no copy; its old ones still expire.
     static func keep(stateDirectory: URL, retention: TimeInterval, now: Date) -> [String: ConversationArchive.Pass] {
-        let projects = stateDirectory.appendingPathComponent("projects", isDirectory: true)
-        let spaceIDs = ((try? FileManager.default.contentsOfDirectory(atPath: projects.path)) ?? []).sorted()
+        let spaceIDs = spaceIDs(stateDirectory: stateDirectory)
         var listed: [String: [AgentSessionRecord]] = [:]
         var latest: [String: (spaceID: String, record: AgentSessionRecord)] = [:]
         for spaceID in spaceIDs {
@@ -63,7 +69,9 @@ enum SpaceConversations {
             let transcripts = latest.values.filter { keeps && $0.spaceID == spaceID }.compactMap { entry in
                 entry.record.transcriptPath.map { ConversationArchive.Transcript(sessionID: entry.record.sessionID, path: $0) }
             }
-            passes[spaceID] = archive.update(transcripts, now: now)
+            var pass = archive.update(transcripts, now: now)
+            pass.messages = ConversationMessages.update(archive, live: pass.live)
+            passes[spaceID] = pass
         }
         // A moved session's former copy goes once the space it is kept in has one.
         for spaceID in spaceIDs {

@@ -25,7 +25,10 @@ extension NiruxShellView {
         changeSpaceDefaults(spaceID: spaceID) { $0.keepsConversations = on ? nil : false }
         refreshSpaceSettingsGeneral()
         guard !on, let archive = SpaceConversations.archive(spaceID: spaceID, stateDirectory: Persistence.stateDirectory) else { return }
-        Self.onArchiveQueue({ archive.usage() }) { [weak self] usage in
+        Self.onArchiveQueue({
+            archive.deleteMessagesWithoutCopy()
+            return archive.usage()
+        }, done: { [weak self] usage in
             guard let self else { return }
             self.showConversations(usage, spaceID: spaceID)
             guard usage.copies > 0, let settings = self.spaceSettings, settings.spaceID == spaceID else { return }
@@ -42,7 +45,7 @@ extension NiruxShellView {
                     return archive.usage()
                 }, done: { [weak self] usage in self?.showConversations(usage, spaceID: spaceID) })
             }
-        }
+        })
     }
 
     /// What the copies of the space in Space Settings take, read off the
@@ -74,10 +77,11 @@ extension NiruxShellView {
         conversationArchiveQueue.async {
             let retention = SpaceConversations.retention(home: NSHomeDirectory(), environment: ProcessInfo.processInfo.environment)
             for (spaceID, pass) in SpaceConversations.keep(stateDirectory: stateDirectory, retention: retention, now: Date())
-            where !pass.copied.isEmpty || !pass.failed.isEmpty || pass.deleted > 0 {
-                conversationArchiveLog.notice(
-                    "\(spaceID, privacy: .public): copied \(pass.copied.count), failed \(pass.failed, privacy: .public), deleted \(pass.deleted)"
-                )
+            where !pass.copied.isEmpty || !pass.failed.isEmpty || pass.deleted > 0 || pass.messages > 0 {
+                conversationArchiveLog.notice("""
+                    \(spaceID, privacy: .public): copied \(pass.copied.count), failed \(pass.failed, privacy: .public), \
+                    deleted \(pass.deleted), messages of \(pass.messages)
+                    """)
             }
         }
     }

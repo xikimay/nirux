@@ -15,11 +15,16 @@ import Foundation
 /// again whenever it changed since. A copy carries its transcript's
 /// modification time and is deleted `retention` after it. Folder 0700,
 /// files 0600; nothing leaves the Mac.
-public struct ConversationArchive: Sendable {
+///
+/// Beside the copies, the app keeps each conversation's messages for the
+/// history search (`messagesURL`), those of a live one too. They go with
+/// the copy, or with the transcript when there is no copy yet.
+public struct ConversationArchive: Equatable, Sendable {
     public static let folderName = "conversations"
     public static let quietPeriod: TimeInterval = 3600
     public static let defaultRetention: TimeInterval = 365 * 86_400
     static let fileExtension = ".jsonl.lzfse"
+    static let messagesExtension = ".messages.jsonl"
     /// Lines that aren't in the chain but say what the session was.
     static let keptTypes: Set<String> = ["summary", "custom-title", "ai-title", "agent-name", "pr-link"]
     /// A longer line (an image, a huge tool result) is left out, and with it
@@ -49,6 +54,10 @@ public struct ConversationArchive: Sendable {
         public var copied: [String] = []
         public var failed: [String] = []
         public var deleted = 0
+        /// The transcripts within `retention`, quiet or not.
+        public var live: [Transcript] = []
+        /// Conversations whose messages the app wrote.
+        public var messages = 0
     }
 
     /// A live session's transcript can be hundreds of megabytes: a cancel
@@ -161,19 +170,53 @@ public struct ConversationArchive: Sendable {
     }
 
     /// Nil for anything but a session id, which names the file.
-    public func copyURL(sessionID: String) -> URL? {
-        UUID(uuidString: sessionID).map { folder.appendingPathComponent($0.uuidString.lowercased() + Self.fileExtension) }
+    public func copyURL(sessionID: String) -> URL? { fileURL(sessionID, Self.fileExtension) }
+
+    /// The messages of the session's conversation, which the app writes.
+    public func messagesURL(sessionID: String) -> URL? { fileURL(sessionID, Self.messagesExtension) }
+
+    private func fileURL(_ sessionID: String, _ suffix: String) -> URL? {
+        UUID(uuidString: sessionID).map { folder.appendingPathComponent($0.uuidString.lowercased() + suffix) }
+    }
+
+    /// The last write of the transcript a session's copy holds; nil without
+    /// a copy.
+    public func copyModified(sessionID: String) -> Date? {
+        copyURL(sessionID: sessionID).flatMap { FileState(path: $0.path)?.modifiedDate }
+    }
+
+    public struct Kept: Equatable, Sendable {
+        /// Nil when only the messages are there.
+        public var copyModified: Date?
+    }
+
+    /// The sessions the folder holds a copy or the messages of.
+    public func kept() -> [String: Kept] {
+        files().reduce(into: [:]) { kept, file in
+            if let sessionID = Self.sessionID(file.name, Self.fileExtension) {
+                kept[sessionID] = Kept(copyModified: FileState(file.info).modifiedDate)
+            } else if let sessionID = Self.sessionID(file.name, Self.messagesExtension) {
+                kept[sessionID] = kept[sessionID] ?? Kept()
+            }
+        }
+    }
+
+    private static func sessionID(_ name: String, _ suffix: String) -> String? {
+        name.hasSuffix(suffix) ? UUID(uuidString: String(name.dropLast(suffix.count)))?.uuidString.lowercased() : nil
     }
 
     /// Copies each quiet transcript whose copy is missing or older, then
-    /// deletes the copies past `retention`.
+    /// deletes the copies past `retention`, and the messages left with
+    /// neither a copy nor one of `transcripts`.
     public func update(_ transcripts: [Transcript], now: Date) -> Pass {
         var pass = Pass()
         for transcript in transcripts {
             guard let url = copyURL(sessionID: transcript.sessionID),
                   let source = FileState(path: transcript.path),
-                  now.timeIntervalSince(source.modifiedDate) >= Self.quietPeriod,
-                  now.timeIntervalSince(source.modifiedDate) < retention,
+                  now.timeIntervalSince(source.modifiedDate) < retention
+            else { continue }
+            pass.live.append(transcript)
+            guard now.timeIntervalSince(source.modifiedDate) >= Self.quietPeriod,
                   FileState(path: url.path)?.modified.seconds != source.modified.seconds
             else { continue }
             do {
@@ -187,25 +230,37 @@ public struct ConversationArchive: Sendable {
             }
         }
         pass.deleted = deleteExpired(now: now)
+        deleteMessagesWithoutCopy(except: pass.live.map(\.sessionID))
         return pass
     }
 
-    /// The copies of sessions now kept in another space. Returns how many
-    /// were deleted.
+    /// The copies of sessions now kept in another space, with their
+    /// messages. Returns how many copies were deleted.
     public func delete(sessionIDs: [String]) -> Int {
-        sessionIDs.compactMap(copyURL(sessionID:)).filter { unlink($0.path) == 0 }.count
+        for url in sessionIDs.compactMap(messagesURL(sessionID:)) { unlink(url.path) }
+        return sessionIDs.compactMap(copyURL(sessionID:)).filter { unlink($0.path) == 0 }.count
     }
 
-    /// The copies and what they take on disk.
+    /// The messages of sessions without a copy, but for `sessionIDs`.
+    public func deleteMessagesWithoutCopy(except sessionIDs: [String] = []) {
+        let spared = Set(sessionIDs.map { $0.lowercased() })
+        for (sessionID, session) in kept() where session.copyModified == nil && !spared.contains(sessionID) {
+            _ = messagesURL(sessionID: sessionID).map { unlink($0.path) }
+        }
+    }
+
+    /// The copies, and what they and the messages take on disk.
     public func usage() -> Usage {
-        files().filter { $0.name.hasSuffix(Self.fileExtension) }.reduce(into: Usage()) { usage, file in
-            usage.copies += 1
+        files().reduce(into: Usage()) { usage, file in
+            let isCopy = file.name.hasSuffix(Self.fileExtension)
+            guard isCopy || file.name.hasSuffix(Self.messagesExtension) else { return }
+            usage.copies += isCopy ? 1 : 0
             usage.bytes += Int64(file.info.st_size)
         }
     }
 
-    /// Every copy, what a copy cut short left, then the folder once empty.
-    /// Returns how many copies were deleted.
+    /// Every copy with its messages, what a write cut short left, then the
+    /// folder once empty. Returns how many copies were deleted.
     public func deleteAll() -> Int {
         let deleted = files().filter { file in
             unlink(folder.appendingPathComponent(file.name).path) == 0 && file.name.hasSuffix(Self.fileExtension)

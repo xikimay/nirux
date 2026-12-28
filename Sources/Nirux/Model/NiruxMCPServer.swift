@@ -479,7 +479,8 @@ enum HistorySearchTool {
                 message; case and accents are ignored; "double quotes" make a phrase one term. The \
                 conversations may be in another language than yours: use their words. Returns dated \
                 excerpts, newest first, with the branch and session. A branch name or a PR number finds the \
-                conversations about it. Worth a search before building on earlier work, when the code makes a \
+                conversations about it. When no message holds every term, neighbouring messages of one conversation \
+                that do together are returned, and the answer says so. Worth a search before building on earlier work, when the code makes a \
                 choice it doesn't explain, and when the user asks why something was decided or dropped: the \
                 code may keep no trace of it.
                 """,
@@ -541,7 +542,7 @@ enum HistorySearchTool {
                     at: Date().timeIntervalSince1970, session: context.sessionID,
                     agent: context.nonEmpty("NIRUX_AGENT_UUID"), workspace: context.nonEmpty("NIRUX_WORKSPACE_ID"),
                     query: text, before: before.map(HistorySearch.isoTimestamp), limit: query.limit,
-                    found: outcome.total, shown: outcome.hits.count, searched: outcome.searched, isCut: outcome.isCut,
+                    found: outcome.isPassages ? 0 : outcome.total, shown: outcome.hits.count, searched: outcome.searched, isCut: outcome.isCut,
                     milliseconds: Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
                 ),
                 spaceID: spaceID, stateDirectory: context.stateDirectory
@@ -577,7 +578,8 @@ enum HistorySearchUsage {
         var query: String
         var before: String?
         var limit: Int
-        /// Matching messages; those shown.
+        /// Matching messages; those shown. None found and some shown:
+        /// neighbouring messages that hold the terms together.
         var found: Int
         var shown: Int
         /// Conversations read.
