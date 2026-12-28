@@ -696,8 +696,8 @@ so a line can still be traced to the words that came with it a year later
   when Claude deleted the transcript. The messages go with the copy (expiry,
   **Remove**, a move to another space), and at the next pass when there is
   neither a copy nor a transcript Nirux still keeps. On a heavy Mac
-  (2026-12-28: 11 GB of transcripts, 272 copies) the first pass took 7
-  seconds (6.5 of CPU) and wrote 15 MB; with little new, 0.05 second.
+  (2026-12-28: 11 GB of transcripts, 272 copies) the first pass took 8
+  seconds (6 of CPU) and wrote 15 MB; with little new, 0.05 second.
 - **When:** a pass at launch, then hourly, on a utility queue. It reads each
   space's ledger file and takes the prompted Claude sessions with a
   transcript. A session in two spaces' files (it moved with its workspace) is
@@ -1101,8 +1101,8 @@ Validated by the user on 2026-10-05.
   transcript (at most its last 64 MB), or the copy once Claude deleted it: so
   with "Keep conversations" off, and until the first pass has run. Five
   seconds bound it all, and the answer says when they ran out. On a space of
-  251 conversations (7 GB of transcripts, 13 MB of messages) a search takes
-  0.11 second.
+  260 conversations (7 GB of transcripts, 13 MB of messages) a search takes
+  about 0.15 second.
 - **Files, not an index:** a full-text index (SQLite's FTS5) finds whole
   words, or with trigrams nothing under three characters, where `gel` finds
   "gelé" today. Read in order, a space's messages are fast enough, with the
