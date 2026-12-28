@@ -279,7 +279,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
     /// what it is given holds. `nightly`: how the one after it ends, nil for never.
     @MainActor
     private func withAdditionBehindTheLeadsTrain(
-        nightly: String?,
+        nightly: String?, beforeIt: (NiruxShellView, ProjectBoardController) -> Void = { _, _ in },
         _ body: (NiruxShellView, ProjectBoardController, MergeQueueController, _ land: (String, () -> Bool) -> Void) throws -> Void
     ) throws {
         let landing = TrainGitHub.commit(1)
@@ -305,6 +305,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             let started = try callQueueTool(#"{"prs":[14],"cadence":"train"}"#, shell: shell)
             XCTAssertFalse(started.isError, started.text)
             waitUntil("the train's checks") { queue.engine?.train?.step == .waitingForChecks }
+            beforeIt(shell, board)
             let added = try callQueueTool(#"{"prs":[12],"cadence":"train"}"#, shell: shell)
             XCTAssertTrue(added.text.hasPrefix("acme/widgets's running queue has #12 for the train after"), added.text)
             try body(shell, board, queue) { description, isOver in
@@ -386,6 +387,20 @@ final class MergeQueueBoardFlowTests: XCTestCase {
         }
     }
 
+    /// The Board's list held the user's #16, in no queue yet: a relaunch forgets it, not that the list was theirs.
+    @MainActor
+    func testAfterACrashTheListTheUserAddedToIsStillTheirs() throws {
+        try withAdditionBehindTheLeadsTrain(nightly: nil, beforeIt: { $0.addToMergeQueue(16, board: $1, section: nil) }, { shell, _, queue, land in
+            land("the train waits for its nightly") { if case .waitingForPostMerge? = queue.engine?.train?.step { true } else { false } }
+            try relaunch(shell, lockFolder: "/locks-let-go") { relaunched, queue in
+                XCTAssertEqual(queue.selection, [12])
+                let refused = try callQueueTool(#"{"prs":[12],"cadence":"train"}"#, shell: relaunched)
+                XCTAssertTrue(refused.text.hasPrefix("The user is preparing acme/widgets's queue (#12)"), refused.text)
+                XCTAssertFalse(queue.isRunning)
+            }
+        })
+    }
+
     @MainActor
     func testStopQueueAndQuitLeavesTheLeadsListItsOwn() throws {
         try withAdditionBehindTheLeadsTrain(nightly: nil) { shell, _, queue, land in
@@ -420,27 +435,31 @@ final class MergeQueueBoardFlowTests: XCTestCase {
                 XCTAssertFalse(queue.isRunning)
                 XCTAssertFalse(isLeadsAfterARelaunch())
             }
-            @MainActor func leaveLeads(_ numbers: [Int]) {
+            let left = try XCTUnwrap(queue.saved)
+            @MainActor func leaveLeads(_ numbers: [Int]) throws {
                 queue.clearSelection()
+                MergeQueueController.waitForFiles()
+                left.save(to: try XCTUnwrap(queue.files?.state))
+                queue.reloadSaved()
                 queue.proposeSelection(numbers, repository: MQ.widgets)
                 XCTAssertTrue(queue.nextList.isLeads)
-                XCTAssertTrue(isLeadsAfterARelaunch())
+                XCTAssertTrue(isLeadsAfterARelaunch(), "what the Lead proposes since takes nothing from it")
             }
             shell.addToMergeQueue(16, board: board, section: nil)
             try refused("#12, #16")
 
-            leaveLeads([12, 16])
+            try leaveLeads([12, 16])
             shell.removeFromMergeQueue(16, board: board, section: nil)
             try refused("#12")
             queue.proposeSelection([12], repository: MQ.widgets)
             XCTAssertFalse(queue.nextList.isLeads, "the user's own list, proposed as it is")
 
-            leaveLeads([12])
+            try leaveLeads([12])
             shell.requestMergeQueueStart(board: board, section: nil)
             try XCTUnwrap(shell.mergeQueueConfirmation).dismiss()
             try refused("#12")
 
-            leaveLeads([12])
+            try leaveLeads([12])
             let started = try callQueueTool(#"{"prs":[12],"cadence":"train"}"#, shell: shell)
             XCTAssertFalse(started.isError, started.text)
             shell.stopMergeQueue(board: board, section: nil)

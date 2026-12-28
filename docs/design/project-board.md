@@ -844,10 +844,10 @@ pull request.
   order, opening the sheet or stopping the queue makes all of it the user's,
   which `queue_merge` leaves alone without `replace`. A merge, a pull request
   closed on GitHub, one the sheet leaves out, a stop nobody asked for or a
-  quit changes no owner. The saved queue names those the Lead put there
-  (`leads`), again at each change, so the list keeps its owner across a
-  relaunch. When it names none, or not all of what is proposed, the list is
-  the user's.
+  quit changes no owner. Each step of a queue saves the list with it while all
+  of it is the Lead's (`leads`), and what makes it the user's removes that at
+  once, so a relaunch proposes it as whose it was. Without `leads`, or with
+  one not in it, the list is the user's.
 - **What the sheet reads**, off the main thread, four pull requests at a time
   (each next one starts as one ends), until the sheet closes:
   `gh auth status`, `rate_limit`, whether the base needs GitHub's merge queue,

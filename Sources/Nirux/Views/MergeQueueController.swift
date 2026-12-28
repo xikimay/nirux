@@ -163,20 +163,6 @@ final class MergeQueueController {
 
     // MARK: The next Start's list
 
-    /// Every change made between two steps of a queue: saved at once, so a
-    /// relaunch knows whose the list is. A step saves its own.
-    private func changeList(_ change: (inout MergeQueue.NextList) -> Void) {
-        change(&nextList)
-        let leads = nextList.savedLeads
-        guard let files, let saved, saved.leads != leads else { return }
-        self.saved?.leads = leads
-        Self.writeOffMain {
-            guard var latest = MergeQueue.SavedQueue.load(from: files.state) else { return }
-            latest.leads = leads
-            latest.save(to: files.state)
-        }
-    }
-
     /// The list, if `repository` is this queue's: pull request numbers
     /// mean nothing in another repository.
     func selection(for repository: GitHubRepository?) -> [Int] {
@@ -188,7 +174,8 @@ final class MergeQueueController {
     func addToSelection(_ number: Int, repository: GitHubRepository, by author: MergeQueue.NextList.Author = .user) {
         guard !isRunning || takesAdditions, !runsElsewhere, repository == queueRepository, !selection.contains(number),
               number != engine?.train?.number else { return }
-        changeList { $0.add(number, by: author) }
+        nextList.add(number, by: author)
+        if author == .user { claimSelectionForUser() }
         onChange?()
     }
 
@@ -197,7 +184,7 @@ final class MergeQueueController {
     @discardableResult
     func proposeSelection(_ numbers: [Int], repository: GitHubRepository) -> Bool {
         guard !isRunning, !runsElsewhere, repository == queueRepository, !numbers.isEmpty else { return false }
-        if numbers != selection { changeList { $0.set(numbers, by: .lead) } }
+        if numbers != selection { nextList.set(numbers, by: .lead) }
         onChange?()
         return true
     }
@@ -211,9 +198,17 @@ final class MergeQueueController {
         removeSelected(byUser: true) { _ in true }
     }
 
-    /// The user opened the confirmation sheet on the list: it is theirs, whoever made it.
+    /// The user changed the list, opened the confirmation sheet on it or
+    /// stopped its queue: it is theirs, whoever made it, after a relaunch too.
     func claimSelectionForUser() {
-        changeList { $0.claimForUser() }
+        nextList.claimForUser()
+        guard let files, saved?.leads != nil else { return }
+        saved?.leads = nil
+        Self.writeOffMain {
+            guard var latest = MergeQueue.SavedQueue.load(from: files.state) else { return }
+            latest.leads = nil
+            latest.save(to: files.state)
+        }
     }
 
     /// Merged or closed on GitHub: whose the rest is doesn't change.
@@ -230,11 +225,9 @@ final class MergeQueueController {
         // A running queue's own pull requests stay: only what waits to be added leaves the list.
         let held = Set(isRunning ? engine?.entries.map(\.number) ?? [] : [])
         let count = selection.count
-        changeList { list in
-            list.remove { !held.contains($0) && shouldRemove($0) }
-            if byUser, list.numbers.count != count { list.claimForUser() }
-        }
+        nextList.remove { !held.contains($0) && shouldRemove($0) }
         guard selection.count != count else { return }
+        if byUser { claimSelectionForUser() }
         onChange?()
     }
 

@@ -68,7 +68,7 @@ extension MergeQueue {
         var inFlight: String?
         /// The engine's `waited`, for the next Start.
         var waited: [Int]?
-        /// Those of the next Start's list the Lead put there (`NextList`). Nil: the list is the user's.
+        /// The next Start's list when all of it was the Lead's (`NextList`), until the user claims it. Nil: it is the user's.
         var leads: [Int]?
         /// A train's queue as its engine held it, for a Resume.
         var memory: Engine.Memory?
