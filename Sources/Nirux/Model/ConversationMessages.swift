@@ -168,7 +168,8 @@ extension ConversationMessages {
 
     /// The messages of each conversation in `archive`, brought up to date:
     /// of a `live` transcript, from what was written since; of a copy whose
-    /// transcript is gone, once. Returns how many files were written.
+    /// transcript is gone, once. A transcript written to meanwhile waits for
+    /// the next pass. Returns how many files were written.
     static func update(_ archive: ConversationArchive, live: [ConversationArchive.Transcript]) -> Int {
         var budget = TranscriptSearch.Budget(bytes: .max, deadline: .infinity)
         var written = 0
@@ -179,9 +180,12 @@ extension ConversationMessages {
         for transcript in live {
             guard let url = archive.messagesURL(sessionID: transcript.sessionID) else { continue }
             let kept = kept(at: url)
+            let modified = HistorySearch.regularFileModified(transcript.path)
             guard let reading = read(transcriptAt: transcript.path, after: kept, budget: &budget, onlyEnded: true) else { continue }
             let fingerprint = Mark.fingerprint(ofTranscriptAt: transcript.path, before: reading.end)
             let mark = Mark(offset: reading.end, fingerprint: fingerprint, modified: reading.modified)
+            // One rewritten since it was read would pass for what was read.
+            guard modified == HistorySearch.regularFileModified(transcript.path) else { continue }
             if mark != kept?.mark { write(Kept(messages: reading.messages, mark: mark), to: url) }
         }
         let liveSessions = Set(live.map { $0.sessionID.lowercased() })

@@ -162,11 +162,11 @@ public struct ConversationArchive: Equatable, Sendable {
     }
 
     public struct Usage: Equatable, Sendable {
-        public var copies = 0
+        public var conversations = 0
         public var bytes: Int64 = 0
 
-        public init(copies: Int = 0, bytes: Int64 = 0) {
-            self.copies = copies
+        public init(conversations: Int = 0, bytes: Int64 = 0) {
+            self.conversations = conversations
             self.bytes = bytes
         }
     }
@@ -254,14 +254,11 @@ public struct ConversationArchive: Equatable, Sendable {
         }
     }
 
-    /// The copies, and what they and the messages take on disk.
+    /// The conversations kept, by a copy or by their messages, and what
+    /// both take on disk.
     public func usage() -> Usage {
-        files().reduce(into: Usage()) { usage, file in
-            let isCopy = file.name.hasSuffix(Self.fileExtension)
-            guard isCopy || file.name.hasSuffix(Self.messagesExtension) else { return }
-            usage.copies += isCopy ? 1 : 0
-            usage.bytes += Int64(file.info.st_size)
-        }
+        let kept = files().filter { $0.name.hasSuffix(Self.fileExtension) || $0.name.hasSuffix(Self.messagesExtension) }
+        return Usage(conversations: self.kept().count, bytes: kept.reduce(0) { $0 + Int64($1.info.st_size) })
     }
 
     /// Every copy with its messages, what a write cut short left, then the

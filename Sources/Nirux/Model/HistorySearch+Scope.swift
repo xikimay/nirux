@@ -12,7 +12,7 @@ extension HistorySearch {
         let sessionID: String
         let modified: Date
         /// Where the session started, as its first lines say.
-        var cwd: String?
+        let cwd: String?
         /// The space's session ledger's record of it, when it has one.
         let record: AgentSessionRecord?
         /// Where Nirux keeps the conversation, when it does.
@@ -231,29 +231,37 @@ extension HistorySearch {
                 record: records[candidate.sessionID], archive: kept[candidate.sessionID]?.archive
             )
         }
-        let deleted = kept.compactMap { sessionID, copy in
-            bySession[sessionID] == nil ? deletedTranscript(sessionID, copy, record: records[sessionID], in: scope, budget: budget) : nil
+        let copied = kept.filter { bySession[$0.key] == nil }.compactMap { sessionID, copy in
+            keptTranscript(
+                sessionID, copy, record: records[sessionID], in: scope, claudeProjects: claudeProjects, budget: budget
+            )
         }
-        let sorted = (bySession.values + deleted).sorted {
+        let sorted = (bySession.values + copied).sorted {
             $0.modified != $1.modified ? $0.modified > $1.modified : ($0.path ?? $0.sessionID) < ($1.path ?? $1.sessionID)
         }
         return Array(sorted.prefix(limit))
     }
 
-    /// A conversation left only in its copy, when it is in `scope`.
-    private static func deletedTranscript(
-        _ sessionID: String, _ copy: KeptConversation, record: AgentSessionRecord?, in scope: Scope, budget: TranscriptSearch.Budget
+    /// A conversation found by its copy alone, when it is in `scope`: Claude
+    /// deleted it, or the ledger forgot it (`maxRecordsPerSpace`).
+    private static func keptTranscript(
+        _ sessionID: String, _ copy: KeptConversation, record: AgentSessionRecord?, in scope: Scope, claudeProjects: URL,
+        budget: TranscriptSearch.Budget
     ) -> Transcript? {
-        guard let modified = copy.modified else { return nil }
-        var transcript = Transcript(
+        guard !budget.isSpent, let modified = copy.modified else { return nil }
+        let copied = Transcript(
             path: nil, sessionID: sessionID, modified: modified, cwd: record?.cwd, record: record, archive: copy.archive
         )
         let isSpaces = scope.includesLedgerSessions && (record != nil || copy.archive == scope.archive)
-        if isSpaces, transcript.cwd != nil { return transcript }
-        let start = transcript.start(budget: budget)
+        if isSpaces, copied.cwd != nil { return copied }
+        let start = copied.start(budget: budget)
         guard isSpaces || start.map({ scope.contains($0.cwd, branch: $0.branch) }) == true else { return nil }
-        transcript.cwd = start?.cwd
-        return transcript
+        let path = start.map { claudeProjects.appendingPathComponent(claudeFolderName($0.cwd)).path + "/\(sessionID).jsonl" }
+        let written = path.flatMap(regularFileModified)
+        return Transcript(
+            path: written == nil ? nil : path, sessionID: sessionID, modified: written ?? modified, cwd: start?.cwd, record: record,
+            archive: copy.archive
+        )
     }
 
     /// Where a conversation is kept, and the last write its copy carries.

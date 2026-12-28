@@ -174,6 +174,31 @@ final class HistorySearchKeptTests: XCTestCase {
         XCTAssertEqual(try found("parser"), [])
     }
 
+    func testAnOldCopyGetsNoMessagesOnceTheSwitchIsOff() throws {
+        let conversation = try conversation("The parser rounds up.")
+        keep()
+        let messages = try XCTUnwrap(archive().messagesURL(sessionID: conversation.id))
+        try FileManager.default.removeItem(at: messages)
+        try FileManager.default.removeItem(at: conversation.transcript)
+        _ = try XCTUnwrap(SpaceDefaultsStore(spaceID: "space", stateDirectory: state)).save(SpaceDefaults(keepsConversations: false)).get()
+        keep()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: messages.path))
+        XCTAssertEqual(try found("parser"), ["The parser rounds up."], "its copy is still searched")
+    }
+
+    /// Past `maxRecordsPerSpace`, a session that goes on is still Claude's.
+    func testAConversationTheLedgerForgotIsReadFromClaudesTranscript() throws {
+        let other = folder.path + "/other"
+        let conversation = try conversation("The parser rounds up.", cwd: other)
+        keep()
+        try FileManager.default.removeItem(at: XCTUnwrap(AgentSessionLedger.fileURL(spaceID: "space", stateDirectory: state)))
+        let claudes = folder.appendingPathComponent("projects/" + HistorySearch.claudeFolderName(other))
+        try FileManager.default.createDirectory(at: claudes, withIntermediateDirectories: true)
+        try conversation.append(try line("The parser rounds down now.", cwd: other))
+        try FileManager.default.moveItem(at: conversation.transcript, to: claudes.appendingPathComponent(conversation.id + ".jsonl"))
+        XCTAssertEqual(try found("parser"), ["The parser rounds down now.", "The parser rounds up."])
+    }
+
     /// A copy counts where its transcript did: by the space's ledger, or by
     /// the repository its session started in, whichever space keeps it.
     func testCopiesFollowTheScopeOfTheirTranscripts() throws {

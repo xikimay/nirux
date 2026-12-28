@@ -31,7 +31,7 @@ extension NiruxShellView {
         }, done: { [weak self] usage in
             guard let self else { return }
             self.showConversations(usage, spaceID: spaceID)
-            guard usage.copies > 0, let settings = self.spaceSettings, settings.spaceID == spaceID else { return }
+            guard usage.conversations > 0, let settings = self.spaceSettings, settings.spaceID == spaceID else { return }
             let alert = NSAlert()
             alert.messageText = "Remove the conversations Nirux kept?"
             alert.informativeText = SpaceSettingsGeneralPane.keptText(usage)

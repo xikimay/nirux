@@ -721,12 +721,12 @@ so a line can still be traced to the words that came with it a year later
   `cleanupPeriodDays`.
 - **Switch:** Space Settings › General, "Keep conversations"
   (`keepsConversations` in the space's `defaults.json`), on by default. Off,
-  the pass copies nothing for the space (its old copies still expire), the
-  messages without a copy go, and Nirux offers to remove the kept ones
+  the pass copies nothing for the space and writes no messages (its old
+  copies still expire), the messages without a copy go, and Nirux offers to remove the kept ones
   (`deleteAll`, on the pass's queue,
   after a pass under way). A `defaults.json` Nirux can't read counts as
-  off. The line under it counts the copies and their size, messages
-  included, read off the main thread when General shows. Deleting the
+  off. The line under it counts the conversations kept and their size,
+  messages included, read off the main thread when General shows. Deleting the
   folder by hand doesn't stop the
   copies: the next pass makes them again from what Claude still holds.
 - **Codex** threads aren't copied yet.

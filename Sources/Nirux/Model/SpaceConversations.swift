@@ -70,7 +70,7 @@ enum SpaceConversations {
                 entry.record.transcriptPath.map { ConversationArchive.Transcript(sessionID: entry.record.sessionID, path: $0) }
             }
             var pass = archive.update(transcripts, now: now)
-            pass.messages = ConversationMessages.update(archive, live: pass.live)
+            if keeps { pass.messages = ConversationMessages.update(archive, live: pass.live) }
             passes[spaceID] = pass
         }
         // A moved session's former copy goes once the space it is kept in has one.

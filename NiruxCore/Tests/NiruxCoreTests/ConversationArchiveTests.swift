@@ -194,7 +194,9 @@ struct ConversationArchiveTests {
         try Data("cut".utf8).write(to: leftover)
         let messages = Data("messages".utf8)
         try messages.write(to: #require(archive.messagesURL(sessionID: Self.sessionID)))
-        #expect(archive.usage() == .init(copies: 1, bytes: Int64(size + messages.count)))
+        #expect(archive.usage() == .init(conversations: 1, bytes: Int64(size + messages.count)))
+        try messages.write(to: #require(archive.messagesURL(sessionID: UUID().uuidString)))
+        #expect(archive.usage() == .init(conversations: 2, bytes: Int64(size + 2 * messages.count)), "not copied yet")
         #expect(archive.deleteAll() == 1)
         #expect(!FileManager.default.fileExists(atPath: archive.folder.path))
     }
