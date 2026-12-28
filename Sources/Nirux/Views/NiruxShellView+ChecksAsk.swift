@@ -68,13 +68,20 @@ extension NiruxShellView {
         }.map(\.id))
     }
 
+    /// Past the 3 hours, a run is read once more first: it may have ended
+    /// while the Mac slept or Nirux was closed.
+    private func isGivenUp(_ ask: ChecksAsk, of url: String, at now: TimeInterval) -> Bool {
+        guard CIFailure.run(checkURL: url) != nil else { return ask.isLate(at: now) }
+        return prFollowUpCenter.runs[url].map { !$0.isReading && ask.isLate(at: $0.triedAt) } ?? false
+    }
+
     /// Reads the runs agents wait for, each at the pace of a pull request a
     /// wait follows, however many agents wait for it.
     func refreshAskedRuns(now: TimeInterval = Date().timeIntervalSince1970) {
         let center = prFollowUpCenter
         let asked = center.file.value.runs
         center.runs = center.runs.filter { asked[$0.key] != nil }
-        for (url, asks) in asked where asks.contains(where: { !$0.isLate(at: now) }) {
+        for (url, asks) in asked where asks.contains(where: { !isGivenUp($0, of: url, at: now) }) {
             let known = center.runs[url]
             let isOnScreen = asks.contains { $0.workspaceID == activeWorkspace?.id }
             guard known?.isReading != true, let run = CIFailure.run(checkURL: url), PullRequestRefreshPolicy.isDue(
@@ -100,7 +107,7 @@ extension NiruxShellView {
     }
 
     private func awaitsChecks(_ ask: ChecksAsk, of url: String, at now: TimeInterval) -> Bool {
-        !ask.isLate(at: now) && line(for: ask, of: url) == nil
+        !isGivenUp(ask, of: url, at: now) && line(for: ask, of: url) == nil
     }
 
     private func awaited(at url: String) -> ChecksAsk.Awaited? {
@@ -151,7 +158,7 @@ extension NiruxShellView {
                 let late = CIFailure.run(checkURL: url) == nil
                     ? "Nirux hasn't seen the checks you waited for end: \(url). ci_status says where they stand."
                     : "Nirux hasn't seen the run you waited for end. ci_status with run \(url) says where it stands."
-                guard let line = read ?? (ask.isLate(at: now) ? late : nil), !isQueued, !isOverBudget(asker),
+                guard let line = read ?? (isGivenUp(ask, of: url, at: now) ? late : nil), !isQueued, !isOverBudget(asker),
                       let process = column.pty?.foregroundProcess(snapshot: snapshot) else { continue }
                 guard isAsker(ask, process, in: column) else {
                     if process.interactiveAgent != nil { end(ask, of: url, now: now) }

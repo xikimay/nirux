@@ -26,6 +26,9 @@ final class CIStatusToolTests: XCTestCase {
         var checkout: GitContext? = CIStatusToolTests.checkout(head: CIStatusToolTests.head)
         /// Commits the checkout's HEAD holds besides itself.
         var ancestors: Set<String> = []
+        var remotes = [GitHubRepository(owner: "acme", name: "widgets")]
+        /// By repository, the name GitHub gives it now.
+        var renamed: [String: String] = [:]
         /// Commits the checkout has that its HEAD doesn't hold.
         var others: Set<String> = []
         /// What the branch was last pushed as.
@@ -88,6 +91,8 @@ final class CIStatusToolTests: XCTestCase {
                 if isPullRequest {
                     let pullRequest: String? = world.pullRequests.isEmpty ? nil : world.pullRequests[min(reads, world.pullRequests.count) - 1]
                     answer = arguments[1] == "list" ? pullRequest.map { "[" + (world.forks + [$0]).joined(separator: ",") + "]" } : pullRequest
+                } else if arguments.first == "api", arguments[1].components(separatedBy: "/").count == 3 {
+                    answer = world.renamed[arguments[1]]
                 } else if arguments.first == "api" {
                     answer = world.annotations
                 } else if arguments.contains("--log-failed") {
@@ -104,8 +109,8 @@ final class CIStatusToolTests: XCTestCase {
             holds: { _, commit in
                 commit == world.checkout?.identity.head || world.ancestors.contains(commit) ? true : world.others.contains(commit) ? false : nil
             },
-            pushed: { _, _ in world.pushed }, isInSpace: { repository, _ in repository == GitHubRepository(owner: "acme", name: "widgets") },
-            sleep: { calls.sleep($0) }, now: { calls.now }
+            pushed: { _, _ in world.pushed }, remotes: { _ in world.remotes },
+            sleep: { calls.sleep($0) }, now: { calls.now }, date: { calls.now }
         )
         let context = context ?? NiruxMCPServer.Context(
             workingDirectory: "/nonexistent/repo", environment: [:], stateDirectory: URL(fileURLWithPath: "/nonexistent/state"),
@@ -370,12 +375,22 @@ final class CIStatusToolTests: XCTestCase {
         let named = call(["run": elsewhere + "/actions/runs/7"], world, calls)
         XCTAssertEqual(named.text, refusal)
         XCTAssertTrue(named.isError)
-        XCTAssertEqual(calls.gh, [])
+        XCTAssertEqual(calls.gh.map(\.first), ["api"], "only whether its remote was renamed")
         XCTAssertEqual(call(["run": 7], world).text, refusal)
 
         for arguments: [String: Any] in [["run": 0], ["run": true], ["run": 1.5], ["run": "nightly.yml"], ["run": "\(Self.repository)/pull/52"],
                                          ["run": 7, "pull_request": 52], ["run": 8]] {
             XCTAssertTrue(call(arguments, world).isError, "\(arguments)")
+        }
+    }
+
+    /// Its remote still has the old name, which GitHub redirects.
+    func testARunOfARenamedRepositoryIsRead() {
+        let renamed = "https://github.com/acme/gadgets"
+        var world = World(pullRequests: [], runViews: [7: Self.run("completed", conclusion: "success", repository: renamed, [])])
+        world.renamed = ["repos/acme/widgets": renamed + "\n"]
+        for run: Any in [7, renamed + "/actions/runs/7"] {
+            XCTAssertEqual(call(["run": run], world).text, "Run 7 at aaaaaaa: passed. No job ran.")
         }
     }
 
@@ -392,7 +407,7 @@ final class CIStatusToolTests: XCTestCase {
             }
             return folder
         }
-        let own = try repository("own", remote: "https://github.com/acme/widgets.git")
+        let own = try repository("own", remote: "https://github.example.com/acme/widgets.git")
         let sibling = try repository("sibling", remote: "git@github.com:acme/Gears.git")
         let other = try repository("other", remote: "https://github.com/acme/secrets")
         let spaces: [[String: Any]] = [("space", sibling), ("another", other)].map { id, folder in
@@ -402,9 +417,9 @@ final class CIStatusToolTests: XCTestCase {
         let context = NiruxMCPServer.Context(
             workingDirectory: own.path, environment: ["NIRUX_PROFILE_ID": "space"], stateDirectory: root, claudeProjects: root
         )
-        let held = ["widgets", "gears", "secrets"].filter { CIStatusTool.spaceHolds(GitHubRepository(owner: "acme", name: $0), context) }
-        XCTAssertEqual(held, ["widgets", "gears"])
-        XCTAssertFalse(CIStatusTool.spaceHolds(GitHubRepository(host: "github.example.com", owner: "acme", name: "widgets"), context))
+        XCTAssertEqual(Set(CIStatusTool.spaceRemotes(context)), [
+            GitHubRepository(host: "github.example.com", owner: "acme", name: "widgets"), GitHubRepository(owner: "acme", name: "gears")
+        ])
     }
 
     func testAWaitForARunIsNiruxsToo() throws {
@@ -423,6 +438,33 @@ final class CIStatusToolTests: XCTestCase {
         let refused = Calls()
         XCTAssertTrue(call(["run": 7, "wait": 45], world, refused, context: try startApp(refusing: true).context).text.contains("Still pending after 45 s"))
         XCTAssertEqual(refused.sleeps, [30, 15])
+    }
+
+    /// No runner took it a moment ago: its rerun has the same id. Read as
+    /// ended at 0, it is given 3 minutes, by Nirux or by the call.
+    func testAWaitForARunThatMayRunAgainGoesOn() throws {
+        let cancelled = World(pullRequests: [], runViews: [7: Self.run("completed", conclusion: "cancelled", [("test", "completed", "cancelled", 0)])])
+        let app = try startApp()
+        XCTAssertTrue(call(["run": 7, "wait": 45], cancelled, context: app.context).text.hasPrefix("""
+            Run 7 at aaaaaaa: cancelled. Jobs: 1 cancelled.
+            Noted.
+            No job failed once started: it may run again in the next 3 minutes.
+            """))
+        let calls = Calls()
+        XCTAssertFalse(call(["run": 7, "wait": CIStatusTool.maxWait], cancelled, calls).text.contains("may run again"))
+        XCTAssertEqual(calls.sleeps.reduce(0, +), ChecksAsk.cancelledSettle)
+    }
+
+    /// As GitHub holds a deployment, and a first contribution's run.
+    func testARunThatNeedsAnApprovalSaysNobodyWaitsForIt() throws {
+        let app = try startApp()
+        for (status, conclusion) in [("waiting", ""), ("completed", "action_required")] {
+            let world = World(pullRequests: [], runViews: [7: Self.run(status, conclusion: conclusion, [])])
+            let text = call(["run": 7, "wait": 45], world, context: app.context).text
+            XCTAssertTrue(text.hasPrefix("Run 7 at aaaaaaa: awaiting approval. No job "), text)
+            XCTAssertTrue(text.hasSuffix("\nIt needs an approval, which may take days: Nirux doesn't wait for it. Once it has one, call ci_status with wait."), text)
+        }
+        XCTAssertTrue(app.asked.withLock { $0 }.isEmpty)
     }
 
     // MARK: - A separate run that skipped every job

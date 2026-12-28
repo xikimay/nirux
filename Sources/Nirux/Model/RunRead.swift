@@ -12,6 +12,14 @@ struct RunRead: Equatable, Sendable {
     /// took it): a rerun, which keeps the run's id, often follows.
     let mayRunAgain: Bool
 
+    /// Whether an agent that waits since `askedAt` can be told by `time`:
+    /// one that may run again is given 3 minutes to.
+    func isOver(at time: TimeInterval, askedAt: TimeInterval) -> Bool {
+        let end = facts.updatedAt?.timeIntervalSince1970 ?? 0
+        return !CIStatusTool.Standing.awaited.contains(standing)
+            && (!mayRunAgain || time - max(askedAt, end) >= ChecksAsk.cancelledSettle)
+    }
+
     static func arguments(id: Int, repository: String?) -> [String] {
         ["run", "view", "\(id)"] + (repository.map { ["--repo", $0] } ?? []) + ["--json", GitHub.WorkflowRun.fields + ",jobs"]
     }
@@ -30,7 +38,8 @@ struct RunRead: Equatable, Sendable {
             check(json, url: json["url"]).map { (check: $0, hasRun: (json["steps"] as? [Any])?.isEmpty == false) }
         }
         (self.run, self.facts, self.jobs) = (run, facts, jobs.map(\.check))
-        standing = CIStatusTool.standing(of: whole)
+        // A first contribution's run, as GitHub holds it.
+        standing = whole.conclusion == "ACTION_REQUIRED" ? .waiting : CIStatusTool.standing(of: whole)
         let red = jobs.filter { $0.check.result == .failure }
         mayRunAgain = !red.contains { $0.hasRun && CIStatusTool.standing(of: $0.check) == .failed }
             && (standing == .cancelled || (standing == .failed && !red.isEmpty))

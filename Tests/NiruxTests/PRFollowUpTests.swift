@@ -140,7 +140,8 @@ final class PRFollowUpTests: XCTestCase {
         XCTAssertEqual(try line("completed", conclusion: "success", [("test", "completed", "failure", 3)]),
                        "The run you waited for ended. Run 7 at aaaaaaa: passed. Jobs: 1 failed.", "a job allowed to fail")
         XCTAssertEqual(try line("waiting", [("deploy", "waiting", "", 0)]),
-                       "The run you waited for needs an approval. Run 7 at aaaaaaa: awaiting approval. Jobs: 1 awaiting approval." + why)
+                       "The run you waited for needs an approval. Run 7 at aaaaaaa: awaiting approval. Jobs: 1 awaiting approval. "
+                           + "Once it has one, call ci_status with run https://github.com/acme/widgets/actions/runs/7 and wait.")
         let since = ChecksAsk(workspaceID: "task", agentUUID: "agent-1", sessionID: nil, head: head, shownHead: nil, askedAt: now + 601)
         XCTAssertNil(try line("completed", conclusion: "success", asked: since, [passed]), "a read from before the ask")
 

@@ -35,11 +35,13 @@ enum CIStatusTool {
         var holds: @Sendable (_ folder: String, _ commit: String) -> Bool?
         /// The commit a branch was last pushed as.
         var pushed: @Sendable (_ folder: String, _ branch: String) -> String?
-        /// Whether a remote of the agent's folder, or of a repository of its
-        /// space, names a repository.
-        var isInSpace: @Sendable (GitHubRepository, NiruxMCPServer.Context) -> Bool
+        /// The repositories the remotes of the agent's folder, and of its
+        /// space's repositories, name.
+        var remotes: @Sendable (NiruxMCPServer.Context) -> [GitHubRepository]
         var sleep: @Sendable (TimeInterval) -> Void
         var now: @Sendable () -> TimeInterval
+        /// The wall clock, which dates a run's end.
+        var date: @Sendable () -> TimeInterval
 
         static let live = Effects(
             gh: GitHub.CLI.installed, checkout: { GitDetect.context(at: $0) },
@@ -50,8 +52,9 @@ enum CIStatusTool {
                 default: nil
                 }
             },
-            pushed: { lastPush(in: $0, of: $1) }, isInSpace: { spaceHolds($0, $1) },
-            sleep: { Thread.sleep(forTimeInterval: $0) }, now: { ProcessInfo.processInfo.systemUptime }
+            pushed: { lastPush(in: $0, of: $1) }, remotes: { spaceRemotes($0) },
+            sleep: { Thread.sleep(forTimeInterval: $0) }, now: { ProcessInfo.processInfo.systemUptime },
+            date: { Date().timeIntervalSince1970 }
         )
 
         /// The same, each read of GitHub cut at `end`.
@@ -89,16 +92,13 @@ enum CIStatusTool {
         return output(["rev-parse", "--verify", "--quiet", "refs/remotes/\(remote)/\(branch)^{commit}"])?.lowercased()
     }
 
-    static func spaceHolds(_ repository: GitHubRepository, _ context: NiruxMCPServer.Context) -> Bool {
+    static func spaceRemotes(_ context: NiruxMCPServer.Context) -> [GitHubRepository] {
         let anchors = context.workspaceSpaceID.map { ProjectStore.anchors(ofSpace: $0, stateDirectory: context.stateDirectory) } ?? []
         let folders = [context.workingDirectory] + BoardSections.repositoryAnchors(anchors).compactMap(BoardSections.commonDir)
-        return folders.contains { folder in
+        return folders.flatMap { folder in
             let listing = WorktreeCleanup.git(["remote", "-v"], in: folder, tools: .installed, timeout: 10)
-            return listing.status == 0 && ProjectBoard.parseRemotes(listing.stdout).contains { remote in
-                remote == repository || (repository.host == GitHub.host && remote.hasOwnerAndName(of: repository)
-                    && SSHHostAlias.resolve(remote.host) == true)
-            }
-        }
+            return listing.status == 0 ? ProjectBoard.parseRemotes(listing.stdout) : []
+        }.map { SSHHostAlias.resolve($0.host) == true ? GitHubRepository(owner: $0.owner, name: $0.name) : $0 }
     }
 
     static var definition: [String: Any] {
@@ -266,9 +266,14 @@ enum CIStatusTool {
     private static func callRun(
         _ named: NamedRun, wait: Int, start: TimeInterval, context: NiruxMCPServer.Context, effects: Effects
     ) -> Result<String, Refusal> {
-        /// gh reads with the user's account, outside the agent's sandbox.
+        /// gh reads with the user's account, outside the agent's sandbox. A
+        /// remote may still have the name its repository had before.
         func elsewhere(_ repository: String) -> Refusal? {
-            guard GitHubRepository(remoteURL: "https://" + repository).map({ effects.isInSpace($0, context) }) != true else { return nil }
+            let remotes = effects.remotes(context)
+            if let named = GitHubRepository(remoteURL: "https://" + repository),
+               remotes.contains(named) || Set(remotes).contains(where: { $0.host == named.host && currentName(of: $0, gh: effects.gh) == named }) {
+                return nil
+            }
             return Refusal(text: "\(repository) is no remote of your folder or of a repository of your space: Nirux reads GitHub with "
                 + "the user's account, so it opens no other repository for an agent.")
         }
@@ -281,13 +286,20 @@ enum CIStatusTool {
             // An id's repository is known once read.
             if named.repository == nil, let refusal = elsewhere(first.run.repository) { return .failure(refusal) }
             let waited = Self.wait(wait, for: first, since: start, effects: effects) { run, _ in
-                Standing.awaited.contains(run.standing)
+                !run.isOver(at: effects.date(), askedAt: 0)
             } handOver: { run in
                 tellApp(["run": run.run.url, "head": run.facts.headSha], context: context)
             } readAgain: { run in
                 read(run.run.id, in: run.run.repository)
             }
             return .success(report(waited, effects: effects))
+        }
+    }
+
+    private static func currentName(of repository: GitHubRepository, gh: GitHub.CLI.Runner) -> GitHubRepository? {
+        let arguments = ["api", "repos/\(repository.ownerAndName)", "--hostname", repository.host, "--jq", ".html_url"]
+        return (try? gh(.init(arguments)).flatMap(\.result).get()).flatMap { answer in
+            GitHubRepository(remoteURL: String(decoding: answer, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
         }
     }
 
@@ -522,9 +534,15 @@ enum CIStatusTool {
 
     private static func report(_ waited: Waited<RunRead>, effects: Effects) -> String {
         let run = waited.last
+        let isOver = run.isOver(at: effects.date(), askedAt: 0)
+        let note = switch run.standing {
+        case .waiting: "It needs an approval, which may take days: Nirux doesn't wait for it. Once it has one, call ci_status with wait."
+        case .failed where !isOver, .cancelled where !isOver: "No job failed once started: it may run again in the next 3 minutes."
+        default: String?.none
+        }
         return report(
-            waited, summary: summary(run), note: nil, checks: run.jobs, head: run.facts.headSha, repository: run.run.repository,
-            isPending: Standing.awaited.contains(run.standing), effects: effects
+            waited, summary: summary(run), note: note, checks: run.jobs, head: run.facts.headSha, repository: run.run.repository,
+            isPending: !isOver, effects: effects
         )
     }
 

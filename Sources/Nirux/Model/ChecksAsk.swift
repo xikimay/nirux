@@ -78,11 +78,12 @@ struct ChecksAsk: Codable, Equatable, Sendable {
     /// waited for in turn. Nothing GitHub names is said: a fork's pull
     /// request chooses its workflows' and tests' names.
     func line(_ read: RunRead, readAt: TimeInterval) -> String? {
-        guard readAt >= askedAt, !CIStatusTool.Standing.awaited.contains(read.standing) else { return nil }
-        let end = read.facts.updatedAt?.timeIntervalSince1970 ?? 0
-        guard !read.mayRunAgain || readAt - max(askedAt, end) >= Self.cancelledSettle else { return nil }
-        return (read.standing == .waiting ? "The run you waited for needs an approval. " : "The run you waited for ended. ")
-            + CIStatusTool.summary(read)
-            + ([.passed, .skipped].contains(read.standing) ? "" : " ci_status with run \(read.run.url) says why.")
+        guard readAt >= askedAt, read.isOver(at: readAt, askedAt: askedAt) else { return nil }
+        let summary = CIStatusTool.summary(read)
+        return switch read.standing {
+        case .waiting: "The run you waited for needs an approval. \(summary) Once it has one, call ci_status with run \(read.run.url) and wait."
+        case .passed, .skipped: "The run you waited for ended. \(summary)"
+        default: "The run you waited for ended. \(summary) ci_status with run \(read.run.url) says why."
+        }
     }
 }

@@ -311,4 +311,46 @@ final class ChecksAskFlowTests: XCTestCase {
             XCTAssertEqual(claude.input.components(separatedBy: "[Nirux Mission]").count - 1, 2)
         }
     }
+
+    /// Nirux closed, or the Mac asleep, past the 3 hours: the run is read
+    /// before it is given up.
+    func testARunThatEndedMeanwhileIsReadBeforeItIsGivenUp() throws {
+        try withAsker { asker in
+            let (harness, shell, claude) = (asker.harness, asker.harness.shell, asker.claude)
+            try asker.hook(.sessionStart)
+            let failed = try XCTUnwrap(RunRead(fromRunView: RunRead.view("completed", conclusion: "failure", [("test", "completed", "failure", 3)])))
+            let told: [(answer: RunRead?, line: String)] = [
+                (failed, "The run you waited for ended. Run 7 at aaaaaaa: failed. Jobs: 1 failed. ci_status with run \(Self.run) says why."),
+                (nil, "Nirux hasn't seen the run you waited for end. ci_status with run \(Self.run) says where it stands.")
+            ]
+            for (answer, line) in told {
+                try asker.hook(.userPromptSubmit)
+                XCTAssertFalse(try asker.call(["run": Self.run, "head": Self.first]).isError)
+                try asker.hook(.stop)
+                harness.waitUntil("its prompt, free, and no heartbeat's read under way") {
+                    shell.prFollowUpCenter.runs[Self.run]?.isReading != true
+                        && asker.column.pty?.missionPromptRefusal(runningSince: Date().timeIntervalSince1970, snapshot: ProcessSnapshot()) == nil
+                }
+                // Up to the check, the main thread runs nothing else.
+                let earlier = shell.prFollowUpCenter.file.value.runs.mapValues { asks in
+                    asks.map { ask in
+                        ChecksAsk(workspaceID: ask.workspaceID, agentUUID: ask.agentUUID, sessionID: ask.sessionID, head: ask.head,
+                                  shownHead: nil, askedAt: ask.askedAt - ChecksWatch.pendingLimit)
+                    }
+                }
+                shell.prFollowUpCenter.file.update { $0.runs = earlier }
+                shell.prFollowUpCenter.runs = [:]
+                shell.tellAskers()
+                XCTAssertEqual(shell.prFollowUpCenter.asks.count, 1, "not read yet")
+                shell.fetchRun = { _ in answer }
+                harness.waitUntil("the line") {
+                    shell.refreshAskedRuns()
+                    shell.tellAskers()
+                    return claude.input.contains(line)
+                }
+                shell.fetchRun = { _ in nil }
+            }
+            XCTAssertEqual(claude.input.components(separatedBy: "[Nirux Mission]").count - 1, 2)
+        }
+    }
 }
