@@ -208,7 +208,8 @@ final class SidebarContrastTests: XCTestCase {
         stopped.stuck = .stoppedOnError(kind: "overloaded", detail: "Overloaded", failedAt: 0, resume: .offered)
         let broken = column(.needsAttention, reason: .apiError(kind: "overloaded", detail: "Overloaded"), index: 1)
         var several = column(.working)
-        several.agents = [SidebarAgent(name: "Main agent", state: .atRest)]
+        let place = SidebarAgent.Place(columnID: UUID(), agentID: "shown")
+        several.agents = [SidebarAgent(name: "Main agent", state: .atRest), SidebarAgent(name: "Shown", state: .ended, place: place, isShown: true)]
             + (0..<9).map { SidebarAgent(name: "Agent \($0)", state: $0 == 0 ? .needsYou : .working) }
         var paused = column()
         paused.deferredAgent = SidebarDeferredAgent(agent: .claude, summary: "last turn done", columnID: UUID())

@@ -82,24 +82,34 @@ struct CloudStepParser: TranscriptLineParser {
             unsent = []
         case "AgentMessage" where item["phase"] as? String != "final_answer":
             unsent += texts
+        default:
+            for call in Self.codexCalls(of: item) { called(call.tool, input: call.input) }
+        }
+    }
+
+    typealias Call = (tool: String, input: [String: Any])
+
+    /// The calls an item of a Codex turn stands for.
+    static func codexCalls(of item: [String: Any]) -> [Call] {
+        switch item["type"] as? String {
         case "CommandExecution":
-            called("Bash", input: ["command": Self.script(of: item["command"] as? [String] ?? [])])
+            return [("Bash", ["command": script(of: item["command"] as? [String] ?? [])])]
         case "FileChange":
-            for path in (item["changes"] as? [String: Any] ?? [:]).keys.sorted() { called("Edit", input: ["file_path": path]) }
+            return (item["changes"] as? [String: Any] ?? [:]).keys.sorted().map { ("Edit", ["file_path": $0]) }
         case "McpToolCall":
-            guard let server = item["server"] as? String, let tool = item["tool"] as? String else { return }
-            called("mcp__\(server)__\(tool)", input: item["arguments"] as? [String: Any] ?? [:])
+            guard let server = item["server"] as? String, let tool = item["tool"] as? String else { return [] }
+            return [("mcp__\(server)__\(tool)", item["arguments"] as? [String: Any] ?? [:])]
         case "ImageView":
-            called("Read", input: ["file_path": item["path"] as? String ?? ""])
+            return [("Read", ["file_path": item["path"] as? String ?? ""])]
         case "Extension" where item["kind"] as? String == "web.search":
             let action = item["action"] as? [String: Any]
             switch action?["type"] as? String {
-            case "search": called("WebSearch", input: ["query": item["query"] as? String ?? ""])
-            case "openPage", "findInPage": called("WebFetch", input: ["url": action?["url"] as? String ?? ""])
-            default: return
+            case "search": return [("WebSearch", ["query": item["query"] as? String ?? ""])]
+            case "openPage", "findInPage": return [("WebFetch", ["url": action?["url"] as? String ?? ""])]
+            default: return []
             }
         default:
-            return
+            return []
         }
     }
 
@@ -125,7 +135,7 @@ struct CloudStepParser: TranscriptLineParser {
         }
     }
 
-    private static func agyCall(_ name: String, args: [String: Any]) -> (tool: String, input: [String: Any]) {
+    static func agyCall(_ name: String, args: [String: Any]) -> Call {
         switch name {
         case "run_command": ("Bash", ["command": args["CommandLine"] as? String ?? ""])
         case "read_file": ("Read", ["file_path": args["Path"] as? String ?? ""])

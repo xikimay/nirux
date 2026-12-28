@@ -16,7 +16,7 @@ extension NiruxShellView {
         inbox.opened()
         // Chosen where ⌘J's walk goes next (`WaitingAgentQueue.next`, ⌘J's
         // own rule): each request once a round, not the first two in turn.
-        let current = activeWorkspace.flatMap { $0.columns[safe: $0.focusedIndex] }?.id
+        let current = columnOnScreen?.id
         requestsState.inboxWalk = quickSwitch.walk(from: current)
         requestsState.inboxPlan = nil
         let agents = requestsState.requests.map {
@@ -246,7 +246,7 @@ extension NiruxShellView {
     }
 
     func beginRequestWalk() {
-        requestsState.inboxWalk = quickSwitch.walk(from: activeWorkspace.flatMap { $0.columns[safe: $0.focusedIndex] }?.id)
+        requestsState.inboxWalk = quickSwitch.walk(from: columnOnScreen?.id)
         requestsState.inboxPlan = nil
     }
 

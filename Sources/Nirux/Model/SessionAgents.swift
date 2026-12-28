@@ -116,6 +116,11 @@ struct CodexAgents: Sendable {
         readers.sorted { $0.key < $1.key }.compactMap(\.value.parser.atWork).filter { $0.startedAt >= process.startedAt }
     }
 
+    /// The rollout of the agent `id`, while it works.
+    func rollout(of id: String) -> String? {
+        readers.first { $0.value.parser.atWork?.id == id }?.key
+    }
+
     func reading(_ rollouts: Set<String>, at now: TimeInterval) -> CodexAgents {
         var next = self
         next.readers = Dictionary(uniqueKeysWithValues: rollouts.map { path in

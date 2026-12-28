@@ -180,7 +180,14 @@ extension NiruxShellView {
         let snapshot = ProcessSnapshot()
         let now = Date().timeIntervalSince1970
         let queue = waitingQueue(snapshot: snapshot, now: now)
-        let current = activeWorkspace.flatMap { $0.columns[safe: $0.focusedIndex] }?.id
+        // The one under an agent's view first: the user is in its column.
+        if let workspace = activeWorkspace, let front = workspace.columns[safe: workspace.focusedIndex], front.agentView != nil,
+           queue.contains(where: { $0.columnID == front.id }) {
+            focusWorkspace(id: workspace.id, column: workspace.focusedIndex)
+            quickSwitch.noteWalk([front.id])
+            return
+        }
+        let current = columnOnScreen?.id
         // The walk goes on while the user stays where its last press
         // landed; else it starts where they are.
         let walk = quickSwitch.walk(from: current)

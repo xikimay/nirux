@@ -115,6 +115,10 @@ final class ColumnState {
     var deferredAgentOverlay: ShellExitedOverlay?
     /// Over the terminal while Nirux Cloud holds its task (ColumnState+Cloud.swift).
     var cloudOverlay: CloudTaskOverlay?
+    /// Over the terminal while the user looks at an agent its session started (NiruxShellView+SessionAgents.swift).
+    var agentView: SessionAgentView?
+    /// Agents whose transcript was lost while it was read.
+    var unreadableAgents: Set<String> = []
 
     /// Terminal title from OSC 0/2 (agent context, vim filename, etc.)
     var terminalTitle: String? {
@@ -277,7 +281,9 @@ final class ColumnState {
     func updateHeaderAgentState(_ column: ColumnInfo, wait: AgentWait?, now: TimeInterval, station: BoardStages.Station?) {
         guard let header = terminalHeader else { return }
         header.icon = .terminal(processName: column.deferredAgent?.agent.rawValue ?? column.processName)
-        header.status = .agent(column, wait: wait, now: now, station: station)
+        if isShowingShellExit || isShowingAgentExit || cloudOverlay != nil { leaveAgent() }
+        agentView?.take(column.agents)
+        header.status = agentView.map { .sessionAgent($0.agent.state) } ?? .agent(column, wait: wait, now: now, station: station)
     }
 
     /// Position the header and optionally resize terminal to fit. Called from layoutAndScroll.
@@ -303,6 +309,7 @@ final class ColumnState {
             agentExitOverlay?.frame = terminal.frame
             deferredAgentOverlay?.frame = terminal.frame
             cloudOverlay?.frame = terminal.frame
+            agentView?.frame = terminal.frame
         }
         roundTerminal()
         layoutFindBar()
@@ -536,7 +543,7 @@ final class ColumnState {
         pty = ptySession
 
         // File drop → paste escaped path(s) into PTY, once one runs.
-        dropView.acceptsFileDrops = { [weak self] in self?.isAwaitingResume != true && self?.cloudOverlay == nil }
+        dropView.acceptsFileDrops = { [weak self] in self?.isAwaitingResume != true && self?.cloudOverlay == nil && self?.agentView == nil }
         dropView.onFileDrop = { [weak ptySession] urls in
             let paths = urls.map { Self.shellEscape($0.path) }.joined(separator: " ")
             if let data = paths.data(using: .utf8) {
