@@ -47,7 +47,7 @@ enum ResidentTools {
                 Note when Nirux wakes you next, and why. Codex receives the wake through its thread queue, Antigravity in the \
                 conversation that notes it. Claude Code may start a new conversation after an hour at rest with a heavy context, \
                 so write down what you need first. One wake at a time: a new one replaces it. From 15 minutes to a year away. \
-                For "every morning", note tomorrow morning at each wake. It waits while the user types, a dialog is open or your last message asks them something, \
+                For "every morning", note tomorrow morning at each wake. It waits while the user types, a dialog is open or, for Claude Code, your last message asks them something, \
                 while your pull request rides a merge train, past the space's week budget, and past \(AgentWake.dailyCap) \
                 wakes of your own in a day.
                 """,

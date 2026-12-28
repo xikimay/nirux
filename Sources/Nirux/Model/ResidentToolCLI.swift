@@ -37,7 +37,8 @@ enum ResidentToolCLI {
     /// What an Antigravity conversation of a kept agent is told.
     static func instructions(for conversation: String) -> String {
         """
-        You run in Nirux. \(ResidentTools.instructions)
+        You run in Nirux. \(ResidentTools.instructions) Ask it with ask_question: a wake waits for its answer, not for a \
+        question in your last message.
         Use the tools \(ResidentTools.names.joined(separator: ", ")) if you have them, else these commands, which do the same.
         \(ResidentTools.wakeMe): Nirux types your next wake here at that local date and time, with its reason (a few words). One at a time, \
         a new one replaces it:

@@ -794,7 +794,11 @@ final class ColumnState {
         agySessionTracker.boundSessionID(for: process)
     }
 
-    var lastAgyConversation: String? { agySessionTracker.lastSessionID }
+    /// The last conversation of an `agy` here, gone or not.
+    var lastAgyConversation: String? { agySessionTracker.lastSessionID ?? restoredAgy?.conversation }
+    var lastAgyAt: TimeInterval? { pty?.agyTurn?.saidAt ?? restoredAgy?.at }
+    /// The one its terminal had before Nirux restarted, back at its shell at `at`.
+    var restoredAgy: (conversation: String, at: TimeInterval)?
 
     /// The process in front, and whether a hook's emitter runs in its job.
     private func hookEmitterPlace(

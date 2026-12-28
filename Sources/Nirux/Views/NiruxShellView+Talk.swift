@@ -332,9 +332,9 @@ extension NiruxShellView {
     }
 
     /// The ledger holds no Antigravity conversation: its terminal's last turn tells.
-    private func lastCLI(of column: ColumnState, in task: WorkspaceState) -> AgentWake.CLI? {
+    func lastCLI(of column: ColumnState, in task: WorkspaceState) -> AgentWake.CLI? {
         let record = column.agentUUID.flatMap { previousSession(of: task, agentUUID: $0) }
-        if let turn = column.pty?.agyTurn, turn.saidAt > record?.lastActivityAt ?? 0 { return .agy }
+        if let agyAt = column.lastAgyAt, agyAt > record?.lastActivityAt ?? 0 { return .agy }
         return record?.agent.wakeCLI
     }
 

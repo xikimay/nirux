@@ -250,6 +250,8 @@ extension NiruxShellView {
         guard let column else { return nil }
         switch wake.callerThread {
         case .session? where wake.cli == .agy:
+            // One that opened on the wake, its conversation's file gone, has it.
+            if let front = column.pty?.foregroundProcess(snapshot: snapshot), wake.opens(front.arguments, timeZone: .current) { return nil }
             if column.runningOrDeferredAgent(snapshot: snapshot) == .agy,
                wake.callerThread?.matches(column.wakeThread(snapshot: snapshot)) != true {
                 return "resume the Antigravity conversation that requested this wake"

@@ -21,7 +21,7 @@ extension NiruxShellView {
             let thread: String? = switch cli {
             case .codex: sessionLedger.codexSession(request.callerThreadID, in: caller.id)?.sessionID
             // It goes into a command line and a path.
-            case .agy: [request.callerThreadID, column.flatMap { conversation(of: $0, foreground: foreground) }]
+            case .agy: [request.callerThreadID.flatMap { AgyRoleHook.reached($0, ofTask: caller.id) ? $0 : nil }, column.flatMap { conversation(of: $0, foreground: foreground) }]
                 .compactMap(\.self).first { UUID(uuidString: $0) != nil }
             case .claude, nil: nil
             }

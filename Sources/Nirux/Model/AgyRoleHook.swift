@@ -24,6 +24,12 @@ enum AgyRoleHook {
         }
     }
 
+    /// With its hooks off, agy still names its conversation in a tool call, but Nirux never sees which one is on screen.
+    static func reached(_ conversation: String, ofTask id: String, stateDirectory: URL = Persistence.stateDirectory) -> Bool {
+        UUID(uuidString: conversation) != nil
+            && FileManager.default.fileExists(atPath: folder(ofTask: id, stateDirectory: stateDirectory).appendingPathComponent(conversation).path)
+    }
+
     /// What the hook of `payload` prints: `answer` so far, then the role.
     static func output(
         payload: [String: Any], environment: [String: String], launch: [String], after answer: Data?,

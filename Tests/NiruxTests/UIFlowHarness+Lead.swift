@@ -33,7 +33,12 @@ extension UIFlowHarness {
     func callResidentMCPTool(
         _ name: String, _ arguments: [String: Any], from workspace: WorkspaceState, agentUUID: String, thread: String, by agent: CodingAgent = .codex
     ) throws -> (text: String, isError: Bool) {
-        let store = URL(fileURLWithPath: root).appendingPathComponent("mcp")
+        let store = URL(fileURLWithPath: root).appendingPathComponent("mcp"), subagent = UUID().uuidString
+        if agent == .agy {
+            shell.saveState()
+            let told = AgyRoleHook.folder(ofTask: workspace.id, stateDirectory: Persistence.stateDirectory)
+            for conversation in [thread, subagent] { try Data().write(to: told.appendingPathComponent(conversation)) }
+        }
         let context = NiruxMCPServer.Context(workingDirectory: workspace.cwd, environment: [
             "NIRUX_WORKSPACE_ID": workspace.id, "NIRUX_AGENT_UUID": agentUUID, "NIRUX_LAUNCH_ID": "test"
         ], stateDirectory: store, claudeProjects: store)
@@ -41,7 +46,7 @@ extension UIFlowHarness {
             "jsonrpc": "2.0", "id": 1, "method": "tools/call",
             // An Antigravity subagent's call names both conversations.
             "params": ["name": name, "arguments": arguments, "_meta": agent == .agy
-                ? ["antigravity.google/conversation_id": UUID().uuidString, "antigravity.google/root_conversation_id": thread] : ["threadId": thread]]
+                ? ["antigravity.google/conversation_id": subagent, "antigravity.google/root_conversation_id": thread] : ["threadId": thread]]
         ])
         let reply = OSAllocatedUnfairLock(initialState: Data?.none)
         DispatchQueue.global().async {

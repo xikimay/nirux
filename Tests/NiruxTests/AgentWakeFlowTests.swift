@@ -1761,17 +1761,17 @@ final class AgentWakeFlowTests: XCTestCase {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             let kept = try keptAgent(harness)
-            let grok = AgentStandIn()
-            addTeardownBlock { grok.remove() }
-            kept.task.addColumn(command: grok.command(named: "grok"), agentUUID: UUID().uuidString, cwd: kept.task.cwd)
-            let grokPTY = try XCTUnwrap(kept.task.columns.last?.pty)
-            harness.waitUntil("its Grok") { grokPTY.runningAgent(snapshot: harness.shownReading()) == .grok }
+            let agy = AgentStandIn()
+            addTeardownBlock { agy.remove() }
+            kept.task.addColumn(command: agy.command(named: "agy"), agentUUID: UUID().uuidString, cwd: kept.task.cwd)
+            let agyPTY = try XCTUnwrap(kept.task.columns.last?.pty)
+            harness.waitUntil("its Antigravity") { agyPTY.runningAgent(snapshot: harness.shownReading()) == .agy }
             XCTAssertNil(shell.keepAnEye(kept.task, on: "new quotes", every: .hour, now: Date().timeIntervalSince1970))
             let look = try XCTUnwrap(kept.task.watch)
             XCTAssertEqual(look.agentUUID, kept.agentUUID)
             shell.checkAgentWakes(now: look.at)
             harness.waitUntil("the look in its Claude's prompt") { kept.claude.input.contains("on: new quotes.") }
-            XCTAssertFalse(grok.input.contains("[Nirux]"), "not in Grok’s")
+            XCTAssertFalse(agy.input.contains("[Nirux]"), "nor in Antigravity’s")
 
             shell.stopKeepingAnEye(kept.task)
             shell.dismissBanner()
@@ -2238,10 +2238,12 @@ final class AgentWakeFlowTests: XCTestCase {
     // MARK: Antigravity
 
     /// A kept agent's Antigravity, at its free prompt in `conversation`.
-    private func keptAntigravity(_ harness: UIFlowHarness, in conversation: String) throws -> Kept {
+    /// `opening`: a fresh one, on that prompt.
+    private func keptAntigravity(_ harness: UIFlowHarness, in conversation: String?, opening: String? = nil) throws -> Kept {
         let task = try keptTask(harness), agy = AgentStandIn(), uuid = UUID().uuidString
         addTeardownBlock { agy.remove() }
-        task.addColumn(command: agy.command(named: "agy", arguments: ["--conversation", conversation]), agentUUID: uuid, cwd: task.cwd)
+        let arguments = conversation.map { ["--conversation", $0] } ?? opening.map { ["-i", $0] } ?? []
+        task.addColumn(command: agy.command(named: "agy", arguments: arguments), agentUUID: uuid, cwd: task.cwd)
         let column = try XCTUnwrap(task.columns.last), pty = try XCTUnwrap(column.pty)
         column.onAgentAttention = { _ in }
         harness.waitUntil("its Antigravity") { pty.runningAgent(snapshot: harness.shownReading()) == .agy }
@@ -2378,6 +2380,88 @@ final class AgentWakeFlowTests: XCTestCase {
         }
     }
 
+    /// With its hooks off, agy still names its conversation in a call, but
+    /// Nirux never knows the one on screen: no wake waits for it.
+    func testAnAntigravityWithItsHooksOffTakesItsWake() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let kept = try keptAntigravity(harness, in: nil)
+            let arguments = try JSONSerialization.data(withJSONObject: ["at": local(Date().timeIntervalSince1970 + 3_600), "reason": "renewal"])
+            shell.handleLeadRequest(LeadChannel.Request(
+                id: newID(), tool: ResidentTools.wakeMe, arguments: String(decoding: arguments, as: UTF8.self), workspaceID: kept.task.id,
+                agentUUID: kept.agentUUID, createdAt: Date().timeIntervalSince1970, callerThreadID: newID(), spaceID: nil
+            )) { XCTAssertFalse($1, $0) }
+            kept.task.wake?.at = Date().timeIntervalSince1970 - 1
+            say(.working, in: kept.pty)
+            say(.done, in: kept.pty)
+            shell.checkAgentWakes()
+            harness.waitUntil("the wake in its prompt") { kept.claude.input.contains("You asked to wake for: renewal.") }
+        }
+    }
+
+    /// A fresh one, opened on the wake as its conversation was gone, and
+    /// taken for failed: the wake went.
+    func testAnAntigravityFoundOpenedOnTheWakeHasIt() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let now = Date().timeIntervalSince1970
+            var wake = AgentWake(at: now - 20 * 60, reason: "renewal", cli: .agy, failure: .init(at: now - 16 * 60, why: "Nirux couldn’t confirm agy started."))
+            wake.callerThread = .session(newID())
+            let kept = try keptAntigravity(harness, in: nil, opening: wake.prompt(now: now - 17 * 60, timeZone: .current))
+            kept.task.wake = wake
+            shell.checkAgentWakes(now: now)
+            XCTAssertNil(kept.task.wake)
+            XCTAssertEqual(kept.task.wokeAt, [now], "counted")
+            XCTAssertFalse(kept.claude.input.contains("[Nirux]"), "not typed again")
+        }
+    }
+
+    /// A kept task whose agy, in `conversation`, ran a turn and left its shell in front.
+    private func closedAntigravity(_ harness: UIFlowHarness, in conversation: String) throws -> (task: WorkspaceState, column: ColumnState) {
+        let task = try keptTask(harness), column = try XCTUnwrap(task.columns.first), pty = try XCTUnwrap(column.pty)
+        harness.shell.usageMonitor = Self.monitor(harness)
+        column.onAgentAttention = { _ in }
+        @MainActor func waitForShell() {
+            harness.waitUntil("its shell in front") {
+                guard let shellPID = pty.shellPID else { return false }
+                return pty.foregroundProcess(snapshot: harness.shownReading())?.instance.pid == shellPID
+            }
+        }
+        waitForShell()
+        let agy = AgentStandIn()
+        addTeardownBlock { agy.remove() }
+        agy.launch(in: column, as: .agy, arguments: ["--conversation", conversation])
+        harness.waitUntil("its Antigravity") { pty.runningAgent(snapshot: harness.shownReading()) == .agy }
+        let snapshot = ProcessSnapshot(), front = try XCTUnwrap(pty.foregroundProcess(snapshot: snapshot))
+        say(.working, in: pty)
+        say(.done, in: pty)
+        XCTAssertTrue(column.captureAgySession(sessionID: conversation, rootSessionID: conversation, emitterProcess: front.instance, snapshot: snapshot))
+        XCTAssertEqual(kill(front.instance.pid, SIGTERM), 0)
+        waitForShell()
+        return (task, column)
+    }
+
+    /// Back at its shell when Nirux quit, its terminal keeps its last
+    /// conversation, until another agent runs there.
+    func testATerminalKeepsItsLastAntigravityConversationThroughARestart() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let id = newID(), closed = try closedAntigravity(harness, in: id)
+            var state = shell.persistedState()
+            state.workspaces = state.workspaces.filter { $0.id == closed.task.id }
+            XCTAssertEqual(state.workspaces.first?.columns.first?.columnType, .terminal)
+            XCTAssertTrue(Persistence.save(state))
+            shell.restoreState()
+            let task = try XCTUnwrap(shell.workspaces.last { $0.id == closed.task.id }), column = try XCTUnwrap(task.columns.first)
+            XCTAssertFalse(column === closed.column)
+            XCTAssertEqual(column.lastAgyConversation, id)
+            XCTAssertEqual(shell.lastCLI(of: column, in: task), .agy)
+            harness.recordSession("later", of: task)
+            XCTAssertEqual(shell.lastCLI(of: column, in: task), .claude)
+            XCTAssertNil(shell.persistedColumn(column, in: task, snapshot: ProcessSnapshot()).agySessionID)
+        }
+    }
+
     /// Wake Now at the shell opens Antigravity in the conversation of its
     /// wake, or a look's last one, and types it there; a fresh one opens on
     /// the wake where that conversation's file is gone.
@@ -2385,29 +2469,12 @@ final class AgentWakeFlowTests: XCTestCase {
         for (isLook, hasFile) in [(false, true), (true, true), (false, false)] {
             try UIFlowHarness.run { harness in
                 let shell = harness.shell
-                let id = newID(), task = try keptTask(harness), column = try XCTUnwrap(task.columns.first), pty = try XCTUnwrap(column.pty)
-                shell.usageMonitor = Self.monitor(harness)
-                column.onAgentAttention = { _ in }
-                @MainActor func waitForShell() {
-                    harness.waitUntil("its shell in front") {
-                        guard let shellPID = pty.shellPID else { return false }
-                        return pty.foregroundProcess(snapshot: harness.shownReading())?.instance.pid == shellPID
-                    }
-                }
-                waitForShell()
-                let before = AgentStandIn()
-                defer { before.remove() }
-                before.launch(in: column, as: .agy, arguments: ["--conversation", id])
-                harness.waitUntil("its Antigravity") { pty.runningAgent(snapshot: harness.shownReading()) == .agy }
-                let file = AgyConversation.folder(home: harness.home).appendingPathComponent(id + ".db")
+                let id = newID(), (task, column) = try closedAntigravity(harness, in: id)
                 if hasFile {
+                    let file = AgyConversation.folder(home: harness.home).appendingPathComponent(id + ".db")
                     try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
                     try Data().write(to: file)
                 }
-                let snapshot = ProcessSnapshot(), front = try XCTUnwrap(pty.foregroundProcess(snapshot: snapshot))
-                XCTAssertTrue(column.captureAgySession(sessionID: id, rootSessionID: id, emitterProcess: front.instance, snapshot: snapshot))
-                XCTAssertEqual(kill(front.instance.pid, SIGTERM), 0)
-                waitForShell()
                 let now = Date().timeIntervalSince1970
                 if isLook {
                     task.watch = AgentWake.look(on: "cedar", every: .hour, now: now, timeZone: .current, agentUUID: column.agentUUID, cli: .agy)
