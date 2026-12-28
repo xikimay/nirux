@@ -58,3 +58,17 @@ extension MergeQueue {
         }
     }
 }
+
+// MARK: - Across a relaunch
+
+extension MergeQueue.NextList {
+    /// What a saved queue didn't merge, in its order: the user's, but for what it says the Lead put there.
+    init(leftBy saved: MergeQueue.SavedQueue) {
+        numbers = saved.entries.filter { $0.step != .done }.map(\.number)
+        leads = Set(saved.leads ?? []).intersection(numbers)
+        isReordered = numbers != numbers.sorted()
+    }
+
+    /// Whose the list is, as the saved queue keeps it.
+    var savedLeads: [Int]? { leads.isEmpty ? nil : leads.sorted() }
+}

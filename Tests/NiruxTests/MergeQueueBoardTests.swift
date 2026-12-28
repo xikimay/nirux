@@ -23,9 +23,11 @@ final class MergeQueueBoardTests: XCTestCase {
     // MARK: - The next Start's list
 
     @MainActor
-    private func controller(_ client: any MergeQueueGitHub = FakeQueueClient(isDryRun: true)) -> MergeQueueController {
+    private func controller(
+        _ client: any MergeQueueGitHub = FakeQueueClient(isDryRun: true), repository: GitHubRepository = MQ.widgets
+    ) -> MergeQueueController {
         let controller = MergeQueueController(
-            projectID: "project", repository: MQ.widgets, client: client,
+            projectID: "project", repository: repository, client: client,
             local: MergeQueueLocalAccess(folders: { [] }, busyAgents: { _, _ in [] }, reviewTasks: { [] }),
             stateDirectory: root.appendingPathComponent("state"), lockFolder: root.appendingPathComponent("locks")
         )
@@ -184,11 +186,12 @@ final class MergeQueueBoardTests: XCTestCase {
     }
 
     @MainActor
-    private func saveStoppedQueue(for controller: MergeQueueController, order: [Int]) throws {
+    private func saveStoppedQueue(for controller: MergeQueueController, order: [Int], leads: [Int]? = nil) throws {
         let conflict = MergeQueue.StopReason(kind: .conflict, message: "#4 conflicts with main.")
         var engine = MergeQueue.Engine(settings: MQ.settings(), entries: order.map { MQ.entry($0, head: MQ.sha("a")) })
         _ = engine.handle(.start, now: 0)
-        var saved = MergeQueue.SavedQueue(engine: engine, dryRun: true, savedAt: Date())
+        var saved = MergeQueue.SavedQueue(engine: engine, leads: leads, dryRun: true, savedAt: Date())
+        saved.repository = controller.queueRepository.ownerAndName
         saved.status = .stopped
         saved.stopReason = conflict
         saved.entries[0].step = .done
@@ -205,6 +208,41 @@ final class MergeQueueBoardTests: XCTestCase {
         relaunched.addToSelection(8, repository: MQ.widgets)
         XCTAssertEqual(relaunched.selection(for: MQ.widgets), [9, 5, 8], "the user's order survives the relaunch")
         XCTAssertEqual(relaunched.selection(for: GitHubRepository(owner: "acme", name: "gadgets")), [])
+    }
+
+    @MainActor
+    func testARelaunchProposesTheLeadsListOnlyWhenTheSavedQueueSaysAllOfItIs() throws {
+        for (leads, isLeads) in [(nil, false), ([9], false), ([5, 9], true)] as [([Int]?, Bool)] {
+            try saveStoppedQueue(for: controller(), order: [1, 9, 5], leads: leads)
+            XCTAssertEqual(controller().selection, [9, 5])
+            XCTAssertEqual(controller().nextList.isLeads, isLeads, String(describing: leads))
+        }
+    }
+
+    @MainActor
+    func testTheUsersChangeInOneRepositoryLeavesTheOthersListToTheLead() throws {
+        let gadgets = GitHubRepository(owner: "acme", name: "gadgets")
+        for repository in [MQ.widgets, gadgets] {
+            try saveStoppedQueue(for: controller(repository: repository), order: [1, 9, 5], leads: [5, 9])
+        }
+        controller().removeFromSelection(5)
+        MergeQueueController.waitForFiles()
+        XCTAssertFalse(controller().nextList.isLeads)
+        XCTAssertTrue(controller(repository: gadgets).nextList.isLeads)
+    }
+
+    /// Nirux waited for a call GitHub never answered, then stopped the queue for good.
+    @MainActor
+    func testAQuitLeavesTheListAsItWasUnlessItGivesUpOnTheQueue() {
+        let queue = controller()
+        XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(7, head: MQ.sha("a"))], cadence: .standard, startedByLead: true))
+        queue.stop(quitting: true)
+        MergeQueueController.waitForFiles()
+        XCTAssertEqual(controller().selection, [7])
+        XCTAssertTrue(controller().nextList.isLeads)
+        queue.stop()
+        MergeQueueController.waitForFiles()
+        XCTAssertFalse(controller().nextList.isLeads)
     }
 
     @MainActor

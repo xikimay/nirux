@@ -68,6 +68,8 @@ extension MergeQueue {
         var inFlight: String?
         /// The engine's `waited`, for the next Start.
         var waited: [Int]?
+        /// Those of the next Start's list the Lead put there (`NextList`). Nil: the list is the user's.
+        var leads: [Int]?
         /// A train's queue as its engine held it, for a Resume.
         var memory: Engine.Memory?
         /// The rest of the settings it ran with: a Resume runs with the same ones only.
@@ -76,7 +78,8 @@ extension MergeQueue {
         var checksTimeoutMinutes: Int?
         var postMergeTimeoutMinutes: Int?
 
-        init(engine: Engine, dryRun: Bool, savedAt: Date) {
+        init(engine: Engine, leads: [Int]? = nil, dryRun: Bool, savedAt: Date) {
+            self.leads = leads
             waited = engine.waited.isEmpty ? nil : engine.waited
             startedByLead = engine.startedByLead
             cadence = engine.cadence

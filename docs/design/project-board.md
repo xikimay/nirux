@@ -843,9 +843,11 @@ pull request.
   their place, in any order. Adding one, taking one out, confirming another
   order, opening the sheet or stopping the queue makes all of it the user's,
   which `queue_merge` leaves alone without `replace`. A merge, a pull request
-  closed on GitHub, one the sheet leaves out or a stop nobody asked for
-  changes no owner. What a relaunch proposes is the user's: the
-  saved queue doesn't say what they changed since.
+  closed on GitHub, one the sheet leaves out, a stop nobody asked for or a
+  quit changes no owner. The saved queue names those the Lead put there
+  (`leads`), again at each change, so the list keeps its owner across a
+  relaunch. When it names none, or not all of what is proposed, the list is
+  the user's.
 - **What the sheet reads**, off the main thread, four pull requests at a time
   (each next one starts as one ends), until the sheet closes:
   `gh auth status`, `rate_limit`, whether the base needs GitHub's merge queue,
@@ -889,7 +891,8 @@ pull request.
   on the window, or an alert when the window isn't on screen, with Keep
   Running first; a dry run is said to be one. "Stop Queue and Quit" stops
   every queue and waits for a call already sent to answer, 2.5 minutes at most,
-  so the journal records it. The main window's close button quits Nirux: while
+  so the journal records it. The list keeps its owner, unless that wait runs
+  out: then it is the user's, as after a Stop. The main window's close button quits Nirux: while
   a queue runs, it keeps the window and quits, which asks. The queue's files
   are written before Nirux exits.
 - **Keep-awake**: `KeepAwakeController.update(mergeQueueRunning:)`, under the
