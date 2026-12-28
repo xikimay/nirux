@@ -31,7 +31,7 @@ extension UIFlowHarness {
     }
 
     func callResidentMCPTool(
-        _ name: String, _ arguments: [String: Any], from workspace: WorkspaceState, agentUUID: String, thread: String
+        _ name: String, _ arguments: [String: Any], from workspace: WorkspaceState, agentUUID: String, thread: String, by agent: CodingAgent = .codex
     ) throws -> (text: String, isError: Bool) {
         let store = URL(fileURLWithPath: root).appendingPathComponent("mcp")
         let context = NiruxMCPServer.Context(workingDirectory: workspace.cwd, environment: [
@@ -39,7 +39,9 @@ extension UIFlowHarness {
         ], stateDirectory: store, claudeProjects: store)
         let line = try JSONSerialization.data(withJSONObject: [
             "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": ["name": name, "arguments": arguments, "_meta": ["threadId": thread]]
+            // An Antigravity subagent's call names both conversations.
+            "params": ["name": name, "arguments": arguments, "_meta": agent == .agy
+                ? ["antigravity.google/conversation_id": UUID().uuidString, "antigravity.google/root_conversation_id": thread] : ["threadId": thread]]
         ])
         let reply = OSAllocatedUnfairLock(initialState: Data?.none)
         DispatchQueue.global().async {

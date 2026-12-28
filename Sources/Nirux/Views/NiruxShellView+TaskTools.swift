@@ -18,7 +18,13 @@ extension NiruxShellView {
             let column = caller.columns.first { $0.agentUUID == request.agentUUID }
             let foreground = column?.pty?.foregroundProcess(snapshot: snapshot)
             let cli = foreground?.interactiveAgent?.wakeCLI
-            let thread = cli == .codex ? sessionLedger.codexSession(request.callerThreadID, in: caller.id)?.sessionID : nil
+            let thread: String? = switch cli {
+            case .codex: sessionLedger.codexSession(request.callerThreadID, in: caller.id)?.sessionID
+            // It goes into a command line and a path.
+            case .agy: [request.callerThreadID, column.flatMap { conversation(of: $0, foreground: foreground) }]
+                .compactMap(\.self).first { UUID(uuidString: $0) != nil }
+            case .claude, nil: nil
+            }
             if cli == .codex, thread == nil {
                 return answer("Nirux has no record of the calling Codex thread in this task. Finish a turn here before trying again.", true)
             }

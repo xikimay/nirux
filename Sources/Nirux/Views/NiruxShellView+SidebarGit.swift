@@ -744,6 +744,7 @@ extension NiruxShellView {
             if let workspace {
                 self?.journalAgyTurnEnd(in: workspace)
                 self?.settleHanded(in: workspace)
+                self?.endAgyWakes(in: workspace)
             }
             DispatchQueue.main.async { [weak self, weak workspace] in
                 self?.typeMissionMessages()

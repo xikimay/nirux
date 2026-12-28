@@ -418,6 +418,7 @@ extension NiruxShellView {
         projectStore.save(workspaceStore.profiles)
         var state = persistedState(snapshot: snapshot)
         if quitsByUser { state.quitByUser = true }
+        AgyRoleHook.mirror(kept: Set(workspaces.lazy.filter { $0.isResident && !$0.isClosing }.map(\.id)))
         return Persistence.save(state)
     }
 

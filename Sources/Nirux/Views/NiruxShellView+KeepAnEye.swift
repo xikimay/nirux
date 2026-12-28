@@ -58,7 +58,7 @@ extension NiruxShellView {
         }
         let other = task.columns.lazy.filter { $0.pty != nil && !$0.isClosing }.compactMap { $0.runningOrDeferredAgent(snapshot: snapshot) }.first
         return other.map { "Nirux cannot wake \($0.productName) in “\(name)”." }
-            ?? "Open Claude Code or Codex in “\(name)” first: its looks go to it."
+            ?? "Open Claude Code, Codex or Antigravity in “\(name)” first: its looks go to it."
     }
 
     func wakeTerminals(of task: WorkspaceState, snapshot: ProcessSnapshot) -> [ColumnState] {

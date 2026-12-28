@@ -33,6 +33,9 @@ struct AgentSessionBinding {
         binding?.process == process ? binding?.sessionID : nil
     }
 
+    /// The last session proven here, its process gone or not.
+    var lastSessionID: String? { binding?.sessionID }
+
     mutating func prepareResume(sessionID: String) {
         binding = nil
         pendingResumeSessionID = sessionID
@@ -223,6 +226,8 @@ struct ForegroundSessionTracker {
         if keepsProcessSession, foregroundProcess?.agent != session.agent { return nil }
         return session.sessionID(for: foregroundProcess)
     }
+
+    var lastSessionID: String? { session.lastSessionID }
 
     /// Session bound to this process, if any.
     func boundSessionID(for process: ProcessInstance) -> String? {

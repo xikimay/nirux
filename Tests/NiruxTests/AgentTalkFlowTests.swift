@@ -46,7 +46,8 @@ final class AgentTalkFlowTests: XCTestCase {
         let claude = AgentStandIn()
         addTeardownBlock { claude.remove() }
         let agentUUID = UUID().uuidString
-        task.addColumn(command: claude.command(named: agent, arguments: agent == "codex" ? ["resume", agentUUID] : []), agentUUID: agentUUID, cwd: task.cwd)
+        let resumed = ["codex": ["resume", agentUUID], "agy": ["--conversation", agentUUID]][agent] ?? []
+        task.addColumn(command: claude.command(named: agent, arguments: resumed), agentUUID: agentUUID, cwd: task.cwd)
         let column = try XCTUnwrap(task.columns.first { $0.agentUUID == agentUUID })
         // A turn's end would post a system notification, which xctest can't.
         column.onAgentAttention = { _ in }
@@ -405,6 +406,59 @@ final class AgentTalkFlowTests: XCTestCase {
         }
     }
 
+    /// Between two Antigravity agents: the conversation that got the question
+    /// answers it, the one that asked gets the answer, and a turn that ends
+    /// without one, or fails, tells the asker so.
+    func testAntigravityAgentsAskAndAnswer() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let (pine, elm) = (try kept("Pine", harness, agent: "agy"), try kept("Elm", harness, agent: "agy"))
+            pine.task.mayAsk = [elm.task.id]
+            @MainActor func say(_ state: AgentProgramStatus.State, _ agent: Kept, _ message: String? = nil) {
+                agent.column?.pty?.onProgramStatus?(.init(state: state, kind: nil, message: message, agent: .agy))
+            }
+            say(.idle, pine)
+            say(.idle, elm)
+            /// Pine's question, then the turn it starts in Elm.
+            @MainActor func ask(_ subject: String) throws {
+                let asked = try self.ask("Elm", subject, from: pine, harness)
+                XCTAssertFalse(asked.isError, asked.text)
+                XCTAssertEqual(pine.task.asking?.askingThreadID, pine.agentUUID)
+                elm.task.message?.at = Date().timeIntervalSince1970 - 1
+                shell.checkAgentWakes()
+                harness.waitUntil("the question in Elm’s prompt") { elm.claude.input.contains("about “\(subject)”") && elm.column?.wakeTurn != nil }
+                XCTAssertEqual(pine.task.asking?.deliveredThreadID, elm.agentUUID)
+                XCTAssertTrue(shell.isTalkTurn(of: elm.task, agentUUID: elm.agentUUID))
+                say(.working, elm)
+            }
+            /// What comes of it, in Pine's prompt, and the turn it starts.
+            @MainActor func told(_ words: String) {
+                harness.waitUntil(words) { pine.claude.input.contains(words) && pine.column?.wakeTurn != nil }
+                XCTAssertNil(pine.task.asking)
+                say(.working, pine)
+                say(.done, pine)
+                XCTAssertNil(pine.task.talkTurn)
+            }
+            try ask("Opening hours")
+            let hours = [["name": "time", "value": "nine"]]
+            let wrong = try harness.callResidentMCPTool(
+                ResidentTools.answerAgent, ["fields": hours], from: elm.task, agentUUID: elm.agentUUID, thread: UUID().uuidString, by: .agy
+            )
+            XCTAssertEqual(wrong.text, "Only the Antigravity conversation that received the question can answer it. Nothing was sent.")
+            XCTAssertFalse(try answer(hours, from: elm, harness).isError)
+            say(.done, elm)
+            told("“time”: “nine”")
+            try ask("Closing days")
+            say(.done, elm)
+            told("without answering your question about “Closing days”")
+            say(.done, elm, "again")
+            try ask("Holidays")
+            say(.error, elm)
+            harness.waitUntil("Pine hears that the turn failed") { pine.claude.input.components(separatedBy: "“Holidays”").count == 2 }
+            XCTAssertNil(elm.task.talkTurn)
+        }
+    }
+
     func testAQuestionKeepsItsRecipientWhenCodexExitsBeforeAllow() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -488,7 +542,7 @@ final class AgentTalkFlowTests: XCTestCase {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             let (moving, taxes, garden) = (try kept("Moving", harness), try kept("Taxes", harness), try kept("Garden", harness))
-            let books = try kept("Books", harness, agent: "agy")
+            let books = try kept("Books", harness, agent: "grok")
             let home = shell.workspaceStore.createProfile(named: "Home", select: false)
             _ = try kept("Kitchen", harness, in: home.id)
             shell.selectProfile(WorkspaceProfile.defaultID)
@@ -502,7 +556,7 @@ final class AgentTalkFlowTests: XCTestCase {
             XCTAssertTrue(nobody.hasPrefix("No agent of this space is named “Nobody”. Its other agents: “"), nobody)
             XCTAssertEqual(["Taxes", "Garden", "Books", "Moving", "Kitchen"].map { nobody.contains("“\($0)”") }, [true, true, true, false, false])
             XCTAssertEqual(try refusal("Moving"), "“Moving” is you: ask another agent. Nothing was asked.")
-            XCTAssertEqual(try refusal("Books"), "Nirux cannot wake Antigravity in “Books”. Nothing was asked.")
+            XCTAssertEqual(try refusal("Books"), "Nirux cannot wake \(CodingAgent.grok.productName) in “Books”. Nothing was asked.")
             XCTAssertEqual(try refusal("Taxes", String(repeating: "a", count: 81)), "subject is over 80 characters: a few words. Nothing was asked.")
             XCTAssertNil(moving.task.asking)
 
@@ -527,7 +581,7 @@ final class AgentTalkFlowTests: XCTestCase {
             XCTAssertNil(taxes.task.message, "busy with Seeds")
             shell.withdrawQuestion(of: garden.task)
             XCTAssertEqual(taxes.task.message?.talk?.question.subject, "Deductible amounts")
-            XCTAssertEqual(try ask("Taxes", "x", from: books, harness).text, "Nirux carries questions between Claude Code and Codex agents. Nothing was asked.")
+            XCTAssertEqual(try ask("Taxes", "x", from: books, harness).text, "Nirux carries questions between Claude Code, Codex and Antigravity agents. Nothing was asked.")
             shell.demoteResident(garden.task)
             XCTAssertTrue(try refusal("Taxes", from: garden).hasPrefix("Only a task the user keeps as an agent asks other agents"))
 

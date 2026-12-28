@@ -580,7 +580,7 @@ final class ColumnState {
             if let reason = ptySession.applyProgramStatus(status, from: agy.instance, isUserFocused: isUserFocused) {
                 onAgentAttention?(reason)
             }
-            if [.done, .idle].contains(status.state) { onProgramTurnOver?() }
+            if [.done, .idle, .error].contains(status.state) { onProgramTurnOver?() }
         }
 
         ptySession.onLocalServerURL = { [weak self] url in
@@ -793,6 +793,8 @@ final class ColumnState {
     func boundAgySessionID(of process: ProcessInstance) -> String? {
         agySessionTracker.boundSessionID(for: process)
     }
+
+    var lastAgyConversation: String? { agySessionTracker.lastSessionID }
 
     /// The process in front, and whether a hook's emitter runs in its job.
     private func hookEmitterPlace(

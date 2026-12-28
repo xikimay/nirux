@@ -56,21 +56,8 @@ final class LeadChannelTests: XCTestCase {
     func testKeepFactRunsFromTheCommandLine() throws {
         let conversation = UUID().uuidString.lowercased()
         let given = ["fact": #"The "K120" filter costs $100 (`date`, 5 \ 6): it's $HOME."#, "subject": "filters", "request": "keep this"]
-        func start(_ json: String) throws -> (process: Process, output: Pipe) {
-            let (process, output) = (Process(), Pipe())
-            process.executableURL = URL(fileURLWithPath: "/bin/sh")
-            let command = KeepFactCLI.command(for: conversation, executablePath: try niruxExecutable())
-            let example = try XCTUnwrap(command.split(separator: "\n").first { $0.hasPrefix("{") })
-            process.arguments = ["-c", command.replacingOccurrences(of: example, with: json)]
-            process.environment = [
-                "NIRUX_STATE_DIR": stateDirectory.path, "NIRUX_WORKSPACE_ID": "w1", "NIRUX_AGENT_UUID": "a1", "HOME": stateDirectory.path,
-                "PATH": "/usr/bin:/bin"
-            ]
-            (process.standardOutput, process.standardError) = (output, FileHandle.nullDevice)
-            try process.run()
-            return (process, output)
-        }
-        let (process, output) = try start(String(decoding: JSONSerialization.data(withJSONObject: given), as: UTF8.self))
+        let command = KeepFactCLI.command(for: conversation, executablePath: try niruxExecutable())
+        let (process, output) = try start(command, String(decoding: JSONSerialization.data(withJSONObject: given), as: UTF8.self))
         var requests: [LeadChannel.Request] = []
         waitUntil("its request") {
             requests += LeadChannel.takeRequests(stateDirectory: stateDirectory)
@@ -84,10 +71,53 @@ final class LeadChannelTests: XCTestCase {
         process.waitUntilExit()
         XCTAssertEqual(process.terminationStatus, 1)
         for wrong in ["", "[1]", #"{"fact": "cut"#] {
-            let refused = try start(wrong).process
+            let refused = try start(command, wrong).process
             refused.waitUntilExit()
             XCTAssertEqual(refused.terminationStatus, 2, wrong)
         }
+        XCTAssertEqual(LeadChannel.takeRequests(stateDirectory: stateDirectory).count, 0)
+    }
+
+    /// Runs `command`, as an agent is told it, on `json` in place of its example.
+    private func start(_ command: String, _ json: String) throws -> (process: Process, output: Pipe) {
+        let (process, output) = (Process(), Pipe())
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        let example = try XCTUnwrap(command.split(separator: "\n").first { $0.hasPrefix("{") })
+        process.arguments = ["-c", command.replacingOccurrences(of: example, with: json)]
+        process.environment = [
+            "NIRUX_STATE_DIR": stateDirectory.path, "NIRUX_WORKSPACE_ID": "w1", "NIRUX_AGENT_UUID": "a1", "HOME": stateDirectory.path,
+            "PATH": "/usr/bin:/bin"
+        ]
+        (process.standardOutput, process.standardError) = (output, FileHandle.nullDevice)
+        try process.run()
+        return (process, output)
+    }
+
+    /// A kept Antigravity agent's tools, as the commands it is told.
+    @MainActor
+    func testAKeptAgentsToolsRunFromTheCommandLine() throws {
+        let conversation = UUID().uuidString.lowercased()
+        for tool in ResidentTools.names {
+            let command = ResidentToolCLI.command(tool, for: conversation, executablePath: try niruxExecutable())
+            let example = try XCTUnwrap(command.split(separator: "\n").first { $0.hasPrefix("{") }).replacingOccurrences(of: "…", with: "it's $5")
+            let (process, output) = try start(command, example)
+            var requests: [LeadChannel.Request] = []
+            waitUntil("its request") {
+                requests += LeadChannel.takeRequests(stateDirectory: stateDirectory)
+                return !requests.isEmpty || !process.isRunning
+            }
+            let request = try XCTUnwrap(requests.first)
+            XCTAssertEqual([request.tool, request.workspaceID, request.agentUUID, request.callerThreadID], [tool, "w1", "a1", conversation])
+            XCTAssertEqual(request.argumentObject as NSDictionary?, try JSONSerialization.jsonObject(with: Data(example.utf8)) as? NSDictionary)
+            LeadChannel.respond(.init(id: request.id, text: "Noted.", isError: false), stateDirectory: stateDirectory)
+            XCTAssertEqual(String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self), "Noted.\n")
+            process.waitUntilExit()
+            XCTAssertEqual(process.terminationStatus, 0)
+        }
+        // Another tool of Nirux's isn't one of them.
+        let refused = try start(ResidentToolCLI.command("start_task", for: conversation, executablePath: try niruxExecutable()), "{}").process
+        refused.waitUntilExit()
+        XCTAssertEqual(refused.terminationStatus, 2)
         XCTAssertEqual(LeadChannel.takeRequests(stateDirectory: stateDirectory).count, 0)
     }
 
