@@ -13,10 +13,12 @@ extension NiruxShellView {
         let place = Agreement.Note.Place(
             workspaceID: workspace.id, agentUUID: agentUUID, isLead: workspace.isLead, pullRequest: workspace.taskPullRequest
         )
-        let asked = mergesAsked(in: message.question, of: workspace)
-        // An answer to another question is none to a merge.
-        let words = message.question != nil && asked.isEmpty ? nil : message.text
-        AgreementLog.shared.write(.note(.init(at: message.at, message: words, place: place, asked: asked)), spaceID: workspace.profileID)
+        let question = message.question.map { asked in
+            let merges = mergesAsked(in: asked, of: workspace)
+            return merges.isEmpty ? Agreement.Question.somethingElse : .toMerge(merges)
+        }
+        let note = Agreement.Note(at: message.at, message: message.text, place: place, question: question ?? .unknown)
+        AgreementLog.shared.write([.note(note)], spaceID: workspace.profileID)
     }
 
     /// The user's words on their way to an agent without its keyboard.
@@ -26,8 +28,8 @@ extension NiruxShellView {
     }
 
     /// The versions a yes to `question` would merge.
-    private func mergesAsked(in question: AgentStatusMachine.AskedQuestion?, of workspace: WorkspaceState) -> [Agreement.Version] {
-        guard let question, question.isYesNo, let text = question.text else { return [] }
+    private func mergesAsked(in question: AgentStatusMachine.AskedQuestion, of workspace: WorkspaceState) -> [Agreement.Version] {
+        guard question.isYesNo, let text = question.text else { return [] }
         return Agreement.mergesAsked(in: text).compactMap { asked in
             guard let repository = asked.repository ?? workspace.gitHubRepository?.ownerAndName else { return nil }
             let pullRequest = Agreement.PullRequest(repository: repository, number: asked.number)
@@ -36,21 +38,31 @@ extension NiruxShellView {
         }
     }
 
-    /// Start, on the queue's sheet: a yes to each pull request it listed.
-    static func noteMergesConfirmed(_ entries: [MergeQueue.ConfirmedEntry], in repository: GitHubRepository, spaceID: String) {
-        let versions = entries.map { entry in
-            Agreement.Version(Agreement.PullRequest(repository: repository.ownerAndName, number: entry.number), head: entry.head)
+    /// The user's click on the queue, Start (yes) or Stop (no), about these
+    /// pull requests and their heads.
+    static func noteQueueClick(
+        _ word: Agreement.Word, _ pullRequests: [(number: Int, head: String?)], in repository: GitHubRepository, spaceID: String
+    ) {
+        let versions = pullRequests.map {
+            Agreement.Version(Agreement.PullRequest(repository: repository.ownerAndName, number: $0.number), head: $0.head)
         }
-        AgreementLog.shared.write(.note(.init(confirmedAt: Date().timeIntervalSince1970, versions)), spaceID: spaceID)
+        AgreementLog.shared.write([.note(.init(queueAt: Date().timeIntervalSince1970, word, versions))], spaceID: spaceID)
     }
 
     /// See `MergeQueueController.onMerge`.
-    static func noteMerges(_ merges: [(number: Int, heads: [String])], in repository: GitHubRepository, spaceID: String) {
-        for merge in merges {
+    static func noteMerges(
+        _ merges: [(number: Int, heads: [String])], isRefused: Bool, in repository: GitHubRepository, spaceID: String
+    ) {
+        let now = Date().timeIntervalSince1970
+        AgreementLog.shared.write(merges.map { merge in
             let pullRequest = Agreement.PullRequest(repository: repository.ownerAndName, number: merge.number)
-            let intent = Agreement.Intent(at: Date().timeIntervalSince1970, pullRequest: pullRequest, heads: merge.heads)
-            AgreementLog.shared.write(.intent(intent), spaceID: spaceID)
-        }
+            return .intent(.init(at: now, pullRequest: pullRequest, heads: merge.heads, isRefused: isRefused))
+        }, spaceID: spaceID)
+    }
+
+    /// What the user writes a task online doesn't pass through here.
+    static func noteOnlineTask(in spaceID: String) {
+        AgreementLog.shared.write([.gap(at: Date().timeIntervalSince1970)], spaceID: spaceID)
     }
 
     // MARK: The list
@@ -63,6 +75,7 @@ extension NiruxShellView {
         let folders = mergeQueueFolders(of: spaceID)
         let readMerges = sideEffects.readMerges
         AgreementLog.shared.begin(spaceIDs: [spaceID])
+        Set(workspaces.filter { $0.cloudTask != nil }.map(\.profileID)).forEach(Self.noteOnlineTask)
         MergeQueueDriver.runOffMain({ AgreementLog.shared.read(spaceID: spaceID, others: others) }, then: { [weak self] noted in
             guard let self, let window else { return }
             makeCommandPaletteIfNeeded()
@@ -86,18 +99,15 @@ extension NiruxShellView {
     /// The log once GitHub's merges are in it, and what the user should know of that read.
     nonisolated private static func readAgreements(
         _ noted: Agreement.Log, folders: [String],
-        readMerges: (String, TimeInterval) -> Result<[Agreement.Merge], GitHub.CLI.Failure>,
+        readMerges: (String, TimeInterval) -> (merges: [Agreement.Merge], failure: GitHub.CLI.Failure?),
         judge: ([Agreement.Merge], _ repositories: [String]) -> Agreement.Log
     ) -> (Agreement.Log, String?) {
         let repositories = DailyPass.repositories(from: folders.map { ($0, GitHubBaseRemote.read(at: $0)) })
         let answers = repositories.gitHub.compactMap { name, _ in
-            noted.readsMerges(of: name).map { (name: name, merges: readMerges(name, $0)) }
+            noted.readsMerges(of: name).map { (name: name, read: readMerges(name, $0)) }
         }
-        let read = answers.filter { (try? $0.merges.get()) != nil }.map(\.name)
-        let failures = repositories.unread.flatMap(\.problems) + answers.compactMap {
-            if case .failure(let failure) = $0.merges { failure.message } else { nil }
-        }
-        let log = judge(answers.flatMap { (try? $0.merges.get()) ?? [] }, read)
+        let failures = repositories.unread.flatMap(\.problems) + answers.compactMap(\.read.failure?.message)
+        let log = judge(answers.flatMap(\.read.merges), answers.filter { $0.read.failure == nil }.map(\.name))
         if let failure = failures.first { return (log, "Couldn’t read every merge: \(failure)") }
         if repositories.gitHub.isEmpty { return (log, "No GitHub repository in this space") }
         return (log, log.judged.isEmpty ? "No merge since Nirux began noting your answers" : nil)
@@ -105,17 +115,20 @@ extension NiruxShellView {
 
     private func agreementRows(_ log: Agreement.Log, status: String?) -> [PaletteAction] {
         log.judged.sorted { $0.merge.mergedAt > $1.merge.mergedAt }.prefix(Self.agreementsShown).map { judged in
-            let place = judged.note?.place
-            let agent = place?.isLead == true ? "the Lead" : workspaces.first { $0.id == place?.workspaceID }.map { "“\($0.title)”" }
-            return PaletteAction(
+            PaletteAction(
                 icon: .symbol(judged.verdict.symbol), title: "#\(judged.merge.pullRequest.number) \(judged.merge.title)",
-                subtitle: judged.text(agent: agent ?? "an agent"), shortcut: nil
+                subtitle: judged.text(agent: agentName), shortcut: nil
             ) { [weak self] in
                 self?.openAgreement(judged)
             }
         } + (status.map {
             [PaletteAction(icon: .symbol("info.circle"), title: $0, subtitle: "", shortcut: nil, keepsPaletteOpen: true) {}]
         } ?? [])
+    }
+
+    private func agentName(at place: Agreement.Note.Place?) -> String {
+        if place?.isLead == true { return "the Lead" }
+        return workspaces.first { $0.id == place?.workspaceID }.map { "“\($0.title)”" } ?? "an agent"
     }
 
     /// The agent it was said to, while it is still open, else the pull request.
@@ -142,7 +155,7 @@ extension Agreement.Verdict {
 
 extension Agreement.Judged {
     /// "You agreed 14:02 · merged 14:10 by the merge queue".
-    func text(agent: String, now: Date = Date()) -> String {
+    func text(agent: (Agreement.Note.Place?) -> String, now: Date = Date()) -> String {
         func time(_ time: TimeInterval) -> String {
             let date = Date(timeIntervalSince1970: time)
             let isToday = Calendar.current.isDate(date, inSameDayAs: now)
@@ -152,32 +165,40 @@ extension Agreement.Judged {
         let words = switch verdict {
         case .agreed: "You agreed \(said)" + (note?.place == nil ? " in the merge queue’s sheet" : "")
         case .changed: "Changed since your yes at \(said)"
-        case .unclear: note == nil ? "Nirux didn’t note every message while it was open" : "You wrote to \(agent) at \(said)"
-        case .refused: "You said no at \(said)"
+        case .unclear where note == nil: "Nirux didn’t note every message while it was open"
+        case .unclear: note?.place == nil ? "You used the merge queue at \(said)" : "You wrote to \(agent(note?.place)) at \(said)"
+        case .refused: note?.place == nil ? "You stopped the merge queue at \(said)" : "You said no at \(said)"
         case .reused: "Your yes at \(said) was for another merge"
         case .none: "No agreement found"
         }
-        return "\(words) · merged \(time(merge.mergedAt)) \(isByQueue ? "by" : "outside") the merge queue"
+        let then = verdict == .unclear ? nil : later.map { ", then wrote to \(agent($0.place)) at \(time($0.at))" }
+        return "\(words)\(then ?? "") · merged \(time(merge.mergedAt)) \(isByQueue ? "by" : "outside") the merge queue"
     }
 }
 
 private extension WorkspaceState {
-    /// Its pull request's, else its folder's.
-    var gitHubRepository: GitHubRepository? {
-        prInfo.flatMap { GitHubRepository(pullRequestURL: $0.url) } ?? gitContext?.upstreamRepository
+    /// The branch's pull request, the last one seen after a commit, which
+    /// clears `prInfo` until GitHub is read again.
+    var branchPull: SessionPullRequests.Key? {
+        if let prInfo { return SessionPullRequests.Key(prInfo.url, number: prInfo.number) }
+        let seen = sessionPulls.filter { $0.space == profileID && $0.branch == gitContext?.branchName && !$0.status.isFinal }
+        return seen.max { $0.date < $1.date }.flatMap { SessionPullRequests.Key($0.url) }
     }
+
+    /// Its pull request's, else its folder's.
+    var gitHubRepository: GitHubRepository? { branchPull?.repository ?? gitContext?.upstreamRepository }
 
     /// The pull request of a task; a Lead's is nobody's.
     var taskPullRequest: Agreement.PullRequest? {
-        guard !isLead, let prInfo, let gitHubRepository else { return nil }
-        return Agreement.PullRequest(repository: gitHubRepository.ownerAndName, number: prInfo.number)
+        guard !isLead else { return nil }
+        return branchPull.map { Agreement.PullRequest(repository: $0.repository.ownerAndName, number: $0.number) }
     }
 
     func headOnScreen(at time: TimeInterval) -> String? {
         let pushed = gitContext.flatMap { context in
             context.branchName.flatMap { GitRepositoryLayout.resolve(worktreeRoot: context.identity.repositoryRoot).remoteTrackingRef(of: $0) }
         }.map { Agreement.KnownHead($0.tip, at: $0.movedAt.timeIntervalSince1970) }
-        let read = prInfo?.headRefOid.flatMap { head in pullRequestReadAt.map { Agreement.KnownHead(head, at: $0) } }
+        let read = prInfo?.headRefOid.flatMap { head in pullRequestHeadReadAt.map { Agreement.KnownHead(head, at: $0) } }
         return Agreement.headOnScreen(askedAt: time, pushed: pushed, read: read)
     }
 }

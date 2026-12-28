@@ -45,13 +45,16 @@ final class MergeQueueFlowTests: XCTestCase {
         private var mergeCount = 0
         /// The `test` check's conclusion per commit; nil: still running.
         private var testConclusion: String?
+        /// What it says to each merge instead of doing it.
+        private let mergeRefusal: String?
         private(set) var calls: [[String]] = []
         private(set) var merged: [Int] = []
         private(set) var forbidden: [String] = []
         private(set) var threads: Set<String> = []
 
-        init(pullRequests: [Int: String], testConclusion: String? = "SUCCESS") {
+        init(pullRequests: [Int: String], testConclusion: String? = "SUCCESS", mergeRefusal: String? = nil) {
             self.pullRequests = pullRequests.mapValues { PullRequest(head: $0) }
+            self.mergeRefusal = mergeRefusal
             self.testConclusion = testConclusion
         }
 
@@ -94,6 +97,7 @@ final class MergeQueueFlowTests: XCTestCase {
             case "auth":
                 return ok("")
             case "pr" where arguments.count > 2 && arguments[1] == "merge":
+                if let mergeRefusal { return .success(.init(status: 1, standardOutput: Data(), standardError: Data(mergeRefusal.utf8))) }
                 guard let number = Int(arguments[2]), var pullRequest = pullRequests[number],
                       let index = arguments.firstIndex(of: "--match-head-commit"), arguments[index + 1] == pullRequest.head
                 else {
@@ -239,7 +243,10 @@ final class MergeQueueFlowTests: XCTestCase {
         var changes = 0
         queue.onChange = { changes += 1 }
         var told: [(merge: Int, heads: [String], mergedThen: [Int])] = []
-        queue.onMerge = { merges in told += merges.map { ($0.number, $0.heads, world.mergedNumbers) } }
+        queue.onMerge = { merges, isRefused in
+            XCTAssertFalse(isRefused)
+            told += merges.map { ($0.number, $0.heads, world.mergedNumbers) }
+        }
 
         XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(52, head: a), MQ.entry(53, head: b)]))
         XCTAssertTrue(queue.isRunning)
@@ -275,6 +282,19 @@ final class MergeQueueFlowTests: XCTestCase {
         XCTAssertNotNil(journal.range(of: "sent, waiting for the answer", range: merging.upperBound..<journal.endIndex))
         XCTAssertTrue(journal.contains("Finished: 2 merged"))
         XCTAssertEqual(MergeQueue.SavedQueue.load(from: files.state)?.status, .finished)
+    }
+
+    @MainActor
+    func testAMergeGitHubRefusesIsToldAgain() {
+        let world = GitHubWorld(pullRequests: [52: MQ.sha("a")], mergeRefusal: "gh: Resource not accessible (HTTP 403)\n")
+        let queue = controller(GitHubCLIQueueClient(gh: world.run), clock: VirtualClock())
+        queue.beginActivity = { NSObject() }
+        queue.endActivity = { _ in }
+        var told: [Bool] = []
+        queue.onMerge = { told.append($1) }
+        XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(52, head: MQ.sha("a"))]))
+        waitUntil("the queue to stop") { !queue.isRunning }
+        XCTAssertEqual(told, [false, true])
     }
 
     @MainActor

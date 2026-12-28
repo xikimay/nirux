@@ -115,6 +115,9 @@ struct AgentHookEvent: Codable, Equatable {
     /// for a headless `claude -p` (`TurnEndText.isHeadless`), and when the
     /// receiver or the app drops it (see `TurnEndMarker`).
     var finalMessage: String?
+    /// The question a main-thread Stop's message ends on
+    /// (`TurnEndText.questionLine`), on any account: no model reads it.
+    var questionLine: String?
     /// `TurnEndText.withheldExcerpt` of the message `finalMessage` bounds.
     /// Nil from older receivers too.
     var withheldMessage: String?
@@ -265,9 +268,9 @@ struct AgentHookEvent: Codable, Equatable {
             reviewHeader = name == .userPromptSubmit
                 ? (payload["prompt"] as? String).flatMap(BranchReview.agentMessageHeader(in:))
                 : nil
-            let message = name == .stop && agentID == nil && !TurnEndText.usesOtherAccount(env) && !TurnEndText.isHeadless(env)
-                ? payload["last_assistant_message"] as? String
-                : nil
+            let said = name == .stop && agentID == nil && !TurnEndText.isHeadless(env) ? payload["last_assistant_message"] as? String : nil
+            questionLine = said.flatMap { TurnEndText.questionLine(of: $0) }
+            let message = TurnEndText.usesOtherAccount(env) ? nil : said
             finalMessage = message.flatMap { TurnEndText.excerpt($0) }
             withheldMessage = message.flatMap(TurnEndText.withheldExcerpt)
             stopHookActive = name == .stop ? payload["stop_hook_active"] as? Bool : nil

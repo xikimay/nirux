@@ -16,7 +16,7 @@ struct AgreementsTests {
     private func note(
         _ message: String?, at time: TimeInterval, asked: [Agreement.Version] = [], isLead: Bool = true, own: Agreement.PullRequest? = nil
     ) -> Agreement.Note {
-        Agreement.Note(at: time, message: message, place: place(isLead: isLead, own: own), asked: asked)
+        Agreement.Note(at: time, message: message, place: place(isLead: isLead, own: own), question: asked.isEmpty ? .unknown : .toMerge(asked))
     }
 
     private func merge(
@@ -29,9 +29,9 @@ struct AgreementsTests {
     }
 
     private func verdict(
-        _ lines: [Agreement.Line?], on merge: Agreement.Merge, began: TimeInterval = 1, others: [Agreement.Note] = []
+        _ lines: [Agreement.Line?], on merge: Agreement.Merge, began: TimeInterval = 1, others: [Agreement.Line?] = []
     ) -> Agreement.Verdict? {
-        var log = Agreement.Log([.began(at: began)] + lines, others: others)
+        var log = Agreement.Log([.began(at: began)] + lines, others: [others])
         return log.judge([merge], at: 900).first?.verdict
     }
 
@@ -77,7 +77,25 @@ struct AgreementsTests {
     }
 
     @Test func wordsToAnotherSpacesAgentAreUnclear() {
-        #expect(verdict([], on: merge(lamp), others: [note("merge the lamp", at: 150)]) == .unclear)
+        #expect(verdict([], on: merge(lamp), others: [.note(note("merge the lamp", at: 150))]) == .unclear)
+    }
+
+    /// A space created since is no gap; a line missing in any space is one.
+    @Test func aGapInAnotherSpaceIsNeverNone() {
+        let later = Agreement.Line.note(note("hello", at: 260))
+        #expect(verdict([], on: merge(lamp), others: [.began(at: 150)]) == Agreement.Verdict.none)
+        #expect(verdict([], on: merge(lamp), others: [.began(at: 1), nil, later]) == .unclear)
+        #expect(verdict([], on: merge(lamp), others: [.gap(at: 150)]) == .unclear)
+        #expect(verdict([], on: merge(lamp), others: [nil]) == .unclear)
+    }
+
+    @Test func aStopToAnotherSpacesLeadRefusesNothingHere() {
+        #expect(verdict([], on: merge(lamp), others: [.note(note("stop", at: 150))]) == .unclear)
+    }
+
+    /// GitHub's clock is another.
+    @Test(arguments: [97, 202]) func aWordWithinAFewSecondsOfTheTimesIsUnclear(time: TimeInterval) {
+        #expect(verdict([.note(note("stop", at: time))], on: merge(lamp)) == .unclear)
     }
 
     @Test func aYesForAHeadNiruxDidNotKnowIsUnclear() {
@@ -128,7 +146,7 @@ struct AgreementsTests {
     }
 
     @Test func oneSheetAgreesToEachOfItsPullRequests() {
-        let sheet = Agreement.Note(confirmedAt: 150, [.init(lamp, head: "h1"), .init(shade, head: "h5")])
+        let sheet = Agreement.Note(queueAt: 150, .yes, [.init(lamp, head: "h1"), .init(shade, head: "h5")])
         var log = Agreement.Log([.began(at: 1), .note(sheet)])
         #expect(log.judge([merge(lamp), merge(shade, head: "h5", mergedAt: 210)], at: 900).map(\.verdict) == [.agreed, .agreed])
     }
@@ -136,20 +154,42 @@ struct AgreementsTests {
     /// IntentAfterCall
     @Test func theQueuesOwnUpdateKeepsTheVersion() {
         let yes = note("yes", at: 150, asked: [.init(lamp, head: "h1")])
-        let intent = Agreement.Intent(at: 190, pullRequest: lamp, heads: ["H1", "h2"])
-        #expect(verdict([.note(yes), .intent(intent)], on: merge(lamp, head: "h2")) == .agreed)
+        let intent = Agreement.Line.intent(.init(at: 190, pullRequest: lamp, heads: ["H1", "h2"], isRefused: false))
+        #expect(verdict([.note(yes), intent], on: merge(lamp, head: "h2")) == .agreed)
+        #expect(verdict([.note(yes)], on: merge(lamp, head: "h2"), others: [.began(at: 1), intent]) == .agreed)
         #expect(verdict([.note(yes)], on: merge(lamp, head: "h2")) == .changed)
     }
 
-    @Test func theQueueGoesOnWhatWasSaidBeforeIt() {
+    /// EndsAtTheCall
+    @Test func aStopAfterACallGitHubRefusedIsSeen() {
         let yes = note("yes", at: 150, asked: [.init(lamp, head: "h1")])
-        let intent = Agreement.Intent(at: 190, pullRequest: lamp, heads: ["h1"])
-        #expect(verdict([.note(yes), .intent(intent), .note(note("stop", at: 195))], on: merge(lamp)) == .agreed)
+        let calls = [false, true].map { Agreement.Line.intent(.init(at: 160, pullRequest: lamp, heads: ["h1"], isRefused: $0)) }
+        var log = Agreement.Log([.began(at: 1), .note(yes)] + calls + [.note(note("stop", at: 170))])
+        let judged = log.judge([merge(lamp)], at: 900)
+        #expect(judged.map(\.verdict) == [.refused])
+        #expect(judged.map(\.isByQueue) == [false])
+    }
+
+    @Test func stoppingTheQueueTakesItsYesBack() {
+        let clicks = [Agreement.Word.yes, .no].enumerated().map { index, word in
+            Agreement.Line.note(.init(queueAt: 150 + TimeInterval(index), word, [.init(lamp, head: "h1")]))
+        }
+        #expect(verdict(clicks, on: merge(lamp)) == .refused)
+        #expect(verdict(clicks, on: merge(shade)) == Agreement.Verdict.none, "no word to an agent")
+    }
+
+    /// The first call's answer never came: it may be the one that merged.
+    @Test func aRefusalIsOfTheLastCallOnly() {
+        let calls = [false, false, true].enumerated().map { index, isRefused in
+            Agreement.Line.intent(.init(at: 160 + TimeInterval(index), pullRequest: lamp, heads: ["h1"], isRefused: isRefused))
+        }
+        var log = Agreement.Log([.began(at: 1)] + calls)
+        #expect(log.judge([merge(lamp)], at: 900).map(\.isByQueue) == [true])
     }
 
     @Test func aMergeLongAfterTheQueuesFailedOneIsNotTheQueues() {
         let yes = note("yes", at: 5_000, asked: [.init(lamp, head: "h1")])
-        var log = Agreement.Log([.began(at: 1), .intent(.init(at: 190, pullRequest: lamp, heads: ["h1"])), .note(yes)])
+        var log = Agreement.Log([.began(at: 1), .intent(.init(at: 190, pullRequest: lamp, heads: ["h1"], isRefused: false)), .note(yes)])
         let judged = log.judge([merge(lamp, mergedAt: 5_100)], at: 9_000)
         #expect(judged.map(\.verdict) == [.agreed])
         #expect(judged.map(\.isByQueue) == [false])
@@ -180,20 +220,18 @@ struct AgreementsTests {
     }
 
     @Test func aLineReadsBack() throws {
-        let sheet = Agreement.Note(confirmedAt: 150, [.init(lamp, head: "h1")])
+        let sheet = Agreement.Note(queueAt: 150, .yes, [.init(lamp, head: "h1")])
         let lines: [Agreement.Line] = [
             .began(at: 1), .note(note("yes", at: 2, asked: [.init(lamp, head: "h1")])), .note(sheet),
-            .intent(.init(at: 190, pullRequest: lamp, heads: ["h1"])), .read(at: 900, repository: Self.repository),
+            .intent(.init(at: 190, pullRequest: lamp, heads: ["h1"], isRefused: false)), .read(at: 900, repository: Self.repository),
         ]
         #expect(try JSONDecoder().decode([Agreement.Line].self, from: JSONEncoder().encode(lines)) == lines)
     }
 
     @Test(arguments: [
         (nil, nil, nil), (10, nil, "pushed"), (nil, 10, "read"), (10, 20, "read"), (20, 10, "pushed"),
-        // Pushed after the question: it was about the one before.
-        (60, 10, "read"), (60, nil, nil),
-        // Read after it: the head may have moved before or since.
-        (10, 60, nil),
+        // Learned after the question: the head may have moved before it.
+        (60, 10, nil), (60, nil, nil), (10, 60, nil),
     ] as [(TimeInterval?, TimeInterval?, String?)])
     func theHeadOnScreenIsTheOneKnownWhenAsked(pushed: TimeInterval?, read: TimeInterval?, head: String?) {
         #expect(Agreement.headOnScreen(
@@ -203,31 +241,48 @@ struct AgreementsTests {
 }
 
 struct AgreementPhrasesTests {
-    private func word(_ message: String) -> Agreement.Word {
+    private func word(_ message: String, answering question: Agreement.Question? = nil) -> Agreement.Word {
         let place = Agreement.Note.Place(workspaceID: "w", agentUUID: nil, isLead: true, pullRequest: nil)
         let asked = Agreement.Version(Agreement.PullRequest(repository: "acme/lamp", number: 12), head: "h1")
-        return Agreement.Note(at: 1, message: message, place: place, asked: [asked]).word
+        return Agreement.Note(at: 1, message: message, place: place, question: question ?? .toMerge([asked])).word
     }
 
     @Test(arguments: [
-        "yes", "Yess!", "ok go", "okay, merge it please", "LGTM", "oui vas-y", "d’accord", "ouiii", "sí, dale", "ja bitte", "va bene, sì", "ship it",
-        "yes merge both",
+        "yes", "Yess!", "ok go", "okay, merge it please", "LGTM", "oui vas-y", "d’accord", "ouiii", "sí, dale", "ja bitte", "va bene, sì",
+        "ship it", "yes merge both", "do it", "all pass, merge it",
     ])
     func aWholeYesIsOne(message: String) { #expect(word(message) == .yes) }
 
-    @Test(arguments: ["no", "nooo", "stop", "wait", "not yet", "non merci", "attends", "ne merge pas", "don't merge", "nein danke"])
+    @Test(arguments: ["no", "nooo", "stop", "wait", "not yet", "non merci", "attends", "nein danke", "don't do it"])
     func aWholeNoIsOne(message: String) { #expect(word(message) == .no) }
 
     @Test(arguments: [
-        "", "yse", "okk but rename it", "yes after the tests", "ok?", "no, merge it", "yes no", "don't wait", "yes #13", "thanks", "why not", "is it ok",
+        "ne merge pas", "don't merge", "stop, don't merge", "ok don't merge yet", "stop the merge", "cancel the merge queue", "stop merging",
+    ])
+    func aNoToTheMergeIsOneWhateverWasAsked(message: String) {
+        #expect([word(message), word(message, answering: .somethingElse), word(message, answering: .unknown)] == [.no, .no, .no])
+    }
+
+    @Test func otherAnswersNeedTheirQuestion() {
+        #expect(["yes", "no", "stop", "do it"].map { word($0, answering: .somethingElse) } == [.other, .other, .other, .other])
+        #expect(["yes", "no", "stop", "don't do that"].map { word($0, answering: .unknown) } == [.other, .other, .no, .other])
+    }
+
+    @Test(arguments: [
+        "", "yse", "okk but rename it", "yes after the tests", "ok?", "no, merge it", "no, do it", "don't queue it, merge it",
+        "yes no", "don't wait", "yes #13",
+        "thanks", "why not", "is it ok",
         "yes yes yes yes yes yes yes yes yes yes yes yes yes yes yes yes yes",
     ])
     func anythingElseIsLeftToTheUser(message: String) { #expect(word(message) == .other) }
 
     @Test(arguments: [
         ("Shall I merge #12?", [12]), ("Want me to merge PR #12 and #13 now?", [12, 13]), ("Je merge #12, #13 et #14 ?", [12, 13, 14]),
-        ("OK to queue pull requests #12 (lamp) and #13 (shade)?", [12, 13]), ("Merge #12 into main?", [12]),
+        ("OK to queue pull requests #12 and #13?", [12, 13]), ("Merge #12 into main?", [12]), ("**Shall I merge `#12`?**", [12]),
+        ("Shall I merge [#12](https://github.com/acme/lamp/pull/12)?", [12]),
         ("Est-ce que je fusionne la PR #12 ?", [12]), ("Should I merge https://github.com/acme/lamp/pull/12?", [12]),
+        ("Ready to merge PR #12?", [12]), ("The tests of #11 pass. Shall I start the merge train with #12 and #13?", [12, 13]),
+        ("Tu veux que je merge #12 maintenant ?", [12]), ("¿Quieres que fusione #12?", [12]), ("Can I go ahead and merge #12?", [12]),
     ])
     func aQuestionToMergeNamesItsPullRequests(question: String, numbers: [Int]) {
         #expect(Agreement.mergesAsked(in: question).map(\.number) == numbers)
@@ -236,6 +291,10 @@ struct AgreementPhrasesTests {
     @Test(arguments: [
         "Should I rebase #12?", "Merge #12.", "Should I wait before merging #12?", "Shall I hold off and not merge #12?", "Merge main into #12?",
         "Shall I merge #12's fix?", "Merge #12 into feat/shade?", "Shall I merge it?", "Is #12 ready?", "Je ne merge pas #12 ?",
+        "Shall I merge #12 or #13?", "Shall I merge #12 or wait for the tests?", "Should I merge #12 once CI is green?",
+        "Shall I merge #12 (pending your review)?", "Once CI is green:\nmerge #12?", "If CI passes, shall I merge #12?",
+        "Shall I queue #12 for review?", "Did you merge #12?",
+        "Should I delay merging #12?", "Should I drop the plan to merge #12?", "Should I check whether merging #12 breaks main?",
     ])
     func anyOtherQuestionNamesNone(question: String) {
         #expect(Agreement.mergesAsked(in: question).isEmpty)
@@ -261,5 +320,20 @@ struct TypedLineTests {
         #expect(line(["yes please"]) == nil)
         #expect(line(["\u{1B}[A", "y"]) == nil)
         #expect(line(["\u{1B}[200~ye"]) == nil)
+    }
+
+    /// "only once CI is green\", Enter, "ok", Enter.
+    @Test func aLineThatGoesOnIsNotTheWholeMessage() {
+        #expect(line(["y", "e", "s", "\\"]) == nil)
+        #expect(line(["n", "o", "\\", "\r", "o", "k"]) == nil)
+        #expect(line(["n", "o", "\\", "\r", "o", "k", "\r", "y"]) == "y")
+    }
+
+    @Test func aPasteNiruxSentIsNoPartOfTheNextLine() {
+        var input = TypedInput(since: 0)
+        input.note(Data("\u{1B}[200~[Nirux Mission] done\u{1B}[201~".utf8), sends: false, at: 0)
+        input.noteEnterByNirux()
+        for letter in "yes" { input.note(Data(String(letter).utf8), sends: false, at: 1) }
+        #expect(input.typedLine == "yes")
     }
 }

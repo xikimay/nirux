@@ -4,8 +4,8 @@ import Foundation
 /// they came: `<state dir>/projects/<space id>/<fileName>`, 0600. Lines
 /// older than `keptDays` go at launch and at the next append once the
 /// oldest is past it; what is kept then starts a day later, so the file is
-/// rewritten at most once a day. A line this build can't read is dropped
-/// then; a file it can't read is never rewritten. Past `maxFileBytes`
+/// rewritten at most once a day. A line this build can't read goes with the
+/// old ones before it; a file it can't read is never rewritten. Past `maxFileBytes`
 /// nothing is added until old lines go (`isFull`).
 struct SpaceLog<Entry: Codable & Sendable>: Sendable {
     let fileName: String
@@ -127,10 +127,12 @@ struct SpaceLog<Entry: Codable & Sendable>: Sendable {
         guard firstTime < now - Double(keptDays) * Self.day else { return }
         // Never over a file it couldn't read.
         guard case .data(let data) = RegularFileRead.read(url, maxBytes: readLimit) else { return }
-        let kept = decode(data).compactMap { $0 }.filter { time($0) >= now - Double(keptDays - 1) * Self.day }
-        let encoded = Data.encodeJSONLines(kept, capacityHint: kept.count * 128)
+        let kept = data.split(separator: UInt8(ascii: "\n")).drop { line in
+            guard let entry = try? JSONDecoder().decode(Entry.self, from: line) else { return true }
+            return time(entry) < now - Double(keptDays - 1) * Self.day
+        }
         do {
-            try PrivateFileWrite.write(encoded, to: url)
+            try PrivateFileWrite.write(Data(kept.map { $0 + [UInt8(ascii: "\n")] }.joined()), to: url)
         } catch {
             NiruxDebugLog.log("\(fileName): could not trim \(url.path): \(error)")
         }

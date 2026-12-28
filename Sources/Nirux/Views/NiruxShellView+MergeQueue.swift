@@ -54,7 +54,7 @@ extension NiruxShellView {
             return self.mergeQueues.values.contains { $0 !== controller && $0.isRunning && $0.repository == repository }
         }
         controller.onChange = { [weak self] in self?.mergeQueueDidChange(projectID: projectID) }
-        controller.onMerge = { Self.noteMerges($0, in: repository, spaceID: projectID) }
+        controller.onMerge = { Self.noteMerges($0, isRefused: $1, in: repository, spaceID: projectID) }
         mergeQueues[key] = controller
         return controller
     }
@@ -306,7 +306,19 @@ extension NiruxShellView {
 
     /// Stop, from a board's queue line: before the next command.
     func stopMergeQueue(board: ProjectBoardController, section id: String?) {
-        boardQueue(board, section: id)?.stop()
+        boardQueue(board, section: id).map(stopForUser)
+    }
+
+    private func stopForUser(_ queue: MergeQueueController) {
+        noteClick(.no, on: queue)
+        queue.stop()
+    }
+
+    /// What the user's click says of what this running queue hasn't merged yet.
+    private func noteClick(_ word: Agreement.Word, on queue: MergeQueueController) {
+        guard queue.isRunning, !queue.isDryRun, let engine = queue.engine else { return }
+        let left = engine.entries.filter { $0.mergeCommit == nil }
+        Self.noteQueueClick(word, left.map { ($0.number, $0.heads.last) }, in: queue.queueRepository, spaceID: queue.projectID)
     }
 
     /// Deleting a space whose queue runs would take its folders, and its
@@ -330,6 +342,7 @@ extension NiruxShellView {
               controller.resumableTrain != nil
         else { return requestMergeQueueStart(board: board, section: id) }
         guard let refusal = controller.resume(settings: settings) else {
+            noteClick(.yes, on: controller)
             dismissedMergeQueueNotices.remove(controller.key)
             return mergeQueueDidChange(projectID: board.projectID)
         }
@@ -424,10 +437,12 @@ extension NiruxShellView {
         }
         let controller = mergeQueue(projectID: panel.projectID, repository: panel.repository)
         guard controller.isDryRun == confirmation.isDryRun else { return panel.showError("Cancel, then Start again.") }
-        if !controller.isDryRun { Self.noteMergesConfirmed(confirmation.entries, in: panel.repository, spaceID: panel.projectID) }
         if let refusal = confirmation.joinsRunningTrain ? controller.add(confirmation, byLead: panel.isLeadsAddition)
             : controller.start(confirmation) {
             return panel.showError(refusal.message)
+        }
+        if !controller.isDryRun {
+            Self.noteQueueClick(.yes, confirmation.entries.map { ($0.number, $0.head) }, in: panel.repository, spaceID: panel.projectID)
         }
         if confirmation.joinsRunningTrain { forecastNextTrain(controller) }
         dismissedMergeQueueNotices.remove(MergeQueueKey(projectID: panel.projectID, repository: panel.repository))
@@ -508,9 +523,9 @@ extension NiruxShellView {
         statusBar.onQueueStop = { [weak self] in
             guard let self else { return }
             if stopsAll {
-                self.runningMergeQueues.forEach { $0.stop() }
+                self.runningMergeQueues.forEach(self.stopForUser)
             } else {
-                self.mergeQueues[key]?.stop()
+                self.mergeQueues[key].map(self.stopForUser)
             }
         }
         statusBar.onQueueDismiss = { [weak self] in

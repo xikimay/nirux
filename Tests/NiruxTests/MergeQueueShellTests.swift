@@ -1,4 +1,5 @@
 import AppKit
+import NiruxCore
 import XCTest
 @testable import Nirux
 
@@ -54,6 +55,23 @@ final class MergeQueueShellTests: XCTestCase {
         var world = readyWorld()
         world.checks[MQ.sha("a")] = MQ.checks(MQ.checkRun(id: 1, status: "IN_PROGRESS", conclusion: nil))
         return world
+    }
+
+    /// The sheet's reading of #7, ready to start.
+    private func startable(_ settings: BoardConfig.QueueSettings, isDryRun: Bool) -> MergeQueue.Confirmation {
+        var reading = MergeQueue.ConfirmationReading(settings: settings, isDryRun: isDryRun)
+        reading.rateLimit = MergeQueue.RateLimit(coreRemaining: 5000, coreReset: Date(), graphQLRemaining: 5000, graphQLReset: Date())
+        reading.baseMergeQueue = false
+        reading.baseRuns = []
+        var candidate = MergeQueue.ConfirmationReading.Candidate(number: 7)
+        candidate.pullRequest = MQ.pullRequest(7, head: MQ.sha("b"), repository: settings.gitHubRepository)
+        candidate.checks = MQ.checks(MQ.checkRun(id: 1))
+        candidate.comparison = .some(MergeQueue.Comparison(status: "ahead", aheadBy: 1, behindBy: 0, baseCommit: MQ.sha("0")))
+        candidate.local = MergeQueue.LocalState()
+        reading.candidates = [candidate]
+        let confirmation = MergeQueue.confirmation(reading)
+        XCTAssertTrue(confirmation.canStart)
+        return confirmation
     }
 
     @MainActor
@@ -265,18 +283,7 @@ final class MergeQueueShellTests: XCTestCase {
             BoardConfigStore.Entry(slot: .anchor(commonDir: "/code/gadgets/.git"), config: config("gadgets"))
         ]).get())
         let settings = try XCTUnwrap(store.load().view(for: .anchor(commonDir: "/code/gadgets/.git")).queueSettings)
-        var reading = MergeQueue.ConfirmationReading(settings: settings, isDryRun: true)
-        reading.rateLimit = MergeQueue.RateLimit(coreRemaining: 5000, coreReset: Date(), graphQLRemaining: 5000, graphQLReset: Date())
-        reading.baseMergeQueue = false
-        reading.baseRuns = []
-        var candidate = MergeQueue.ConfirmationReading.Candidate(number: 7)
-        candidate.pullRequest = MQ.pullRequest(7, head: MQ.sha("b"), repository: settings.gitHubRepository)
-        candidate.checks = MQ.checks(MQ.checkRun(id: 1))
-        candidate.comparison = .some(MergeQueue.Comparison(status: "ahead", aheadBy: 1, behindBy: 0, baseCommit: MQ.sha("0")))
-        candidate.local = MergeQueue.LocalState()
-        reading.candidates = [candidate]
-        let confirmation = MergeQueue.confirmation(reading)
-        XCTAssertTrue(confirmation.canStart)
+        let confirmation = startable(settings, isDryRun: true)
         let panel = MergeQueueConfirmationPanel(projectID: space.id, repository: settings.gitHubRepository, isDryRun: true, numbers: [7])
         panel.show(attachedTo: nil, repository: "acme/gadgets", baseBranch: "main")
         defer { panel.dismiss() }
@@ -288,6 +295,32 @@ final class MergeQueueShellTests: XCTestCase {
         XCTAssertEqual(queue.engine?.entries.map(\.number), [7], "started: \(panel.statusLabel?.stringValue ?? "")")
         XCTAssertNil(shell.mergeQueue(projectID: space.id, repository: MQ.widgets).engine, "the other repository's stays")
         queue.stop()
+    }
+
+    /// Start, on the sheet, is the user's yes to what it lists; a dry run merges nothing.
+    @MainActor
+    func testTheSheetsStartIsNotedAsAYes() throws {
+        for isDryRun in [false, true] {
+            let shell = makeShell(FakeQueueClient(world: waitingWorld(), isDryRun: isDryRun))
+            let space = shell.workspaceStore.createProfile(named: "Gadgets")
+            shell.setTeam(true, spaceID: space.id)
+            let store = try XCTUnwrap(BoardConfigStore(spaceID: space.id))
+            _ = store.save(BoardConfig(repository: "acme/gadgets", baseBranch: "main", requiredChecks: ["test"],
+                                       postMergeWorkflow: .workflow("nightly.yml")))
+            let settings = try XCTUnwrap(store.load().queueSettings)
+            let panel = MergeQueueConfirmationPanel(
+                projectID: space.id, repository: settings.gitHubRepository, isDryRun: isDryRun, numbers: [7]
+            )
+            panel.show(attachedTo: nil, repository: "acme/gadgets", baseBranch: "main")
+            defer { panel.dismiss() }
+            shell.confirmMergeQueueStart(startable(settings, isDryRun: isDryRun), panel: panel)
+            shell.mergeQueue(projectID: space.id, repository: settings.gitHubRepository).stop(byLead: true)
+            let notes = AgreementLog.shared.lines.load(spaceID: space.id).compactMap { line in
+                if case .note(let note) = line { note } else { nil }
+            }
+            XCTAssertEqual(notes.map(\.word), isDryRun ? [] : [.yes])
+            XCTAssertEqual(notes.flatMap(\.asked).map(\.head), isDryRun ? [] : [MQ.sha("b")])
+        }
     }
 
     /// A queue checks the worktrees of its space's repositories even where
@@ -626,18 +659,7 @@ final class MergeQueueShellTests: XCTestCase {
                                   postMergeWorkflow: .workflow("nightly.yml"))
         _ = try XCTUnwrap(BoardConfigStore(spaceID: space.id)).save(gadgets)
         let settings = try XCTUnwrap(BoardConfigStore(spaceID: space.id)?.load().queueSettings)
-        var reading = MergeQueue.ConfirmationReading(settings: settings, isDryRun: true)
-        reading.rateLimit = MergeQueue.RateLimit(coreRemaining: 5000, coreReset: Date(), graphQLRemaining: 5000, graphQLReset: Date())
-        reading.baseMergeQueue = false
-        reading.baseRuns = []
-        var candidate = MergeQueue.ConfirmationReading.Candidate(number: 7)
-        candidate.pullRequest = MQ.pullRequest(7, head: MQ.sha("b"), repository: settings.gitHubRepository)
-        candidate.checks = MQ.checks(MQ.checkRun(id: 1))
-        candidate.comparison = .some(MergeQueue.Comparison(status: "ahead", aheadBy: 1, behindBy: 0, baseCommit: MQ.sha("0")))
-        candidate.local = MergeQueue.LocalState()
-        reading.candidates = [candidate]
-        let confirmation = MergeQueue.confirmation(reading)
-        XCTAssertTrue(confirmation.canStart)
+        let confirmation = startable(settings, isDryRun: true)
         let panel = MergeQueueConfirmationPanel(
             projectID: space.id, repository: settings.gitHubRepository, isDryRun: true, numbers: [7]
         )

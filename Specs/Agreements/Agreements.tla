@@ -23,8 +23,9 @@
 \* The code has the first step, for merges. There:
 \* - the object is a pull request, from the moment it is opened, and its version
 \*   its head. The queue's own branch updates keep the version: its intent names
-\*   every head it made from the confirmed one. The intent doesn't name its yes:
-\*   the notes before its time give it.
+\*   every head it made from the confirmed one. It names no yes (Pass): GitHub can
+\*   refuse the call, so every word up to the merge counts.
+\* - what GitHub refused is written too, only to say who merged later.
 \* - a message is read for one pull request: a yes or a no to a question that
 \*   names others is, for this one, only "wrote something".
 \* - the list is read when the user opens it: Reads is fair because they can.
@@ -35,7 +36,10 @@
 \* Assumed: words read as a yes are one, and clocks agree on whether an act came
 \* before a message. Not modeled: rules ("Always") and any go given before the
 \* object exists, two objects, two Macs, an intent that can't be written (held
-\* as a note is).
+\* as a note is), the spaces' separate logs (read together).
+\*
+\* For the second step: a call GitHub refuses must give its yes back
+\* (LastNoSeen, checked without Cards only).
 EXTENDS Naturals
 
 CONSTANTS
@@ -303,7 +307,7 @@ AgentText ==
 Pass ==
     /\ app = "up" /\ gate = "idle" /\ pend = 0
     /\ passes < MaxPasses /\ n < MaxActs
-    /\ LET k == YesFor(head) IN
+    /\ LET k == IF Cards \/ Flaw = "EndsAtTheCall" THEN YesFor(head) ELSE 0 IN
        /\ Enforce => k # 0
        /\ pass' = [id |-> passes + 1, head |-> head, note |-> k]
        /\ note' = IF k # 0 /\ Flaw # "UsedAfterCall" THEN [note EXCEPT ![k].st = "used"] ELSE note
@@ -344,15 +348,16 @@ Push ==
     /\ UNCHANGED <<n, world, listed, old, calls, disk, app, shown, pend, gate, pass, reading, got, gotOld,
                    bounds, truth>>
 
-\* The call names the version it is for: GitHub refuses it on another.
+\* The call names the version it is for: GitHub refuses it on another, and may
+\* refuse it for its own rules.
 Land ==
     \E j \in Passes :
         /\ calls[j] # 0
         /\ calls' = [calls EXCEPT ![j] = 0]
-        /\ IF n < MaxActs /\ (calls[j] = head \/ Flaw = "NoPin")
-           THEN /\ n' = n + 1
-                /\ world' = [world EXCEPT ![n + 1] = [head |-> head, by |-> "gate", id |-> j]]
-           ELSE UNCHANGED <<n, world>>
+        /\ \/ /\ n < MaxActs /\ (calls[j] = head \/ Flaw = "NoPin")
+              /\ n' = n + 1
+              /\ world' = [world EXCEPT ![n + 1] = [head |-> head, by |-> "gate", id |-> j]]
+           \/ UNCHANGED <<n, world>>
         /\ UNCHANGED <<head, listed, old, disk, app, shown, pend, gate, pass, reading, got, gotOld, bounds, truth>>
 
 Outside ==
@@ -468,6 +473,11 @@ UserYes(k, h) == note[k].st # "empty" /\ note[k].by = "user" /\ note[k].kind = "
 AgreedIsTrue ==
     \A i \in Acts : verdict[i] = "agreed" =>
         \E k \in Notes : note[k].act = i /\ UserYes(k, world[i].head) /\ note[k].at < i
+
+\* A no said before someone else's act is never hidden by an older yes.
+LastNoSeen ==
+    \A i \in Acts : verdict[i] = "agreed" /\ world[i].by = "outside" =>
+        \A k \in Notes : note[k].kind = "no" /\ note[k].at < i => \E y \in Notes : y > k /\ note[y].act = i
 
 \* "No agreement" is written only when the agent got no word from the user.
 NoneIsTrue == \A i \in Acts : verdict[i] = "none" => \A at \in heard : at >= i

@@ -504,7 +504,10 @@ final class NiruxShellView: NSView {
             // An agent's questions and Allows hold within one space.
             if settleTalks(now: Date().timeIntervalSince1970) { checkAgentWakes() }
         }
-        workspaceStore.onProfileCreated = { [weak self] space in self?.changeSpaceDefaults(spaceID: space) { $0.team = false } }
+        workspaceStore.onProfileCreated = { [weak self] space in
+            self?.changeSpaceDefaults(spaceID: space) { $0.team = false }
+            AgreementLog.shared.begin(spaceIDs: [space])
+        }
         wantsLayer = true
         layer?.backgroundColor = Theme.Color.canvas.cgColor
         divider.boxType = .separator

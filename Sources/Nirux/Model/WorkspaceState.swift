@@ -254,6 +254,8 @@ final class WorkspaceState {
     var hasNotification: Bool { notification != nil }
     /// Start of the last successful PR read for this revision, including an empty result.
     private(set) var pullRequestReadAt: TimeInterval?
+    /// When the head of `prInfo` was first read.
+    private(set) var pullRequestHeadReadAt: TimeInterval?
     var prInfo: PRInfo? {
         didSet {
             if prInfo?.url != oldValue?.url || prInfo?.state != .open { prFeedback = nil }
@@ -650,6 +652,7 @@ extension WorkspaceState {
         if !sameRevision || (context?.identity.isDirty == true && Self.isTerminalPullRequest(prInfo)) {
             prInfo = nil
             pullRequestReadAt = nil
+            pullRequestHeadReadAt = nil
         }
         diffStats = nil
         if !titleIsManual, let branch = context?.branch, !branch.isEmpty {
@@ -682,6 +685,7 @@ extension WorkspaceState {
         else { return false }
         pullRequestReadFailed = false
         pullRequestReadAt = readStartedAt
+        if prInfo?.headRefOid != info?.headRefOid { pullRequestHeadReadAt = readStartedAt }
         pullRequestSpace = profileID
         if !isInactive, let info,
            let seen = SessionPullRequests.Observation(info, space: profileID, branch: context.branch,

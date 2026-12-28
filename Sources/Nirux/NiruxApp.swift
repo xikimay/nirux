@@ -402,6 +402,7 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
         MergeQueueController.waitForFiles()
         // So are the threads' last lines (local appends, quick).
         TaskThread.Store.queue.sync {}
+        AgreementLog.shared.flush()
         keepAwakeController?.shutdown()
         // A claude left running would go on reading, on the user's plan.
         ExplainQueue.shared.cancelAll(waitingUpTo: 2)

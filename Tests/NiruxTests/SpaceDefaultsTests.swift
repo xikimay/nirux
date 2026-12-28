@@ -440,7 +440,8 @@ final class SpaceDefaultsTests: XCTestCase {
         try Data("npm ci\n".utf8).write(to: folder.appendingPathComponent("setup/web-1.sh"))
         try Data("Goals.\n".utf8).write(to: folder.appendingPathComponent("brief.md"))
         let logs = [RuleProposalStore.fileName, LoopLog.lines.fileName, ReviewFindings.lines.fileName, ReviewChecklist.reaches.fileName]
-        for name in logs + [DailyPassState.fileName, Plan.Store.fileName, Plan.Store.historyFileName] {
+        let states = [DailyPassState.fileName, Plan.Store.fileName, Plan.Store.historyFileName, AgreementLog.shared.lines.fileName]
+        for name in logs + states {
             try Data("{}\n".utf8).write(to: folder.appendingPathComponent(name))
         }
         let settings = folder.appendingPathComponent(ClaudeSpaceSettings.fileName)

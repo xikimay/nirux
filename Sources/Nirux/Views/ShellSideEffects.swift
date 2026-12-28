@@ -299,7 +299,7 @@ struct ShellSideEffects {
     var openURL: @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) }
 
     /// See `Agreement.readMerges`. Called off the main thread.
-    var readMerges: @Sendable (_ repository: String, _ since: TimeInterval) -> Result<[Agreement.Merge], GitHub.CLI.Failure> = {
+    var readMerges: @Sendable (_ repository: String, _ since: TimeInterval) -> (merges: [Agreement.Merge], failure: GitHub.CLI.Failure?) = {
         Agreement.readMerges(of: $0, since: $1)
     }
 

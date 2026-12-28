@@ -6,6 +6,7 @@ import XCTest
 /// the list ⌘P opens (docs/design/agreements.md).
 @MainActor
 final class AgreementsFlowTests: XCTestCase {
+    private static let pushed = String(repeating: "c", count: 40)
     private static let head = String(repeating: "a", count: 40)
 
     @MainActor
@@ -22,7 +23,7 @@ final class AgreementsFlowTests: XCTestCase {
                 pullRequest: .init(repository: "acme/widgets", number: 12), title: "Dim the lamp", url: "https://github.com/acme/widgets/pull/12",
                 head: head, openedAt: now - 60, mergedAt: now + 1
             )
-            harness.shell.sideEffects.readMerges = { _, _ in .success([merge]) }
+            harness.shell.sideEffects.readMerges = { _, _ in ([merge], nil) }
             harness.runPaletteCommand(NiruxShellView.agreementsTitle)
             func row() -> PaletteAction? { harness.shell.commandPalette?.filteredActions.first { $0.title == "#12 Dim the lamp" } }
             harness.waitUntil("the merge in the list", file: file, line: line) { row() != nil }
@@ -35,7 +36,11 @@ final class AgreementsFlowTests: XCTestCase {
     }
 
     /// A task's Claude that ended its turn on `question`, its pull request #12 on screen.
-    private func withQuestion(_ question: String = "Shall I merge #12?", _ body: (Asked) throws -> Void) throws {
+    /// `isClassified`: the turn-end classifier runs, a setting. `pushes`: a
+    /// commit was pushed since GitHub was read.
+    private func withQuestion(
+        _ question: String = "Shall I merge #12?", isClassified: Bool = true, pushes: Bool = false, _ body: (Asked) throws -> Void
+    ) throws {
         try UIFlowHarness.run { harness in
             try UIFlowHarness.git(["remote", "add", "origin", "https://github.com/acme/widgets.git"], at: harness.repo)
             harness.shell.addWorkspace(title: "Lamp", cwd: harness.repo)
@@ -49,6 +54,13 @@ final class AgreementsFlowTests: XCTestCase {
             )
             task.updateGitContext(context)
             XCTAssertTrue(task.applyPullRequestInfo(pullRequest, for: context))
+            if pushes {
+                let pushed = harness.repo + "/.git/refs/remotes/origin/feat/lamp"
+                try FileManager.default.createDirectory(atPath: (pushed as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+                try Self.pushed.write(toFile: pushed, atomically: true, encoding: .utf8)
+                task.updateGitContext(GitContext(branch: "feat/lamp", identity: GitIdentity(repositoryRoot: harness.repo, head: Self.pushed)))
+                XCTAssertNil(task.prInfo)
+            }
             let standIn = AgentStandIn()
             defer { standIn.remove() }
             standIn.launch(in: column)
@@ -59,8 +71,12 @@ final class AgreementsFlowTests: XCTestCase {
                 AgentHookEvent(kind: .claude, name: name, agentUUID: agentUUID, sessionID: "s", finalMessage: message, timestamp: time)
             }
             _ = pty.applyAgentHook(hook(.userPromptSubmit, at: now), isUserFocused: false)
-            let turnEnd = try XCTUnwrap(pty.applyAgentHook(hook(.stop, at: now + 0.001, message: question), isUserFocused: false).turnEnd)
-            pty.applyTurnEndVerdict(.asks(TurnEndQuestion(text: question, isYesNo: true)), for: turnEnd, isUserFocused: false)
+            var stop = hook(.stop, at: now + 0.001, message: isClassified ? question : nil)
+            stop.questionLine = question
+            let turnEnd = pty.applyAgentHook(stop, isUserFocused: false).turnEnd
+            if isClassified {
+                pty.applyTurnEndVerdict(.asks(TurnEndQuestion(text: question, isYesNo: true)), for: try XCTUnwrap(turnEnd), isUserFocused: false)
+            }
             try body(Asked(harness: harness, task: task, pty: pty, standIn: standIn))
         }
     }
@@ -73,10 +89,30 @@ final class AgreementsFlowTests: XCTestCase {
                 lineWhenNoted = pty?.typedInput.typedLine
                 tell(message)
             }
+            // The same head, read again since the question.
+            let context = try XCTUnwrap(asked.task.gitContext)
+            _ = asked.task.applyPullRequestInfo(asked.task.prInfo, for: context, readStartedAt: Date().timeIntervalSince1970 + 1)
             asked.type("yess")
             asked.pty.sendRaw("\r")
             XCTAssertEqual(lineWhenNoted, "yess", "its Enter is still to come")
             XCTAssertTrue(try asked.verdict().hasPrefix("You agreed "))
+        }
+    }
+
+    func testAYesIsFoundWithoutTheClassifier() throws {
+        try withQuestion(isClassified: false) { asked in
+            asked.type("yes")
+            asked.pty.sendRaw("\r")
+            XCTAssertTrue(try asked.verdict().hasPrefix("You agreed "))
+        }
+    }
+
+    /// GitHub isn't read again yet.
+    func testAYesJustAfterAPushIsForThePushedHead() throws {
+        try withQuestion(pushes: true) { asked in
+            asked.type("yes")
+            asked.pty.sendRaw("\r")
+            XCTAssertTrue(try asked.verdict(head: Self.pushed).hasPrefix("You agreed "))
         }
     }
 
@@ -130,6 +166,100 @@ final class AgreementsFlowTests: XCTestCase {
             let palette = try XCTUnwrap(asked.harness.shell.commandPalette)
             asked.harness.press(.returnKey, in: palette.panel)
             XCTAssertIdentical(asked.harness.shell.activeWorkspace, asked.task)
+        }
+    }
+
+    /// Codex says it asks, not which keys answer: any may.
+    func testALetterThatAnswersCodexIsNoted() throws {
+        try UIFlowHarness.run { harness in
+            let printer = AgentPrinter(folder: try temporaryFolder("nirux-codex-answer"))
+            let workspace = try XCTUnwrap(harness.shell.activeWorkspace)
+            workspace.addColumn(command: try printer.command(named: "codex"), agentUUID: UUID().uuidString, cwd: harness.repo)
+            let pty = try XCTUnwrap(workspace.columns.last?.pty)
+            var told = 0
+            pty.onUserMessage = { _ in told += 1 }
+            harness.waitUntil("its agent") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "codex" }
+            pty.sendRaw("y")
+            XCTAssertEqual(told, 0, "a letter of a prompt")
+            try printer.say(AgentPrinter.status("state=blocked:kind=permission:app=codex"))
+            harness.waitUntil("its dialog") { pty.foregroundProcess(snapshot: harness.shownReading()).map(pty.showsDialog) == true }
+            pty.sendRaw("y")
+            XCTAssertEqual(told, 1)
+        }
+    }
+
+    /// From Remote Control: the conversation has them, and no Enter here.
+    func testAMessageSentFromElsewhereIsNoted() throws {
+        let transcript = try temporaryFolder("nirux-elsewhere").appendingPathComponent("lead.jsonl")
+        let now = Date().timeIntervalSince1970
+        func stamp(_ time: TimeInterval) -> String {
+            Date(timeIntervalSince1970: time).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        }
+        func line(_ id: String, at time: TimeInterval) -> String {
+            #"{"type":"user","origin":{"kind":"human"},"promptId":"\#(id)","sessionId":"s","timestamp":"\#(stamp(time))","#
+                + #""message":{"role":"user","content":"…"}}"#
+        }
+        let queued = #"{"type":"attachment","sessionId":"s","timestamp":"\#(stamp(now - 10))","attachment":{"type":"queued_command","#
+            + #""prompt":"…","commandMode":"prompt","origin":{"kind":"human"},"humanTurn":true,"timestamp":"\#(stamp(now - 10))"}}"#
+        let pty = PtySession()
+        var told: [TimeInterval] = []
+        pty.onUserMessage = { told.append($0.at.rounded()) }
+        pty.sendRaw("[Nirux Mission] fix it\r", typedByNirux: true)
+        let lines = [
+            line("resumed", at: now - 500), line("launch", at: now - 99), line("elsewhere", at: now - 20), queued,
+            line("here", at: Date().timeIntervalSince1970), line("just after", at: now + 3),
+        ]
+        try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: transcript)
+        pty.applyAgentHook(
+            AgentHookEvent(kind: .claude, name: .sessionStart, sessionID: "s", transcriptPath: transcript.path, timestamp: now - 100),
+            isUserFocused: false
+        )
+        pty.readTranscriptPrompts()
+        XCTAssertEqual(told, [now - 20, now - 10, now + 3].map { $0.rounded() })
+    }
+
+    /// `claude "merge #12"`, typed in a shell: only the conversation shows it.
+    func testThePromptTheUserLaunchedAnAgentWithIsNoted() throws {
+        let start = Date().timeIntervalSince1970 + 1
+        for byNirux in [false, true] {
+            let transcript = try temporaryFolder("nirux-launched").appendingPathComponent("lead.jsonl")
+            let stamp = Date(timeIntervalSince1970: start + 1).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+            let line = #"{"type":"user","origin":{"kind":"human"},"promptId":"p","sessionId":"s","timestamp":"\#(stamp)","#
+                + #""message":{"role":"user","content":"…"}}"#
+            try Data((line + "\n").utf8).write(to: transcript)
+            let pty = PtySession()
+            var told = 0
+            pty.onUserMessage = { _ in told += 1 }
+            pty.sendRaw("claude 'merge #12'\r", typedByNirux: byNirux)
+            pty.applyAgentHook(
+                AgentHookEvent(kind: .claude, name: .sessionStart, sessionID: "s", transcriptPath: transcript.path, timestamp: start),
+                isUserFocused: false
+            )
+            pty.readTranscriptPrompts()
+            XCTAssertEqual(told, byNirux ? 0 : 1)
+        }
+    }
+
+    /// Its tasks go on in General, without what was said to them.
+    func testADeletedSpacesMessagesMayBeMissing() throws {
+        try UIFlowHarness.run { harness in
+            let log = AgreementLog.shared
+            let general = WorkspaceProfile.defaultID
+            log.begin(spaceIDs: [general])
+            let space = harness.shell.workspaceStore.createProfile(named: "Lamps").id
+            log.flush()
+            XCTAssertEqual(log.lines.load(spaceID: space).count, 1, "noted from its start")
+            func verdict(openedAt: TimeInterval) -> Agreement.Verdict? {
+                let merge = Agreement.Merge(
+                    pullRequest: .init(repository: "acme/widgets", number: Int(openedAt)), title: "", url: "", head: "h1",
+                    openedAt: openedAt, mergedAt: openedAt + 10
+                )
+                return log.judge([merge], read: [], spaceID: general, others: [], at: openedAt).judged.last?.verdict
+            }
+            let opened = Date().timeIntervalSince1970
+            XCTAssertEqual(verdict(openedAt: opened + 100), Agreement.Verdict.none)
+            harness.shell.deleteSpace(profileID: space)
+            XCTAssertEqual(verdict(openedAt: opened), .unclear)
         }
     }
 }

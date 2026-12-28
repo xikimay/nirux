@@ -114,6 +114,8 @@ final class CloudHandoffFlowTests: XCTestCase {
             harness.restartedAgent = worker.command(named: "claude")
             shell.resumeHere(task)
             harness.waitUntil("the task back") { task.cloudTask == nil }
+            let gaps = AgreementLog.shared.lines.load(spaceID: task.profileID).filter { if case .gap = $0 { true } else { false } }
+            XCTAssertEqual(gaps.count, 2, "sent, then back: the user's words between them went to the server")
         }
     }
 
