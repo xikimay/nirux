@@ -4878,7 +4878,9 @@ final class DirectMidTurnFlowTests: XCTestCase {
         }
     }
 
+    /// A poll that starts now: one already on its way tells of the turn before.
     private func pollOnce(_ turn: Turn, _ why: String) {
+        turn.harness.waitUntil("the last poll's end: \(why)") { turn.box?.busy == false }
         let before = turn.cloud.polls
         poll(turn, until: "a poll: \(why)") { turn.cloud.polls > before }
         turn.harness.waitUntil("its end: \(why)") { turn.box?.busy == false }
