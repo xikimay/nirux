@@ -112,7 +112,7 @@ final class SessionAgentView: NSView {
         let paragraphs = NSMutableAttributedString()
         added.forEach(paragraphs.append)
         keepingTheEnd { storage.replaceCharacters(in: NSRange(location: start, length: end - start), with: paragraphs) }
-        lengths = lengths.prefix(head) + added.map(\.length) + lengths.suffix(tail)
+        lengths.replaceSubrange(head..<lengths.count - tail, with: added.map(\.length))
         pieces = next
     }
 

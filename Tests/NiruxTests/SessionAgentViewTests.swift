@@ -30,7 +30,7 @@ final class SessionAgentViewTests: XCTestCase {
         XCTAssertTrue(text.string.contains("1m"), text.string)
         XCTAssertEqual((text.string as NSString).substring(with: text.selectedRange()), "build is done")
 
-        let grown = [.asked("Run both."), call("swift test"), call("swift build"), .wrote("Both are done."), call("ls")]
+        let grown: [Entry] = [.asked("Run both."), call("swift test"), call("swift build"), .wrote("Both are done."), call("ls")]
         view.show(grown, now: start + 101)
         XCTAssertEqual(text.string, self.view(grown).text.string)
         view.show(Array(grown.prefix(1)), now: start + 102)
@@ -50,7 +50,7 @@ final class SessionAgentViewTests: XCTestCase {
     func testItFollowsTheEndUnlessTheUserScrolledUp() throws {
         var entries = (0..<60).map { Entry.wrote("Step \($0)") }
         let view = view(entries), clip = try XCTUnwrap(view.text.enclosingScrollView?.contentView)
-        func isAtEnd() -> Bool { clip.bounds.maxY >= view.text.frame.maxY - 1 }
+        @MainActor func isAtEnd() -> Bool { clip.bounds.maxY >= view.text.frame.maxY - 1 }
         XCTAssertTrue(isAtEnd())
         entries += [.wrote("Step 60"), .wrote("Step 61")]
         view.show(entries)
