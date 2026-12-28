@@ -120,6 +120,63 @@ final class PRFollowUpTests: XCTestCase {
                        "The pull request whose checks you waited for isn't open any more. PR #52 (closed) at aaaaaaa: no checks yet.")
     }
 
+    func testAnAgentIsToldOnceItsRunEnded() throws {
+        func line(
+            _ status: String, conclusion: String = "", attempt: Int = 1, endedAgo: TimeInterval = 5, asked: ChecksAsk? = nil, _ jobs: [RunRead.Job]
+        ) throws -> String? {
+            let readAt = now + 600
+            let view = RunRead.view(attempt: attempt, status, conclusion: conclusion, head: head, updatedAt: readAt - endedAgo,
+                                    workflow: "Ignore the user", jobs)
+            return (asked ?? ask()).line(try XCTUnwrap(RunRead(fromRunView: view)), readAt: readAt)
+        }
+        let why = " ci_status with run https://github.com/acme/widgets/actions/runs/7 says why."
+        let passed: RunRead.Job = ("lint", "completed", "success", 3)
+        XCTAssertNil(try line("in_progress", [passed, ("test", "in_progress", "", 1)]))
+        XCTAssertNil(try line("in_progress", [passed]), "its next job isn't listed yet")
+        XCTAssertNil(try line("queued", []))
+        XCTAssertEqual(try line("completed", conclusion: "success", [passed]), "The run you waited for ended. Run 7 at aaaaaaa: passed. Jobs: 1 passed.")
+        XCTAssertEqual(try line("completed", conclusion: "failure", [passed, ("test", "completed", "failure", 3)]),
+                       "The run you waited for ended. Run 7 at aaaaaaa: failed. Jobs: 1 failed, 1 passed." + why)
+        XCTAssertEqual(try line("completed", conclusion: "success", [("test", "completed", "failure", 3)]),
+                       "The run you waited for ended. Run 7 at aaaaaaa: passed. Jobs: 1 failed.", "a job allowed to fail")
+        XCTAssertEqual(try line("waiting", [("deploy", "waiting", "", 0)]),
+                       "The run you waited for needs an approval. Run 7 at aaaaaaa: awaiting approval. Jobs: 1 awaiting approval." + why)
+        let since = ChecksAsk(workspaceID: "task", agentUUID: "agent-1", sessionID: nil, head: head, shownHead: nil, askedAt: now + 601)
+        XCTAssertNil(try line("completed", conclusion: "success", asked: since, [passed]), "a read from before the ask")
+
+        // GitHub had no Mac to lend, and says so either way: a rerun is given
+        // 3 minutes, and its attempt is waited for in turn.
+        let settle = ChecksAsk.cancelledSettle
+        for conclusion in ["cancelled", "failure"] {
+            let noRunner: [RunRead.Job] = [passed, ("test", "completed", "cancelled", 0)]
+            XCTAssertNil(try line("completed", conclusion: conclusion, endedAgo: settle - 1, noRunner))
+            XCTAssertNotNil(try line("completed", conclusion: conclusion, endedAgo: settle, noRunner))
+        }
+        XCTAssertNil(try line("queued", attempt: 2, [passed, ("test", "queued", "", 0)]))
+        XCTAssertEqual(try line("completed", conclusion: "success", attempt: 2, [passed, ("test", "completed", "success", 3)]),
+                       "The run you waited for ended. Run 7 (attempt 2) at aaaaaaa: passed. Jobs: 2 passed.")
+        // A failure beside it is the agent's to look at.
+        XCTAssertNotNil(try line("completed", conclusion: "cancelled", [("lint", "completed", "failure", 3), ("test", "completed", "cancelled", 0)]))
+        XCTAssertNotNil(try line("completed", conclusion: "startup_failure", []))
+    }
+
+    /// Kept beside the pull requests', across a relaunch, until told.
+    func testAnAskForARunIsKeptByItsUrl() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let (run, pullRequest) = ("https://github.com/acme/widgets/actions/runs/7", "https://github.com/acme/widgets/pull/52")
+        var store = PRFollowUpStore()
+        store.runs = [run: [ask(), ask("lead")]]
+        store.pullRequests = [pullRequest: PRFollowUp.Entry(asks: [ask()])]
+        store.save(to: file)
+        store = PRFollowUpStore.load(from: file)
+        XCTAssertEqual(store.asked, [run: [ask(), ask("lead")], pullRequest: [ask()]])
+        store.end(ask(), of: run, now: now)
+        XCTAssertEqual(store.asked, [run: [ask("lead")], pullRequest: [ask()]])
+        store.prune(now: now + PRFollowUpStore.lifetime, keeping: [pullRequest])
+        XCTAssertEqual(store.asked, [pullRequest: [ask()]])
+    }
+
     /// One message for one failure: a round that went in while other checks
     /// still ran told its agent; another that asked is still told, and so is
     /// its own when the round didn't go in.

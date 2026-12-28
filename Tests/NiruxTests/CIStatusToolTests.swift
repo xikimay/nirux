@@ -104,7 +104,7 @@ final class CIStatusToolTests: XCTestCase {
             holds: { _, commit in
                 commit == world.checkout?.identity.head || world.ancestors.contains(commit) ? true : world.others.contains(commit) ? false : nil
             },
-            pushed: { _, _ in world.pushed },
+            pushed: { _, _ in world.pushed }, isInSpace: { repository, _ in repository == GitHubRepository(owner: "acme", name: "widgets") },
             sleep: { calls.sleep($0) }, now: { calls.now }
         )
         let context = context ?? NiruxMCPServer.Context(
@@ -319,6 +319,110 @@ final class CIStatusToolTests: XCTestCase {
         let world = World(pullRequests: [Self.pullRequest([Self.check("core", run: 7, status: "IN_PROGRESS")])])
         XCTAssertTrue(call(["wait": 45], world, calls, context: app.context).text.contains("Still pending after 45 s"))
         XCTAssertEqual(calls.sleeps, [30, 15])
+    }
+
+    // MARK: - A run
+
+    private static func run(
+        attempt: Int = 1, _ status: String, conclusion: String = "", repository: String = CIStatusToolTests.repository,
+        _ jobs: [RunRead.Job]
+    ) -> String {
+        String(decoding: RunRead.view(attempt: attempt, status, conclusion: conclusion, repository: repository, jobs), as: UTF8.self)
+    }
+
+    /// By its url or its id: where it stands, and what its failed jobs' log
+    /// says, as for a pull request's checks.
+    func testARunSaysWhereItStandsAndWhatItsLogSays() {
+        let failed = Self.run(attempt: 2, "completed", conclusion: "failure", [("lint", "completed", "success", 3), ("test", "completed", "failure", 3)])
+        let world = World(pullRequests: [], runViews: [7: failed], logs: [7: Self.log(["##[error]The operation was canceled."])])
+        let text = """
+            Run 7 (attempt 2) at aaaaaaa: failed. Jobs: 1 failed, 1 passed.
+            Failed:
+            - Flake gate / test: run 7, attempt 2
+                error: The operation was canceled.
+            Passed: Flake gate / lint
+            """
+        let calls = Calls()
+        XCTAssertEqual(call(["run": "\(Self.repository)/actions/runs/7/job/70?pr=52"], world, calls).text, text)
+        XCTAssertEqual(calls.gh.first, RunRead.arguments(id: 7, repository: "github.com/acme/widgets"))
+        for id: Any in ["7", 7] {
+            let calls = Calls()
+            XCTAssertEqual(call(["run": id, "wait": 45], world, calls).text, text)
+            XCTAssertEqual(calls.gh.first, RunRead.arguments(id: 7, repository: nil), "the folder's repository")
+            XCTAssertEqual(calls.sleeps, [], "already over")
+        }
+        XCTAssertEqual(call(["run": 7], World(pullRequests: [], runViews: [7: Self.run("queued", [])])).text, """
+            Run 7 at aaaaaaa: queued. No job yet.
+            Pass wait (seconds) to be told when they end.
+            """)
+        XCTAssertEqual(call(["run": 7], World(pullRequests: [], runViews: [7: Self.run("completed", conclusion: "startup_failure", [])])).text,
+                       "Run 7 at aaaaaaa: failed. No job ran.")
+    }
+
+    /// gh reads with the user's account: another repository's run is never
+    /// asked for by its url, nor shown by an id gh finds there.
+    func testARunOfARepositoryOutsideTheSpaceIsRefused() {
+        let elsewhere = "https://github.com/acme/secrets"
+        let world = World(pullRequests: [], runViews: [7: Self.run("in_progress", repository: elsewhere, [("deploy", "in_progress", "", 1)])])
+        let calls = Calls()
+        let refusal = "github.com/acme/secrets is no remote of your folder or of a repository of your space: Nirux reads GitHub with "
+            + "the user's account, so it opens no other repository for an agent."
+        let named = call(["run": elsewhere + "/actions/runs/7"], world, calls)
+        XCTAssertEqual(named.text, refusal)
+        XCTAssertTrue(named.isError)
+        XCTAssertEqual(calls.gh, [])
+        XCTAssertEqual(call(["run": 7], world).text, refusal)
+
+        for arguments: [String: Any] in [["run": 0], ["run": true], ["run": 1.5], ["run": "nightly.yml"], ["run": "\(Self.repository)/pull/52"],
+                                         ["run": 7, "pull_request": 52], ["run": 8]] {
+            XCTAssertTrue(call(arguments, world).isError, "\(arguments)")
+        }
+    }
+
+    /// The remotes of the agent's folder and of its space's repositories,
+    /// whatever another space holds.
+    func testASpacesRepositoriesAreThoseItsRemotesName() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-ci-space-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        func repository(_ name: String, remote: String) throws -> URL {
+            let folder = root.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            for arguments in [["init", "-q"], ["remote", "add", "origin", remote]] {
+                XCTAssertEqual(WorktreeCleanup.git(arguments, in: folder.path, tools: .installed).status, 0)
+            }
+            return folder
+        }
+        let own = try repository("own", remote: "https://github.com/acme/widgets.git")
+        let sibling = try repository("sibling", remote: "git@github.com:acme/Gears.git")
+        let other = try repository("other", remote: "https://github.com/acme/secrets")
+        let spaces: [[String: Any]] = [("space", sibling), ("another", other)].map { id, folder in
+            ["id": id, "name": id, "anchors": [["kind": "gitRepository", "commonDir": folder.appendingPathComponent(".git").path, "name": id]]]
+        }
+        try JSONSerialization.data(withJSONObject: ["schemaVersion": 2, "projects": spaces]).write(to: root.appendingPathComponent("projects.json"))
+        let context = NiruxMCPServer.Context(
+            workingDirectory: own.path, environment: ["NIRUX_PROFILE_ID": "space"], stateDirectory: root, claudeProjects: root
+        )
+        let held = ["widgets", "gears", "secrets"].filter { CIStatusTool.spaceHolds(GitHubRepository(owner: "acme", name: $0), context) }
+        XCTAssertEqual(held, ["widgets", "gears"])
+        XCTAssertFalse(CIStatusTool.spaceHolds(GitHubRepository(host: "github.example.com", owner: "acme", name: "widgets"), context))
+    }
+
+    func testAWaitForARunIsNiruxsToo() throws {
+        let world = World(pullRequests: [], runViews: [7: Self.run("in_progress", [("test", "in_progress", "", 1)])])
+        let app = try startApp()
+        let calls = Calls()
+        XCTAssertEqual(call(["run": 7, "wait": 45], world, calls, context: app.context).text, """
+            Run 7 at aaaaaaa: running. Jobs: 1 running.
+            Noted.
+            Running: Flake gate / test
+            """)
+        XCTAssertEqual(calls.sleeps, [])
+        XCTAssertEqual(app.asked.withLock { $0 }.map { $0.argumentObject as NSDictionary }, [
+            ["run": "\(Self.repository)/actions/runs/7", "head": Self.head]
+        ])
+        let refused = Calls()
+        XCTAssertTrue(call(["run": 7, "wait": 45], world, refused, context: try startApp(refusing: true).context).text.contains("Still pending after 45 s"))
+        XCTAssertEqual(refused.sleeps, [30, 15])
     }
 
     // MARK: - A separate run that skipped every job
@@ -635,5 +739,28 @@ final class CIStatusToolTests: XCTestCase {
         XCTAssertFalse(text.unicodeScalars.contains { $0 != "\n" && ($0.properties.generalCategory == .control || $0.properties.generalCategory == .format) }, text)
         XCTAssertTrue(text.contains("lint⟨U+001B⟩]0;title⟨U+0007⟩⟨U+202E⟩"), text)
         XCTAssertTrue(text.contains("error: 8;;https://x⟨U+0007⟩red"), text)
+    }
+}
+
+extension RunRead {
+    typealias Job = (name: String, status: String, conclusion: String, steps: Int)
+
+    /// What `gh run view --json` prints of the run 7.
+    static func view(
+        attempt: Int = 1, _ status: String, conclusion: String = "", head: String = String(repeating: "a", count: 40),
+        updatedAt: TimeInterval = 0, repository: String = "https://github.com/acme/widgets", workflow: String = "Flake gate", _ jobs: [Job]
+    ) -> Data {
+        let url = "\(repository)/actions/runs/7"
+        let run: [String: Any] = [
+            "databaseId": 7, "attempt": attempt, "status": status, "conclusion": conclusion, "headSha": head, "event": "workflow_dispatch",
+            "url": url, "workflowName": workflow, "updatedAt": Date(timeIntervalSince1970: updatedAt).ISO8601Format(),
+            "jobs": jobs.enumerated().map { index, job in
+                [
+                    "databaseId": 70 + index, "name": job.name, "status": job.status, "conclusion": job.conclusion,
+                    "url": "\(url)/job/\(70 + index)", "steps": Array(repeating: ["name": "Run tests", "conclusion": ""], count: job.steps)
+                ] as [String: Any]
+            }
+        ]
+        return (try? JSONSerialization.data(withJSONObject: run)) ?? Data()
     }
 }

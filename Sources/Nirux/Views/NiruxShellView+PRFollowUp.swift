@@ -26,6 +26,15 @@ final class PRFollowUpCenter {
     var settings: [String: FileBackedValue<Bool>] = [:]
     /// By workspace: the last decision logged.
     var logged: [String: String] = [:]
+    /// By url: what GitHub last said of the runs agents wait for.
+    var runs: [String: AskedRun] = [:]
+
+    struct AskedRun {
+        var triedAt: TimeInterval
+        var isReading: Bool
+        /// The last read GitHub answered, and when it started.
+        var last: (read: RunRead, at: TimeInterval)?
+    }
 
     /// A checkout whose remotes named no repository is read again after
     /// this: a remote may have been added since.
@@ -70,7 +79,7 @@ final class PRFollowUpCenter {
         }
     }
 
-    var asks: [ChecksAsk] { file.value.pullRequests.values.flatMap(\.asks) }
+    var asks: [ChecksAsk] { file.value.asked.values.flatMap { $0 } }
 
     /// Where a space's follow-up starts (`PRFollowUpStore.followedSince`),
     /// this launch kept as the first one of the follow-up if none was.

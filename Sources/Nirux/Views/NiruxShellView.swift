@@ -300,6 +300,8 @@ final class NiruxShellView: NSView {
         _ branch: String, _ cwd: String, _ startFolder: String?, _ context: GitContext,
         _ done: @escaping @MainActor @Sendable (PRDetect.FetchResult) -> Void
     ) -> Void = { PRDetect.fetchAsync(branch: $0, cwd: $1, startFolder: $2, knownContext: $3, completion: $4) }
+    /// How a run an agent waits for is read; tests answer for it.
+    var fetchRun: @Sendable (CIFailure.Run) -> RunRead? = { RunRead.read($0) }
     /// A Lead's tasks waiting to be proposed in the New sheet, one sheet at
     /// a time, and the timer that shows the next once no sheet is up.
     var pendingLeadProposals: [LeadProposal] = []
@@ -769,6 +771,7 @@ final class NiruxShellView: NSView {
         let now = Date().timeIntervalSince1970
         refreshGitAndPullRequests()
         refreshProductEvidence()
+        refreshAskedRuns(now: now)
         sweepMergeWaits(now: now)
         tellAskers(snapshot: snapshot)
         checkMissionWaits(snapshot: snapshot, now: now)

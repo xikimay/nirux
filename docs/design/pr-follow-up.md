@@ -156,6 +156,31 @@ to do.
   on battery too; the Mac stays awake for it as for running checks; a
   relaunch resumes the agent as one a Mission message waits for.
 
+### A run
+
+Added 2026-12-28. A flake gate or a nightly belongs to no pull request's
+checks, and agents watched them awake. `ci_status` takes a `run`, and its ask
+follows the rules above, but:
+
+- **Which runs:** named by url or id, never as the newest of a workflow, which
+  may be someone else's. `gh` reads with the user's account, outside the
+  agent's sandbox: only a repository that a remote of the agent's folder, or
+  of a repository of its space, names is read. The rest is refused, with why.
+- **Kept** by the run's url beside the pull requests (`PRFollowUpStore.runs`).
+  What GitHub last said of it stays in memory: a relaunch reads it again. No
+  workspace has to be on its commit, and one read serves every agent that
+  waits for it.
+- **When it ended:** at the first read that shows it over. Cancelled, or failed
+  without a job that failed once started (no runner took it), it waits 3
+  minutes: a rerun keeps the run's id, and its new attempt is waited for in
+  turn. A run that waits for an approval is told at once.
+- **The line** has the run's id, attempt, commit and counts, never a name from
+  GitHub: a pull request from a fork chooses its workflows' and jobs' names.
+  The row shows the workflow's name, on screen only.
+- **Held** while a merge queue has the agent's own pull request.
+- **A line each:** an agent that waits for a run and for its pull request's
+  checks is told of both, one turn each, so that a pass hides no failure.
+
 ## Wiring
 
 Each read of the pull request or of its feedback, and each turn end, runs

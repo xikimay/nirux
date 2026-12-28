@@ -10,6 +10,8 @@ enum CIFailure {
         /// `host/owner/name`, as `gh --repo` takes it.
         let repository: String
         let id: Int
+
+        var url: String { "https://\(repository)/actions/runs/\(id)" }
     }
 
     /// The red checks of an open pull request, once their run is over: a
@@ -32,9 +34,13 @@ enum CIFailure {
     /// once, in order.
     static func runs(of checks: [GitHub.Check], in pullRequest: PRInfo) -> [Run] {
         guard let own = parse(pullRequest.url), own.rest.first == "pull" else { return [] }
+        return runs(of: checks, inRepository: own.repository)
+    }
+
+    static func runs(of checks: [GitHub.Check], inRepository repository: String) -> [Run] {
         var runs: [Run] = []
         for run in checks.compactMap(run(of:))
-        where run.repository.lowercased() == own.repository.lowercased() && !runs.contains(run) {
+        where run.repository.lowercased() == repository.lowercased() && !runs.contains(run) {
             runs.append(run)
         }
         return runs
