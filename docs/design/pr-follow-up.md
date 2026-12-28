@@ -174,16 +174,19 @@ follows the rules above, but:
 - **When it ended:** at the first read that shows it over. Cancelled, or failed
   without a job that failed once started (no runner took it), it waits 3
   minutes: a rerun keeps the run's id, and its new attempt is waited for in
-  turn. One that needs an approval, which may take days, isn't waited for: the
-  answer or the line says so.
+  turn. Once nothing but an approval is left, which may take days, it isn't
+  waited for: the answer or the line says so.
 - **Given up** after 3 hours, but only once a read started since then doesn't
-  show it over: it may have ended while the Mac slept or Nirux was closed.
+  show it over, or GitHub answered none for 10 minutes: it may have ended
+  while the Mac slept or Nirux was closed.
 - **The line** has the run's id, attempt, commit and counts, never a name from
   GitHub: a pull request from a fork chooses its workflows' and jobs' names.
   The row shows the workflow's name, on screen only.
 - **Held** while a merge queue has the agent's own pull request.
 - **A line each:** an agent that waits for a run and for its pull request's
-  checks is told of both, one turn each, so that a pass hides no failure.
+  checks is told of both, one turn each, so that a pass hides no failure. One
+  that names a run of its own pull request's checks may hear of the failure
+  again in a CI round.
 
 ## Wiring
 

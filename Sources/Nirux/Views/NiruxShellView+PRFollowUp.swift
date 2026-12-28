@@ -34,6 +34,8 @@ final class PRFollowUpCenter {
         var isReading: Bool
         /// The last read GitHub answered, and when it started.
         var last: (read: RunRead, at: TimeInterval)?
+        /// When the first read it didn't answer since then started.
+        var unansweredSince: TimeInterval?
     }
 
     /// A checkout whose remotes named no repository is read again after

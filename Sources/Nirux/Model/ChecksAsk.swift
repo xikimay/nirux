@@ -21,6 +21,9 @@ struct ChecksAsk: Codable, Equatable, Sendable {
     static let settle: TimeInterval = 30
     /// For a rerun or a new run to take a cancelled check's place.
     static let cancelledSettle: TimeInterval = 3 * 60
+    /// Past the 3 hours, a run GitHub doesn't answer about for this long is
+    /// given up: a Mac just awake may have no network yet.
+    static let unreadLimit: TimeInterval = 10 * 60
     /// Without a check by then, the repository may run none.
     static let emptyLimit: TimeInterval = 5 * 60
 

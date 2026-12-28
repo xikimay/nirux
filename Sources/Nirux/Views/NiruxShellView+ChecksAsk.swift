@@ -71,8 +71,9 @@ extension NiruxShellView {
     /// Past the 3 hours, a run is read once more first: it may have ended
     /// while the Mac slept or Nirux was closed.
     private func isGivenUp(_ ask: ChecksAsk, of url: String, at now: TimeInterval) -> Bool {
-        guard CIFailure.run(checkURL: url) != nil else { return ask.isLate(at: now) }
-        return prFollowUpCenter.runs[url].map { !$0.isReading && ask.isLate(at: $0.triedAt) } ?? false
+        guard ask.isLate(at: now), CIFailure.run(checkURL: url) != nil else { return ask.isLate(at: now) }
+        guard let run = prFollowUpCenter.runs[url], !run.isReading else { return false }
+        return run.last.map { ask.isLate(at: $0.at) } == true || run.unansweredSince.map { now - $0 >= ChecksAsk.unreadLimit } == true
     }
 
     /// Reads the runs agents wait for, each at the pace of a pull request a
@@ -87,11 +88,12 @@ extension NiruxShellView {
             guard known?.isReading != true, let run = CIFailure.run(checkURL: url), PullRequestRefreshPolicy.isDue(
                 tier: isOnScreen ? .focused : .background, pullRequest: nil, awaited: true, lastRefresh: known?.triedAt, now: now
             ) else { continue }
-            center.runs[url] = PRFollowUpCenter.AskedRun(triedAt: now, isReading: true, last: known?.last)
+            center.runs[url] = PRFollowUpCenter.AskedRun(triedAt: now, isReading: true, last: known?.last, unansweredSince: known?.unansweredSince)
             let fetch = fetchRun
             Self.offMain({ fetch(run) }) { [weak self] read in
                 guard let self, center.runs[url] != nil else { return }
                 center.runs[url]?.isReading = false
+                center.runs[url]?.unansweredSince = read == nil ? known?.unansweredSince ?? now : nil
                 guard let read else { return }
                 center.runs[url]?.last = (read, now)
                 tellAskers()

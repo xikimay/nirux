@@ -39,7 +39,10 @@ struct RunRead: Equatable, Sendable {
         }
         (self.run, self.facts, self.jobs) = (run, facts, jobs.map(\.check))
         // A first contribution's run, as GitHub holds it.
-        standing = whole.conclusion == "ACTION_REQUIRED" ? .waiting : CIStatusTool.standing(of: whole)
+        let shown = whole.conclusion == "ACTION_REQUIRED" ? .waiting : CIStatusTool.standing(of: whole)
+        // One job may wait for an approval while others go on.
+        let going = jobs.lazy.map { CIStatusTool.standing(of: $0.check) }.first(where: CIStatusTool.Standing.awaited.contains)
+        standing = shown == .waiting ? going ?? .waiting : shown
         let red = jobs.filter { $0.check.result == .failure }
         mayRunAgain = !red.contains { $0.hasRun && CIStatusTool.standing(of: $0.check) == .failed }
             && (standing == .cancelled || (standing == .failed && !red.isEmpty))

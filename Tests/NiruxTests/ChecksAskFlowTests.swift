@@ -318,12 +318,9 @@ final class ChecksAskFlowTests: XCTestCase {
         try withAsker { asker in
             let (harness, shell, claude) = (asker.harness, asker.harness.shell, asker.claude)
             try asker.hook(.sessionStart)
-            let failed = try XCTUnwrap(RunRead(fromRunView: RunRead.view("completed", conclusion: "failure", [("test", "completed", "failure", 3)])))
-            let told: [(answer: RunRead?, line: String)] = [
-                (failed, "The run you waited for ended. Run 7 at aaaaaaa: failed. Jobs: 1 failed. ci_status with run \(Self.run) says why."),
-                (nil, "Nirux hasn't seen the run you waited for end. ci_status with run \(Self.run) says where it stands.")
-            ]
-            for (answer, line) in told {
+            /// Its ask, from 3 hours ago, and no read since, in one go: no
+            /// heartbeat comes in between.
+            @MainActor func askedLongAgo() throws {
                 try asker.hook(.userPromptSubmit)
                 XCTAssertFalse(try asker.call(["run": Self.run, "head": Self.first]).isError)
                 try asker.hook(.stop)
@@ -331,7 +328,6 @@ final class ChecksAskFlowTests: XCTestCase {
                     shell.prFollowUpCenter.runs[Self.run]?.isReading != true
                         && asker.column.pty?.missionPromptRefusal(runningSince: Date().timeIntervalSince1970, snapshot: ProcessSnapshot()) == nil
                 }
-                // Up to the check, the main thread runs nothing else.
                 let earlier = shell.prFollowUpCenter.file.value.runs.mapValues { asks in
                     asks.map { ask in
                         ChecksAsk(workspaceID: ask.workspaceID, agentUUID: ask.agentUUID, sessionID: ask.sessionID, head: ask.head,
@@ -342,13 +338,29 @@ final class ChecksAskFlowTests: XCTestCase {
                 shell.prFollowUpCenter.runs = [:]
                 shell.tellAskers()
                 XCTAssertEqual(shell.prFollowUpCenter.asks.count, 1, "not read yet")
-                shell.fetchRun = { _ in answer }
-                harness.waitUntil("the line") {
-                    shell.refreshAskedRuns()
-                    shell.tellAskers()
-                    return claude.input.contains(line)
-                }
-                shell.fetchRun = { _ in nil }
+            }
+
+            try askedLongAgo()
+            let failed = try XCTUnwrap(RunRead(fromRunView: RunRead.view("completed", conclusion: "failure", [("test", "completed", "failure", 3)])))
+            shell.fetchRun = { _ in failed }
+            harness.waitUntil("its failure") {
+                shell.refreshAskedRuns()
+                shell.tellAskers()
+                return claude.input.contains("The run you waited for ended. Run 7 at aaaaaaa: failed. Jobs: 1 failed. ci_status with run \(Self.run) says why.")
+            }
+
+            shell.fetchRun = { _ in nil }
+            try askedLongAgo()
+            harness.waitUntil("a read GitHub doesn't answer") {
+                shell.refreshAskedRuns()
+                return shell.prFollowUpCenter.runs[Self.run]?.unansweredSince != nil
+            }
+            shell.tellAskers()
+            XCTAssertEqual(shell.prFollowUpCenter.asks.count, 1, "the network may not be back yet")
+            shell.prFollowUpCenter.runs[Self.run]?.unansweredSince = Date().timeIntervalSince1970 - ChecksAsk.unreadLimit
+            harness.waitUntil("the late line") {
+                shell.tellAskers()
+                return claude.input.contains("Nirux hasn't seen the run you waited for end. ci_status with run \(Self.run) says where it stands.")
             }
             XCTAssertEqual(claude.input.components(separatedBy: "[Nirux Mission]").count - 1, 2)
         }
