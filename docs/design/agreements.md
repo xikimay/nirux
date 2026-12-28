@@ -24,7 +24,7 @@ All of these:
 
 - the user typed all of it key by key on one line, or clicked it. Pasted or dictated text only says the user wrote something;
 - it is a yes and nothing else ("ok go", "oui vas-y"). "Yes after the tests" is not one;
-- it answers a yes or no question of Claude's that asks to merge pull requests it names ("Shall I merge #12 and #13?"). Only wordings known to ask just that count: "Shall I merge #12 once CI is green?" is not one, nor anything in parentheses. Nirux reads the question on the message's own last line, with or without the setting that tells a question from a report: a condition on another line isn't seen.
+- it answers a yes or no question of Claude's that asks to merge pull requests it names ("Shall I merge #12 and #13?"). Only wordings known to ask just that count: "Shall I merge #12 once CI is green?" is not one, nor anything in parentheses. Nirux reads the question the message ends on, with or without the setting that tells a question from a report: a condition on another line or in an earlier sentence isn't seen.
 
 Start in the merge queue's sheet, and Resume on the Board, are a yes to each pull request of the queue, and the user's Stop a no to those not merged yet. The Lead's are neither.
 

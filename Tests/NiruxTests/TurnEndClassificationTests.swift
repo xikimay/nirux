@@ -70,6 +70,9 @@ final class TurnEndClassificationTests: XCTestCase {
         // The notification names the question, not what follows it.
         XCTAssertEqual(TurnEndText.questionLine(of: "Which one?\n\n| A | B |\n|---|---|"), "Which one?")
         XCTAssertEqual(TurnEndText.questionLine(of: "Deux options :\n1. Garder le cache ?\n2. Relire la table"), "1. Garder le cache ?")
+        let before = String(repeating: "I fixed how the lamp loads. ", count: 9)
+        XCTAssertEqual(TurnEndText.lastQuestion(of: before + "CI is **green.** Shall I merge #12? 👍🏽"), "Shall I merge #12?")
+        XCTAssertEqual(TurnEndText.lastQuestion(of: "Once CI is green: merge #12?"), "Once CI is green: merge #12?")
     }
 
     func testOnlyAMainThreadStopCarriesTheFinalMessage() throws {

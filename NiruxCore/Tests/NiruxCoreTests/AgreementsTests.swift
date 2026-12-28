@@ -249,7 +249,7 @@ struct AgreementPhrasesTests {
 
     @Test(arguments: [
         "yes", "Yess!", "ok go", "okay, merge it please", "LGTM", "oui vas-y", "d’accord", "ouiii", "sí, dale", "ja bitte", "va bene, sì",
-        "ship it", "yes merge both", "do it", "all pass, merge it", "ok 👍",
+        "ship it", "yes merge both", "do it", "all pass, merge it", "ok 👍", "ok 👍🏽", "✅ yes",
     ])
     func aWholeYesIsOne(message: String) { #expect(word(message) == .yes) }
 
@@ -258,6 +258,7 @@ struct AgreementPhrasesTests {
 
     @Test(arguments: [
         "ne merge pas", "don't merge", "stop, don't merge", "ok don't merge yet", "stop the merge", "cancel the merge queue", "stop merging",
+        "don't merge 👎",
     ])
     func aNoToTheMergeIsOneWhateverWasAsked(message: String) {
         #expect([word(message), word(message, answering: .somethingElse), word(message, answering: .unknown)] == [.no, .no, .no])
@@ -278,7 +279,8 @@ struct AgreementPhrasesTests {
 
     @Test(arguments: [
         ("Shall I merge #12?", [12]), ("Want me to merge PR #12 and #13 now?", [12, 13]), ("Je merge #12, #13 et #14 ?", [12, 13, 14]),
-        ("OK to queue pull requests #12 and #13?", [12, 13]), ("Merge #12 into main?", [12]), ("**Shall I merge `#12`?**", [12]),
+        ("OK to queue pull requests #12 and #13?", [12, 13]), ("Merge #12 into main?", [12]),
+        ("Done. CI is green. Shall I merge #12?", [12]), ("**Shall I merge `#12`?**", [12]),
         ("Shall I merge [#12](https://github.com/acme/lamp/pull/12)?", [12]),
         ("Est-ce que je fusionne la PR #12 ?", [12]), ("Should I merge https://github.com/acme/lamp/pull/12?", [12]),
         ("Ready to merge PR #12?", [12]), ("The tests of #11 pass. Shall I start the merge train with #12 and #13?", [12, 13]),
@@ -329,17 +331,17 @@ struct TypedLineTests {
         #expect(line(["n", "o", "\\", "\r", "o", "k", "\r", "y"]) == "y")
     }
 
-    @Test func aDialogsEnterLeavesTheDraftInThePrompt() {
-        func line(after draft: String, _ keys: [String]) -> String? {
+    @Test(arguments: [["1"], ["\r"], ["\u{1B}[B", "\r"], ["n", "o", "\r"]])
+    func aDialogsKeysLeaveTheDraftInThePrompt(keys: [String]) {
+        func line(after draft: String, _ rest: String) -> String? {
             var input = TypedInput(since: 0)
             for letter in draft { input.note(Data(String(letter).utf8), sends: false, at: 0) }
-            for key in keys { input.noteDialogKey(Data(key.utf8), sends: key == "\r", at: 1) }
-            for letter in "ok" { input.note(Data(String(letter).utf8), sends: false, at: 2) }
+            for key in keys { input.noteInDialog(Data(key.utf8), sends: key == "\r", at: 1) }
+            for letter in rest { input.note(Data(String(letter).utf8), sends: false, at: 2) }
             return input.typedLine
         }
-        #expect(line(after: "after CI, ", ["\r"]) == nil)
-        #expect(line(after: "", ["\r"]) == "ok")
-        #expect(line(after: "", ["1"]) == "ok")
+        #expect(line(after: "", "yes") == "yes")
+        #expect(line(after: "after CI, ", "ok") == "after CI, ok")
     }
 
     @Test func aPasteNiruxSentIsNoPartOfTheNextLine() {

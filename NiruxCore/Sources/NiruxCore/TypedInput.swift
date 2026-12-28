@@ -37,6 +37,7 @@ public struct TypedInput: Equatable, Sendable {
     private var pieces: [Piece] = []
     private var sent: [Sent] = []
     private var line = ""
+    private var dialogLine = ""
     private var openPaste: Data?
     /// Nothing is told of a message sent before.
     private var knownSince: TimeInterval
@@ -67,13 +68,11 @@ public struct TypedInput: Equatable, Sendable {
         line = ""
     }
 
-    /// A key a dialog takes: an option's number is no part of the line, and
-    /// its Enter leaves a line under way in the prompt.
-    public mutating func noteDialogKey(_ data: Data, sends: Bool, at time: TimeInterval) {
-        let hasLine = !line.isEmpty
-        guard sends || hasLine else { return }
+    /// A key that a dialog takes: the line under way stays in the prompt.
+    public mutating func noteInDialog(_ data: Data, sends: Bool, at time: TimeInterval) {
+        swap(&line, &dialogLine)
         note(data, sends: sends, at: time)
-        if sends, hasLine { endWord() }
+        swap(&line, &dialogLine)
     }
 
     /// Nirux pressed Enter after a paste of its own: the prompt is empty, and

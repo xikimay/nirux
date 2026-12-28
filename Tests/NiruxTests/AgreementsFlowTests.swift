@@ -74,7 +74,7 @@ final class AgreementsFlowTests: XCTestCase {
             }
             _ = pty.applyAgentHook(hook(.userPromptSubmit, at: now), isUserFocused: false)
             var stop = hook(.stop, at: now + 0.001, message: isClassified ? question : nil)
-            stop.questionLine = last ?? question
+            stop.lastQuestion = last ?? question
             let turnEnd = pty.applyAgentHook(stop, isUserFocused: false).turnEnd
             if isClassified {
                 pty.applyTurnEndVerdict(.asks(TurnEndQuestion(text: question, isYesNo: true)), for: try XCTUnwrap(turnEnd), isUserFocused: false)
@@ -129,7 +129,7 @@ final class AgreementsFlowTests: XCTestCase {
             asked.pty.sendRaw("\r")
             XCTAssertFalse(asked.pty.dialogWaitsForKeys)
             asked.type("ok")
-            XCTAssertNil(asked.pty.typedInput.typedLine)
+            XCTAssertEqual(asked.pty.typedInput.typedLine, "after CI, ok")
         }
     }
 
@@ -231,11 +231,12 @@ final class AgreementsFlowTests: XCTestCase {
         var told: [TimeInterval] = []
         pty.onUserMessage = { told.append($0.at.rounded()) }
         pty.sendRaw("[Nirux Mission] fix it\r", typedByNirux: true)
+        pty.sendRaw("Go through the open tasks\r")
         // Under a wrapper that hides the agent: not noted by its Enter.
         pty.sendRaw("\r")
         let lines = [
             line("resumed", at: now - 500), line("launch", at: now - 99), line("elsewhere", at: now - 20), queued,
-            line("here", at: Date().timeIntervalSince1970), line("just after", at: now + 3),
+            line("here", at: Date().timeIntervalSince1970), line("daily", at: Date().timeIntervalSince1970), line("just after", at: now + 3),
         ]
         try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: transcript)
         pty.applyAgentHook(

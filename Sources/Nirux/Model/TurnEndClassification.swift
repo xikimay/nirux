@@ -369,6 +369,14 @@ enum TurnEndText {
         return nil
     }
 
+    /// The question `questionLine` ends on, without the sentences before it.
+    static func lastQuestion(of message: String, maxLength: Int = 200) -> String? {
+        guard let line = questionLine(of: message, maxLength: message.count),
+              let end = line.lastIndex(where: { TurnProse.endsWithQuestionMark(String($0)) }) else { return nil }
+        let before = line[..<end].range(of: #"^.*[.!?][*_"')\]]*\s+"#, options: .regularExpression)
+        return AgentText.clean(String(line[(before?.upperBound ?? line.startIndex)...end]), maxLength: maxLength)
+    }
+
     /// The message's last line of prose, cleaned for one line of a
     /// notification: what a turn that asks most likely asks. Headings,
     /// tables and quotes count; code doesn't.

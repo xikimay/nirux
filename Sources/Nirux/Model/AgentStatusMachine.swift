@@ -818,7 +818,7 @@ struct AgentStatusMachine {
         turnEmitter = event.emitterProcess
         if event.agentID == nil, let listed = event.hasBackgroundWork { hasBackgroundWork = listed }
         mainTurnEndedAt = now
-        writtenQuestion = event.questionLine.map { AskedQuestion(text: $0, since: now, isYesNo: TurnEndText.isYesNoQuestion($0)) }
+        writtenQuestion = event.lastQuestion.map { AskedQuestion(text: $0, since: now, isYesNo: TurnEndText.isYesNoQuestion($0)) }
         turnEndQuestionIsBehind = false
         mainTurnEndIsLast = event.stopHookActive == true || !stopHooksKeepGoing
         mainTurnEndAsks = false
