@@ -847,7 +847,9 @@ pull request.
   quit changes no owner. Each step of a queue saves the list with it while all
   of it is the Lead's (`leads`), and what makes it the user's removes that at
   once, so a relaunch proposes it as whose it was. Without `leads`, or with
-  one not in it, the list is the user's.
+  one not in it, the list is the user's; so it is when the queue left a train
+  on GitHub that no Resume takes up (Nirux died while it merged), which a
+  person looks at first.
 - **What the sheet reads**, off the main thread, four pull requests at a time
   (each next one starts as one ends), until the sheet closes:
   `gh auth status`, `rate_limit`, whether the base needs GitHub's merge queue,

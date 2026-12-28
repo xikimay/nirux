@@ -219,6 +219,20 @@ final class MergeQueueBoardTests: XCTestCase {
         }
     }
 
+    /// Nirux died while the train merged: its pull request may still be open.
+    func testATrainLeftOnGitHubThatNoResumeTakesUpLeavesTheListToTheUser() {
+        let engine = MergeQueue.Engine(settings: MQ.settings(), entries: [MQ.entry(9, head: MQ.sha("a"))], cadence: .train)
+        var saved = MergeQueue.SavedQueue(engine: engine, leads: [9], dryRun: false, savedAt: Date())
+        saved.status = .stopped
+        saved.stopReason = MergeQueue.StopReason(kind: .interrupted, message: "Nirux quit.")
+        for (step, isLeads) in [(.waitingForChecks, true), (.merging, false)] as [(MergeQueue.Train.Step, Bool)] {
+            saved.train = MergeQueue.Train(branch: "nirux-train/left", base: MQ.sha("0"), head: MQ.sha("9"),
+                                           parts: [.init(number: 9, commit: MQ.sha("9"))], number: 900,
+                                           commits: [MQ.sha("9"), MQ.sha("a")], step: step)
+            XCTAssertEqual(MergeQueue.NextList(leftBy: saved).isLeads, isLeads, "\(step)")
+        }
+    }
+
     @MainActor
     func testTheUsersChangeInOneRepositoryLeavesTheOthersListToTheLead() throws {
         let gadgets = GitHubRepository(owner: "acme", name: "gadgets")

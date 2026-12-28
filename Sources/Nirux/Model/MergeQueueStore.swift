@@ -120,6 +120,9 @@ extension MergeQueue {
             return train
         }
 
+        /// It left a train on GitHub that no Resume takes up: a person looks at it first.
+        var leftStrayTrain: Bool { train?.leftBehind != nil && resumableTrain == nil }
+
         /// Whether it ran with exactly these settings.
         func ran(with settings: BoardConfig.QueueSettings) -> Bool {
             repository == settings.repository && baseBranch == settings.baseBranch && postMergeWorkflow == settings.postMergeWorkflow
