@@ -1760,7 +1760,22 @@ final class PtySession: @unchecked Sendable {
         // ever (the last release may come from a paste's thread).
         let state = state
         DispatchQueue.main.async { state.expirePromptWatchers() }
-        if state.childPid > 0 { kill(state.childPid, SIGTERM) }
+        if state.childPid > 0 {
+            kill(state.childPid, SIGTERM)
+            Self.reapOnceEnded(state.childPid)
+        }
+    }
+
+    /// Holds no thread meanwhile: a shell that ignores its signals keeps only
+    /// this source, until it ends or Nirux quits.
+    private static func reapOnceEnded(_ pid: pid_t) {
+        let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .global(qos: .utility))
+        source.setEventHandler {
+            // Not WNOHANG: the exit is told a moment before it can be read.
+            waitpid(pid, nil, 0)
+            source.cancel()
+        }
+        source.resume()
     }
 }
 
