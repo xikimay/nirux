@@ -42,7 +42,7 @@ extension NiruxApp {
             else { return event }
             // Don't consume modifiers for web content columns, or while a
             // find field is typing.
-            if Self.takesWebContentKeys(col) || workspace.findFieldColumn != nil { return event }
+            if Self.takesWebContentKeys(col) || workspace.findFieldColumn != nil || workspace.isThreadFocused { return event }
             return nil
         }
     }
@@ -258,6 +258,10 @@ extension NiruxApp {
         }
 
         guard let workspace = shell.activeWorkspaceForKeyIntercept else { return event }
+        if workspace.isThreadFocused, let thread = workspace.thread {
+            guard event.modifierFlags.contains(.command) else { return event }
+            return thread.movesCaret(event) || Self.performMenuKeyEquivalent(event) ? nil : event
+        }
         let terminal = Self.terminalWithKeyboard(in: workspace, window: event.window)
         guard let col = terminal ?? workspace.columns[safe: workspace.focusedIndex] else { return event }
 

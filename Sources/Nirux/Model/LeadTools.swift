@@ -149,7 +149,7 @@ enum LeadTools {
     /// space waits for the user.
     static func workTimeout(for tool: String) -> TimeInterval {
         if tool == dailyPass { return 150 }
-        return [startTask, closeTask, queueMerge, deleteSpace].contains(tool) ? 300 : 30
+        return [startTask, SquadTools.createSquad, closeTask, queueMerge, deleteSpace].contains(tool) ? 300 : 30
     }
 
     static var agentProperties: [String: Any] {
@@ -699,7 +699,8 @@ enum LeadTools {
             productStart: productStart,
             title: title(arguments), branch: string(arguments, "branch"),
             goal: (arguments["goal"] as? String).flatMap { AgentText.clean($0, maxLength: maxGoalLength * 2) },
-            effort: string(arguments, "effort").flatMap(AgentEffort.init(rawValue:))
+            effort: string(arguments, "effort").flatMap(AgentEffort.init(rawValue:)),
+            squad: arguments["agents"] == nil ? nil : SquadTools.seats(arguments)
         )
     }
 
@@ -746,6 +747,7 @@ enum LeadTools {
             return "repo must name a repository in this space."
         }
         switch tool {
+        case SquadTools.createSquad: return SquadTools.problem(arguments)
         case startTask:
             if let product = arguments["product"] {
                 guard !subtask else { return "Sub-tasks inherit Product from their parent." }
@@ -759,6 +761,7 @@ enum LeadTools {
                 return "effort must be one of \(AgentEffort.allCases.map(\.rawValue).joined(separator: ", "))."
             }
             guard string(arguments, "description") != nil else { return "description must say what the task must do." }
+            if arguments["agents"] != nil { return "agents is create_squad's." }
             let options = startOptions(arguments)
             let titleLength = subtask ? maxSubtaskTitleLength : maxTaskTitleLength
             if isGiven(arguments, "title"), options.title.map({ $0.count <= titleLength }) != true {
@@ -856,7 +859,7 @@ enum LeadTools {
             return problem.message
         case _ where ResidentTools.names.contains(tool):
             return ResidentTools.argumentProblem(tool, arguments)
-        case _ where PlanTools.names.contains(tool) || ProductTools.names.contains(tool):
+        case _ where PlanTools.names.contains(tool) || ProductTools.names.contains(tool) || tool == SquadTools.say:
             return nil
         default:
             return "Unknown tool: \(tool)"

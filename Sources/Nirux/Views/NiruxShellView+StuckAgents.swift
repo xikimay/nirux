@@ -40,7 +40,7 @@ extension NiruxShellView {
         guard let pty = column.pty else { return }
         let shown = column.shownProcess(inFront: foregroundProcess, snapshot: snapshot)
         let onScreen = appIsActive && workspace === activeWorkspace
-            && workspace.columns[safe: workspace.focusedIndex] === column
+            && workspace.keyboardIndex.flatMap { workspace.columns[safe: $0] } === column
         // Taken only when it can be delivered: an alert goes out once.
         if !onScreen, let reason = pty.takeAgentStuckAlert(
             now: now, waitThreshold: stuckAgentWaitThreshold, foreground: shown

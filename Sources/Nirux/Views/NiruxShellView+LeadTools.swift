@@ -42,6 +42,7 @@ extension NiruxShellView {
                     self.leadStartTask(arguments, selection: selection, in: space, parent: parent, product: start, answer: reply)
                 }
             }
+        case SquadTools.createSquad: createSquad(arguments, in: space, parent: parent, answer: answer)
         case LeadTools.setTaskAfter: changeWaitingTask(arguments, in: space, answer: answer)
         case LeadTools.listTasks: answer(leadTaskList(in: space, lead: lead.id), false)
         case LeadTools.tell: leadTell(arguments, in: space, lead: parent, answer: answer)
@@ -165,9 +166,13 @@ extension NiruxShellView {
             self.startAgentTask(
                 description, options: options, templateName: templateName, info: info, selection: selection, spaceID: space.id, parent: parent,
                 folder: folder, repository: repository, configure: { request in
-                    request.startedByLead = true
+                    let isLead = self.workspaces.contains { $0.id == parent.workspaceID && $0.isLead }
+                    request.startedByLead = isLead
+                    request.startedByTaskAgent = !isLead
                     request.askedBy = parent
                     request.planLine = planLine
+                    // The user follows a squad in its thread.
+                    if options.squad != nil { request.reportsTo = nil }
                 }, answer: answer
             )
         }
@@ -212,6 +217,7 @@ extension NiruxShellView {
             request.title = options.title
             request.goal = options.goal
             request.effort = options.effort
+            request.squad = options.squad
             configure(&request)
             return startLeadTask(request, repository: nil, fetchError: nil, answer: answer)
         }
@@ -233,6 +239,7 @@ extension NiruxShellView {
             request.title = options.title
             request.goal = options.goal
             request.effort = options.effort
+            request.squad = options.squad
             configure(&request)
             self.startLeadTask(request, repository: repository.name, fetchError: nil, answer: answer)
         }
@@ -268,6 +275,11 @@ extension NiruxShellView {
             if request.phoneStart != nil, let problem = created.handoverError { return answer(problem.explanation, true) }
             let label = created.checkedOutBranch ?? created.folderName ?? request.name
             let title = request.workspaceTitle ?? label
+            if let squad = request.squad {
+                return answer("The squad “\(title)” is open, \(created.folderName == nil ? "on \(label)" : "in \(created.path)"): "
+                    + "\(squad.map(\.name).joined(separator: ", ")) have started. They talk in its thread, which the user opens from the "
+                    + "sidebar. Tell the user in one line who is in it, and end your turn.", false)
+            }
             let place: String
             if let repository, let target = request.target {
                 let base = target.remoteBranchName
@@ -341,21 +353,29 @@ extension NiruxShellView {
             description: description, options: options, templateName: templateName, parent: parent, selection: selection,
             planLine: planLine
         )
+        let (sheet, followUp) = options.squad == nil
+            ? ("New sheet", "If they start it, it reports to you.") : ("New Squad sheet", "End your turn: the user starts it, or not.")
         if pendingLeadProposals.isEmpty, showLeadProposal(proposal) {
-            return answer("Proposed to the user in the New sheet (the space’s setting “Starts tasks without asking” is off). "
-                + "If they start it, it reports to you.", false)
+            return answer("Proposed to the user in the \(sheet) (the space’s setting “Starts tasks without asking” is off). \(followUp)", false)
         }
         pendingLeadProposals.append(proposal)
         scheduleLeadProposals()
         let ahead = pendingLeadProposals.count - 1
-        answer("Queued for the user: the New sheet shows it once \(ahead == 0 ? "the sheet open now closes" : "\(ahead) proposal(s) ahead are done"). "
-            + "If they start it, it reports to you.", false)
+        answer("Queued for the user: the \(sheet) shows it once \(ahead == 0 ? "the sheet open now closes" : "\(ahead) proposal(s) ahead are done"). "
+            + followUp, false)
     }
 
     /// Shows a proposal when no sheet is up and its Lead is still there; a
     /// task's (`subtaskOf`) under its task, which hears what the user did.
     func showLeadProposal(_ proposal: LeadProposal) -> Bool {
         guard window?.attachedSheet == nil else { return false }
+        if let seats = proposal.options.squad {
+            showNewSquadSheet(
+                shares: proposal.options.title ?? "", brief: proposal.description, seats: seats, spaceID: proposal.spaceID,
+                repositoryKey: proposal.repository.key, withoutRepository: proposal.repository == .noRepository, askedBy: proposal.parent
+            )
+            return true
+        }
         if let taskID = proposal.subtaskOf {
             guard let task = workspaces.first(where: { $0.id == taskID && !$0.isClosing }),
                   let panel = showNewSubtaskPanel(under: task)
@@ -395,7 +415,9 @@ extension NiruxShellView {
             if let taskID = proposal.subtaskOf {
                 return !workspaces.contains { $0.id == taskID && !$0.isClosing && offersSubtask($0) }
             }
-            return !workspaces.contains { $0.id == proposal.parent.workspaceID && $0.isLead && !$0.isClosing }
+            return !workspaces.contains {
+                $0.id == proposal.parent.workspaceID && ($0.isLead || proposal.options.squad != nil) && !$0.isClosing
+            }
         }
         if let next = pendingLeadProposals.first, showLeadProposal(next) { pendingLeadProposals.removeFirst() }
         if pendingLeadProposals.isEmpty {

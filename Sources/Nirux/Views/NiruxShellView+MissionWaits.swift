@@ -308,7 +308,7 @@ extension NiruxShellView {
                 ))
             }
         }
-        for notice in pendingLeadNotices where now - notice.queuedAt < MissionEventCLI.parentMessageLifetime
+        for notice in pendingLeadNotices where now - notice.queuedAt < notice.lifetime
             && missionWaits.handedToHooks[notice.waitID] == nil {
             guard let workspace = workspaces.first(where: { $0.id == notice.workspaceID && !$0.isClosing }),
                   let column = workspace.columns.first(where: { $0.agentUUID == notice.agentUUID }),

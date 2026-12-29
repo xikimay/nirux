@@ -5,7 +5,7 @@
 ## Using Nirux
 
 - [Spaces and tasks](spaces-and-tasks.md) · [Workspaces and columns](workspaces-and-columns.md) · [Terminal appearance](terminal-appearance.md)
-- [Agent status](agent-status.md) · [Agent skills](agent-skills.md) · [Agents you keep](kept-agents.md) · [Mission handoffs](missions.md)
+- [Agent status](agent-status.md) · [Agent skills](agent-skills.md) · [Agents you keep](kept-agents.md) · [Squads](squads.md) · [Mission handoffs](missions.md)
 - [Pull requests](pull-requests.md) · [Nirux Cloud](nirux-cloud.md) · [Pair a Windows PC](windows.md#connect) · [iPhone pairing](iphone-pairings.md)
 
 ## Development

@@ -102,6 +102,10 @@ final class MenuBarFlowTests: XCTestCase {
             sheet.cancelButton.performClick(nil)
             XCTAssertNil(shell.newTaskPanel)
 
+            bar.run(["Workspaces", NiruxShellView.newSquadTitle])
+            (harness.window.attachedSheet as? NewSquadSheet)?.closeSheet()
+            XCTAssertNil(harness.window.attachedSheet)
+
             // The context of the workspace in front, not the first one.
             shell.addWorkspace(title: "second", cwd: harness.worktree)
             let second = try XCTUnwrap(shell.activeWorkspace)

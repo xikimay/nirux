@@ -474,7 +474,7 @@ extension NiruxShellView {
         // in that space, as its parent, even when another space anchors its
         // folder (its setup script then doesn't run).
         if request.startedByLead,
-           let lead = request.reportsTo.flatMap({ parent in workspaces.first { $0.id == parent.workspaceID && $0.isLead } }),
+           let lead = (request.reportsTo ?? request.askedBy).flatMap({ parent in workspaces.first { $0.id == parent.workspaceID && $0.isLead } }),
            decision.spaceID != lead.profileID {
             decision = decideSpace(identity: nil, parentWorkspaceID: lead.id, startedFromSpaceID: lead.profileID)
         }
@@ -501,7 +501,7 @@ extension NiruxShellView {
             title: title,
             purpose: request.goal,
             cwd: created.workingDirectory,
-            agent: request.agent, agentModel: request.model,
+            agent: request.squad == nil ? request.agent : nil, agentModel: request.model,
             usesChrome: request.usesChrome,
             profileID: decision.spaceID,
             workspaceID: childWorkspaceID,
@@ -519,13 +519,19 @@ extension NiruxShellView {
             // The Lead's list_tasks says another agent started it.
             startedByAgent: request.startedByTaskAgent,
             taskStart: TaskStart(at: bornAt.timeIntervalSince1970, askedBy: request.askedBy),
-            setupScript: setupScript(for: decision),
+            setupScript: request.squad == nil ? setupScript(for: decision) : nil,
             taskFolder: created.folderName == nil ? nil : created.path,
             activate: request.opensInFront,
             fadesBackdrop: pendingTaskSheet != nil
         )
         if let born = workspaces.first(where: { $0.id == childWorkspaceID }) {
             recordRequest(request, of: born, bornAt: bornAt)
+            if let seats = request.squad {
+                openSquad(
+                    seats, in: born, handover: created.handoverError == nil ? HandoverFile.filename(for: request.agent) : nil,
+                    worktreeBranch: created.checkedOutBranch ?? created.folderName, setupScript: setupScript(for: decision)
+                )
+            }
             if let start = request.phoneStart, let agent = NiruxCloud.Agent(rawValue: request.agent.rawValue) {
                 born.cloudJournal = CloudJournal(server: start.server, title: title, agent: agent, line: .init(key: start.asked.id), cwd: born.cwd)
             }

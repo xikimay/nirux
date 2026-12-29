@@ -818,12 +818,14 @@ final class NiruxShellView: NSView {
             if let workspace { self?.startWaitingTask(workspace) }
         }
         wireMetadataAndGitRefresh(workspace)
+        wireThread(of: workspace)
         workspace.onLaunchFailure = { [weak self, weak workspace] column in
             if let workspace { self?.recordLaunchFailure(of: column, in: workspace, now: Date().timeIntervalSince1970) }
         }
         workspace.onUserPrompt = { [weak self, weak workspace] column, typedAt in
             guard let self, let workspace else { return }
             self.retireMissionQuestions(of: column, in: workspace, promptedAt: typedAt)
+            if let agentUUID = column.agentUUID { workspace.squad?.noteUserPrompt(to: agentUUID, at: typedAt) }
         }
         workspace.onUserMessage = { [weak self, weak workspace] column, message in
             if let workspace { self?.noteUserMessage(message, toAgent: column.agentUUID, in: workspace) }
@@ -1179,7 +1181,9 @@ extension NiruxShellView {
     enum HDir { case left, right }
     func focusColumn(_ dir: HDir) {
         guard let workspace = activeWorkspace else { return }
+        if workspace.isThreadFocused { return dir == .right ? focusColumnByIndex(workspace.focusedIndex) : () }
         if let index = adjacentColumnIndex(dir) { return focusColumnByIndex(index) }
+        if dir == .left, workspace.thread != nil { return focusThread() }
         relayout(animated: true)
         updateSidebar()
         focusActiveTerminal(in: window, editorTakesKeyboard: true)
@@ -1491,6 +1495,7 @@ extension NiruxShellView {
             if activeWorkspace == nil { window.makeFirstResponder(emptySpaceView) }
             return
         }
+        if let thread = activeWorkspace?.thread, activeWorkspace?.isThreadFocused == true { return thread.takeKeyboard() }
         if col.isFindBarOpen {
             // An open find bar keeps the keyboard: text typed for it must
             // reach neither the agent nor the page's shortcuts. A click on
@@ -1514,7 +1519,7 @@ extension NiruxShellView {
         // To the front column it comes up; to the row, the row comes forward.
         if index == workspace.frontIndex { return showFront(in: workspace, takeKeyboard: true) }
         if workspace.isFrontShown { return hideFront(in: workspace, focusing: index) }
-        guard workspace.focusedIndex != index else { return }
+        guard workspace.focusedIndex != index || workspace.isThreadFocused else { return }
         workspace.focusedIndex = index
         relayout(animated: true)
         updateSidebar()
@@ -1528,7 +1533,7 @@ extension NiruxShellView {
     /// double-click had its chance.
     func clickBegan(onColumn index: Int?) {
         if let index, let workspace = activeWorkspace, workspace.columns.indices.contains(index),
-           workspace.focusedIndex != index {
+           workspace.focusedIndex != index || workspace.isThreadFocused {
             workspace.holdCamera(for: index)
             focusColumnByIndex(index)
         }

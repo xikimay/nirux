@@ -146,8 +146,20 @@ final class ColumnState {
 
     /// The terminal header's title, kept while a sleeping column has no
     /// header yet (`updateHeaderTitle`).
-    private(set) var title = "" {
-        didSet { terminalHeader?.title = title }
+    private(set) var title = "" { didSet { showHeaderTitle() } }
+
+    /// Who its agent is in its workspace's squad: the header shows them, not
+    /// what runs.
+    var seat: (name: String, role: String, face: NSImage)? {
+        didSet {
+            showHeaderTitle()
+            if let face = seat?.face { terminalHeader?.icon = .image(face) }
+        }
+    }
+
+    private func showHeaderTitle() {
+        terminalHeader?.title = seat?.name ?? title
+        terminalHeader?.context = seat?.role ?? ""
     }
 
     /// The terminal's folder, whole, as last read (`updateHeaderTitle`): its
@@ -242,10 +254,10 @@ final class ColumnState {
         header.icon = .symbol(Theme.Symbol.terminal)
         header.menuProvider = { Self.terminalMenu() }
         header.isHidden = true
-        header.title = title
         header.titleToolTip = folder.isEmpty ? nil : folder
         view.addSubview(header)
         terminalHeader = header
+        showHeaderTitle()
     }
 
     /// The terminal's ⋯ menu.
@@ -282,7 +294,7 @@ final class ColumnState {
     /// task's station.
     func updateHeaderAgentState(_ column: ColumnInfo, wait: AgentWait?, now: TimeInterval, station: BoardStages.Station?) {
         guard let header = terminalHeader else { return }
-        header.icon = .terminal(processName: column.deferredAgent?.agent.rawValue ?? column.processName)
+        header.icon = seat.map { .image($0.face) } ?? .terminal(processName: column.deferredAgent?.agent.rawValue ?? column.processName)
         if isShowingShellExit || isShowingAgentExit || cloudOverlay != nil { leaveAgent() }
         agentView?.take(column.agents)
         header.status = agentView.map { .sessionAgent($0.agent.state) } ?? .agent(column, wait: wait, now: now, station: station)

@@ -100,6 +100,8 @@ enum NewTask {
         var readOnly = false
         /// What its agents work at (see `WorkspaceState.effort`).
         var effort: AgentEffort?
+        /// The agents of a squad, who hold the task together; nil: `agent` alone.
+        var squad: [SquadSeat]?
         /// A repository no space had, picked in the sheet: once the task is
         /// made, a space is born from it, or it joins the one chosen.
         var newRepository: NewRepository?

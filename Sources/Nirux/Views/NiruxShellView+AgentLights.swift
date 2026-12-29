@@ -116,7 +116,7 @@ extension NiruxShellView {
                 let sweeps = moves && isInView && !isPassing && ended.contains(column.id)
                 guard light != nil || column.light != nil || sweeps else { continue }
                 let view = workspace.light(for: column)
-                view.show(light, moving: moves && isInView, soft: isOnScreen && index == workspace.focusedIndex)
+                view.show(light, moving: moves && isInView, soft: isOnScreen && index == workspace.keyboardIndex)
                 if sweeps { view.sweep() }
             }
         }

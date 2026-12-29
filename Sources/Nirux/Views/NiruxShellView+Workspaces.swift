@@ -328,7 +328,7 @@ extension NiruxShellView {
     }
 
     /// The setup script's line (see SpaceSetupScript), then `agentCommand`.
-    private func setupCommand(_ script: URL, in workspace: WorkspaceState, then agentCommand: String?) -> String {
+    func setupCommand(_ script: URL, in workspace: WorkspaceState, then agentCommand: String?) -> String {
         SpaceSetupScript.command(
             script: script.path, executable: Self.niruxExecutable, workspaceID: workspace.id, then: agentCommand
         )
@@ -353,6 +353,8 @@ extension NiruxShellView {
         dismissPlace(restoreFocus: false)
         if let column, let workspace = activeWorkspace, workspace.columns.indices.contains(column) {
             workspace.focusedIndex = column
+            // What its agent asks the user for is in the thread, where they answer.
+            workspace.isThreadFocused = squadQuestion(in: workspace)?.column === workspace.columns[column]
         }
         // Into another space: its workspace shows at once, as when a close
         // changes the space, not slid in from the last space's place.
@@ -380,7 +382,7 @@ extension NiruxShellView {
         for (wsIndex, workspace) in workspaces.enumerated() {
             guard let colIndex = workspace.columns.firstIndex(where: { $0.agentUUID == uuid }) else { continue }
             let isUserFocused = NSApp.isActive && place == nil && workspace.columns[colIndex].agentView == nil
-                && colIndex == workspace.focusedIndex
+                && colIndex == workspace.keyboardIndex
                 && wsIndex == activeWSIndex
             return AgentHookCenter.Resolution(
                 workspace: workspace,
@@ -783,7 +785,7 @@ extension NiruxShellView {
         guard workspace !== activeWorkspace, !workspace.isClosing, column.terminalView != nil else { return }
         let viewport = workspaceViewportSize
         guard viewport.width > 0, viewport.height > 0 else { return }
-        let size = workspace.size(of: column, viewportWidth: viewport.width, height: viewport.height)
+        let size = workspace.size(of: column, viewportWidth: workspace.rowWidth(in: viewport.width), height: viewport.height)
         // Built hidden, whatever layout ran last.
         column.terminalView?.setSurfaceVisible(false)
         column.view.frame = NSRect(origin: column.view.frame.origin, size: size)
@@ -874,7 +876,7 @@ extension NiruxShellView {
         let accent = Theme.Color.accent.withAlphaComponent(0.7).cgColor
         for (index, col) in workspace.columns.enumerated() {
             guard let layer = col.view.layer else { continue }
-            let isFocus = isOnScreen && index == workspace.focusedIndex
+            let isFocus = isOnScreen && index == workspace.keyboardIndex
             col.setHeaderFocused(isFocus)
             let width = isFocus ? EdgeGlowView.focusRingWidth : 1
             let color = isFocus ? accent : Theme.Color.line.cgColor
@@ -882,5 +884,6 @@ extension NiruxShellView {
             if layer.borderColor != color { layer.borderColor = color }
             col.shadow?.show(col.isDragged ? .floating : isFocus ? .focusedColumn : .column, animated: animated)
         }
+        workspace.thread?.isFocused = isOnScreen && workspace.isThreadFocused
     }
 }

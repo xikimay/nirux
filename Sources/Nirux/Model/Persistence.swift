@@ -103,6 +103,8 @@ enum Persistence {
         let isResident: Bool
         /// Another agent's question to it is open, allowed (`WorkspaceState.asking`).
         var isAsked = false
+        /// What each agent of its squad is told of itself, by column (`SquadTools.instructions`).
+        var squadRoles: [String: String] = [:]
     }
 
     static func savedWorkspace(_ workspaceID: String, stateDirectory: URL) -> SavedWorkspace? {
@@ -112,10 +114,16 @@ enum Persistence {
                     let to: String?
                     let waitsForUser: Bool?
                 }
+                struct Squad: Decodable {
+                    struct Member: Decodable { let name, role, agentUUID: String }
+                    let shares: String
+                    let members: [Member]
+                }
                 let id: String?
                 let profileID: String?
                 let isResident: Bool?
                 let asking: Asking?
+                let squad: Squad?
             }
             let workspaces: [Workspace]
         }
@@ -125,7 +133,12 @@ enum Persistence {
         else { return nil }
         return SavedWorkspace(
             spaceID: workspace.profileID ?? WorkspaceProfile.defaultID, isResident: workspace.isResident ?? false,
-            isAsked: saved.workspaces.contains { $0.asking.map { $0.to == workspaceID && $0.waitsForUser == false } == true }
+            isAsked: saved.workspaces.contains { $0.asking.map { $0.to == workspaceID && $0.waitsForUser == false } == true },
+            squadRoles: workspace.squad.map { squad in
+                Dictionary(squad.members.map {
+                    ($0.agentUUID, SquadTools.instructions(name: $0.name, role: $0.role, shares: squad.shares))
+                }, uniquingKeysWith: { $1 })
+            } ?? [:]
         )
     }
 
@@ -868,6 +881,9 @@ struct PersistedWorkspace: Codable {
     var readOnly: Bool
     /// See `WorkspaceState.effort`. One this build can't read is dropped.
     var effort: AgentEffort?
+    /// See `WorkspaceState.squad`. One this build can't read is dropped,
+    /// never the workspace.
+    var squad: Squad?
 
     init(
         id: String? = nil,
@@ -924,7 +940,8 @@ struct PersistedWorkspace: Codable {
         effort: AgentEffort? = nil,
         cloudTask: CloudTask? = nil,
         cloudJournal: CloudJournal? = nil,
-        cloudAside: CloudAside? = nil
+        cloudAside: CloudAside? = nil,
+        squad: Squad? = nil
     ) {
         self.id = id
         self.title = title
@@ -981,6 +998,7 @@ struct PersistedWorkspace: Codable {
         self.cloudTask = cloudTask
         self.cloudJournal = cloudJournal
         self.cloudAside = cloudAside
+        self.squad = squad
     }
 
     enum CodingKeys: String, CodingKey {
@@ -991,7 +1009,7 @@ struct PersistedWorkspace: Codable {
         case budgetPassedAt, keptInTasksAt, lastFinish, lastMergedAt, sessionPulls
         case leadAgentUUID
         case reportsToLead, reportsToTask
-        case taskFolder, mustVerifyMissionFolder, mergeWaits, usesChrome, readOnly, effort, cloudTask, cloudJournal, cloudAside
+        case taskFolder, mustVerifyMissionFolder, mergeWaits, usesChrome, readOnly, effort, cloudTask, cloudJournal, cloudAside, squad
     }
 
     init(from decoder: Decoder) throws {
@@ -1059,6 +1077,7 @@ struct PersistedWorkspace: Codable {
         usesChrome = (try? container.decodeIfPresent(Bool.self, forKey: .usesChrome)) ?? false
         readOnly = (try? container.decodeIfPresent(Bool.self, forKey: .readOnly)) ?? false
         effort = try? container.decodeIfPresent(AgentEffort.self, forKey: .effort)
+        squad = try? container.decodeIfPresent(Squad.self, forKey: .squad)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -1120,6 +1139,7 @@ struct PersistedWorkspace: Codable {
         try container.encodeIfPresent(cloudTask, forKey: .cloudTask)
         try container.encodeIfPresent(cloudJournal, forKey: .cloudJournal)
         try container.encodeIfPresent(cloudAside, forKey: .cloudAside)
+        try container.encodeIfPresent(squad, forKey: .squad)
     }
 }
 

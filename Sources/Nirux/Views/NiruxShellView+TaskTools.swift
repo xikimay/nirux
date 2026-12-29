@@ -37,9 +37,11 @@ extension NiruxShellView {
                 return answerAgent(arguments, from: caller, agentUUID: request.agentUUID, cli: cli, thread: thread, answer: answer)
             }
         }
+        if request.tool == SquadTools.say { return say(arguments, from: request.agentUUID, in: caller, answer: answer) }
         let managesSpaces = LeadTools.isSpaceCall(request.tool, arguments)
         let notesProduct = ProductTools.taskNames.contains(request.tool)
-        guard TaskTools.names.contains(request.tool) || PlanTools.taskNames.contains(request.tool) || notesProduct || managesSpaces else {
+        let opensSquad = request.tool == SquadTools.createSquad
+        guard TaskTools.names.contains(request.tool) || PlanTools.taskNames.contains(request.tool) || notesProduct || managesSpaces || opensSquad else {
             return answer("Only a space's Lead can use \(request.tool).", true)
         }
         // Its agents act for whoever sent the link, not for the user: no
@@ -55,6 +57,13 @@ extension NiruxShellView {
         if PlanTools.taskNames.contains(request.tool) { return taskSteps(arguments, from: caller, answer: answer) }
         if notesProduct { return taskProductNote(arguments, from: caller, askedIn: request.spaceID, answer: answer) }
         if let problem = LeadTools.problem(tool: request.tool, arguments: arguments, subtask: true) { return answer(problem, true) }
+        if opensSquad {
+            guard caller.squad == nil else { return answer("You are in a squad already: tell the user which agent it misses, they add it.", true) }
+            guard let space = profiles.first(where: { $0.id == caller.profileID }), hasTeam(inSpace: space.id) else {
+                return answer("This space has its team off: the user starts a squad with New Squad….", true)
+            }
+            return createSquad(arguments, in: space, parent: .init(workspaceID: caller.id, agentUUID: request.agentUUID), answer: answer)
+        }
         let subtasks = subtasks(of: caller)
         let place = subtaskPlace(of: caller)
         if let refusal = subtaskRefusal(for: caller, place: place, subtasks: subtasks) { return answer(refusal, true) }
