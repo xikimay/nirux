@@ -120,7 +120,13 @@ extension NiruxShellView {
         panel.onExistingBranch = { [weak self] repository in
             self?.showWorktreeListPalette(repositoryFolder: repository?.folder)
         }
-        panel.onDraft = { [weak self] in self?.newTaskDrafts[spaceID] = $0 }
+        panel.keptDraft = parentTask == nil ? newTaskDrafts[spaceID] : nil
+        panel.onDraft = { [weak self, weak panel] text in
+            // Another sheet left its own while this one's task was starting: it stays.
+            guard let self, let panel, newTaskDrafts[spaceID] == panel.keptDraft else { return }
+            newTaskDrafts[spaceID] = text
+            panel.keptDraft = text
+        }
         panel.onDismiss = { [weak self, weak panel] in
             guard let self else { return }
             if self.newTaskPanel === panel { self.newTaskPanel = nil }
@@ -164,7 +170,7 @@ extension NiruxShellView {
         }
         // Kept until the user starts or clears it: a proposal or a plan line
         // may take its place in this sheet.
-        if parentTask == nil, let draft = newTaskDrafts[spaceID] { panel.fill(draft) }
+        if let draft = panel.keptDraft { panel.fill(draft) }
         return panel
     }
 

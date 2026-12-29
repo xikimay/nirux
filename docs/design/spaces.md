@@ -136,9 +136,10 @@ A sheet titled "New in <space>":
   empty field opens a plain workspace (a shell in the default anchor's main
   checkout, or `~` without anchors).
 - **Options** holds the rest of this list, the Sub-task checkbox aside. It is
-  folded at each opening, under one line that says what Start makes: "nirux ·
+  folded at each opening, under one line that says what a task gets: "nirux ·
   Claude Code · new branch from origin/main", with the model, effort,
-  template, branch name and Chrome once chosen. It opens by itself when
+  template, branch name and Chrome once chosen. While the field is empty, its
+  placeholder says that Return opens a shell. Options opens by itself when
   something needs the user: the first task's repository, one no task can
   start from, a new one's space, a branch to name, a proposal to read.
 - **The text is kept.** Cancel, Escape and Existing Branch… leave what the user

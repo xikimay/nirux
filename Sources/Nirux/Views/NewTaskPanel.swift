@@ -104,6 +104,8 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     /// to keep. Not called for a text filled in for them (a proposal, a plan
     /// line, a product) or a sub-task's.
     var onDraft: ((String?) -> Void)?
+    /// The space's kept text as this sheet found it, then as it left it.
+    var keptDraft: String?
 
     private(set) var panel: NSPanel?
     private weak var parentWindow: NSWindow?
@@ -1136,8 +1138,9 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         return "from the checkout’s \(head): origin has no default branch"
     }
 
-    /// What Start makes, while Options is folded; nil when the line has
-    /// something else to say (why no task can start, or that one is starting).
+    /// What a task gets, while Options is folded, with nothing typed too (the
+    /// placeholder says that Return opens a shell). Nil when the line has
+    /// something else to say: why no task can start, or that one is starting.
     private func summary(_ destination: Destination?) -> String? {
         guard !isStarting, noTaskReason == nil, !(taskText.isEmpty && subtaskParentID != nil) else { return nil }
         let place: [String?]
@@ -1235,6 +1238,9 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         } else {
             setLine("\(branch.isEmpty ? "No branch name" : branch)  ·  reading the repository…", secondary)
         }
+        // Only a task's Claude reads it: nothing typed opens a shell.
+        chromeCheckbox.isHidden = selectedAgent != .claude || taskText.isEmpty
+        effortPopup.isHidden = !AgentEffort.agents.contains(selectedAgent) || taskText.isEmpty
         summaryLabel.attributedStringValue = summary(destination).map { Self.line($0, secondary) } ?? lineLabel.attributedStringValue
         summaryLabel.isHidden = showsOptions
         optionsBox.isHidden = !showsOptions
@@ -1249,9 +1255,6 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
                 + "\(tasksFolder.tildePath(home: homeFolder)) and trust it."
         }
         trustHint.isHidden = !showsHint
-        // Only a task's Claude reads it: nothing typed opens a shell.
-        chromeCheckbox.isHidden = selectedAgent != .claude || taskText.isEmpty
-        effortPopup.isHidden = !AgentEffort.agents.contains(selectedAgent) || taskText.isEmpty
         layout()
     }
 

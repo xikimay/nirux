@@ -281,8 +281,10 @@ final class NewTaskFlowTests: UIFlowTestCase {
             harness.type("fix/stale-labels", into: sheet.branchField)
 
             sheet.optionsButton.performClick(nil)
-            XCTAssertEqual(sheet.summaryLabel.stringValue, "repo · Codex · High effort · fix/stale-labels " + from)
             XCTAssertIdentical(panel.firstResponder, sheet.descriptionView, "not in the branch, folded away")
+            describe("", in: sheet)
+            describe("Fix the labels", in: sheet)
+            XCTAssertEqual(sheet.summaryLabel.stringValue, "repo · Codex · High effort · fix/stale-labels " + from)
             sheet.descriptionView.keyDown(with: try key("\r", code: 0x24, in: panel))
             harness.waitUntil("the task's workspace", timeout: .gitWork) { shell.workspaces.contains { $0.title == "Fix the labels" } }
             XCTAssertTrue(FileManager.default.fileExists(atPath: harness.root + "/repo.fix-stale-labels"))
@@ -451,6 +453,9 @@ final class NewTaskFlowTests: UIFlowTestCase {
             XCTAssertTrue(sheet.isHidden)
             XCTAssertNil(harness.window.attachedSheet)
             XCTAssertIdentical(shell.newTaskPanel, sheet)
+            let meanwhile = try XCTUnwrap(shell.showNewPanel())
+            describe("Next idea", in: meanwhile)
+            meanwhile.cancelButton.performClick(nil)
 
             harness.waitUntil("the fetch to fail") { !sheet.isStarting }
             XCTAssertFalse(sheet.isHidden)
@@ -474,6 +479,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
             let workspace = try XCTUnwrap(shell.activeWorkspace)
             let handover = try String(contentsOfFile: workspace.cwd + "/.claude-handover.md", encoding: .utf8)
             XCTAssertTrue(handover.contains("created from origin/main as last fetched: Nirux couldn’t fetch it"), handover)
+            XCTAssertEqual(Array(shell.newTaskDrafts.values), ["Next idea"], "the text of the sheet opened meanwhile")
         }
     }
 
