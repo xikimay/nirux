@@ -2257,8 +2257,9 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
     }
 
     /// A Codex or Antigravity task whose conversation is known, on a server that keeps copies of all three; `end` ends a turn that said a line.
+    /// `hooked`: whether its hooks say which conversation it is in.
     private func withFollowedSession(
-        of agent: CodingAgent,
+        of agent: CodingAgent, hooked: Bool = true,
         _ body: (UIFlowHarness, WorkspaceState, JournalCloud, CloudConversation, _ end: @escaping @MainActor (_ line: String) throws -> Void) throws -> Void
     ) throws {
         let printer = AgentPrinter(folder: try temporaryFolder("nirux-followed")), session = UUID().uuidString.lowercased()
@@ -2273,7 +2274,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             (cloud.keepsAgyThreads, cloud.copies, cloud.otherCopies) = (true, (0, "mac", "mac"), ["codexCopiesV1", "agyCopiesV1"])
             AgentHookCenter.shared.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
             try show(task, true)
-            if agent == .agy {
+            if agent == .agy, hooked {
                 try report(.agy, ["hookEventName": "SessionStart", "conversationId": session, "cwd": task.cwd], from: front.instance, of: column, in: shell)
             }
             var said: [String] = []
@@ -2284,6 +2285,9 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
                 for state in ["working", "done"] {
                     try printer.say(AgentPrinter.status("state=\(state)" + (agent == .agy ? ":app=antigravity" : ":app=codex")))
                     harness.waitUntil("it says \(state)") { pty.programStatus(of: front)?.state.rawValue == state }
+                    if agent == .agy, hooked, state == "working" {
+                        try self.report(.agy, Self.agyStop(in: session), from: front.instance, of: column, in: shell)
+                    }
                 }
                 if agent == .codex {
                     try self.report(.codex, [
@@ -2294,11 +2298,16 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
         }
     }
 
+    private static func agyStop(in conversation: String) -> [String: Any] {
+        ["hookEventName": "Stop", "conversationId": conversation, "rootConversationId": conversation]
+    }
+
     private func report(
-        _ kind: CodingAgent, _ payload: [String: Any], from process: ProcessInstance, of column: ColumnState, in shell: NiruxShellView
+        _ kind: CodingAgent, _ payload: [String: Any], at time: TimeInterval = Date().timeIntervalSince1970, from process: ProcessInstance,
+        of column: ColumnState, in shell: NiruxShellView
     ) throws {
         let event = try XCTUnwrap(AgentHookEvent(
-            kind: kind, payload: payload, env: ["NIRUX_AGENT_UUID": try XCTUnwrap(column.agentUUID)], now: Date().timeIntervalSince1970,
+            kind: kind, payload: payload, env: ["NIRUX_AGENT_UUID": try XCTUnwrap(column.agentUUID)], now: time,
             emitterProcess: process
         ))
         shell.applyAgentHookEvents([try XCTUnwrap(AgentHookCenter.shared.dispatch(event))])
@@ -3014,6 +3023,53 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
         }
     }
 
+    /// After `/resume`, only a hook says which conversation a turn was in: without one, the conversation Nirux knows leaves what it got.
+    func testAnAntigravityTurnNoHookNamesLeavesOnlyWhatItsKnownConversationGot() throws {
+        try withFollowedSession(of: .agy) { harness, task, cloud, kept, end in
+            let shell = harness.shell, copies = shell.cloudJournalCenter.copies
+            let column = try XCTUnwrap(task.columns.first), pty = try XCTUnwrap(column.pty)
+            let front = try XCTUnwrap(pty.foregroundProcess(snapshot: harness.shownReading())).instance
+            (copies.server, copies.answers) = (Self.server, ["agy": true])
+            @MainActor func write(in conversation: String) throws {
+                let transcript = URL(fileURLWithPath: shell.agyTranscript(of: conversation))
+                try FileManager.default.createDirectory(at: transcript.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try AgyTranscript.file([AgyTranscript.typed("Go on")]).write(to: transcript)
+            }
+            /// Ends a turn that no hook names, and tells when it ran.
+            @MainActor func turn(_ state: AgentProgramStatus.State, in conversation: String? = nil) throws -> TimeInterval {
+                _ = pty.applyProgramStatus(.init(state: .working, kind: nil, message: nil, agent: .agy), from: front, isUserFocused: false)
+                let ran = Date().timeIntervalSince1970
+                if let conversation { try write(in: conversation) }
+                _ = pty.applyProgramStatus(.init(state: state, kind: nil, message: nil, agent: .agy), from: front, isUserFocused: false)
+                return ran
+            }
+            @MainActor func sent() -> [String?] { cloud.sentCopies.map { $0.value(forKeyPath: "session.id") as? String } }
+
+            try end("one")
+            sync(harness, until: "its copy") { task.cloudJournal?.copy.number == 1 }
+            let first = try XCTUnwrap(sent().first ?? nil), resumed = UUID().uuidString.lowercased()
+            _ = try turn(.idle, in: first)
+            _ = try turn(.done)
+            sync(harness, until: "the copy of a turn stopped with Esc, a !command after it") { task.cloudJournal?.copy.number == 2 }
+
+            let there = NiruxCloud.Session(id: resumed, transcript: try ConversationFiles.packed(resumed, ["two"]), memory: [:], archive: nil)
+            for write in try kept.writes(there, as: resumed, sent: [:]) { try write.install() }
+            shell.sideEffects.wallNow = { Date().addingTimeInterval(11) }
+            for (state, conversation) in [(AgentProgramStatus.State.idle, resumed), (.done, nil)] {
+                _ = try turn(state, in: conversation)
+                settle(harness)
+                XCTAssertEqual(sent(), [first, first], conversation.map { "stopped in \($0)" } ?? "a !command writes nothing")
+            }
+            let ran = try turn(.done, in: resumed)
+            try write(in: first)
+            sync(harness, until: "the copy of what the first got in the background") { task.cloudJournal?.copy.number == 3 }
+            try report(.agy, Self.agyStop(in: resumed), at: ran, from: front, of: column, in: shell)
+            sync(harness, until: "the copy of the resumed one, its hook read late") { task.cloudJournal?.copy.number == 4 }
+            XCTAssertEqual(sent(), [first, first, first, resumed])
+            XCTAssertNil(shell.toast)
+        }
+    }
+
     func testNotNowKeepsCopiesToClaudeAndIsNeverAskedAgain() throws {
         try withFollowedSession(of: .agy) { harness, task, cloud, _, end in
             let shell = harness.shell, copies = shell.cloudJournalCenter.copies
@@ -3040,6 +3096,18 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             harness.shell.sideEffects.cloudArchiveLimit = 400
             try end("one")
             sync(harness, until: "why") { harness.shell.toast?.message.contains("The conversation is too long to send") == true }
+            XCTAssertEqual(cloud.sentCopies, [])
+        }
+        try withFollowedSession(of: .agy, hooked: false) { harness, task, cloud, _, end in
+            let shell = harness.shell, copies = shell.cloudJournalCenter.copies
+            copies.server = Self.server
+            copies.answers = ["agy": true]
+            try end("one")
+            sync(harness, until: "a server that takes its copies") { task.cloudJournal?.line.taskID != nil && copies.leaves(.agy, on: Self.server) }
+            settle(harness)
+            XCTAssertNil(shell.toast, "its hook may still come")
+            shell.sideEffects.wallNow = { Date().addingTimeInterval(11) }
+            sync(harness, until: "why") { shell.toast?.message.contains("unless Nirux’s hook is off there") == true }
             XCTAssertEqual(cloud.sentCopies, [])
         }
         try withTask(.codex, workerCommand: { $0.command(named: "codex") }) { harness, task, cloud, _ in

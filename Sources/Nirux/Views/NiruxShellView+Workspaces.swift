@@ -153,7 +153,7 @@ extension NiruxShellView {
         return workspace.taskLocationCache?.location
     }
 
-    private static func modificationDate(of path: String) -> Date? {
+    static func modificationDate(of path: String) -> Date? {
         var info = stat()
         guard stat(path, &info) == 0 else { return nil }
         return Date(timeIntervalSince1970: Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec) / 1_000_000_000)
