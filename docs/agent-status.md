@@ -89,6 +89,8 @@ Closing the lid or an empty battery cuts the replies Claude Code was writing. On
 - A turn another kept agent’s question or answer started stays yours to resume.
 - A task over its week budget waits, with **Resume** on its row. An [agent you keep](kept-agents.md) also waits past its day’s count of wakes or while a merge train holds it, and going on counts as one wake.
 
+Nirux logs what holds each reply, once per reason: `log show --predicate 'subsystem == "com.xikimay.nirux" AND category == "cutTurns"'`.
+
 Codex and Antigravity don’t say that sleep cut a turn, so Nirux leaves theirs to you.
 
 ## When Claude is signed out

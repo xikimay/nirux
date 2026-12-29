@@ -2056,6 +2056,13 @@ struct AgentStatusMachine {
         turnFailure?.leftToUser = true
     }
 
+    /// Whether that is news.
+    mutating func noteCutTurn(heldBy hold: CutTurnHold) -> Bool {
+        guard turnFailure != nil, turnFailure?.hold != hold else { return false }
+        turnFailure?.hold = hold
+        return true
+    }
+
     /// Its turn just ended well: since when the login is known to work again.
     mutating func takeSignInProof() -> TimeInterval? {
         defer { signInTriedAt = nil }
@@ -2068,10 +2075,11 @@ struct AgentStatusMachine {
         self.turnFailure?.signInHeardAt = heardAt
     }
 
-    /// Whether its cut turn may go on without the user: no Esc since its
-    /// prompt, and the Mac slept (`sleptAt`) since the last one Nirux sent on.
-    func mayGoOnAfterSleep(at sleptAt: TimeInterval) -> Bool {
-        turnInterruptedAt <= lastPromptAt ?? 0 && goingOnKey.map { sleptAt > $0 } ?? true
+    /// A cut turn goes on without the user with no Esc since its prompt, once
+    /// per sleep (`sleptAt`).
+    func cutTurnHold(sleptAt: TimeInterval) -> CutTurnHold? {
+        guard turnInterruptedAt <= lastPromptAt ?? 0 else { return .interrupted }
+        return goingOnKey.map { sleptAt > $0 } ?? true ? nil : .sentOnAlready
     }
 
     mutating func noteResumeTyped(byItself: Bool = false) {
