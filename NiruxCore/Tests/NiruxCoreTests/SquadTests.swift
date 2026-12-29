@@ -42,9 +42,9 @@ struct SquadTests {
         try squad.say("Two.", from: "c", to: "Maker", at: 2)
         try squad.say("Three.", from: "s", to: "Maker", at: 3)
         #expect(mails(&squad).isEmpty)
-        squad.noteTaken(waiting: ["first"])
+        squad.noteTaken { $0 != "first" }
         #expect(mails(&squad).isEmpty)
-        squad.noteTaken(waiting: [])
+        squad.noteTaken { _ in true }
         #expect(mails(&squad)["m"] == "[Nirux Squad] “Online shop”\nCritic → you: “Two.”\nScout → you: “Three.”")
     }
 
@@ -186,11 +186,27 @@ struct SquadTests {
         #expect(Set(mails(&squad).keys) == ["m", "c"])
     }
 
-    @Test func oneWhoJoinsStartsFromThere() throws {
+    @Test func theUsersWordsAllGoInSeveralMailsWhenTheyMust() throws {
+        var squad = shop()
+        for word in ["first", "second", "third"] {
+            squad.sayAsUser("\(word) " + String(repeating: "a", count: Squad.maxUserTextLength - 10), at: 1)
+        }
+        try squad.say("Look.", from: "m", to: "Critic", at: 1)
+        let sent = (1...3).map { _ in
+            defer { squad.noteTaken { _ in true } }
+            return mails(&squad)["c"] ?? ""
+        }
+        #expect(zip(sent, ["first", "second", "third"]).allSatisfy { $0.contains("the user → everyone: \($1) ") })
+        #expect(sent.last?.hasSuffix("Maker → you: “Look.”") == true)
+        #expect(!squad.sayAsUser("@Critic", at: 2) && mails(&squad).isEmpty)
+    }
+
+    @Test func oneWhoJoinsHearsTheLastOfTheTalk() throws {
         var squad = shop()
         squad.sayAsUser("Prices in euros.", at: 1)
+        for turn in 1..<Squad.longestTalk { try squad.say("\(turn)", from: "m", to: "Critic", at: 2) }
         squad.join(name: "Tester", role: "tries it", agentUUID: "t")
-        #expect(mails(&squad)["t"] == nil)
+        #expect(mails(&squad)["t"]?.contains("the user → everyone: Prices in euros.") == true)
         #expect(Set(squad.members.map(\.character)).count == 4)
     }
 

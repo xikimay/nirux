@@ -93,6 +93,9 @@ final class NewSquadSheet: NSPanel, NSTextFieldDelegate, NSTextViewDelegate {
     private let repositories: [NewTaskPanel.Repository]
     private let defaultAgent: CodingAgent
     private lazy var create = NSButton.sheetButton("Create Squad", target: self, action: #selector(createPressed), key: "\r")
+    private(set) lazy var note = NSTextField(
+        wrappingLabelWithString: "They talk to each other without asking you. Nirux tells them to ask you before they publish, pay or send."
+    )
     private lazy var more = NiruxButton(title: "Add an Agent", kind: .secondary, target: self, action: #selector(addRow))
 
     init(_ choice: Choice, repositories: [NewTaskPanel.Repository], defaultAgent: CodingAgent) {
@@ -111,7 +114,8 @@ final class NewSquadSheet: NSPanel, NSTextFieldDelegate, NSTextViewDelegate {
         brief.keepTextAsTyped()
         brief.textContainerInset = NSSize(width: 2, height: 6)
         brief.setAccessibilityLabel("What they do")
-        place.addItems(withTitles: repositories.map(\.name) + ["New Folder"])
+        // One item each: `addItems(withTitles:)` would merge two repositories of the same name.
+        for title in repositories.map(\.name) + ["New Folder"] { place.menu?.addItem(withTitle: title, action: nil, keyEquivalent: "") }
         place.selectItem(at: choice.repository.flatMap(repositories.firstIndex) ?? repositories.count)
         place.setAccessibilityLabel("Where they work")
         list.orientation = .vertical
@@ -161,8 +165,15 @@ final class NewSquadSheet: NSPanel, NSTextFieldDelegate, NSTextViewDelegate {
 
     @objc func createPressed() {
         guard let choice else { return }
-        closeSheet()
+        create.isEnabled = false
         onCreate(choice)
+    }
+
+    /// Stays open, with what was typed, and says why.
+    func refuse(_ problem: String) {
+        note.stringValue = problem
+        note.textColor = Theme.Color.error
+        check()
     }
 
     @objc private func cancelPressed() { closeSheet() }
@@ -187,7 +198,6 @@ final class NewSquadSheet: NSPanel, NSTextFieldDelegate, NSTextViewDelegate {
         brief.isVerticallyResizable = true
         brief.autoresizingMask = [.width]
         brief.textContainer?.widthTracksTextView = true
-        let note = NSTextField(wrappingLabelWithString: "They talk to each other without asking you. Nirux tells them to ask you before they publish, pay or send.")
         note.font = Theme.Font.caption
         note.textColor = Theme.Color.textSecondary
         let cancel = NSButton.sheetButton("Cancel", target: self, action: #selector(cancelPressed), key: "\u{1b}")
@@ -217,6 +227,7 @@ final class SquadAgentSheet: NSPanel {
     let row: SquadSeatRow
     private let squad: Squad
     private lazy var add = NSButton.sheetButton("Add", target: self, action: #selector(addPressed), key: "\r")
+    private let note = NSTextField(wrappingLabelWithString: "")
 
     init(squad: Squad, defaultAgent: CodingAgent) {
         self.squad = squad
@@ -230,14 +241,17 @@ final class SquadAgentSheet: NSPanel {
         let foot = NSStackView(views: [
             NSView(), NSButton.sheetButton("Cancel", target: self, action: #selector(cancelPressed), key: "\u{1b}"), add,
         ])
-        let stack = NSStackView(views: [title, row, foot])
+        note.font = Theme.Font.caption
+        note.textColor = Theme.Color.error
+        note.isHidden = true
+        let stack = NSStackView(views: [title, row, note, foot])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = Theme.Space.lg
         stack.edgeInsets = NSEdgeInsets(top: Theme.Space.lg, left: Theme.Space.xl, bottom: Theme.Space.lg, right: Theme.Space.xl)
         NSLayoutConstraint.activate(
             [stack.widthAnchor.constraint(equalToConstant: 540)]
-                + [row, foot].map { $0.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -Theme.Space.xl * 2) }
+                + [row, note, foot].map { $0.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -Theme.Space.xl * 2) }
         )
         contentView = stack
         row.onChange = { [weak self] in self?.check() }
@@ -256,8 +270,15 @@ final class SquadAgentSheet: NSPanel {
 
     @objc func addPressed() {
         guard let seat else { return }
-        closeSheet()
+        add.isEnabled = false
         onAdd(seat)
+    }
+
+    /// Stays open and says why.
+    func refuse(_ problem: String) {
+        note.stringValue = problem
+        note.isHidden = false
+        check()
     }
 
     @objc private func cancelPressed() { closeSheet() }

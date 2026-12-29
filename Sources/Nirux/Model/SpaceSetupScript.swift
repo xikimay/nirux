@@ -132,6 +132,15 @@ enum SpaceSetupScript {
         if let agentCommand { line += "; " + agentCommand }
         return line
     }
+
+    /// `line` (`command`), its end told by a file at `end`: `waiting(for:)` is what the worktree's other terminals run
+    /// before their agent. It gives up after ten minutes: the terminal that ran the script may be gone.
+    static func command(_ line: String, endingAt end: URL) -> String { line + "; /usr/bin/touch " + end.path.shellQuoted }
+
+    static func waiting(for end: URL) -> String {
+        let script = #"echo "Waiting for the setup script…"; n=0; until [ -e "$0" ] || [ $n -ge 600 ]; do sleep 1; n=$((n+1)); done"#
+        return "/bin/sh -c " + script.shellQuoted + " " + end.path.shellQuoted
+    }
 }
 
 /// `Nirux --hook codex --setup-failed <workspace id>`, run by the line a

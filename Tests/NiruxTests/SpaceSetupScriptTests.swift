@@ -129,6 +129,25 @@ final class SpaceSetupScriptTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: dotfile, encoding: .utf8), "npm ci\n")
     }
 
+    /// A squad's other terminals wait for the script the first one runs, whatever it did.
+    func testAnotherTerminalWaitsForTheScript() throws {
+        let end = stateDirectory.appendingPathComponent("setup end's")
+        let ran = stateDirectory.appendingPathComponent("ran").path.shellQuoted
+        func start(_ line: String) throws -> Process {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+            process.arguments = ["-fc", line]
+            process.standardOutput = FileHandle.nullDevice
+            try process.run()
+            return process
+        }
+        let other = try start(SpaceSetupScript.waiting(for: end) + "; /bin/cat \(ran)")
+        let first = try start(SpaceSetupScript.command("/usr/bin/touch \(ran); false", endingAt: end))
+        first.waitUntilExit()
+        other.waitUntilExit()
+        XCTAssertEqual(other.terminationStatus, 0, "it started once the script had run")
+    }
+
     /// Spelled as a hook for a rollback (an older Nirux reads a Codex
     /// payload and exits); anything else isn't the signal.
     func testOnlyTheExactSignalIsRecognized() {

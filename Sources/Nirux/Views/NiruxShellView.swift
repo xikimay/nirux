@@ -316,6 +316,8 @@ final class NiruxShellView: NSView {
     /// worktree), by the task's id: they count against its limit before
     /// their workspace exists, so calls made at once can't pass it.
     var pendingSubtaskStarts: [String: Int] = [:]
+    /// The same for the squads it opens.
+    var pendingSquadStarts: [String: Int] = [:]
     /// The list each repository's queue last got from a Lead
     /// (`queue_merge`), by `<space id> <owner/name>`: the Lead hears of the
     /// end of a queue the user started from it.
@@ -825,7 +827,9 @@ final class NiruxShellView: NSView {
         workspace.onUserPrompt = { [weak self, weak workspace] column, typedAt in
             guard let self, let workspace else { return }
             self.retireMissionQuestions(of: column, in: workspace, promptedAt: typedAt)
-            if let agentUUID = column.agentUUID { workspace.squad?.noteUserPrompt(to: agentUUID, at: typedAt) }
+            guard let agentUUID = column.agentUUID, workspace.squad != nil else { return }
+            workspace.squad?.noteUserPrompt(to: agentUUID, at: typedAt)
+            self.typeMissionMessagesSoon()
         }
         workspace.onUserMessage = { [weak self, weak workspace] column, message in
             if let workspace { self?.noteUserMessage(message, toAgent: column.agentUUID, in: workspace) }

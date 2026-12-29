@@ -342,6 +342,12 @@ final class SquadFlowTests: XCTestCase {
             sheet.rows[3].name.stringValue = "Booker"
             sheet.rows[0].onRemove?()
             XCTAssertEqual(sheet.choice?.seats.map(\.name), ["Critic", "Scout", "Booker"])
+            harness.shell.sideEffects.validateTaskAgent = { _, _ in throw AgentModels.Refusal("Codex isn't installed on this Mac.") }
+            sheet.rows[0].agent.selectItem(at: 1)
+            sheet.createPressed()
+            harness.waitUntil("why it can't") { sheet.note.stringValue.contains("installed") }
+            XCTAssertIdentical(harness.window.attachedSheet, sheet, "what was typed stays")
+            harness.shell.sideEffects.validateTaskAgent = { selection, _ in selection }
             sheet.createPressed()
             harness.waitUntil("the squad") { harness.shell.workspaces.contains { $0.squad?.members.count == 3 } }
             XCTAssertNil(harness.window.attachedSheet)
@@ -354,7 +360,8 @@ final class SquadFlowTests: XCTestCase {
             let (squad, _, _) = try openSquad(harness)
             harness.shell.addToSquad(SquadSeat(name: "Teller", role: "answers shoppers"), in: squad)
             XCTAssertEqual(squad.columns.last?.seat?.name, "Teller")
-            XCTAssertTrue(try XCTUnwrap(harness.agentLaunches.last).contains("You are Teller"))
+            let brief = try XCTUnwrap(harness.agentLaunches.last)
+            XCTAssertTrue(brief.contains("You are Teller") && brief.contains(HandoverFile.filename(for: .claude)), brief)
             squad.closeColumn(at: 0)
             XCTAssertEqual(squad.squad?.present.map(\.name), ["Critic", "Scout", "Teller"])
             XCTAssertTrue(try say("Hi", to: "Maker", from: "Critic", in: squad, harness).isError, "Maker left")
@@ -366,10 +373,15 @@ final class SquadFlowTests: XCTestCase {
         try UIFlowHarness.run { harness in
             let (squad, _, claudes) = try openSquad(harness, standIns: true)
             let thread = try XCTUnwrap(squad.thread)
-            // Critic works: the first one waits for its turn's end.
+            // Critic works: what is said waits for its turn's end, though Maker's went.
             try takeTurn(squad.columns[1], [.userPromptSubmit])
+            harness.shell.sayToSquad("Stop", in: squad)
+            harness.waitUntil("the message in Maker's prompt") {
+                harness.shell.typeMissionMessages()
+                return claudes["Maker"]?.input.contains("the user → everyone: Stop") == true
+            }
+            XCTAssertNotNil(squad.squad?.member(named: "Critic")?.mail, "Maker's going isn't Critic's")
             XCTAssertEqual(try say("Look", to: "Critic", from: "Maker", in: squad, harness).text, "Said.")
-            XCTAssertNotNil(squad.squad?.member(named: "Critic")?.mail)
             thread.onPause()
             XCTAssertTrue(try say("Hm", to: "Critic", from: "Maker", in: squad, harness).text.contains("once the user lets"))
             try takeTurn(squad.columns[1], [.stop])
@@ -377,7 +389,12 @@ final class SquadFlowTests: XCTestCase {
             XCTAssertEqual(claudes["Critic"]?.input, "")
             XCTAssertNotNil(squad.squad?.member(named: "Critic")?.mail, "on its way still")
             thread.onGoOn()
-            harness.waitUntil("the message") {
+            harness.waitUntil("what was on its way") {
+                harness.shell.typeMissionMessages()
+                return claudes["Critic"]?.input.contains("the user → everyone: Stop") == true
+            }
+            try takeTurn(squad.columns[1], [.userPromptSubmit, .stop])
+            harness.waitUntil("what was said since") {
                 harness.shell.typeMissionMessages()
                 return claudes["Critic"]?.input.contains("Maker → you: “Look”") == true
             }

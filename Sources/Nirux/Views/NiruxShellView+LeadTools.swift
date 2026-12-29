@@ -268,6 +268,9 @@ extension NiruxShellView {
                 if retry.phoneStart != nil, let base = target.remoteBranchName {
                     self.tellOfPhoneStart("Couldn’t fetch \(base): the session starts from it as last fetched. \(message)")
                 }
+                if retry.squad != nil {
+                    self.showToast("Couldn’t fetch \(target.remoteBranchName ?? "origin"): the squad starts from it as last fetched", tone: .error)
+                }
                 self.startLeadTask(retry, repository: repository, fetchError: message, answer: answer)
             }
         }, opened: { [weak self] workspaceID, created in
@@ -275,11 +278,6 @@ extension NiruxShellView {
             if request.phoneStart != nil, let problem = created.handoverError { return answer(problem.explanation, true) }
             let label = created.checkedOutBranch ?? created.folderName ?? request.name
             let title = request.workspaceTitle ?? label
-            if let squad = request.squad {
-                return answer("The squad “\(title)” is open, \(created.folderName == nil ? "on \(label)" : "in \(created.path)"): "
-                    + "\(squad.map(\.name).joined(separator: ", ")) have started. They talk in its thread, which the user opens from the "
-                    + "sidebar. Tell the user in one line who is in it, and end your turn.", false)
-            }
             let place: String
             if let repository, let target = request.target {
                 let base = target.remoteBranchName
@@ -289,6 +287,10 @@ extension NiruxShellView {
             } else {
                 place = "in \(created.path), a new folder without a repository"
                     + " (its agent may first ask the user to trust that folder: its row then reads Needs you)"
+            }
+            if let squad = request.squad {
+                return answer("The squad “\(title)” is open \(place): \(squad.map(\.name).joined(separator: ", ")) have started. They talk in "
+                    + "its thread, which the user opens from the sidebar. Tell the user in one line who is in it, and end your turn.", false)
             }
             let reports = MissionStore.shared.missions.contains { mission in
                 mission.parentWorkspaceID == request.reportsTo?.workspaceID && mission.childWorkspaceID == workspaceID

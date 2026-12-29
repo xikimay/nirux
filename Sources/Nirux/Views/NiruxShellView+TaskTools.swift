@@ -65,11 +65,11 @@ extension NiruxShellView {
             guard !isSubtask(caller) else {
                 return answer("This is a sub-task: it can't open a squad. Tell the agent that started it what else is needed.", true)
             }
-            guard openSquads(askedBy: caller) + pendingSubtaskStarts[caller.id, default: 0] < SquadTools.maxPerTask else {
+            guard openSquads(askedBy: caller) + pendingSquadStarts[caller.id, default: 0] < SquadTools.maxPerTask else {
                 return answer("This task already opened \(SquadTools.maxPerTask) squads, the most it may: ask the user to close one.", true)
             }
             return createSquad(arguments, in: space, parent: .init(workspaceID: caller.id, agentUUID: request.agentUUID),
-                               answer: countingStart(of: caller.id, until: answer))
+                               answer: countingStart(of: caller.id, in: \.pendingSquadStarts, until: answer))
         }
         let subtasks = subtasks(of: caller)
         let place = subtaskPlace(of: caller)
@@ -166,11 +166,13 @@ extension NiruxShellView {
 
     /// `answer`, a start of `callerID`'s counted until it: by then its
     /// workspace exists, or nothing was made.
-    private func countingStart(of callerID: String, until answer: @escaping LeadAnswer) -> LeadAnswer {
-        pendingSubtaskStarts[callerID, default: 0] += 1
+    private func countingStart(
+        of callerID: String, in starts: ReferenceWritableKeyPath<NiruxShellView, [String: Int]>, until answer: @escaping LeadAnswer
+    ) -> LeadAnswer {
+        self[keyPath: starts][callerID, default: 0] += 1
         return { [weak self] text, isError in
-            if let self, let pending = self.pendingSubtaskStarts[callerID] {
-                self.pendingSubtaskStarts[callerID] = pending > 1 ? pending - 1 : nil
+            if let self, let pending = self[keyPath: starts][callerID] {
+                self[keyPath: starts][callerID] = pending > 1 ? pending - 1 : nil
             }
             answer(text, isError)
         }
@@ -211,7 +213,7 @@ extension NiruxShellView {
             }
         }
         let callerID = caller.id
-        let answer = countingStart(of: callerID, until: answer)
+        let answer = countingStart(of: callerID, in: \.pendingSubtaskStarts, until: answer)
         Self.readNewTaskInfo(
             spaceID: space.id, folder: repository?.folder, anchors: space.anchors, stateDirectory: Persistence.stateDirectory
         ) { [weak self] info in

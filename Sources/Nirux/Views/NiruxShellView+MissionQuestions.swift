@@ -325,7 +325,10 @@ extension NiruxShellView {
     }
 
     func replyToThreadQuestion(_ id: String, in workspaceID: String, text: String) -> TaskThreadContentView.ReplyResult {
-        if let isAnswered = answerSquad(id, reply: text) { return isAnswered ? .sent : .retry }
+        if let isAnswered = answerSquad(id, reply: text) {
+            let isOpen = workspaces.contains { squadQuestion(in: $0)?.question.questionID == id }
+            return isAnswered ? .sent : isOpen ? .retry : .noLongerOpen
+        }
         let store = MissionStore.shared
         guard store.ensureLoaded() else {
             showToast("Couldn’t read the Mission. Try again.", tone: .error)
