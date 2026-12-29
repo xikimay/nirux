@@ -324,8 +324,11 @@ extension NiruxShellView {
                 isSettled = self?.settleRemoval(.taken(number: 0), of: key) ?? true
             } catch {
                 _ = self?.noteTurnedDown(error, sentWith: client.token, to: client.server)
+                Self.cloudJournalLogger.error("\(key.uuidString, privacy: .public): copy not removed: \(error.localizedDescription, privacy: .private)")
             }
-            let failures = last?.failures ?? 0, delay = (self?.cloudJournalCenter.retryDelay ?? 0) * pow(2, Double(min(failures, 7)))
+            // Why: the agent that took Antigravity's terminal gets no thread before that copy is gone.
+            let failures = last?.failures ?? 0, doublings = copies.ended.contains(key) ? 0 : min(failures, 7)
+            let delay = (self?.cloudJournalCenter.retryDelay ?? 0) * pow(2, Double(doublings))
             copies.removals[key] = isSettled ? nil : .init(next: Date().addingTimeInterval(delay), failures: failures + 1)
             self?.followCloudJournalsAway(soon: true)
         }

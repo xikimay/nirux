@@ -541,9 +541,21 @@ final class CloudJournalFlowTests: XCTestCase {
             task.cloudJournal?.copy = .init(number: 1, left: .init(
                 held: .init(session: "one", bytes: 0, digest: Data()), code: .init(commit: nil, head: nil, content: ""), notes: [:]
             ))
+            let center = harness.shell.cloudJournalCenter
+            center.retryDelay = 30
+            center.copies.removals[before.key] = .init(next: .distantPast, failures: 7)
+            cloud.removalsFail = true
             try show(task, true)
+            sync(harness, until: "a removal failed") { center.copies.removals[before.key]?.failures == 8 }
+            let next = try XCTUnwrap(center.copies.removals[before.key]?.next)
+            XCTAssertLessThanOrEqual(next.timeIntervalSinceNow, 30, "asked again as soon as any other write")
+            XCTAssertEqual(harness.shell.cloudCopies(on: Self.server).toRemove, 1, "Settings says so")
+            XCTAssertEqual(cloud.started.count, 0, "its copy first")
+
+            cloud.removalsFail = false
+            center.copies.removals[before.key] = .init(next: .distantPast, failures: 8)
             sync(harness, until: "Claude's thread") { cloud.started.map(\.agent) == ["claude"] && task.cloudJournal?.agent == .claude }
-            XCTAssertEqual(cloud.removals, ["number=1"], "Antigravity's copy goes")
+            XCTAssertEqual(cloud.removals, ["number=1", "number=1"])
         }
     }
 
