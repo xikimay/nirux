@@ -150,22 +150,44 @@ struct ColumnInfo: Hashable {
 
 /// One of the agents a column's session runs, on its row.
 struct SidebarAgent: Hashable {
-    enum State: String { case working = "working", needsYou = "needs you", atRest = "at rest" }
+    enum State: String { case working = "working", needsYou = "needs you", atRest = "at rest", ended = "ended" }
+
+    /// What a click on its line brings up: an agent's view over its session's terminal, or that terminal.
+    struct Place: Hashable {
+        let columnID: UUID
+        /// Nil for the main agent.
+        let agentID: String?
+    }
 
     let name: String
     /// Its type, where its name doesn't say it.
     var type: String?
-    let state: State
+    var state: State
+    /// Nil for the main agent.
+    var id: String?
+    /// Nil where there is nothing to bring up.
+    var place: Place?
+    /// Its column shows it now.
+    var isShown = false
 
-    /// Empty for a session that started no other agent.
-    static func session(started: [SessionAgent], waiting: Set<String?>, main: State) -> [SidebarAgent] {
-        guard !started.isEmpty else { return [] }
-        return [SidebarAgent(name: "Main agent", state: waiting.contains(nil) ? .needsYou : main)] + started.map { agent in
-            SidebarAgent(
-                name: agent.name ?? agent.type ?? "Subagent", type: agent.name == nil ? nil : agent.type,
-                state: waiting.contains(agent.id) ? .needsYou : .working
-            )
-        }
+    /// Empty for a session that started no other agent. `shown` stays, ended, until the user leaves its view.
+    static func session(started: [SessionAgent], shown: SidebarAgent? = nil, waiting: Set<String?>, main: State) -> [SidebarAgent] {
+        let atWork = started.map { SidebarAgent($0, state: waiting.contains($0.id) ? .needsYou : .working) }
+        let others = atWork + [shown?.ended].compactMap(\.self).filter { shown in !atWork.contains { $0.id == shown.id } }
+        guard !others.isEmpty else { return [] }
+        return [SidebarAgent(name: "Main agent", state: waiting.contains(nil) ? .needsYou : main)] + others
+    }
+
+    var ended: Self {
+        var agent = self
+        agent.state = .ended
+        return agent
+    }
+}
+
+extension SidebarAgent {
+    init(_ agent: SessionAgent, state: State) {
+        self.init(name: agent.name ?? agent.type ?? "Subagent", type: agent.name == nil ? nil : agent.type, state: state, id: agent.id)
     }
 }
 
@@ -661,6 +683,8 @@ enum SidebarHitRegion {
     case inert
     case link(url: String, label: NSTextField)
     case column(workspaceIndex: Int, columnIndex: Int)
+    /// An agent's line in the open row's list.
+    case agent(workspaceIndex: Int, SidebarAgent.Place)
     case workspace(Int)
     /// The "⋯" button on a workspace card — opens the workspace action menu.
     case workspaceMenu(Int)
@@ -763,6 +787,7 @@ enum SidebarHoverTarget: Hashable {
     case workspaceCard(Int)
     case menuBadge(Int)
     case columnRow(workspaceIndex: Int, columnIndex: Int)
+    case agentLine(workspaceIndex: Int, SidebarAgent.Place)
     case approvalButton(workspaceIndex: Int, key: String)
 
     /// The card containing the target — hovering any sub-region keeps the
@@ -771,7 +796,7 @@ enum SidebarHoverTarget: Hashable {
         switch self {
         case .feature, .newTask, .planAdd, .archivedToggle, .finishedToggle, .finishedClose, .product, .board, .knowledge, .history: return nil
         case .workspaceCard(let index), .menuBadge(let index): return index
-        case .columnRow(let workspaceIndex, _), .approvalButton(let workspaceIndex, _): return workspaceIndex
+        case .columnRow(let workspaceIndex, _), .agentLine(let workspaceIndex, _), .approvalButton(let workspaceIndex, _): return workspaceIndex
         }
     }
 

@@ -396,6 +396,8 @@ final class NiruxShellView: NSView {
     var toastGeneration = 0
     /// When the user last typed text (a key without Command), as `NSEvent.timestamp`.
     var lastTypedAt: TimeInterval = 0
+    /// When an agent's view last closed under the user's keys (see `dropsEscape`).
+    var agentLeftAt: TimeInterval?
     var toastShownAt: TimeInterval = 0
     /// The Board tab's form (see NiruxShellView+BoardSettings).
     var boardSettingsPanel: BoardSettingsPanel?
@@ -709,8 +711,10 @@ final class NiruxShellView: NSView {
             guard let self else { return }
             if self.activeWSIndex != wsIndex { self.switchToWorkspace(wsIndex) }
             guard self.activeWSIndex == wsIndex else { return }
+            self.activeWorkspace?.columns[safe: colIndex]?.leaveAgent()
             self.goToColumn(colIndex)
         }
+        sidebar.onAgentClicked = { [weak self] in self?.show($0) }
         if !willRestoreState {
             updateSidebar()
             relayoutForNewSize()
@@ -1488,8 +1492,8 @@ extension NiruxShellView {
             window.makeFirstResponder(board.view)
         } else if let review = col.branchReview {
             review.view.takeKeyboard()
-        } else if let terminal = col.terminalView {
-            window.makeFirstResponder(col.cloudOverlay ?? terminal)
+        } else if let view = col.keyboardView {
+            window.makeFirstResponder(view)
         }
     }
 

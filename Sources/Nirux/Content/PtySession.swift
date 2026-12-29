@@ -72,17 +72,21 @@ final class PtySession: @unchecked Sendable {
     /// See `AgentStatusMachine.agentsAtWork`.
     func agentsAtWork(foreground: ForegroundProcess?) -> [SessionAgent] { state.machine.agentsAtWork(foreground: foreground) }
 
-    /// The session's agents: empty when its main one is alone.
-    func sidebarAgents(foreground: ForegroundProcess?, main: AgentActivity) -> [SidebarAgent] {
+    /// The session's agents: empty when its main one is alone. `shown` stays listed once it ended.
+    func sidebarAgents(foreground: ForegroundProcess?, main: AgentActivity, shown: SidebarAgent? = nil) -> [SidebarAgent] {
         let waiting = Set(state.machine.waitingDialogs(foreground: foreground).map(\.agentID))
         let asks = waiting.contains(nil) || mainAsks(foreground: foreground, main: main)
         let isAtWork = state.machine.isMainAtWork ?? (main.status == .working)
         // Without Claude's hooks, only the main agent is known to wait.
         let waits = state.machine.isMainAtWork == nil && main.status == .needsAttention && agentAttentionReason.map { !$0.isTurnEnd && !$0.isFailure } == true
         return SidebarAgent.session(
-            started: agentsAtWork(foreground: foreground), waiting: waiting, main: asks || waits ? .needsYou : isAtWork ? .working : .atRest
+            started: agentsAtWork(foreground: foreground), shown: shown, waiting: waiting,
+            main: asks || waits ? .needsYou : isAtWork ? .working : .atRest
         )
     }
+
+    /// The file Codex keeps of an agent it started, while that one works.
+    func codexRollout(of agent: String) -> String? { state.codexAgents?.rollout(of: agent) }
 
     /// Whether its session works on past its main turn's end: an agent it
     /// started does, and nothing waits on the user.

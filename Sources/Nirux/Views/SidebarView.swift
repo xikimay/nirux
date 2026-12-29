@@ -46,6 +46,7 @@ final class SidebarView: NSView {
     override var mouseDownCanMoveWindow: Bool { true }
     var onWorkspaceClicked: ((Int) -> Void)?
     var onColumnClicked: ((Int, Int) -> Void)?  // (workspaceIndex, columnIndex)
+    var onAgentClicked: ((SidebarAgent.Place) -> Void)?
     /// Allow / Deny clicked: (workspaceIndex, columnIndex, request ID, decision).
     var onPermissionDecision: ((Int, Int, String, PermissionApproval.Behavior) -> Void)?
     /// Resume clicked: (workspaceIndex, columnIndex, the failure it was for).
@@ -402,6 +403,7 @@ final class SidebarView: NSView {
     var menuBadgeViews: [Int: SidebarBadgeView] = [:]
     var rowHovers: [Int: SidebarRowHover] = [:]
     var columnHoverViews: [Int: [Int: NSView]] = [:]
+    var agentHoverViews: [SidebarAgent.Place: NSView] = [:]
     var approvalButtonViews: [String: SidebarBadgeView] = [:]
     /// Kept across rebuilds: see `refreshApprovalArming`.
     var approvalButtonArming: [String: SidebarApprovalButtonArming] = [:]
@@ -971,6 +973,10 @@ final class SidebarView: NSView {
             clearHover()
             setHoverTarget(.columnRow(workspaceIndex: workspaceIndex, columnIndex: columnIndex))
             NSCursor.pointingHand.set()
+        case .agent(let workspaceIndex, let place):
+            clearHover()
+            setHoverTarget(.agentLine(workspaceIndex: workspaceIndex, place))
+            NSCursor.pointingHand.set()
         case .permissionDecision(let workspaceIndex, _, _, _), .offer(let workspaceIndex, _, _), .turnAnswer(let workspaceIndex, _, _, _),
              .missionAnswer(let workspaceIndex, _, _, _), .talkChoice(let workspaceIndex, _, _):
             clearHover()
@@ -1078,6 +1084,10 @@ final class SidebarView: NSView {
             }
         case .column(let workspaceIndex, let columnIndex):
             onColumnClicked?(workspaceIndex, columnIndex)
+        case .agent(_, let place):
+            // The list may get shorter under the pointer.
+            lastButtonActionAt = event.timestamp
+            onAgentClicked?(place)
         case .workspace(let workspaceIndex):
             onWorkspaceClicked?(workspaceIndex)
         case .workspaceMenu(let workspaceIndex):
@@ -1359,7 +1369,7 @@ final class SidebarView: NSView {
                  .turnAnswer(let workspaceIndex, let columnIndex, _, _),
                  .missionAnswer(let workspaceIndex, let columnIndex, _, _):
                 return MenuTarget(workspaceIndex: workspaceIndex, columnIndex: columnIndex)
-            case .workspace(let workspaceIndex), .workspaceMenu(let workspaceIndex),
+            case .workspace(let workspaceIndex), .workspaceMenu(let workspaceIndex), .agent(let workspaceIndex, _),
                  .actionBlock(let workspaceIndex), .offer(let workspaceIndex, _, _), .talkChoice(let workspaceIndex, _, _):
                 return MenuTarget(workspaceIndex: workspaceIndex, columnIndex: nil)
             case .newTask, .planAdd, .archivedToggle, .product, .board, .knowledge, .history, .doneYesterday, .finishedToggle, .finishedClose, .inert,

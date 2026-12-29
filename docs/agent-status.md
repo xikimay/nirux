@@ -49,6 +49,10 @@ While Nirux is in the background, it also sends a macOS notification (a click fo
 
 A session can run other agents beside its main one: subagents, or a Claude Code skill that runs as a fork. Its row then counts them: `2/3` is three agents, the main one included, two of them at work. The open row lists each by its name, or its type, with its state: working, needs you, or at rest (a main agent whose turn is over). An agent that ends leaves the list, and a session with its main agent alone shows no count and no list. The row reads `Working` while any of them works, even once the main agent’s turn is over. These go by the main agent alone: other spaces’ rings, `Cmd+P`, the Dock badge and the merge queue.
 
+Click an agent’s line on the open row to see what it does. Its conversation takes the place of the terminal in the session’s column: what it was asked, what it writes, and each tool it runs, as it goes. The terminal goes on underneath, and no key you press reaches it. `Esc`, **Main agent** in the column’s header or its line on the row brings the terminal back, and `Cmd+J` does when an agent there needs you, which a band says meanwhile. The text is there to read, select and copy, not to answer. An agent that ends while you look stays, marked `ended`, until you leave. After a restart the column shows its terminal.
+
+Nirux reads all this from the file each CLI keeps of the agent on your Mac, and an agent whose file it can’t find has a line you can’t click. What the tools returned isn’t shown, nor what a Codex agent was asked: Codex keeps that encrypted. Of a very long conversation, Nirux shows the end.
+
 Claude Code and Antigravity report their agents through the hooks above. Codex writes them in its session files, which Nirux reads while Codex runs. Two cases don’t show: a session that Claude Code’s `/fork` opens in the background, and an Antigravity subagent sent another message once it was done.
 
 ## Agents that wait or stop
