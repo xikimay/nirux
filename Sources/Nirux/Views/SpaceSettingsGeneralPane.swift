@@ -145,9 +145,9 @@ final class SpaceSettingsGeneralPane: NSObject, NSTableViewDataSource, NSTableVi
     }
 
     static func keptText(_ usage: ConversationArchive.Usage) -> String {
-        guard usage.copies > 0 else { return "No conversation kept." }
+        guard usage.conversations > 0 else { return "No conversation kept." }
         let size = ByteCountFormatter.string(fromByteCount: usage.bytes, countStyle: .file)
-        return "\(usage.copies) conversation\(usage.copies == 1 ? "" : "s") kept: \(size)."
+        return "\(usage.conversations) conversation\(usage.conversations == 1 ? "" : "s") kept: \(size)."
     }
 
     @objc func scriptClicked(_ sender: NSButton) {

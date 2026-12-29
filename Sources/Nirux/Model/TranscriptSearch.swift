@@ -92,16 +92,21 @@ enum TranscriptSearch {
         let isPartial: Bool
         /// The budget ran out, or the read was cancelled, before the end.
         let isCut: Bool
+        /// Where the last line ended by a newline ends.
+        let end: Int
+        /// The file's modification time when it was opened, in seconds.
+        let modified: Int
     }
 
     /// Hands `line` each line of the transcript at `path`, oldest first,
-    /// without its newline: at most the last `maxBytes` of the file (the
-    /// first, `fromStart`), lines up to `maxLineBytes` (longer ones are
-    /// skipped), while `budget` lasts. Nil when the file can't be read
-    /// (gone, not a regular file, a symbolic link).
+    /// without its newline: from `start`, where a line starts, at most the
+    /// last `maxBytes` of the file (the first, `fromStart`), lines up to
+    /// `maxLineBytes` (longer ones are skipped), while `budget` lasts. A
+    /// last line without a newline counts, unless `onlyEnded`. Nil when the
+    /// file can't be read (gone, not a regular file, a symbolic link).
     static func readLines(
-        transcriptAt path: String, budget: inout Budget, isCancelled: () -> Bool = { false },
-        maxBytes: Int = maxBytesPerTranscript, chunkSize: Int = chunkSize, fromStart: Bool = false,
+        transcriptAt path: String, from start: Int = 0, budget: inout Budget, isCancelled: () -> Bool = { false },
+        maxBytes: Int = maxBytesPerTranscript, chunkSize: Int = chunkSize, fromStart: Bool = false, onlyEnded: Bool = false,
         line: (UnsafeRawBufferPointer) -> Void
     ) -> Reading? {
         let descriptor = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
@@ -112,9 +117,11 @@ enum TranscriptSearch {
 
         var splitter = LineSplitter()
         let size = Int(info.st_size)
-        var offset = fromStart ? 0 : max(0, size - maxBytes)
-        let end = fromStart ? min(size, maxBytes) : size
-        if offset > 0 {
+        var offset = fromStart ? start : max(start, size - maxBytes)
+        let end = fromStart ? min(size, start + maxBytes) : size
+        let first = offset
+        let isPartial = fromStart ? end < size : first > start
+        if offset > start {
             // Started mid-file: skip to the next line, unless one starts here.
             var previous: UInt8 = 0
             if pread(descriptor, &previous, 1, off_t(offset - 1)) == 1 { splitter.isSkippingLine = previous != 0x0A }
@@ -136,8 +143,8 @@ enum TranscriptSearch {
             }
         }
         // A line cut by `end` isn't whole.
-        if !isCut, end == size { splitter.finish(line: line) }
-        return Reading(isPartial: size > maxBytes, isCut: isCut)
+        if !isCut, end == size, !onlyEnded { splitter.finish(line: line) }
+        return Reading(isPartial: isPartial, isCut: isCut, end: first + splitter.ended, modified: info.st_mtimespec.tv_sec)
     }
 
     /// Splits bytes read in chunks into lines: lines are found with
@@ -145,6 +152,9 @@ enum TranscriptSearch {
     /// longer than `maxLineBytes` is skipped.
     private struct LineSplitter {
         var isSkippingLine = false
+        /// The bytes consumed, up to the last newline.
+        private(set) var ended = 0
+        private var consumed = 0
         private var partial = Data()
 
         mutating func consume(_ buffer: UnsafeRawBufferPointer, line: (UnsafeRawBufferPointer) -> Void) {
@@ -170,6 +180,8 @@ enum TranscriptSearch {
                 }
                 start = newline + 1
             }
+            if start > 0 { ended = consumed + start }
+            consumed += buffer.count
             let rest = UnsafeRawBufferPointer(rebasing: buffer[start...])
             guard !isSkippingLine, !rest.isEmpty else { return }
             if partial.count + rest.count > maxLineBytes {
@@ -228,7 +240,7 @@ enum TranscriptSearch {
 
     /// The names a session was given, as its title lines say: the last of
     /// each kind wins.
-    struct Titles: Equatable, Sendable {
+    struct Titles: Codable, Equatable, Sendable {
         /// `claude --name`, `/rename`.
         var custom: String?
         /// The title Claude gave the session itself.

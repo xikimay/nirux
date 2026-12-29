@@ -106,7 +106,7 @@ final class HistorySearchTests: XCTestCase {
         let session = try transcript("mixed", lines)
         let query = try HistorySearch.Query("ete")
         let result = try search("ete", in: [session])
-        XCTAssertEqual(result.hits.map(\.line), [10, 9, 8, 1])
+        XCTAssertEqual(result.hits.map(\.message.text), ["été TOKEN=abcdefghijk", "été réponse", "ÉTÉ en attente", "Été écrit"])
         XCTAssertEqual(result.titles[0]?.custom, "Été")
         let rendered = HistorySearch.render(result, of: query, transcripts: [session], currentSession: nil)
         XCTAssertTrue(rendered.contains("excerpt withheld"))
@@ -120,9 +120,13 @@ final class HistorySearchTests: XCTestCase {
             #"{"type":"assistant","message":{"content":[{"type":"t\u0065xt","t\u0065xt":"target 3"}]}}"#,
             #"{"type":"user","mess\u0061ge":{"content":"target 4"}}"#,
             #"{"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","pr\u006fmpt":"target 5"}}"#,
-            #"{"type":"user","message":{"content":"target 6","content":[]}}"#
+            #"{"type":"user","message":{"content":"target 6","content":[]}}"#,
+            #"{"type":"user","message":{"content":"<command-name>/go</command-name><command-args><system-reminder> target 7</command-args>"}}"#
         ])
-        XCTAssertEqual(try search("target", in: [session]).hits.map(\.line), [6, 5, 4, 3, 2, 1])
+        XCTAssertEqual(
+            try search("target", in: [session]).hits.map(\.message.text),
+            ["<system-reminder> target 7"] + (1...6).reversed().map { "target \($0)" }
+        )
     }
 
     func testMixedTextFoldsAcrossBlockBoundaries() {
@@ -189,7 +193,7 @@ final class HistorySearchTests: XCTestCase {
                 HistorySearch.Folding.fold(raw, into: &folded)
                 for (term, pattern) in zip(terms, patterns) {
                     XCTAssertEqual(
-                        HistorySearch.mayHold(raw, [pattern], folded: &scratch), HistorySearch.Folding.contains(folded, pattern),
+                        HistorySearch.mayHold(raw, [pattern], folded: &scratch) == 1, HistorySearch.Folding.contains(folded, pattern),
                         "\(term) in \(line)"
                     )
                 }
@@ -223,6 +227,55 @@ final class HistorySearchTests: XCTestCase {
         XCTAssertEqual(HistorySearch.parseDate("2026-10-03", timeZone: paris), try date("2026-10-02T22:00:00Z"))
     }
 
+    /// Without a message that holds every term, five in a row that do
+    /// together, and the answer says so.
+    func testNeighbouringMessagesAreFoundOnlyWhenNoMessageHoldsEveryTerm() throws {
+        let said = ["Why is the exporter slow?", "Looking.", "The cache was cold.", "Thanks.", "Bye."]
+        let lines = try said.enumerated().map { index, text in
+            let time = "2026-10-01T09:0\(index):00Z"
+            return index.isMultiple(of: 2) ? try Self.prompt(text, at: time) : try Self.answer(text, at: time)
+        }
+        let session = try transcript("neighbours", lines)
+        let query = try HistorySearch.Query("exporter cache")
+        let outcome = try search("exporter cache", in: [session])
+        let text = HistorySearch.render(outcome, of: query, transcripts: [session], currentSession: nil, timeZone: try XCTUnwrap(.init(identifier: "UTC")))
+        XCTAssertTrue(text.hasPrefix(
+            "No message holds \"exporter\" and \"cache\" together. Neighbouring messages of one conversation do, newest first: "
+                + "1 passage found in 1 conversation, 1 shown."
+        ), text)
+        XCTAssertTrue(text.contains("""
+            [1] 2026-10-01 09:02 +00:00 · neighbouring messages · branch main · in repo · session neighbou
+            > the user: Why is the exporter slow?
+            > the user: The cache was cold.
+            """), text)
+        // A branch every line names isn't what a message says.
+        XCTAssertEqual(try search("exporter main", in: [session]).total, 0)
+        let far = try transcript("far", [lines[0]] + Array(repeating: lines[1], count: 4) + [lines[2]])
+        XCTAssertEqual(try search("exporter cache", in: [far]).total, 0)
+
+        let whole = try transcript("whole", [try Self.answer("The exporter needs a cache.", at: "2026-09-01T09:00:00Z")])
+        let found = try search("exporter cache", in: [session, whole])
+        XCTAssertEqual(found.hits.map(\.message.text), ["The exporter needs a cache."])
+        XCTAssertEqual(found.total, 1)
+    }
+
+    /// The first passage that doesn't fit ends the answer: no older one takes
+    /// its place, and `before` reaches it.
+    func testPassagesThatDontFitAreSaidNotShown() throws {
+        func session(_ day: Int, _ passages: [[String]]) throws -> HistorySearch.Transcript {
+            let spacer = Array(repeating: "…", count: 4)
+            return try transcript("day-\(day)", try passages.flatMap { $0 + spacer }.enumerated().map { minute, text in
+                try Self.answer(text, at: String(format: "2026-10-%02dT09:%02d:00Z", day, minute))
+            })
+        }
+        let sessions = [try session(2, [["one", "two", "three"], ["one two", "three"]]), try session(1, [["one two", "three"]])]
+        let query = try HistorySearch.Query("one two three", limit: 4)
+        let outcome = try search("one two three", limit: 4, in: sessions)
+        XCTAssertEqual(outcome.hits.map(\.neighbours.count), [1])
+        let text = HistorySearch.render(outcome, of: query, transcripts: sessions, currentSession: nil)
+        XCTAssertTrue(text.contains("2 older passages not shown: search again with before \"2026-10-02T09:08:00.000Z\""), text)
+    }
+
     func testASpentBudgetSaysTheSearchWasCut() throws {
         let one = try transcript("one", [try Self.prompt("budget word", at: "2026-10-01T09:00:00Z")])
         var budget = TranscriptSearch.Budget(bytes: 0, deadline: .infinity)
@@ -230,6 +283,7 @@ final class HistorySearchTests: XCTestCase {
         let outcome = HistorySearch.search(query, in: [one], budget: &budget)
         XCTAssertTrue(outcome.isCut)
         XCTAssertEqual(outcome.searched, 0)
+        XCTAssertTrue(HistorySearch.search(query, in: [], budget: &budget).isCut, "spent on finding the conversations")
         XCTAssertTrue(HistorySearch.render(outcome, of: query, transcripts: [one], currentSession: nil).contains("ran out of time"))
     }
 
