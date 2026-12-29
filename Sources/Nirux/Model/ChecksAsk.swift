@@ -1,15 +1,16 @@
 import Foundation
 
-/// An agent that waits for a pull request's checks with its turn over:
-/// ci_status noted it, and Nirux types one line at its prompt when they
-/// ended (docs/design/pr-follow-up.md, "An agent that waits for its
-/// checks"). Kept in the pull request's entry (`PRFollowUp.Entry.asks`).
+/// An agent that waits for a pull request's checks, or for a GitHub Actions
+/// run, with its turn over: ci_status noted it, and Nirux types one line at
+/// its prompt when they ended (docs/design/pr-follow-up.md, "An agent that
+/// waits for its checks"). Kept by `PRFollowUpStore`, under the pull
+/// request's or the run's url.
 struct ChecksAsk: Codable, Equatable, Sendable {
     let workspaceID: String
     let agentUUID: String
     /// Its Claude's conversation: another one never asked.
     let sessionID: String?
-    /// The commit whose checks it waits for.
+    /// The commit whose checks it waits for, or the run tests.
     let head: String
     /// The head GitHub showed then: the one before a push it shows late.
     let shownHead: String?
@@ -20,8 +21,32 @@ struct ChecksAsk: Codable, Equatable, Sendable {
     static let settle: TimeInterval = 30
     /// For a rerun or a new run to take a cancelled check's place.
     static let cancelledSettle: TimeInterval = 3 * 60
+    /// Past the 3 hours, a run GitHub doesn't answer about for this long is
+    /// given up: a Mac just awake may have no network yet.
+    static let unreadLimit: TimeInterval = 10 * 60
     /// Without a check by then, the repository may run none.
     static let emptyLimit: TimeInterval = 5 * 60
+
+    /// What an agent waits for, as its row and list_tasks name it.
+    enum Awaited: Hashable, Comparable, Sendable {
+        case checks(pullRequest: Int)
+        /// `workflow`: its name on GitHub, for the screen only; empty until read.
+        case run(id: Int, workflow: String)
+
+        var rowText: String {
+            switch self {
+            case .checks(let number): "Waits for its checks · #\(number)"
+            case .run(let id, let workflow): "Waits for " + (workflow.isEmpty ? "run \(id)" : workflow)
+            }
+        }
+
+        var leadText: String {
+            switch self {
+            case .checks(let number): "waits for the checks of #\(number) (Nirux tells it when they end)"
+            case .run(let id, _): "waits for run \(id) (Nirux tells it when it ends)"
+            }
+        }
+    }
 
     /// Checks that never end, or that Nirux can't read, leave no agent waiting.
     func isLate(at now: TimeInterval) -> Bool { now - askedAt >= ChecksWatch.pendingLimit }
@@ -50,5 +75,18 @@ struct ChecksAsk: Codable, Equatable, Sendable {
         guard standings.isDisjoint(with: CIStatusTool.Standing.awaited), readAt - max(askedAt, ends.max() ?? 0) >= settle else { return nil }
         return "The checks you waited for ended. " + summary
             + (standings.isSubset(of: [.passed, .skipped]) ? "" : " ci_status says why.")
+    }
+
+    /// As for a pull request, of the run it waits for: a new attempt is
+    /// waited for in turn. Nothing GitHub names is said: a fork's pull
+    /// request chooses its workflows' and tests' names.
+    func line(_ read: RunRead, readAt: TimeInterval) -> String? {
+        guard readAt >= askedAt, read.isOver(at: readAt, askedAt: askedAt) else { return nil }
+        let summary = CIStatusTool.summary(read)
+        return switch read.standing {
+        case .waiting: "The run you waited for needs an approval. \(summary) Once it has one, call ci_status with run \(read.run.url) and wait."
+        case .passed, .skipped: "The run you waited for ended. \(summary)"
+        default: "The run you waited for ended. \(summary) ci_status with run \(read.run.url) says why."
+        }
     }
 }
