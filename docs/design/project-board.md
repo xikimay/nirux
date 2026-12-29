@@ -1201,26 +1201,37 @@ refusals, sheet, trains.
 - **Its own permission** (`tasksQueuePullRequests`, off). The user's yes to the
   Lead was given to one agent they talk to; a task's agent is one of many. The
   Lead's "without local code review" doesn't extend to tasks either. Without
-  the permission, and in a build that can't merge, the ask is `proposed`: it
-  waits in the Board's list for a Start of the user's or the Lead's, whose
-  sheet then preselects Train. Taken back, the permission turns the asks that
-  wait into proposals, one being read included.
-- **The code review is the branch's.** The sheet warns of a missing review only
-  while a task is on the branch; an ask needs it even once its folder left.
+  the permission, in a build that can't merge, or where the repository can't
+  take a train, the ask is `proposed`: it waits in the Board's list for a
+  Start of the user's or the Lead's, whose sheet then preselects Train. Taken
+  back, the permission turns the asks that wait into proposals, one being read
+  included; what a queue already has rides on, as for the Lead's.
+- **The code review is the branch's**, as on the Board: one that ran before the
+  last push counts. The sheet warns of a missing one only while a task is on
+  the branch; an ask needs it even once its folder left.
 - **Whose list** (section 3.8). Asks show in the next Start's list while it is
   the Lead's or tasks', never in the user's. There they wait, and join the
-  train the user starts. A train to resume, a queue in another Nirux or another
-  space's on the repository make them wait too.
+  train the user starts.
+- **No train starts by itself after a stop** (`SavedQueue.needsAPerson`): one
+  by the user or the Lead, one that leaves a train to resume or on GitHub, or
+  one that says something of the base or the whole train. The asks wait, and
+  ride again once the user or the Lead starts a queue. Two stops don't count:
+  one pull request's own (it left alone, or its train failed with it only), and
+  Nirux that quit, after which the Lead queues again by itself too. Asks also
+  wait for a queue in another Nirux, or another space's on the repository. A
+  hold that lasts 5 minutes is told to the Lead once, unless a person made it.
 - **What can't ride leaves alone.** A refusal of one pull request (a red check,
-  a conflict, no review) takes it out, tells its agent, and the train goes
+  a conflict, no review) takes it out, tells its agent, and the train leaves
   without it. One GitHub is still computing or didn't answer for waits, and so
   do all when the refusal is the queue's (a red nightly): the pass reads again
   5 minutes later. `merge_queue_status` says what is held and why.
 - **One line to the agent** when it merges, leaves, or the queue stops by
-  itself; none for a stop by the user or the Lead. In Nirux's own words with
-  the kind of the stop: a reason's message can carry GitHub's text. After a
-  stop the ask is a proposal again: nothing restarts by itself. The Lead hears
-  of the end of a queue tasks started or joined as of its own.
+  itself; none for a stop by the user or the Lead, nor for Nirux quitting. In
+  Nirux's own words with the kind of the stop: a reason's message can carry
+  GitHub's text. A stop of the whole train is no pull request's fault, and the
+  line says so. One a rider kept out hears it only once the queue ends: a train
+  that turns red takes it back. The Lead hears of the end of a queue tasks
+  started or joined as of its own.
 - **Who may.** The agent of an open task on this Mac, sub-tasks included: they
   own a branch like any other, and the tool says to wait for the go of the
   agent that started them. Not the Lead (`queue_merge`), a workspace a link

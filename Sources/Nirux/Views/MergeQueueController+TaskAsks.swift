@@ -51,7 +51,8 @@ extension MergeQueueController {
         asks?.update { $0.removeAll(where: isDropped) }
     }
 
-    /// Tells what became of those the queue here had, running or ended.
+    /// Tells what became of those the queue here had, running or ended. What
+    /// a stop left waits for the next train (`SavedQueue.needsAPerson`).
     func settleTaskAsks() {
         guard !runsElsewhere else { return }
         for ask in taskAsks where ask.stage == .queued {
@@ -60,7 +61,7 @@ extension MergeQueueController {
                 endTaskAsks([ask.number], outcome)
                 continue
             }
-            moveTaskAsks(to: .proposed) { $0.number == ask.number }
+            moveTaskAsks(to: .due) { $0.number == ask.number }
             onTaskOutcome?(ask, outcome)
         }
     }

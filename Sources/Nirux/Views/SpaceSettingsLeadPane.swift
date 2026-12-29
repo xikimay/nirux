@@ -357,7 +357,7 @@ final class SpaceSettingsLeadPane: NSObject {
                        indent: 28)
         buildSwitchRow(tasksQueuePullRequestsRow, control: tasksQueuePullRequestsSwitch, action: #selector(tasksQueuePullRequestsChanged(_:)),
                        title: "Allow tasks to queue their own pull request",
-                       hint: "It rides the next merge train without your click, after the same checks and a local code review. Off, tasks "
+                       hint: "It rides the next merge train without your click, after the same checks and a code review on its branch. Off, tasks "
                            + "only propose it in the Board’s list.")
         mergeQueueSection.setViews([startsMergeQueueRow, startsMergeQueueWithoutLocalReviewRow, tasksQueuePullRequestsRow], in: .leading)
         mergeQueueSection.orientation = .vertical

@@ -21,9 +21,11 @@ extension MergeQueue {
             case left(StopReason.Kind)
             /// Its queue stopped, for no reason of its own: it stays in the list.
             case stopped(StopReason.Kind)
-            /// Read again before its train, it can't ride.
+            /// Read again before its train, it couldn't join.
             case refused
-            /// Closed, or taken out of the list by the user.
+            /// Merged or closed outside the queue.
+            case closed
+            /// Taken out of the list by the user.
             case removed
         }
 
@@ -69,14 +71,30 @@ extension MergeQueue.StopReason.Kind {
 }
 
 extension MergeQueue.SavedQueue {
+    /// It stopped on one pull request, for a reason of its own: the one it
+    /// stopped on, or the only one whose train failed its checks.
+    private var isStoppedByOnePullRequest: Bool {
+        guard let reason = stopReason, reason.kind.isOfPullRequest else { return false }
+        return current != nil || (reason.kind == .checks && entries.filter { $0.step == .stopped(reason) }.count == 1)
+    }
+
+    /// Stopped by a person, or on what only one can judge: no train starts by
+    /// itself after it. Nirux that quit or died says nothing of the next one.
+    var needsAPerson: Bool {
+        guard status == .stopped else { return false }
+        return resumableTrain != nil || leftStrayTrain || !(isStoppedByOnePullRequest || stopReason?.kind == .interrupted)
+    }
+
     /// What became of a pull request this queue was given, nil while it has it.
     func outcome(of number: Int) -> MergeQueue.TaskAsk.Outcome? {
-        guard let entry = entries.last(where: { $0.number == number }) else { return .removed }
-        switch entry.step {
-        case .done: return .merged
-        case .stopped(let reason) where isRunning || reason.kind.isOfPullRequest: return .left(reason.kind)
-        default: return isRunning ? nil : .stopped(stopReason?.kind ?? .interrupted)
+        guard let entry = entries.last(where: { $0.number == number }) else { return .stopped(.interrupted) }
+        // Its nightly may still run, or have failed: it is on the base.
+        if entry.step == .done || entry.mergeCommit != nil { return .merged }
+        guard case .stopped(let reason) = entry.step, reason.kind.isOfPullRequest, reason != stopReason || isStoppedByOnePullRequest else {
+            return isRunning ? nil : .stopped(stopReason?.kind ?? .interrupted)
         }
+        // A train that turns red takes back those one of its riders kept out.
+        return isRunning && [.conflict, .dependency].contains(reason.kind) ? nil : .left(reason.kind)
     }
 }
 
@@ -94,7 +112,8 @@ extension MergeQueue.TaskAsk {
             let next = switch kind {
             case .agentBusy: "you were still working when it was due. Now " + again
             case .conflict: "it conflicts with what the queue merges. Merge the base branch into yours once that landed, push, then " + again
-            case .checks: "a check is red with it, and ci_status has which. Push a fix, then " + again
+            case .checks: "a check failed with it merged into the base branch, even if its own run is green. If your change is the "
+                + "cause, push a fix, then " + again + " If not, say so and queue nothing."
             case .dependency: "it holds another open pull request’s commits. Once that one is merged, " + again
             default: "its branch changed or isn’t ready to merge. Commit and push what is left, then " + again
             }
@@ -105,10 +124,11 @@ extension MergeQueue.TaskAsk {
             return "The merge queue of \(repository) stopped (\(kind.rawValue)) before #\(number) merged. It is no fault of your branch: change "
                 + "and queue nothing. #\(number) stays in the list, and a line comes when it is merged."
         case .refused:
-            return "\(pullRequest) can’t ride the next train as it is: call queue_pull_request again, its answer says why."
+            return "\(pullRequest) couldn’t join the train as it is: call queue_pull_request again, its answer says why."
+        case .closed:
+            return "\(pullRequest) was merged or closed outside the merge queue: nothing more to queue."
         case .removed:
-            return "\(pullRequest) isn’t in the merge queue’s list any more: it was closed, or the user took it out. Queue it again only "
-                + "if they ask."
+            return "The user took \(pullRequest) out of the merge queue’s list: queue it again only if they ask."
         }
     }
 }

@@ -43,12 +43,16 @@ extension NiruxShellView {
 /// `runTaskQueues` alone starts a train or adds to one, with all that was
 /// asked.
 extension NiruxShellView {
+    /// Why asks that could leave by themselves still wait.
     struct TaskQueueHold: Equatable {
-        /// GitHub is read again then.
+        /// GitHub is read again, and the Lead hears of a hold that lasts, after this long.
         static let retry: TimeInterval = 5 * 60
 
-        let until: TimeInterval
         let reason: String
+        let since: TimeInterval
+        /// Nil: nothing was read, it ends with its cause.
+        let readAgainAt: TimeInterval?
+        let isTold: Bool
     }
 
     // MARK: queue_pull_request
@@ -117,20 +121,20 @@ extension NiruxShellView {
         let isRead = readQueuePreflight(controller, board: board, section: section, settings: settings, numbers: [ask.number],
                                         cadence: .train) { [self] reading, _ in
             guard isTaskQueueing(ask.workspaceID) else { return answer("This task was closed: nothing was queued.", true) }
-            let isAllowed = tasksQueuePullRequests(controller)
             let refusal = refusal(of: reading, in: controller)
+            let proposal = whyOnlyProposed(controller, settings: settings)
             // What a sheet only warns of is the user's to judge there.
-            let blocking = isAllowed ? refusal.flatMap { $0.number == nil ? nil : $0.reason }
+            let blocking = proposal == nil ? refusal.flatMap { $0.number == nil ? nil : $0.reason }
                 : MergeQueue.confirmation(reading).excluded.first.map { "#\($0.number): \($0.reason)" }
             if let blocking, reading.candidates.first?.isUnsettled(settings: settings) != true {
                 return answer("\(blocking) Nothing was queued: fix it, push, then call again. If only the user can settle it, tell them: "
                     + "they can still queue \(pullRequest) on the Board.", true)
             }
-            if isAllowed {
+            if let proposal {
+                proposeTaskAsk(ask, refusal, why: proposal, in: controller, answer: answer)
+            } else {
                 keep(ask, .due, in: controller)
                 answerDue(ask, refusal, in: controller, answer: answer)
-            } else {
-                proposeTaskAsk(ask, refusal, in: controller, answer: answer)
             }
         }
         if !isRead { answer(Self.queuePreflightUnderWay, true) }
@@ -149,23 +153,26 @@ extension NiruxShellView {
     private func answerDue(
         _ ask: MergeQueue.TaskAsk, _ refusal: MergeQueue.ConfirmationReading.Refusal?, in controller: MergeQueueController, answer: LeadAnswer
     ) {
-        let departure = MergeQueue.TaskAsk.departure(of: controller.taskAsks.filter { $0.stage == .due }) ?? ask.askedAt
         let when = if controller.takesAdditions {
-            "rides the train after the one running"
-        } else if canStartTaskTrain(controller) {
-            "leaves in the next train, about " + Date(timeIntervalSince1970: departure).formatted(date: .omitted, time: .shortened)
-                + ", with what other tasks queue by then"
-        } else if !controller.nextList.isLeads {
-            "waits for the user, who is preparing this queue: it joins the train they start"
+            "rides the train after the one running."
+        } else if let reason = taskTrainHold(controller) {
+            "waits. " + reason
         } else {
-            "waits until the queue’s last train is done or resumed"
+            "leaves in the next train, about " + departure(controller).formatted(date: .omitted, time: .shortened)
+                + ", with what other tasks queue by then."
         }
         let hold = refusal.map { " It can’t yet: \($0.reason) Nirux tries again by itself." } ?? ""
-        answer("#\(ask.number) \(when).\(hold) " + Self.taskQueueEnding, false)
+        answer("#\(ask.number) \(when)\(hold) " + Self.taskQueueEnding, false)
+    }
+
+    private func departure(_ controller: MergeQueueController) -> Date {
+        let due = controller.taskAsks.filter { $0.stage == .due }
+        return MergeQueue.TaskAsk.departure(of: due).map(Date.init(timeIntervalSince1970:)) ?? Date()
     }
 
     private func proposeTaskAsk(
-        _ ask: MergeQueue.TaskAsk, _ refusal: MergeQueue.ConfirmationReading.Refusal?, in controller: MergeQueueController, answer: LeadAnswer
+        _ ask: MergeQueue.TaskAsk, _ refusal: MergeQueue.ConfirmationReading.Refusal?, why: String, in controller: MergeQueueController,
+        answer: LeadAnswer
     ) {
         let isNew = !controller.taskAsks.contains { $0.number == ask.number }
         keep(ask, .proposed, in: controller)
@@ -173,13 +180,12 @@ extension NiruxShellView {
         let isListed = controller.selection.contains(ask.number)
         let place = isListed ? "is in the list of \(repository)’s merge queue on the Board"
             : "waits for \(repository)’s merge queue, whose list is the user’s now: Nirux doesn’t change it"
-        let why = controller.client.allowsLeadStart
-            ? "“Allow tasks to queue their own pull request” is off in Space Settings › Lead" : "this build’s queue needs the user’s click"
         let warning = refusal.flatMap { $0.number == nil ? nil : " The queue’s sheet will warn: \($0.reason)" } ?? ""
         if isNew, let lead = leadMissionParent(inSpace: controller.projectID),
            let title = workspaces.first(where: { $0.id == ask.workspaceID })?.title {
             tellProposer(lead, "“\(MissionPromptText.quoted(title))” proposes its pull request #\(ask.number) for \(repository)’s merge queue. It "
                 + (isListed ? "is in the Board’s list" : "isn’t in the Board’s list, which is the user’s now")
+                + (warning.isEmpty ? "" : ", and its sheet will warn, which its agent knows")
                 + ": queue it with queue_merge, cadence train, together with what else is ready, or leave it to the user.")
         }
         answer("Proposed: #\(ask.number) \(place), and nothing merges until the user or the Lead starts the queue (\(why)).\(warning) Say so in "
@@ -194,10 +200,14 @@ extension NiruxShellView {
         }
     }
 
-    /// Its own switch: what the user allowed the Lead says nothing of tasks.
-    private func tasksQueuePullRequests(_ controller: MergeQueueController) -> Bool {
-        controller.client.allowsLeadStart && hasTeam(inSpace: controller.projectID)
-            && SpaceDefaultsStore.defaults(forSpace: controller.projectID).tasksCanQueuePullRequests
+    /// Nil: Nirux may queue it by itself. The switch is the tasks' own: what the
+    /// user allowed the Lead says nothing of them.
+    private func whyOnlyProposed(_ controller: MergeQueueController, settings: BoardConfig.QueueSettings) -> String? {
+        guard controller.client.allowsLeadStart else { return "this build’s queue needs the user’s click" }
+        guard hasTeam(inSpace: controller.projectID), SpaceDefaultsStore.defaults(forSpace: controller.projectID).tasksCanQueuePullRequests else {
+            return "“Allow tasks to queue their own pull request” is off in Space Settings › Lead"
+        }
+        return MergeQueue.Confirmation.unavailability(of: .train, settings: settings).map { "tasks only ride trains: \($0)" }
     }
 
     /// As the Lead's queue_merge, code review always asked for: also once the
@@ -235,33 +245,60 @@ extension NiruxShellView {
         if !controller.isRunning { controller.settleTaskAsks() }
         controller.dropTaskAsks { $0.stage != .queued && !isTaskQueueing($0.workspaceID) }
         controller.listTaskAsks()
-        guard tasksQueuePullRequests(controller) else { return controller.proposeTaskAsks() }
         let key = controller.key
         let due = controller.taskAsks.filter { $0.stage == .due }
         guard let departure = MergeQueue.TaskAsk.departure(of: due) else { return taskQueueHolds[key] = nil }
-        guard taskQueueHolds[key].map({ $0.until <= now }) ?? true,
-              controller.takesAdditions || (departure <= now && canStartTaskTrain(controller)),
-              let board = projectBoardLocation(projectID: key.projectID)?.board,
+        guard let board = projectBoardLocation(projectID: key.projectID)?.board,
               let section = board.sections.first(where: { board.repository(of: $0)?.gitHub == key.repository }),
               let settings = board.loaded(for: section)?.queueSettings, settings.gitHubRepository == key.repository
-        else { return }
+        else { return holdTaskAsks(controller, "The space’s Board is closed, or its queue isn’t set up.", now: now) }
+        guard whyOnlyProposed(controller, settings: settings) == nil else { return controller.proposeTaskAsks() }
+        if !controller.takesAdditions, let reason = taskTrainHold(controller) { return holdTaskAsks(controller, reason, now: now) }
+        let readAgainAt = taskQueueHolds[key]?.readAgainAt
+        if readAgainAt == nil { taskQueueHolds[key] = nil }
+        guard readAgainAt.map({ $0 <= now }) ?? true, controller.takesAdditions || departure <= now else { return }
+        // Another Nirux may have run this queue since.
+        controller.refreshSavedForLead()
+        guard controller.takesAdditions || taskTrainHold(controller) == nil else { return }
         _ = readQueuePreflight(controller, board: board, section: section, settings: settings, numbers: due.map(\.number),
                                cadence: .train) { [self] reading, problem in
-            taskQueueHolds[key] = (problem ?? queueTaskAsks(as: reading, in: controller)).map {
-                TaskQueueHold(until: Date().timeIntervalSince1970 + TaskQueueHold.retry, reason: $0)
-            }
+            // A Stop, or the train's end, meanwhile: the next pass looks again.
+            guard whyOnlyProposed(controller, settings: settings) == nil,
+                  controller.takesAdditions || (departure <= now && taskTrainHold(controller) == nil) else { return }
+            guard let reason = problem ?? queueTaskAsks(as: reading, in: controller) else { return taskQueueHolds[key] = nil }
+            holdTaskAsks(controller, reason, now: now, readAgainAt: now + TaskQueueHold.retry)
         }
     }
 
-    /// The user's list, and a train left to resume, are theirs or the Lead's to go on with.
-    private func canStartTaskTrain(_ controller: MergeQueueController) -> Bool {
-        !controller.isRunning && !controller.runsElsewhere && !controller.isRepositoryBusy(controller.queueRepository)
-            && controller.nextList.isLeads && controller.resumableTrain == nil
+    private func holdTaskAsks(_ controller: MergeQueueController, _ reason: String, now: TimeInterval, readAgainAt: TimeInterval? = nil) {
+        let last = taskQueueHolds[controller.key]
+        let since = last?.since ?? now
+        // The user's list and a Stop are a person's word: nothing to tell.
+        let isPersons = !controller.nextList.isLeads || controller.saved?.stopReason?.kind == .user
+        let tells = last?.isTold != true && !isPersons && now - since >= TaskQueueHold.retry
+        taskQueueHolds[controller.key] = TaskQueueHold(reason: reason, since: since, readAgainAt: readAgainAt, isTold: last?.isTold == true || tells)
+        guard tells, let lead = leadMissionParent(inSpace: controller.projectID) else { return }
+        let numbers = controller.taskAsks.filter { $0.stage == .due }.map { "#\($0.number)" }.joined(separator: ", ")
+        tellProposer(lead, "Queued by their tasks, \(numbers) of \(controller.queueRepository.ownerAndName) can’t leave by themselves yet: "
+            + "merge_queue_status says why.")
+    }
+
+    /// Why no train starts by itself now: its next Start is a person's.
+    private func taskTrainHold(_ controller: MergeQueueController) -> String? {
+        if controller.isRunning { return "The queue that runs takes no more pull requests." }
+        if controller.runsElsewhere { return "Another Nirux runs this queue." }
+        if controller.isRepositoryBusy(controller.queueRepository) { return "Another space’s queue works on this repository." }
+        if !controller.nextList.isLeads { return "The user is preparing this queue: it joins the train they start." }
+        guard let saved = controller.saved, saved.needsAPerson else { return nil }
+        return if let train = saved.resumableTrain {
+            "\(train.name) is left to resume: the user or the Lead goes on with it."
+        } else {
+            "The last queue stopped (\(saved.stopReason?.kind.rawValue ?? "unknown")): the user or the Lead starts the next one."
+        }
     }
 
     /// One train for all that can ride: returns why some, or all, still wait.
     private func queueTaskAsks(as given: MergeQueue.ConfirmationReading, in controller: MergeQueueController) -> String? {
-        guard tasksQueuePullRequests(controller), controller.takesAdditions || canStartTaskTrain(controller) else { return nil }
         let due = Set(controller.taskAsks.filter { $0.stage == .due }.map(\.number))
         var reading = given
         reading.candidates.removeAll { !due.contains($0.number) }

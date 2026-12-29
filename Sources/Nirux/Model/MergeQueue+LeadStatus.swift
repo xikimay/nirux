@@ -44,7 +44,7 @@ extension MergeQueue {
                 }
                 return "#\(ask.number) (\(stage))"
             }
-            lines.append("Asked by their tasks: " + list(asked) + (taskHold.map { ". Held: " + $0 } ?? ""))
+            lines.append("Asked by their tasks: " + list(asked) + (taskHold.map { ". Waiting: " + $0 } ?? ""))
         }
         if let settingsProblem { lines.append("Board Settings: " + settingsProblem) }
         let autoStart = !leadEnabled ? "disabled"

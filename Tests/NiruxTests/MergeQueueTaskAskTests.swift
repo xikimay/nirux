@@ -15,31 +15,48 @@ final class MergeQueueTaskAskTests: XCTestCase {
     }
 
     private func saved(
-        _ steps: [MergeQueue.Step], status: MergeQueue.SavedQueue.Status, stop: MergeQueue.StopReason.Kind? = nil
+        _ steps: [MergeQueue.Step], status: MergeQueue.SavedQueue.Status, stop: MergeQueue.StopReason? = nil, on current: Int? = nil
     ) -> MergeQueue.SavedQueue {
         let entries = steps.indices.map { MQ.entry(12 + $0, head: MQ.sha("a")) }
         var saved = MergeQueue.SavedQueue(engine: MergeQueue.Engine(settings: MQ.settings(), entries: entries, cadence: .train),
                                           dryRun: false, savedAt: Date())
         for (index, step) in steps.enumerated() { saved.entries[index].step = step }
         saved.status = status
-        saved.stopReason = stop.map { MergeQueue.StopReason(kind: $0, message: "why") }
+        saved.stopReason = stop
+        saved.current = current
         return saved
     }
 
-    private func stopped(_ kind: MergeQueue.StopReason.Kind) -> MergeQueue.Step { .stopped(.init(kind: kind, message: "why")) }
+    private func reason(_ kind: MergeQueue.StopReason.Kind, _ message: String = "why") -> MergeQueue.StopReason { .init(kind: kind, message: message) }
 
     func testWhatBecameOfAPullRequest() {
-        let running = saved([.inTrain, .waiting, stopped(.train), .done], status: .running)
+        var running = saved([.inTrain, .waiting, .stopped(reason(.checks)), .stopped(reason(.conflict)), .done], status: .running)
         XCTAssertNil(running.outcome(of: 12))
         XCTAssertNil(running.outcome(of: 13))
-        XCTAssertEqual(running.outcome(of: 14), .left(.train), "the train goes on without it")
-        XCTAssertEqual(running.outcome(of: 15), .merged)
-        XCTAssertEqual(running.outcome(of: 90), .removed)
+        XCTAssertEqual(running.outcome(of: 14), .left(.checks), "the train goes on without it")
+        XCTAssertNil(running.outcome(of: 15), "it rides again if the train turns red")
+        XCTAssertEqual(running.outcome(of: 16), .merged)
+        running.entries[0].step = .waitingForPostMerge(MQ.sha("b"))
+        running.entries[0].mergeCommit = MQ.sha("b")
+        XCTAssertEqual(running.outcome(of: 12), .merged, "whatever its nightly says")
+    }
 
-        let ended = saved([stopped(.github), .waiting, stopped(.agentBusy)], status: .stopped, stop: .github)
-        XCTAssertEqual(ended.outcome(of: 12), .stopped(.github))
-        XCTAssertEqual(ended.outcome(of: 13), .stopped(.github))
-        XCTAssertEqual(ended.outcome(of: 14), .left(.agentBusy), "its own reason, whatever ended the queue")
+    /// The reason a stop gives each rider is the train's; one that left it has its own.
+    func testAStopOfTheWholeTrainIsNoPullRequestsFault() {
+        let red = reason(.checks), left = reason(.conflict, "with #12")
+        let whole = saved([.stopped(red), .stopped(red), .stopped(left)], status: .stopped, stop: red)
+        XCTAssertEqual([12, 13, 14].map(whole.outcome), [.stopped(.checks), .stopped(.checks), .left(.conflict)])
+        XCTAssertTrue(whole.needsAPerson)
+
+        for own in [saved([.stopped(red), .done], status: .stopped, stop: red), saved([.stopped(left), .waiting], status: .stopped, stop: left, on: 0)] {
+            XCTAssertEqual(own.outcome(of: 12), own.stopReason.map { .left($0.kind) })
+            XCTAssertFalse(own.needsAPerson, "the next train may leave")
+        }
+        for kind in [MergeQueue.StopReason.Kind.user, .merge, .postMerge, .github] {
+            XCTAssertTrue(saved([.stopped(reason(kind))], status: .stopped, stop: reason(kind)).needsAPerson, kind.rawValue)
+        }
+        XCTAssertFalse(saved([.stopped(reason(.interrupted))], status: .stopped, stop: reason(.interrupted)).needsAPerson)
+        XCTAssertFalse(saved([.done], status: .finished).needsAPerson)
     }
 
     /// Its agent acts on every line but a stop: it must not queue again what a person stopped.

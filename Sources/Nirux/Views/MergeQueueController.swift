@@ -239,7 +239,7 @@ final class MergeQueueController {
         guard !taken.isEmpty else { return }
         nextList.remove(where: taken.contains)
         if byUser { claimSelectionForUser() }
-        endTaskAsks(taken, .removed)
+        endTaskAsks(taken, byUser ? .removed : .closed)
         onChange?()
     }
 
@@ -421,7 +421,7 @@ final class MergeQueueController {
         case .user:
             // The list its sheet confirmed, in its order: what it left out leaves it.
             nextList.set(numbers, by: .user)
-            endTaskAsks(leftOut, .removed)
+            endTaskAsks(leftOut, .refused)
         case .lead:
             nextList.set(numbers, by: .lead)
             journal("Started by Lead")
