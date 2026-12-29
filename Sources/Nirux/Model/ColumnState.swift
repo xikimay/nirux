@@ -587,7 +587,7 @@ final class ColumnState {
             if let reason = ptySession.applyProgramStatus(status, from: agy.instance, isUserFocused: isUserFocused) {
                 onAgentAttention?(reason)
             }
-            if [.done, .idle].contains(status.state) { onProgramTurnOver?() }
+            if [.done, .idle, .error].contains(status.state) { onProgramTurnOver?() }
         }
 
         ptySession.onLocalServerURL = { [weak self] url in
@@ -800,6 +800,19 @@ final class ColumnState {
     func boundAgySessionID(of process: ProcessInstance) -> String? {
         agySessionTracker.boundSessionID(for: process)
     }
+
+    /// Whether `agy`'s last turn ended with no hook naming its conversation,
+    /// as a `!command` does (1.6.4): a `/resume` before it went unseen.
+    func endedUnnamedTurn(_ agy: ProcessInstance) -> Bool {
+        guard let turn = pty?.agyTurn, turn.process == agy, turn.ended != nil else { return false }
+        return agySessionTracker.namedAt.map { $0 < turn.startedAt } ?? true
+    }
+
+    /// The last conversation of an `agy` here, gone or not.
+    var lastAgyConversation: String? { agySessionTracker.lastSessionID ?? restoredAgy?.conversation }
+    var lastAgyAt: TimeInterval? { pty?.agyTurn?.saidAt ?? restoredAgy?.at }
+    /// The one its terminal had before Nirux restarted, back at its shell at `at`.
+    var restoredAgy: (conversation: String, at: TimeInterval)?
 
     /// The process in front, and whether a hook's emitter runs in its job.
     private func hookEmitterPlace(

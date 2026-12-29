@@ -32,6 +32,14 @@ enum CodingAgent: String, CaseIterable, Codable, Sendable {
 
     var wakeCLI: AgentWake.CLI? { AgentWake.CLI(rawValue: rawValue) }
 
+    init(_ cli: AgentWake.CLI) {
+        self = switch cli {
+        case .claude: .claude
+        case .codex: .codex
+        case .agy: .agy
+        }
+    }
+
     var receivesMissionMessages: Bool {
         switch self {
         case .claude, .codex, .agy: true

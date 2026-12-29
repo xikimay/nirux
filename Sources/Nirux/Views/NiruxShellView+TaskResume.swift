@@ -125,7 +125,7 @@ extension NiruxShellView {
                 return finish("Choose a CLI Nirux can launch.", true)
             }
             if session != nil, agentLaunch.openingElsewhere(Self.liveSessionIDs(in: workspaces)) != agentLaunch {
-                return finish("Another terminal holds this Codex thread.", true)
+                return finish("Another terminal holds this \(choice.agent == .codex ? "Codex thread" : "conversation").", true)
             }
             let command = freshAgentCommand(
                 agentLaunch, in: task, column: column, launchDirectory: task.cwd,
@@ -158,7 +158,8 @@ extension NiruxShellView {
                     finish("The task closed or Nirux couldn’t record the worker’s Mission. The replacement did not launch.", true)
                     return false
                 }
-                if let session {
+                // The ledger holds no Antigravity conversation.
+                if let session, choice.agent != .agy {
                     let record = choice.agent == .codex ? sessionLedger.codexSession(session, in: task.id)
                         : sessionLedger.session(agent: choice.agent, sessionID: session)
                     guard record?.workspaceID == task.id, record?.agentUUID == uuid else {

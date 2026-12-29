@@ -17,7 +17,7 @@ extension NiruxShellView {
             return answer("This workspace was opened by a link from outside Nirux: its agents can't note wakes.", true)
         }
         guard let column, let agentUUID = column.agentUUID, let foreground, let cli = foreground.interactiveAgent?.wakeCLI else {
-            return answer("Nirux can wake Claude Code and Codex agents only. Nothing was noted.", true)
+            return answer("Nirux can wake Claude Code, Codex and Antigravity agents only. Nothing was noted.", true)
         }
         let now = Date().timeIntervalSince1970
         let zone = TimeZone.current
@@ -76,8 +76,12 @@ extension NiruxShellView {
     @discardableResult
     func wake(_ task: WorkspaceState, now: TimeInterval, snapshot: ProcessSnapshot, userWakesOnly: Bool = false) -> AgentWake.Step? {
         guard !task.isTypingMessage else { return nil }
+        let due = task.dueWakes(now: now).filter { !userWakesOnly || $0.byUser }
+        // Why: after /resume, only a turn's Stop hook names agy's conversation. agy waits for that hook (30 s at most)
+        // before it says the turn is over (1.6.4); a turn with none is `endedUnnamedTurn`.
+        if due.contains(where: { $0.cli == .agy }), !hooksReadBeforeTyping() { return nil }
         var waiting: AgentWake.Step?
-        for wake in task.dueWakes(now: now) where !userWakesOnly || wake.byUser {
+        for wake in due {
             guard let target = wakeTarget(task, wake: wake, snapshot: snapshot, now: now) else { continue }
             let step = deliver(wake, to: target, of: task, now: now, snapshot: snapshot)
             switch step {
@@ -101,15 +105,17 @@ extension NiruxShellView {
         case .write(fresh: false, _):
             guard let foreground = target.foreground else { break }
             switch wake.cli {
-            case .claude:
+            case .claude, .agy:
                 type(wake, saying: prompt(), into: target.column, of: task, keepingInFront: foreground.instance, now: now, telling: merged?.number)
             case .codex:
                 guard queue(wake, saying: prompt(), into: target.column, of: task, snapshot: snapshot, now: now, telling: merged?.number) else { return .wait }
             }
         case .resume:
             let live = Self.liveSessionIDs(in: workspaces)
-            if wake.cli == .codex {
-                guard let launch = target.column.deferredAgent?.launch, launch.sessionID != nil, launch.openingElsewhere(live) == launch,
+            if wake.cli != .claude {
+                // With its hooks off, agy goes on in its folder's last conversation, as Resume does.
+                guard let launch = target.column.deferredAgent?.launch, launch.sessionID != nil || wake.cli == .agy && wake.callerThread == nil,
+                      launch.openingElsewhere(live) == launch,
                       !needsCodexModeConfirmation(target.column, in: task) else { return .wait }
             }
             guard resumeDeferredAgent(target.column, in: task, liveSessions: live) else { return .wait }
@@ -246,6 +252,16 @@ extension NiruxShellView {
     private func threadRefusal(_ wake: AgentWake, of task: WorkspaceState, in column: ColumnState?, snapshot: ProcessSnapshot) -> String? {
         guard let column else { return nil }
         switch wake.callerThread {
+        case .session? where wake.cli == .agy:
+            // One that opened on the wake, its conversation's file gone, has it.
+            if let front = column.pty?.foregroundProcess(snapshot: snapshot), wake.opens(front.arguments, timeZone: .current) { return nil }
+            if column.runningOrDeferredAgent(snapshot: snapshot) == .agy,
+               wake.callerThread?.matches(column.wakeThread(snapshot: snapshot)) != true {
+                if let front = column.pty?.foregroundProcess(snapshot: snapshot), column.endedUnnamedTurn(front.instance) {
+                    return "send Antigravity a message, so Nirux sees which conversation it shows"
+                }
+                return "resume the Antigravity conversation that requested this wake"
+            }
         case nil:
             if wake.cli == .codex, let id = column.wakeThread(snapshot: snapshot), sessionLedger.codexSession(id, in: task.id) == nil {
                 return "waiting for a recorded Codex thread in this task"
@@ -299,7 +315,7 @@ extension NiruxShellView {
         // A question to the user stays on top: the wake waits for its answer.
         // Where an Esc stopped Codex, its queue starts nothing.
         let refusal = wake.cli == .codex ? column.codexMissionRefusal(runningSince: now, snapshot: snapshot)
-            : pty.missionPromptRefusal(runningSince: Date().timeIntervalSince1970, snapshot: snapshot)
+            : pty.missionPromptRefusal(runningSince: Date().timeIntervalSince1970, snapshot: snapshot, agent: CodingAgent(wake.cli))
         let free = refusal == nil && !pty.restsAfterEsc(foreground)
             && pty.agentQuestion(foreground: foreground) == nil
         // Read only at a free prompt, which holds nothing: no turn, dialog, question or draft.
@@ -322,6 +338,7 @@ extension NiruxShellView {
         guard let pty = column.pty else { return }
         if max(pty.lastInputAt, pty.agentLastTurnEndedAt) < startedAt {
             column.wakeWent(at: startedAt, codexPrompt: foreground.interactiveAgent == .codex ? CodexLaunch.prompt(of: foreground) : nil)
+            endAgyWakes(in: task)
         } else {
             _ = task.wakeTurnEnded(wokeAt: startedAt, nil)
         }
@@ -341,6 +358,23 @@ extension NiruxShellView {
         let previous = task.talkTurn
         agentTurnEnded(in: task, column: column, at: event.timestamp)
         return changed || task.talkTurn != previous
+    }
+
+    /// The turn an `agy` of `task` ended ends the wake and the question that
+    /// went before it. It may say so twice.
+    func endAgyWakes(in task: WorkspaceState) {
+        guard task.isResident, task.talkTurn != nil || asker(answeredBy: task) != nil || task.columns.contains(where: { $0.wakeTurn != nil })
+        else { return }
+        let snapshot = readsProcesses()
+        for column in task.columns {
+            guard let agy = column.pty?.foregroundProcess(snapshot: snapshot), agy.interactiveAgent == .agy,
+                  let turn = column.pty?.agyTurn, turn.process == agy.instance, let end = turn.ended else { continue }
+            if let wake = column.takeWakeTurn(endedAt: turn.saidAt, by: agy.instance), task.wakeTurnEnded(wokeAt: wake.wokeAt, nil) {
+                saveState()
+                updateSidebar()
+            }
+            agentTurnEnded(in: task, column: column, at: turn.saidAt, failed: end == .error)
+        }
     }
 
     private func noteContext(for wake: AgentWake) -> AgentNoteSource.Context? {
@@ -375,6 +409,7 @@ extension NiruxShellView {
         saveState()
         updateSidebar()
         let context = noteContext(for: wake)
+        let thread = wake.cli == .agy ? column.wakeThread(snapshot: ProcessSnapshot()) : nil
         typeMissionPrompt(paste, into: pty, keepingInFront: process) { [weak self, weak task, weak column] typed in
             guard let self, let task else { return }
             // Another agent's message its agent can't have read whole goes again.
@@ -386,7 +421,7 @@ extension NiruxShellView {
             if !again {
                 task.wokeAt = wake.counted(in: task.wokeAt, at: now, timeZone: .current)
                 if let merged { task.mergeTold = merged }
-                self.noteWent(wake, into: column, at: now)
+                self.noteWent(wake, into: column, at: now, thread: thread)
                 // Left for the user's Enter, the turn it starts is the user's.
                 if typed == .sent { self.noteTalkTurn(wake, of: task, in: column, at: now, inputAt: column?.pty?.lastUserInputAt) }
                 if typed == .sent {
@@ -394,6 +429,12 @@ extension NiruxShellView {
                         .init(prompt, context: $0, at: now, delivery: .typed(process, inputAt: pty.lastInputAt))
                     }
                     column?.wakeWent(at: now)
+                    if wake.cli == .agy {
+                        self.checkStarted(process, in: pty, since: now) { [weak column, weak task] shell in
+                            guard let task, task.isResident, !task.isClosing, column?.wakeTurn?.wokeAt == now else { return }
+                            shell.showToast("Antigravity in “\(task.title)” hasn’t started the wake typed into its prompt.")
+                        }
+                    }
                 } else if task.wakeTurnEnded(wokeAt: now, nil) { self.updateSidebar() }
                 self.saveState()
             }
@@ -406,7 +447,7 @@ extension NiruxShellView {
             let what = if case .question = talk { "The question of “\(self.otherAgent(of: talk))”" } else { "What came of its question" }
             switch typed {
             case .cut: self.showToast("\(what) was cut off in the prompt of “\(task.title)”: clear it there, and Nirux types it again.")
-            case .endedBeforeEnter: self.showToast("\(what) went into the prompt of “\(task.title)”, but its Claude ended before Enter: it goes again once Claude runs there, or on Wake Now.")
+            case .endedBeforeEnter: self.showToast("\(what) went into the prompt of “\(task.title)”, but its \(wake.cli.name) ended before Enter: it goes again once \(wake.cli.name) runs there, or on Wake Now.")
             default: self.reportUnsent(typed, what: what.prefix(1).lowercased() + what.dropFirst(), for: task.title, telling: nil)
             }
         }
@@ -458,27 +499,26 @@ extension NiruxShellView {
         }
     }
 
-    /// A recorded Codex conversation resumes first. Its wake stays pending for the queue.
+    /// The Codex or Antigravity conversation it belongs to resumes first. Its wake stays pending for its free prompt.
     private func startAgent(
         _ task: WorkspaceState, in worker: ColumnState, for wake: AgentWake, saying prompt: String, model: String?, now: TimeInterval, telling merged: Int?
     ) {
-        guard let uuid = worker.agentUUID,
-              let file = codexConversation(for: wake, in: task, worker: uuid, environment: task.terminalEnvironment(agentUUID: uuid))
-        else { return launch(nil) }
+        guard let conversation = conversation(for: wake, in: task, worker: worker) else { return launch(nil) }
         let foreground = worker.pty?.foregroundProcess(snapshot: ProcessSnapshot())?.instance
         resumingTasks.insert(task.id)
-        Self.offMain({ file.isMissing }) { [self] missing in
+        Self.offMain(conversation.isMissing) { [self] missing in
             resumingTasks.remove(task.id)
             guard task[keyPath: wake.slot] == wake, worker.pty?.foregroundProcess(snapshot: ProcessSnapshot())?.instance == foreground,
                   wake.byUser || wakeHold(of: task, now: Date().timeIntervalSince1970) == nil else { return }
             if missing, case .outcome = wake.talk {
                 task[keyPath: wake.slot]?.byUser = false
-                task[keyPath: wake.slot]?.failure = .init(at: now, why: "The asking Codex thread’s conversation file is missing.")
+                task[keyPath: wake.slot]?.failure = .init(at: now, why: wake.cli == .codex ? "The asking Codex thread’s conversation file is missing."
+                    : "The asking Antigravity conversation’s file is missing.")
                 saveState()
                 updateSidebar()
                 return
             }
-            launch(missing ? nil : file.session)
+            launch(missing ? nil : conversation.id)
         }
 
         func launch(_ session: String?) {
@@ -488,7 +528,7 @@ extension NiruxShellView {
                 noteWent(wake, into: worker, at: now)
                 noteTalkTurn(wake, of: task, in: worker, at: now, inputAt: nil)
             }
-            resumeTask(task, with: TaskAgentChoice(agent: wake.cli == .codex ? .codex : .claude, model: model), freshStart: true,
+            resumeTask(task, with: TaskAgentChoice(agent: CodingAgent(wake.cli), model: model), freshStart: true,
                        wakeWorker: worker, session: session, opening: opening, openingSource: wake.cli == .claude ? noteContext(for: wake) : nil) {
                 [weak self, weak task] message, failed in
                 guard let self, let task else { return }
@@ -522,8 +562,27 @@ extension NiruxShellView {
         }
     }
 
+    /// The conversation `wake` goes on in; nil to open a fresh one.
+    private func conversation(
+        for wake: AgentWake, in task: WorkspaceState, worker: ColumnState
+    ) -> (id: String, isMissing: @Sendable () -> Bool)? {
+        switch wake.cli {
+        case .claude:
+            return nil
+        case .codex:
+            guard let uuid = worker.agentUUID,
+                  let file = codexConversation(for: wake, in: task, worker: uuid, environment: task.terminalEnvironment(agentUUID: uuid))
+            else { return nil }
+            return (file.session, { file.isMissing })
+        case .agy:
+            let noted: String? = if case .session(let id) = wake.callerThread { id } else { worker.lastAgyConversation }
+            guard let id = noted, UUID(uuidString: id) != nil else { return nil }
+            let file = AgyConversation.folder(home: sideEffects.homeDirectory()).appendingPathComponent(id + ".db").path
+            return (id, { !FileManager.default.fileExists(atPath: file) })
+        }
+    }
+
     private func codexConversation(for wake: AgentWake, in task: WorkspaceState, worker: String, environment: [String: String]) -> AgentConversationFile? {
-        guard wake.cli == .codex else { return nil }
         let record: AgentSessionRecord?
         if case .session(let id) = wake.callerThread {
             record = sessionLedger.codexSession(id, in: task.id)
@@ -620,9 +679,13 @@ extension NiruxShellView {
 
 private extension ColumnState {
     func wakeThread(snapshot: ProcessSnapshot) -> String? {
-        if let paused = deferredAgent?.launch { return paused.agent == .codex ? paused.sessionID : nil }
-        guard let front = pty?.foregroundProcess(snapshot: snapshot), front.interactiveAgent == .codex else { return nil }
-        return provenCodexSessionID(of: front)
+        if let paused = deferredAgent?.launch { return paused.agent == .claude ? nil : paused.sessionID }
+        guard let front = pty?.foregroundProcess(snapshot: snapshot) else { return nil }
+        switch front.interactiveAgent {
+        case .codex: return provenCodexSessionID(of: front)
+        case .agy: return endedUnnamedTurn(front.instance) ? nil : boundAgySessionID(of: front.instance) ?? AgyLaunch.resumedConversation(in: front.arguments)
+        default: return nil
+        }
     }
 }
 

@@ -619,7 +619,10 @@ enum AgentHookCLI {
         // opened, for it to read (see KnowledgeHook): never on a
         // PermissionRequest.
         var knowledge = SpaceKnowledge.hookOutput(kind: kind, payload: raw, environment: env, launch: launch, now: now)
-        if kind == .agy { knowledge = AgyMessageHook.output(payload: raw, from: emitterProcess, after: knowledge, now: now) }
+        if kind == .agy {
+            knowledge = AgyRoleHook.output(payload: raw, environment: env, launch: launch, after: knowledge)
+            knowledge = AgyMessageHook.output(payload: raw, from: emitterProcess, after: knowledge, now: now)
+        }
         // A review's fork gets its list with the facts.
         if kind == .claude, raw["hook_event_name"] as? String == "SubagentStart" {
             knowledge = contexts([ReviewChecklist.subagentStartOutput(raw, environment: env, now: now), knowledge], at: "SubagentStart")

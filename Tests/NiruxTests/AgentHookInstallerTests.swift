@@ -460,6 +460,30 @@ final class AgentHookInstallerTests: XCTestCase {
         XCTAssertEqual(try answer(to: "c"), "")
     }
 
+    /// The same command, in a kept agent's terminal: each conversation the
+    /// user types in is told its role once, one begun before it was kept too.
+    func testAgyModelCallHookTellsAKeptAgentItsRoleOnce() throws {
+        let (state, output) = (home.appendingPathComponent("state"), home.appendingPathComponent("answer"))
+        let command = AgentHookInstaller.agyKnowledgeHookCommand(executablePath: try niruxExecutable(), beforeModelCall: true, stateDirectory: home)
+        let env = niruxEnv.merging(["NIRUX_STATE_DIR": state.path, "NIRUX_WORKSPACE_ID": "w1", "NIRUX_PROFILE_ID": "space-1"]) { $1 }
+        func answer(to conversation: String, root: String? = nil) throws -> String {
+            let payload = #"{"hookEventName":"PreInvocation","conversationId":"\#(conversation)","rootConversationId":"\#(root ?? conversation)"}"#
+            XCTAssertEqual(try runHook(["/bin/sh", "-c", "(\(command)) > \(output.path.shellQuoted)"], env: env, stdin: payload), 0)
+            return try String(contentsOf: output, encoding: .utf8)
+        }
+        let conversations = (0..<2).map { _ in UUID().uuidString.lowercased() }
+        XCTAssertFalse(try answer(to: conversations[0]).contains(ResidentTools.wakeMe), "its task isn't kept")
+        AgyRoleHook.mirror(kept: ["w1", "w2"], stateDirectory: state)
+        for conversation in conversations {
+            XCTAssertEqual(try answer(to: UUID().uuidString.lowercased(), root: conversation), "", "a subagent")
+            let told = try answer(to: conversation)
+            for tool in ResidentTools.names { XCTAssertTrue(told.contains("--agent-tool \(tool) \(conversation)"), told) }
+            XCTAssertEqual(try answer(to: conversation), "")
+        }
+        AgyRoleHook.mirror(kept: ["w2"], stateDirectory: state)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: state.appendingPathComponent(AgyRoleHook.folderName).path), ["w2"])
+    }
+
     /// Its own named hook, beside the user's, only where agy lives; a file
     /// Nirux can't read stays as it is.
     func testAgyHookJoinsItsHooksFileBesideTheUsers() throws {

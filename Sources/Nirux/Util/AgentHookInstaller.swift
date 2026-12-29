@@ -392,7 +392,8 @@ enum AgentHookInstaller {
     /// (KnowledgeHook), started only for something: agy runs PreInvocation
     /// before each model call. The space serves some; or, `beforeModelCall`,
     /// a phone's message waits (AgyMessageHook), or the conversation has no
-    /// record yet, so it wasn't told how to keep a fact.
+    /// record yet, so it wasn't told how to keep a fact, or is a kept agent's
+    /// that wasn't told its role (AgyRoleHook).
     /// The state folder is the receiver's: NIRUX_STATE_DIR when the
     /// terminal has it, else `stateDirectory`.
     static func agyKnowledgeHookCommand(
@@ -408,9 +409,11 @@ enum AgentHookInstaller {
                 + "else /bin/cat >/dev/null; fi"
         }
         let conversation = #"$(printf %s "$p" | LC_ALL=C /usr/bin/sed -n 's/.*"conversationId" *: *"\([^"]*\)".*/\1/p')"#
-        let isNew = #"{ c=\#(conversation); [ ! -e "\#(knowledge)/\#(KnowledgeStore.sessionsFolderName)/\#(KnowledgeSession.agyName("$c"))" ]; }"#
+        let isNew = #"[ ! -e "\#(knowledge)/\#(KnowledgeStore.sessionsFolderName)/\#(KnowledgeSession.agyName("$c"))" ]"#
+        let kept = #""$d/\#(AgyRoleHook.folderName)/$NIRUX_WORKSPACE_ID""#
+        let lacksRole = #"{ [ -n "$NIRUX_WORKSPACE_ID" ] && [ -d \#(kept) ] && [ ! -e \#(kept)/"$c" ]; }"#
         return state + #"p=$(/bin/cat); set -- "$d"/\#(AgyMessageHook.folderName)/*/waiting/*.json; "#
-            + #"if \#(isInstalled) && { [ -f "$1" ] || { [ -n "$NIRUX_PROFILE_ID" ] && { \#(serves) || \#(isNew); }; }; }; "#
+            + #"if \#(isInstalled) && { c=\#(conversation); [ -f "$1" ] || \#(lacksRole) || { [ -n "$NIRUX_PROFILE_ID" ] && { \#(serves) || \#(isNew); }; }; }; "#
             + #"then printf %s "$p" | \#(receiver) --hook claude --agy; fi"#
     }
 
