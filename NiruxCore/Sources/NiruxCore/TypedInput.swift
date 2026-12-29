@@ -69,10 +69,12 @@ public struct TypedInput: Equatable, Sendable {
     }
 
     /// A key that a dialog takes: the line under way stays in the prompt.
-    public mutating func noteInDialog(_ data: Data, sends: Bool, at time: TimeInterval) {
+    /// Text may go there too, if the dialog closed without telling.
+    public mutating func noteInDialog(_ data: Data, sends: Bool, isAnswer: Bool, at time: TimeInterval) {
         swap(&line, &dialogLine)
         note(data, sends: sends, at: time)
         swap(&line, &dialogLine)
+        if !isAnswer, data.first != 0x1B { endWord() }
     }
 
     /// Nirux pressed Enter after a paste of its own: the prompt is empty, and

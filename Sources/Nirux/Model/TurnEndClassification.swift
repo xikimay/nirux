@@ -370,11 +370,12 @@ enum TurnEndText {
     }
 
     /// The question `questionLine` ends on, without the sentences before it.
+    /// It keeps a closing quote or bracket: a question quoted is asked of nobody.
     static func lastQuestion(of message: String, maxLength: Int = 200) -> String? {
         guard let line = questionLine(of: message, maxLength: message.count),
               let end = line.lastIndex(where: { TurnProse.endsWithQuestionMark(String($0)) }) else { return nil }
-        let before = line[..<end].range(of: #"^.*[.!?][*_"')\]]*\s+"#, options: .regularExpression)
-        return AgentText.clean(String(line[(before?.upperBound ?? line.startIndex)...end]), maxLength: maxLength)
+        let closing = line[line.index(after: end)...].filter { "\"”»“'’)]」』".contains($0) }
+        return AgentText.clean(TurnProse.lastSentence(of: line[...end] + closing), maxLength: maxLength)
     }
 
     /// The message's last line of prose, cleaned for one line of a

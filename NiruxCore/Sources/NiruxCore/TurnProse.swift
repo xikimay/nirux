@@ -83,6 +83,13 @@ public enum TurnProse {
         return true
     }
 
+    /// Without the sentences before it. A point a small letter follows
+    /// ("etc. shall I") ends none.
+    public static func lastSentence(of line: String) -> String {
+        let before = line.range(of: #"(?s)^.*[.!?][*_"')\]]*\s++(?=\P{Ll})"#, options: .regularExpression)
+        return String(line[(before?.upperBound ?? line.startIndex)...])
+    }
+
     public static func endsWithQuestionMark(_ line: String) -> Bool {
         var scalars = Array(line.unicodeScalars)
         while let last = scalars.last, !isQuestionMark(last), isTrailingDecoration(last) { scalars.removeLast() }

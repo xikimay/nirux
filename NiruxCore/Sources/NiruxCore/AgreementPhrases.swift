@@ -11,7 +11,8 @@ enum AgreementPhrases {
     /// "Don't merge" says no whatever was asked. A yes needs a question that
     /// asks to merge; "stop" needs that no other was.
     static func word(_ message: String, answering question: Agreement.Question) -> Agreement.Word {
-        guard message.count <= longest, !message.contains("?"), let first = message.first, !commandMarks.contains(first) else { return .other }
+        guard message.count <= longest, let first = message.first, !commandMarks.contains(first),
+              !message.contains(where: { TurnProse.endsWithQuestionMark(String($0)) }) else { return .other }
         let words = folded(message).replacingOccurrences(of: "'", with: "").split { !$0.isLetter && !$0.isNumber }.map(heldLetterReleased)
         guard !words.isEmpty, words.allSatisfy(known.contains) else { return .other }
         /// A word of each group, one right after the other.
@@ -48,7 +49,7 @@ enum AgreementPhrases {
     }
 
     static func mergesAsked(in question: String) -> [(repository: String?, number: Int)] {
-        let text = folded(question).replacingOccurrences(
+        let text = folded(TurnProse.lastSentence(of: question)).replacingOccurrences(
             of: #"\[([^\]]*)\]\([^)]*\)|[*`]"#, with: "$1", options: .regularExpression
         ).replacingOccurrences(
             of: #"https?://[^/\s]+/([^/\s]+/[^/\s]+)/pull/(\d+)[^\s?,;)]*"#, with: "$1#$2", options: .regularExpression
@@ -56,8 +57,7 @@ enum AgreementPhrases {
         guard text.last == "?",
               let match = asking.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
               let before = Range(match.range(at: 1), in: text), let list = Range(match.range(at: 2), in: text) else { return [] }
-        let sentence = text[before].range(of: #"(?s)^.*[.!?]\s+"#, options: .regularExpression)?.upperBound ?? before.lowerBound
-        guard text[sentence..<before.upperBound].range(of: opening, options: .regularExpression) != nil,
+        guard text[before].range(of: opening, options: .regularExpression) != nil,
               text[list.upperBound...].range(of: ending, options: .regularExpression) != nil else { return [] }
         let listed = String(text[list])
         return reference.matches(in: listed, range: NSRange(listed.startIndex..., in: listed)).compactMap { match in

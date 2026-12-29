@@ -1867,8 +1867,9 @@ private final class PtyState: @unchecked Sendable {
         if sends, byNirux || isTold || data != AgentStatusMachine.enterKey {
             knownMessages = (knownMessages + [time.timeIntervalSince1970]).suffix(Self.entersKept)
         }
-        if !byNirux, machine.dialogWaitsForKeys {
-            typedInput.noteInDialog(data, sends: sends, at: time.timeIntervalSince1970)
+        if !byNirux, machine.openDialogs.contains(where: machine.waitsForKeys) {
+            let isAnswer = AgentStatusMachine.answersApproval(data)
+            typedInput.noteInDialog(data, sends: sends, isAnswer: isAnswer, at: time.timeIntervalSince1970)
         } else if !byNirux || data.count > 1 {
             noteInput(data, at: time)
         } else if sends {

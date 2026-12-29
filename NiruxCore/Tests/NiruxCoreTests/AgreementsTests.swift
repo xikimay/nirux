@@ -271,7 +271,7 @@ struct AgreementPhrasesTests {
 
     @Test(arguments: [
         "", "yse", "okk but rename it", "yes after the tests", "ok?", "no, merge it", "no, do it", "don't queue it, merge it",
-        "yes no", "don't wait", "yes #13", "/ship", "!ok", "yes 👎",
+        "yes no", "don't wait", "yes #13", "/ship", "!ok", "yes 👎", "don't merge ❓", "stop merging？",
         "thanks", "why not", "is it ok",
         "yes yes yes yes yes yes yes yes yes yes yes yes yes yes yes yes yes",
     ])
@@ -296,6 +296,7 @@ struct AgreementPhrasesTests {
         "Shall I merge #12 or #13?", "Shall I merge #12 or wait for the tests?", "Should I merge #12 once CI is green?",
         "Shall I merge #12 (pending your review)?", "Once CI is green:\nmerge #12?", "If CI passes, shall I merge #12?",
         "Shall I queue #12 for review?", "Did you merge #12?",
+        "After CI, the review, etc. shall I merge #12?", "After CI etc.  shall I merge #12?", "He asked. \"Shall I merge #12?\"",
         "Should I delay merging #12?", "Should I drop the plan to merge #12?", "Should I check whether merging #12 breaks main?",
     ])
     func anyOtherQuestionNamesNone(question: String) {
@@ -331,17 +332,17 @@ struct TypedLineTests {
         #expect(line(["n", "o", "\\", "\r", "o", "k", "\r", "y"]) == "y")
     }
 
-    @Test(arguments: [["1"], ["\r"], ["\u{1B}[B", "\r"], ["n", "o", "\r"]])
-    func aDialogsKeysLeaveTheDraftInThePrompt(keys: [String]) {
+    @Test(arguments: [(["1"], true), (["\r"], true), (["\u{1B}[B", "\r"], true), (["n", "o", "\r"], false)])
+    func aDialogsKeysLeaveTheDraftInThePrompt(keys: [String], areKnown: Bool) {
         func line(after draft: String, _ rest: String) -> String? {
             var input = TypedInput(since: 0)
             for letter in draft { input.note(Data(String(letter).utf8), sends: false, at: 0) }
-            for key in keys { input.noteInDialog(Data(key.utf8), sends: key == "\r", at: 1) }
+            for key in keys { input.noteInDialog(Data(key.utf8), sends: key == "\r", isAnswer: ["1", "\r"].contains(key), at: 1) }
             for letter in rest { input.note(Data(String(letter).utf8), sends: false, at: 2) }
             return input.typedLine
         }
-        #expect(line(after: "", "yes") == "yes")
-        #expect(line(after: "after CI, ", "ok") == "after CI, ok")
+        #expect(line(after: "", "yes") == (areKnown ? "yes" : nil))
+        #expect(line(after: "after CI, ", "ok") == (areKnown ? "after CI, ok" : nil))
     }
 
     @Test func aPasteNiruxSentIsNoPartOfTheNextLine() {
