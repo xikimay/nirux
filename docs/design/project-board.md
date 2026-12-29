@@ -1212,14 +1212,13 @@ refusals, sheet, trains.
 - **Whose list** (section 3.8). Asks show in the next Start's list while it is
   the Lead's or tasks', never in the user's. There they wait, and join the
   train the user starts.
-- **No train starts by itself after a stop** (`SavedQueue.needsAPerson`): one
-  by the user or the Lead, one that leaves a train to resume or on GitHub, or
-  one that says something of the base or the whole train. The asks wait, and
-  ride again once the user or the Lead starts a queue. Two stops don't count:
-  one pull request's own (it left alone, or its train failed with it only), and
-  Nirux that quit, after which the Lead queues again by itself too. Asks also
-  wait for a queue in another Nirux, or another space's on the repository. A
-  hold that lasts 5 minutes is told to the Lead once, unless a person made it.
+- **No train starts by itself after a stop** (`SavedQueue.needsAPerson`), by
+  the user, the Lead, the queue itself or Nirux quitting: the asks wait, and
+  ride again once the user or the Lead starts a queue. Only a stop that is one
+  pull request's own doesn't count (it left alone, or its train failed with it
+  only). Asks also wait for a queue in another Nirux, or another space's on the
+  repository. A hold that lasts 5 minutes is told to the Lead once, but where
+  the list is the user's.
 - **What can't ride leaves alone.** A refusal of one pull request (a red check,
   a conflict, no review) takes it out, tells its agent, and the train leaves
   without it. One GitHub is still computing or didn't answer for waits, and so
@@ -1231,7 +1230,8 @@ refusals, sheet, trains.
   GitHub's text. A stop of the whole train is no pull request's fault, and the
   line says so. One a rider kept out hears it only once the queue ends: a train
   that turns red takes it back. The Lead hears of the end of a queue tasks
-  started or joined as of its own.
+  started or joined as of its own, and of an ask refused before its train when
+  its agent isn't running: a line waits an hour at most.
 - **Who may.** The agent of an open task on this Mac, sub-tasks included: they
   own a branch like any other, and the tool says to wait for the go of the
   agent that started them. Not the Lead (`queue_merge`), a workspace a link

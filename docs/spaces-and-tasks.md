@@ -97,7 +97,7 @@ A task's Claude Code or Codex agent, a sub-task's too, can put its own pull requ
 - **Off by default**: the pull request is only proposed. It joins the Board's list, the Lead hears of it, and nothing merges until you, or the Lead you allowed to, start the queue.
 - **Allow tasks to queue their own pull request**, in Space Settings › Lead, lets Nirux merge it without your click, always in a train, and never without a code review run on its branch. It is its own switch: what you allow the Lead isn't given to tasks. Turning it off doesn't stop a queue that already has the pull request: press Stop. Builds of Nirux that can't merge, and repositories that can't take a train, only propose.
 - **One train for several tasks**: an idle queue starts 10 minutes after the last task asked, and 30 after the first at most. While a train runs, they ride the next one.
-- **Your list stays yours**: while you prepare a queue, Nirux doesn't touch its list, and the tasks' pull requests join the train you start. After a Stop, or a train that stopped by itself, none starts until you or the Lead start one; after Nirux quit, the tasks' go on by themselves.
+- **Your list stays yours**: while you prepare a queue, Nirux doesn't touch its list, and the tasks' pull requests join the train you start. After a Stop, a queue that stopped by itself, or a quit while one ran, none starts until you or the Lead start one; the Lead hears which pull requests wait.
 - The agent ends its turn, and gets one line when its pull request is merged, leaves its train, or the queue stops by itself. A queue you stop tells it nothing.
 
 ### Tasks without a repository

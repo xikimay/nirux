@@ -40,9 +40,9 @@ extension MergeQueueController {
         ended.forEach { onTaskOutcome?($0, outcome) }
     }
 
-    /// It can't ride as it is: it leaves the list too, unless that is the user's.
-    func refuseTaskAsk(_ number: Int) {
-        endTaskAsks([number], .refused)
+    /// It can't ride: it leaves the list too, unless that is the user's.
+    func refuseTaskAsk(_ number: Int, isOpen: Bool) {
+        endTaskAsks([number], isOpen ? .refused : .closed)
         if nextList.isLeads { pruneSelection(closed: [number]) }
     }
 

@@ -52,10 +52,9 @@ final class MergeQueueTaskAskTests: XCTestCase {
             XCTAssertEqual(own.outcome(of: 12), own.stopReason.map { .left($0.kind) })
             XCTAssertFalse(own.needsAPerson, "the next train may leave")
         }
-        for kind in [MergeQueue.StopReason.Kind.user, .merge, .postMerge, .github] {
+        for kind in [MergeQueue.StopReason.Kind.user, .interrupted, .merge, .postMerge, .github] {
             XCTAssertTrue(saved([.stopped(reason(kind))], status: .stopped, stop: reason(kind)).needsAPerson, kind.rawValue)
         }
-        XCTAssertFalse(saved([.stopped(reason(.interrupted))], status: .stopped, stop: reason(.interrupted)).needsAPerson)
         XCTAssertFalse(saved([.done], status: .finished).needsAPerson)
     }
 

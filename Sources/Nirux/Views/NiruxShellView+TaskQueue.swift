@@ -113,7 +113,7 @@ extension NiruxShellView {
     ) {
         let controller = mergeQueue(projectID: board.projectID, repository: settings.gitHubRepository)
         let pullRequest = "#\(ask.number)"
-        if controller.isRunning, controller.engine?.holds(ask.number) == true {
+        if controller.isRunning, controller.engine?.keeps(ask.number) == true {
             keep(ask, .queued, in: controller)
             return answer("\(pullRequest) is already in the running merge queue. " + Self.taskQueueEnding, false)
         }
@@ -190,6 +190,19 @@ extension NiruxShellView {
         }
         answer("Proposed: #\(ask.number) \(place), and nothing merges until the user or the Lead starts the queue (\(why)).\(warning) Say so in "
             + "your result. " + Self.taskQueueEnding, false)
+    }
+
+    /// The line its agent gets. An agent that isn't running gets none past an
+    /// hour, so the Lead hears of a pull request nobody would put right.
+    func tellTaskOutcome(_ outcome: MergeQueue.TaskAsk.Outcome, of ask: MergeQueue.TaskAsk, in controller: MergeQueueController) {
+        guard let task = workspaces.first(where: { $0.id == ask.workspaceID }), isTaskQueueing(task.id),
+              let line = ask.line(on: outcome, repository: controller.queueRepository.ownerAndName, isDryRun: controller.isDryRun)
+        else { return }
+        tellProposer(NewTask.MissionParent(workspaceID: task.id, agentUUID: ask.agentUUID), line)
+        let pty = task.columns.first { $0.agentUUID == ask.agentUUID }?.pty
+        guard outcome == .refused, pty?.foregroundProcess(snapshot: ProcessSnapshot())?.interactiveAgent == nil,
+              let lead = leadMissionParent(inSpace: controller.projectID) else { return }
+        tellProposer(lead, "The agent of “\(MissionPromptText.quoted(task.title))” isn’t running to read this: " + line)
     }
 
     // MARK: Rules
@@ -273,9 +286,8 @@ extension NiruxShellView {
     private func holdTaskAsks(_ controller: MergeQueueController, _ reason: String, now: TimeInterval, readAgainAt: TimeInterval? = nil) {
         let last = taskQueueHolds[controller.key]
         let since = last?.since ?? now
-        // The user's list and a Stop are a person's word: nothing to tell.
-        let isPersons = !controller.nextList.isLeads || controller.saved?.stopReason?.kind == .user
-        let tells = last?.isTold != true && !isPersons && now - since >= TaskQueueHold.retry
+        // The user sees their own list.
+        let tells = last?.isTold != true && controller.nextList.isLeads && now - since >= TaskQueueHold.retry
         taskQueueHolds[controller.key] = TaskQueueHold(reason: reason, since: since, readAgainAt: readAgainAt, isTold: last?.isTold == true || tells)
         guard tells, let lead = leadMissionParent(inSpace: controller.projectID) else { return }
         let numbers = controller.taskAsks.filter { $0.stage == .due }.map { "#\($0.number)" }.joined(separator: ", ")
@@ -299,6 +311,8 @@ extension NiruxShellView {
 
     /// One train for all that can ride: returns why some, or all, still wait.
     private func queueTaskAsks(as given: MergeQueue.ConfirmationReading, in controller: MergeQueueController) -> String? {
+        // GitHub answered nothing.
+        guard !given.candidates.isEmpty else { return refusal(of: given, in: controller)?.reason }
         let due = Set(controller.taskAsks.filter { $0.stage == .due }.map(\.number))
         var reading = given
         reading.candidates.removeAll { !due.contains($0.number) }
@@ -309,7 +323,7 @@ extension NiruxShellView {
             if candidate.isUnsettled(settings: reading.settings) {
                 hold = refusal.reason
             } else {
-                controller.refuseTaskAsk(candidate.number)
+                controller.refuseTaskAsk(candidate.number, isOpen: candidate.pullRequest?.isOpen == true)
             }
         }
         let numbers = reading.candidates.map(\.number)

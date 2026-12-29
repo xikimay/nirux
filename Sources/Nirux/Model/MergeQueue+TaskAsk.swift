@@ -78,12 +78,9 @@ extension MergeQueue.SavedQueue {
         return current != nil || (reason.kind == .checks && entries.filter { $0.step == .stopped(reason) }.count == 1)
     }
 
-    /// Stopped by a person, or on what only one can judge: no train starts by
-    /// itself after it. Nirux that quit or died says nothing of the next one.
-    var needsAPerson: Bool {
-        guard status == .stopped else { return false }
-        return resumableTrain != nil || leftStrayTrain || !(isStoppedByOnePullRequest || stopReason?.kind == .interrupted)
-    }
+    /// Stopped by a person, by Nirux quitting, or on what only a person can
+    /// judge: no train starts by itself after it.
+    var needsAPerson: Bool { status == .stopped && (leftStrayTrain || !isStoppedByOnePullRequest) }
 
     /// What became of a pull request this queue was given, nil while it has it.
     func outcome(of number: Int) -> MergeQueue.TaskAsk.Outcome? {
@@ -95,6 +92,14 @@ extension MergeQueue.SavedQueue {
         }
         // A train that turns red takes back those one of its riders kept out.
         return isRunning && [.conflict, .dependency].contains(reason.kind) ? nil : .left(reason.kind)
+    }
+}
+
+extension MergeQueue.Engine {
+    /// It rides, waits for a train of this queue, or landed: nothing to queue.
+    func keeps(_ number: Int) -> Bool {
+        guard let entry = entries.last(where: { $0.number == number }) else { return false }
+        return entry.step == .done || !entry.step.isOver
     }
 }
 

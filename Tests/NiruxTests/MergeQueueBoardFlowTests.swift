@@ -609,6 +609,23 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             passTaskQueues(shell, in: 0)
             XCTAssertEqual(queue.engine?.entries.map(\.number), [14, 12])
             XCTAssertEqual(queue.engine?.addedByLead, true, "the Lead hears of its end")
+            shell.changeSpaceDefaults(spaceID: board.projectID) { $0.tasksQueuePullRequests = nil }
+            let again = try queueOwn("login", shell: shell)
+            XCTAssertTrue(again.text.hasPrefix("#12 is already in the running merge queue"), again.text)
+            XCTAssertEqual(queue.taskAsks.map(\.stage), [.queued])
+        }
+    }
+
+    @MainActor
+    func testAPullRequestMergedElsewhereEndsItsAsk() throws {
+        try withTasks { shell, _, queue, client in
+            _ = try queueOwn("login", shell: shell)
+            client.update { $0.merge(12, as: MQ.sha("e")) }
+            passTaskQueues(shell, in: 11)
+            XCTAssertNil(queue.engine)
+            XCTAssertEqual(queue.taskAsks, [])
+            XCTAssertEqual(queue.selection, [])
+            XCTAssertEqual(notices(to: "login", in: shell).filter { $0.contains("merged or closed outside the merge queue") }.count, 1)
         }
     }
 
@@ -674,8 +691,15 @@ final class MergeQueueBoardFlowTests: XCTestCase {
     func testATrainLeavesWithoutThePullRequestThatCantRide() throws {
         try withTasks { shell, _, queue, client in
             for title in ["login", "api"] { _ = try queueOwn(title, shell: shell) }
-            client.update { $0.baseRuns = [MQ.run(2, head: Self.a, conclusion: "failure")] }
+            client.update { $0.isSignedIn = false }
             passTaskQueues(shell, in: 11)
+            XCTAssertNil(queue.engine)
+            XCTAssertNotNil(shell.taskQueueHolds[queue.key], "gh isn't asked again at each refresh")
+            client.update {
+                $0.isSignedIn = true
+                $0.baseRuns = [MQ.run(2, head: Self.a, conclusion: "failure")]
+            }
+            passTaskQueues(shell, in: 16)
             XCTAssertNil(queue.engine, "main is red")
             XCTAssertEqual(queue.taskAsks.map(\.stage), [.due, .due])
             let status = try callQueueTool("{}", tool: LeadTools.mergeQueueStatus, shell: shell).text
@@ -685,13 +709,14 @@ final class MergeQueueBoardFlowTests: XCTestCase {
                 $0.baseRuns = [MQ.run(3, head: Self.a)]
                 $0.checks[$0.pullRequests[14]?.headOid ?? ""] = MQ.checks(MQ.checkRun(id: 14, conclusion: "FAILURE"))
             }
-            passTaskQueues(shell, in: 12)
-            XCTAssertNil(queue.engine, "read again every five minutes only")
             passTaskQueues(shell, in: 17)
+            XCTAssertNil(queue.engine, "read again every five minutes only")
+            passTaskQueues(shell, in: 21)
             XCTAssertEqual(queue.engine?.entries.map(\.number), [12])
             XCTAssertEqual(queue.selection, [12])
             XCTAssertEqual(queue.taskAsks.map(\.number), [12])
             XCTAssertEqual(notices(to: "api", in: shell).filter { $0.contains("#14 of acme/widgets couldn’t join") }.count, 1)
+            XCTAssertEqual(notices(to: "widgets", in: shell).filter { $0.contains("“api” isn’t running to read this: #14") }.count, 1)
             let refused = try queueOwn("api", shell: shell)
             XCTAssertTrue(refused.isError, refused.text)
             XCTAssertTrue(refused.text.contains("isn’t green on #14"), refused.text)

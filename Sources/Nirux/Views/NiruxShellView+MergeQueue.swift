@@ -56,10 +56,8 @@ extension NiruxShellView {
         controller.onChange = { [weak self] in self?.mergeQueueDidChange(projectID: projectID) }
         controller.onMerge = { Self.noteMerges($0, isRefused: $1, in: repository, spaceID: projectID) }
         controller.onTaskOutcome = { [weak self, weak controller] ask, outcome in
-            guard let self, let controller, isTaskQueueing(ask.workspaceID),
-                  let line = ask.line(on: outcome, repository: repository.ownerAndName, isDryRun: controller.isDryRun)
-            else { return }
-            tellProposer(NewTask.MissionParent(workspaceID: ask.workspaceID, agentUUID: ask.agentUUID), line)
+            guard let self, let controller else { return }
+            tellTaskOutcome(outcome, of: ask, in: controller)
         }
         mergeQueues[key] = controller
         return controller
