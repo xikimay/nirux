@@ -120,7 +120,7 @@ extension NiruxShellView {
         guard let journal = task.cloudJournal, worker.front.interactiveAgent?.rawValue == journal.agent.rawValue else { return nil }
         let isUnasked = copies.setting(for: journal.server)?.unasked.contains(journal.agent) == true
         guard isUnasked || copies.leaves(journal.agent, on: journal.server) else { return nil }
-        guard let end = copiedTurnEnd(of: worker, snapshot: snapshot) else {
+        guard let end = copiedTurnEnd(of: worker, after: journal.copy.turn, snapshot: snapshot) else {
             if !isUnasked { tellUncopiedTurn(of: task, journal.line.key, from: worker, snapshot: snapshot) }
             return nil
         }
@@ -128,7 +128,7 @@ extension NiruxShellView {
         return isUnasked || end == journal.copy.turn ? nil : end
     }
 
-    /// Says why a turn of Codex that is over leaves no copy, when that is for its conversation.
+    /// Says why a turn that is over leaves no copy, when that is for its conversation.
     private func tellUncopiedTurn(of task: WorkspaceState, _ key: UUID, from worker: CloudCopyWorker, snapshot: ProcessSnapshot) {
         if worker.column.runsUnprovableCodex(snapshot: snapshot), worker.pty.programStatus(of: worker.front)?.state == .done {
             tell("unnamed codex", of: key, in: task, "Nirux Cloud gets no copy of “\(task.title)”: its Codex was started without a message, so "
@@ -139,6 +139,12 @@ extension NiruxShellView {
            let over = worker.pty.codexTurnOver(awayFrom: thread), sideEffects.wallNow().timeIntervalSince1970 - over > 10 {
             tell("another codex", of: key, in: task, "Nirux Cloud has no copy of the last turn of “\(task.title)”: it was in another Codex "
                 + "conversation than the one this session started with.")
+        }
+        // Why: its hook may be read a moment after its screen.
+        if let turn = endedAgyTurn(of: worker), conversation(of: worker.column, foreground: worker.front) == nil,
+           sideEffects.wallNow().timeIntervalSince1970 - turn.saidAt > 10 {
+            tell("unnamed agy", of: key, in: task, "Nirux Cloud has no copy of the last turn of “\(task.title)”: Antigravity hasn’t said which "
+                + "conversation it was in. It says so at its next answer, unless Nirux’s hook is off there.")
         }
     }
 
@@ -180,14 +186,22 @@ extension NiruxShellView {
         })
     }
 
-    /// As `cloudTurnEnd`, and Antigravity's, which takes no answer from there.
-    private func copiedTurnEnd(of worker: CloudCopyWorker, snapshot: ProcessSnapshot) -> TimeInterval? {
+    /// As `cloudTurnEnd`, and Antigravity's, which takes no answer from there. `copied`: the end the last copy was made at.
+    private func copiedTurnEnd(of worker: CloudCopyWorker, after copied: TimeInterval?, snapshot: ProcessSnapshot) -> TimeInterval? {
         guard worker.front.interactiveAgent == .agy else {
             return cloudTurnEnd(of: worker.column, pty: worker.pty, foreground: worker.front, snapshot: snapshot)?.at
         }
-        guard let turn = worker.pty.agyTurn, turn.process == worker.front.instance, turn.ended != nil,
-              !worker.pty.agyDialogWaits(of: worker.front.instance) else { return nil }
-        return turn.saidAt
+        guard let turn = endedAgyTurn(of: worker), !worker.pty.agyDialogWaits(of: worker.front.instance) else { return nil }
+        guard worker.column.endedUnnamedTurn(worker.front.instance) else { return turn.saidAt }
+        // Why: it may have been in another conversation, taken up with `/resume`. The one Nirux knows leaves what it got since its last
+        // copy, as from a turn stopped with Esc, which no hook tells of.
+        return conversation(of: worker.column, foreground: worker.front)
+            .flatMap { Self.modificationDate(of: agyTranscript(of: $0))?.timeIntervalSince1970 }
+            .flatMap { $0 > copied ?? 0 ? $0 : nil }
+    }
+
+    private func endedAgyTurn(of worker: CloudCopyWorker) -> AgentStatusMachine.AgyTurn? {
+        worker.pty.agyTurn.flatMap { $0.process == worker.front.instance && $0.ended != nil ? $0 : nil }
     }
 
     private func readCopy(of task: WorkspaceState, from worker: CloudCopyWorker, journal: CloudJournal, through: Int) async throws -> CloudCopy {
@@ -220,7 +234,8 @@ extension NiruxShellView {
         guard let task = cloudTask(holding: key), showsInCloud(task) == true,
               case .foreground(let column, let pty, let front)? = cloudAgent(in: task, snapshot: snapshot) else { return false }
         // Why: a prompt may be in the conversation before its agent says that it works.
-        return !pty.submitted(since: began.timeIntervalSince1970) && copiedTurnEnd(of: (column, pty, front), snapshot: snapshot) == end
+        return !pty.submitted(since: began.timeIntervalSince1970)
+            && copiedTurnEnd(of: (column, pty, front), after: task.cloudJournal?.copy.turn, snapshot: snapshot) == end
     }
 
     private func settleCopy(_ copy: CloudCopy, _ receipt: NiruxCloud.CopyReceipt, of key: UUID, at end: TimeInterval) throws {
