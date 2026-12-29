@@ -107,7 +107,7 @@ final class CloudJournalCenter {
         if capabilities.directInterruptV1 == true { stopServers.insert(server) } else { stopServers.remove(server) }
         if capabilities.directHoldingV1 == true { holdingServers.insert(server) } else { holdingServers.remove(server) }
         if capabilities.agyThreadsV1 == true { agyServers.insert(server) } else { agyServers.remove(server) }
-        copies.note(server, keepsCopies: capabilities.copiesV1 == true)
+        copies.note(server, keepsCopiesOf: capabilities.copiedAgents)
     }
 }
 
@@ -157,6 +157,7 @@ extension NiruxShellView {
         settleLeadWithdrawals(now: now)
         syncCloudStartsLeft(now: now)
         showCloudCopyNotice()
+        withdrawStaleCopiesOffer()
         let shown = workspaces.filter { showsInCloud($0) == true }
         // Unknown while the state can't be read: nothing moves.
         guard let server = shown.isEmpty && shares.consents.isEmpty && !needsCloudPresence && !needsCloudStarts ? .some(nil) : cloudJournalServer(now: now) else { return }
@@ -187,11 +188,12 @@ extension NiruxShellView {
             }
             guard let isShown = showsInCloud(workspace), workspace.cloudTask?.departure == nil else { continue }
             withdrawHanded(in: workspace, journal: journal)
-            // Why: retired, a session that went on on a machine couldn't come back.
-            let isLeftOut = journal.agent == .agy && !cloudJournalCenter.copies.departed.contains(journal.line.key)
+            let copies = cloudJournalCenter.copies, key = journal.line.key
+            let isLeftOut = journal.agent == .agy && !copies.departed.contains(key)
                 && (cloudJournalCenter.protocols[journal.server] != nil && !cloudJournalCenter.agyServers.contains(journal.server)
                     || hasLeftAgy(workspace, snapshot: snapshot))
-            guard !isShown || journal.server != server || isLeftOut else { continue }
+            if isLeftOut { copies.ended.insert(key) } else { copies.ended.remove(key) }
+            guard !isShown || journal.server != server || isLeftOut && !mustRemoveCopy(of: journal) else { continue }
             retireCloudJournal(of: workspace)
         }
         settleRetiringCloudJournals(now: now)
@@ -299,10 +301,10 @@ extension NiruxShellView {
             if cloudJournalCenter.directServers.contains(server) {
                 syncDirect(in: workspace, agent: agent, snapshot: snapshot, client: client, now: now)
             }
-            performCloudStep(of: line.key, client: client, waitsSince: waitsSince, now: now)
-            if case .foreground(let column, _, _) = agent, let waitsSince {
-                leaveCloudCopy(of: workspace, column: column, waitingSince: waitsSince, client: client, now: now)
-            }
+            let worker: CloudCopyWorker? = if case .foreground(let column, let pty, let foreground) = agent { (column, pty, foreground) } else { nil }
+            let copied = worker.flatMap { turnEndToCopy(of: workspace, from: $0, snapshot: snapshot) }
+            performCloudStep(of: line.key, client: client, waitsSince: waitsSince ?? copied, now: now)
+            if let worker, let copied { leaveCloudCopy(of: workspace, from: worker, waitingSince: copied, client: client, now: now) }
         }
     }
 
@@ -722,7 +724,7 @@ extension NiruxShellView {
         let due: Date? = switch journal.line.step {
         case nil, .launch?: nil
         case _ where works: soon
-        case .read? where journal.line.runner?.waits.isEmpty == false:
+        case .read? where journal.line.runner?.waits.isEmpty == false || journal.line.settled == nil && center.copies.leaves(journal.agent, on: journal.server):
             [read, pictureRetry].compactMap { $0 }.min()
         case .read?: nil
         case .start?, .write?, .resume?: retry
@@ -748,6 +750,7 @@ extension NiruxShellView {
         }
         cloudJournalCenter.startsServer = persisted?.settings?.phonesStartOn.flatMap(NiruxCloud.serverURL)
         cloudJournalCenter.copies.server = persisted?.settings?.copiesLeftOn.flatMap(NiruxCloud.serverURL)
+        cloudJournalCenter.copies.answers = persisted?.settings?.copiesAnswers ?? [:]
     }
 
     /// A state that can't be read keeps the server last read: nil without
@@ -1167,8 +1170,8 @@ extension NiruxShellView {
     }
 
     /// One request at a time per line. Writes follow each other at once.
-    /// The journal is read only while its agent waits at a turn's end
-    /// (`waitsSince`, when it ended), every tenth of that wait, from 2 s
+    /// The journal is read only while its agent, or the copy of its session,
+    /// waits at a turn's end (`waitsSince`, when it ended), every tenth of that wait, from 2 s
     /// to 5 min. A failure the line can't take waits `retryDelay`.
     func performCloudStep(of key: UUID, client: NiruxCloudClient, waitsSince: TimeInterval?, now: Date) {
         let center = cloudJournalCenter

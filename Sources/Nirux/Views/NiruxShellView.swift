@@ -119,6 +119,8 @@ final class NiruxShellView: NSView {
     var turnReadingOfferIsOver = false
     /// "Try the team in this space?" and the space it asks about.
     var teamOffer: (card: WhatsNewCardView, spaceID: String)?
+    /// "Copies for Codex and Antigravity too?", the server and the agents it asks about.
+    var copiesOffer: (card: WhatsNewCardView, server: URL, agents: [NiruxCloud.Agent])?
     /// The offer's answers, read from the settings once, and the spaces
     /// found with their team, not asked until Nirux quits.
     var teamOfferAfter: [String: Double]?

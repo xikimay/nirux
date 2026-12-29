@@ -179,6 +179,7 @@ struct ConversationArchiveTests {
         let space = try spaceFolder()
         let archive = ConversationArchive(spaceFolder: space)
         _ = archive.update([try transcript(in: space, modified: Self.now - 2 * 3600)], now: Self.now)
+        try Data("messages".utf8).write(to: #require(archive.messagesURL(sessionID: Self.sessionID)))
         #expect(archive.delete(sessionIDs: ["not-a-session", Self.sessionID]) == 1)
         #expect(try FileManager.default.contentsOfDirectory(atPath: archive.folder.path).isEmpty)
     }
@@ -191,7 +192,11 @@ struct ConversationArchiveTests {
         let size = try #require(FileManager.default.attributesOfItem(atPath: copy.path)[.size] as? Int)
         let leftover = archive.folder.appendingPathComponent(".5d0c2a52.jsonl.lzfse.1a2b3c4d.tmp")
         try Data("cut".utf8).write(to: leftover)
-        #expect(archive.usage() == .init(copies: 1, bytes: Int64(size)))
+        let messages = Data("messages".utf8)
+        try messages.write(to: #require(archive.messagesURL(sessionID: Self.sessionID)))
+        #expect(archive.usage() == .init(conversations: 1, bytes: Int64(size + messages.count)))
+        try messages.write(to: #require(archive.messagesURL(sessionID: UUID().uuidString)))
+        #expect(archive.usage() == .init(conversations: 2, bytes: Int64(size + 2 * messages.count)), "not copied yet")
         #expect(archive.deleteAll() == 1)
         #expect(!FileManager.default.fileExists(atPath: archive.folder.path))
     }
@@ -200,10 +205,12 @@ struct ConversationArchiveTests {
         let space = try spaceFolder()
         let archive = ConversationArchive(spaceFolder: space)
         _ = archive.update([try transcript(in: space, modified: Self.now - 2 * 3600)], now: Self.now)
-        let copy = try #require(archive.copyURL(sessionID: Self.sessionID))
+        let messages = try #require(archive.messagesURL(sessionID: Self.sessionID))
+        try Data("messages".utf8).write(to: messages)
         #expect(archive.update([], now: Self.now - 2 * 3600 + ConversationArchive.defaultRetention - 1).deleted == 0)
+        #expect(FileManager.default.fileExists(atPath: messages.path))
         #expect(archive.update([], now: Self.now - 2 * 3600 + ConversationArchive.defaultRetention).deleted == 1)
-        #expect(!FileManager.default.fileExists(atPath: copy.path))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: archive.folder.path).isEmpty)
     }
 
     @Test func whatACutCopyLeftIsDeletedAnHourAfterItsLastChange() throws {

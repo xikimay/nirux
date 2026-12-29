@@ -22,12 +22,19 @@ final class CloudSettingsPane: NSObject {
     private(set) lazy var copiesBox = SettingsForm.checkbox(
         "Leave a copy of each session on the server", target: self, action: #selector(copiesAction(_:))
     )
-    private lazy var copiesHint = SettingsForm.hint(
-        "At each turn’s end, for the Claude sessions shared here: the conversation, secrets Claude read included, the project’s memory notes "
-            + "and the code origin lacks, committed or not. Files git ignores stay here. When you turn this off, close a session or stop "
-            + "sharing it, Nirux asks the server to remove its copy.",
-        under: copiesBox
-    )
+    let copiesLabel = SettingsForm.hint("")
+    private lazy var copiesHint = SettingsForm.indented(copiesLabel)
+    let copiesQuestion = SettingsForm.hint("")
+    private(set) lazy var includeButton = NSButton(title: "Include Them", target: self, action: #selector(includeInCopiesAction(_:)))
+    private(set) lazy var notNowButton = NSButton(title: "Not Now", target: self, action: #selector(includeInCopiesAction(_:)))
+    private lazy var copiesChoice: NSView = {
+        let buttons = NSStackView(views: [includeButton, notNowButton])
+        buttons.edgeInsets.left = SettingsForm.checkboxTextIndent
+        let choice = NSStackView(views: [SettingsForm.indented(copiesQuestion), buttons])
+        choice.orientation = .vertical
+        choice.alignment = .leading
+        return choice
+    }()
     let copiesLeftLabel = SettingsForm.hint("")
     private lazy var copiesLeftHint = SettingsForm.indented(copiesLeftLabel)
     private(set) lazy var liveBox = SettingsForm.checkbox("Share live agent text from this Mac", target: self, action: #selector(liveAction(_:)))
@@ -66,8 +73,9 @@ final class CloudSettingsPane: NSObject {
     private let readLive: () -> Bool?
     private let writeLive: (Bool) -> Bool
     /// Nil hides the switch: the server isn't known to keep copies.
-    private let readCopies: () -> Bool?
+    private let readCopies: () -> CloudCopies.Setting?
     private let writeCopies: (Bool) -> Bool
+    private let includeInCopies: ([NiruxCloud.Agent], Bool) -> Bool
     /// How many copies a server holds, and how many of them it was asked to remove.
     private let countCopies: (URL) -> (held: Int, toRemove: Int)
     private let readStarts: () -> Bool
@@ -84,7 +92,8 @@ final class CloudSettingsPane: NSObject {
         lastCheck: @escaping () -> CloudCheck? = { nil }, noteCheck: @escaping (CloudCheck) -> Void = { _ in },
         readAllSpaces: @escaping () -> Bool = { false }, writeAllSpaces: @escaping (Bool) -> Bool = { _ in true },
         readStarts: @escaping () -> Bool = { false }, writeStarts: @escaping (Bool) -> Bool = { _ in true },
-        readCopies: @escaping () -> Bool? = { nil }, writeCopies: @escaping (Bool) -> Bool = { _ in false },
+        readCopies: @escaping () -> CloudCopies.Setting? = { nil }, writeCopies: @escaping (Bool) -> Bool = { _ in false },
+        includeInCopies: @escaping ([NiruxCloud.Agent], Bool) -> Bool = { _, _ in false },
         countCopies: @escaping (URL) -> (held: Int, toRemove: Int) = { _ in (0, 0) },
         readLive: @escaping () -> Bool? = { nil }, writeLive: @escaping (Bool) -> Bool = { _ in false },
         devices: CloudDevicesSection? = nil
@@ -104,6 +113,7 @@ final class CloudSettingsPane: NSObject {
         self.writeLive = writeLive
         self.readCopies = readCopies
         self.writeCopies = writeCopies
+        self.includeInCopies = includeInCopies
         self.countCopies = countCopies
         self.readStarts = readStarts
         self.writeStarts = writeStarts
@@ -263,11 +273,29 @@ final class CloudSettingsPane: NSObject {
         refreshCopies()
     }
 
+    /// Answers for the agents the question on screen names.
+    @objc func includeInCopiesAction(_ sender: NSButton) {
+        guard let agents = readCopies()?.unasked, copiesQuestion.stringValue == Self.copiesQuestion(agents) else { return refreshCopies() }
+        if !includeInCopies(agents, sender === includeButton) { show(Self.settingsFailure) }
+        refreshCopies()
+    }
+
+    private static func copiesQuestion(_ agents: [NiruxCloud.Agent]) -> String {
+        "You turned this on for Claude sessions: \(agents.names) sessions stay on this Mac. Include them too?"
+    }
+
     private func refreshCopies() {
-        let on = readCopies()
-        copiesBox.state = on == true ? .on : .off
-        copiesBox.isHidden = on == nil
+        let setting = readCopies(), covered = setting?.covered ?? [], declined = setting?.declined ?? [], unasked = setting?.unasked ?? []
+        copiesBox.state = setting?.isOn == true ? .on : .off
+        copiesBox.isHidden = setting == nil
         copiesHint.isHidden = copiesBox.isHidden
+        copiesLabel.stringValue = "At each turn’s end, for the \(covered.names) sessions shared here: the conversation, secrets the agent read included, "
+            + "Claude’s memory notes and the code origin lacks, committed or not. Files git ignores stay here. When you turn this off, close a "
+            + "session or stop sharing it, Nirux asks the server to remove its copy."
+            + (declined.isEmpty ? "" : " \(declined.names) sessions stay on this Mac: to include them, turn this off, then on.")
+        copiesBox.setAccessibilityHelp(copiesLabel.stringValue)
+        copiesQuestion.stringValue = Self.copiesQuestion(unasked)
+        copiesChoice.isHidden = unasked.isEmpty
         let left = readServer().map { countCopies($0).toRemove } ?? 0
         copiesLeftLabel.stringValue = "The server hasn’t confirmed yet that it removed \(left == 1 ? "a copy" : "\(left) copies"). Nirux asks again until it does."
         copiesLeftHint.isHidden = left == 0
@@ -426,7 +454,7 @@ final class CloudSettingsPane: NSObject {
                         + "Another server needs its own approval.",
                     under: startsBox
                 ),
-                copiesBox, copiesHint, copiesLeftHint,
+                copiesBox, copiesHint, copiesChoice, copiesLeftHint,
                 liveBox, liveHint
             ],
             [

@@ -294,7 +294,7 @@ final class CloudSettingsTests: XCTestCase {
         var current = server
         let pane = CloudSettingsPane(
             keychain: keychain, readServer: { current }, writeServer: { _ in true }, listTasks: { _, _ in [] }, openPage: { _ in },
-            readCopies: { false }, countCopies: { [server] in $0 == server ? held : (0, 0) }
+            readCopies: { .init(isOn: false, covered: [.claude], unasked: [], declined: []) }, countCopies: { [server] in $0 == server ? held : (0, 0) }
         )
         _ = pane.view
         func refresh() { NotificationCenter.default.post(name: .cloudCopiesAvailabilityDidChange, object: nil) }

@@ -393,9 +393,7 @@ extension NiruxShellView {
         updateSidebar()
         let cwd = task.cwd
         let home = sideEffects.homeDirectory()
-        // Why: Codex reads its conversations where this terminal's variables say. Claude's notes go back to the folder they left from.
-        let environment = ProcessInfo.processInfo.environment
-            .merging(online.agent == .codex ? task.terminalEnvironment(agentUUID: uuid) : [:]) { _, launch in launch }
+        let environment = Self.conversationEnvironment(of: online.agent, in: task, worker: uuid)
         Task { [self] in
             defer {
                 cloudMoves.removeValue(forKey: task.id)
@@ -1010,6 +1008,12 @@ extension NiruxShellView {
 
     static func onlineNotice(_ server: URL) -> String {
         "printf '%s\\n' " + "This task runs on Nirux Cloud (\(CloudSettingsPane.name(server))). Resume Here brings it back.".shellQuoted
+    }
+
+    /// The variables that say where `agent`, in `task`'s terminal `worker`, keeps its conversations.
+    static func conversationEnvironment(of agent: CodingAgent, in task: WorkspaceState, worker: String) -> [String: String] {
+        // Why: Codex reads them where this terminal's variables say. Claude's notes go back to the folder they left from.
+        ProcessInfo.processInfo.environment.merging(agent == .codex ? task.terminalEnvironment(agentUUID: worker) : [:]) { _, launch in launch }
     }
 
     nonisolated static func detached<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
