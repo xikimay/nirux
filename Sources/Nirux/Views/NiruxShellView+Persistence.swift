@@ -13,6 +13,7 @@ extension NiruxShellView {
             LoopLog.lines.trimInBackground(spaceIDs: profiles.map(\.id))
             ReviewFindings.lines.trimInBackground(spaceIDs: profiles.map(\.id))
             ReviewChecklist.reaches.trimInBackground(spaceIDs: profiles.map(\.id))
+            AgreementLog.shared.begin(spaceIDs: profiles.map(\.id))
         }
         let persisted = Persistence.load()
         pendingCloudCleanups = persisted?.pendingCloudCleanups ?? []

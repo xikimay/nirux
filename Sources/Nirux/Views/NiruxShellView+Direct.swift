@@ -571,6 +571,7 @@ extension NiruxShellView {
         )
         _ = transcript.readAppended()
         let address = AgyMessageHook.address(binding.session, in: prompt.foreground.instance)
+        noteUserWords(toAgent: prompt.column.agentUUID, in: task)
         let letter = MissionMailbox.Letter(id: id.uuidString, text: text, postedAt: Date().timeIntervalSince1970)
         guard (try? AgyMessageHook.mailbox().post(letter, to: address)) == true else { return nil }
         return .init(id: id, words: words, address: address, binding: binding, transcript: transcript)
@@ -678,6 +679,7 @@ extension NiruxShellView {
         }
         switch agent {
         case .codex? where !prompt.isMidTurn && !prompt.isStopped:
+            noteUserWords(toAgent: prompt.column.agentUUID, in: task)
             return await withCheckedContinuation { done in
                 let sent = enqueueForCodex(
                     words, in: prompt.column, runningSince: now, snapshot: prompt.snapshot, now: now,

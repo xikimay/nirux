@@ -224,6 +224,13 @@ extension NiruxShellView {
                 self?.showCheckpoints(in: self?.activeWorkspace)
             },
             PaletteAction(
+                icon: .symbol("checkmark.bubble"), title: Self.agreementsTitle,
+                subtitle: "Merges in this space, and what you said before each", shortcut: nil,
+                aliases: ["Agreements", "Merges without my yes"]
+            ) { [weak self] in
+                self?.showAgreements()
+            },
+            PaletteAction(
                 icon: .symbol("checklist"), title: Self.closeFinishedTasksTitle,
                 subtitle: "Choose finished tasks to close", shortcut: nil
             ) { [weak self] in

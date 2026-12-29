@@ -1,5 +1,6 @@
 import AppKit
 import Security
+import NiruxCore
 import XCTest
 @testable import Nirux
 
@@ -200,6 +201,11 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             MergeQueueController.waitForFiles()
             let journal = try String(contentsOf: XCTUnwrap(queue.files).journal, encoding: .utf8)
             XCTAssertTrue(journal.contains("Started by Lead"), journal)
+            let clicks = AgreementLog.shared.lines.load(spaceID: board.projectID).compactMap { line in
+                if case .note(let note) = line { note } else { nil }
+            }
+            XCTAssertEqual(clicks.map(\.word), [.no], "the Lead’s start is no yes, the user’s Stop is a no")
+            XCTAssertEqual(clicks.first?.asked.map(\.pullRequest.number), [14])
         }
     }
 
@@ -330,6 +336,11 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             whileItRuns(shell, board)
             land("the nightly failed") { !queue.isRunning }
             XCTAssertEqual(queue.saved?.stopReason?.kind, .postMerge)
+            let intents = AgreementLog.shared.lines.load(spaceID: board.projectID).compactMap { line in
+                if case .intent(let intent) = line { intent } else { nil }
+            }
+            XCTAssertEqual(intents.map(\.pullRequest.number), [14], "the pull request, not the train’s own")
+            XCTAssertEqual(intents.map(\.heads), [[Self.b]])
             let notice = try XCTUnwrap(shell.pendingLeadNotices.map(\.text).last { $0.contains("merge queue of acme/widgets stopped") })
             try body(shell, board, queue, notice)
         }
@@ -614,6 +625,11 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             shell.stopMergeQueue(board: board, section: nil)
             waitUntil("the queue stopped") { !queue.isRunning }
             XCTAssertNil(queue.resumableTrain, "a queue the user stopped is never resumed")
+            let clicks = AgreementLog.shared.lines.load(spaceID: board.projectID).compactMap { line in
+                if case .note(let note) = line { note } else { nil }
+            }
+            XCTAssertEqual(clicks.map(\.word), [.yes, .no], "Resume, then Stop")
+            XCTAssertEqual(clicks.first?.asked.map(\.pullRequest.number), [12, 14])
 
             try pause(.checksUnfinished)
             shell.changeSpaceDefaults(spaceID: board.projectID) { $0.leadStartsMergeQueue = true }

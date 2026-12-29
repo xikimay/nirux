@@ -4,8 +4,8 @@ import Foundation
 /// they came: `<state dir>/projects/<space id>/<fileName>`, 0600. Lines
 /// older than `keptDays` go at launch and at the next append once the
 /// oldest is past it; what is kept then starts a day later, so the file is
-/// rewritten at most once a day. A line this build can't read is dropped
-/// then; a file it can't read is never rewritten. Past `maxFileBytes`
+/// rewritten at most once a day. A line this build can't read goes with the
+/// old ones before it; a file it can't read is never rewritten. Past `maxFileBytes`
 /// nothing is added until old lines go (`isFull`).
 struct SpaceLog<Entry: Codable & Sendable>: Sendable {
     let fileName: String
@@ -44,9 +44,13 @@ struct SpaceLog<Entry: Codable & Sendable>: Sendable {
 
     /// The file reached `maxFileBytes`: nothing more is added.
     func isFull(spaceID: String, stateDirectory: URL = Persistence.stateDirectory) -> Bool {
-        guard let url = fileURL(spaceID: spaceID, stateDirectory: stateDirectory),
-              let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int else { return false }
-        return size >= maxFileBytes
+        size(spaceID: spaceID, stateDirectory: stateDirectory) >= maxFileBytes
+    }
+
+    /// 0 for no file.
+    func size(spaceID: String, stateDirectory: URL = Persistence.stateDirectory) -> Int {
+        fileURL(spaceID: spaceID, stateDirectory: stateDirectory)
+            .flatMap { (try? FileManager.default.attributesOfItem(atPath: $0.path))?[.size] as? Int } ?? 0
     }
 
     /// Whether the line was written. `trims` false for a writer beside the
@@ -60,9 +64,15 @@ struct SpaceLog<Entry: Codable & Sendable>: Sendable {
         line.append(UInt8(ascii: "\n"))
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let descriptor = open(url.path, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0o600)
+            let descriptor = open(url.path, O_RDWR | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0o600)
             guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-            try FileHandle(fileDescriptor: descriptor, closeOnDealloc: true).write(contentsOf: line)
+            let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+            // A line a full disk cut short ends there.
+            var last = UInt8(ascii: "\n")
+            if lseek(descriptor, -1, SEEK_END) >= 0, Darwin.read(descriptor, &last, 1) == 1, last != UInt8(ascii: "\n") {
+                line.insert(UInt8(ascii: "\n"), at: line.startIndex)
+            }
+            try handle.write(contentsOf: line)
             return true
         } catch {
             NiruxDebugLog.log("\(fileName): could not append to \(url.path): \(error)")
@@ -85,17 +95,24 @@ struct SpaceLog<Entry: Codable & Sendable>: Sendable {
 
     /// The lines it can read, in the order they came.
     func load(spaceID: String, stateDirectory: URL = Persistence.stateDirectory) -> [Entry] {
-        guard let url = fileURL(spaceID: spaceID, stateDirectory: stateDirectory),
-              case .data(let data) = RegularFileRead.read(url, maxBytes: readLimit) else { return [] }
-        return decode(data)
+        loadWithGaps(spaceID: spaceID, stateDirectory: stateDirectory).compactMap { $0 }
     }
 
-    private func decode(_ data: Data) -> [Entry] {
-        let decoder = JSONDecoder()
-        var out: [Entry] = []
-        data.forEachLine { line in
-            if let entry = try? decoder.decode(Entry.self, from: line) { out.append(entry) }
+    /// The same, nil in the place of each line it can't read; one nil for a
+    /// file it can't read.
+    func loadWithGaps(spaceID: String, stateDirectory: URL = Persistence.stateDirectory) -> [Entry?] {
+        guard let url = fileURL(spaceID: spaceID, stateDirectory: stateDirectory) else { return [] }
+        switch RegularFileRead.read(url, maxBytes: readLimit) {
+        case .data(let data): return decode(data)
+        case .missing: return []
+        case .notARegularFile, .tooLarge, .unreadableBytes: return [nil]
         }
+    }
+
+    private func decode(_ data: Data) -> [Entry?] {
+        let decoder = JSONDecoder()
+        var out: [Entry?] = []
+        data.forEachLine { line in out.append(try? decoder.decode(Entry.self, from: line)) }
         return out
     }
 
@@ -110,10 +127,12 @@ struct SpaceLog<Entry: Codable & Sendable>: Sendable {
         guard firstTime < now - Double(keptDays) * Self.day else { return }
         // Never over a file it couldn't read.
         guard case .data(let data) = RegularFileRead.read(url, maxBytes: readLimit) else { return }
-        let kept = decode(data).filter { time($0) >= now - Double(keptDays - 1) * Self.day }
-        let encoded = Data.encodeJSONLines(kept, capacityHint: kept.count * 128)
+        let kept = data.split(separator: UInt8(ascii: "\n")).drop { line in
+            guard let entry = try? JSONDecoder().decode(Entry.self, from: line) else { return true }
+            return time(entry) < now - Double(keptDays - 1) * Self.day
+        }
         do {
-            try PrivateFileWrite.write(encoded, to: url)
+            try PrivateFileWrite.write(Data(kept.map { $0 + [UInt8(ascii: "\n")] }.joined()), to: url)
         } catch {
             NiruxDebugLog.log("\(fileName): could not trim \(url.path): \(error)")
         }

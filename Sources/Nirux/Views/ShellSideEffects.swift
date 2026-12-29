@@ -298,6 +298,11 @@ struct ShellSideEffects {
     /// Opens a link in the default browser.
     var openURL: @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) }
 
+    /// See `Agreement.readMerges`. Called off the main thread.
+    var readMerges: @Sendable (_ repository: String, _ since: TimeInterval) -> (merges: [Agreement.Merge], failure: GitHub.CLI.Failure?) = {
+        Agreement.readMerges(of: $0, since: $1)
+    }
+
     /// Reruns the failed jobs of a GitHub Actions run: nil once GitHub
     /// accepted it, else why not. Called off the main thread.
     var rerunFailedJobs: @Sendable (CIFailure.Run) -> String? = { CIFailure.rerun($0) }

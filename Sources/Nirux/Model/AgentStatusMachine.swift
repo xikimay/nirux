@@ -53,6 +53,9 @@ struct AgentStatusMachine {
     /// prompt (the answer), turn end or conversation, or until the user
     /// puts it aside (`dismissQuestion`).
     private(set) var askedQuestion: AskedQuestion?
+    /// The question the last turn's message ends on, whether or not the
+    /// turn-end classifier runs.
+    private(set) var writtenQuestion: AskedQuestion?
 
     struct AskedQuestion: Equatable {
         let text: String?
@@ -570,7 +573,7 @@ struct AgentStatusMachine {
         case .sessionEnd:
             endTurn()
             settleQuietTurnEnd(isUserFocused: isUserFocused, outcome: &outcome)
-            askedQuestion = nil
+            forgetQuestion()
             conversationChangedAt = now
             closeDialogs { event.sessionID == nil || $0.sessionID == event.sessionID }
             lastAttentionReason = nil
@@ -607,7 +610,7 @@ struct AgentStatusMachine {
         turnFailure = nil
         if event.agentID == nil {
             settleQuietTurnEnd(isUserFocused: isUserFocused, outcome: &outcome)
-            askedQuestion = nil
+            forgetQuestion()
             circling.reset()
             let opensConversation = lastPromptAt.map { $0 < conversationChangedAt } ?? true
             turnEmitter = event.emitterProcess
@@ -764,7 +767,7 @@ struct AgentStatusMachine {
         // reports (an offer to resume from a summary).
         endTurn()
         settleQuietTurnEnd(isUserFocused: isUserFocused, outcome: &outcome)
-        askedQuestion = nil
+        forgetQuestion()
         // Another conversation may run under other hooks.
         stopHooksKeepGoing = false
         usedCloudShortcutThisTurn = false
@@ -810,11 +813,12 @@ struct AgentStatusMachine {
             // last one's verdict.
             settleQuietTurnEnd(isUserFocused: isUserFocused, outcome: &outcome)
         }
-        askedQuestion = nil
+        forgetQuestion()
         if event.emitterProcess != turnEmitter { hasBackgroundWork = false }
         turnEmitter = event.emitterProcess
         if event.agentID == nil, let listed = event.hasBackgroundWork { hasBackgroundWork = listed }
         mainTurnEndedAt = now
+        writtenQuestion = event.lastQuestion.map { AskedQuestion(text: $0, since: now, isYesNo: TurnEndText.isYesNoQuestion($0)) }
         turnEndQuestionIsBehind = false
         mainTurnEndIsLast = event.stopHookActive == true || !stopHooksKeepGoing
         mainTurnEndAsks = false
@@ -940,6 +944,11 @@ struct AgentStatusMachine {
         )
     }
 
+    private mutating func forgetQuestion() {
+        askedQuestion = nil
+        writtenQuestion = nil
+    }
+
     /// The user reads the question on screen: its column in front, they
     /// are there. Next Waiting Task then goes to it after what they
     /// haven't seen.
@@ -968,11 +977,21 @@ struct AgentStatusMachine {
     /// The question the foreground `claude` asked at its last turn end, if
     /// any: as `visibleDialog`, this very `claude`'s.
     func visibleQuestion(foreground: ForegroundProcess?) -> AskedQuestion? {
-        guard let askedQuestion, let foreground, foreground.agent == .claude,
-              askedQuestion.since >= foreground.instance.startedAt
-        else { return nil }
-        return askedQuestion
+        visible(askedQuestion, foreground: foreground)
     }
+
+    /// The question on screen that the user's next message answers: the last
+    /// one, when the classifier may have quoted another.
+    func answeredQuestion(foreground: ForegroundProcess?) -> AskedQuestion? {
+        visible(writtenQuestion ?? askedQuestion, foreground: foreground)
+    }
+
+    private func visible(_ question: AskedQuestion?, foreground: ForegroundProcess?) -> AskedQuestion? {
+        guard let question, let foreground, foreground.agent == .claude, question.since >= foreground.instance.startedAt else { return nil }
+        return question
+    }
+
+    var dialogWaitsForKeys: Bool { pendingDialogs.contains(where: waitsForKeys) }
 
     /// The user puts the question aside without answering it (Dismiss on
     /// its card, its row's menu, archiving its task): nothing says the
@@ -1037,7 +1056,7 @@ struct AgentStatusMachine {
     /// drops; the question it asked is behind them.
     mutating func notePromptFromUser() {
         if quietTurnEnd != nil { quietTurnEnd = .done }
-        askedQuestion = nil
+        forgetQuestion()
         turnEndQuestionIsBehind = true
     }
 
@@ -1063,7 +1082,7 @@ struct AgentStatusMachine {
         case .pending?, .done?: quietTurnEnd = nil
         case .superseded?, nil: break
         }
-        askedQuestion = nil
+        forgetQuestion()
     }
 
     /// The receiver's report on a sidebar approval. A decision that
@@ -1416,7 +1435,7 @@ struct AgentStatusMachine {
     }
 
     private static let modeSwitchKey = Data([0x1B, 0x5B, 0x5A])
-    private static let enterKey = Data([0x0D])
+    static let enterKey = Data([0x0D])
 
     /// Esc or Ctrl-C pressed, as Claude Code reads them: the plain byte,
     /// the kitty keyboard protocol's `ESC [ code ; mods u`, or xterm's
@@ -1767,7 +1786,7 @@ struct AgentStatusMachine {
         // SessionEnd is applied.
         if agent != .claude {
             if quietTurnEnd?.isUnread == false { quietTurnEnd = nil }
-            askedQuestion = nil
+            forgetQuestion()
             turnEndQuestionIsBehind = true
         }
         // Another hook-driven agent took over the terminal: a `claude` that
@@ -2071,7 +2090,7 @@ struct AgentStatusMachine {
         agyAnswering = false
         agyReporter = nil
         quietTurnEnd = nil
-        askedQuestion = nil
+        forgetQuestion()
         hookWorking = false
         hookAgent = nil
         pendingDialogs.removeAll()
