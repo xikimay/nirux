@@ -320,7 +320,7 @@ extension NiruxShellView {
             hasDraft: pty.hasPromptDraft,
             owesMissionReply: MissionStore.shared.missions.contains { $0.awaitsReply(from: lead.id) },
             runsItsQueue: mergeQueues.contains { key, queue in
-                key.projectID == lead.profileID && queue.isRunning && queue.engine?.startedByLead == true
+                key.projectID == lead.profileID && queue.isRunning && queue.engine?.startedBy == .lead
             }
         )
     }

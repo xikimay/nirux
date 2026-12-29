@@ -6,7 +6,8 @@ import AppKit
 /// column but a Lead's (NiruxShellView+LeadTools hands the request over).
 /// It acts on the sub-tasks that agent started only: it starts them under
 /// its task, lists them, answers their questions. Two levels: a sub-task
-/// has none of its own. The space tools act as the Lead's, where the
+/// has none of its own. It also queues its own pull request
+/// (NiruxShellView+TaskQueue). The space tools act as the Lead's, where the
 /// task's space lets its tasks manage spaces. Never in a workspace opened
 /// from outside Nirux.
 extension NiruxShellView {
@@ -48,6 +49,7 @@ extension NiruxShellView {
             let refused = managesSpaces ? "manage spaces."
                 : PlanTools.taskNames.contains(request.tool) ? "write the day plan."
                 : notesProduct ? "note on a product task."
+                : request.tool == TaskTools.queuePullRequest ? "queue a pull request."
                 : "start or follow sub-tasks. The user starts tasks with ⌘N."
             return answer("This workspace was opened by a link from outside Nirux: its agents can't " + refused, true)
         }
@@ -55,6 +57,10 @@ extension NiruxShellView {
         if PlanTools.taskNames.contains(request.tool) { return taskSteps(arguments, from: caller, answer: answer) }
         if notesProduct { return taskProductNote(arguments, from: caller, askedIn: request.spaceID, answer: answer) }
         if let problem = LeadTools.problem(tool: request.tool, arguments: arguments, subtask: true) { return answer(problem, true) }
+        if request.tool == TaskTools.queuePullRequest {
+            guard request.spaceID == nil || request.spaceID == caller.profileID else { return answer("The calling task changed space.", true) }
+            return taskQueuePullRequest(from: caller, agentUUID: request.agentUUID, answer: answer)
+        }
         let subtasks = subtasks(of: caller)
         let place = subtaskPlace(of: caller)
         if let refusal = subtaskRefusal(for: caller, place: place, subtasks: subtasks) { return answer(refusal, true) }

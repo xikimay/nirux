@@ -1,0 +1,290 @@
+import AppKit
+
+// MARK: - Queueing without a sheet (queue_merge, queue_pull_request)
+
+extension NiruxShellView {
+    static let queuePreflightUnderWay = "Nirux is already reading pull requests for this repository’s merge queue: call again in a moment."
+
+    /// Reads `numbers` as a Start's sheet does, once at a time for each
+    /// queue: false while another read runs. `completion` also gets why the
+    /// answer no longer stands.
+    func readQueuePreflight(
+        _ controller: MergeQueueController, board: ProjectBoardController, section: BoardSections.Section,
+        settings: BoardConfig.QueueSettings, numbers: [Int], cadence: MergeQueue.Cadence,
+        then completion: @escaping @MainActor @Sendable (_ reading: MergeQueue.ConfirmationReading, _ problem: String?) -> Void
+    ) -> Bool {
+        let key = controller.key
+        guard pendingQueuePreflights.insert(key).inserted else { return false }
+        let driver = controller.driver
+        let folders = Set(controller.local.folders())
+        controller.readConfirmation(settings: settings, numbers: numbers, cadence: cadence) { [self] reading in
+            defer { pendingQueuePreflights.remove(key) }
+            let isSameBoard = projectBoardLocation(projectID: key.projectID)?.board === board
+                && board.section(id: section.id)?.slot == section.slot
+                && BoardConfigStore(spaceID: key.projectID)?.load().view(for: section.slot).queueSettings == settings
+            let problem: String? = if !isSameBoard {
+                "The Board or its queue settings changed during preflight. Review the queue on the Board."
+            } else if Set(controller.local.folders()) != folders {
+                "The space’s worktrees changed during preflight. Review the queue on the Board."
+            } else if mergeQueueQuit != nil || mergeQueueConfirmation != nil || controller.driver !== driver {
+                "The queue changed during preflight. Review it on the Board."
+            } else {
+                nil
+            }
+            completion(reading, problem)
+        }
+        return true
+    }
+}
+
+// MARK: - A task queues its own pull request (docs/design/project-board.md, section 3.12)
+
+/// The tool checks the pull request and keeps the ask (`MergeQueue.TaskAsk`);
+/// `runTaskQueues` alone starts a train or adds to one, with all that was
+/// asked.
+extension NiruxShellView {
+    struct TaskQueueHold: Equatable {
+        /// GitHub is read again then.
+        static let retry: TimeInterval = 5 * 60
+
+        let until: TimeInterval
+        let reason: String
+    }
+
+    // MARK: queue_pull_request
+
+    func taskQueuePullRequest(from caller: WorkspaceState, agentUUID: String, answer: @escaping LeadAnswer) {
+        guard isTaskQueueing(caller.id) else {
+            return answer("Only the agent of an open task on this Mac queues its pull request: the user does it on the Board.", true)
+        }
+        guard let board = projectBoardLocation(projectID: caller.profileID)?.board else {
+            return answer("The space’s Board isn’t open, and the merge queue runs from it: ask the user to open it (⌃⌘B), then try again.", true)
+        }
+        guard board.loaded != nil else { return answer("The Board is still loading: try again in a moment.", true) }
+        // Git, then GitHub, read now: the agent may just have pushed the branch and opened its pull request.
+        GitDetect.contextAsync(at: caller.cwd, startFolder: caller.cwd) { [self] checkout in
+            guard case .observed(let context) = checkout, let branch = context.branchName else {
+                return answer("Your folder isn’t on a branch: check out your pull request’s, then call again.", true)
+            }
+            guard let repository = context.upstreamRepository else {
+                return answer("Your branch \(branch) pushes to no GitHub repository yet: push it with git push -u, open its pull request, "
+                    + "then call again.", true)
+            }
+            findTaskPullRequest(of: branch, in: repository, board: board, answer: answer) { number, section, settings in
+                let ask = MergeQueue.TaskAsk(number: number, workspaceID: caller.id, agentUUID: agentUUID, askedAt: Date().timeIntervalSince1970,
+                                             stage: .proposed)
+                self.checkTaskAsk(ask, board: board, section: section, settings: settings, answer: answer)
+            }
+        }
+    }
+
+    private func findTaskPullRequest(
+        of branch: String, in repository: GitHubRepository, board: ProjectBoardController, answer: @escaping LeadAnswer,
+        then found: @escaping (_ number: Int, BoardSections.Section, BoardConfig.QueueSettings) -> Void
+    ) {
+        guard let section = board.sections.first(where: { board.repository(of: $0)?.gitHub == repository }) else {
+            return answer("\(repository.ownerAndName) isn’t one of the Board’s repositories: tell the user.", true)
+        }
+        guard let settings = board.loaded(for: section)?.queueSettings, settings.gitHubRepository == repository else {
+            let problem = board.loaded(for: section)?.queueStartProblems.first ?? "Board Settings aren’t set up for it yet."
+            return answer("\(repository.ownerAndName)’s merge queue can’t start: \(problem) Tell the user.", true)
+        }
+        board.readOpenPullRequests(section: section.id) {
+            let reads = board.reads[section.id]
+            if let failure = reads?.errors[.openPullRequests] {
+                return answer("Nirux couldn’t read the open pull requests of \(repository.ownerAndName) (\(failure.message)): nothing was queued, "
+                    + "try again.", true)
+            }
+            let own = reads?.openPullRequests?.filter { $0.isFromConfiguredRepository && $0.headRefName == branch } ?? []
+            guard let number = (own.first { $0.baseRefName == settings.baseBranch } ?? own.first)?.number else {
+                return answer("Nirux finds no open pull request of \(branch) in \(repository.ownerAndName): open it, then call again.", true)
+            }
+            found(number, section, settings)
+        }
+    }
+
+    private func checkTaskAsk(
+        _ ask: MergeQueue.TaskAsk, board: ProjectBoardController, section: BoardSections.Section, settings: BoardConfig.QueueSettings,
+        answer: @escaping LeadAnswer
+    ) {
+        let controller = mergeQueue(projectID: board.projectID, repository: settings.gitHubRepository)
+        let pullRequest = "#\(ask.number)"
+        if controller.isRunning, controller.engine?.holds(ask.number) == true {
+            keep(ask, .queued, in: controller)
+            return answer("\(pullRequest) is already in the running merge queue. " + Self.taskQueueEnding, false)
+        }
+        // Whatever changed meanwhile, the pass that queues it reads it all again.
+        let isRead = readQueuePreflight(controller, board: board, section: section, settings: settings, numbers: [ask.number],
+                                        cadence: .train) { [self] reading, _ in
+            guard isTaskQueueing(ask.workspaceID) else { return answer("This task was closed: nothing was queued.", true) }
+            let isAllowed = tasksQueuePullRequests(controller)
+            let refusal = refusal(of: reading, in: controller)
+            // What a sheet only warns of is the user's to judge there.
+            let blocking = isAllowed ? refusal.flatMap { $0.number == nil ? nil : $0.reason }
+                : MergeQueue.confirmation(reading).excluded.first.map { "#\($0.number): \($0.reason)" }
+            if let blocking, reading.candidates.first?.isUnsettled(settings: settings) != true {
+                return answer("\(blocking) Nothing was queued: fix it, push, then call again. If only the user can settle it, tell them: "
+                    + "they can still queue \(pullRequest) on the Board.", true)
+            }
+            if isAllowed {
+                keep(ask, .due, in: controller)
+                answerDue(ask, refusal, in: controller, answer: answer)
+            } else {
+                proposeTaskAsk(ask, refusal, in: controller, answer: answer)
+            }
+        }
+        if !isRead { answer(Self.queuePreflightUnderWay, true) }
+    }
+
+    private static let taskQueueEnding = "End your turn now: the queue takes it only while you sit at your prompt. A line comes when it is "
+        + "merged, leaves its train or the queue stops: don’t wait for it."
+
+    private func keep(_ ask: MergeQueue.TaskAsk, _ stage: MergeQueue.TaskAsk.Stage, in controller: MergeQueueController) {
+        var ask = ask
+        ask.stage = stage
+        controller.ask(ask)
+        if mergeQueueSelectionBusy == nil { controller.listTaskAsks() }
+    }
+
+    private func answerDue(
+        _ ask: MergeQueue.TaskAsk, _ refusal: MergeQueue.ConfirmationReading.Refusal?, in controller: MergeQueueController, answer: LeadAnswer
+    ) {
+        let departure = MergeQueue.TaskAsk.departure(of: controller.taskAsks.filter { $0.stage == .due }) ?? ask.askedAt
+        let when = if controller.takesAdditions {
+            "rides the train after the one running"
+        } else if canStartTaskTrain(controller) {
+            "leaves in the next train, about " + Date(timeIntervalSince1970: departure).formatted(date: .omitted, time: .shortened)
+                + ", with what other tasks queue by then"
+        } else if !controller.nextList.isLeads {
+            "waits for the user, who is preparing this queue: it joins the train they start"
+        } else {
+            "waits until the queue’s last train is done or resumed"
+        }
+        let hold = refusal.map { " It can’t yet: \($0.reason) Nirux tries again by itself." } ?? ""
+        answer("#\(ask.number) \(when).\(hold) " + Self.taskQueueEnding, false)
+    }
+
+    private func proposeTaskAsk(
+        _ ask: MergeQueue.TaskAsk, _ refusal: MergeQueue.ConfirmationReading.Refusal?, in controller: MergeQueueController, answer: LeadAnswer
+    ) {
+        let isNew = !controller.taskAsks.contains { $0.number == ask.number }
+        keep(ask, .proposed, in: controller)
+        let repository = controller.queueRepository.ownerAndName
+        let isListed = controller.selection.contains(ask.number)
+        let place = isListed ? "is in the list of \(repository)’s merge queue on the Board"
+            : "waits for \(repository)’s merge queue, whose list is the user’s now: Nirux doesn’t change it"
+        let why = controller.client.allowsLeadStart
+            ? "“Allow tasks to queue their own pull request” is off in Space Settings › Lead" : "this build’s queue needs the user’s click"
+        let warning = refusal.flatMap { $0.number == nil ? nil : " The queue’s sheet will warn: \($0.reason)" } ?? ""
+        if isNew, let lead = leadMissionParent(inSpace: controller.projectID),
+           let title = workspaces.first(where: { $0.id == ask.workspaceID })?.title {
+            tellProposer(lead, "“\(MissionPromptText.quoted(title))” proposes its pull request #\(ask.number) for \(repository)’s merge queue. It "
+                + (isListed ? "is in the Board’s list" : "isn’t in the Board’s list, which is the user’s now")
+                + ": queue it with queue_merge, cadence train, together with what else is ready, or leave it to the user.")
+        }
+        answer("Proposed: #\(ask.number) \(place), and nothing merges until the user or the Lead starts the queue (\(why)).\(warning) Say so in "
+            + "your result. " + Self.taskQueueEnding, false)
+    }
+
+    // MARK: Rules
+
+    func isTaskQueueing(_ workspaceID: String) -> Bool {
+        workspaces.contains {
+            $0.id == workspaceID && !$0.isClosing && !$0.isInactive && $0.cloudTask == nil && !$0.startedOutsideNirux && Self.isTask($0)
+        }
+    }
+
+    /// Its own switch: what the user allowed the Lead says nothing of tasks.
+    private func tasksQueuePullRequests(_ controller: MergeQueueController) -> Bool {
+        controller.client.allowsLeadStart && hasTeam(inSpace: controller.projectID)
+            && SpaceDefaultsStore.defaults(forSpace: controller.projectID).tasksCanQueuePullRequests
+    }
+
+    /// As the Lead's queue_merge, code review always asked for: also once the
+    /// task's folder has left the branch.
+    private func refusal(
+        of given: MergeQueue.ConfirmationReading, in controller: MergeQueueController
+    ) -> MergeQueue.ConfirmationReading.Refusal? {
+        var reading = given
+        let tasks = controller.local.reviewTasks()
+        for index in reading.candidates.indices {
+            guard let branch = reading.candidates[index].pullRequest?.headRefName else { continue }
+            reading.candidates[index].missingReviews = MergeQueue.missingReviews(
+                branch: branch, tasks: tasks + [MergeQueue.ReviewTask(branch: branch, runs: [:])], required: BoardStages.Rules().requiredReviews
+            )
+        }
+        let confirmation = MergeQueue.confirmation(reading)
+        if let refusal = reading.unattendedRefusal(confirmation: confirmation, numbers: reading.candidates.map(\.number), cadence: .train) {
+            return refusal
+        }
+        guard controller.takesAdditions, let engine = controller.engine else { return nil }
+        return confirmation.entries.lazy.compactMap { entry in
+            engine.problem(adding: [entry]).map { MergeQueue.ConfirmationReading.Refusal(number: entry.number, reason: $0) }
+        }.first
+    }
+
+    // MARK: The next train
+
+    /// At each status refresh, in front or away.
+    func runTaskQueues(now: TimeInterval) {
+        guard mergeQueueSelectionBusy == nil else { return }
+        for controller in mergeQueues.values where !controller.taskAsks.isEmpty { runTaskQueue(controller, now: now) }
+    }
+
+    private func runTaskQueue(_ controller: MergeQueueController, now: TimeInterval) {
+        if !controller.isRunning { controller.settleTaskAsks() }
+        controller.dropTaskAsks { $0.stage != .queued && !isTaskQueueing($0.workspaceID) }
+        controller.listTaskAsks()
+        guard tasksQueuePullRequests(controller) else { return controller.proposeTaskAsks() }
+        let key = controller.key
+        let due = controller.taskAsks.filter { $0.stage == .due }
+        guard let departure = MergeQueue.TaskAsk.departure(of: due) else { return taskQueueHolds[key] = nil }
+        guard taskQueueHolds[key].map({ $0.until <= now }) ?? true,
+              controller.takesAdditions || (departure <= now && canStartTaskTrain(controller)),
+              let board = projectBoardLocation(projectID: key.projectID)?.board,
+              let section = board.sections.first(where: { board.repository(of: $0)?.gitHub == key.repository }),
+              let settings = board.loaded(for: section)?.queueSettings, settings.gitHubRepository == key.repository
+        else { return }
+        _ = readQueuePreflight(controller, board: board, section: section, settings: settings, numbers: due.map(\.number),
+                               cadence: .train) { [self] reading, problem in
+            taskQueueHolds[key] = (problem ?? queueTaskAsks(as: reading, in: controller)).map {
+                TaskQueueHold(until: Date().timeIntervalSince1970 + TaskQueueHold.retry, reason: $0)
+            }
+        }
+    }
+
+    /// The user's list, and a train left to resume, are theirs or the Lead's to go on with.
+    private func canStartTaskTrain(_ controller: MergeQueueController) -> Bool {
+        !controller.isRunning && !controller.runsElsewhere && !controller.isRepositoryBusy(controller.queueRepository)
+            && controller.nextList.isLeads && controller.resumableTrain == nil
+    }
+
+    /// One train for all that can ride: returns why some, or all, still wait.
+    private func queueTaskAsks(as given: MergeQueue.ConfirmationReading, in controller: MergeQueueController) -> String? {
+        guard tasksQueuePullRequests(controller), controller.takesAdditions || canStartTaskTrain(controller) else { return nil }
+        let due = Set(controller.taskAsks.filter { $0.stage == .due }.map(\.number))
+        var reading = given
+        reading.candidates.removeAll { !due.contains($0.number) }
+        var hold: String?
+        while !reading.candidates.isEmpty, let refusal = refusal(of: reading, in: controller) {
+            guard let index = reading.candidates.firstIndex(where: { $0.number == refusal.number }) else { return refusal.reason }
+            let candidate = reading.candidates.remove(at: index)
+            if candidate.isUnsettled(settings: reading.settings) {
+                hold = refusal.reason
+            } else {
+                controller.refuseTaskAsk(candidate.number)
+            }
+        }
+        let numbers = reading.candidates.map(\.number)
+        guard !numbers.isEmpty else { return hold }
+        let isAddition = controller.takesAdditions
+        if let refusal = isAddition ? controller.addUnattended(reading, numbers: numbers, by: .task)
+            : controller.startUnattended(reading, numbers: numbers, cadence: .train, by: .task) {
+            return refusal.message
+        }
+        dismissedMergeQueueNotices.remove(controller.key)
+        mergeQueueDidChange(projectID: controller.projectID)
+        if isAddition { forecastNextTrain(controller) }
+        return hold
+    }
+}

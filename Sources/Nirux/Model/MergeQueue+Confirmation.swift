@@ -33,6 +33,20 @@ extension MergeQueue {
             init(number: Int) {
                 self.number = number
             }
+
+            /// Something of it couldn't be read, or GitHub is still computing it: read again, it may join.
+            func isUnsettled(settings: BoardConfig.QueueSettings) -> Bool {
+                guard let pullRequest else { return true }
+                guard MergeQueue.exclusionReason(pullRequest, settings: settings) == nil else { return false }
+                return error != nil || details == nil || checks == nil || comparison == nil || local == nil || pullRequest.mergeable == "UNKNOWN"
+            }
+        }
+
+        /// Why nothing starts or joins without the user's confirmation.
+        struct Refusal: Equatable, Sendable {
+            /// The pull request it is about; nil: the queue as a whole.
+            var number: Int?
+            let reason: String
         }
 
         let settings: BoardConfig.QueueSettings
@@ -50,33 +64,49 @@ extension MergeQueue {
         func leadStartRefusal(
             confirmation: Confirmation, numbers: [Int], cadence: Cadence, allowWithoutLocalReview: Bool = false
         ) -> String? {
-            if isDryRun { return "Dry runs need your confirmation." }
-            if let exclusion = confirmation.excluded.first { return "#\(exclusion.number): \(exclusion.reason)" }
-            if let reason = confirmation.refusals.first ?? confirmation.warnings.first { return reason }
+            unattendedRefusal(confirmation: confirmation, numbers: numbers, cadence: cadence, allowWithoutLocalReview: allowWithoutLocalReview)?
+                .reason
+        }
+
+        func unattendedRefusal(
+            confirmation: Confirmation, numbers: [Int], cadence: Cadence, allowWithoutLocalReview: Bool = false
+        ) -> Refusal? {
+            if isDryRun { return Refusal(reason: "Dry runs need your confirmation.") }
+            if let exclusion = confirmation.excluded.first {
+                return Refusal(number: exclusion.number, reason: "#\(exclusion.number): \(exclusion.reason)")
+            }
+            if let reason = confirmation.refusals.first ?? confirmation.warnings.first { return Refusal(reason: reason) }
             guard rateLimit != nil, baseMergeQueue == false,
                   confirmation.entries.map(\.number) == numbers, candidates.map(\.number) == numbers else {
-                return "The queue preflight was incomplete."
+                return Refusal(reason: "The queue preflight was incomplete.")
             }
             if let workflow = settings.postMergeWorkflow {
                 guard let last = baseRuns?.first(where: \.isCompleted) else {
-                    return "No completed run of \(workflow) on \(settings.baseBranch) was found."
+                    return Refusal(reason: "No completed run of \(workflow) on \(settings.baseBranch) was found.")
                 }
                 guard GitHub.isSucceededRun(last.conclusion) else {
-                    return "The last completed run of \(workflow) on \(settings.baseBranch) didn’t succeed."
+                    return Refusal(reason: "The last completed run of \(workflow) on \(settings.baseBranch) didn’t succeed.")
                 }
             }
             for (item, candidate) in zip(confirmation.items, candidates) {
                 if let warning = item.warnings(in: cadence, withLocalReview: !allowWithoutLocalReview).first {
-                    return "#\(candidate.number): \(warning)"
+                    return Refusal(number: candidate.number, reason: "#\(candidate.number): \(warning)")
                 }
                 guard case .some(.some) = candidate.comparison else {
-                    return "GitHub couldn’t compare #\(candidate.number) with \(settings.baseBranch)."
+                    return Refusal(number: candidate.number, reason: "GitHub couldn’t compare #\(candidate.number) with \(settings.baseBranch).")
                 }
             }
-            if let reason = confirmation.refusal(for: cadence) { return reason }
+            if let reason = Confirmation.unavailability(of: cadence, settings: settings) { return Refusal(reason: reason) }
+            if let reason = confirmation.refusal(for: cadence) {
+                return Refusal(number: first { MergeQueue.trainCandidateRefusal(for: [$0], settings: settings) != nil }, reason: reason)
+            }
             if cadence == .expressDisjoint { return nil }
-            return MergeQueue.strictCandidateRefusal(for: candidates, settings: settings, cadence: cadence)
+            return MergeQueue.strictCandidateRefusal(for: candidates, settings: settings, cadence: cadence).map { reason in
+                Refusal(number: first { MergeQueue.strictCandidateRefusal(for: [$0], settings: settings, cadence: cadence) != nil }, reason: reason)
+            }
         }
+
+        private func first(where isRefused: (Candidate) -> Bool) -> Int? { candidates.first(where: isRefused)?.number }
     }
 
     /// The sheet's content: the pull requests that join, in order, those

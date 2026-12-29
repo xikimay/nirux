@@ -185,5 +185,9 @@ final class AgreementLogTests: XCTestCase {
         func click(_ word: Agreement.Word) -> Agreement.Note { Agreement.Note(queueAt: at, word, [.init(Self.lamp, head: "h1")]) }
         starts(text([click(.yes)]), "You agreed \(time) in the merge queue’s sheet")
         starts(text([click(.no)]), "You stopped the merge queue at \(time)")
+        let queued = Agreement.Intent(at: at, pullRequest: Self.lamp, heads: ["h1"], isRefused: false, isAskedByTask: true)
+        var log = Agreement.Log([.began(at: at - 20), .intent(queued)])
+        let line = log.judge([merge], at: at + 2).first?.text(agent: { _ in "the Lead" }, now: now)
+        XCTAssertEqual(line?.hasPrefix("No agreement found · queued by its task · merged "), true, line ?? "")
     }
 }

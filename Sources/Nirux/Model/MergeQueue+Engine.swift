@@ -65,7 +65,7 @@ extension MergeQueue {
 
         let settings: BoardConfig.QueueSettings
         let cadence: Cadence
-        let startedByLead: Bool
+        let startedBy: NextList.Author
         /// The Start's entries come first: those after were added while a train ran.
         let startCount: Int
         /// The branch of a Train cadence's first train: new for each Start.
@@ -87,7 +87,7 @@ extension MergeQueue {
         /// The batch after all of `groups`: pull requests confirmed while a
         /// train ran. A red train's halves ride before it, never with it.
         var nextBatch: [Int] = []
-        /// The Lead added pull requests while a train ran: the queue is its own too.
+        /// The Lead or a task added pull requests while a train ran: the Lead hears of its end.
         var addedByLead = false
         /// Why a train failed, by the tree it ran on: the same files fail the same way.
         var redTrees: [String: StopReason] = [:]
@@ -113,11 +113,11 @@ extension MergeQueue {
         private var outbox = Output()
 
         init(
-            settings: BoardConfig.QueueSettings, entries: [ConfirmedEntry], cadence: Cadence = .standard, startedByLead: Bool = false,
+            settings: BoardConfig.QueueSettings, entries: [ConfirmedEntry], cadence: Cadence = .standard, startedBy: NextList.Author = .user,
             trainBranch: String = "nirux-train/queue", triagesFlakes: Bool = false, waited: [Int] = []
         ) {
             self.waited = waited
-            self.startedByLead = startedByLead
+            self.startedBy = startedBy
             self.cadence = cadence
             firstTrainBranch = trainBranch
             self.triagesFlakes = triagesFlakes
@@ -167,7 +167,7 @@ extension MergeQueue {
             train.runnerReruns = 0
             train.resumes += 1
             waited = saved.waited ?? []
-            startedByLead = saved.startedByLead ?? false
+            startedBy = saved.starter ?? .user
             cadence = .train
             startCount = kept.filter { $0 < memory.startCount }.count
             firstTrainBranch = memory.firstTrainBranch
@@ -241,8 +241,8 @@ extension MergeQueue {
                 quitStop()
             case .resume:
                 resumeTrain(now: now)
-            case .add(let confirmed, let byLead):
-                add(confirmed, byLead: byLead)
+            case .add(let confirmed, let author):
+                add(confirmed, by: author)
             case .read(let id, let result):
                 guard let request, id == request.id, case .read(let reads, _) = request.action, let purpose else { break }
                 self.request = nil

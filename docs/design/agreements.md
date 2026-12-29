@@ -13,7 +13,7 @@ The states are modeled in `Specs/Agreements/`. Each `_Buggy` config there shows 
 `<state dir>/projects/<space id>/agreements.jsonl`: 0600, kept 90 days, 16 MB at most, deleted with the space. It never leaves the Mac.
 
 - **A note** for each message the user sends an agent: when, to which agent, and whether it is a yes, a no or something else. It is written before the Enter reaches the agent, which could merge at once. The words are kept only for a recognised yes or no.
-- **An intent** for each merge the queue is about to ask GitHub for, written before the call, and again if GitHub refuses it.
+- **An intent** for each merge the queue is about to ask GitHub for, written before the call, and again if GitHub refuses it. It says when the pull request's own task queued it.
 - **A verdict** for each merge, once.
 
 A message counts however it is sent: typed, pasted, clicked in Nirux, answered from the iPhone, a key that answers a dialog, the prompt a Claude is launched with in a shell, or sent from Remote Control. Those last two are noted once Nirux reads them in the conversation, a few seconds later. One Nirux types is not the user's: when it launched the agent, a first message within 30 seconds is taken for its own.
@@ -26,7 +26,7 @@ All of these:
 - it is a yes and nothing else ("ok go", "oui vas-y"). "Yes after the tests" is not one;
 - it answers a yes or no question of Claude's that asks to merge pull requests it names ("Shall I merge #12 and #13?"). Only wordings known to ask just that count: "Shall I merge #12 once CI is green?" is not one, nor anything in parentheses. Nirux reads the question the message ends on, with or without the setting that tells a question from a report: a condition on another line or in an earlier sentence isn't seen.
 
-Start in the merge queue's sheet, and Resume on the Board, are a yes to each pull request of the queue, and the user's Stop a no to those not merged yet. The Lead's are neither.
+Start in the merge queue's sheet, and Resume on the Board, are a yes to each pull request of the queue, and the user's Stop a no to those not merged yet. The Lead's are neither, nor is a pull request [queued by its own task](project-board.md#312-a-task-queues-its-own-pull-request), even where the user lets tasks do so: that is a setting, not a word on this merge. The list says "queued by its task" beside the verdict, which stays the same.
 
 A yes counts for the head on screen when the question was asked: the last one pushed from this Mac or read on GitHub by then. When Nirux learned of another one since, it can't tell which it was, and the yes counts as a message.
 

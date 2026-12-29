@@ -60,6 +60,12 @@ extension MergeQueue {
             default: return true
             }
         }
+
+        /// Merged, or out of its queue.
+        var isOver: Bool {
+            if case .stopped = self { return true }
+            return self == .done
+        }
     }
 
     struct Entry: Equatable, Codable, Sendable {
@@ -375,7 +381,7 @@ extension MergeQueue {
         /// A train that a stop left waiting for its checks goes on.
         case resume
         /// Pull requests confirmed while a train runs.
-        case add([ConfirmedEntry], byLead: Bool = false)
+        case add([ConfirmedEntry], by: NextList.Author = .user)
         case read(requestID: Int, Result<[Read: ReadResult], ReadFailure>)
         case mutated(requestID: Int, MutationResult)
     }

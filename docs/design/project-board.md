@@ -838,8 +838,8 @@ pull request.
   the sheet reads merged or closed leaves it at once: it may have no row left
   to remove it from.
 - **Whose list.** The list and whose it is are one value
-  (`MergeQueue.NextList`). It is the Lead's while the Lead put there every
-  pull request it holds: `queue_merge` then queues them again, or others in
+  (`MergeQueue.NextList`). It is the Lead's while the Lead, or tasks (section
+  3.12), put there every pull request it holds: `queue_merge` then queues them again, or others in
   their place, in any order. Adding one, taking one out, confirming another
   order, opening the sheet or stopping the queue makes all of it the user's,
   which `queue_merge` leaves alone without `replace`. A merge, a pull request
@@ -1183,6 +1183,54 @@ start for two moved files.
   every path in the comparison against that tip. At 300 files GitHub may
   truncate this second list. That limit, uncertain reads or workflow changes
   in either list (including a rename's old path) require Board confirmation.
+
+### 3.12 A task queues its own pull request
+
+Decided on 2026-12-29. `queue_pull_request`, listed to a task's agent
+(`TaskTools`), takes no argument: Nirux finds the open pull request of the
+branch the task's folder is on. Everything else is the queue's own: reads,
+refusals, sheet, trains.
+
+- **Ask, then train.** The tool reads the pull request as a Start's sheet does
+  and keeps an ask (`MergeQueue.TaskAsk`, on disk beside the queue's state).
+  One pass, `runTaskQueues` at each status refresh, starts a train or adds to
+  the one that runs, reading GitHub again first. So several tasks make one
+  train: an idle queue waits 10 minutes after the last ask, 30 after the first
+  at most. A train is one CI run and one nightly, an hour or so: ten minutes
+  cost less than a second one.
+- **Its own permission** (`tasksQueuePullRequests`, off). The user's yes to the
+  Lead was given to one agent they talk to; a task's agent is one of many. The
+  Lead's "without local code review" doesn't extend to tasks either. Without
+  the permission, and in a build that can't merge, the ask is `proposed`: it
+  waits in the Board's list for a Start of the user's or the Lead's, whose
+  sheet then preselects Train. Taken back, the permission turns the asks that
+  wait into proposals, one being read included.
+- **The code review is the branch's.** The sheet warns of a missing review only
+  while a task is on the branch; an ask needs it even once its folder left.
+- **Whose list** (section 3.8). Asks show in the next Start's list while it is
+  the Lead's or tasks', never in the user's. There they wait, and join the
+  train the user starts. A train to resume, a queue in another Nirux or another
+  space's on the repository make them wait too.
+- **What can't ride leaves alone.** A refusal of one pull request (a red check,
+  a conflict, no review) takes it out, tells its agent, and the train goes
+  without it. One GitHub is still computing or didn't answer for waits, and so
+  do all when the refusal is the queue's (a red nightly): the pass reads again
+  5 minutes later. `merge_queue_status` says what is held and why.
+- **One line to the agent** when it merges, leaves, or the queue stops by
+  itself; none for a stop by the user or the Lead. In Nirux's own words with
+  the kind of the stop: a reason's message can carry GitHub's text. After a
+  stop the ask is a proposal again: nothing restarts by itself. The Lead hears
+  of the end of a queue tasks started or joined as of its own.
+- **Who may.** The agent of an open task on this Mac, sub-tasks included: they
+  own a branch like any other, and the tool says to wait for the go of the
+  agent that started them. Not the Lead (`queue_merge`), a workspace a link
+  opened, an archived task, one on Nirux Cloud, nor in a space with its team
+  off. A subagent shares its agent's connection, so nothing tells them apart:
+  the tool's description alone says not to call it from one.
+- **Written down.** The journal says "Started for the tasks that asked", the
+  saved queue who started it (`startedBy`; `startedByLead` is still written
+  for an older Nirux), and the agreements log that a task queued the merge,
+  which is no yes of the user's.
 
 ## 4. Guardrails
 

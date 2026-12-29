@@ -108,12 +108,15 @@ public enum Agreement {
         /// The confirmed head, then the queue's own updates of it.
         public let heads: [String]
         public let isRefused: Bool
+        /// Its own task queued it, which is no word of the user's. Nil in a log from before tasks could.
+        public let isAskedByTask: Bool?
 
-        public init(at time: TimeInterval, pullRequest: PullRequest, heads: [String], isRefused: Bool) {
+        public init(at time: TimeInterval, pullRequest: PullRequest, heads: [String], isRefused: Bool, isAskedByTask: Bool = false) {
             at = time
             self.pullRequest = pullRequest
             self.heads = heads.map { $0.lowercased() }
             self.isRefused = isRefused
+            self.isAskedByTask = isAskedByTask
         }
 
         func isOf(_ merge: Merge) -> Bool { pullRequest == merge.pullRequest && heads.contains(merge.head) }
@@ -162,6 +165,8 @@ public enum Agreement {
         /// The last one after that answer, before the merge.
         public let later: Note?
         public let isByQueue: Bool
+        /// See `Intent`.
+        public let isAskedByTask: Bool?
     }
 
     /// One line of a space's log.
@@ -260,11 +265,12 @@ extension Agreement {
                 .filter { done.insert($0.pullRequest).inserted }
             return new.map { merge in
                 let (verdict, note) = verdict(on: merge)
-                let isByQueue = calls.contains { $0.made(merge) }
+                let call = calls.last { $0.made(merge) }
                 let later = notes.last { $0.isNear(merge.pullRequest) && $0.at < merge.mergedAt }.flatMap { last in
                     note.map { $0.at < last.at } == true ? last : nil
                 }
-                let line = Judged(at: now, merge: merge, verdict: verdict, note: note, later: later, isByQueue: isByQueue)
+                let line = Judged(at: now, merge: merge, verdict: verdict, note: note, later: later, isByQueue: call != nil,
+                                  isAskedByTask: call?.isAskedByTask)
                 judged.append(line)
                 return line
             }

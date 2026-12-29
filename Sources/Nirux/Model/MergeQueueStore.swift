@@ -10,6 +10,8 @@ extension MergeQueue {
         let stateDirectory: URL
         let journal: URL
         let state: URL
+        /// The pull requests tasks asked to queue (`TaskAsk`).
+        let taskAsks: URL
         /// Where the state was kept before a space had one queue per
         /// repository: read for its repository, never written.
         let legacyState: URL
@@ -26,6 +28,7 @@ extension MergeQueue {
             self.stateDirectory = stateDirectory
             journal = queueFolder.appendingPathComponent(dryRun ? "queue.dry-run.log" : "queue.log")
             state = queueFolder.appendingPathComponent(dryRun ? "queue-state.dry-run.json" : "queue-state.json")
+            taskAsks = queueFolder.appendingPathComponent(dryRun ? "task-asks.dry-run.json" : "task-asks.json")
             legacyState = folder.appendingPathComponent(dryRun ? "queue-state.dry-run.json" : "queue-state.json")
         }
     }
@@ -55,7 +58,10 @@ extension MergeQueue {
         var postMergeWorkflow: String?
         var cadence: Cadence?
         var effectiveCadence: Cadence { cadence ?? .standard }
+        var startedBy: NextList.Author?
+        /// All that a Nirux from before `startedBy` wrote, and reads.
         var startedByLead: Bool?
+        var starter: NextList.Author? { startedBy ?? startedByLead.map { $0 ? .lead : .user } }
         var dryRun: Bool
         var savedAt: Date
         var status: Status
@@ -81,7 +87,8 @@ extension MergeQueue {
         init(engine: Engine, leads: [Int]? = nil, dryRun: Bool, savedAt: Date) {
             self.leads = leads
             waited = engine.waited.isEmpty ? nil : engine.waited
-            startedByLead = engine.startedByLead
+            startedBy = engine.startedBy
+            startedByLead = engine.startedBy != .user
             cadence = engine.cadence
             repository = engine.settings.repository
             baseBranch = engine.settings.baseBranch

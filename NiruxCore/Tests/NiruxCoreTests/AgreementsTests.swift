@@ -160,6 +160,14 @@ struct AgreementsTests {
         #expect(verdict([.note(yes)], on: merge(lamp, head: "h2")) == .changed)
     }
 
+    @Test func aTaskThatQueuesItsPullRequestSaysNothingForTheUser() {
+        let intent = Agreement.Line.intent(.init(at: 190, pullRequest: lamp, heads: ["h1"], isRefused: false, isAskedByTask: true))
+        var log = Agreement.Log([.began(at: 1), intent])
+        let judged = log.judge([merge(lamp)], at: 900)
+        #expect(judged.map(\.verdict) == [.none])
+        #expect(judged.map(\.isAskedByTask) == [true])
+    }
+
     /// EndsAtTheCall
     @Test func aStopAfterACallGitHubRefusedIsSeen() {
         let yes = note("yes", at: 150, asked: [.init(lamp, head: "h1")])

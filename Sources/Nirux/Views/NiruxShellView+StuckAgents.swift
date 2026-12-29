@@ -121,6 +121,7 @@ extension NiruxShellView {
         refreshPullRequestsAway()
         refreshAskedRuns(now: now)
         sweepMergeWaits(now: now)
+        runTaskQueues(now: now)
         tellAskers(snapshot: snapshot)
     }
 
