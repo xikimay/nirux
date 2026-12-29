@@ -45,6 +45,7 @@ Only agents Nirux gives its tools to at launch can be in a squad: Claude Code an
 
 ## Left out
 
+- A quit while the setup script runs: the agents that wait for it come back as plain terminals, as a task's agent does.
 - An agent in two squads.
 - A squad whose agents work in different folders.
 - Squads on the iPhone and on Nirux Cloud: the row shows there as any task's.

@@ -127,8 +127,10 @@ extension NiruxShellView {
         sheet.onCreate = { [weak self, weak sheet] choice in
             self?.checkAgents(of: choice.seats, inSpace: space.id) { seats, selection in
                 guard let sheet, sheet.sheetParent != nil else { return }
+                // Changed while they were checked.
+                guard let now = sheet.choice, now.seats == choice.seats else { return sheet.createPressed() }
                 sheet.closeSheet()
-                self?.startSquad(choice, seats: seats, selection: selection, inSpace: space.id, askedBy: askedBy)
+                self?.startSquad(now, seats: seats, selection: selection, inSpace: space.id, askedBy: askedBy)
             } refused: { sheet?.refuse($0) }
         }
         window.beginSheet(sheet)
@@ -232,7 +234,7 @@ extension NiruxShellView {
 
     /// Now, waking who rests and asking again a Codex that refused.
     @discardableResult
-    private func carrySquadMail(in workspace: WorkspaceState) -> [String: RestingRecipient] {
+    func carrySquadMail(in workspace: WorkspaceState) -> [String: RestingRecipient] {
         for notice in pendingLeadNotices where notice.workspaceID == workspace.id { missionWaits.tries[notice.waitID] = nil }
         typeMissionMessages()
         let woken = (workspace.squad?.expecting ?? []).reduce(into: [String: RestingRecipient]()) { woken, agentUUID in

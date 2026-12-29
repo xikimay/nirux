@@ -174,7 +174,7 @@ extension NiruxShellView {
         let pending = (afterUncleanExit || workspaces.contains(where: \.isResident)) && store.ensureLoaded()
             ? deliveriesWaitingAfterRelaunch(store: store, liveSessions: liveSessions, now: now) : []
         let waiting = RelaunchResume.waitingAgents(pending).union(prFollowUpCenter.asks.map(\.agentUUID))
-            .union(workspaces.flatMap { $0.squad?.expecting ?? [] })
+            .union(workspaces.flatMap { $0.isInactive ? [] : $0.squad?.expecting ?? [] })
         let answered = RelaunchResume.waitingAgents(pending.filter { $0.event.kind == .response })
         var spaceResumes: [String: Bool] = [:]
         var continuing: [(column: ColumnState, notice: LeadNotice)] = []
