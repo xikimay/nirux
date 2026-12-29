@@ -279,6 +279,14 @@ final class NewTaskFlowTests: UIFlowTestCase {
             describe("Fix the labels", in: sheet)
             select(CodingAgent.codex.productName, in: sheet.agentPopup)
             select("High effort", in: sheet.effortPopup)
+            pickNoRepository(in: sheet, harness)
+            sheet.editBranchButton.performClick(nil)
+            harness.type("labels/v2", into: sheet.branchField)
+            sheet.optionsButton.performClick(nil)
+            XCTAssertEqual(sheet.summaryLabel.stringValue, "Codex · High effort · labels-v2 · new folder in ~/Nirux Tasks, no repository")
+            sheet.optionsButton.performClick(nil)
+            select("repo", in: sheet.repositoryPopup)
+            harness.waitUntil("the repository's info") { sheet.info?.target != nil }
             sheet.editBranchButton.performClick(nil)
             harness.type("fix/stale-labels", into: sheet.branchField)
 
@@ -307,7 +315,9 @@ final class NewTaskFlowTests: UIFlowTestCase {
             let space = try Self.anchoredSpace(harness)
             var sheet = try openSheet(harness)
             sheet.suggestionButtons[0].performClick(nil)
+            pickNoRepository(in: sheet, harness)
             sheet.cancelButton.performClick(nil)
+            shell.sideEffects.listOpenIssues = { _ in Data(#"[{"number":7,"title":"Login fails on Safari"}]"#.utf8) }
             sheet = try openSheet(harness)
             XCTAssertEqual(sheet.descriptionView.string, "")
             let typed = "Half an idea\nwith its detail"
@@ -327,6 +337,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
             sheet = try openSheet(harness)
             XCTAssertEqual(sheet.descriptionView.string, typed)
             XCTAssertEqual(sheet.descriptionView.selectedRange(), NSRange(location: (typed as NSString).length, length: 0))
+            harness.waitUntil("the suggestions, for once it is cleared") { sheet.suggestions.count == 2 }
             sheet.startButton.performClick(nil)
             harness.waitUntil("the task's workspace", timeout: .gitWork) { shell.workspaces.contains { $0.title == "Half an idea" } }
             sheet = try openSheet(harness)
@@ -377,6 +388,15 @@ final class NewTaskFlowTests: UIFlowTestCase {
             harness.waitUntil("the task's workspace", timeout: .gitWork) { shell.workspaces.contains { $0.title == "Other work" } }
             XCTAssertNil(shell.newTaskPanel)
             XCTAssertTrue(FileManager.default.fileExists(atPath: harness.root + "/repo.feat-other-work/.claude-handover.md"))
+
+            // Closed meanwhile, it comes back on the branch to rename.
+            let closed = try openSheet(harness)
+            describe("Again (branch \(harness.worktreeBranch))", in: closed)
+            closed.startButton.performClick(nil)
+            closed.cancelButton.performClick(nil)
+            harness.waitUntil("the error", timeout: .gitWork) { !closed.isStarting }
+            XCTAssertTrue(closed.showsOptions)
+            closed.cancelButton.performClick(nil)
         }
     }
 

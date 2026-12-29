@@ -163,6 +163,8 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     /// this project" for a repository, then what the shell read in it.
     private(set) var suggestions: [TaskSuggestion] = []
     private(set) var suggestionButtons: [NSButton] = []
+    /// What the last suggestion clicked filled in.
+    private var suggestedText: String?
     /// The user or a proposal picked the agent or its model: the destination
     /// space's default no longer replaces them.
     private var choseAgent = false
@@ -673,6 +675,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
 
     @objc func suggestionClicked(_ sender: NSButton) {
         guard let suggestion = suggestions[safe: sender.tag], !isStarting else { return }
+        suggestedText = suggestion.description
         fill(suggestion.description)
     }
 
@@ -692,7 +695,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
 
     /// The text to give back: none when blank, or a suggestion's untouched.
     private var draft: String? {
-        taskText.isEmpty || suggestions.contains { $0.description == taskText } ? nil : descriptionView.string
+        taskText.isEmpty || taskText == suggestedText ? nil : descriptionView.string
     }
 
     /// "Explain this project" as its chip fills it in, word for word: in a
@@ -712,6 +715,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
             return dismiss()
         case .failed(let error):
             message = error
+            showsOptions = true
         case .fetchFailed(let error):
             let branch = info?.target?.remoteBranchName ?? "origin’s branch"
             message = "Couldn’t fetch \(branch): \(error)\nStart again to start from \(branch) as last fetched."
@@ -963,7 +967,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
             // After the prefill that follows `show`: a description filled in
             // (a proposal, a plan line) or a sub-task never shows them.
             DispatchQueue.main.async { [weak self] in
-                guard let self, !read.isCancelled, descriptionView.string.isEmpty, subtaskParentID == nil else { return }
+                guard let self, !read.isCancelled, ["", keptDraft].contains(descriptionView.string), subtaskParentID == nil else { return }
                 onReadSuggestions?(repository, read)
             }
         }
@@ -1146,7 +1150,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         guard !isStarting, noTaskReason == nil, !taskText.isEmpty || (descriptionView.string.isEmpty && subtaskParentID == nil) else { return nil }
         let place: [String?]
         switch destination {
-        case .folder(let parent)?: place = [branchIsEdited ? branch : nil, folderPlaceText(parent)]
+        case .folder(let parent)?: place = [branchIsEdited ? NewTask.cleanedFolderName(branch) : nil, folderPlaceText(parent)]
         case .worktree(let target)?: place = ["\(branchIsEdited ? branch : "new branch") \(startText(target))"]
         case nil: place = ["reading the repository…"]
         }
