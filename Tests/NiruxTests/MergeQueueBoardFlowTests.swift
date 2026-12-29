@@ -598,6 +598,8 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             XCTAssertNil(shell.mergeQueueConfirmation)
             let again = try queueOwn("login", shell: shell)
             XCTAssertTrue(again.text.contains("already in the running merge queue"), again.text)
+            queue.ask(MergeQueue.TaskAsk(number: 12, workspaceID: queue.taskAsks[0].workspaceID, agentUUID: "resumed", askedAt: 0, stage: .queued))
+            XCTAssertEqual(queue.taskAsks.map(\.queuedBy), [.task, .task])
             let words = AgreementLog.shared.lines.load(spaceID: board.projectID).compactMap { line in
                 if case .note(let note) = line { note } else { nil }
             }
