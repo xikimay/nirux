@@ -140,7 +140,7 @@ final class SpaceSetupScriptTests: XCTestCase {
             return process
         }
         let go = stateDirectory.appendingPathComponent("go"), ran = stateDirectory.appendingPathComponent("ran").path.shellQuoted
-        for (name, end) in [("ends", "false"), ("is stopped", "kill -HUP $PPID")] {
+        for (name, end) in [("ends", "false"), ("closes", "kill -HUP $PPID"), ("quits", "kill -QUIT $PPID")] {
             let pending = stateDirectory.appendingPathComponent("it's \(name)"), script = stateDirectory.appendingPathComponent("\(name).sh")
             try "until [ -e \(go.path.shellQuoted) ]; do sleep 0.1; done\ntouch \(ran)\n\(end)\n".write(to: script, atomically: true, encoding: .utf8)
             try Data().write(to: pending)
