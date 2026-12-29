@@ -58,6 +58,20 @@ final class ClaudeCodeVersionTests: XCTestCase {
         XCTAssertEqual(ClaudeCodeVersion.installed(at: claude), ClaudeCodeVersion("2.1.283"))
     }
 
+    func testNativeInstallerAppBundle() throws {
+        func claude(_ version: String, inAppOf identifier: String) throws -> String {
+            let app = ".local/share/claude/versions/bundles/\(version)@2e91923ba1d1/claude.app/Contents"
+            let binary = try file(app + "/MacOS/claude")
+            let info = try PropertyListSerialization.data(
+                fromPropertyList: ["CFBundleIdentifier": identifier, "CFBundleShortVersionString": version], format: .xml, options: 0
+            )
+            try info.write(to: root.appendingPathComponent(app + "/Info.plist"))
+            return try link(".local/bin/claude-\(version)", to: link(".local/share/claude/versions/\(version)", to: binary))
+        }
+        XCTAssertEqual(ClaudeCodeVersion.installed(at: try claude("2.1.358", inAppOf: "com.anthropic.claude-code")), ClaudeCodeVersion("2.1.358"))
+        XCTAssertNil(ClaudeCodeVersion.installed(at: try claude("9.9.9", inAppOf: "com.example.wrapper")), "another app's")
+    }
+
     func testHomebrewCask() throws {
         let claude = try file("opt/homebrew/Caskroom/claude-code/2.1.120/claude")
         XCTAssertEqual(ClaudeCodeVersion.installed(at: claude), ClaudeCodeVersion("2.1.120"))

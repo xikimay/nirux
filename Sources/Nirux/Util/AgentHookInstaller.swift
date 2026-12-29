@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Installs Nirux's agent-status hooks into the agents' own config files:
 /// - Claude Code: `hooks` entries in ~/.claude/settings.json
@@ -52,6 +53,8 @@ enum AgentHookInstaller {
         shouldInstall(environment: environment, bundleURL: bundleURL)
             && Persistence.stateDirectoryOverride(in: environment) == nil
     }
+
+    private static let logger = Logger(subsystem: "com.xikimay.nirux", category: "hooks")
 
     private static func isEnabled(_ flag: String?) -> Bool {
         guard let flag else { return false }
@@ -157,6 +160,10 @@ enum AgentHookInstaller {
     ) {
         let command = claudeHookCommand(executablePath: executablePath)
         let events = claudeHookEvents(for: claudeVersion)
+        let leftOut = versionedClaudeHookEvents.map(\.event).filter { !events.contains($0) }
+        if !leftOut.isEmpty {
+            logger.notice("Claude Code \(claudeVersion?.description ?? "of unknown version", privacy: .public): no hook for \(leftOut, privacy: .public)")
+        }
 
         let url: URL
         var root: [String: Any] = [:]
