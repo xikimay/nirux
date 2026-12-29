@@ -38,6 +38,15 @@ enum AgyConversation {
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: copy.path)
     }
 
+    /// All of `file` as the server takes it, in one text, and its steps' digest; nil past `limit` bytes, compressed.
+    static func packed(_ file: URL, within limit: Int) throws -> (text: Data, digest: Data)? {
+        try staged { copy in
+            try snapshot(file, to: copy)
+            guard let gzip = try CloudSnapshot.runWithin(limit, "/usr/bin/gzip", ["-cn", copy.path], in: "/") else { return nil }
+            return (gzip.base64EncodedData(), try digest(of: copy) ?? Data())
+        }
+    }
+
     /// The conversation that holds all of `file`, whose steps come to `digest`, under an id of its own.
     static func copyAside(_ file: URL, digest: Data) throws -> String {
         let id = UUID(naming: digest).uuidString.lowercased()
@@ -84,17 +93,22 @@ enum AgyConversation {
     }
 
     private static func unpacked<T>(_ packed: Data, _ body: (URL) throws -> T) throws -> T {
+        try staged { file in
+            do {
+                try CloudSnapshot.run("/bin/sh", ["-c", #"exec /usr/bin/gunzip -c > "$0""#, file.path], in: "/", input: packed)
+            } catch {
+                // Why: `CloudSnapshot`'s own says the files here changed.
+                throw CloudTask.Failure(error.localizedDescription)
+            }
+            return try body(file)
+        }
+    }
+
+    private static func staged<T>(_ body: (URL) throws -> T) throws -> T {
         let stage = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: stage) }
-        let file = stage.appendingPathComponent("conversation.db")
-        do {
-            try CloudSnapshot.run("/bin/sh", ["-c", #"exec /usr/bin/gunzip -c > "$0""#, file.path], in: "/", input: packed)
-        } catch {
-            // Why: `CloudSnapshot`'s own says the files here changed.
-            throw CloudTask.Failure(error.localizedDescription)
-        }
-        return try body(file)
+        return try body(stage.appendingPathComponent("conversation.db"))
     }
 
     private static func opened(_ file: URL, _ body: (OpaquePointer) throws -> Void) throws {

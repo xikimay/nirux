@@ -41,8 +41,10 @@ final class CloudCopies {
             notices = [:]
         }
     }
-    /// Those that keep copies (`copiesV1`).
-    private var servers: Set<URL> = []
+    /// What the user answered there for each agent beside Claude, which that switch has named from the first.
+    var answers: [String: Bool] = [:]
+    /// The agents each server keeps copies of.
+    private var kept: [URL: [NiruxCloud.Agent]] = [:]
     /// The line whose copy is on its way: one at a time, each reads a whole repository.
     var leaving: (key: UUID, task: Task<Void, Never>)?
     var waits: [UUID: Wait] = [:]
@@ -50,25 +52,48 @@ final class CloudCopies {
     var told: Set<String> = []
     /// Lines whose session went on on a machine, their agent still to stop here.
     var departed: Set<UUID> = []
+    /// Lines whose Antigravity left its terminal: they retire once the server removed their copy. Why: retired, a session that went on
+    /// on a machine couldn't come back.
+    var ended: Set<UUID> = []
     /// When the server last said a line's session is still this Mac's.
     var heardHere: [UUID: TimeInterval] = [:]
-    /// Those whose Claude waits for the user's words at its prompt.
+    /// Those whose agent waits for the user's words at its prompt.
     var typed: Set<UUID> = []
     /// When the server is asked where a line's session is, after it refused a write.
     var asks: [UUID: Date] = [:]
     /// The requests to remove a line's copy, until the server's yes.
     var removals: [UUID: Removal] = [:]
 
-    func note(_ server: URL, keepsCopies: Bool) {
-        guard servers.contains(server) != keepsCopies else { return }
-        if keepsCopies { servers.insert(server) } else { servers.remove(server) }
+    /// What Settings › Nirux Cloud says of the switch for one server.
+    struct Setting: Equatable {
+        let isOn: Bool
+        /// The agents whose sessions leave copies, or would once it is on.
+        let covered: [NiruxCloud.Agent]
+        /// Those the server keeps too, but the yes didn't name: with no answer yet, and answered Not Now.
+        let unasked, declined: [NiruxCloud.Agent]
+    }
+
+    func note(_ server: URL, keepsCopiesOf agents: [NiruxCloud.Agent]) {
+        guard kept[server] ?? [] != agents else { return }
+        kept[server] = agents.isEmpty ? nil : agents
         NotificationCenter.default.post(name: .cloudCopiesAvailabilityDidChange, object: self)
     }
 
-    func leaves(on server: URL) -> Bool { server == self.server && servers.contains(server) }
+    /// Whether the user said yes to copies of `agent`'s sessions on `server`.
+    func allows(_ agent: NiruxCloud.Agent, on server: URL) -> Bool { server == self.server && (agent == .claude || answers[agent.rawValue] == true) }
+
+    func leaves(_ agent: NiruxCloud.Agent, on server: URL) -> Bool { allows(agent, on: server) && kept[server]?.contains(agent) == true }
 
     /// Nil: `server` isn't known to keep any, and nothing was turned on for it.
-    func setting(for server: URL) -> Bool? { server == self.server ? true : servers.contains(server) ? false : nil }
+    func setting(for server: URL) -> Setting? {
+        let agents = kept[server] ?? []
+        guard server == self.server else { return agents.isEmpty ? nil : .init(isOn: false, covered: agents, unasked: [], declined: []) }
+        let others = agents.filter { $0 != .claude }
+        return .init(
+            isOn: true, covered: [.claude, .codex, .agy].filter { allows($0, on: server) },
+            unasked: others.filter { answers[$0.rawValue] == nil }, declined: others.filter { answers[$0.rawValue] == false }
+        )
+    }
 
     /// Its session left the server's page.
     func forget(_ key: UUID) {
@@ -77,6 +102,7 @@ final class CloudCopies {
         notices[key] = nil
         asks[key] = nil
         departed.remove(key)
+        ended.remove(key)
         heardHere[key] = nil
         typed.remove(key)
     }
@@ -85,14 +111,44 @@ final class CloudCopies {
 // MARK: - Copies of sessions left on Nirux Cloud (docs/nirux-cloud.md)
 
 extension NiruxShellView {
-    /// Leaves a copy of `task`'s session where its Claude waits since `end`, once its journal says all there is to say.
-    func leaveCloudCopy(of task: WorkspaceState, column: ColumnState, waitingSince end: TimeInterval, client: NiruxCloudClient, now: Date) {
+    typealias CloudCopyWorker = (column: ColumnState, pty: PtySession, front: ForegroundProcess)
+
+    /// The turn's end of its agent (`worker`) that no copy of `task`'s session follows yet. Asks first whether one may leave, when no
+    /// yes named that agent.
+    func turnEndToCopy(of task: WorkspaceState, from worker: CloudCopyWorker, snapshot: ProcessSnapshot) -> TimeInterval? {
         let copies = cloudJournalCenter.copies
-        guard let journal = task.cloudJournal, journal.agent == .claude, journal.pendingPaste == nil, let taskID = journal.line.taskID,
+        guard let journal = task.cloudJournal, worker.front.interactiveAgent?.rawValue == journal.agent.rawValue else { return nil }
+        let isUnasked = copies.setting(for: journal.server)?.unasked.contains(journal.agent) == true
+        guard isUnasked || copies.leaves(journal.agent, on: journal.server) else { return nil }
+        guard let end = copiedTurnEnd(of: worker, snapshot: snapshot) else {
+            if !isUnasked { tellUncopiedTurn(of: task, journal.line.key, from: worker, snapshot: snapshot) }
+            return nil
+        }
+        if isUnasked { offerCopies(on: journal.server) }
+        return isUnasked || end == journal.copy.turn ? nil : end
+    }
+
+    /// Says why a turn of Codex that is over leaves no copy, when that is for its conversation.
+    private func tellUncopiedTurn(of task: WorkspaceState, _ key: UUID, from worker: CloudCopyWorker, snapshot: ProcessSnapshot) {
+        if worker.column.runsUnprovableCodex(snapshot: snapshot), worker.pty.programStatus(of: worker.front)?.state == .done {
+            tell("unnamed codex", of: key, in: task, "Nirux Cloud gets no copy of “\(task.title)”: its Codex was started without a message, so "
+                + "Nirux can’t tell which conversation it runs.")
+        }
+        // Why: Codex's screen says a turn is over a moment before its hook says in which conversation.
+        if worker.front.interactiveAgent == .codex, let thread = worker.column.provenCodexSessionID(of: worker.front),
+           let over = worker.pty.codexTurnOver(awayFrom: thread), sideEffects.wallNow().timeIntervalSince1970 - over > 10 {
+            tell("another codex", of: key, in: task, "Nirux Cloud has no copy of the last turn of “\(task.title)”: it was in another Codex "
+                + "conversation than the one this session started with.")
+        }
+    }
+
+    /// Leaves a copy of `task`'s session where its agent waits since `end`, once its journal says all there is to say.
+    func leaveCloudCopy(of task: WorkspaceState, from worker: CloudCopyWorker, waitingSince end: TimeInterval, client: NiruxCloudClient, now: Date) {
+        let copies = cloudJournalCenter.copies
+        guard let journal = task.cloudJournal, journal.pendingPaste == nil, let taskID = journal.line.taskID,
               let seen = journal.line.settled, let through = journal.line.runner?.given else { return }
         let key = journal.line.key
-        guard copies.leaving == nil, copies.removals[key]?.isAsking != true, copies.leaves(on: journal.server), end != journal.copy.turn,
-              copies.waits[key].map({ $0.turn != end || $0.until <= now }) ?? true
+        guard copies.leaving == nil, copies.removals[key]?.isAsking != true, copies.waits[key].map({ $0.turn != end || $0.until <= now }) ?? true
         else { return }
         let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "A session's copy on Nirux Cloud")
         copies.leaving = (key, Task { [weak self] in
@@ -112,8 +168,8 @@ extension NiruxShellView {
             guard !Task.isCancelled else { return }
             guard isUpToDate else { return self?.putOffCopy(of: key, at: end) ?? () }
             do {
-                guard let copy = try await self?.readCopy(of: task, column: column, journal: journal, through: through), !Task.isCancelled,
-                      self?.stillWaits(key, since: end) == true else { return }
+                guard let copy = try await self?.readCopy(of: task, from: worker, journal: journal, through: through), !Task.isCancelled,
+                      self?.stillWaits(key, since: end, untouchedSince: now) == true else { return }
                 task.cloudJournal?.copy.send(copy.left)
                 self?.saveState()
                 let receipt = try await client.leave(copy.sent, of: taskID)
@@ -124,24 +180,47 @@ extension NiruxShellView {
         })
     }
 
-    private func readCopy(of task: WorkspaceState, column: ColumnState, journal: CloudJournal, through: Int) async throws -> CloudCopy {
-        let conversation = try claudeConversation(of: task, agentUUID: column.agentUUID ?? "").get()
+    /// As `cloudTurnEnd`, and Antigravity's, which takes no answer from there.
+    private func copiedTurnEnd(of worker: CloudCopyWorker, snapshot: ProcessSnapshot) -> TimeInterval? {
+        guard worker.front.interactiveAgent == .agy else {
+            return cloudTurnEnd(of: worker.column, pty: worker.pty, foreground: worker.front, snapshot: snapshot)?.at
+        }
+        guard let turn = worker.pty.agyTurn, turn.process == worker.front.instance, turn.ended != nil,
+              !worker.pty.agyDialogWaits(of: worker.front.instance) else { return nil }
+        return turn.saidAt
+    }
+
+    private func readCopy(of task: WorkspaceState, from worker: CloudCopyWorker, journal: CloudJournal, through: Int) async throws -> CloudCopy {
         let (cwd, isFolder, home, limit) = (task.cwd, task.isFolderTask, sideEffects.homeDirectory(), sideEffects.cloudArchiveLimit)
+        let source: @Sendable () throws -> CloudCopy.Source
+        if let agent = CodingAgent(rawValue: journal.agent.rawValue), agent != .claude {
+            guard let session = conversation(of: worker.column, foreground: worker.front) else {
+                throw CloudTask.Failure("Nirux can’t tell which conversation its \(agent.name) runs.")
+            }
+            let environment = Self.conversationEnvironment(of: agent, in: task, worker: worker.column.agentUUID ?? "")
+            source = {
+                let transcript = try CloudConversation(agent: agent, cwd: cwd, home: home, environment: environment).file(of: session)
+                return .init(agent: agent, session: session, transcript: transcript, memory: nil, cwd: cwd, isFolder: isFolder)
+            }
+        } else {
+            let conversation = try claudeConversation(of: task, agentUUID: worker.column.agentUUID ?? "").get()
+            source = {
+                let memory = ProjectMemory.locate(folder: cwd, home: home, environment: ProcessInfo.processInfo.environment).directory
+                return .init(session: conversation.sessionID, transcript: conversation.transcript, memory: memory, cwd: cwd, isFolder: isFolder)
+            }
+        }
         return try await Self.detached {
-            let memory = ProjectMemory.locate(folder: cwd, home: home, environment: ProcessInfo.processInfo.environment).directory
-            return try CloudCopy(
-                of: .init(session: conversation.sessionID, transcript: conversation.transcript, memory: memory, cwd: cwd, isFolder: isFolder),
-                after: journal.copy.number, through: through, held: journal.copy.left?.held, limit: limit
-            )
+            try CloudCopy(of: source(), after: journal.copy.number, through: through, held: journal.copy.left?.held, limit: limit)
         }
     }
 
-    /// The space's sharing or the agent may have moved while the copy was read.
-    private func stillWaits(_ key: UUID, since end: TimeInterval) -> Bool {
+    /// The space's sharing or the agent may have moved while the copy was read, since `began`.
+    private func stillWaits(_ key: UUID, since end: TimeInterval, untouchedSince began: Date) -> Bool {
         let snapshot = readsProcesses()
         guard let task = cloudTask(holding: key), showsInCloud(task) == true,
               case .foreground(let column, let pty, let front)? = cloudAgent(in: task, snapshot: snapshot) else { return false }
-        return cloudTurnEnd(of: column, pty: pty, foreground: front, snapshot: snapshot)?.at == end
+        // Why: a prompt may be in the conversation before its agent says that it works.
+        return !pty.submitted(since: began.timeIntervalSince1970) && copiedTurnEnd(of: (column, pty, front), snapshot: snapshot) == end
     }
 
     private func settleCopy(_ copy: CloudCopy, _ receipt: NiruxCloud.CopyReceipt, of key: UUID, at end: TimeInterval) throws {
@@ -207,12 +286,12 @@ extension NiruxShellView {
         return copies.departed.contains(key)
     }
 
-    /// Whether the server may hold a copy of `journal`'s session that has to go: its switch is off, or the session left the server's page.
+    /// Whether the server may hold a copy of `journal`'s session that has to go: its switch is off, or the session leaves the server's page.
     /// A session that runs there keeps the copy it started from.
     func mustRemoveCopy(of journal: CloudJournal) -> Bool {
         guard journal.copy.oldest != nil, journal.line.taskID != nil else { return false }
-        return journal.retiredAt != nil
-            || cloudJournalCenter.copies.server != journal.server && !cloudJournalCenter.copies.departed.contains(journal.line.key)
+        return journal.retiredAt != nil || cloudJournalCenter.copies.ended.contains(journal.line.key)
+            || !cloudJournalCenter.copies.allows(journal.agent, on: journal.server) && !cloudJournalCenter.copies.departed.contains(journal.line.key)
             && cloudTask(holding: journal.line.key).map(cloudHolds) != true
     }
 
@@ -245,8 +324,11 @@ extension NiruxShellView {
                 isSettled = self?.settleRemoval(.taken(number: 0), of: key) ?? true
             } catch {
                 _ = self?.noteTurnedDown(error, sentWith: client.token, to: client.server)
+                Self.cloudJournalLogger.error("\(key.uuidString, privacy: .public): copy not removed: \(error.localizedDescription, privacy: .private)")
             }
-            let failures = last?.failures ?? 0, delay = (self?.cloudJournalCenter.retryDelay ?? 0) * pow(2, Double(min(failures, 7)))
+            // Why: the agent that took Antigravity's terminal gets no thread before that copy is gone.
+            let failures = last?.failures ?? 0, doublings = copies.ended.contains(key) ? 0 : min(failures, 7)
+            let delay = (self?.cloudJournalCenter.retryDelay ?? 0) * pow(2, Double(doublings))
             copies.removals[key] = isSettled ? nil : .init(next: Date().addingTimeInterval(delay), failures: failures + 1)
             self?.followCloudJournalsAway(soon: true)
         }

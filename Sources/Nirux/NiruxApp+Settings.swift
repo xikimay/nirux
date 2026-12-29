@@ -563,6 +563,7 @@ extension NiruxApp {
             writeStarts: { [weak self] in self?.writeCloudStarts($0) ?? false },
             readCopies: { [weak self] in NiruxShellView.currentCloudServer().flatMap { self?.shell?.cloudJournalCenter.copies.setting(for: $0) } },
             writeCopies: { [weak self] in self?.writeCloudCopies($0) ?? false },
+            includeInCopies: { [weak self] in self?.shell?.includeInCopies($0, $1) ?? false },
             countCopies: { [weak self] in self?.shell?.cloudCopies(on: $0) ?? (0, 0) },
             readLive: { [weak self] in self?.shell?.liveScreens.setting },
             writeLive: { [weak self] in self?.writeCloudLiveScreens($0) ?? false },
@@ -635,9 +636,14 @@ extension NiruxApp {
     }
 
     func writeCloudCopies(_ on: Bool) -> Bool {
-        let server = on ? NiruxShellView.currentCloudServer() : nil
-        guard Persistence.updateSettings(liveLayout: shell?.persistedState(), { $0.copiesLeftOn = server?.absoluteString }) else { return false }
-        shell?.cloudJournalCenter.copies.server = server
+        let server = on ? NiruxShellView.currentCloudServer() : nil, copies = shell?.cloudJournalCenter.copies
+        let named = server.flatMap { copies?.setting(for: $0)?.covered } ?? []
+        let answers = Dictionary(uniqueKeysWithValues: named.filter { $0 != .claude }.map { ($0.rawValue, true) })
+        guard Persistence.updateSettings(liveLayout: shell?.persistedState(), {
+            ($0.copiesLeftOn, $0.copiesAnswers) = (server?.absoluteString, answers)
+        }) else { return false }
+        copies?.server = server
+        copies?.answers = answers
         shell?.followCloudJournalsAway(soon: true)
         return true
     }

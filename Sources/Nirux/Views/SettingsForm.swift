@@ -10,7 +10,7 @@ enum SettingsForm {
     private static let insets = NSEdgeInsets(top: 20, left: 28, bottom: 24, right: 28)
     static let textWidth = paneWidth - insets.left - insets.right
     /// Hints under a checkbox start where its title does.
-    private static let checkboxTextIndent: CGFloat = 20
+    static let checkboxTextIndent: CGFloat = 20
 
     /// Sections stack with more room between them than between their rows.
     static func pane(_ sections: [[NSView]]) -> NSView {

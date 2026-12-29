@@ -167,6 +167,14 @@ final class CloudConversationTests: XCTestCase {
     }
 
     /// The server knows a session by its task, not by the id of its conversation here.
+    /// Its file holds only what was said since, and names the thread that has the rest.
+    func testAForkedThreadLeavesNoCopy() throws {
+        try install(rollout("Here"), codex)
+        let file = try codex.file(of: session)
+        try Data(rollout("Here").replacingOccurrences(of: #""id":"#, with: #""history_base":{"thread_id":"t","end_ordinal_exclusive":14},"id":"#).utf8).write(to: file)
+        XCTAssertThrowsError(try codex.file(of: session)) { XCTAssertTrue($0.localizedDescription.contains("is a fork"), $0.localizedDescription) }
+    }
+
     func testAThreadBackUnderAnotherIDGoesOnAsTheSameSession() throws {
         let folder = URL(fileURLWithPath: home + "/task")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -323,6 +331,26 @@ final class CloudConversationTests: XCTestCase {
         XCTAssertEqual(try steps(database.deletingLastPathComponent().appendingPathComponent(kept + ".db")), ["Here", "Since"])
     }
 
+    /// The program that runs it is left alone, and what it just wrote, still in the log beside its file, goes too.
+    func testAnAntigravityCopyIsWhatComesBack() throws {
+        try install(packed("Here"), agy)
+        try sqlite(database, "PRAGMA journal_mode=WAL")
+        let running = try sqliteWriting(database, "PRAGMA wal_autocheckpoint=0; INSERT INTO steps VALUES (1, 1, 'Just now');")
+        let (text, digest) = try XCTUnwrap(AgyConversation.packed(agy.file(of: session), within: 1 << 20))
+        let copy = theirs(String(decoding: text, as: UTF8.self))
+        XCTAssertEqual(try agy.held(copy), .init(session: session, bytes: text.count, digest: digest))
+        XCTAssertNil(try AgyConversation.packed(agy.file(of: session), within: 100), "too long")
+        XCTAssertTrue(running.isRunning)
+        running.terminate()
+        running.waitUntilExit()
+        try FileManager.default.removeItem(at: database.deletingLastPathComponent())
+        try install(copy.transcript, agy)
+        XCTAssertEqual(try steps(), ["Here", "Just now"])
+        XCTAssertThrowsError(try agy.file(of: UUID().uuidString)) {
+            XCTAssertEqual($0.localizedDescription, "Its Antigravity conversation isn’t in ~/.gemini/antigravity-cli/conversations.")
+        }
+    }
+
     // MARK: - Helpers
 
     private func rollout(_ words: String...) -> String { ConversationFiles.rollout(session, words) }
@@ -346,15 +374,20 @@ final class CloudConversationTests: XCTestCase {
         return try FileManager.default.subpathsOfDirectory(atPath: root.path).filter { $0.hasSuffix(".jsonl") }.sorted().map(root.appendingPathComponent)
     }
 
-    /// Another program in the middle of a write to `file`, until it is stopped.
-    private func sqliteWriting(_ file: URL) throws -> Process {
+    /// Another program that did `work` in `file` and keeps it open, until it is stopped: by default, in the middle of a write.
+    private func sqliteWriting(_ file: URL, _ work: String = "BEGIN IMMEDIATE;\nINSERT INTO steps VALUES (5, 1, 'Unfinished');") throws -> Process {
         let program = Process(), input = Pipe(), output = Pipe()
         (program.executableURL, program.arguments) = (URL(fileURLWithPath: "/usr/bin/sqlite3"), [file.path])
         (program.standardInput, program.standardOutput) = (input, output)
         try program.run()
         addTeardownBlock { program.terminate() }
-        try input.fileHandleForWriting.write(contentsOf: Data("BEGIN IMMEDIATE;\nINSERT INTO steps VALUES (5, 1, 'Unfinished');\n.print writing\n".utf8))
-        XCTAssertEqual(String(decoding: output.fileHandleForReading.availableData, as: UTF8.self), "writing\n")
+        try input.fileHandleForWriting.write(contentsOf: Data((work + "\n.print written\n").utf8))
+        var said = ""
+        while !said.hasSuffix("written\n") {
+            let more = output.fileHandleForReading.availableData
+            guard !more.isEmpty else { throw CloudTask.Failure("sqlite3 ended: \(said)") }
+            said += String(decoding: more, as: UTF8.self)
+        }
         return program
     }
 }
