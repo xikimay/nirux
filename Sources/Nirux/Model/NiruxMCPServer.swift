@@ -133,7 +133,9 @@ enum NiruxMCPServer {
     /// Every tool, pre-allowed for every Claude Nirux launches; the Lead's
     /// are listed to a Lead only, a task's (the same names) to the agent of
     /// any other Nirux workspace, and the app checks each call.
-    static let toolNames = localToolNames + [KeepFactTool.name] + LeadTools.names + PlanTools.names + ProductTools.names + ResidentTools.names + SquadTools.names
+    static let toolNames: [String] = [
+        localToolNames, [KeepFactTool.name], LeadTools.names, PlanTools.names, ProductTools.names, ResidentTools.names, SquadTools.names,
+    ].flatMap { $0 }
 
     /// Who runs the server, and where.
     struct Context: Sendable {
@@ -228,8 +230,10 @@ enum NiruxMCPServer {
         /// that start new work while its space's team is off.
         var appToolNames: [String] {
             if isLead { return [KeepFactTool.name] + LeadTools.names + PlanTools.leadNames + ProductTools.names + [SquadTools.createSquad] }
-            return isWorkspaceAgent
-                ? [KeepFactTool.name] + TaskTools.callableNames + PlanTools.taskNames + ProductTools.taskNames + ResidentTools.names + SquadTools.names : []
+            guard isWorkspaceAgent else { return [] }
+            return [
+                [KeepFactTool.name], TaskTools.callableNames, PlanTools.taskNames, ProductTools.taskNames, ResidentTools.names, SquadTools.names,
+            ].flatMap { $0 }
         }
 
         /// Their definitions, for `tools/list`.
