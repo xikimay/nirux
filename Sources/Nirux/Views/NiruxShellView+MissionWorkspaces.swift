@@ -564,7 +564,7 @@ extension NiruxShellView {
     /// Runs `notice` when `process`, an agent that says its state (Codex,
     /// Antigravity), started no turn `MissionWaitState.startWait` after
     /// `sentAt`, when Nirux handed it a message.
-    private func checkStarted(
+    func checkStarted(
         _ process: ProcessInstance, in pty: PtySession, since sentAt: TimeInterval, notice: @escaping @MainActor (NiruxShellView) -> Void
     ) {
         DispatchQueue.main.asyncAfter(deadline: .now() + missionWaits.startWait) { [weak self, weak pty] in

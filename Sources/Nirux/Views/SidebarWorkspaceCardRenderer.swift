@@ -15,6 +15,8 @@ struct SidebarWorkspaceCardRenderResult {
     /// Initially-clear backing view per column chip (keyed by column index)
     /// for the chip hover highlight.
     let columnHoverViews: [Int: NSView]
+    /// The same per agent's line that a click opens.
+    let agentHoverViews: [SidebarAgent.Place: NSView]
     /// The armed buttons, keyed like `SidebarHoverTarget`'s button keys.
     let approvalButtons: [String: SidebarBadgeView]
 }
@@ -74,6 +76,7 @@ final class SidebarWorkspaceCardRenderer {
     private var hover = SidebarRowHover()
     private var character: AgentCharacterView?
     private var columnHoverViews: [Int: NSView] = [:]
+    private var agentHoverViews: [SidebarAgent.Place: NSView] = [:]
     private var approvalButtons: [String: SidebarBadgeView] = [:]
 
     private var workspace: WorkspaceInfo { layout.workspace }
@@ -81,16 +84,19 @@ final class SidebarWorkspaceCardRenderer {
     private let onOpenPulls: (() -> Void)?
     /// The user checks a step of theirs, by its id.
     private let onCheckStep: ((String) -> Void)?
+    private let onOpenAgent: ((SidebarAgent.Place) -> Void)?
 
     init(
         workspace: WorkspaceInfo, sidebarWidth: CGFloat, yOffset: CGFloat, animates: Bool = true,
         turnEndedAt: CFTimeInterval? = nil, readyAt: CFTimeInterval? = nil, mergedAt: CFTimeInterval? = nil,
         arrival: SidebarView.CharacterArrival? = nil, agentMoment: SidebarView.AgentMoment? = nil,
         characterChange: SidebarView.CharacterChange? = nil, glassPlace: GlassPlace? = nil, now: CFTimeInterval = CACurrentMediaTime(),
-        date: Date = Date(), onOpenPulls: (() -> Void)? = nil, onCheckStep: ((String) -> Void)? = nil
+        date: Date = Date(), onOpenPulls: (() -> Void)? = nil, onCheckStep: ((String) -> Void)? = nil,
+        onOpenAgent: ((SidebarAgent.Place) -> Void)? = nil
     ) {
         self.onOpenPulls = onOpenPulls
         self.onCheckStep = onCheckStep
+        self.onOpenAgent = onOpenAgent
         self.date = date
         layout = SidebarCardLayout(workspace: workspace, sidebarWidth: sidebarWidth, now: date)
         self.yOffset = yOffset
@@ -150,6 +156,7 @@ final class SidebarWorkspaceCardRenderer {
             hover: hover,
             character: character,
             columnHoverViews: columnHoverViews,
+            agentHoverViews: agentHoverViews,
             approvalButtons: approvalButtons
         )
     }
@@ -571,8 +578,9 @@ final class SidebarWorkspaceCardRenderer {
         let (markState, color): (SidebarStepMark.State, NSColor) = switch agent.state {
         case .working: (.working, Theme.SidebarColor.textOnPane)
         case .needsYou: (.forUser, Theme.SidebarColor.waiting)
-        case .atRest: (.open, Theme.SidebarColor.textOnPane)
+        case .atRest, .ended: (.open, Theme.SidebarColor.textOnPane)
         }
+        if let place = agent.place { buildOpenLine(agent, place, top: top) }
         let mark = SidebarStepMark(state: markState)
         mark.frame = NSRect(x: layout.textX + Metrics.labelInset, y: top - (height + 10) / 2, width: 10, height: 10)
         append(mark)
@@ -592,6 +600,31 @@ final class SidebarWorkspaceCardRenderer {
         name.toolTip = [agent.name, agent.type].compactMap(\.self).joined(separator: "\n")
         name.setAccessibilityLabel("\(agent.name), \(agent.state.rawValue)")
         append(name)
+    }
+
+    /// Under a line that a click opens: its light while its agent is on screen, the pointer's outline, VoiceOver's button.
+    private func buildOpenLine(_ agent: SidebarAgent, _ place: SidebarAgent.Place, top: CGFloat) {
+        let height = SidebarPlanRowRenderer.stepHeight
+        let x = layout.textX + Metrics.labelInset - Theme.Space.xs
+        let frame = NSRect(x: x, y: top - height, width: layout.maxX + Theme.Space.xs - x, height: height)
+        func ground() -> SidebarBackgroundView {
+            let view = SidebarBackgroundView(frame: frame)
+            view.wantsLayer = true
+            view.layer?.cornerRadius = Theme.Radius.chip
+            append(view)
+            return view
+        }
+        if agent.isShown { ground().layer?.backgroundColor = Theme.Color.shownAgent.cgColor }
+        let hover = ground()
+        hover.layer?.borderWidth = 1
+        hover.layer?.borderColor = NSColor.clear.cgColor
+        agentHoverViews[place] = hover
+        let button = SidebarSectionToggleView(frame: frame)
+        button.setAccessibilityLabel("Show \(agent.name)")
+        button.setAccessibilityValue(agent.isShown ? "shown" : nil)
+        button.onPress = { [onOpenAgent] in onOpenAgent?(place) }
+        append(button)
+        hitAreas.append(SidebarHitArea(frame: frame, region: .agent(workspaceIndex: workspace.index, place)))
     }
 
     /// Whole for VoiceOver and the tooltip, cut or not.

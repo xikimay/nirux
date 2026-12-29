@@ -2426,8 +2426,8 @@ struct TrainGitHub {
     var refusesMerge = false
     /// The train's merge holds other files than its head.
     var landsOtherFiles = false
-    /// How the post-merge run of a train that landed ends.
-    var nightlyConclusion = "success"
+    /// How the post-merge run of a train that landed ends. Nil: it goes on.
+    var nightlyConclusion: String? = "success"
     /// Heads whose rerun of failed jobs passes; any other's ends so again.
     var rerunsGreen: Set<String> = []
     var rerunConclusion = "FAILURE"
@@ -2545,7 +2545,8 @@ struct TrainGitHub {
             world.commits[merged] = MergeQueue.CommitInfo(sha: merged, committerLogin: "web-flow", parents: [base] + [head].compactMap { $0 },
                                                           tree: landsOtherFiles ? "other" : tree(of: merged))
             world.merge(number, as: merged)
-            world.pushRuns[merged] = [MQ.run(77, head: merged, conclusion: nightlyConclusion)]
+            world.pushRuns[merged] = [MQ.run(77, head: merged, status: nightlyConclusion == nil ? "in_progress" : "completed",
+                                             conclusion: nightlyConclusion)]
             for (number, pushed) in pushesAfterLanding { world.pullRequests[number] = MQ.pullRequest(number, head: pushed) }
             guard marksMerged else { break }
             for (part, pullRequest) in world.pullRequests where pullRequest.isOpen && landed.contains(pullRequest.headOid) {

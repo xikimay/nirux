@@ -347,6 +347,7 @@ extension SidebarView {
         rowHovers.removeAll()
         characterViews.removeAll()
         columnHoverViews.removeAll()
+        agentHoverViews.removeAll()
         approvalButtonViews.removeAll()
         newTaskButton = nil
         planAddButton = nil
@@ -946,7 +947,7 @@ extension SidebarView {
                 now: now,
                 date: date,
                 onOpenPulls: { [weak self, id = workspace.id] in self?.openSessionPulls(id) },
-                onCheckStep: { [weak self] in self?.onCheckPlanLine?($0) }
+                onCheckStep: { [weak self] in self?.onCheckPlanLine?($0) }, onOpenAgent: { [weak self] in self?.onAgentClicked?($0) }
             ).render()
             result.views.forEach(addExpandedView)
         }
@@ -967,6 +968,7 @@ extension SidebarView {
             }
         }
         columnHoverViews[workspace.index] = result.columnHoverViews
+        agentHoverViews.merge(result.agentHoverViews) { _, new in new }
         approvalButtonViews.merge(result.approvalButtons) { _, new in new }
         // VoiceOver's press: a click on the button's region.
         for area in result.hitAreas {
@@ -1039,6 +1041,7 @@ extension SidebarWorkspaceCardRenderResult {
             hover: hover,
             character: character,
             columnHoverViews: columnHoverViews,
+            agentHoverViews: agentHoverViews,
             approvalButtons: approvalButtons
         )
     }

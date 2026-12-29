@@ -1,12 +1,14 @@
 import AppKit
 
-// MARK: - An agent that waits for its checks (ChecksAsk)
+// MARK: - An agent that waits for its checks, or for a run (ChecksAsk)
 
 extension NiruxShellView {
-    /// ci_status called with `wait` hands the wait over.
+    /// ci_status called with `wait` hands the wait over: it read the pull
+    /// request, or the run of a repository of the space.
     func noteChecksAsk(_ request: LeadChannel.Request, answer: LeadAnswer) {
         let arguments = request.argumentObject
-        guard let url = LeadTools.string(arguments, "url"), CIFailure.pullRequest(url: url) != nil,
+        let run = LeadTools.string(arguments, "run").flatMap(CIFailure.run(checkURL:))
+        guard let url = run?.url ?? LeadTools.string(arguments, "url"), run != nil || CIFailure.pullRequest(url: url) != nil,
               let head = GitHub.objectID(arguments["head"]), let caller = asker(request.workspaceID), !caller.startedOutsideNirux,
               let column = caller.columns.first(where: { $0.agentUUID == request.agentUUID })
         else { return answer("Nirux can't tell which agent asks, or about what.", true) }
@@ -16,17 +18,23 @@ extension NiruxShellView {
         else { return answer("Nirux can't write to this agent's prompt.", true) }
         // One just opened isn't read yet: its branch says whose it is.
         let branch = LeadTools.string(arguments, "branch")
-        guard reader(of: url) != nil || (branch != nil && caller.gitBranch == branch)
+        guard run != nil || reader(of: url) != nil || (branch != nil && caller.gitBranch == branch)
         else { return answer("No workspace of Nirux's is on that pull request.", true) }
         let ask = ChecksAsk(
             workspaceID: caller.id, agentUUID: request.agentUUID, sessionID: conversation(of: column, foreground: process),
             head: head, shownHead: GitHub.objectID(arguments["shownHead"]), askedAt: Date().timeIntervalSince1970
         )
-        prFollowUpCenter.updateEntry(url, space: caller.profileID, now: ask.askedAt, open: openPullRequests) { entry in
-            entry.asks = entry.asks.filter { $0.agentUUID != ask.agentUUID } + [ask]
+        func adding(_ asks: [ChecksAsk]) -> [ChecksAsk] { asks.filter { $0.agentUUID != ask.agentUUID } + [ask] }
+        if run != nil {
+            prFollowUpCenter.file.update { store in
+                store.prune(now: ask.askedAt, keeping: openPullRequests)
+                store.runs[url] = adding(store.runs[url] ?? [])
+            }
+        } else {
+            prFollowUpCenter.updateEntry(url, space: caller.profileID, now: ask.askedAt, open: openPullRequests) { $0.asks = adding($0.asks) }
         }
-        answer("Nirux writes one line at your prompt when these checks end, passed or failed. Go on with other work, or end your "
-            + "turn now, on a statement, not a question: don't wait for them awake."
+        answer("Nirux writes one line at your prompt when \(run == nil ? "these checks end" : "this run ends"), passed or failed. "
+            + "Go on with other work, or end your turn now, on a statement, not a question: don't wait awake."
             + (isOverBudget(caller) ? " Your task is past its space's week budget: the line waits until the user lets it go on." : ""), false)
     }
 
@@ -41,8 +49,10 @@ extension NiruxShellView {
             .max { ($0.pullRequestReadAt ?? 0) < ($1.pullRequestReadAt ?? 0) }
     }
 
-    private func line(for ask: ChecksAsk, readIn reader: WorkspaceState?) -> String? {
-        guard let reader, let pullRequest = reader.prInfo, let readAt = reader.pullRequestReadAt else { return nil }
+    /// What an agent that waits for `url` can be told by now.
+    private func line(for ask: ChecksAsk, of url: String) -> String? {
+        if CIFailure.run(checkURL: url) != nil { return prFollowUpCenter.runs[url]?.last.flatMap { ask.line($0.read, readAt: $0.at) } }
+        guard let reader = reader(of: url), let pullRequest = reader.prInfo, let readAt = reader.pullRequestReadAt else { return nil }
         return ask.line(pullRequest, readAt: readAt)
     }
 
@@ -58,27 +68,71 @@ extension NiruxShellView {
         }.map(\.id))
     }
 
-    /// Checks an agent asked about haven't ended yet, as far as a read says:
-    /// ended, they are read once more before it is told.
-    func awaitsAskedChecks(at now: TimeInterval) -> Bool {
-        prFollowUpCenter.file.value.pullRequests.contains { url, entry in
-            entry.asks.contains { awaitsChecks($0, of: url, at: now) }
+    /// Past the 3 hours, a run is read once more first: it may have ended
+    /// while the Mac slept or Nirux was closed.
+    private func isGivenUp(_ ask: ChecksAsk, of url: String, at now: TimeInterval) -> Bool {
+        guard ask.isLate(at: now), CIFailure.run(checkURL: url) != nil else { return ask.isLate(at: now) }
+        guard let run = prFollowUpCenter.runs[url], !run.isReading, ask.isLate(at: run.triedAt) else { return false }
+        return run.last.map { ask.isLate(at: $0.at) } == true || run.unansweredSince.map { now - $0 >= ChecksAsk.unreadLimit } == true
+    }
+
+    /// Reads the runs agents wait for, each at the pace of a pull request a
+    /// wait follows, however many agents wait for it; given up, at the pace
+    /// of any other: a line held may be told much later.
+    func refreshAskedRuns(now: TimeInterval = Date().timeIntervalSince1970) {
+        let center = prFollowUpCenter
+        let asked = center.file.value.runs
+        center.runs = center.runs.filter { asked[$0.key] != nil }
+        for (url, asks) in asked {
+            let known = center.runs[url]
+            let isOnScreen = asks.contains { $0.workspaceID == activeWorkspace?.id }
+            guard known?.isReading != true, let run = CIFailure.run(checkURL: url), PullRequestRefreshPolicy.isDue(
+                tier: isOnScreen ? .focused : .background, pullRequest: nil,
+                awaited: asks.contains { !isGivenUp($0, of: url, at: now) }, lastRefresh: known?.triedAt, now: now
+            ) else { continue }
+            center.runs[url] = PRFollowUpCenter.AskedRun(triedAt: now, isReading: true, last: known?.last, unansweredSince: known?.unansweredSince)
+            let fetch = fetchRun
+            Self.offMain({ fetch(run) }) { [weak self] read in
+                guard let self, center.runs[url] != nil else { return }
+                center.runs[url]?.isReading = false
+                // A longer gap between two reads is the Mac's sleep, not GitHub's silence.
+                let unanswered = known.flatMap { now - $0.triedAt < ChecksAsk.unreadLimit ? $0.unansweredSince : nil }
+                center.runs[url]?.unansweredSince = read == nil ? unanswered ?? now : nil
+                guard let read else { return }
+                center.runs[url]?.last = (read, now)
+                tellAskers()
+                if known?.last?.read != read { scheduleMetadataRefresh() }
+            }
         }
     }
 
-    private func awaitsChecks(_ ask: ChecksAsk, of url: String, at now: TimeInterval) -> Bool {
-        !ask.isLate(at: now) && line(for: ask, readIn: reader(of: url)) == nil
+    /// Checks or a run an agent asked about haven't ended yet, as far as a
+    /// read says: ended, they are read once more before it is told.
+    func awaitsAskedChecks(at now: TimeInterval) -> Bool {
+        prFollowUpCenter.file.value.asked.contains { url, asks in asks.contains { awaitsChecks($0, of: url, at: now) } }
     }
 
-    /// By agent in front in `workspace`, the number of the pull request
-    /// whose checks it waits for, until `awaitsAskedChecks` says they ended.
-    func awaitedChecks(in workspace: WorkspaceState, snapshot: ProcessSnapshot, now: TimeInterval) -> [String: Int] {
-        prFollowUpCenter.file.value.pullRequests.reduce(into: [:]) { awaited, asked in
-            for ask in asked.value.asks where ask.workspaceID == workspace.id && awaitsChecks(ask, of: asked.key, at: now) {
+    private func awaitsChecks(_ ask: ChecksAsk, of url: String, at now: TimeInterval) -> Bool {
+        !isGivenUp(ask, of: url, at: now) && line(for: ask, of: url) == nil
+    }
+
+    private func awaited(at url: String) -> ChecksAsk.Awaited? {
+        if let run = CIFailure.run(checkURL: url) {
+            let workflow = prFollowUpCenter.runs[url]?.last?.read.facts.workflowName ?? ""
+            return .run(id: run.id, workflow: BranchReview.visible(String(workflow.prefix(60))))
+        }
+        return CIFailure.pullRequest(url: url).map { .checks(pullRequest: $0.number) }
+    }
+
+    /// By agent in front in `workspace`, what it waits for, its pull
+    /// request's checks first, until `awaitsAskedChecks` says it ended.
+    func awaitedChecks(in workspace: WorkspaceState, snapshot: ProcessSnapshot, now: TimeInterval) -> [String: ChecksAsk.Awaited] {
+        prFollowUpCenter.file.value.asked.reduce(into: [:]) { awaited, asked in
+            for ask in asked.value where ask.workspaceID == workspace.id && awaitsChecks(ask, of: asked.key, at: now) {
                 guard let column = workspace.columns.first(where: { $0.agentUUID == ask.agentUUID }),
                       let process = column.pty?.foregroundProcess(snapshot: snapshot), process.interactiveAgent != nil,
                       isAsker(ask, process, in: column) else { continue }
-                awaited[ask.agentUUID] = CIFailure.pullRequest(url: asked.key)?.number
+                awaited[ask.agentUUID] = [awaited[ask.agentUUID], self.awaited(at: asked.key)].compactMap { $0 }.min()
             }
         }
     }
@@ -89,25 +143,28 @@ extension NiruxShellView {
         return conversation(of: column, foreground: process).map { $0 == sessionID } ?? process.arguments.contains(sessionID)
     }
 
-    /// Tells the agents that wait for checks how they ended: after each read,
-    /// at each turn end and heartbeat, away from Nirux too. A merge queue
-    /// drops a pull request whose agent works: held while one has it.
+    /// Tells the agents that wait for checks or a run how they ended: after
+    /// each read, at each turn end and heartbeat, away from Nirux too. A
+    /// merge queue drops a pull request whose agent works: held while one has
+    /// the asker's, or the one it asked about.
     func tellAskers(snapshot given: ProcessSnapshot? = nil) {
-        let asked = prFollowUpCenter.file.value.pullRequests.filter { !$0.value.asks.isEmpty }
+        let asked = prFollowUpCenter.file.value.asked
         guard !asked.isEmpty else { return }
         let snapshot = given ?? ProcessSnapshot()
         let now = Date().timeIntervalSince1970
-        for (url, entry) in asked {
+        for (url, asks) in asked {
             let reader = reader(of: url)
-            let isQueued = reader?.prInfo.map { $0.state == .open && mergeQueueHolds($0) } ?? false
-            for ask in entry.asks {
+            for ask in asks {
                 guard let asker = asker(ask.workspaceID), let column = asker.columns.first(where: { $0.agentUUID == ask.agentUUID }) else {
                     end(ask, of: url, now: now)
                     continue
                 }
-                let read = line(for: ask, readIn: reader)
-                let late = "Nirux hasn't seen the checks you waited for end: \(url). ci_status says where they stand."
-                guard let line = read ?? (ask.isLate(at: now) ? late : nil), !isQueued, !isOverBudget(asker),
+                let isQueued = [reader, asker].contains { $0?.prInfo.map { $0.state == .open && mergeQueueHolds($0) } == true }
+                let read = line(for: ask, of: url)
+                let late = CIFailure.run(checkURL: url) == nil
+                    ? "Nirux hasn't seen the checks you waited for end: \(url). ci_status says where they stand."
+                    : "Nirux hasn't seen the run you waited for end. ci_status with run \(url) says where it stands."
+                guard let line = read ?? (isGivenUp(ask, of: url, at: now) ? late : nil), !isQueued, !isOverBudget(asker),
                       let process = column.pty?.foregroundProcess(snapshot: snapshot) else { continue }
                 guard isAsker(ask, process, in: column) else {
                     if process.interactiveAgent != nil { end(ask, of: url, now: now) }
@@ -128,9 +185,10 @@ extension NiruxShellView {
 
     private func end(_ ask: ChecksAsk, of url: String, failure: String? = nil, now: TimeInterval) {
         prFollowUpCenter.file.update { store in
+            store.end(ask, of: url, now: now)
+            guard let failure, !failure.isEmpty else { return }
             store.update(url, now: now) { entry in
-                entry.asks.removeAll { $0 == ask }
-                if let failure, !failure.isEmpty, !entry.userFailures.contains(failure) { entry.userFailures.append(failure) }
+                if !entry.userFailures.contains(failure) { entry.userFailures.append(failure) }
             }
         }
     }

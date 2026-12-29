@@ -24,7 +24,7 @@ import Foundation
 @MainActor
 final class ProjectStore {
     /// The newest schema this build reads and writes.
-    static let schemaVersion = 2
+    nonisolated static let schemaVersion = 2
     private static let fileKeys: Set<String> = ["schemaVersion", "projects", "deletedIDs"]
     private static let projectKeys: Set<String> = ["id", "name", "colorHex", "anchors"]
 
@@ -317,7 +317,13 @@ final class ProjectStore {
         case ok(ProjectsFile, Data)
     }
 
-    static func read(_ url: URL) -> ReadResult {
+    /// The anchors of space `id`, for a process beside the app.
+    nonisolated static func anchors(ofSpace id: String, stateDirectory: URL) -> [SpaceAnchor] {
+        guard case .ok(let file, _) = read(stateDirectory.appendingPathComponent("projects.json")) else { return [] }
+        return file.projects.first { $0.id == id }?.anchors ?? []
+    }
+
+    nonisolated static func read(_ url: URL) -> ReadResult {
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else { return .missing }
         if isDirectory.boolValue { return .directory }
@@ -325,7 +331,7 @@ final class ProjectStore {
         return decode(data)
     }
 
-    private static func decode(_ data: Data) -> ReadResult {
+    private nonisolated static func decode(_ data: Data) -> ReadResult {
         if let file = try? JSONDecoder().decode(ProjectsFile.self, from: data) { return .ok(file, data) }
         if let version = (try? JSONDecoder().decode(SchemaVersionOnly.self, from: data))?.schemaVersion,
            version > schemaVersion {

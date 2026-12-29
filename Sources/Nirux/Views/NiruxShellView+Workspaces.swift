@@ -365,6 +365,8 @@ extension NiruxShellView {
     /// a visual no-op and the click would otherwise feel dead.
     func focusWorkspace(id: String, column columnIndex: Int? = nil, editorTakesKeyboard: Bool = true) {
         guard let index = workspaces.firstIndex(where: { $0.id == id }) else { return }
+        // Whoever names a column wants what its terminal says.
+        if let columnIndex { workspaces[index].columns[safe: columnIndex]?.leaveAgent() }
         switchToWorkspace(index, column: columnIndex, editorTakesKeyboard: editorTakesKeyboard)
         flashColumnBorder(workspaceIndex: index, columnIndex: columnIndex)
     }
@@ -377,7 +379,7 @@ extension NiruxShellView {
     func resolveAgentColumn(uuid: String) -> AgentHookCenter.Resolution? {
         for (wsIndex, workspace) in workspaces.enumerated() {
             guard let colIndex = workspace.columns.firstIndex(where: { $0.agentUUID == uuid }) else { continue }
-            let isUserFocused = NSApp.isActive && place == nil
+            let isUserFocused = NSApp.isActive && place == nil && workspace.columns[colIndex].agentView == nil
                 && colIndex == workspace.focusedIndex
                 && wsIndex == activeWSIndex
             return AgentHookCenter.Resolution(

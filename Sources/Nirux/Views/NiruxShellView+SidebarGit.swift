@@ -43,7 +43,9 @@ extension NiruxShellView {
             if isActive, isSidebarExpanded, userIsThere, workspace.last?.read() == true { readALast = true }
             let leadTerminal = workspace.leadTerminal
             let colInfos = workspace.columns.enumerated().map { colIndex, col in
-                let isUserFocused = place == nil && colIndex == workspace.focusedIndex && isActive
+                let isInFront = place == nil && colIndex == workspace.focusedIndex && isActive
+                // The view of one of its agents hides the terminal.
+                let isUserFocused = isInFront && col.agentView == nil
                 // Its question read on screen: its column in front, the
                 // user there. Next Waiting Task goes to it after the others.
                 if isUserFocused, col.pty?.agentHasUnseenQuestion == true, userIsThere { col.pty?.noteAgentQuestionSeen() }
@@ -63,7 +65,7 @@ extension NiruxShellView {
                     col.notifyAgentAttention(reason: reason)
                 }
                 var info = sidebarColumnInfo(
-                    col, at: colIndex, in: workspace, isUserFocused: isUserFocused, agentStatus: agentStatus, foregroundProcess: foregroundProcess,
+                    col, at: colIndex, in: workspace, isUserFocused: isInFront, agentStatus: agentStatus, foregroundProcess: foregroundProcess,
                     approvalHold: approvalHolds[ObjectIdentifier(col)], missionQuestion: missionQuestions[ObjectIdentifier(col)],
                     // The dialog the user is looking at needs no copy on
                     // its row: its one line, as for any dialog.
@@ -155,8 +157,7 @@ extension NiruxShellView {
         // The sidebar includes the wait on screen. Only ⌘J and its inbox skip it.
         let requested = Self.requestedAgents(in: waitingQueue(snapshot: snapshot, now: now), onScreen: nil)
         let requests = waitingRequests(requested, approvalHolds: approvalHolds, foregroundProcesses: foregroundProcesses)
-        let onScreen = activeWorkspace.flatMap { $0.columns[safe: $0.focusedIndex] }?.id
-        requestsState.requests = requests.filter { $0.columnID != onScreen }
+        requestsState.requests = requests.filter { $0.columnID != columnOnScreen?.id }
         sidebar.header.show(requests)
         sidebar.update(profiles: profileInfos, workspaces: infos)
         updateCommandBar(task: infos.first { $0.index == activeWSIndex }, waitingCount: requestsState.requests.count)
@@ -236,7 +237,7 @@ extension NiruxShellView {
             dialog: showsDialog ? dialog?.dialog : nil,
             waitingMessages: waitingMessages,
             id: col.id,
-            agents: activity.flatMap { col.pty?.sidebarAgents(foreground: agentProcess, main: $0) } ?? []
+            agents: activity.map { sidebarAgents(of: col, in: workspace, foreground: agentProcess, main: $0) } ?? []
         )
     }
 
@@ -744,6 +745,7 @@ extension NiruxShellView {
             if let workspace {
                 self?.journalAgyTurnEnd(in: workspace)
                 self?.settleHanded(in: workspace)
+                self?.endAgyWakes(in: workspace)
             }
             DispatchQueue.main.async { [weak self, weak workspace] in
                 self?.typeMissionMessages()

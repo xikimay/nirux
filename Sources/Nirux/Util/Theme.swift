@@ -39,6 +39,8 @@ enum Theme {
         static let waitingGlass = SidebarColor.waiting.withAlphaComponent(0.13)
         /// The open row's light over that amber: its words stay readable.
         static let selectionGlassOnAmber = NSColor.white.withAlphaComponent(0.06)
+        /// The agent on screen, in the open row's list. More light would cost its words their contrast.
+        static let shownAgent = NSColor.black.withAlphaComponent(0.24)
         /// An invented desktop, under the Appearance pane's miniatures.
         static let previewDesktop = [NSColor(hex: 0x3A5F8F), NSColor(hex: 0xC27A4E)]
         static let line = NSColor.white.withAlphaComponent(0.07)
@@ -152,9 +154,14 @@ enum Theme {
         static var label: NSFont { NSFont.systemFont(ofSize: 10, weight: .semibold) }
         static let labelKern: CGFloat = 0.6
         static var mono: NSFont { NSFont.monospacedSystemFont(ofSize: 11, weight: .regular) }
+        /// The tool a call names, before what it works on.
+        static var monoEmphasized: NSFont { NSFont.monospacedSystemFont(ofSize: 11, weight: .semibold) }
         /// Short codes in a chip or a badge: a file's git letter, a command
         /// to copy.
         static var monoBadge: NSFont { NSFont.monospacedSystemFont(ofSize: 10, weight: .semibold) }
+        /// What an agent wrote, read at length.
+        static var prose: NSFont { NSFont.systemFont(ofSize: 13) }
+        static var proseEmphasized: NSFont { NSFont.systemFont(ofSize: 13, weight: .semibold) }
         /// Commands to approve, raw context.
         static var code: NSFont { NSFont.monospacedSystemFont(ofSize: 12, weight: .regular) }
         /// A code read on one screen to check it on another: a device's

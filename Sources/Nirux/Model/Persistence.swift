@@ -1140,7 +1140,8 @@ struct PersistedColumn: Codable {
     /// Exact Claude session formerly attached to this column. Older state
     /// files omit it and restore through Claude's interactive session picker.
     var claudeSessionID: String?
-    /// The Antigravity conversation this column's `agy` ran, from its hooks.
+    /// The Antigravity conversation this column's `agy` ran, from its hooks,
+    /// or its last one, for a terminal back at its shell.
     var agySessionID: String?
     var grokSessionID: String?
     /// The column's Claude session was never prompted (a fresh start or

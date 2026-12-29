@@ -21,10 +21,12 @@ struct AgentWakeTests {
     @Test func aSavedWakeKeepsItsCLIAndOlderWakesBelongToClaude() throws {
         let old = Data(#"{"at":100,"reason":"check cedar","byUser":false}"#.utf8)
         #expect(try JSONDecoder().decode(AgentWake.self, from: old).cli == .claude)
-        let look = AgentWake(at: now, reason: "check cedar", agentUUID: "worker", cli: .codex, every: .hour)
-        let saved = try JSONDecoder().decode(AgentWake.self, from: JSONEncoder().encode(look))
-        #expect(saved.cli == .codex)
-        #expect(saved.again(after: now, timeZone: paris)?.cli == .codex)
+        for cli in [AgentWake.CLI.codex, .agy] {
+            let look = AgentWake(at: now, reason: "check cedar", agentUUID: "worker", cli: cli, every: .hour)
+            let saved = try JSONDecoder().decode(AgentWake.self, from: JSONEncoder().encode(look))
+            #expect(saved.cli == cli)
+            #expect(saved.again(after: now, timeZone: paris)?.cli == cli)
+        }
     }
 
     @Test func aWakeIsReadInLocalTimeOrWithItsOffset() throws {

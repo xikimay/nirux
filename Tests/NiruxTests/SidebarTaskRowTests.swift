@@ -253,7 +253,7 @@ final class SidebarTaskRowTests: XCTestCase {
     func testAnAgentThatWaitsForItsChecksIsNotDone() {
         func waiting(_ info: WorkspaceInfo) -> WorkspaceInfo {
             var info = info
-            info.awaitedChecks = 39
+            info.awaitedChecks = .checks(pullRequest: 39)
             info.turnStatusLine = "fix pushed"
             return info
         }
@@ -271,8 +271,13 @@ final class SidebarTaskRowTests: XCTestCase {
         let cancelled = pullRequest(ci: "FAILURE", conclusion: "CANCELLED")
         XCTAssertEqual(status(waiting(workspace([finished], pr: cancelled))), "Waits for its checks · #39", "it may run again")
         var elsewhere = waiting(workspace([finished], pr: cancelled))
-        elsewhere.awaitedChecks = 40
+        elsewhere.awaitedChecks = .checks(pullRequest: 40)
         XCTAssertEqual(status(elsewhere), "Checks failed · #39", "no agent hears of it")
+        var run = waiting(workspace([finished], pr: pullRequest(ci: "SUCCESS")))
+        run.awaitedChecks = .run(id: 7, workflow: "Flake gate")
+        XCTAssertEqual(status(run), "Waits for Flake gate")
+        run.awaitedChecks = .run(id: 7, workflow: "")
+        XCTAssertEqual(status(run), "Waits for run 7", "not read yet")
         var held = waiting(workspace([finished]))
         held.wake = SidebarWake(state: .held(.dailyCap), line: "Held")
         XCTAssertEqual(status(held), "Held", "the user's to let go")

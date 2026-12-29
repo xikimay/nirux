@@ -21,6 +21,8 @@ Both act only on GitHub Actions runs of the pull request's own repository.
 
 The agents Nirux starts can read this themselves with the `ci_status` tool: where the pull request's checks stand (failed, cancelled, running, queued with no runner yet, passed) and, once a failed GitHub Actions run of its repository is over, the failing tests and errors its log names, or why a job ran no step. With `wait`, an agent whose checks are still pending doesn't stay awake for them: it ends its turn, and Nirux types one line into its prompt when they end, passed or failed. Claude Code, Codex and Antigravity can be told so; elsewhere the call itself waits, for up to nine minutes. `ci_status` only reads, through the same `gh`, and asks no model.
 
+An agent can ask the same of any GitHub Actions run, a nightly or a workflow it started: `ci_status` with `run`, the run's url or its id. `gh` reads with your account, so Nirux opens only the runs of repositories that a folder of the agent's space has as a remote. A run that GitHub cancelled, or found no runner for, is told 3 minutes after it ended: when it runs again before that, Nirux waits for the new attempt. While a merge queue has the agent's pull request, the line waits for the queue.
+
 Adding a label can start a separate Actions run that skips every job. When that run would hide a check on the same commit, `ci_status` shows both run IDs and keeps waiting if the check is still running. A skip in a run that did work still replaces the earlier result.
 
 ### Failures that look flaky

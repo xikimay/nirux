@@ -19,7 +19,7 @@ extension NiruxShellView {
         }
         guard !caller.startedOutsideNirux else { return refuse("This workspace was opened by a link from outside Nirux: its agents ask no one.") }
         guard let askingCLI = cli
-        else { return refuse("Nirux carries questions between Claude Code and Codex agents.") }
+        else { return refuse("Nirux carries questions between Claude Code, Codex and Antigravity agents.") }
         if isTalkTurn(of: caller, agentUUID: agentUUID) {
             return refuse("This turn began with another agent's question, or with what came of one of yours: such a turn asks no one, "
                 + "so questions never chain. A later turn, one the user, a wake or a look starts, may ask.")
@@ -123,6 +123,9 @@ extension NiruxShellView {
                 return answer("Only the Codex thread that received the question can answer it. Nothing was sent.", true)
             }
         }
+        if cli == .agy, let received = asker.asking?.deliveredThreadID, let thread, !AgentWake.CallerThread.session(thread).matches(received) {
+            return answer("Only the Antigravity conversation that received the question can answer it. Nothing was sent.", true)
+        }
         switch AgentQuestion.fields(arguments["fields"], required: true) {
         case .failure(let refusal):
             answer(refusal.message + " Nothing was sent.", true)
@@ -225,7 +228,8 @@ extension NiruxShellView {
         asker.asking = nil
         if asker.isResident, !asker.isClosing {
             asker.message = .talk(.outcome(question, outcome), at: now, agentUUID: question.agentUUID, cli: question.askingCLI ?? .claude)
-            if question.askingCLI == .codex { asker.message?.callerThread = question.askingThreadID.map(AgentWake.CallerThread.session) ?? .unknown }
+            let thread = question.askingThreadID.map(AgentWake.CallerThread.session)
+            if question.askingCLI == .codex || thread != nil { asker.message?.callerThread = thread ?? .unknown }
         }
         saveState()
         updateSidebar()
@@ -307,7 +311,7 @@ extension NiruxShellView {
         }
         if let other = otherAgentCLI(of: answerer, snapshot: ProcessSnapshot()) {
             return showToast("Nothing went: “\(Self.bannerName(of: answerer))” runs \(other.productName) now, and Nirux carries questions "
-                + "between Claude Code and Codex agents.", tone: .error)
+                + "between Claude Code, Codex and Antigravity agents.", tone: .error)
         }
         let now = Date().timeIntervalSince1970
         asker.mayAsk.insert(answerer.id)
@@ -324,7 +328,14 @@ extension NiruxShellView {
         let column = wakeTerminals(of: task, snapshot: snapshot).first ?? taskWorker(task, snapshot: snapshot)
         question.recipientUUID = column?.agentUUID
         question.recipientCLI = column?.runningOrDeferredAgent(snapshot: snapshot)?.wakeCLI
-            ?? column?.agentUUID.flatMap { previousSession(of: task, agentUUID: $0)?.agent.wakeCLI } ?? .claude
+            ?? column.flatMap { lastCLI(of: $0, in: task) } ?? .claude
+    }
+
+    /// The ledger holds no Antigravity conversation: its terminal's last turn tells.
+    func lastCLI(of column: ColumnState, in task: WorkspaceState) -> AgentWake.CLI? {
+        let record = column.agentUUID.flatMap { previousSession(of: task, agentUUID: $0) }
+        if let agyAt = column.lastAgyAt, agyAt > record?.lastActivityAt ?? 0 { return .agy }
+        return record?.agent.wakeCLI
     }
 
     /// Consent can arrive after the recipient exits or changes CLI.

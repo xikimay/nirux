@@ -97,7 +97,7 @@ extension NiruxShellView {
         if let move = cloudMoves[task.id] {
             let waited = now.timeIntervalSince(move.since)
             let clock = waited >= 10 ? " · " + Self.clock(waited) : ""
-            let headline = move.sendingTo != nil ? "Going online" : "Coming back"
+            let headline = move.sendingTo == nil ? "Coming back" : task.cloudTask == nil ? "Not sent yet" : "Going online"
             let place = (move.sendingTo ?? task.cloudTask?.server).map(CloudSettingsPane.name) ?? ""
             return SidebarCloudLine(mark: .working, place: place, headline: headline, detail: move.step + clock)
         }
@@ -237,7 +237,7 @@ extension NiruxShellView {
     /// server; a repository too large for it may go through origin instead,
     /// only once the user chose that apart.
     func sendOnline(_ task: WorkspaceState) {
-        guard cloudMoves[task.id] == nil else { return showToast("This task is already on its way.") }
+        guard cloudMoves[task.id] == nil else { return showToast("Send Online is already under way for this task.") }
         let client: NiruxCloudClient
         do {
             guard let server = Self.currentCloudServer(), let found = try cloudClient(for: server) else {
@@ -262,7 +262,7 @@ extension NiruxShellView {
                 updateSidebar()
             }
             do {
-                let known = Set(try await client.handoffTasks().map(\.id))
+                try await checkCloudThread(of: task, in: client.handoffTasks(), client: client)
                 step(task, "packing its code and conversation")
                 let packed = try await Self.detached {
                     try Self.pack(cwd: cwd, isFolder: isFolder, title: title, worker: worker, memory: memory, limit: limit)
@@ -279,11 +279,18 @@ extension NiruxShellView {
                     else { return }
                     route = .hiddenBranch(origin: origin, branch: branch)
                 }
-                guard case .success(let current) = cloudWorker(task), current.column === worker.column, current.foreground == worker.foreground
-                else { return showToast("The task’s Claude moved on meanwhile. Nothing was sent.", tone: .error) }
+                // Why: while the question is up, no heartbeat reads the thread.
+                let there = try await client.handoffTasks()
+                try await checkCloudThread(of: task, in: there, client: client)
+                switch cloudWorker(task) {
+                case .failure(let refusal): return showToast("Nothing was sent. \(refusal.errorDescription ?? "")", tone: .error)
+                case .success(let current):
+                    guard current.column === worker.column, current.foreground == worker.foreground
+                    else { return showToast("The task’s Claude moved on meanwhile. Nothing was sent.", tone: .error) }
+                }
                 let taken = packed.taken
                 var online = CloudTask(id: nil, server: client.server, sessionID: worker.sessionID, branch: route.branch,
-                                       taken: taken, workerID: worker.uuid, phase: .local, priorTaskIDs: known, repositoryURL: route.origin)
+                                       taken: taken, workerID: worker.uuid, phase: .local, priorTaskIDs: Set(there.map(\.id)), repositoryURL: route.origin)
                 try record(online, for: task)
                 step(task, "stopping Claude here")
                 guard await restartWorker(worker, of: task, running: Self.onlineNotice(client.server)) else {
@@ -344,6 +351,25 @@ extension NiruxShellView {
             } catch {
                 showToast("Couldn’t send the task online: \(NiruxCloud.diagnosis(of: error, server: client.server))", tone: .error)
             }
+        }
+    }
+
+    /// Throws while `task`'s thread, among `tasks` of the server, has its session on a machine or a phone's words for Claude: online, it would miss them.
+    private func checkCloudThread(of task: WorkspaceState, in tasks: [NiruxCloud.TaskSummary], client: NiruxCloudClient) async throws {
+        guard let journal = task.cloudJournal, journal.server == client.server,
+              let there = tasks.first(where: { $0.id == journal.line.taskID }) else { return }
+        guard there.owner == .mac, there.wanted == .mac else {
+            hearDeparture(of: journal.line.key)
+            throw CloudTask.Failure("Its session goes on on Nirux Cloud already.")
+        }
+        let entries = try await client.wholeJournal(there.id)
+        guard var journal = cloudJournal(journal.line.key) else { return }
+        journal.apply(.read(entries))
+        updateCloudJournal(journal)
+        // Why: after a launch, the line has no runner until Claude's next turn.
+        let runner = journal.line.runner ?? .resuming(entries, at: NiruxCloud.openWaits(entries).map { .init(name: $0) }).runner
+        guard runner.toGive.isEmpty, !NiruxCloud.holdsDirectMessage(entries) else {
+            throw CloudTask.Failure("A message from Nirux Cloud waits for Claude.")
         }
     }
 
@@ -594,30 +620,44 @@ extension NiruxShellView {
     /// reading of its journal and still leaves open. A task found online at
     /// launch is first read to its end: what came before is no news.
     private func readNews(of id: String, on server: URL, client: NiruxCloudClient) async {
+        guard !cloudNewsTelling.contains(id) else { return }
         let last = cloudJournalRead[id]
         guard let read = try? await client.wholeJournal(id, after: last?.seq ?? 0) else { return }
         let next = (last ?? NiruxCloud.Reading(seq: 0)).next(read)
-        cloudJournalRead[id] = next.reading
-        guard last != nil, !next.news.isEmpty else { return }
-        Task { for news in next.news { await tell(news, of: id, on: server) } }
+        guard last != nil, !next.news.isEmpty else {
+            cloudJournalRead[id] = next.reading
+            return
+        }
+        cloudNewsTelling.insert(id)
+        Task {
+            defer { cloudNewsTelling.remove(id) }
+            // Why: should the server keep the task, the next reading finds the wait again.
+            for news in next.news { guard await tell(news, of: id, on: server) else { return } }
+            cloudJournalRead[id] = next.reading
+            // Why: no reading was made meanwhile.
+            cloudLivePending = true
+            refreshIfCloudChanged()
+        }
     }
 
     /// A banner, as for a task here, naming the task and nothing its agent
     /// said; none while Nirux is in front. With "Alert only when Claude asks
     /// something", Sonnet reads the turn's last message first, as here.
-    private func tell(_ news: NiruxCloud.News, of id: String, on server: URL) async {
-        guard !NSApp.isActive else { return }
+    /// False once the task is coming back: no banner either.
+    private func tell(_ news: NiruxCloud.News, of id: String, on server: URL) async -> Bool {
+        guard !NSApp.isActive else { return true }
         let reason: AgentAttentionReason? = switch news {
         case .asksPermission: .permission(tool: nil, summary: nil)
         case .turnEnded(let message): await turnEndReason(message)
         }
-        guard let reason, let task = workspaces.first(where: {
-            $0.cloudTask?.id == id && $0.cloudTask?.server == server && $0.cloudTask?.returning == false
-        }) else { return }
+        guard let reason, let task = workspaces.first(where: { $0.cloudTask?.id == id && $0.cloudTask?.server == server }) else { return true }
+        // Why: a return a quit cut stays marked, while the agent may go on there.
+        guard task.cloudTask?.returning == false || cloudMoves[task.id] == nil else { return false }
         NiruxNotifier.shared.postAgentAttention(
             workspaceID: task.id, workspaceTitle: task.title, columnIndex: nil,
             processName: "\(task.cloudTask?.agent.rawValue ?? "") on \(CloudSettingsPane.name(server))", reason: reason
         )
+        return true
     }
 
     /// Nil when Sonnet reads no question in the turn's last message. A turn

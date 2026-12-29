@@ -344,7 +344,7 @@ enum NiruxMCPServer {
             case MemorySearchTool.name: MemorySearchTool.call(arguments, context: context)
             case FlagKnowledgeTool.name: FlagKnowledgeTool.call(arguments, context: context)
             case CIStatusTool.name: CIStatusTool.call(arguments, context: context)
-            default: callAppTool(name, arguments: arguments, context: context, callerThreadID: (params["_meta"] as? [String: Any])?["threadId"] as? String)
+            default: callAppTool(name, arguments: arguments, context: context, callerThreadID: callerThread(of: name, in: params["_meta"]))
             }
             return response(id: id, result: [
                 "content": [["type": "text", "text": result.text]],
@@ -353,6 +353,13 @@ enum NiruxMCPServer {
         default:
             return response(id: id, error: (-32601, "Method not found: \(method)"))
         }
+    }
+
+    /// Codex's thread, or the Antigravity conversation the user sees: a
+    /// subagent's call (its own `conversation_id`) belongs to that one.
+    private static func callerThread(of tool: String, in meta: Any?) -> String? {
+        let meta = meta as? [String: Any]
+        return (meta?["threadId"] ?? (ResidentTools.names.contains(tool) ? meta?["antigravity.google/root_conversation_id"] : nil)) as? String
     }
 
     /// A Lead's or a task's tool: checked here, then sent to the running
