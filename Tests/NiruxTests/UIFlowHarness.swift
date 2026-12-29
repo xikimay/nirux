@@ -140,14 +140,19 @@ final class UIFlowHarness {
         }
     }
 
-    /// Children still running: a killed shell nobody reaped is left as a
-    /// zombie, which `proc_pidinfo` no longer describes.
-    private static func liveChildProcessCount() -> Int {
+    /// Every child, running or ended and not reaped yet.
+    static func childProcesses() -> Set<pid_t> {
         var pids = [pid_t](repeating: 0, count: 1024)
         let count = proc_listchildpids(getpid(), &pids, Int32(pids.count * MemoryLayout<pid_t>.size))
-        return pids.prefix(Int(max(count, 0))).filter { pid in
+        return Set(pids.prefix(Int(max(count, 0)))).subtracting([0])
+    }
+
+    /// Children still running: `proc_pidinfo` no longer describes one that
+    /// waits to be reaped.
+    private static func liveChildProcessCount() -> Int {
+        childProcesses().filter { pid in
             var info = proc_bsdinfo()
-            return pid > 0 && proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, Int32(MemoryLayout<proc_bsdinfo>.size)) > 0
+            return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, Int32(MemoryLayout<proc_bsdinfo>.size)) > 0
         }.count
     }
 
