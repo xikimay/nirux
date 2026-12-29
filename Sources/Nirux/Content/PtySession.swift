@@ -339,6 +339,9 @@ final class PtySession: @unchecked Sendable {
     /// When Codex last reported `thread`'s turn complete.
     func codexTurnEnd(of thread: String) -> TimeInterval? { state.machine.codexTurnEnds[thread] }
 
+    /// See `AgentStatusMachine.codexTurnOver(awayFrom:)`.
+    func codexTurnOver(awayFrom thread: String) -> TimeInterval? { state.machine.codexTurnOver(awayFrom: thread) }
+
     /// When the last prompt Claude Code didn't mark as a poll event went into
     /// its agent: the user's, or a Mission message (2.1.328 sends no mark,
     /// so every prompt). Nil before one.
@@ -1120,8 +1123,11 @@ final class PtySession: @unchecked Sendable {
 
     /// Whether what was pasted at `time` is still at the prompt of `process`.
     func keepsPaste(since time: TimeInterval, of process: ProcessInstance, snapshot: ProcessSnapshot) -> Bool {
-        snapshot.contains(process) && state.machine.lastSubmitAt <= time
+        snapshot.contains(process) && !submitted(since: time)
     }
+
+    /// Whether a prompt may have left with an Enter after `time`.
+    func submitted(since time: TimeInterval) -> Bool { state.machine.lastSubmitAt > time }
 
     /// Codex read the prompt sent with the Enter of `time`.
     func noteCodexRead(enteredAt time: TimeInterval) { state.machine.noteCodexRead(enteredAt: time) }

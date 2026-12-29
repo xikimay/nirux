@@ -1843,6 +1843,14 @@ struct AgentStatusMachine {
         }
     }
 
+    /// Since when Codex's last turn is done, if it was another thread's than `thread`: after `/new`, or a `/side`.
+    func codexTurnOver(awayFrom thread: String) -> TimeInterval? {
+        // Why: stopped with Esc, a turn of `thread` ends idle and unreported, and the hidden title's end may follow its start.
+        guard let began = codexWorked?.at, let said = codexStatus, said.status.state == .done, codexTurnEnds[thread] ?? 0 < began,
+              codexTurnEnds.values.contains(where: { $0 > began }) else { return nil }
+        return said.at
+    }
+
     /// Its thread shows the prompt sent with the Enter of `time`: what was typed before went with it.
     mutating func noteCodexRead(enteredAt time: TimeInterval) {
         boxEmptiedAt = max(boxEmptiedAt ?? 0, time)

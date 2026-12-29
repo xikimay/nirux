@@ -272,5 +272,9 @@ struct NiruxCloudStartTests {
         #expect(current.macStartsV1 == true && current.agyThreadsV1 == true && current.machinesV1 == true)
         let older = try await capabilities(#"{"version":7}"#)
         #expect(older.macStartsV1 == nil && older.agyThreadsV1 == nil && older.machinesV1 == nil)
+        #expect(older.copiedAgents == [])
+        #expect(try await capabilities(#"{"version":7,"copiesV1":true}"#).copiedAgents == [.claude])
+        #expect(try await capabilities(#"{"version":7,"copiesV1":true,"codexCopiesV1":true,"agyCopiesV1":true}"#).copiedAgents == [.claude, .codex, .agy])
+        #expect(try await capabilities(#"{"version":7,"agyCopiesV1":true}"#).copiedAgents == [])
     }
 }

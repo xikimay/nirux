@@ -19,11 +19,13 @@ struct CloudCopy: Equatable, Sendable {
         init(session: String, transcript: Data) { self.init(session: session, bytes: transcript.count, digest: Data(SHA256.hash(data: transcript))) }
     }
 
-    /// Where a Claude session keeps what a copy takes.
+    /// Where a session keeps what a copy takes.
     struct Source: Sendable {
+        var agent = CodingAgent.claude
         let session: String
         let transcript: URL
-        let memory: URL
+        /// Claude's notes; the other agents keep none a copy takes.
+        let memory: URL?
         let cwd: String
         /// A task without a repository.
         let isFolder: Bool
@@ -51,9 +53,11 @@ struct CloudCopy: Equatable, Sendable {
     let nested: [String]
 
     init(of source: Source, after: Int, through: Int, held: Held?, limit: Int = NiruxCloud.maxArchiveLength) throws {
-        let (from, rest, digest) = try Self.lines(of: source.transcript, past: held?.session == source.session ? held : nil)
         let most = limit / 4 * 3
-        guard let gzip = try CloudSnapshot.runWithin(most, "/usr/bin/gzip", ["-cn"], in: "/", input: rest) else {
+        // Why: Antigravity rewrites its file, so each copy takes all of it.
+        guard let (from, rest, digest) = try source.agent == .agy ? AgyConversation.packed(source.transcript, within: most).map({ (0, $0.text, $0.digest) })
+            : Self.lines(of: source.transcript, past: held?.session == source.session ? held : nil),
+            let gzip = try CloudSnapshot.runWithin(most, "/usr/bin/gzip", ["-cn"], in: "/", input: rest) else {
             throw CloudSnapshot.Failure("The conversation is too long to send: Nirux Cloud takes \(CloudSnapshot.size(most)) at most, compressed.")
         }
         let code: NiruxCloud.SessionCopy.Code
@@ -74,7 +78,7 @@ struct CloudCopy: Equatable, Sendable {
             nested = read.nested
             taken = .init(commit: nil, head: read.head, content: read.tree, localBranch: "refs/heads/" + read.branch)
         }
-        let notes = CloudTask.notes(in: source.memory)
+        let notes = source.memory.map(CloudTask.notes) ?? [:]
         sent = NiruxCloud.SessionCopy(
             after: after, through: through, session: .init(id: source.session, transcript: .init(from: from, gzip: gzip), memory: notes), code: code
         )

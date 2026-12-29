@@ -107,7 +107,7 @@ extension NiruxShellView {
     func layOutFloatingCards(_ frames: ChromeFrames? = nil) {
         let viewport = frames?.viewport ?? viewportRestFrame
         var bottom = max(frames?.indicator.maxY ?? columnIndicator.frame.maxY, viewport.minY) + Theme.Space.sm
-        for card in [whatsNewCard, turnReadingOfferCard, teamOffer?.card].compactMap({ $0 }) {
+        for card in [whatsNewCard, turnReadingOfferCard, teamOffer?.card, copiesOffer?.card].compactMap({ $0 }) {
             card.setFrameOrigin(NSPoint(x: (viewport.maxX - card.frame.width - Theme.Space.lg).rounded(), y: bottom.rounded()))
             card.isHidden = card.frame.height * 2 > viewport.height || bottom + card.frame.height > viewport.maxY
             if !card.isHidden { bottom += card.frame.height + Theme.Space.sm }

@@ -153,29 +153,33 @@ Nirux must be open and the Mac awake: Nirux asks the server every 10 seconds, in
 
 On the Mac, open **Settings › Nirux Cloud** and turn on **Leave a copy of each session on the server**. It is off by default and shows once you share a space with a server advertising `copiesV1`. It belongs to the server set there: another server needs its own approval. The copies are for going on with a session while this Mac is closed, from an iPhone (below).
 
-At each turn’s end, each Claude session of the spaces you share leaves:
+The text under the switch names the agents it covers: Claude, and Codex and Antigravity on a server advertising `codexCopiesV1` and `agyCopiesV1`. Turning it on says yes to those it names. If you turned it on when it named Claude only, no Codex or Antigravity session leaves a copy until you say so: Nirux asks once, at the first turn’s end that would leave one, and Settings shows the same choice until you answer. **Not Now** keeps the copies to Claude. To include the others later, turn the switch off, then on.
 
-- Its whole conversation, as Claude Code keeps it: your prompts, Claude’s answers, the commands it ran with their output, and the files it read, secrets included. After the first copy, only the new lines go.
-- The text files of the project’s memory folder.
+At each turn’s end, each session it covers, in the spaces you share, leaves:
+
+- Its whole conversation, as its CLI keeps it: your prompts, the agent’s answers, the commands it ran with their output, and the files it read, secrets included. After the first copy, only the new lines go, except Antigravity’s, which go whole each time. What Antigravity keeps beside the conversation (plans, pictures) stays on the Mac.
+- For Claude, the text files of the project’s memory folder.
 - Its code. From a repository: origin’s address, the branch, the commits origin lacks, and the files changed or added since, committed or not. From a task without a repository: its files.
 
 Files git ignores stay on the Mac, `.env` and build folders for example, unless they were committed. The files of a repository inside the code stay too. A submodule goes as the commit it is at, for the server to fetch. Nirux tells you when a copy lacks files that way. The server can read the copy: it is not end-to-end encrypted. Each copy replaces the code of the last one.
 
-Nothing leaves while Claude works. If you send a prompt while Nirux reads the copy, that copy is dropped and the next turn’s end leaves another. If the network or the server fails, Nirux tries again until the copy goes or the next turn starts. Any other failure gets one more try, then Nirux says why, once per space and reason. It can’t leave one without an origin remote, during a merge or a rebase, with a new file kept in Git LFS that isn’t on origin yet, or past 24 MB compressed for the code or for the conversation.
+Nothing leaves while the agent works. If you send a prompt while Nirux reads the copy, that copy is dropped and the next turn’s end leaves another. If the network or the server fails, Nirux tries again until the copy goes or the next turn starts. Any other failure gets one more try, then Nirux says why, once per space and reason. It can’t leave one without an origin remote, during a merge or a rebase, with a new file kept in Git LFS that isn’t on origin yet, or past 24 MB compressed for the code or for the conversation. A Codex started without a message leaves none either: Nirux can’t tell which conversation it runs, and says so once per space. Nor does a Codex conversation forked from another: its file leaves out what was said before the fork. The copies are of the conversation the session started with: after `/new` in Codex, the turns of the other one leave none, and Nirux says so.
 
 When you turn the switch off, close a session or stop sharing its space, a copy on its way stops, and Nirux asks the server to remove the one it holds: the conversation, the notes and the code. It asks until the server says yes, also after a relaunch. Until then, **Settings › Nirux Cloud** says how many copies are left to remove. A session that a machine went on with keeps the copy it started from. If you connect to another server, Nirux keeps the former one’s token until its copies are removed. Turn the switch off before you disconnect: without its token, this Mac can’t ask any more.
 
-A session runs in one place. Once the server says that one of its machines went on from a copy, the Mac stops its own Claude for that session, even in the middle of a turn, and leaves no more copies of it. Words you typed at Claude’s prompt stay: Claude stops when you send or delete them, and the row says so until then. Any other program running in that terminal by then is left alone, and Resume Here asks you to stop it first. The row says **On Nirux Cloud**, with **Resume Here**.
+A session runs in one place. Once the server says that one of its machines went on from a copy, the Mac stops its own agent for that session, even in the middle of a turn, and leaves no more copies of it. Words you typed at Claude’s prompt stay: Claude stops when you send or delete them, and the row says so until then. Nirux can’t read the prompts of Codex and Antigravity: once you typed there, they stop when you send it or quit them. Any other program running in that terminal by then is left alone, and Resume Here asks you to stop it first. The row says **On Nirux Cloud**, with **Resume Here**.
 
 Resume Here brings back the machine’s conversation and code, as below. What this Mac did after the copy the machine started from isn’t mixed in, nor lost:
 
 - In a repository, its commits, what was staged and the changed files go to a new branch, `nirux/aside/<title>-<number>`. Your branch then takes the machine’s work.
 - For a task without a repository, its files go to a folder beside the task’s, `<folder> aside <number>`.
-- What was said here goes to a conversation of its own, which `claude --resume` reopens. One you started here meanwhile, after `/clear` for example, stays as it is.
+- What was said here goes to a conversation of its own, which `claude --resume`, `codex resume` or `agy --conversation` reopens. One you started here meanwhile, after `/clear` for example, stays as it is.
 
-Once Claude is back and has nothing else to say, the row says that this Mac’s own work is kept apart, and **Show It…** names each branch or folder and each conversation. Files that change here while the session comes back stop it: try again, and they are kept apart too. The machine’s work comes back to the branch the session was on: with another branch checked out here, Resume Here asks you to switch first and changes nothing.
+The machine’s conversation then takes the place of this Mac’s in the file its CLI reads. Codex’s is only added to: once more was said here, the machine’s comes in beside it under an id of its own. Nirux touches no Codex or Antigravity conversation that a program still has open: the row names the program’s process, and **Retry** goes on once you quit it. If the agent ends at once when it starts again, as an older CLI than the machine’s may, the row says so and **Start again** tries once more.
 
-If the server no longer has the session, Resume Here says so and the row offers **Restart Claude**: it goes on here from this Mac’s own conversation and files, as a new session for the server.
+Once the agent is back and has nothing else to say, the row says that this Mac’s own work is kept apart, and **Show It…** names each branch or folder and each conversation. Files that change here while the session comes back stop it: try again, and they are kept apart too. The machine’s work comes back to the branch the session was on: with another branch checked out here, Resume Here asks you to switch first and changes nothing.
+
+If the server no longer has the session, Resume Here says so and the row offers to restart its agent (**Restart Claude**, for example): it goes on here from this Mac’s own conversation and files, as a new session for the server.
 
 ### Go on with a session while the Mac is closed
 
@@ -185,7 +189,7 @@ On a server advertising `machinesV1` and `copiesV1`, the thread of a session who
 
 The machine goes on from that copy: the conversation, the memory and the code as they were at the end of that turn. If the Mac did more before it went away, the bar says that the rest stays on the Mac. Messages that waited for the Mac go along, in order. One that hasn’t left the iPhone holds the session back: send it again or cancel it first. What you are writing stays in the message field. The thread keeps its history, and then shows the machine’s name.
 
-The server has the last word. It refuses while the Mac answered within the last two minutes, or when a newer copy arrived meanwhile: the bar says which, and you can try again. A lost answer never moves a session twice. When the Mac is back, it stops its own Claude for that session, and Resume Here brings the session back to it, as above.
+The server has the last word. It refuses while the Mac answered within the last two minutes, or when a newer copy arrived meanwhile: the bar says which, and you can try again. A lost answer never moves a session twice. When the Mac is back, it stops its own agent for that session, and Resume Here brings the session back to it, as above.
 
 ### Share live agent text from this Mac
 

@@ -69,9 +69,16 @@ public struct NiruxCloudClient: Sendable {
         public let agyThreadsV1: Bool?
         /// Whether it keeps a copy of a session for a machine to go on with.
         public let copiesV1: Bool?
+        /// The same for Codex's sessions and Antigravity's: a server from before keeps Claude's only.
+        public let codexCopiesV1, agyCopiesV1: Bool?
         /// Whether sessions can start on machines of the server.
         public let machinesV1: Bool?
         public var liveScreen: String?
+
+        public var copiedAgents: [NiruxCloud.Agent] {
+            guard copiesV1 == true else { return [] }
+            return [.claude] + (codexCopiesV1 == true ? [.codex] : []) + (agyCopiesV1 == true ? [.agy] : [])
+        }
 
         public var offersLiveScreen: Bool {
             liveScreen == LiveScreenGrant.protocolName && phones == true && directMessagesV1 == true && directInterruptV1 == true
@@ -95,7 +102,7 @@ public struct NiruxCloudClient: Sendable {
             _ = try await tasks()
             return Capabilities(version: 1, agentPresence: nil, phones: nil, directMessagesV1: nil, directInterruptV1: nil,
                                 directHoldingV1: nil, leadConversationV1: nil, agyLeadConversationV1: nil, macStartsV1: nil, agyThreadsV1: nil,
-                                copiesV1: nil, machinesV1: nil)
+                                copiesV1: nil, codexCopiesV1: nil, agyCopiesV1: nil, machinesV1: nil)
         }
     }
 
@@ -523,7 +530,7 @@ extension NiruxCloudClient.Capabilities {
     private enum LeadAgentKeys: CodingKey { case agyLeadConversationV1 }
 
     private enum Keys: CodingKey { case version, agentPresence, phones, directMessagesV1, directInterruptV1, directHoldingV1,
-        leadConversationV1, macStartsV1, agyThreadsV1, copiesV1, machinesV1, liveScreen }
+        leadConversationV1, macStartsV1, agyThreadsV1, copiesV1, codexCopiesV1, agyCopiesV1, machinesV1, liveScreen }
 
     public init(from decoder: Decoder) throws {
         let data = try decoder.container(keyedBy: Keys.self)
@@ -539,6 +546,8 @@ extension NiruxCloudClient.Capabilities {
         liveScreen = try? data.decode(String.self, forKey: .liveScreen)
         agyThreadsV1 = try? data.decode(Bool.self, forKey: .agyThreadsV1)
         copiesV1 = try? data.decode(Bool.self, forKey: .copiesV1)
+        codexCopiesV1 = try? data.decode(Bool.self, forKey: .codexCopiesV1)
+        agyCopiesV1 = try? data.decode(Bool.self, forKey: .agyCopiesV1)
         machinesV1 = try? data.decode(Bool.self, forKey: .machinesV1)
     }
 }

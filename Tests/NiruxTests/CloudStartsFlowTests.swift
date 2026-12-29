@@ -74,19 +74,47 @@ final class CloudStartsFlowTests: XCTestCase {
             let box = try XCTUnwrap(app.settingsCloudPane).copiesBox
             let copies = harness.shell.cloudJournalCenter.copies
             XCTAssertTrue(box.isHidden)
-            copies.note(server, keepsCopies: true)
+            copies.note(server, keepsCopiesOf: [.claude])
             XCTAssertFalse(box.isHidden)
             XCTAssertEqual(box.state, .off)
             box.performClick(nil)
             XCTAssertEqual(copies.server, server)
             XCTAssertEqual(Persistence.load()?.settings?.copiesLeftOn, server.absoluteString)
 
+            let pane = try XCTUnwrap(app.settingsCloudPane)
+            @MainActor func covers(_ agents: String) -> Bool { pane.copiesLabel.stringValue.hasPrefix("At each turn’s end, for the \(agents) sessions shared here:") }
+            XCTAssertTrue(pane.copiesQuestion.isHiddenOrHasHiddenAncestor)
+            copies.note(server, keepsCopiesOf: [.claude, .codex, .agy])
+            XCTAssertTrue(covers("Claude"), "that yes named no others")
+            XCTAssertFalse(pane.copiesQuestion.isHiddenOrHasHiddenAncestor)
+            XCTAssertTrue(pane.copiesQuestion.stringValue.contains("Codex and Antigravity sessions stay on this Mac"))
             let other = try XCTUnwrap(URL(string: "https://other.example.com"))
+            for used in [other, server] {
+                XCTAssertTrue(app.writeCloudServer(server))
+                harness.shell.offerCopies(on: server)
+                XCTAssertNotNil(harness.shell.copiesOffer)
+                XCTAssertTrue(app.writeCloudServer(used))
+                harness.shell.withdrawStaleCopiesOffer()
+                XCTAssertEqual(harness.shell.copiesOffer == nil, used == other, "about the server in use only")
+            }
+            pane.notNowButton.performClick(nil)
+            XCTAssertTrue(pane.copiesQuestion.isHiddenOrHasHiddenAncestor)
+            XCTAssertTrue(covers("Claude"))
+            XCTAssertTrue(pane.copiesLabel.stringValue.hasSuffix("Codex and Antigravity sessions stay on this Mac: to include them, turn this off, then on."))
+            harness.shell.withdrawStaleCopiesOffer()
+            XCTAssertNil(harness.shell.copiesOffer, "answered in Settings")
+            box.performClick(nil)
+            XCTAssertNil(copies.server)
+            XCTAssertTrue(covers("Claude, Codex and Antigravity"), "what the next yes names")
+            box.performClick(nil)
+            XCTAssertTrue(covers("Claude, Codex and Antigravity"))
+            XCTAssertEqual(Persistence.load()?.settings?.copiesAnswers, ["codex": true, "agy": true])
+
             XCTAssertTrue(app.writeCloudServer(other))
-            copies.note(other, keepsCopies: true)
-            XCTAssertEqual(copies.setting(for: other), false, "another server asks again")
-            copies.note(server, keepsCopies: false)
-            XCTAssertEqual(copies.setting(for: server), true, "to turn off while the server can’t be reached")
+            copies.note(other, keepsCopiesOf: [.claude])
+            XCTAssertEqual(copies.setting(for: other)?.isOn, false, "another server asks again")
+            copies.note(server, keepsCopiesOf: [])
+            XCTAssertEqual(copies.setting(for: server)?.isOn, true, "to turn off while the server can’t be reached")
         }
     }
 

@@ -535,10 +535,15 @@ final class CloudJournalFlowTests: XCTestCase {
         try withClaudeTask { harness, task, cloud, _ in
             cloud.version = 7
             cloud.keepsAgyThreads = true
-            let before = NiruxCloud.Line(key: UUID()).after(.launched(keys: UUID())).after(.started(taskID: "task_agy"))
+            let before = NiruxCloud.Line(key: UUID()).after(.launched(keys: UUID())).after(.started(taskID: "task_synthetic1"))
             task.cloudJournal = CloudJournal(server: Self.server, title: task.title, agent: .agy, line: before)
+            cloud.copies = (1, "mac", "mac")
+            task.cloudJournal?.copy = .init(number: 1, left: .init(
+                held: .init(session: "one", bytes: 0, digest: Data()), code: .init(commit: nil, head: nil, content: ""), notes: [:]
+            ))
             try show(task, true)
             sync(harness, until: "Claude's thread") { cloud.started.map(\.agent) == ["claude"] && task.cloudJournal?.agent == .claude }
+            XCTAssertEqual(cloud.removals, ["number=1"], "Antigravity's copy goes")
         }
     }
 
@@ -2239,6 +2244,54 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
         }
     }
 
+    /// A Codex or Antigravity task whose conversation is known, on a server that keeps copies of all three; `end` ends a turn that said a line.
+    private func withFollowedSession(
+        of agent: CodingAgent,
+        _ body: (UIFlowHarness, WorkspaceState, JournalCloud, CloudConversation, _ end: @escaping @MainActor (_ line: String) throws -> Void) throws -> Void
+    ) throws {
+        let printer = AgentPrinter(folder: try temporaryFolder("nirux-followed")), session = UUID().uuidString.lowercased()
+        let command = try printer.command(named: agent.rawValue, arguments: agent == .codex ? "Review" : "")
+        try withTask(agent, workerCommand: { _ in command }) { harness, task, cloud, _ in
+            let shell = harness.shell, column = try XCTUnwrap(task.columns.first), pty = try XCTUnwrap(column.pty)
+            let codexHome = harness.home + "/.codex-work"
+            let kept = CloudConversation(agent: agent, cwd: task.cwd, home: harness.home, environment: ["CODEX_HOME": codexHome])
+            shell.changeSpaceDefaults(spaceID: task.profileID) { $0.environment = [.init(name: "CODEX_HOME", value: codexHome)] }
+            let front = try XCTUnwrap(pty.foregroundProcess(snapshot: harness.shownReading()))
+            shell.cloudJournalCenter.retryDelay = 0
+            (cloud.keepsAgyThreads, cloud.copies, cloud.otherCopies) = (true, (0, "mac", "mac"), ["codexCopiesV1", "agyCopiesV1"])
+            AgentHookCenter.shared.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
+            try show(task, true)
+            if agent == .agy {
+                try report(.agy, ["hookEventName": "SessionStart", "conversationId": session, "cwd": task.cwd], from: front.instance, of: column, in: shell)
+            }
+            var said: [String] = []
+            try body(harness, task, cloud, kept) { line in
+                said.append(line)
+                let transcript = try agent == .agy ? ConversationFiles.packed(session, said) : ConversationFiles.rollout(session, said)
+                for write in try kept.writes(.init(id: session, transcript: transcript, memory: [:], archive: nil), as: session, sent: [:]) { try write.install() }
+                for state in ["working", "done"] {
+                    try printer.say(AgentPrinter.status("state=\(state)" + (agent == .agy ? ":app=antigravity" : ":app=codex")))
+                    harness.waitUntil("it says \(state)") { pty.programStatus(of: front)?.state.rawValue == state }
+                }
+                if agent == .codex {
+                    try self.report(.codex, [
+                        "type": "agent-turn-complete", "thread-id": session, "input-messages": ["Review"], "last-assistant-message": line
+                    ], from: front.instance, of: column, in: shell)
+                }
+            }
+        }
+    }
+
+    private func report(
+        _ kind: CodingAgent, _ payload: [String: Any], from process: ProcessInstance, of column: ColumnState, in shell: NiruxShellView
+    ) throws {
+        let event = try XCTUnwrap(AgentHookEvent(
+            kind: kind, payload: payload, env: ["NIRUX_AGENT_UUID": try XCTUnwrap(column.agentUUID)], now: Date().timeIntervalSince1970,
+            emitterProcess: process
+        ))
+        shell.applyAgentHookEvents([try XCTUnwrap(AgentHookCenter.shared.dispatch(event))])
+    }
+
     /// Heartbeats with nothing left on its way: what would go now has gone.
     private func settle(_ harness: UIFlowHarness) {
         for _ in 0..<3 { sync(harness, until: "no copy on its way") { harness.shell.cloudJournalCenter.copies.leaving == nil } }
@@ -2878,7 +2931,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
     func testAnAntigravitySessionThatLeftComesBackOnceClaudeTookItsTerminal() throws {
         try withTask(.agy, workerCommand: { $0.command(named: "agy") }) { harness, task, cloud, worker in
             let shell = harness.shell, pty = try XCTUnwrap(task.columns.first?.pty), session = UUID().uuidString.lowercased()
-            (cloud.version, cloud.keepsAgyThreads, cloud.copies) = (7, true, (2, "machine", "cloud"))
+            (cloud.version, cloud.keepsAgyThreads, cloud.direct, cloud.copies) = (7, true, true, (2, "machine", "cloud"))
             try show(task, true)
             sync(harness, until: "its thread") { task.cloudJournal?.line.taskID != nil && task.cloudJournal?.questionOwner != nil }
             let other = UUID().uuidString
@@ -2894,11 +2947,116 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
             harness.waitUntil("the shell in front") { pty.foregroundProcess(snapshot: harness.shownReading()).map { Shell.isShell($0.name) } == true }
             pty.sendRaw("(" + worker.command(named: "claude") + ")\r")
             harness.waitUntil("Claude in front") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
-            shell.hearDeparture(of: try XCTUnwrap(task.cloudJournal?.line.key))
             sync(harness, until: "it is known to have left") { task.cloudTask?.departure != nil && shell.cloudMoves[task.id] == nil }
             XCTAssertEqual(task.cloudTask?.sessionID, session)
             XCTAssertNil(task.cloudTask?.departure?.conversation, "the one of the other terminal is over")
             XCTAssertEqual(harness.terminalRestarts, [], "Claude is the user's")
+        }
+    }
+
+    /// The switch's yes named Claude: the others are asked about once, at the first turn's end that would leave one.
+    func testCodexAndAntigravitySessionsLeaveCopiesOnceAYesNamedThem() throws {
+        for agent in [CodingAgent.codex, .agy] {
+            try withFollowedSession(of: agent) { harness, task, cloud, kept, end in
+                let shell = harness.shell, copies = shell.cloudJournalCenter.copies
+                copies.server = Self.server
+                try end("one")
+                sync(harness, until: "the question") { shell.copiesOffer != nil }
+                let card = try XCTUnwrap(shell.copiesOffer?.card)
+                XCTAssertTrue(card.text.hasPrefix("Copies for Codex and Antigravity too?"), card.text)
+                settle(harness)
+                XCTAssertEqual(cloud.sentCopies, [], "no answer yet")
+                XCTAssertIdentical(shell.copiesOffer?.card, card, "one question")
+
+                card.primaryButton.performClick(nil)
+                XCTAssertNil(shell.copiesOffer)
+                XCTAssertEqual(Persistence.load()?.settings?.copiesAnswers, ["codex": true, "agy": true])
+                for number in 1...2 {
+                    if number == 2 { try end("two") }
+                    sync(harness, until: "copy \(number)") { task.cloudJournal?.copy.number == number }
+                    let sent = try XCTUnwrap(cloud.sentCopies.last?["session"] as? NSDictionary)
+                    XCTAssertEqual(sent["memory"] as? [String: String], [:])
+                    XCTAssertEqual(sent.value(forKeyPath: "transcript.from") as? Int, number == 1 || agent == .agy ? 0 : cloud.copiedAt.first)
+                    let back = NiruxCloud.Session(id: try XCTUnwrap(sent["id"] as? String), transcript: cloud.copiedText, memory: [:], archive: nil)
+                    XCTAssertEqual(try kept.held(back), task.cloudJournal?.copy.left?.held)
+                    XCTAssertEqual(try kept.setAside(back.id, since: [kept.held(back)], alsoIn: nil), [], "it holds all that was said here")
+                    settle(harness)
+                    XCTAssertEqual(cloud.sentCopies.count, number, "once per turn")
+                }
+
+                let pty = try XCTUnwrap(task.columns.first?.pty)
+                var tries = 0
+                cloud.onRead = {
+                    guard copies.leaving != nil else { return }
+                    tries += 1
+                    if tries == 1 { pty.sendRaw("\r") }
+                }
+                try end("three")
+                sync(harness, until: "copy 3") { task.cloudJournal?.copy.number == 3 }
+                XCTAssertGreaterThan(tries, 1, "a prompt sent during the first may be in it")
+
+                copies.server = nil
+                sync(harness, until: "the copy removed") { task.cloudJournal?.copy.oldest == nil }
+                XCTAssertEqual(cloud.removals, ["number=3"])
+            }
+        }
+    }
+
+    func testNotNowKeepsCopiesToClaudeAndIsNeverAskedAgain() throws {
+        try withFollowedSession(of: .agy) { harness, task, cloud, _, end in
+            let shell = harness.shell, copies = shell.cloudJournalCenter.copies
+            cloud.otherCopies = ["agyCopiesV1"]
+            copies.server = Self.server
+            try end("one")
+            sync(harness, until: "the question") { shell.copiesOffer != nil }
+            shell.copiesOffer?.card.secondaryButton.performClick(nil)
+            XCTAssertNil(shell.copiesOffer)
+            shell.restoreCloudJournals(from: Persistence.load())
+            copies.server = Self.server
+            try end("two")
+            settle(harness)
+            XCTAssertNil(shell.copiesOffer)
+            XCTAssertEqual(cloud.sentCopies, [])
+            XCTAssertEqual(copies.setting(for: Self.server), .init(isOn: true, covered: [.claude], unasked: [], declined: [.agy]))
+        }
+    }
+
+    func testASessionThatCantLeaveACopySaysWhy() throws {
+        try withFollowedSession(of: .agy) { harness, task, cloud, _, end in
+            harness.shell.cloudJournalCenter.copies.server = Self.server
+            harness.shell.cloudJournalCenter.copies.answers = ["agy": true]
+            harness.shell.sideEffects.cloudArchiveLimit = 400
+            try end("one")
+            sync(harness, until: "why") { harness.shell.toast?.message.contains("The conversation is too long to send") == true }
+            XCTAssertEqual(cloud.sentCopies, [])
+        }
+        try withTask(.codex, workerCommand: { $0.command(named: "codex") }) { harness, task, cloud, _ in
+            let pty = try XCTUnwrap(task.columns.first?.pty)
+            pty.noteCodexStatus(.init(state: .done, kind: nil, message: nil, agent: .codex), from: pty.foregroundProcess(snapshot: harness.shownReading())?.instance)
+            (cloud.copies, cloud.otherCopies) = ((0, "mac", "mac"), ["codexCopiesV1"])
+            harness.shell.cloudJournalCenter.copies.server = Self.server
+            harness.shell.cloudJournalCenter.copies.answers = ["codex": true]
+            try show(task, true)
+            sync(harness, until: "why") { harness.shell.toast?.message.contains("its Codex was started without a message") == true }
+        }
+        try withFollowedSession(of: .codex) { harness, task, cloud, _, end in
+            let shell = harness.shell, column = try XCTUnwrap(task.columns.first), pty = try XCTUnwrap(column.pty)
+            let front = try XCTUnwrap(pty.foregroundProcess(snapshot: harness.shownReading())).instance
+            shell.cloudJournalCenter.copies.server = Self.server
+            shell.cloudJournalCenter.copies.answers = ["codex": true]
+            try end("one")
+            sync(harness, until: "its copy") { task.cloudJournal?.copy.number == 1 }
+            for state in [AgentProgramStatus.State.working, .done] {
+                pty.noteCodexStatus(.init(state: state, kind: nil, message: nil, agent: .codex), from: front)
+            }
+            try report(.codex, [
+                "type": "agent-turn-complete", "thread-id": UUID().uuidString.lowercased(), "input-messages": ["Something else"]
+            ], from: front, of: column, in: shell)
+            settle(harness)
+            XCTAssertNil(shell.toast, "its own conversation’s end may still come")
+            shell.sideEffects.wallNow = { Date().addingTimeInterval(11) }
+            sync(harness, until: "why") { shell.toast?.message.contains("it was in another Codex conversation") == true }
+            XCTAssertEqual(cloud.sentCopies.count, 1)
         }
     }
 
@@ -7021,6 +7179,9 @@ private final class JournalCloud {
     /// The newest copy's number, who made it and who has the session; nil keeps none.
     var copies: (number: Int, by: String, owner: String)?
     private var copiedBytes = 0
+    /// How long the conversation was with each copy, and the last one's.
+    private(set) var copiedAt: [Int] = []
+    private(set) var copiedText = ""
     /// What a machine gives back once asked: its copy is the newest.
     var returned: [String: Any]?
     /// How many times a poll fails first.
@@ -7029,6 +7190,8 @@ private final class JournalCloud {
     var copyRefusals: [Int] = []
     /// Takes the next copy, its answer lost on the way.
     var losesCopyAnswer = false
+    /// What it says of the other agents' copies.
+    var otherCopies: [String] = []
     private(set) var sentCopies: [NSDictionary] = []
     /// The query of each request to remove one.
     private(set) var removals: [String] = []
@@ -7225,7 +7388,7 @@ private final class JournalCloud {
         }
         switch (method, parts) {
         case ("GET", ["protocol"]):
-            let agy = keepsAgyThreads ? ["agyThreadsV1": true] : [:]
+            let agy = Dictionary(uniqueKeysWithValues: ((keepsAgyThreads ? ["agyThreadsV1"] : []) + otherCopies).map { ($0, true) })
             return try reply(["version": version, "phones": leads, "agentPresence": supportsPresence ? 1 : 0, "directMessagesV1": direct,
                               "directInterruptV1": stops, "directHoldingV1": supportsHolding, "leadConversationV1": leads,
                               "agyLeadConversationV1": agyLeads, "copiesV1": copies != nil].merging(agy) { $1 })
@@ -7240,7 +7403,10 @@ private final class JournalCloud {
             copies = (newest.number + 1, "mac", "mac")
             let part = try XCTUnwrap((body as NSDictionary?)?.value(forKeyPath: "session.transcript") as? [String: Any])
             let gzip = try XCTUnwrap(Data(base64Encoded: XCTUnwrap(part["gzip"] as? String)))
-            copiedBytes = try XCTUnwrap(part["from"] as? Int) + CloudSnapshot.run("/usr/bin/gzip", ["-dc"], in: "/", input: gzip).count
+            let from = try XCTUnwrap(part["from"] as? Int), added = try CloudSnapshot.run("/usr/bin/gzip", ["-dc"], in: "/", input: gzip)
+            copiedText = String(copiedText.prefix(from)) + String(decoding: added, as: UTF8.self)
+            copiedBytes = from + added.count
+            copiedAt.append(copiedBytes)
             if losesCopyAnswer {
                 losesCopyAnswer = false
                 throw URLError(.networkConnectionLost)

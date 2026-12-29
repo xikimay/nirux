@@ -32,16 +32,19 @@ final class PersistenceBackupTests: XCTestCase {
         settings.liveScreenConsent = .init(server: try XCTUnwrap(URL(string: "https://example.com")), installation: UUID())
         settings.copiesLeftOn = "https://example.com"
         settings.leadShares = ["studio": .init(server: try XCTUnwrap(URL(string: "https://example.com")), device: "dev_fiction00001", label: "iPhone")]
+        settings.copiesAnswers = ["codex": true]
         saved.settings = settings
         XCTAssertTrue(Persistence.save(saved))
         XCTAssertEqual(Persistence.load()?.settings?.liveScreenConsent, settings.liveScreenConsent)
         XCTAssertEqual(Persistence.load()?.settings?.copiesLeftOn, settings.copiesLeftOn)
         XCTAssertEqual(Persistence.load()?.settings?.leadShares, settings.leadShares)
+        XCTAssertEqual(Persistence.load()?.settings?.copiesAnswers, settings.copiesAnswers)
         try write(unreadable, "state.json")
         let recovered = try XCTUnwrap(Persistence.load())
         XCTAssertNil(recovered.settings?.liveScreenConsent)
         XCTAssertNil(recovered.settings?.copiesLeftOn)
         XCTAssertNil(recovered.settings?.leadShares)
+        XCTAssertEqual(recovered.settings?.copiesAnswers, [:])
     }
 
     func testUnchangedSaveDoesNotRotateBackups() throws {

@@ -302,6 +302,7 @@ enum Persistence {
                 recovered.settings?.liveScreenConsent = nil
                 recovered.settings?.leadShares = nil
                 recovered.settings?.copiesLeftOn = nil
+                recovered.settings?.copiesAnswers = [:]
                 NSLog("[Nirux Persistence] state.json unreadable — recovered from %@", url.lastPathComponent)
                 return recovered
             }
@@ -506,6 +507,8 @@ struct PersistedSettings: Codable {
     var phonesStartOn: String?
     /// The same for "Leave a copy of each session on the server".
     var copiesLeftOn: String?
+    /// The answer to that for each agent it named beside Claude: whether its sessions leave copies too.
+    var copiesAnswers: [String: Bool] = [:]
     var liveScreenConsent: LiveScreenConsent?
     /// By space.
     var leadShares: [String: LeadShareConsent]?
@@ -578,6 +581,7 @@ struct PersistedSettings: Codable {
         case cloudAllSpaces
         case phonesStartOn
         case copiesLeftOn
+        case copiesAnswers
         case liveScreenConsent
         case leadShares
         case permissionsOnDemand
@@ -654,6 +658,7 @@ struct PersistedSettings: Codable {
         showsAllSpacesInCloud = (try? container.decodeIfPresent(Bool.self, forKey: .cloudAllSpaces)) ?? false
         phonesStartOn = try? container.decodeIfPresent(String.self, forKey: .phonesStartOn)
         copiesLeftOn = try? container.decodeIfPresent(String.self, forKey: .copiesLeftOn)
+        copiesAnswers = (try? container.decodeIfPresent([String: Bool].self, forKey: .copiesAnswers)).flatMap { $0 } ?? [:]
         liveScreenConsent = try? container.decodeIfPresent(LiveScreenConsent.self, forKey: .liveScreenConsent)
         leadShares = try? container.decodeIfPresent([String: LeadShareConsent].self, forKey: .leadShares)
         permissionsOnDemand = (try? container.decodeIfPresent(PermissionsOnDemand.self, forKey: .permissionsOnDemand)).flatMap { $0 }
@@ -717,6 +722,7 @@ struct PersistedSettings: Codable {
         if showsAllSpacesInCloud { try container.encode(true, forKey: .cloudAllSpaces) }
         try container.encodeIfPresent(phonesStartOn, forKey: .phonesStartOn)
         try container.encodeIfPresent(copiesLeftOn, forKey: .copiesLeftOn)
+        if !copiesAnswers.isEmpty { try container.encode(copiesAnswers, forKey: .copiesAnswers) }
         try container.encodeIfPresent(liveScreenConsent, forKey: .liveScreenConsent)
         try container.encodeIfPresent(leadShares, forKey: .leadShares)
         try container.encodeIfPresent(permissionsOnDemand, forKey: .permissionsOnDemand)

@@ -41,6 +41,22 @@ struct CloudConversation: Sendable {
         }
     }
 
+    /// The file Codex or Antigravity keeps all of `session` in.
+    func file(of session: String) throws -> URL {
+        let file = agent == .codex ? try rollout(of: session) : try database(of: session)
+        guard let file, FileManager.default.fileExists(atPath: file.path) else {
+            let folder = agent == .codex ? rollouts : AgyConversation.folder(home: home)
+            throw CloudTask.Failure("Its \(agent.name) conversation isn’t in \(folder.path.tildePath(home: home)).")
+        }
+        // Why: a fork's file starts where it left the other conversation, and points there for what came before.
+        let isFork = try agent == .codex
+            && Self.meta(Data(contentsOf: file, options: .mappedIfSafe).prefix { $0 != UInt8(ascii: "\n") })?["history_base"] is [String: Any]
+        guard !isFork else {
+            throw CloudTask.Failure("Its Codex conversation is a fork: what was said before is in another one, which a copy leaves out.")
+        }
+        return file
+    }
+
     /// Refuses while a program here still runs `session`: what it writes next would be lost, or lose what came back.
     func requireClosed(_ session: String) throws {
         switch agent {
@@ -93,8 +109,7 @@ struct CloudConversation: Sendable {
 
     /// The file it is in, or the one Codex would have given it here.
     private func rollout(for session: NiruxCloud.Session, as id: String) throws -> URL {
-        let line = Data(session.transcript.utf8.prefix { $0 != UInt8(ascii: "\n") })
-        guard let meta = line.withUnsafeBytes(TranscriptSearch.object)?["payload"] as? [String: Any], meta["id"] as? String == session.id,
+        guard let meta = Self.meta(Data(session.transcript.utf8.prefix { $0 != UInt8(ascii: "\n") })), meta["id"] as? String == session.id,
               let began = (meta["timestamp"] as? String).flatMap(TranscriptSearch.date)
         else { throw CloudTask.Failure("The server sent another Codex conversation than the one it named.") }
         if let file = try rollout(of: id) { return file }
@@ -103,6 +118,9 @@ struct CloudConversation: Sendable {
         name.dateFormat = "yyyy/MM/dd/'rollout-'yyyy-MM-dd'T'HH-mm-ss'-'"
         return rollouts.appendingPathComponent(name.string(from: began) + id + ".jsonl")
     }
+
+    /// What a conversation's first `line` says of it, in Codex's file.
+    private static func meta(_ line: Data) -> [String: Any]? { line.withUnsafeBytes(TranscriptSearch.object)?["payload"] as? [String: Any] }
 
     private static func packed(_ session: NiruxCloud.Session) throws -> Data {
         guard let packed = Data(base64Encoded: session.transcript) else {
