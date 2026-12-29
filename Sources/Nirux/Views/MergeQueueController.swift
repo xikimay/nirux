@@ -296,7 +296,7 @@ final class MergeQueueController {
         // New ones go after the queue's own, in the order confirmed; one confirmed again keeps its place.
         let fresh = entries.map(\.number).filter { number in !driver.engine.entries.contains { $0.number == number } }
         nextList.append(fresh, by: author)
-        queueTaskAsks(entries.map(\.number))
+        queueTaskAsks(entries.map(\.number), by: author)
         driver.send(.add(entries, by: asker))
         return nil
     }
@@ -416,7 +416,7 @@ final class MergeQueueController {
         guard case .success(let driver) = launched else { return launched.refusal }
         let numbers = entries.map(\.number)
         let leftOut = Set(selection).subtracting(numbers)
-        queueTaskAsks(numbers)
+        queueTaskAsks(numbers, by: author)
         switch author {
         case .user:
             // The list its sheet confirmed, in its order: what it left out leaves it.
@@ -461,7 +461,7 @@ final class MergeQueueController {
         }
         guard case .success(let driver) = launched else { return launched.refusal }
         if byLead { journal("Resumed by Lead") }
-        queueTaskAsks(driver.engine.entries.filter { !$0.step.isOver }.map(\.number))
+        queueTaskAsks(driver.engine.entries.filter { !$0.step.isOver }.map(\.number), by: nil)
         driver.send(.resume)
         return nil
     }
@@ -590,7 +590,7 @@ final class MergeQueueController {
     private func journal(_ mutation: MergeQueue.Mutation, command: String, result: MergeQueue.MutationResult?) {
         if !isDryRun, case .merge(let number, _, _) = mutation, let engine {
             let parts = engine.train.flatMap { $0.number == number ? $0.parts.map(\.number) : nil } ?? [number]
-            let asked = Set(taskAsks.map(\.number))
+            let asked = Set(taskAsks.filter { $0.queuedBy == .task }.map(\.number))
             let merges = engine.entries.filter { parts.contains($0.number) }.map { ($0.number, $0.heads, asked.contains($0.number)) }
             switch result {
             case nil: onMerge?(merges, false)

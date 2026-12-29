@@ -551,6 +551,11 @@ final class MergeQueueBoardFlowTests: XCTestCase {
     @MainActor
     func testATaskOnlyProposesItsPullRequestUntilTheSpaceLetsTasksQueue() throws {
         try withTasks(allowed: false) { shell, board, queue, client in
+            client.update { $0.isSignedIn = false }
+            let unread = try queueOwn("login", shell: shell)
+            XCTAssertTrue(unread.isError, "nothing of it was checked")
+            XCTAssertEqual(queue.taskAsks, [])
+            client.update { $0.isSignedIn = true }
             for _ in 0..<2 {
                 let proposed = try queueOwn("login", shell: shell)
                 XCTAssertFalse(proposed.isError, proposed.text)
@@ -570,6 +575,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             try click(try XCTUnwrap(sheet.startButton))
             XCTAssertEqual(queue.engine?.startedBy, .user)
             XCTAssertEqual(queue.taskAsks.map(\.stage), [.queued])
+            XCTAssertEqual(queue.taskAsks.map(\.queuedBy), [.user], "no merge of the task's own")
         }
     }
 
@@ -601,7 +607,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
 
     @MainActor
     func testATasksPullRequestWaitsForTheTrainAfterTheOneRunning() throws {
-        try withRunningTrain { shell, board, queue, _ in
+        try withRunningTrain { shell, board, queue, client in
             shell.changeSpaceDefaults(spaceID: board.projectID) { $0.tasksQueuePullRequests = true }
             Self.review(try XCTUnwrap(shell.workspaces.first { $0.title == "login" }), on: "feat/12")
             let asked = try queueOwn("login", shell: shell)
@@ -613,6 +619,14 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             let again = try queueOwn("login", shell: shell)
             XCTAssertTrue(again.text.hasPrefix("#12 is already in the running merge queue"), again.text)
             XCTAssertEqual(queue.taskAsks.map(\.stage), [.queued])
+
+            // Pushed since: it would leave its train at the head it was confirmed at.
+            shell.changeSpaceDefaults(spaceID: board.projectID) { $0.tasksQueuePullRequests = true }
+            client.update { Self.addReady([12: MQ.sha("e")], to: &$0) }
+            let pushed = try queueOwn("login", shell: shell)
+            XCTAssertTrue(pushed.text.hasPrefix("#12 rides the train after the one running."), pushed.text)
+            passTaskQueues(shell, in: 0)
+            XCTAssertEqual(queue.engine?.entries.map(\.confirmedHead), [Self.b, MQ.sha("e")])
         }
     }
 
@@ -634,7 +648,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
         try withTasks { shell, board, queue, _ in
             shell.addToMergeQueue(14, board: board, section: nil)
             let asked = try queueOwn("login", shell: shell)
-            XCTAssertTrue(asked.text.hasPrefix("#12 waits. The user is preparing this queue"), asked.text)
+            XCTAssertTrue(asked.text.hasPrefix("#12 waits. The Board’s list is the user’s"), asked.text)
             passTaskQueues(shell, in: 60)
             XCTAssertNil(queue.engine)
             XCTAssertEqual(queue.selection, [14])
@@ -667,6 +681,9 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             XCTAssertFalse(started.isError, started.text)
             passTaskQueues(shell, in: 60)
             XCTAssertEqual(queue.engine?.entries.map(\.number), [14, 12])
+            queue.dropTaskAsks { _ in true }
+            passTaskQueues(shell, in: 61)
+            XCTAssertNil(shell.taskQueueHolds[queue.key], "the next hold is told anew")
         }
     }
 
@@ -788,7 +805,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             let queue = shell.mergeQueue(projectID: board.projectID, repository: MQ.widgets)
             guard let login = shell.workspaces.first(where: { $0.title == "login" }), let agent = login.columns.first?.agentUUID else { return }
             for (number, stage) in [(14, MergeQueue.TaskAsk.Stage.queued), (12, .due)] {
-                queue.ask(.init(number: number, workspaceID: login.id, agentUUID: agent, askedAt: 1, stage: stage))
+                queue.ask(.init(number: number, workspaceID: login.id, agentUUID: agent, askedAt: 1, stage: stage, queuedBy: .task))
             }
         }, { shell, board, queue, land in
             land("the nightly failed") { !queue.isRunning }

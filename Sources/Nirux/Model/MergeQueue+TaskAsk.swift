@@ -34,6 +34,9 @@ extension MergeQueue {
         let agentUUID: String
         let askedAt: TimeInterval
         var stage: Stage
+        /// Who gave it to the queue that has it: the user, the Lead, or
+        /// Nirux for the task.
+        var queuedBy: MergeQueue.NextList.Author?
 
         /// Tasks that end close together share a train: an idle queue starts
         /// this long after the last ask, or after the first at the latest.
@@ -71,16 +74,23 @@ extension MergeQueue.StopReason.Kind {
 }
 
 extension MergeQueue.SavedQueue {
+    private var redCount: Int {
+        entries.filter { if case .stopped(let reason) = $0.step { reason.kind == .checks } else { false } }.count
+    }
+
     /// It stopped on one pull request, for a reason of its own: the one it
     /// stopped on, or the only one whose train failed its checks.
     private var isStoppedByOnePullRequest: Bool {
         guard let reason = stopReason, reason.kind.isOfPullRequest else { return false }
-        return current != nil || (reason.kind == .checks && entries.filter { $0.step == .stopped(reason) }.count == 1)
+        return current != nil || (reason.kind == .checks && redCount == 1)
     }
+
+    /// Several failed alone and none landed: the base itself may fail.
+    private var isBaseSuspect: Bool { redCount > 1 && !entries.contains { $0.step == .done } }
 
     /// Stopped by a person, by Nirux quitting, or on what only a person can
     /// judge: no train starts by itself after it.
-    var needsAPerson: Bool { status == .stopped && (leftStrayTrain || !isStoppedByOnePullRequest) }
+    var needsAPerson: Bool { status == .stopped && (leftStrayTrain || !isStoppedByOnePullRequest || isBaseSuspect) }
 
     /// What became of a pull request this queue was given, nil while it has it.
     func outcome(of number: Int) -> MergeQueue.TaskAsk.Outcome? {
@@ -96,10 +106,10 @@ extension MergeQueue.SavedQueue {
 }
 
 extension MergeQueue.Engine {
-    /// It rides, waits for a train of this queue, or landed: nothing to queue.
-    func keeps(_ number: Int) -> Bool {
-        guard let entry = entries.last(where: { $0.number == number }) else { return false }
-        return entry.step == .done || !entry.step.isOver
+    /// It rides, landed, or waits for a later train at `head`: nothing to
+    /// confirm again. One pushed since would leave its train.
+    func keeps(_ number: Int, at head: String?) -> Bool {
+        holds(number) || entries.contains { $0.number == number && $0.step == .waiting && $0.confirmedHead == head }
     }
 }
 
@@ -119,6 +129,8 @@ extension MergeQueue.TaskAsk {
             case .conflict: "it conflicts with what the queue merges. Merge the base branch into yours once that landed, push, then " + again
             case .checks: "a check failed with it merged into the base branch, even if its own run is green. If your change is the "
                 + "cause, push a fix, then " + again + " If not, say so and queue nothing."
+            case .notMergeable: "it is closed, a draft or no longer into the base branch. If someone closed it, leave it closed and queue "
+                + "nothing; else put that right, then " + again
             case .dependency: "it holds another open pull request’s commits. Once that one is merged, " + again
             default: "its branch changed or isn’t ready to merge. Commit and push what is left, then " + again
             }

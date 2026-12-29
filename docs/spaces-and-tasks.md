@@ -92,7 +92,7 @@ A task's Claude Code agent can start sub-tasks itself, with the `start_task` too
 
 ### A task queues its own pull request
 
-A task's Claude Code or Codex agent, a sub-task's too, can put its own pull request in the space's [merge queue](pull-requests.md#the-board), with the `queue_pull_request` tool: the open one of its branch, never another. Nirux checks it as it does for the Lead; when it can't be merged as it is, the agent hears why.
+A task's Claude Code or Codex agent, a sub-task's too, can put its own pull request in the space's [merge queue](pull-requests.md#the-board), with the `queue_pull_request` tool: the open one of the branch its folder is on. Nirux checks it as it does for the Lead; when it can't be merged as it is, the agent hears why.
 
 - **Off by default**: the pull request is only proposed. It joins the Board's list, the Lead hears of it, and nothing merges until you, or the Lead you allowed to, start the queue.
 - **Allow tasks to queue their own pull request**, in Space Settings › Lead, lets Nirux merge it without your click, always in a train, and never without a code review run on its branch. It is its own switch: what you allow the Lead isn't given to tasks. Turning it off doesn't stop a queue that already has the pull request: press Stop. Builds of Nirux that can't merge, and repositories that can't take a train, only propose.

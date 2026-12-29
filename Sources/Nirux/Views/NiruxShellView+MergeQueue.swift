@@ -149,7 +149,7 @@ extension NiruxShellView {
         guard let engine = controller.engine else { return false }
         let proposal = Set(leadQueueProposals[controller.projectID + " " + controller.queueRepository.ownerAndName] ?? [])
         let started = Set(engine.entries.prefix(engine.startCount).map(\.number))
-        return engine.startedBy != .user || engine.addedByLead || !started.isDisjoint(with: proposal)
+        return engine.startedBy != .user || engine.addedByLead || (!proposal.isEmpty && started.isSubset(of: proposal))
     }
 
     /// A queue of the space's Lead ended without a person's word, or goes on

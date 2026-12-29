@@ -1188,7 +1188,9 @@ start for two moved files.
 
 Decided on 2026-12-29. `queue_pull_request`, listed to a task's agent
 (`TaskTools`), takes no argument: Nirux finds the open pull request of the
-branch the task's folder is on. Everything else is the queue's own: reads,
+branch the task's folder is on when it calls. git keeps a branch another
+worktree has checked out from being that one; nothing else ties a branch to a
+task. Everything else is the queue's own: reads,
 refusals, sheet, trains.
 
 - **Ask, then train.** The tool reads the pull request as a Start's sheet does
@@ -1216,9 +1218,10 @@ refusals, sheet, trains.
   the user, the Lead, the queue itself or Nirux quitting: the asks wait, and
   ride again once the user or the Lead starts a queue. Only a stop that is one
   pull request's own doesn't count (it left alone, or its train failed with it
-  only). Asks also wait for a queue in another Nirux, or another space's on the
-  repository. A hold that lasts 5 minutes is told to the Lead once, but where
-  the list is the user's.
+  only); several that each failed alone, with none landed, do: the base itself
+  may fail. Asks also wait for a queue in another Nirux, or another space's on the
+  repository. A hold that lasts 5 minutes is told to the Lead once, the user's
+  list included: it may be what a finished queue left there.
 - **What can't ride leaves alone.** A refusal of one pull request (a red check,
   a conflict, no review) takes it out, tells its agent, and the train leaves
   without it. One GitHub is still computing or didn't answer for waits, and so

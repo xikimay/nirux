@@ -52,6 +52,8 @@ final class MergeQueueTaskAskTests: XCTestCase {
             XCTAssertEqual(own.outcome(of: 12), own.stopReason.map { .left($0.kind) })
             XCTAssertFalse(own.needsAPerson, "the next train may leave")
         }
+        let alone = saved([.stopped(red), .stopped(reason(.checks, "too"))], status: .stopped, stop: red, on: 0)
+        XCTAssertTrue(alone.needsAPerson, "each failed alone: the base may be the one to blame")
         for kind in [MergeQueue.StopReason.Kind.user, .interrupted, .merge, .postMerge, .github] {
             XCTAssertTrue(saved([.stopped(reason(kind))], status: .stopped, stop: reason(kind)).needsAPerson, kind.rawValue)
         }
@@ -68,6 +70,7 @@ final class MergeQueueTaskAskTests: XCTestCase {
         for kind in [MergeQueue.StopReason.Kind.conflict, .checks, .agentBusy, .changed, .dependency] {
             XCTAssertEqual(line(.left(kind), false)?.contains("call queue_pull_request again"), true, kind.rawValue)
         }
+        XCTAssertEqual(line(.left(.notMergeable), false)?.contains("leave it closed"), true)
         XCTAssertEqual(line(.merged, false)?.contains("is merged"), true)
         XCTAssertEqual(line(.merged, true)?.contains("nothing was merged"), true)
     }

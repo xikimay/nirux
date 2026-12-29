@@ -23,14 +23,19 @@ extension MergeQueueController {
         moveTaskAsks(to: .proposed) { $0.stage == .due }
     }
 
-    /// A queue starts, resumes or goes on with these.
-    func queueTaskAsks(_ numbers: [Int]) {
-        moveTaskAsks(to: .queued) { numbers.contains($0.number) }
+    /// A queue starts or goes on with these; nil: it resumes, whoever gave them.
+    func queueTaskAsks(_ numbers: [Int], by author: MergeQueue.NextList.Author?) {
+        moveTaskAsks(to: .queued, by: author) { numbers.contains($0.number) }
     }
 
-    private func moveTaskAsks(to stage: MergeQueue.TaskAsk.Stage, where isMoved: (MergeQueue.TaskAsk) -> Bool) {
+    private func moveTaskAsks(
+        to stage: MergeQueue.TaskAsk.Stage, by author: MergeQueue.NextList.Author? = nil, where isMoved: (MergeQueue.TaskAsk) -> Bool
+    ) {
         asks?.update { asks in
-            for index in asks.indices where isMoved(asks[index]) { asks[index].stage = stage }
+            for index in asks.indices where isMoved(asks[index]) {
+                asks[index].stage = stage
+                asks[index].queuedBy = author ?? asks[index].queuedBy
+            }
         }
     }
 
