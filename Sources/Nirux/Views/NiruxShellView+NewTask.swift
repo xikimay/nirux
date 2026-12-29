@@ -120,6 +120,7 @@ extension NiruxShellView {
         panel.onExistingBranch = { [weak self] repository in
             self?.showWorktreeListPalette(repositoryFolder: repository?.folder)
         }
+        panel.onDraft = { [weak self] in self?.newTaskDrafts[spaceID] = $0 }
         panel.onDismiss = { [weak self, weak panel] in
             guard let self else { return }
             if self.newTaskPanel === panel { self.newTaskPanel = nil }
@@ -161,6 +162,9 @@ extension NiruxShellView {
         if repositories.isEmpty, space.id != WorkspaceProfile.defaultID {
             suggestRepository(to: panel)
         }
+        // Kept until the user starts or clears it: a proposal or a plan line
+        // may take its place in this sheet.
+        if parentTask == nil, let draft = newTaskDrafts[spaceID] { panel.fill(draft) }
         return panel
     }
 

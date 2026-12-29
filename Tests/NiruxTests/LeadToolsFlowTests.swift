@@ -2313,6 +2313,7 @@ final class LeadToolsFlowTests: XCTestCase {
             let sheet = try XCTUnwrap(shell.newTaskPanel)
             XCTAssertEqual(sheet.space.id, lead.space)
             XCTAssertEqual(sheet.descriptionView.string, "Search page")
+            XCTAssertTrue(sheet.showsOptions, "all it proposes shows")
             XCTAssertEqual(sheet.selectedAgent, .codex)
             harness.waitUntil("the failed catalog") { sheet.modelPopup.toolTip == "Catalog offline" }
             XCTAssertEqual(sheet.selectedModel, "fast")

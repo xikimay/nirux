@@ -255,6 +255,82 @@ final class NewTaskFlowTests: UIFlowTestCase {
         }
     }
 
+    /// Options opens folded under a line that says what Start makes, with
+    /// what was chosen in it, and by itself on a repository that is gone.
+    func testOptionsFoldsUnderALineThatSumsItUp() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let gone = SpaceAnchor.folder(harness.root + "/gone")
+            _ = try Self.anchoredSpace(harness, also: [gone])
+            var sheet = try openSheet(harness)
+            let panel = try XCTUnwrap(sheet.panel)
+            let from = "from the checkout’s HEAD (main): origin has no default branch"
+            XCTAssertEqual(sheet.summaryLabel.stringValue, "repo · Claude Code · new branch " + from)
+            XCTAssertFalse(sheet.summaryLabel.isHidden)
+            XCTAssertTrue(sheet.agentPopup.isHiddenOrHasHiddenAncestor)
+            let folded = panel.frame
+
+            sheet.optionsButton.performClick(nil)
+            XCTAssertFalse(sheet.agentPopup.isHiddenOrHasHiddenAncestor)
+            XCTAssertTrue(sheet.summaryLabel.isHidden)
+            XCTAssertGreaterThan(panel.frame.height, folded.height)
+            describe("Fix the labels", in: sheet)
+            select(CodingAgent.codex.productName, in: sheet.agentPopup)
+            select("High effort", in: sheet.effortPopup)
+            sheet.editBranchButton.performClick(nil)
+            harness.type("fix/stale-labels", into: sheet.branchField)
+
+            sheet.optionsButton.performClick(nil)
+            XCTAssertEqual(sheet.summaryLabel.stringValue, "repo · Codex · High effort · fix/stale-labels " + from)
+            XCTAssertIdentical(panel.firstResponder, sheet.descriptionView, "not in the branch, folded away")
+            sheet.descriptionView.keyDown(with: try key("\r", code: 0x24, in: panel))
+            harness.waitUntil("the task's workspace", timeout: .gitWork) { shell.workspaces.contains { $0.title == "Fix the labels" } }
+            XCTAssertTrue(FileManager.default.fileExists(atPath: harness.root + "/repo.fix-stale-labels"))
+
+            sheet = try XCTUnwrap(shell.showNewPanel(selectedKey: gone.key))
+            harness.waitUntil("the folder's info") { sheet.info != nil }
+            XCTAssertTrue(sheet.showsOptions)
+            sheet.cancelButton.performClick(nil)
+        }
+    }
+
+    /// Cancel keeps what the user typed for the space's next sheet, even once
+    /// a plan line's took its place. A suggestion's text isn't kept, and
+    /// Start forgets it.
+    func testACancelledTextComesBackInItsSpace() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let space = try Self.anchoredSpace(harness)
+            var sheet = try openSheet(harness)
+            sheet.suggestionButtons[0].performClick(nil)
+            sheet.cancelButton.performClick(nil)
+            sheet = try openSheet(harness)
+            XCTAssertEqual(sheet.descriptionView.string, "")
+            let typed = "Half an idea\nwith its detail"
+            describe(typed, in: sheet)
+            sheet.cancelButton.performClick(nil)
+
+            shell.selectProfile(WorkspaceProfile.defaultID)
+            sheet = try openSheet(harness, waitingForInfo: false)
+            XCTAssertEqual(sheet.descriptionView.string, "", "another space's")
+            sheet.cancelButton.performClick(nil)
+
+            shell.selectProfile(space.id)
+            sheet = try openSheet(harness)
+            sheet.prefill("Planned work", planLine: "line", product: nil)
+            sheet.cancelButton.performClick(nil)
+
+            sheet = try openSheet(harness)
+            XCTAssertEqual(sheet.descriptionView.string, typed)
+            XCTAssertEqual(sheet.descriptionView.selectedRange(), NSRange(location: (typed as NSString).length, length: 0))
+            sheet.startButton.performClick(nil)
+            harness.waitUntil("the task's workspace", timeout: .gitWork) { shell.workspaces.contains { $0.title == "Half an idea" } }
+            sheet = try openSheet(harness)
+            XCTAssertEqual(sheet.descriptionView.string, "")
+            sheet.cancelButton.performClick(nil)
+        }
+    }
+
     func testAnExistingBranchKeepsTheSheetOpenWithTheError() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -567,10 +643,12 @@ final class NewTaskFlowTests: UIFlowTestCase {
             try FileManager.default.createDirectory(atPath: old, withIntermediateDirectories: true)
             var sheet = try openSheet(harness)
             XCTAssertEqual(sheet.repositoryPopup.titleOfSelectedItem, "No Repository")
+            XCTAssertFalse(sheet.showsOptions)
             sheet.cancelButton.performClick(nil)
             try FileManager.default.removeItem(atPath: old)
 
             sheet = try openSheet(harness)
+            XCTAssertTrue(sheet.showsOptions, "it asks there")
             XCTAssertEqual(sheet.repositoryPopup.itemTitles, ["No Repository", "", "Choose Repository…", "Clone from GitHub…", "New Project…"])
             XCTAssertEqual(sheet.repositoryPopup.titleOfSelectedItem, "Choose Repository…")
             describe("Fix the checkout rounding", in: sheet)
@@ -856,6 +934,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
             describe("Share the date helpers", in: sheet)
             select("Choose Repository…", in: sheet.repositoryPopup)
             harness.waitUntil("the repository picked") { sheet.selectedRepository?.name == "other" }
+            XCTAssertTrue(sheet.showsOptions, "its space is to choose")
             XCTAssertEqual(sheet.repositoryPopup.itemTitles, ["repo", "other", "", "No Repository", "", "Choose Repository…", "Clone from GitHub…", "New Project…"])
             XCTAssertFalse(sheet.spacePopup.isHidden)
             XCTAssertEqual(sheet.spacePopup.itemTitles, ["New Space “other”", "", "Add to “Repo”"])
@@ -886,6 +965,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
             harness.waitUntil("the repository picked") { sheet.selectedRepository?.name == "repo" }
             XCTAssertEqual(sheet.headingLabel.stringValue, "New in Repo")
             XCTAssertTrue(sheet.spacePopup.isHidden)
+            XCTAssertFalse(sheet.showsOptions, "nothing to choose")
             XCTAssertEqual(sheet.selectedAgent, .codex, "Repo's agent")
             select(NewTaskPanel.noRepositoryTitle, in: sheet.repositoryPopup)
             XCTAssertEqual(sheet.selectedAgent, .claude, "General's")
