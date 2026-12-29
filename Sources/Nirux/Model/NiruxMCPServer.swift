@@ -132,8 +132,9 @@ enum NiruxMCPServer {
     /// Every tool, pre-allowed for every Claude Nirux launches; the Lead's
     /// are listed to a Lead only, a task's (the same names) to the agent of
     /// any other Nirux workspace, and the app checks each call.
-    static let toolNames = localToolNames + [KeepFactTool.name] + LeadTools.names + [TaskTools.queuePullRequest] + PlanTools.names + ProductTools.names
-        + ResidentTools.names
+    static let toolNames = Array([
+        localToolNames, [KeepFactTool.name], LeadTools.names, [TaskTools.queuePullRequest], PlanTools.names, ProductTools.names, ResidentTools.names
+    ].joined())
 
     /// Who runs the server, and where.
     struct Context: Sendable {
