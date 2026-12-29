@@ -683,15 +683,22 @@ final class PtySession: @unchecked Sendable {
 
     func leaveCutTurnToUser() { state.machine.leaveCutTurnToUser() }
 
-    /// Whether Nirux may send that turn on by itself: where Resume could, and
-    /// with no offer of Claude's on screen, which Enter would accept.
+    /// See `AgentStatusMachine.promptFacts`.
+    func promptFacts(now: TimeInterval) -> String { state.machine.promptFacts(now: now) }
+
+    /// See `AgentStatusMachine.noteCutTurn`.
+    func noteCutTurn(heldBy hold: CutTurnHold) -> Bool { state.machine.noteCutTurn(heldBy: hold) }
+
+    /// What keeps Nirux from sending that turn on by itself: what keeps Resume
+    /// from it, or an offer of Claude's on screen, which Enter would accept.
     /// A turn the sleep cut also needs a sleep Nirux hasn't answered yet (`sleptAt`).
-    func goesOnByItself(sleptAt: TimeInterval, snapshot: ProcessSnapshot, now: TimeInterval) -> Bool {
-        guard let failure = agentTurnFailure, failure.waitsToGoOn, offerMayDraw(for: now) == 0,
-              !failure.cutBySleep || state.machine.mayGoOnAfterSleep(at: sleptAt) else { return false }
+    func cutTurnHold(sleptAt: TimeInterval, snapshot: ProcessSnapshot, now: TimeInterval) -> CutTurnHold? {
+        guard offerMayDraw(for: now) == 0 else { return .justEnded }
+        if agentTurnFailure?.cutBySleep == true, let hold = state.machine.cutTurnHold(sleptAt: sleptAt) { return hold }
         let foreground = foregroundProcess(snapshot: snapshot)
-        return agentResumeRefusal(foreground: foreground, snapshot: snapshot, now: now) == nil
-            && !saysItShowsADialog(foreground) && !showsClaudeOffer(of: foreground)
+        if let refusal = agentResumeRefusal(foreground: foreground, snapshot: snapshot, now: now) { return .refused(refusal) }
+        if saysItShowsADialog(foreground) { return .dialog }
+        return showsClaudeOffer(of: foreground) ? .offer : nil
     }
 
     // MARK: Branch Review comments (docs/design/branch-review.md, section 6.2)
@@ -1760,7 +1767,22 @@ final class PtySession: @unchecked Sendable {
         // ever (the last release may come from a paste's thread).
         let state = state
         DispatchQueue.main.async { state.expirePromptWatchers() }
-        if state.childPid > 0 { kill(state.childPid, SIGTERM) }
+        if state.childPid > 0 {
+            kill(state.childPid, SIGTERM)
+            Self.reapOnceEnded(state.childPid)
+        }
+    }
+
+    /// Holds no thread meanwhile: a shell that ignores its signals keeps only
+    /// this source, until it ends or Nirux quits.
+    private static func reapOnceEnded(_ pid: pid_t) {
+        let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .global(qos: .utility))
+        source.setEventHandler {
+            // Not WNOHANG: the exit is told a moment before it can be read.
+            waitpid(pid, nil, 0)
+            source.cancel()
+        }
+        source.resume()
     }
 }
 

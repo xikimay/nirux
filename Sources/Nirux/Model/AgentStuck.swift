@@ -20,6 +20,8 @@ struct AgentTurnFailure: Equatable, Sendable {
     var signInHeardAt: TimeInterval?
     /// Nirux doesn't send it on by itself, whatever cut it.
     var leftToUser = false
+    /// What last kept Nirux from sending it on by itself.
+    var hold: CutTurnHold?
     /// When Resume last typed `continue` (epoch seconds), and the
     /// keystroke time that left: a later keystroke is the user's.
     var resumeSentAt: TimeInterval?
@@ -183,4 +185,30 @@ enum AgentResumeRefusal: Equatable, Sendable {
     case needsFix
     /// `continue` went out moments ago.
     case alreadySent
+}
+
+/// Why Nirux doesn't send a cut turn on by itself now.
+enum CutTurnHold: Equatable, Sendable {
+    case screenOff
+    /// Its task is being resumed, or moves to or from Nirux Cloud.
+    case taskMoves
+    /// Its task is archived or on Nirux Cloud, or its space resumes nothing.
+    case taskStays
+    case budget
+    /// Nirux Cloud hasn't said lately that the session is still this Mac's.
+    case cloudSilent
+    /// Another agent's message started it.
+    case agentMessage
+    /// Claude may still draw an offer.
+    case justEnded
+    /// The user pressed Esc in it.
+    case interrupted
+    /// Nirux sent the agent on once since the Mac last slept.
+    case sentOnAlready
+    case refused(AgentResumeRefusal)
+    case dialog
+    case offer
+    case askingNetwork
+    case noNetwork
+    case hooksUnread
 }

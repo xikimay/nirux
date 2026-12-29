@@ -16,6 +16,8 @@ final class CutTurnFlowTests: XCTestCase {
 
         @MainActor var wentOn: Bool { pty.agentTurnFailure?.resumeSentAt != nil }
 
+        @MainActor var hold: CutTurnHold? { pty.agentTurnFailure?.hold }
+
         @MainActor func startTurn() { hear(.userPromptSubmit) }
 
         @MainActor func endTurn() { hear(.stop) }
@@ -99,11 +101,13 @@ final class CutTurnFlowTests: XCTestCase {
             mac.isScreenOn = false
             check(0, since: start, harness)
             XCTAssertEqual(mac.lookups, 0, "a dark wake")
+            XCTAssertEqual([first.hold, second.hold], [.screenOff, .screenOff])
             mac.isScreenOn = true
             mac.network = .offline
             check(1, since: start, harness)
             XCTAssertEqual(mac.lookups, 1)
             XCTAssertFalse(first.wentOn || second.wentOn, "no network yet")
+            XCTAssertTrue([first.hold, second.hold].contains(.noNetwork))
 
             mac.network = .answers
             check(2, since: start, harness)
@@ -145,11 +149,13 @@ final class CutTurnFlowTests: XCTestCase {
             mac.duringLookup = { mac.isScreenOn = false }
             check(1, since: start, harness)
             XCTAssertFalse(cut.wentOn, "its lid closed")
+            XCTAssertEqual(cut.hold, .screenOff)
 
             mac.isScreenOn = true
             mac.duringLookup = { cut.pty.sendRaw("wait") }
             check(2, since: start, harness)
             XCTAssertFalse(cut.wentOn, "a draft")
+            XCTAssertEqual(cut.hold, .refused(.userTyped))
 
             cut.pty.sendRaw("\r")
             cut.failTurn()
@@ -157,6 +163,7 @@ final class CutTurnFlowTests: XCTestCase {
             check(3, since: start, harness)
             XCTAssertEqual(mac.lookups, 3)
             XCTAssertFalse(cut.wentOn, "its space's switch")
+            XCTAssertEqual(cut.hold, .taskStays)
         }
     }
 
@@ -200,6 +207,7 @@ final class CutTurnFlowTests: XCTestCase {
             cut.failTurn()
             check(2, since: start, harness)
             XCTAssertFalse(cut.wentOn, "no sleep since")
+            XCTAssertEqual(cut.hold, .sentOnAlready)
             XCTAssertNotNil(cut.pty.agentTurnFailure, "Resume is still offered")
             mac.sleptAt = Date().timeIntervalSince1970
             check(3, since: start, harness)
@@ -223,6 +231,7 @@ final class CutTurnFlowTests: XCTestCase {
             cut.pty.sendRaw("\u{1B}")
             check(1, since: start, harness)
             XCTAssertFalse(cut.wentOn, "after the failure")
+            XCTAssertEqual(cut.hold, .interrupted)
 
             cut.pty.sendRaw("\r")
             cut.startTurn()
@@ -308,6 +317,7 @@ final class CutTurnFlowTests: XCTestCase {
             XCTAssertFalse(cut.wentOn, "its end isn't heard yet")
             shell.agentTurnEnded(in: cut.task, column: column, at: start, failed: true)
             XCTAssertNil(cut.task.talkTurn)
+            XCTAssertEqual(cut.hold, .agentMessage)
             check(1, since: start, harness)
             XCTAssertFalse(cut.wentOn)
 
@@ -406,6 +416,7 @@ final class CutTurnFlowTests: XCTestCase {
             copies.heardHere[key] = start - 3600
             check(1, since: start, harness)
             XCTAssertFalse(cut.wentOn, "heard before the Mac slept")
+            XCTAssertEqual(cut.hold, .cloudSilent)
             XCTAssertTrue(other.wentOn, "it holds no other")
             check(2, since: start, harness)
             XCTAssertEqual(mac.lookups, 1, "nothing to ask the network for")
@@ -431,6 +442,7 @@ final class CutTurnFlowTests: XCTestCase {
             shell.cloudMoves[cut.task.id] = .init(direction: .returning, step: "")
             check(1, since: start, harness)
             XCTAssertFalse(cut.wentOn)
+            XCTAssertEqual(cut.hold, .taskMoves)
             shell.cloudMoves[cut.task.id] = nil
             check(2, since: start, harness)
             XCTAssertTrue(cut.wentOn)
@@ -456,6 +468,7 @@ final class CutTurnFlowTests: XCTestCase {
             shell.usageMonitor = monitor
             check(2, since: start, harness)
             XCTAssertFalse(cut.wentOn, "over budget")
+            XCTAssertEqual(cut.hold, .budget)
             shell.takeBudgetChoice(.keepGoing, workspaceID: cut.task.id)
             check(3, since: start, harness)
             XCTAssertTrue(cut.wentOn)

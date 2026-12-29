@@ -56,7 +56,8 @@ struct ClaudeCodeVersion: Comparable, CustomStringConvertible {
     }
 
     /// The version of the `claude` at `path`, from its install layout:
-    /// - the native installer links it to `…/claude/versions/<version>`;
+    /// - the native installer links it to `…/claude/versions/<version>`, or
+    ///   through it into an app bundle, whose Info.plist says;
     /// - Homebrew's cask keeps it in `…/Caskroom/claude-code/<version>/`;
     /// - npm, pnpm, yarn and bun link it into the `@anthropic-ai/claude-code`
     ///   package, whose package.json says;
@@ -70,6 +71,10 @@ struct ClaudeCodeVersion: Comparable, CustomStringConvertible {
         if directory.lastPathComponent == "versions",
            directory.deletingLastPathComponent().lastPathComponent == "claude",
            let version = ClaudeCodeVersion(resolved.lastPathComponent) {
+            return version
+        }
+        if directory.lastPathComponent == "MacOS",
+           let version = bundleVersion(at: directory.deletingLastPathComponent().appendingPathComponent("Info.plist")) {
             return version
         }
         if directory.deletingLastPathComponent().lastPathComponent == "claude-code",
@@ -89,6 +94,13 @@ struct ClaudeCodeVersion: Comparable, CustomStringConvertible {
             candidate.deleteLastPathComponent()
         }
         return nil
+    }
+
+    /// The version in an app bundle's Info.plist, if it is Claude Code's.
+    private static func bundleVersion(at url: URL) -> ClaudeCodeVersion? {
+        guard let info = NSDictionary(contentsOf: url), info["CFBundleIdentifier"] as? String == "com.anthropic.claude-code",
+              let version = info["CFBundleShortVersionString"] as? String else { return nil }
+        return ClaudeCodeVersion(version)
     }
 
     /// The version in a package.json, if it is Claude Code's.

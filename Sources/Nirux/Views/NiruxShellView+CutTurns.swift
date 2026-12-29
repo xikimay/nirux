@@ -1,5 +1,6 @@
 import AppKit
 import NiruxCore
+import os
 
 // MARK: - Turns the Mac's sleep or a sign-out cut
 
@@ -34,28 +35,33 @@ extension NiruxShellView {
     func resumeCutTurns(snapshot: ProcessSnapshot, now: TimeInterval = Date().timeIntervalSince1970) {
         let sinceAsked = now - cutTurnPace.askedAt
         guard !cutTurnPace.isAsking, !(0..<Self.cutTurnSpacing).contains(sinceAsked) else { return }
-        guard sideEffects.isScreenOn(), firstCutTurn(snapshot: snapshot, now: now) != nil else { return cutTurnPace.unresolved = 0 }
+        guard let (task, column) = firstCutTurn(snapshot: snapshot, now: now) else { return cutTurnPace.unresolved = 0 }
         // The Mac slept again: the checks before it say nothing of this network.
         if !(0..<Self.unresolvedChecksLast).contains(sinceAsked) { cutTurnPace.unresolved = 0 }
         (cutTurnPace.askedAt, cutTurnPace.isAsking) = (now, true)
+        if ![.noNetwork, .hooksUnread].contains(column.pty?.agentTurnFailure?.hold) { note(.askingNetwork, of: column, in: task) }
         let began = Date()
-        Task { [weak self] in
+        Task { [weak self, weak task, weak column] in
             let answer = await self?.sideEffects.askNetwork()
+            guard let self, let answer else { return }
             // The spacing runs from the answer: a lookup may be slow after a wake.
-            self?.cutTurnPace.askedAt += Date().timeIntervalSince(began)
-            self?.cutTurnPace.isAsking = false
-            if let answer { self?.resumeFirstCutTurn(on: answer) }
+            cutTurnPace.askedAt += Date().timeIntervalSince(began)
+            cutTurnPace.isAsking = false
+            cutTurnPace.unresolved = answer == .connected ? cutTurnPace.unresolved + 1 : 0
+            let reachesClaude = answer == .answers || cutTurnPace.unresolved >= Self.unresolvedChecksBeforeGoing
+            // The hooks, the user or the lid may have moved meanwhile.
+            if reachesClaude, AgentHookCenter.shared.drain() { return resumeFirstCutTurn() }
+            if let task, let column { note(reachesClaude ? .hooksUnread : .noNetwork, of: column, in: task) }
         }
     }
 
-    private func resumeFirstCutTurn(on network: NetworkAnswer) {
-        cutTurnPace.unresolved = network == .connected ? cutTurnPace.unresolved + 1 : 0
-        guard network == .answers || cutTurnPace.unresolved >= Self.unresolvedChecksBeforeGoing else { return }
-        // The hooks, the user or the lid may have moved meanwhile.
-        guard AgentHookCenter.shared.drain(), sideEffects.isScreenOn() else { return }
+    private func resumeFirstCutTurn() {
         let (snapshot, now) = (readsProcesses(), Date().timeIntervalSince1970)
-        guard let (task, column) = firstCutTurn(snapshot: snapshot, now: now),
-              column.pty?.resumeFailedTurn(snapshot: snapshot, now: now, byItself: true) == nil else { return }
+        guard let (task, column) = firstCutTurn(snapshot: snapshot, now: now), let pty = column.pty else { return }
+        if let refusal = pty.resumeFailedTurn(snapshot: snapshot, now: now, byItself: true) {
+            return note(.refused(refusal), of: column, in: task)
+        }
+        Self.cutTurnLog.notice("sent on task=\(task.id.prefix(8), privacy: .public)")
         if task.isResident {
             column.wakeWent(at: now)
             task.wokeAt = AgentWake(at: now, reason: "Its turn was cut").counted(in: task.wokeAt, at: now, timeZone: .current)
@@ -66,21 +72,36 @@ extension NiruxShellView {
 
     /// The first cut turn Nirux may send on now.
     private func firstCutTurn(snapshot: ProcessSnapshot, now: TimeInterval) -> (task: WorkspaceState, column: ColumnState)? {
-        for task in workspaces {
-            let cut = task.columns.filter { $0.pty?.waitsToGoOn == true }
-            guard !cut.isEmpty, !task.isClosing, !resumingTasks.contains(task.id), cloudMoves[task.id] == nil else { continue }
-            guard mayGoOnByItself(task) else {
-                cut.forEach { $0.pty?.leaveCutTurnToUser() }
-                continue
+        for task in workspaces where !task.isClosing {
+            for column in task.columns where column.pty?.waitsToGoOn == true {
+                guard let hold = cutTurnHold(of: column, in: task, snapshot: snapshot, now: now) else { return (task, column) }
+                note(hold, of: column, in: task)
+                if hold == .taskStays { column.pty?.leaveCutTurnToUser() }
             }
-            guard !isHeld(task, now: now), isKnownHere(task, now: now) else { continue }
-            // One an agent's message started becomes the user's once its end is heard (`agentTurnEnded`).
-            if let column = cut.first(where: { column in
-                column.pty?.goesOnByItself(sleptAt: sideEffects.sleptAt(), snapshot: snapshot, now: now) == true
-                    && column.agentUUID.map { isTalkTurn(of: task, agentUUID: $0) } != true
-            }) { return (task, column) }
         }
         return nil
+    }
+
+    private func cutTurnHold(of column: ColumnState, in task: WorkspaceState, snapshot: ProcessSnapshot, now: TimeInterval) -> CutTurnHold? {
+        guard sideEffects.isScreenOn() else { return .screenOff }
+        guard !resumingTasks.contains(task.id), cloudMoves[task.id] == nil else { return .taskMoves }
+        guard mayGoOnByItself(task) else { return .taskStays }
+        guard !isHeld(task, now: now) else { return .budget }
+        guard isKnownHere(task, now: now) else { return .cloudSilent }
+        if let hold = column.pty?.cutTurnHold(sleptAt: sideEffects.sleptAt(), snapshot: snapshot, now: now) { return hold }
+        // The user's once its end is heard (`agentTurnEnded`).
+        return column.agentUUID.map { isTalkTurn(of: task, agentUUID: $0) } == true ? .agentMessage : nil
+    }
+
+    /// `log show --predicate 'subsystem == "com.xikimay.nirux" AND category == "cutTurns"'`.
+    private static let cutTurnLog = Logger(subsystem: "com.xikimay.nirux", category: "cutTurns")
+
+    /// Logs what holds a cut turn, once for as long as it does.
+    func note(_ hold: CutTurnHold, of column: ColumnState, in task: WorkspaceState) {
+        guard let pty = column.pty, pty.waitsToGoOn, pty.noteCutTurn(heldBy: hold) else { return }
+        Self.cutTurnLog.notice(
+            "held task=\(task.id.prefix(8), privacy: .public) by=\(String(describing: hold), privacy: .public) \(pty.promptFacts(now: Date().timeIntervalSince1970), privacy: .public)"
+        )
     }
 
     /// Otherwise its cut turns are the user's for good: turning the switch on

@@ -522,9 +522,9 @@ final class StuckAgentTests: XCTestCase {
             _ = apply(event(.stopFailure, at: 5, errorKind: "server_error"), focused: focused)
             XCTAssertNotEqual(machine.state, .working, "nor does a relaunch send it on")
         }
-        XCTAssertFalse(machine.mayGoOnAfterSleep(at: .infinity))
+        XCTAssertEqual(machine.cutTurnHold(sleptAt: .infinity), .interrupted)
         _ = apply(event(.userPromptSubmit, at: 6))
-        XCTAssertTrue(machine.mayGoOnAfterSleep(at: .infinity))
+        XCTAssertNil(machine.cutTurnHold(sleptAt: .infinity))
     }
 
     func testOnlyAReplyTheMacsSleepCutReadsAsCutBySleep() {
