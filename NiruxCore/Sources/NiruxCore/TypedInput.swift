@@ -37,14 +37,23 @@ public struct TypedInput: Equatable, Sendable {
     private var pieces: [Piece] = []
     private var sent: [Sent] = []
     private var line = ""
+    private var dialogLine = ""
     private var openPaste: Data?
     /// Nothing is told of a message sent before.
     private var knownSince: TimeInterval
 
     public init(since: TimeInterval) { knownSince = since }
 
+    /// What the next Enter sends, when the user typed all of it key by key;
+    /// nil when any of it came in one piece, or may sit elsewhere.
+    public var typedLine: String? { openPaste == nil && !line.contains(Self.wordEnd) && !goesOn ? line : nil }
+
+    /// Claude Code: a backslash, then Enter, adds a line to the message.
+    private var goesOn: Bool { line.last == "\\" }
+
     /// `sends`: it ends on the Enter that sends the prompt.
     public mutating func note(_ data: Data, sends: Bool, at time: TimeInterval) {
+        let goesOn = goesOn
         if let openPaste {
             notePaste(openPaste + data, at: time)
         } else if data.starts(with: Self.pasteStart) {
@@ -54,9 +63,23 @@ public struct TypedInput: Equatable, Sendable {
             noteKeys(data, at: time)
         }
         guard sends, openPaste == nil else { return }
+        if goesOn { return }
         sent = (sent + [Sent(at: time, words: Set(Self.words(of: line).map(\.hashValue)))]).suffix(Self.maxSent)
         line = ""
     }
+
+    /// A key that a dialog takes: the line under way stays in the prompt.
+    /// Text may go there too, if the dialog closed without telling.
+    public mutating func noteInDialog(_ data: Data, sends: Bool, isAnswer: Bool, at time: TimeInterval) {
+        swap(&line, &dialogLine)
+        note(data, sends: sends, at: time)
+        swap(&line, &dialogLine)
+        if !isAnswer, data.first != 0x1B { endWord() }
+    }
+
+    /// Nirux pressed Enter after a paste of its own: the prompt is empty, and
+    /// the user sent nothing.
+    public mutating func noteEnterByNirux() { line = "" }
 
     /// A message Nirux hands the agent without this terminal.
     public mutating func noteDelivered(_ text: String, at time: TimeInterval) { keep(text, at: time) }

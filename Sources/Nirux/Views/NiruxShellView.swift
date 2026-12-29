@@ -512,7 +512,10 @@ final class NiruxShellView: NSView {
             // An agent's questions and Allows hold within one space.
             if settleTalks(now: Date().timeIntervalSince1970) { checkAgentWakes() }
         }
-        workspaceStore.onProfileCreated = { [weak self] space in self?.changeSpaceDefaults(spaceID: space) { $0.team = false } }
+        workspaceStore.onProfileCreated = { [weak self] space in
+            self?.changeSpaceDefaults(spaceID: space) { $0.team = false }
+            AgreementLog.shared.begin(spaceIDs: [space])
+        }
         wantsLayer = true
         layer?.backgroundColor = Theme.Color.canvas.cgColor
         divider.boxType = .separator
@@ -791,6 +794,7 @@ final class NiruxShellView: NSView {
         syncCloudJournals(snapshot: snapshot)
         // Save state every ~10s (every 5th tick)
         if heartbeatTick % 5 == 0 {
+            AgreementLog.shared.retry()
             saveState(snapshot: snapshot)
             offerTeamIfDue()
             // Picks up an agent CLI installed from a terminal, while
@@ -820,6 +824,9 @@ final class NiruxShellView: NSView {
         workspace.onUserPrompt = { [weak self, weak workspace] column, typedAt in
             guard let self, let workspace else { return }
             self.retireMissionQuestions(of: column, in: workspace, promptedAt: typedAt)
+        }
+        workspace.onUserMessage = { [weak self, weak workspace] column, message in
+            if let workspace { self?.noteUserMessage(message, toAgent: column.agentUUID, in: workspace) }
         }
         workspace.onTerminalOpenURL = { [weak self] targetWorkspace, url, isIsolated in
             self?.openWebView(url: url, in: targetWorkspace, isIsolated: isIsolated)
@@ -1434,7 +1441,7 @@ extension NiruxShellView {
         commandPalette?.show(relativeTo: window, sections: paletteSections(), placement: commandPalettePlacement)
     }
 
-    private func makeCommandPaletteIfNeeded() {
+    func makeCommandPaletteIfNeeded() {
         guard commandPalette == nil else { return }
         let palette = CommandPalette()
         palette.onURLSubmit = { [weak self] url in

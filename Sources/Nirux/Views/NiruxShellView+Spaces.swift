@@ -84,6 +84,7 @@ extension NiruxShellView {
         productSelections.removeValue(forKey: profileID)
         knowledgeSelections.removeValue(forKey: profileID)
         projectStore.markDeleted(profileID)
+        AgreementLog.shared.forget(spaceID: profileID, heir: WorkspaceProfile.defaultID)
         SpaceDefaultsStore.removeFiles(ofSpace: profileID)
         refreshAfterWorkspaceMutation(refocusing: refocusing)
         // Opened while the confirmation was up: its space is gone.

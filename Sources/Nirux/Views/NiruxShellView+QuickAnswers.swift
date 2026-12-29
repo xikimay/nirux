@@ -12,7 +12,9 @@ extension NiruxShellView {
         guard let terminalInput = TypedPromptSanitizer.terminalInput(for: answer) else { return false }
         // A hook still in the queue may say the agent moved on.
         guard AgentHookCenter.shared.drain(), let place = liveColumn(where: { $0.agentUUID == agentUUID }), let pty = place.column.pty,
-              pty.typeQuickAnswer(terminalInput, to: turnEndedAt, foreground: pty.foregroundProcess(snapshot: ProcessSnapshot()))
+              pty.typeQuickAnswer(
+                  terminalInput, words: answer, to: turnEndedAt, foreground: pty.foregroundProcess(snapshot: ProcessSnapshot())
+              )
         else { return false }
         if let index = workspaces.firstIndex(where: { $0 === place.workspace }) { noteCatchUpTaskAnswered(workspaceIndex: index) }
         return true

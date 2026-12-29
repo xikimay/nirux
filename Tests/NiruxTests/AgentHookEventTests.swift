@@ -53,6 +53,7 @@ final class AgentHookEventTests: XCTestCase {
             XCTAssertEqual(older.finalWords, .init(text: "The key:\n[withheld: it looks like a secret]", heldSecret: true), "an older receiver's")
             event.applyAccount(environment: [:], markers: URL(fileURLWithPath: "/nonexistent"), running: { _ in nil }, read: { _ in nil })
             XCTAssertNil(event.withheldMessage, "dropped with the message")
+            XCTAssertEqual(event.lastQuestion, kind == .claude ? "Shall I keep it?" : nil, "no model reads it")
         }
     }
 

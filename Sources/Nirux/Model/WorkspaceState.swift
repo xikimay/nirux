@@ -254,6 +254,8 @@ final class WorkspaceState {
     var hasNotification: Bool { notification != nil }
     /// Start of the last successful PR read for this revision, including an empty result.
     private(set) var pullRequestReadAt: TimeInterval?
+    /// When the head of `prInfo` was first read.
+    private(set) var pullRequestHeadReadAt: TimeInterval?
     var prInfo: PRInfo? {
         didSet {
             if prInfo?.url != oldValue?.url || prInfo?.state != .open { prFeedback = nil }
@@ -383,6 +385,8 @@ final class WorkspaceState {
     var onLaunchFailure: ((ColumnState) -> Void)?
     /// The user typed a prompt to a column's agent (`ColumnState.onUserPrompt`).
     var onUserPrompt: ((ColumnState, TimeInterval) -> Void)?
+    /// See `PtySession.onUserMessage`.
+    var onUserMessage: ((ColumnState, PtySession.UserMessage) -> Void)?
     /// The header follows the terminal title. The sidebar doesn't display it.
     var onColumnTitleChanged: ((ColumnState) -> Void)?
     var onFocusedColumnChanged: (() -> Void)?
@@ -648,6 +652,7 @@ extension WorkspaceState {
         if !sameRevision || (context?.identity.isDirty == true && Self.isTerminalPullRequest(prInfo)) {
             prInfo = nil
             pullRequestReadAt = nil
+            pullRequestHeadReadAt = nil
         }
         diffStats = nil
         if !titleIsManual, let branch = context?.branch, !branch.isEmpty {
@@ -680,6 +685,7 @@ extension WorkspaceState {
         else { return false }
         pullRequestReadFailed = false
         pullRequestReadAt = readStartedAt
+        if prInfo?.headRefOid != info?.headRefOid { pullRequestHeadReadAt = readStartedAt }
         pullRequestSpace = profileID
         if !isInactive, let info,
            let seen = SessionPullRequests.Observation(info, space: profileID, branch: context.branch,
@@ -969,6 +975,9 @@ extension WorkspaceState {
         col.onUserPrompt = { [weak self, weak col] typedAt in
             guard let self, let col else { return }
             self.onUserPrompt?(col, typedAt)
+        }
+        col.onUserMessage = { [weak self, weak col] message in
+            if let col { self?.onUserMessage?(col, message) }
         }
         col.onAgentAttention = { [weak self, weak col] reason in
             guard let self else { return }

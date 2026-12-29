@@ -452,6 +452,9 @@ extension NiruxShellView {
                 completion(.opened)
                 self.recordStartedTask()
                 let workspaceID = self.openTaskWorkspace(self.placingNewRepository(named), created)
+                if !named.startedByLead, !named.startedByTaskAgent, let task = self.workspaces.first(where: { $0.id == workspaceID }) {
+                    self.noteUserWords(toAgent: nil, in: task)
+                }
                 opened?(workspaceID, created)
             }
         }

@@ -24,6 +24,7 @@ extension NiruxShellView {
             showToast("This request was already answered, or it expired")
             return
         }
+        noteUserWords(toAgent: agentUUID, in: workspaces[workspaceIndex])
         // The column's `claude` must still run the session that asked.
         let foreground = pty.foregroundProcess(snapshot: snapshot)
         let sent = request.sessionID.map { sessionID in

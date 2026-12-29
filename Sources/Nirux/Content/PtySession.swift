@@ -259,7 +259,7 @@ final class PtySession: @unchecked Sendable {
     }
 
     /// A dialog that keys would answer is open.
-    var dialogWaitsForKeys: Bool { state.machine.pendingDialogs.contains(where: state.machine.waitsForKeys) }
+    var dialogWaitsForKeys: Bool { state.machine.dialogWaitsForKeys }
 
     /// The question the foreground `claude`'s last turn ended on (see
     /// `AgentStatusMachine.askedQuestion`).
@@ -377,9 +377,11 @@ final class PtySession: @unchecked Sendable {
     /// `turnEndedAt` when it may go in (`AgentStatusMachine
     /// .acceptsQuickAnswer`), as a prompt the user's click sends; false,
     /// and nothing typed, otherwise.
-    func typeQuickAnswer(_ terminalInput: String, to turnEndedAt: TimeInterval, foreground: ForegroundProcess?) -> Bool {
+    func typeQuickAnswer(
+        _ terminalInput: String, words: String? = nil, to turnEndedAt: TimeInterval, foreground: ForegroundProcess?
+    ) -> Bool {
         guard acceptsQuickAnswer(to: turnEndedAt, foreground: foreground) else { return false }
-        typePromptFromUser(terminalInput)
+        typePromptFromUser(terminalInput, words: words)
         return true
     }
 
@@ -421,8 +423,10 @@ final class PtySession: @unchecked Sendable {
     }
 
     /// Types a prompt the user's click sends into this agent (see
-    /// `AgentStatusMachine.notePromptFromUser`).
-    func typePromptFromUser(_ terminalInput: String) {
+    /// `AgentStatusMachine.notePromptFromUser`). `words`: what they answered,
+    /// nil for a prompt Nirux wrote.
+    func typePromptFromUser(_ terminalInput: String, words: String? = nil) {
+        tellUserMessage(words, isClicked: true)
         state.machine.notePromptFromUser()
         sendRaw(terminalInput)
     }
@@ -662,6 +666,7 @@ final class PtySession: @unchecked Sendable {
         let foreground = foregroundProcess(snapshot: snapshot)
         if let refusal = agentResumeRefusal(foreground: foreground, snapshot: snapshot, now: now) { return refusal }
         guard let input = TypedPromptSanitizer.terminalInput(for: "continue") else { return .notStopped }
+        if !byItself { tellUserMessage(nil) }
         state.machine.markResumeSent(now: now)
         sendRaw(input, typedByNirux: byItself)
         state.machine.noteResumeTyped(byItself: byItself)
@@ -773,9 +778,10 @@ final class PtySession: @unchecked Sendable {
     @discardableResult
     func submitPastedPrompt(keepingInFront process: ProcessInstance) -> Bool {
         let enter: UInt8 = 13
+        let isTold = tellUserMessage(nil)
         guard press(enter, keepingInFront: process) else { return false }
         state.machine.notePromptFromUser()
-        state.noteTypedInput(Data([enter]))
+        state.noteTypedInput(Data([enter]), isTold: isTold)
         state.machine.noteUserInput(now: state.now)
         return true
     }
@@ -1241,11 +1247,74 @@ final class PtySession: @unchecked Sendable {
         let abandoned = prompts.flatMap { state.machine.noteTranscriptPrompt($0) }
         if !abandoned.isEmpty { onApprovalsAbandoned?(abandoned) }
         noteUserPrompt(since: userPromptBefore)
+        for prompt in prompts where prompt.typed { tellMessageFromElsewhere(at: prompt.submittedAt ?? prompt.at) }
     }
 
     private func noteUserPrompt(since before: TimeInterval?) {
         guard let typedAt = state.machine.lastPromptByUserAt, typedAt != before else { return }
         onUserPrompt?(typedAt)
+    }
+
+    /// A person's message that no Enter here sent: from Remote Control. A
+    /// conversation resumed holds older ones, one Nirux launches starts with
+    /// its prompt.
+    private func tellMessageFromElsewhere(at time: TimeInterval) {
+        let startedAt = max(state.startedAt, state.machine.conversationChangedAt)
+        guard time > startedAt else { return }
+        let isFirst = conversationReadFrom != startedAt
+        conversationReadFrom = startedAt
+        guard !state.takeKnownMessage(at: time, since: startedAt) else { return }
+        guard !isFirst || time - startedAt > Self.launchPromptDelay || state.userPressedEnterLast(before: startedAt) else { return }
+        onUserMessage?(UserMessage(at: time, text: nil, question: nil))
+    }
+
+    private static let launchPromptDelay: TimeInterval = 30
+    /// The start of the conversation whose first message was read.
+    private var conversationReadFrom: TimeInterval?
+
+    /// Something the user sends the agent in front.
+    struct UserMessage {
+        let at: TimeInterval
+        /// Nil unless they typed all of it, or clicked it.
+        let text: String?
+        /// What the agent asked, the message its answer.
+        let question: AgentStatusMachine.AskedQuestion?
+    }
+
+    /// Called before the message reaches the agent (main queue): a merge can
+    /// follow at once.
+    var onUserMessage: ((UserMessage) -> Void)?
+
+    /// `isClicked`: on the question Nirux shows, not the last one on screen.
+    /// Whether a message to the agent was told, no dialog's key.
+    @discardableResult
+    private func tellUserMessage(_ text: String?, isClicked: Bool = false) -> Bool {
+        guard let onUserMessage else { return false }
+        let snapshot = ProcessSnapshot()
+        let front = foregroundProcess(snapshot: snapshot)
+        guard snapshot.isEmpty || front.map({ runsAgent($0, snapshot: snapshot) }) == true else { return false }
+        // A dialog takes them, not the question. An empty Enter may take in a suggested prompt: nobody knows its words.
+        let isAnswer = !dialogWaitsForKeys && text?.isEmpty != true
+        let shown = isClicked ? agentQuestion(foreground: front) : nil
+        let question = shown ?? state.machine.answeredQuestion(foreground: front)
+        onUserMessage(UserMessage(
+            at: state.now.timeIntervalSince1970, text: isAnswer ? text : nil, question: isAnswer ? question : nil
+        ))
+        return !dialogWaitsForKeys
+    }
+
+    /// `front` is an agent, or a launcher (`npx`, `caffeinate`) over one.
+    private func runsAgent(_ front: ForegroundProcess, snapshot: ProcessSnapshot) -> Bool {
+        front.interactiveAgent != nil || front.agent == nil && !Shell.isShell(front.name)
+            && snapshot.firstDescendantName(of: front.instance.pid) { CodingAgent(rawValue: $0) != nil } != nil
+    }
+
+    /// Whether `keys` may answer the dialog of the agent in front: Claude's
+    /// answers are known, another agent's may be any key.
+    private func mayAnswerDialog(_ keys: Data) -> Bool {
+        if dialogWaitsForKeys { return AgentStatusMachine.answersApproval(keys) }
+        return keys.count == 1
+            && (state.machine.agyAnswering || state.said.withLock { $0.reports.values.contains { $0.status.state == .blocked } })
     }
 
     /// A read on the main queue stays short; a long tool output takes a few.
@@ -1481,7 +1550,15 @@ final class PtySession: @unchecked Sendable {
     /// (e.g. Enter when Claude Code enables kitty keyboard protocol).
     /// `typedByNirux`: a message Nirux types itself, not for the user.
     func sendRaw(_ data: Data, typedByNirux: Bool = false) {
-        state.noteTypedInput(data, byNirux: typedByNirux)
+        var isTold = false
+        if !typedByNirux {
+            if data == AgentStatusMachine.enterKey {
+                isTold = tellUserMessage(typedInput.typedLine)
+            } else if mayAnswerDialog(data) {
+                tellUserMessage(nil)
+            }
+        }
+        state.noteTypedInput(data, byNirux: typedByNirux, isTold: isTold)
         state.writeToPty(data)
     }
 
@@ -1770,12 +1847,44 @@ private final class PtyState: @unchecked Sendable {
 
     /// What tells a message the user typed from any other (`KeepRequest`).
     private(set) var typedInput = TypedInput(since: Date().timeIntervalSince1970)
+    /// The last Enters written here.
+    private var enters: [(at: TimeInterval, byNirux: Bool)] = []
+    /// The last messages sent from here, told or written by Nirux, not read
+    /// in the conversation yet.
+    private var knownMessages: [TimeInterval] = []
+    private(set) var startedAt: TimeInterval = 0
+    private static let entersKept = 50
 
-    func noteTypedInput(_ data: Data, byNirux: Bool = false) {
+    /// Whether a message known since `start` is the one of `time`: each is one.
+    func takeKnownMessage(at time: TimeInterval, since start: TimeInterval) -> Bool {
+        guard let index = knownMessages.lastIndex(where: {
+            $0 > start && $0 <= time + AgentStatusMachine.transcriptTimeResolution && time - $0 < AgentStatusMachine.promptHookDelay
+        }) else { return false }
+        knownMessages.remove(at: index)
+        return true
+    }
+
+    /// The user, not Nirux, launched what started at `time`.
+    func userPressedEnterLast(before time: TimeInterval) -> Bool { enters.last { $0.at <= time }?.byNirux == false }
+
+    /// `isTold`: see `onUserMessage`.
+    func noteTypedInput(_ data: Data, byNirux: Bool = false, isTold: Bool = false) {
         guard data != Self.redrawNudge else { return }
         let time = now
-        // A key Nirux presses in a menu is nobody's word.
-        if !byNirux || data.count > 1 { noteInput(data, at: time) }
+        let sends = AgentStatusMachine.sendsPrompt(data)
+        if sends { enters = (enters + [(time.timeIntervalSince1970, byNirux)]).suffix(Self.entersKept) }
+        // The user's keys come one by one: a message with its Enter is one Nirux types, for them or not.
+        if sends, byNirux || isTold || data != AgentStatusMachine.enterKey {
+            knownMessages = (knownMessages + [time.timeIntervalSince1970]).suffix(Self.entersKept)
+        }
+        if !byNirux, machine.openDialogs.contains(where: machine.waitsForKeys) {
+            let isAnswer = AgentStatusMachine.answersApproval(data)
+            typedInput.noteInDialog(data, sends: sends, isAnswer: isAnswer, at: time.timeIntervalSince1970)
+        } else if !byNirux || data.count > 1 {
+            noteInput(data, at: time)
+        } else if sends {
+            typedInput.noteEnterByNirux()
+        }
         machine.noteKeystroke(now: time, keys: data, byNirux: byNirux)
         if data.count == 1, let byte = data.first, !byNirux, childPid > 0, byte == shellInterruptByte,
            tcgetpgrp(ptyFd) == childPid, foregroundProcess(snapshot: ProcessSnapshot()).map({ Shell.isShell($0.name) }) == true {
@@ -1845,7 +1954,10 @@ private final class PtyState: @unchecked Sendable {
 
     func markPtyStarted() {
         machine.reset()
-        typedInput = TypedInput(since: now.timeIntervalSince1970)
+        startedAt = now.timeIntervalSince1970
+        enters = []
+        knownMessages = []
+        typedInput = TypedInput(since: startedAt)
         noteSaid(nil)
         lifeSigns = AgentLifeSigns()
         transcriptPrompts = nil

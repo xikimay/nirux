@@ -72,6 +72,7 @@ extension NiruxShellView {
             task.cloudTask = previous
             throw CloudTask.Failure("Nirux couldn’t save the handoff. Free disk space and try again.")
         }
+        if (previous == nil) != (state == nil) { Self.noteOnlineTask(in: task.profileID) }
     }
 
     /// The client of `server`, with the token Settings › Nirux Cloud saved

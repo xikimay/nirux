@@ -40,7 +40,7 @@ struct SpaceDefaultsStore: Sendable {
 
     /// A deleted space's defaults (copies set aside included) and setup
     /// scripts, which may hold secrets, go with it, and the rules its Lead
-    /// proposed, its prompts' log, its review findings and checklist log, its daily pass and its plan;
+    /// proposed, its prompts' log, its review findings and checklist log, its daily pass, its plan and its agreements;
     /// its brief stays. Its Claude settings
     /// are emptied, not removed: its workspaces go on in General, and their
     /// columns' launch lines name the file.
@@ -55,7 +55,7 @@ struct SpaceDefaultsStore: Sendable {
         else { return }
         for name in names where name == fileName || name.hasPrefix("defaults.corrupt.") || name == SpaceSetupScript.folderName
             || [RuleProposalStore.fileName, LoopLog.lines.fileName, ReviewFindings.lines.fileName, ReviewChecklist.reaches.fileName,
-                DailyPassState.fileName, Plan.Store.fileName, Plan.Store.historyFileName].contains(name) {
+                DailyPassState.fileName, Plan.Store.fileName, Plan.Store.historyFileName, AgreementLog.shared.lines.fileName].contains(name) {
             do {
                 try FileManager.default.removeItem(at: folder.appendingPathComponent(name))
             } catch {
