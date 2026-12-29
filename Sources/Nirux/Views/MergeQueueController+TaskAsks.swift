@@ -18,11 +18,6 @@ extension MergeQueueController {
         for ask in taskAsks where ask.stage != .queued { addToSelection(ask.number, repository: queueRepository, by: .task) }
     }
 
-    /// Nirux may not queue them by itself any more.
-    func proposeTaskAsks() {
-        moveTaskAsks(to: .proposed) { $0.stage == .due }
-    }
-
     /// A queue starts or goes on with these; nil: it resumes, whoever gave them.
     func queueTaskAsks(_ numbers: [Int], by author: MergeQueue.NextList.Author?) {
         moveTaskAsks(to: .queued, by: author) { numbers.contains($0.number) }

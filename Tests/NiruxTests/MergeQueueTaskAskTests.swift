@@ -54,6 +54,10 @@ final class MergeQueueTaskAskTests: XCTestCase {
         }
         let alone = saved([.stopped(red), .stopped(reason(.checks, "too"))], status: .stopped, stop: red, on: 0)
         XCTAssertTrue(alone.needsAPerson, "each failed alone: the base may be the one to blame")
+        let slow = MergeQueue.StopReason(kind: .checks, message: "why", checksTimedOut: true)
+        let timedOut = saved([.stopped(slow)], status: .stopped, stop: slow)
+        XCTAssertEqual(timedOut.outcome(of: 12), .stopped(.checks), "nothing failed")
+        XCTAssertTrue(timedOut.needsAPerson, "the next train would time out too")
         for kind in [MergeQueue.StopReason.Kind.user, .interrupted, .merge, .postMerge, .github] {
             XCTAssertTrue(saved([.stopped(reason(kind))], status: .stopped, stop: reason(kind)).needsAPerson, kind.rawValue)
         }

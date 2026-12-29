@@ -87,7 +87,8 @@ extension NiruxShellView {
         then found: @escaping (_ number: Int, BoardSections.Section, BoardConfig.QueueSettings) -> Void
     ) {
         guard let section = board.sections.first(where: { board.repository(of: $0)?.gitHub == repository }) else {
-            return answer("\(repository.ownerAndName) isn’t one of the Board’s repositories: tell the user.", true)
+            return answer("Nirux has no queue for \(repository.ownerAndName), which isn’t one of the Board’s repositories: tell the user, and "
+                + "merge it with gh only if they asked for the merge.", true)
         }
         guard let settings = board.loaded(for: section)?.queueSettings, settings.gitHubRepository == repository else {
             let problem = board.loaded(for: section)?.queueStartProblems.first ?? "Board Settings aren’t set up for it yet."
@@ -184,19 +185,22 @@ extension NiruxShellView {
         _ ask: MergeQueue.TaskAsk, _ refusal: MergeQueue.ConfirmationReading.Refusal?, why: String, in controller: MergeQueueController,
         answer: LeadAnswer
     ) {
-        let isNew = !controller.taskAsks.contains { $0.number == ask.number }
+        let isNew = !controller.taskAsks.contains { $0.number == ask.number && $0.stage == .proposed }
         keep(ask, .proposed, in: controller)
         let repository = controller.queueRepository.ownerAndName
         let isListed = controller.selection.contains(ask.number)
+        let isUsers = !controller.nextList.isLeads
         let place = isListed ? "is in the list of \(repository)’s merge queue on the Board"
-            : "waits for \(repository)’s merge queue, whose list is the user’s now: Nirux doesn’t change it"
+            : "waits for \(repository)’s merge queue, " + (isUsers ? "whose list is the user’s now: Nirux doesn’t change it"
+                : "and joins its list once the queue or the sheet open now is done")
         let warning = controller.isDryRun ? "" : refusal.map {
             ($0.number == nil ? " The queue can’t start yet: " : " The queue’s sheet will warn: ") + $0.reason
         } ?? ""
         if isNew, let lead = leadMissionParent(inSpace: controller.projectID),
            let title = workspaces.first(where: { $0.id == ask.workspaceID })?.title {
             tellProposer(lead, "“\(MissionPromptText.quoted(title))” proposes its pull request #\(ask.number) for \(repository)’s merge queue. It "
-                + (isListed ? "is in the Board’s list" : "isn’t in the Board’s list, which is the user’s now")
+                + (isListed ? "is in the Board’s list" : isUsers ? "isn’t in the Board’s list, which is the user’s now"
+                    : "joins the Board’s list once the queue or the sheet open now is done")
                 + (warning.isEmpty ? "" : ", not ready as it is, and its agent knows why")
                 + ": queue it with queue_merge, cadence train, together with what else is ready, or leave it to the user.")
         }
@@ -274,8 +278,12 @@ extension NiruxShellView {
     }
 
     private func runTaskQueue(_ controller: MergeQueueController, now: TimeInterval) {
-        if !controller.isRunning { controller.settleTaskAsks() }
-        controller.dropTaskAsks { $0.stage != .queued && !isTaskQueueing($0.workspaceID) }
+        if !controller.isRunning, controller.taskAsks.contains(where: { $0.stage == .queued }) {
+            // Another Nirux may run the queue that has them.
+            if controller.runsElsewhere { controller.reloadSavedIfStale() } else { controller.refreshSavedForLead() }
+            controller.settleTaskAsks()
+        }
+        dropAsksOfClosedTasks(controller)
         listTaskAsks(controller)
         let key = controller.key
         let due = controller.taskAsks.filter { $0.stage == .due }
@@ -284,7 +292,9 @@ extension NiruxShellView {
               let section = board.sections.first(where: { board.repository(of: $0)?.gitHub == key.repository }),
               let settings = board.loaded(for: section)?.queueSettings, settings.gitHubRepository == key.repository
         else { return holdTaskAsks(controller, "The space’s Board is closed, or its queue isn’t set up.", now: now) }
-        guard whyOnlyProposed(controller, settings: settings) == nil else { return controller.proposeTaskAsks() }
+        if let why = whyOnlyProposed(controller, settings: settings) {
+            return holdTaskAsks(controller, "Nothing leaves by itself: \(why).", now: now)
+        }
         if !controller.takesAdditions, let reason = taskTrainHold(controller) { return holdTaskAsks(controller, reason, now: now) }
         let readAgainAt = taskQueueHolds[key]?.readAgainAt
         if readAgainAt == nil { taskQueueHolds[key] = nil }
@@ -300,6 +310,17 @@ extension NiruxShellView {
             guard let reason = problem ?? queueTaskAsks(as: reading, in: controller) else { return taskQueueHolds[key] = nil }
             holdTaskAsks(controller, reason, now: now, readAgainAt: now + TaskQueueHold.retry)
         }
+    }
+
+    /// Its agent may have said it leaves by itself.
+    private func dropAsksOfClosedTasks(_ controller: MergeQueueController) {
+        let closed = controller.taskAsks.filter { $0.stage != .queued && !isTaskQueueing($0.workspaceID) }
+        guard !closed.isEmpty else { return }
+        controller.dropTaskAsks(where: closed.contains)
+        let due = closed.filter { $0.stage == .due }.map { "#\($0.number)" }.joined(separator: ", ")
+        guard !due.isEmpty, let lead = leadMissionParent(inSpace: controller.projectID) else { return }
+        tellProposer(lead, "The task that queued \(due) of \(controller.queueRepository.ownerAndName) was closed before its train: nothing leaves "
+            + "by itself any more. If it is still open and meant to merge, queue it with queue_merge, or leave it to the user.")
     }
 
     private func holdTaskAsks(_ controller: MergeQueueController, _ reason: String, now: TimeInterval, readAgainAt: TimeInterval? = nil) {

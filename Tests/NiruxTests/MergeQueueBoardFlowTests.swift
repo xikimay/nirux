@@ -699,8 +699,68 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             waitUntil("the pass") { shell.pendingQueuePreflights.isEmpty }
             XCTAssertNil(queue.engine)
             passTaskQueues(shell, in: 60)
+            passTaskQueues(shell, in: 66)
             XCTAssertNil(queue.engine)
-            XCTAssertEqual(queue.taskAsks.map(\.stage), [.proposed])
+            XCTAssertEqual(queue.taskAsks.map(\.stage), [.due])
+            XCTAssertEqual(notices(to: "widgets", in: shell).filter { $0.contains("#12 of acme/widgets can’t leave by themselves") }.count, 1)
+            shell.changeSpaceDefaults(spaceID: board.projectID) { $0.tasksQueuePullRequests = true }
+            passTaskQueues(shell, in: 67)
+            XCTAssertEqual(queue.engine?.entries.map(\.number), [12], "allowed again")
+        }
+    }
+
+    /// A merge landed between two reads, or git failed on a folder: no fault of the pull request.
+    @MainActor
+    func testAReadingThatDoesntHoldTogetherIsReadAgain() throws {
+        try withTasks { shell, _, queue, client in
+            _ = try queueOwn("login", shell: shell)
+            let tip = MQ.World().mainTip
+            client.update { $0.mainTip = MQ.sha("f") }
+            passTaskQueues(shell, in: 11)
+            XCTAssertEqual(queue.taskAsks.map(\.stage), [.due])
+            client.update { $0.mainTip = tip }
+
+            let folder = try XCTUnwrap(shell.workspaces.first { $0.title == "login" }).cwd
+            let index = URL(fileURLWithPath: try BoardConfigSuggestionsTests.git(["rev-parse", "--path-format=absolute", "--git-path", "index"], at: folder)
+                .trimmingCharacters(in: .whitespacesAndNewlines))
+            let intact = try Data(contentsOf: index)
+            try Data("no index".utf8).write(to: index)
+            passTaskQueues(shell, in: 17)
+            XCTAssertNil(queue.engine)
+            XCTAssertEqual(queue.taskAsks.map(\.stage), [.due])
+            XCTAssertEqual(shell.taskQueueHolds[queue.key]?.reason.contains("can’t be checked"), true)
+            try intact.write(to: index)
+            passTaskQueues(shell, in: 23)
+            XCTAssertEqual(queue.engine?.entries.map(\.number), [12])
+        }
+    }
+
+    @MainActor
+    func testTheLeadHearsOfAPullRequestWhoseTaskClosedBeforeItsTrain() throws {
+        try withTasks { shell, _, queue, _ in
+            _ = try queueOwn("login", shell: shell)
+            try XCTUnwrap(shell.workspaces.first { $0.title == "login" }).isInactive = true
+            passTaskQueues(shell, in: 11)
+            XCTAssertNil(queue.engine)
+            XCTAssertEqual(queue.taskAsks, [])
+            XCTAssertEqual(notices(to: "widgets", in: shell).filter { $0.contains("queued #12 of acme/widgets was closed before its train") }.count, 1)
+        }
+    }
+
+    @MainActor
+    func testAnAskStaysWithTheQueueAnotherNiruxRuns() throws {
+        try withTasks { shell, _, queue, _ in
+            _ = try queueOwn("login", shell: shell)
+            guard shell.mergeQueueLockFolder.path.hasPrefix(root + "/") else { return XCTFail("the Mac's own locks") }
+            let lock = try XCTUnwrap(MergeQueueLock.acquire(repository: MQ.widgets, folder: shell.mergeQueueLockFolder))
+            defer { lock.release() }
+            var engine = MergeQueue.Engine(settings: MQ.settings(), entries: [MQ.entry(12, head: Self.a)], cadence: .train)
+            _ = engine.handle(.start, now: 0)
+            MergeQueue.SavedQueue(engine: engine, dryRun: false, savedAt: Date()).save(to: try XCTUnwrap(queue.files?.state))
+            queue.queueTaskAsks([12], by: .task)
+            passTaskQueues(shell, in: 0)
+            XCTAssertTrue(queue.runsElsewhere)
+            XCTAssertEqual(queue.taskAsks.map(\.stage), [.queued])
         }
     }
 

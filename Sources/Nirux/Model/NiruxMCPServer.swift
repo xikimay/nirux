@@ -33,7 +33,7 @@ enum NiruxMCPServer {
         result only once the sub-tasks you need are done. A sub-task can't start sub-tasks of its own. When you ask the agent \
         that started you with --mission ask, add --kind (decision, access or spec-mismatch) and --recommend: the \
         answer you'd pick, or for access exactly what is needed and where. To merge your pull request, queue_pull_request, \
-        never gh: it lands up to date, so merge the base branch into yours only when it conflicts, the queue left it out \
+        not gh, unless there is no queue. Merge the base branch into yours only when it conflicts, the queue left it out \
         of a red train, or you build on what just landed. For CI, use ci_status, not gh. \
         Never wait awake: call it with wait and end your turn.
         """

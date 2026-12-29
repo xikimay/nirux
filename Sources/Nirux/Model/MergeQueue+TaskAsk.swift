@@ -63,11 +63,12 @@ extension MergeQueue {
     }
 }
 
-extension MergeQueue.StopReason.Kind {
+extension MergeQueue.StopReason {
     /// The pull request's own to fix, not the queue's.
     var isOfPullRequest: Bool {
-        switch self {
-        case .notMergeable, .changed, .conflict, .dependency, .agentBusy, .local, .update, .checks: true
+        switch kind {
+        case .checks: !isChecksTimeout
+        case .notMergeable, .changed, .conflict, .dependency, .agentBusy, .local, .update: true
         case .user, .interrupted, .dryRun, .setup, .github, .merge, .postMerge, .train, .runner, .checksUnfinished: false
         }
     }
@@ -81,7 +82,7 @@ extension MergeQueue.SavedQueue {
     /// It stopped on one pull request, for a reason of its own: the one it
     /// stopped on, or the only one whose train failed its checks.
     private var isStoppedByOnePullRequest: Bool {
-        guard let reason = stopReason, reason.kind.isOfPullRequest else { return false }
+        guard let reason = stopReason, reason.isOfPullRequest else { return false }
         return current != nil || (reason.kind == .checks && redCount == 1)
     }
 
@@ -97,7 +98,7 @@ extension MergeQueue.SavedQueue {
         guard let entry = entries.last(where: { $0.number == number }) else { return .stopped(.interrupted) }
         // Its nightly may still run, or have failed: it is on the base.
         if entry.step == .done || entry.mergeCommit != nil { return .merged }
-        guard case .stopped(let reason) = entry.step, reason.kind.isOfPullRequest, reason != stopReason || isStoppedByOnePullRequest else {
+        guard case .stopped(let reason) = entry.step, reason.isOfPullRequest, reason != stopReason || isStoppedByOnePullRequest else {
             return isRunning ? nil : .stopped(stopReason?.kind ?? .interrupted)
         }
         // A train that turns red takes back those one of its riders kept out.

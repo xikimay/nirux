@@ -1206,8 +1206,8 @@ refusals, sheet, trains.
   the permission, in a build that can't merge, or where the repository can't
   take a train, the ask is `proposed`: it waits in the Board's list for a
   Start of the user's or the Lead's, whose sheet then preselects Train. Taken
-  back, the permission turns the asks that wait into proposals, one being read
-  included; what a queue already has rides on, as for the Lead's.
+  back, the permission holds the asks that wait, one being read included, until
+  it is given again; what a queue already has rides on, as for the Lead's.
 - **The code review is the branch's**, as on the Board: one that ran before the
   last push counts. The sheet warns of a missing one only while a task is on
   the branch; an ask needs it even once its folder left.
@@ -1224,8 +1224,9 @@ refusals, sheet, trains.
   list included: it may be what a finished queue left there.
 - **What can't ride leaves alone.** A refusal of one pull request (a red check,
   a conflict, no review) takes it out, tells its agent, and the train leaves
-  without it. One GitHub is still computing or didn't answer for waits, and so
-  do all when the refusal is the queue's (a red nightly): the pass reads again
+  without it. One GitHub is still computing or didn't answer for waits, one
+  whose reads a push or a merge fell between, or with a folder git couldn't
+  read, too, and so do all when the refusal is the queue's (a red nightly): the pass reads again
   5 minutes later. `merge_queue_status` says what is held and why.
 - **One line to the agent** when it merges, leaves, or the queue stops by
   itself; none for a stop by the user or the Lead, nor for Nirux quitting. In
@@ -1240,7 +1241,8 @@ refusals, sheet, trains.
   agent that started them. Not the Lead (`queue_merge`), a workspace a link
   opened, an archived task, one on Nirux Cloud, nor in a space with its team
   off. A subagent shares its agent's connection, so nothing tells them apart:
-  the tool's description alone says not to call it from one.
+  the tool's description alone says not to call it from one. A task closed
+  before its train takes its asks with it, and the Lead hears of them.
 - **Written down.** The journal says "Started for the tasks that asked", the
   saved queue who started it (`startedBy`; `startedByLead` is still written
   for an older Nirux), and the agreements log that a task queued the merge,

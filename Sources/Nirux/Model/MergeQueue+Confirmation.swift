@@ -38,7 +38,11 @@ extension MergeQueue {
             func isUnsettled(settings: BoardConfig.QueueSettings) -> Bool {
                 guard let pullRequest else { return true }
                 guard MergeQueue.exclusionReason(pullRequest, settings: settings) == nil else { return false }
-                return error != nil || details == nil || checks == nil || comparison == nil || local == nil || pullRequest.mergeable == "UNKNOWN"
+                guard error == nil, let details, checks != nil, let comparison, let local, pullRequest.mergeable != "UNKNOWN" else { return true }
+                // A push or a merge landed between two of the reads.
+                let isTorn = details.head != pullRequest.headOid || details.baseTip != pullRequest.baseTip
+                    || details.diffBase != pullRequest.diffBase || comparison.map { $0.baseCommit != pullRequest.baseTip } == true
+                return isTorn || local.worktrees.contains { if case .unreadable = $0.problem { true } else { false } }
             }
         }
 
