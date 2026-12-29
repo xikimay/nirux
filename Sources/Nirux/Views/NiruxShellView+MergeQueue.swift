@@ -614,7 +614,8 @@ extension NiruxShellView {
             : "Quitting stops \(one ? "the queue before its" : "the queues before their") next command. A merge or a "
                 + "branch update already sent to GitHub finishes first: Nirux waits for its answer, "
                 + "\(Int(Self.mergeQueueQuitTimeout)) seconds at most. Nothing resumes by itself at the "
-                + "next launch: the board shows where \(one ? "it" : "each") stopped, and offers to resume a train that waited for its checks.")
+                + "next launch: the board shows where \(one ? "it" : "each") stopped, and offers to resume a train that waited for its checks. "
+                + "A Lead allowed to start queues can queue its own pull requests again: press Stop before you quit to prevent that.")
         let confirm = one ? "Stop Queue and Quit" : "Stop Queues and Quit"
         // Quit from the Dock while Nirux is hidden: the question must show.
         sideEffects.comeToFront()

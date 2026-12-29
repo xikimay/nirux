@@ -274,12 +274,13 @@ final class MergeQueueBoardFlowTests: XCTestCase {
         }
     }
 
-    /// The Lead's train of #14 runs, the Lead adds #12 for the train after,
-    /// then #14 lands and its nightly fails: #12 is left in the list.
+    /// The Lead's train of #14 runs, and the Lead adds #12 for the train
+    /// after. `land`: #14 lands, then the queue looks at GitHub again until
+    /// what it is given holds. `nightly`: how the one after it ends, nil for never.
     @MainActor
-    private func withAdditionLeftByAFailedNightly(
-        whileItRuns: (NiruxShellView, ProjectBoardController) -> Void = { _, _ in },
-        _ body: (NiruxShellView, ProjectBoardController, MergeQueueController, _ notice: String) throws -> Void
+    private func withAdditionBehindTheLeadsTrain(
+        nightly: String?, beforeIt: (NiruxShellView, ProjectBoardController) -> Void = { _, _ in },
+        _ body: (NiruxShellView, ProjectBoardController, MergeQueueController, _ land: (String, () -> Bool) -> Void) throws -> Void
     ) throws {
         let landing = TrainGitHub.commit(1)
         let waiting = [12: Self.a, 16: MQ.sha("c")]
@@ -287,7 +288,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
         Self.addReady(waiting.merging([14: Self.b]) { first, _ in first }, to: &world)
         world.checks[landing] = MQ.checks(MQ.checkRun(id: 1, status: "IN_PROGRESS", conclusion: nil))
         var github = TrainGitHub(world: world)
-        github.nightlyConclusion = "failure"
+        github.nightlyConclusion = nightly
         let client = TrainClient(github)
         let sixteen = """
         [{"number": 16, "state": "OPEN", "headRefName": "feat/16", "headRefOid": "\(MQ.sha("c"))",
@@ -304,18 +305,31 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             let started = try callQueueTool(#"{"prs":[14],"cadence":"train"}"#, shell: shell)
             XCTAssertFalse(started.isError, started.text)
             waitUntil("the train's checks") { queue.engine?.train?.step == .waitingForChecks }
+            beforeIt(shell, board)
             let added = try callQueueTool(#"{"prs":[12],"cadence":"train"}"#, shell: shell)
             XCTAssertTrue(added.text.hasPrefix("acme/widgets's running queue has #12 for the train after"), added.text)
-            whileItRuns(shell, board)
-
-            client.update { $0.world.checks[landing] = MQ.checks(MQ.checkRun(id: 1)) }
-            waitUntil("the nightly failed") {
-                if !queue.isRunning { return true }
-                waits.end()
-                return false
+            try body(shell, board, queue) { description, isOver in
+                client.update { $0.world.checks[landing] = MQ.checks(MQ.checkRun(id: 1)) }
+                waitUntil(description) {
+                    if isOver() { return true }
+                    waits.end()
+                    return false
+                }
+                client.update { Self.addReady(waiting, to: &$0.world) }
             }
+        }
+    }
+
+    /// That train's nightly fails: #12 is left in the list.
+    @MainActor
+    private func withAdditionLeftByAFailedNightly(
+        whileItRuns: (NiruxShellView, ProjectBoardController) -> Void = { _, _ in },
+        _ body: (NiruxShellView, ProjectBoardController, MergeQueueController, _ notice: String) throws -> Void
+    ) throws {
+        try withAdditionBehindTheLeadsTrain(nightly: "failure") { shell, board, queue, land in
+            whileItRuns(shell, board)
+            land("the nightly failed") { !queue.isRunning }
             XCTAssertEqual(queue.saved?.stopReason?.kind, .postMerge)
-            client.update { Self.addReady(waiting, to: &$0.world) }
             let notice = try XCTUnwrap(shell.pendingLeadNotices.map(\.text).last { $0.contains("merge queue of acme/widgets stopped") })
             try body(shell, board, queue, notice)
         }
@@ -342,40 +356,120 @@ final class MergeQueueBoardFlowTests: XCTestCase {
         }
     }
 
+    /// Relaunched, Nirux lets the Lead queue #12 again: on its own once it may start queues, in the user's sheet before.
+    @MainActor
+    private func assertTheLeadQueuesItsAdditionAgain(in shell: NiruxShellView, _ queue: MergeQueueController) throws {
+        XCTAssertEqual(queue.selection, [12])
+        let ask = #"{"prs":[12],"cadence":"train"}"#
+        shell.changeSpaceDefaults(spaceID: queue.projectID) { $0.leadStartsMergeQueue = nil }
+        let proposed = try callQueueTool(ask, shell: shell)
+        XCTAssertFalse(proposed.isError, proposed.text)
+        try XCTUnwrap(shell.mergeQueueConfirmation).dismiss()
+        XCTAssertFalse(queue.isRunning)
+
+        shell.changeSpaceDefaults(spaceID: queue.projectID) { $0.leadStartsMergeQueue = true }
+        let started = try callQueueTool(ask, shell: shell)
+        XCTAssertFalse(started.isError, started.text)
+        XCTAssertEqual(queue.engine?.entries.map(\.number), [12])
+        XCTAssertEqual(queue.engine?.startedByLead, true)
+    }
+
+    /// Killed, or crashed: no one stopped the queue or was asked to.
+    @MainActor
+    func testAfterACrashTheLeadQueuesAgainWhatWaitedForTheNextTrain() throws {
+        try withAdditionBehindTheLeadsTrain(nightly: nil) { shell, _, queue, land in
+            land("the train waits for its nightly") { if case .waitingForPostMerge? = queue.engine?.train?.step { true } else { false } }
+            // The system lets go of a dead process's lock.
+            try relaunch(shell, lockFolder: "/locks-let-go") { relaunched, queue in
+                XCTAssertEqual(queue.saved?.stopReason?.kind, .interrupted)
+                try assertTheLeadQueuesItsAdditionAgain(in: relaunched, queue)
+            }
+        }
+    }
+
+    /// The Board's list held the user's #16, in no queue yet: a relaunch forgets it, not that the list was theirs.
+    @MainActor
+    func testAfterACrashTheListTheUserAddedToIsStillTheirs() throws {
+        try withAdditionBehindTheLeadsTrain(nightly: nil, beforeIt: { $0.addToMergeQueue(16, board: $1, section: nil) }, { shell, _, queue, land in
+            land("the train waits for its nightly") { if case .waitingForPostMerge? = queue.engine?.train?.step { true } else { false } }
+            try relaunch(shell, lockFolder: "/locks-let-go") { relaunched, queue in
+                XCTAssertEqual(queue.selection, [12])
+                let refused = try callQueueTool(#"{"prs":[12],"cadence":"train"}"#, shell: relaunched)
+                XCTAssertTrue(refused.text.hasPrefix("The user is preparing acme/widgets's queue (#12)"), refused.text)
+                XCTAssertFalse(queue.isRunning)
+            }
+        })
+    }
+
+    @MainActor
+    func testStopQueueAndQuitLeavesTheLeadsListItsOwn() throws {
+        try withAdditionBehindTheLeadsTrain(nightly: nil) { shell, _, queue, land in
+            land("the train waits for its nightly") { if case .waitingForPostMerge? = queue.engine?.train?.step { true } else { false } }
+            var confirm: ((Bool) -> Void)?
+            var details = ""
+            shell.sideEffects.comeToFront = {}
+            shell.sideEffects.confirmQuitWithMergeQueue = { details = $1; confirm = $4 }
+            var quits: [Bool] = []
+            XCTAssertEqual(shell.mergeQueueTerminateReply { quits.append($0) }, .terminateLater)
+            waitUntil("the question") { confirm != nil }
+            XCTAssertTrue(details.hasSuffix("A Lead allowed to start queues can queue its own pull requests again: "
+                + "press Stop before you quit to prevent that."), details)
+            confirm?(true)
+            waitUntil("the quit") { quits == [true] }
+            try relaunch(shell) { try assertTheLeadQueuesItsAdditionAgain(in: $0, $1) }
+        }
+    }
+
     @MainActor
     func testTheLeadsLeftoverIsTheUsersOnceTheyTouchIt() throws {
         try withAdditionLeftByAFailedNightly { shell, board, queue, _ in
+            @MainActor func isLeadsAfterARelaunch() -> Bool {
+                MergeQueueController.waitForFiles()
+                return MergeQueueController(projectID: queue.projectID, repository: queue.queueRepository, client: queue.client,
+                                            local: queue.local, lockFolder: shell.mergeQueueLockFolder).nextList.isLeads
+            }
             @MainActor func refused(_ list: String) throws {
                 let reply = try callQueueTool(#"{"prs":[12],"cadence":"train"}"#, shell: shell)
                 XCTAssertTrue(reply.isError)
                 XCTAssertTrue(reply.text.hasPrefix("The user is preparing acme/widgets's queue (\(list))"), reply.text)
                 XCTAssertFalse(queue.isRunning)
+                XCTAssertFalse(isLeadsAfterARelaunch())
             }
-            @MainActor func leaveLeads(_ numbers: [Int]) {
+            let left = try XCTUnwrap(queue.saved)
+            @MainActor func leaveLeads(_ numbers: [Int]) throws {
                 queue.clearSelection()
+                MergeQueueController.waitForFiles()
+                left.save(to: try XCTUnwrap(queue.files?.state))
+                queue.reloadSaved()
                 queue.proposeSelection(numbers, repository: MQ.widgets)
                 XCTAssertTrue(queue.nextList.isLeads)
+                XCTAssertTrue(isLeadsAfterARelaunch(), "what the Lead proposes since takes nothing from it")
             }
             shell.addToMergeQueue(16, board: board, section: nil)
             try refused("#12, #16")
 
-            leaveLeads([12, 16])
+            try leaveLeads([12, 16])
             shell.removeFromMergeQueue(16, board: board, section: nil)
             try refused("#12")
             queue.proposeSelection([12], repository: MQ.widgets)
             XCTAssertFalse(queue.nextList.isLeads, "the user's own list, proposed as it is")
 
-            leaveLeads([12])
+            try leaveLeads([12])
             shell.requestMergeQueueStart(board: board, section: nil)
             try XCTUnwrap(shell.mergeQueueConfirmation).dismiss()
             try refused("#12")
 
-            leaveLeads([12])
+            try leaveLeads([12])
             let started = try callQueueTool(#"{"prs":[12],"cadence":"train"}"#, shell: shell)
             XCTAssertFalse(started.isError, started.text)
             shell.stopMergeQueue(board: board, section: nil)
             waitUntil("the user's Stop") { !queue.isRunning }
             try refused("#12")
+            try relaunch(shell) { relaunched, queue in
+                let reply = try callQueueTool(#"{"prs":[12],"cadence":"train"}"#, shell: relaunched)
+                XCTAssertTrue(reply.text.hasPrefix("The user is preparing acme/widgets's queue (#12)"), reply.text)
+                XCTAssertFalse(queue.isRunning)
+            }
         }
     }
 
@@ -1316,28 +1410,16 @@ final class MergeQueueBoardFlowTests: XCTestCase {
         let stateDirectory = root + "/state"
         try FileManager.default.createDirectory(atPath: stateDirectory, withIntermediateDirectories: true)
         useStateFolder(stateDirectory)
-        _ = NSApplication.shared
-        let shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 1600, height: 900))
-        shell.stopHeartbeat()
-        shell.projectBoardClient = boardClient ?? ProjectBoardFlowTests.FakeGitHub(
-            openPullRequests: Self.boardPullRequests, runs: ProjectBoardGitHubTests.postMergeRuns
-        )
         let queueClient = GitHubCLIQueueClient(gh: world.run, git: MQ.git)
-        shell.mergeQueueClient = injectedClient ?? (isDryRun ? DryRunQueueClient(wrapped: queueClient, reason: "NIRUX_STATE_DIR is set") : queueClient)
-        shell.mergeQueueLockFolder = URL(fileURLWithPath: root + "/locks")
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1600, height: 900),
-            styleMask: [.titled, .closable, .resizable],
-            backing: .buffered,
-            defer: false
+        let shell = makeShell(
+            queueClient: injectedClient
+                ?? (isDryRun ? DryRunQueueClient(wrapped: queueClient, reason: "NIRUX_STATE_DIR is set") : queueClient),
+            boardClient: boardClient ?? ProjectBoardFlowTests.FakeGitHub(
+                openPullRequests: Self.boardPullRequests, runs: ProjectBoardGitHubTests.postMergeRuns
+            )
         )
-        window.isReleasedWhenClosed = false
-        window.contentView = shell
-        defer {
-            for queue in shell.mergeQueues.values { queue.stop() }
-            shell.mergeQueueConfirmation?.dismiss()
-            window.close()
-        }
+        let window = show(shell)
+        defer { close(shell, window) }
         let space = shell.workspaceStore.createProfile(named: "Board")
         shell.setTeam(true, spaceID: space.id)
         if saved != nil || !previousJournal.isEmpty {
@@ -1369,6 +1451,52 @@ final class MergeQueueBoardFlowTests: XCTestCase {
         let section = try XCTUnwrap(board.view.stages.content?.sections.first?.id)
         try BoardStagesClicks.click(try XCTUnwrap(board.view.stages.foldButton(section: section)))
         try body(shell, board)
+    }
+
+    @MainActor
+    private func makeShell(
+        queueClient: (any MergeQueueGitHub)?, boardClient: any ProjectBoardGitHub, lockFolder: String = "/locks", willRestoreState: Bool = false
+    ) -> NiruxShellView {
+        _ = NSApplication.shared
+        let shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 1600, height: 900), willRestoreState: willRestoreState)
+        shell.stopHeartbeat()
+        shell.projectBoardClient = boardClient
+        shell.mergeQueueClient = queueClient
+        shell.mergeQueueLockFolder = URL(fileURLWithPath: root + lockFolder)
+        return shell
+    }
+
+    @MainActor
+    private func show(_ shell: NiruxShellView) -> NSWindow {
+        let window = NSWindow(contentRect: shell.frame, styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = shell
+        return window
+    }
+
+    @MainActor
+    private func close(_ shell: NiruxShellView, _ window: NSWindow) {
+        for queue in shell.mergeQueues.values { queue.stop() }
+        shell.mergeQueueConfirmation?.dismiss()
+        window.close()
+    }
+
+    /// A new shell on the files `shell` wrote, its Board back and read, and the space's queue there.
+    @MainActor
+    private func relaunch(
+        _ shell: NiruxShellView, lockFolder: String = "/locks", _ body: (NiruxShellView, MergeQueueController) throws -> Void
+    ) throws {
+        let projectID = try XCTUnwrap(shell.projectBoardLocations.first).board.projectID
+        shell.saveState(snapshot: ProcessSnapshot())
+        MergeQueueController.waitForFiles()
+        let relaunched = makeShell(queueClient: shell.mergeQueueClient, boardClient: shell.projectBoardClient, lockFolder: lockFolder,
+                                   willRestoreState: true)
+        let window = show(relaunched)
+        defer { close(relaunched, window) }
+        relaunched.restoreState()
+        let board = try XCTUnwrap(relaunched.projectBoardLocation(projectID: projectID)?.board)
+        waitUntil("the Board's settings") { board.loaded != nil }
+        try body(relaunched, relaunched.mergeQueue(projectID: projectID, repository: MQ.widgets))
     }
 
     /// `withBoard`, its workspace then left: the Board, off screen, reads
