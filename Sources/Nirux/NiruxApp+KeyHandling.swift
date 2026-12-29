@@ -284,6 +284,7 @@ extension NiruxApp {
             return Self.performMenuKeyEquivalent(event) ? nil : event
         }
         guard col === terminal else { return event }
+        if shell.dropsEscape(event) { return nil }
         Self.dismissAgentExitIfTyping(event, in: col)
 
         // Cmd+key: some go to PTY (Cmd+Backspace), rest to menu system

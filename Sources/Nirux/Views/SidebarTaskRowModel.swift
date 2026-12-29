@@ -205,7 +205,7 @@ extension WorkspaceInfo {
                 isPlanStep: step != nil
             )
         }
-        if let prInfo, let problem = prInfo.problem, awaitedChecks != prInfo.number || !ChecksAsk.mayRunAgain(prInfo) {
+        if let prInfo, let problem = prInfo.problem, awaitedChecks != .checks(pullRequest: prInfo.number) || !ChecksAsk.mayRunAgain(prInfo) {
             let flaky = prInfo.mergeable != "CONFLICTING" && ciFlakyReason != nil ? " · likely flaky" : ""
             let end = prInfo.sentenceEnd + flaky
             return row(.error, SidebarStatusLine(text: problem.capitalizedFirst + end, tone: .error, greyEnd: end))
@@ -238,7 +238,7 @@ extension WorkspaceInfo {
         }
         let wakeNeedsYou = switch wake?.state { case .failed?, .held?: true; default: false }
         if let awaitedChecks, talk?.consent == nil, !wakeNeedsYou {
-            return row(.checksRunning, "Waits for its checks · #\(awaitedChecks)", .neutral)
+            return row(.checksRunning, awaitedChecks.rowText, .neutral)
         }
         if let pullRequest, [.readyToMerge, .checksRunning].contains(pullRequest.mark) { return row(pullRequest.mark, pullRequest.status) }
         // Its question to another agent waits on the user, or on that agent;

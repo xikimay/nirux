@@ -320,6 +320,7 @@ extension NiruxShellView {
         case .terminal:
             workspace.addColumn(agentUUID: persistedColumn.agentUUID ?? UUID().uuidString,
                                 cwd: Self.existingDirectory(persistedColumn.cwd) ?? workspace.cwd)
+            workspace.columns.last?.restoredAgy = persistedColumn.agySessionID.map { ($0, Date().timeIntervalSince1970) }
         }
         // Clamp into the drag bounds: a hand-edited or corrupt widthPreset
         // must not restore an invisible sliver or an over-wide column.
@@ -418,6 +419,7 @@ extension NiruxShellView {
         projectStore.save(workspaceStore.profiles)
         var state = persistedState(snapshot: snapshot)
         if quitsByUser { state.quitByUser = true }
+        AgyRoleHook.mirror(kept: Set(workspaces.lazy.filter { $0.isResident && !$0.isClosing }.map(\.id)))
         return Persistence.save(state)
     }
 
@@ -641,6 +643,11 @@ extension NiruxShellView {
                 claudeRestore = .resume(handed)
             }
         }
+        let agySession: String? = switch kind {
+        case .agy: col.persistedAgySessionID(foregroundProcess: foregroundProcess)
+        case .terminal where col.lastAgyConversation != nil && lastCLI(of: col, in: workspace) == .agy: col.lastAgyConversation
+        default: nil
+        }
         // What the column says next launch, until its agent resumes.
         let isAgent = [.claudeCode, .codex, .agy, .grok].contains(kind)
         return PersistedColumn(
@@ -660,7 +667,7 @@ extension NiruxShellView {
                 : nil,
             claudeSessionID: claudeRestore?.sessionID,
             claudeSessionIsUnprompted: claudeRestore == .fresh ? true : nil,
-            agySessionID: kind == .agy ? col.persistedAgySessionID(foregroundProcess: foregroundProcess) : nil,
+            agySessionID: agySession,
             grokSessionID: kind == .grok ? grokSessionID : nil,
             agentUUID: col.agentUUID,
             lastAgentTitle: isAgent ? DeferredAgentLaunch.sessionTitle(fromTerminalTitle: col.terminalTitle) : nil,

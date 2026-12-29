@@ -1518,6 +1518,27 @@ final class LeadTaskToolsFlowTests: XCTestCase {
     /// tell carries up to 4,000 characters: typed as the agent reads it,
     /// past what one write to the terminal takes, then Enter. An agent that
     /// reads nothing meanwhile never holds the app.
+    func testATellIsTypedUnderTheViewOfOneOfItsTasksAgents() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try harness.makeLead()
+            let task = try reportingTask("Export CSV", lead: lead, harness: harness)
+            defer { task.agent.remove() }
+            task.hook(.userPromptSubmit)
+            task.hook(.stop)
+            shell.switchToWorkspace(try XCTUnwrap(shell.workspaces.firstIndex { $0 === task.workspace }))
+            let view = SessionAgentView(SidebarAgent(name: "Read the parser", state: .working))
+            task.column.show(view)
+            shell.focusActiveTerminal(in: harness.window)
+            XCTAssertTrue(view.hasKeyboard)
+            let told = try harness.callLeadTool(LeadTools.tell, ["task": "Export CSV", "message": "Guard the race."], lead: lead)
+            XCTAssertFalse(told.isError, told.text)
+            harness.waitUntil("typed, then Enter") { task.agent.input.hasSuffix("\u{1B}[201~\n") }
+            XCTAssertTrue(task.agent.input.contains("Guard the race."), task.agent.input)
+            XCTAssertTrue(task.column.agentView === view && view.hasKeyboard)
+        }
+    }
+
     func testALongTellIsTypedWhole() throws {
         try UIFlowHarness.run { harness in
             let lead = try harness.makeLead()

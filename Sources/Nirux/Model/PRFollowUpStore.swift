@@ -5,6 +5,8 @@ import Foundation
 /// relaunch and a workspace opened again.
 struct PRFollowUpStore: Codable, Equatable {
     var pullRequests: [String: PRFollowUp.Entry] = [:]
+    /// The agents that wait for a GitHub Actions run, by its url.
+    var runs: [String: [ChecksAsk]] = [:]
     /// By space: when its follow-up was turned on, where a pull request
     /// first seen since starts (`Entry.since`).
     var spacesOnSince: [String: TimeInterval] = [:]
@@ -46,6 +48,20 @@ struct PRFollowUpStore: Codable, Equatable {
         return true
     }
 
+    /// Everything an agent waits for, by the url of the pull request or run.
+    var asked: [String: [ChecksAsk]] {
+        pullRequests.mapValues(\.asks).merging(runs) { $0 + $1 }.filter { !$0.value.isEmpty }
+    }
+
+    mutating func end(_ ask: ChecksAsk, of url: String, now: TimeInterval) {
+        if runs[url] != nil {
+            runs[url]?.removeAll { $0 == ask }
+            if runs[url]?.isEmpty == true { runs[url] = nil }
+        } else {
+            update(url, now: now) { $0.asks.removeAll { $0 == ask } }
+        }
+    }
+
     /// Drops the entries quiet for `lifetime`, but those holding a stop and
     /// those of `open` pull requests: a quiet one still followed keeps its
     /// rounds and the feedback it handed.
@@ -53,6 +69,7 @@ struct PRFollowUpStore: Codable, Equatable {
         pullRequests = pullRequests.filter { url, entry in
             entry.stop != nil || open.contains(url) || now - entry.updatedAt < Self.lifetime
         }
+        runs = runs.filter { $0.value.contains { now - $0.askedAt < Self.lifetime } }
     }
 
     static let fileName = "pr-follow-up.json"
@@ -79,6 +96,7 @@ struct PRFollowUpStore: Codable, Equatable {
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         pullRequests = values.lenient(.pullRequests, [String: LenientValue<PRFollowUp.Entry>]()).compactMapValues(\.value)
+        runs = values.lenient(.runs, [String: [LenientValue<ChecksAsk>]]()).mapValues { $0.compactMap(\.value) }.filter { !$0.value.isEmpty }
         spacesOnSince = values.lenient(.spacesOnSince, [:])
         firstLaunchAt = values.lenient(.firstLaunchAt, nil)
     }

@@ -33,6 +33,9 @@ struct AgentSessionBinding {
         binding?.process == process ? binding?.sessionID : nil
     }
 
+    /// The last session proven here, its process gone or not.
+    var lastSessionID: String? { binding?.sessionID }
+
     mutating func prepareResume(sessionID: String) {
         binding = nil
         pendingResumeSessionID = sessionID
@@ -111,6 +114,8 @@ struct ForegroundSessionTracker {
     private var startedSubagents: (process: ProcessInstance, ids: Set<String>)?
     /// agy: when the conversation in its terminal began there.
     private var beganAt: TimeInterval?
+    /// agy: when a hook last named the conversation bound here, in a turn of its terminal.
+    private(set) var namedAt: TimeInterval?
 
     static var codex: Self { Self(agent: .codex, provesThread: true) }
     static var agy: Self { Self(agent: .agy, keepsProcessSession: true) }
@@ -159,9 +164,12 @@ struct ForegroundSessionTracker {
             // The title's thread may end its turn first.
             guard provenSessionID(for: foregroundProcess).map({ $0 == sessionID }) ?? (prompt == nil) else { return false }
         }
-        guard keepsProcessSession else { return session.bind(sessionID: sessionID, process: foregroundProcess.instance) }
+        let process = foregroundProcess.instance
+        guard keepsProcessSession else { return session.bind(sessionID: sessionID, process: process) }
+        defer {
+            if session.sessionID(boundTo: process) == sessionID, terminalTurn?.contains(time) != false { namedAt = time }
+        }
         if let rootSessionID {
-            let process = foregroundProcess.instance
             guard rootSessionID == sessionID else { return false }
             if eventName == .sessionStart {
                 beganAt = time
@@ -223,6 +231,8 @@ struct ForegroundSessionTracker {
         if keepsProcessSession, foregroundProcess?.agent != session.agent { return nil }
         return session.sessionID(for: foregroundProcess)
     }
+
+    var lastSessionID: String? { session.lastSessionID }
 
     /// Session bound to this process, if any.
     func boundSessionID(for process: ProcessInstance) -> String? {

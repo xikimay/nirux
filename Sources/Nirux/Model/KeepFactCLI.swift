@@ -11,14 +11,18 @@ enum KeepFactCLI {
     /// keep_fact's arguments, which no shell expands there. Prints what Nirux
     /// answers; 1 when the fact wasn't taken.
     static func run(_ arguments: [String]) -> Int32 {
-        guard arguments.count <= 1, isatty(STDIN_FILENO) == 0,
-              let given = (try? JSONSerialization.jsonObject(with: FileHandle.standardInput.readDataToEndOfFile())) as? [String: Any] else {
+        guard arguments.count <= 1, let given = standardInputObject() else {
             try? FileHandle.standardError.write(contentsOf: Data("Nothing kept: it takes one JSON object, as here.\n\(command(for: "[conversation]"))\n".utf8))
             return 2
         }
         let result = NiruxMCPServer.callAppTool(KeepFactTool.name, arguments: given, context: .current(), callerThreadID: arguments.first)
         try? FileHandle.standardOutput.write(contentsOf: Data((result.text + "\n").utf8))
         return result.isError ? 1 : 0
+    }
+
+    static func standardInputObject() -> [String: Any]? {
+        guard isatty(STDIN_FILENO) == 0 else { return nil }
+        return (try? JSONSerialization.jsonObject(with: FileHandle.standardInput.readDataToEndOfFile())) as? [String: Any]
     }
 
     /// Names the program: a terminal has NIRUX_CLI_PATH only where it carries

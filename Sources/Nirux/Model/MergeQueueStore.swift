@@ -68,6 +68,8 @@ extension MergeQueue {
         var inFlight: String?
         /// The engine's `waited`, for the next Start.
         var waited: [Int]?
+        /// The next Start's list when all of it was the Lead's (`NextList`), until the user claims it. Nil: it is the user's.
+        var leads: [Int]?
         /// A train's queue as its engine held it, for a Resume.
         var memory: Engine.Memory?
         /// The rest of the settings it ran with: a Resume runs with the same ones only.
@@ -76,7 +78,8 @@ extension MergeQueue {
         var checksTimeoutMinutes: Int?
         var postMergeTimeoutMinutes: Int?
 
-        init(engine: Engine, dryRun: Bool, savedAt: Date) {
+        init(engine: Engine, leads: [Int]? = nil, dryRun: Bool, savedAt: Date) {
+            self.leads = leads
             waited = engine.waited.isEmpty ? nil : engine.waited
             startedByLead = engine.startedByLead
             cadence = engine.cadence
@@ -116,6 +119,9 @@ extension MergeQueue {
                   Self.resumableStops.contains(kind), let train, train.canResume else { return nil }
             return train
         }
+
+        /// It left a train on GitHub that no Resume takes up: a person looks at it first.
+        var leftStrayTrain: Bool { train?.leftBehind != nil && resumableTrain == nil }
 
         /// Whether it ran with exactly these settings.
         func ran(with settings: BoardConfig.QueueSettings) -> Bool {

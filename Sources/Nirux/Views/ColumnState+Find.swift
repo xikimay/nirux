@@ -10,9 +10,9 @@ extension ColumnState {
     var isEditingFind: Bool { isFindBarOpen && findBar?.isEditing == true }
 
     /// A browser column, or a terminal whose shell runs: a shell-exited
-    /// overlay hides the scrollback.
+    /// overlay hides the scrollback, as an agent's view does.
     var canFind: Bool {
-        isWebView || (terminalView != nil && pty?.hasExited != true)
+        isWebView || (terminalView != nil && pty?.hasExited != true && agentView == nil)
     }
 
     /// ⌘F: open the find bar, or focus it again with its text selected.
@@ -83,7 +83,7 @@ extension ColumnState {
         terminalSearch?.end()
         webViewColumn?.pageFind.end()
         bar.isHidden = true
-        let content: NSView? = isWebView ? webViewColumn?.webView : terminalView
+        let content: NSView? = isWebView ? webViewColumn?.webView : keyboardView
         if wasEditing, let content {
             content.window?.makeFirstResponder(content)
         }

@@ -7,9 +7,15 @@ import os
 /// notes again each time it goes (`again`).
 public struct AgentWake: Codable, Hashable, Sendable {
     public enum CLI: String, Codable, Sendable {
-        case claude, codex
+        case claude, codex, agy
 
-        public var name: String { self == .claude ? "Claude" : "Codex" }
+        public var name: String {
+            switch self {
+            case .claude: "Claude"
+            case .codex: "Codex"
+            case .agy: "Antigravity"
+            }
+        }
     }
 
     /// Wakes saved before Codex delivery belong to Claude.

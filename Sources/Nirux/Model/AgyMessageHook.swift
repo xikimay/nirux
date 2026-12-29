@@ -25,9 +25,13 @@ enum AgyMessageHook {
         else { return bricks }
         let messages = mailbox.claim(address(conversation, in: agy), at: now)
         guard !messages.isEmpty else { return bricks }
-        let answer = bricks.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
-        let steps = (answer?["injectSteps"] as? [Any] ?? []) + messages.map { ["userMessage": $0.text] }
-        return try? JSONSerialization.data(withJSONObject: ["injectSteps": steps])
+        return adding(messages.map { ["userMessage": $0.text] }, to: bricks)
+    }
+
+    /// A hook's `answer` so far, with `steps` after its own.
+    static func adding(_ steps: [[String: Any]], to answer: Data?) -> Data? {
+        let before = answer.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+        return try? JSONSerialization.data(withJSONObject: ["injectSteps": (before?["injectSteps"] as? [Any] ?? []) + steps])
     }
 
     /// Done with the message `id`: true when its hook hadn't taken it, and

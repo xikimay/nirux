@@ -44,7 +44,7 @@ A new or reworked UI test class passes a flake gate before its pull request is r
 gh workflow run flake-gate.yml --ref <branch> -f classes="NiruxTests.FooTests" -f runs=10
 ```
 
-One job builds the branch and runs each class 10 times, each run in its own process, beside the six heaviest classes. It ends with a line like `NiruxTests.FooTests: 10 of 10 runs passed`. After a local build, `scripts/run-tests.sh --repeat 10 NiruxTests.FooTests` does the same.
+One job builds the branch and runs each class 10 times, each run in its own process, beside the six heaviest classes. An agent starts it, then calls `ci_status` with the url `gh` printed as `run`, and `wait`: Nirux tells it when the gate ends. It ends with a line like `NiruxTests.FooTests: 10 of 10 runs passed`. After a local build, `scripts/run-tests.sh --repeat 10 NiruxTests.FooTests` does the same.
 
 ## Looking for performance improvements
 

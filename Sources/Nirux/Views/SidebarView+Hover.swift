@@ -58,6 +58,9 @@ extension SidebarView {
         case .columnRow(let workspaceIndex, let columnIndex):
             columnHoverViews[workspaceIndex]?[columnIndex]?.layer?.borderColor =
                 on ? Theme.SidebarColor.textTertiary.withAlphaComponent(0.6).cgColor : NSColor.clear.cgColor
+        case .agentLine(_, let place):
+            agentHoverViews[place]?.layer?.borderColor =
+                on ? Theme.SidebarColor.textTertiary.withAlphaComponent(0.6).cgColor : NSColor.clear.cgColor
         case .approvalButton(_, let key):
             approvalButtonViews[key]?.isHovered = on
         }
@@ -127,6 +130,8 @@ extension SidebarView {
             setHoverTarget(.menuBadge(workspaceIndex))
         case .column(let workspaceIndex, let columnIndex):
             setHoverTarget(.columnRow(workspaceIndex: workspaceIndex, columnIndex: columnIndex))
+        case .agent(let workspaceIndex, let place):
+            setHoverTarget(.agentLine(workspaceIndex: workspaceIndex, place))
         case .permissionDecision(let workspaceIndex, _, _, _), .offer(let workspaceIndex, _, _), .turnAnswer(let workspaceIndex, _, _, _),
              .missionAnswer(let workspaceIndex, _, _, _), .talkChoice(let workspaceIndex, _, _):
             if let key = Self.armedButtonKey(for: area.region) {
