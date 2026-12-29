@@ -2517,6 +2517,129 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
         }
     }
 
+    /// Cancelled, Send Online leaves the task its thread, its open question and its copy there: a new thread would be a second one on
+    /// the phone. The yes closes them.
+    func testSendOnlineChangesNothingThereBeforeTheYes() throws {
+        try withCopiedTask(direct: true) { harness, task, cloud, _, end in
+            let shell = harness.shell, center = shell.cloudJournalCenter
+            center.copies.server = Self.server
+            cloud.supportsPresence = true
+            task.isResident = true
+            try allowProfiles(task)
+            try end("one")
+            sync(harness, until: "a copy, and the agent on the phone") {
+                task.cloudJournal?.copy.number == 1 && cloud.snapshots.last?.first?["thread"] as? Bool == true
+            }
+            let thread = try XCTUnwrap(task.cloudJournal?.line.key), published = cloud.snapshots.count
+            let wait = try XCTUnwrap(cloud.entries.last { $0.type == "wait.opened" }?.fields["wait"] as? String)
+            @MainActor func closed() -> Bool { cloud.entries.contains { $0.type == "wait.closed" && $0.fields["wait"] as? String == wait } }
+
+            harness.alertResponses = [.alertSecondButtonReturn]
+            shell.sendOnline(task)
+            XCTAssertEqual(shell.cloudLine(task)?.text, "Not sent yet · checking the server")
+            shell.syncCloudJournals(snapshot: harness.shownReading())
+            sync(harness, until: "Cancel") { shell.cloudMoves[task.id] == nil }
+            XCTAssertEqual(harness.alerts, ["Send “\(task.title)” online?"])
+            settle(harness)
+            XCTAssertEqual(task.cloudJournal?.line.key, thread)
+            XCTAssertTrue(center.retiring.isEmpty)
+            XCTAssertFalse(closed())
+            XCTAssertEqual(cloud.removals, [])
+            XCTAssertTrue(cloud.snapshots.dropFirst(published).allSatisfy { $0.first?["thread"] as? Bool == true })
+
+            shell.sendOnline(task)
+            sync(harness, until: "the task online, its question closed, its copy removed") {
+                task.cloudTask?.id != nil && closed() && cloud.removals == ["number=1"] && center.retiring.isEmpty
+            }
+            XCTAssertNil(task.cloudJournal)
+        }
+    }
+
+    /// Its thread lives on until the yes, and no heartbeat reads it while the question is up.
+    func testSendOnlineSendsNothingOnceAMachineTookTheSession() throws {
+        for isAsking in [false, true] {
+            try withCopiedTask { harness, task, cloud, _, end in
+                harness.shell.cloudJournalCenter.copies.server = Self.server
+                try end("one")
+                sync(harness, until: "a copy") { task.cloudJournal?.copy.number == 1 && task.cloudJournal?.line.settled == cloud.entries.count }
+                let thread = try XCTUnwrap(task.cloudJournal?.line.key)
+                if !isAsking { cloud.takeSession() }
+                refused(task, harness, "Couldn’t send the task online: Its session goes on on Nirux Cloud already.") {
+                    if isAsking { cloud.takeSession() }
+                }
+                XCTAssertEqual(harness.alerts.count, isAsking ? 1 : 0)
+                sync(harness, until: "Claude stopped here for the machine") { task.cloudTask?.departure != nil && harness.shell.cloudMoves[task.id] == nil }
+                XCTAssertEqual(task.cloudJournal?.line.key, thread)
+            }
+        }
+    }
+
+    func testAMessageThatCameWhileSendOnlineAskedIsGiven() throws {
+        try withCopiedTask { harness, task, cloud, prompt, end in
+            let shell = harness.shell
+            let busy = "Claude is busy. Send the task online once it waits at its prompt, with nothing typed."
+            refused(task, harness, "Nothing was sent. " + busy) { try? prompt() }
+            try end("one")
+            sync(harness, until: "its question") { task.cloudJournal?.line.settled == cloud.entries.count }
+
+            let waits = "Couldn’t send the task online: A message from Nirux Cloud waits for Claude."
+            refused(task, harness, waits) { cloud.send("Also the changelog", to: UUID()) }
+            let asked = harness.alerts.count
+            refused(task, harness, waits)
+            cloud.settleMessage("claimed")
+            refused(task, harness, waits)
+            XCTAssertEqual(harness.alerts.count, asked, "nothing is asked while one waits")
+            cloud.settleMessage("delivered")
+
+            let wait = try XCTUnwrap(task.cloudJournal?.line.runner?.waits.first)
+            var answer: Int?
+            refused(task, harness, waits) { answer = cloud.answer("Yes, renew it", to: wait) }
+            refused(task, harness, waits)
+            XCTAssertEqual(harness.alerts.count, asked + 1)
+            sync(harness, until: "the answer given") { cloud.entries.contains { $0.type == "wait.closed" && $0.fields["by"] as? Int == answer } }
+            XCTAssertNil(shell.cloudMoves[task.id])
+        }
+    }
+
+    func testSendOnlineReadsAThreadNotReadSinceTheLaunch() throws {
+        try withCopiedTask { harness, task, cloud, _, end in
+            try end("one")
+            sync(harness, until: "its question") { task.cloudJournal?.line.settled == cloud.entries.count }
+            let journal = try XCTUnwrap(task.cloudJournal), wait = try XCTUnwrap(journal.line.runner?.waits.first)
+            harness.shell.cloudJournalCenter.retryAt[journal.line.key.uuidString] = .distantFuture
+            task.cloudJournal = try JSONDecoder().decode(CloudJournal.self, from: JSONEncoder().encode(journal)).relaunched
+
+            harness.alertResponses = [.alertSecondButtonReturn]
+            harness.shell.sendOnline(task)
+            harness.waitUntil("Cancel") { harness.shell.cloudMoves[task.id] == nil }
+            XCTAssertEqual(harness.alerts.count, 1)
+            cloud.answer("Yes, renew it", to: wait)
+            refused(task, harness, "Couldn’t send the task online: A message from Nirux Cloud waits for Claude.")
+            XCTAssertEqual(harness.alerts.count, 1)
+            XCTAssertNil(task.cloudJournal?.line.runner)
+        }
+    }
+
+    func testSendOnlineSendsATaskWhoseThreadWasDeletedThere() throws {
+        try withCopiedTask { harness, task, cloud, _, end in
+            try end("one")
+            sync(harness, until: "its question") { task.cloudJournal?.line.settled == cloud.entries.count }
+            harness.whileAlertIsUp = { _ in cloud.taskDeleted = true }
+            harness.shell.sendOnline(task)
+            harness.waitUntil("the task online") { task.cloudTask?.id != nil && harness.shell.cloudMoves[task.id] == nil }
+        }
+    }
+
+    /// Send Online, its question answered yes after `meanwhile`.
+    private func refused(_ task: WorkspaceState, _ harness: UIFlowHarness, _ words: String, _ meanwhile: @escaping @MainActor () -> Void = {}) {
+        harness.whileAlertIsUp = { _ in meanwhile() }
+        harness.shell.sendOnline(task)
+        harness.waitUntil("its refusal: \(words)") { harness.shell.cloudMoves[task.id] == nil }
+        XCTAssertEqual(harness.shell.toast?.message, words)
+        XCTAssertNil(task.cloudTask)
+        XCTAssertEqual(harness.terminalRestarts, [])
+    }
+
     /// The machine went on from the first copy: this Mac's second turn is its own.
     func testAMachinesSessionStopsClaudeHereAndResumeHereKeepsThisMacsWorkApart() throws {
         try withCopiedTask(direct: true) { harness, task, cloud, _, end in
@@ -4665,14 +4788,6 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
     private func close(_ task: WorkspaceState, _ harness: UIFlowHarness) throws {
         harness.shell.closeWorkspace(at: try XCTUnwrap(harness.shell.workspaces.firstIndex { $0 === task }))
         harness.waitUntil("the task gone") { !harness.shell.workspaces.contains { $0 === task } }
-    }
-
-    /// From "checking the server" on: an answer typed now would start a
-    /// turn the move cuts.
-    func testSendingATaskOnlineClosesItsQuestion() throws {
-        try leavingThePage { harness, task, _ in
-            harness.shell.cloudMoves[task.id] = NiruxShellView.CloudMove(direction: .sending(Self.server), step: "checking the server")
-        }
     }
 
     /// A switch whose file can't be read leaves the task as it is.
@@ -6965,6 +7080,16 @@ private final class JournalCloud {
         ]))
     }
 
+    /// A machine goes on with the session from its newest copy.
+    func takeSession() {
+        copies = copies.map { ($0.number, $0.by, "cloud") }
+        entries.append(Entry(seq: entries.count + 1, type: "owner.changed", fields: ["to": "cloud"]))
+    }
+
+    func settleMessage(_ state: String) {
+        entries.append(Entry(seq: entries.count + 1, type: "direct.receipt", fields: ["id": directID, "state": state]))
+    }
+
     func open(_ wait: String) {
         entries.append(Entry(seq: entries.count + 1, type: "wait.opened", fields: ["wait": wait]))
     }
@@ -7150,9 +7275,12 @@ private final class JournalCloud {
             }
             if losesStartAnswers { throw URLError(.timedOut) }
             return try reply(["task": ["id": id]], status: 201)
+        case ("POST", ["tasks", "import"]):
+            return try reply(["task": ["id": "task_sentonline"]], status: 201)
         case (_, ["tasks", "task_synthetic1", "request"]) where taskDeleted, (_, ["tasks", "task_synthetic1", "session"]) where taskDeleted:
             return try reply(["error": "task not found"], status: 404)
         case ("GET", ["tasks"]) where copies != nil:
+            guard !taskDeleted else { return try reply([Any]()) }
             let owner = try XCTUnwrap(copies).owner
             return try reply([["id": "task_synthetic1", "title": "Review invoices", "owner": owner, "wanted": owner, "status": "idle",
                                "copy": ["number": copies?.number as Any, "at": "2026-12-24T04:00:00.000Z", "complete": true]] as [String: Any]])
