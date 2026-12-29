@@ -208,11 +208,11 @@ public struct Squad: Codable, Equatable, Sendable {
             let member = members[index]
             guard !member.hasLeft, member.mail == nil else { return nil }
             let unread = messages.filter { $0.number > member.read && $0.from != .member(member.name) }
-            guard unread.contains(where: { $0.to == .member(member.name) || ($0.to == .everyone && $0.from == .user) }) else { return nil }
-            // The user's words all go: those too many for one mail take the next.
+            guard unread.contains(where: { isFor($0, member) }) else { return nil }
+            // What is said to it all goes: what is too much for one mail takes the next.
             var room = Self.maxMailLength
             let over = unread.first { message in
-                guard message.from == .user else { return false }
+                guard isFor(message, member) else { return false }
                 room -= length(message, for: member)
                 return room < 0
             }
@@ -222,15 +222,19 @@ public struct Squad: Codable, Equatable, Sendable {
         }
     }
 
+    /// Said to `member`: it is woken for it.
+    private func isFor(_ message: Message, _ member: Member) -> Bool {
+        message.to == .member(member.name) || (message.to == .everyone && message.from == .user)
+    }
+
     /// Those a mail is on its way to, once the user lets them go on.
     public var expecting: [String] { isHeld ? [] : present.filter { $0.mail != nil }.map(\.agentUUID) }
 
-    /// `mail`'s text for `member`, as when it was sent. Past `maxMailLength`, the user's words stay first, then what is said to it, then the newest.
+    /// `mail`'s text for `member`, as when it was sent. Past `maxMailLength`, what is said to it stays first, then the newest.
     public func text(of mail: Mail, for member: Member) -> String {
         let unread = messages.filter { $0.number > member.read && $0.number <= mail.upTo && $0.from != .member(member.name) }
-        let rank = { (message: Message) in message.from == .user ? 0 : message.to == .member(member.name) ? 1 : 2 }
         var room = Self.maxMailLength
-        let kept = Set((0...2).flatMap { place in unread.reversed().filter { rank($0) == place } }.prefix {
+        let kept = Set([true, false].flatMap { its in unread.reversed().filter { isFor($0, member) == its } }.prefix {
             room -= length($0, for: member)
             return room >= 0
         }.map(\.number))

@@ -60,11 +60,11 @@ extension NiruxShellView {
         relayout(animated: false)
         // Its agents' tools are read from it.
         saveState()
-        let setupEnd = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-setup-\(workspace.id)")
+        let setupRun = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-setup-\(workspace.id)")
         for (seat, column) in zip(seats, workspace.columns) {
             let setup = setupScript.map { script in
                 column === workspace.columns.first
-                    ? SpaceSetupScript.command(setupCommand(script, in: workspace, then: nil), endingAt: setupEnd) : SpaceSetupScript.waiting(for: setupEnd)
+                    ? SpaceSetupScript.command(setupCommand(script, in: workspace, then: nil), runningAt: setupRun) : SpaceSetupScript.waiting(for: setupRun)
             }
             launch(seat, in: column, of: workspace, handover: handover, worktreeBranch: worktreeBranch, setup: setup)
         }
@@ -165,6 +165,7 @@ extension NiruxShellView {
             guard let workspace else { return }
             self?.checkAgents(of: [seat], inSpace: workspace.profileID) { seats, _ in
                 guard let sheet, sheet.sheetParent != nil else { return }
+                guard sheet.seat == seat else { return sheet.addPressed() }
                 sheet.closeSheet()
                 self?.addToSquad(seats[0], in: workspace)
             } refused: { sheet?.refuse($0) }

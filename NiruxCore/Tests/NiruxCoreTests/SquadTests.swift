@@ -201,6 +201,14 @@ struct SquadTests {
         #expect(!squad.sayAsUser("@Critic", at: 2) && mails(&squad).isEmpty)
     }
 
+    /// Words to another, however long, neither push out what is said to it nor put it off.
+    @Test func theUsersWordsToAnotherTakeNoRoom() throws {
+        var squad = shop()
+        for _ in 1...2 { squad.sayAsUser("@Critic " + String(repeating: "a", count: Squad.maxUserTextLength - 10), at: 1) }
+        try squad.say("The price is wrong.", from: "c", to: "Maker", at: 1)
+        #expect(mails(&squad)["m"]?.hasSuffix("\nCritic → you: “The price is wrong.”") == true)
+    }
+
     @Test func oneWhoJoinsHearsTheLastOfTheTalk() throws {
         var squad = shop()
         squad.sayAsUser("Prices in euros.", at: 1)

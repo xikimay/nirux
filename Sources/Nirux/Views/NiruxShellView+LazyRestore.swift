@@ -201,8 +201,10 @@ extension NiruxShellView {
                 spaceResumes[workspace.profileID] = value
                 return value
             }())
+            // A squad member's ended turn waits for the others; only what it asked waits for the user.
+            let isBetweenTurns = workspace.squad != nil && column.deferredAgent?.lastStatus == .needsAttention && column.deferredAgent?.asked == nil
             let candidate = RelaunchResume.Candidate(
-                agentUUID: column.agentUUID, lastStatus: column.deferredAgent?.lastStatus,
+                agentUUID: column.agentUUID, lastStatus: isBetweenTurns ? .idle : column.deferredAgent?.lastStatus,
                 isLead: workspace.isLead && column.agentUUID != nil && column.agentUUID == workspace.leadAgentUUID
             )
             let resumes = all || (resumesWork && RelaunchResume.resumes(candidate, messageWaitsFor: waiting))

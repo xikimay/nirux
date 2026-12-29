@@ -345,9 +345,13 @@ final class SquadFlowTests: XCTestCase {
             harness.shell.sideEffects.validateTaskAgent = { _, _ in throw AgentModels.Refusal("Codex isn't installed on this Mac.") }
             sheet.rows[0].agent.selectItem(at: 1)
             sheet.createPressed()
-            harness.waitUntil("why it can't") { sheet.note.stringValue.contains("installed") }
+            harness.waitUntil("why it can't") { sheet.problem.stringValue.contains("installed") }
+            XCTAssertFalse(sheet.problem.isHidden)
             XCTAssertIdentical(harness.window.attachedSheet, sheet, "what was typed stays")
             harness.shell.sideEffects.validateTaskAgent = { selection, _ in selection }
+            sheet.rows[0].agent.selectItem(at: 0)
+            _ = sheet.rows[0].agent.sendAction(sheet.rows[0].agent.action, to: sheet.rows[0].agent.target)
+            XCTAssertTrue(sheet.problem.isHidden, "another agent was chosen")
             sheet.createPressed()
             harness.waitUntil("the squad") { harness.shell.workspaces.contains { $0.squad?.members.count == 3 } }
             XCTAssertNil(harness.window.attachedSheet)
@@ -365,6 +369,44 @@ final class SquadFlowTests: XCTestCase {
             squad.closeColumn(at: 0)
             XCTAssertEqual(squad.squad?.present.map(\.name), ["Critic", "Scout", "Teller"])
             XCTAssertTrue(try say("Hi", to: "Maker", from: "Critic", in: squad, harness).isError, "Maker left")
+        }
+    }
+
+    /// Add an Agent…: what is corrected while its CLI is looked for is what joins.
+    func testWhatIsCorrectedWhileItIsCheckedJoins() throws {
+        try UIFlowHarness.run { harness in
+            let (squad, _, _) = try openSquad(harness)
+            harness.shell.showAddAgentSheet(in: squad)
+            let sheet = try XCTUnwrap(harness.window.attachedSheet as? SquadAgentSheet)
+            (sheet.row.name.stringValue, sheet.row.role.stringValue) = ("Teler", "answers shoppers")
+            sheet.addPressed()
+            sheet.row.name.stringValue = "Teller"
+            harness.waitUntil("one more agent") { squad.squad?.members.count == 4 }
+            XCTAssertEqual(squad.squad?.members.last?.name, "Teller")
+            XCTAssertNil(harness.window.attachedSheet)
+        }
+    }
+
+    /// After a crash, a message on its way resumes a member whose turn had ended, not one that asked the user.
+    func testAMessageOnItsWayResumesAMemberAfterACrash() throws {
+        try UIFlowHarness.run { harness in
+            let (squad, _, _) = try openSquad(harness)
+            let shell = harness.shell
+            shell.workspaceStore.selectWorkspace(at: 0)
+            for (name, asked) in [("Teller", nil), ("Packer", "Which box?")] {
+                let agentUUID = UUID().uuidString, launch = AgentLaunch.claude(resume: .session(UUID().uuidString), mode: .default)
+                squad.addColumn(
+                    deferredAgent: DeferredAgentLaunch(launch: launch, title: nil, lastStatus: .needsAttention, asked: asked, goesOn: false),
+                    agentUUID: agentUUID, cwd: squad.cwd
+                )
+                squad.squad?.join(name: name, role: "works", agentUUID: agentUUID)
+            }
+            squad.squad?.sayAsUser("Prices in euros.", at: 1)
+            _ = squad.squad?.send(at: 1) { UUID().uuidString }
+            var resumed: [String?] = []
+            shell.sideEffects.startRestoredAgent = { column, _, _ in resumed.append(column.seat?.name) }
+            shell.resumeAfterLaunch(all: false, afterUncleanExit: true)
+            XCTAssertEqual(resumed, ["Teller"])
         }
     }
 

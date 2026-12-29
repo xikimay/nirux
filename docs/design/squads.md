@@ -8,7 +8,7 @@ A squad is a group of agents with a role each, around one thing they share. Talk
 
 ## One task, several agents
 
-A squad is a workspace with a `Squad` (NiruxCore), one column per agent. Its worktree or folder, its row, its restore and its archive are a task's. The space's setup script runs in the first terminal; the others wait for its end. Its thread isn't a column: it is a view at the left of the row, which scrolls beside it (`WorkspaceState.rowWidth`). `isThreadFocused` says that the keyboard is in the thread; `focusedIndex` still names the column it came from.
+A squad is a workspace with a `Squad` (NiruxCore), one column per agent. Its worktree or folder, its row, its restore and its archive are a task's. The space's setup script runs in the first terminal; the others wait while it lives. Its thread isn't a column: it is a view at the left of the row, which scrolls beside it (`WorkspaceState.rowWidth`). `isThreadFocused` says that the keyboard is in the thread; `focusedIndex` still names the column it came from.
 
 `Squad` holds the members, the messages (the last 500) and what each member has read. It takes the time and the ids it needs as arguments, so its rules are tested without the app.
 
@@ -25,7 +25,7 @@ An agent woken by every message would spend a turn on each, and find something t
 
 A message travels as a Lead's notice does (`LeadNotice`): typed or queued once the agent's prompt is free, one at a time for each agent. What is said meanwhile goes with the next. The mail on its way is saved with the squad and sent again after a relaunch. It wakes an agent that rests since then, as a Mission's message does.
 
-Each line of a mail starts with who says it to whom. An agent's words are on one line, in quotes they can't close, and no agent can be named “the user” or “Nirux”: none can pass its words for the user's yes. A mail holds 7,500 characters. The user's words all go, in several mails when they must; past that, what is said to the agent stays first, then the newest, and it says how many it left out.
+Each line of a mail starts with who says it to whom. An agent's words are on one line, in quotes they can't close, and no agent can be named “the user” or “Nirux”: none can pass its words for the user's yes. A mail holds 7,500 characters. What is said to the agent all goes, in several mails when it must; the rest fills what room is left, the newest first, and the mail says how many it left out.
 
 An agent added later reads the same handover file, and its first mail takes along the last 20 messages.
 

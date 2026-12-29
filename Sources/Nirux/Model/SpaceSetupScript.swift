@@ -133,13 +133,19 @@ enum SpaceSetupScript {
         return line
     }
 
-    /// `line` (`command`), its end told by a file at `end`: `waiting(for:)` is what the worktree's other terminals run
-    /// before their agent. It gives up after ten minutes: the terminal that ran the script may be gone.
-    static func command(_ line: String, endingAt end: URL) -> String { line + "; /usr/bin/touch " + end.path.shellQuoted }
+    /// `line` (`command`), its script's process named in a file at `run`: `waiting(for:)` is what the worktree's other
+    /// terminals run before their agent. They wait while it lives, however it ends: done, stopped, its terminal closed.
+    static func command(_ line: String, runningAt run: URL) -> String {
+        "/bin/sh -c " + #"echo $$ > "$0"; exec "$@""#.shellQuoted + " " + run.path.shellQuoted + " " + line
+    }
 
-    static func waiting(for end: URL) -> String {
-        let script = #"echo "Waiting for the setup script…"; n=0; until [ -e "$0" ] || [ $n -ge 600 ]; do sleep 1; n=$((n+1)); done"#
-        return "/bin/sh -c " + script.shellQuoted + " " + end.path.shellQuoted
+    /// A terminal closed before its script began never names it: a minute, then the agent starts.
+    static func waiting(for run: URL) -> String {
+        let script = #"""
+            echo "Waiting for the setup script…"; n=0; until [ -s "$0" ] || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done; \#
+            while kill -0 "$(cat "$0" 2>/dev/null)" 2>/dev/null; do sleep 1; done
+            """#
+        return "/bin/sh -c " + script.shellQuoted + " " + run.path.shellQuoted
     }
 }
 
