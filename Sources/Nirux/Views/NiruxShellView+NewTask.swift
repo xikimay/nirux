@@ -122,9 +122,11 @@ extension NiruxShellView {
         }
         panel.keptDraft = parentTask == nil ? newTaskDrafts[spaceID] : nil
         panel.onDraft = { [weak self, weak panel] text in
-            // Another sheet left its own while this one's task was starting: it stays.
-            guard let self, let panel, newTaskDrafts[spaceID] == panel.keptDraft else { return }
-            newTaskDrafts[spaceID] = text
+            guard let self, let panel else { return }
+            // Another sheet left its own while this one's task was starting: both stay.
+            let other = newTaskDrafts[spaceID] == panel.keptDraft ? nil : newTaskDrafts[spaceID]
+            let kept = [other, text].compactMap { $0 }.joined(separator: "\n\n")
+            newTaskDrafts[spaceID] = kept.isEmpty ? nil : kept
             panel.keptDraft = text
         }
         panel.onDismiss = { [weak self, weak panel] in

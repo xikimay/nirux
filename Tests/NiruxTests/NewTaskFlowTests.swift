@@ -268,6 +268,8 @@ final class NewTaskFlowTests: UIFlowTestCase {
             XCTAssertEqual(sheet.summaryLabel.stringValue, "repo · Claude Code · new branch " + from)
             XCTAssertFalse(sheet.summaryLabel.isHidden)
             XCTAssertTrue(sheet.agentPopup.isHiddenOrHasHiddenAncestor)
+            describe("\n", in: sheet)
+            XCTAssertEqual(sheet.summaryLabel.stringValue, "Start opens a shell in \(harness.repo).")
             let folded = panel.frame
 
             sheet.optionsButton.performClick(nil)
@@ -480,6 +482,14 @@ final class NewTaskFlowTests: UIFlowTestCase {
             let handover = try String(contentsOfFile: workspace.cwd + "/.claude-handover.md", encoding: .utf8)
             XCTAssertTrue(handover.contains("created from origin/main as last fetched: Nirux couldn’t fetch it"), handover)
             XCTAssertEqual(Array(shell.newTaskDrafts.values), ["Next idea"], "the text of the sheet opened meanwhile")
+
+            // A sub-task's sheet unchecked holds a task of its own: kept beside it.
+            shell.showNewSubtaskPanel(under: workspace)
+            let own = try XCTUnwrap(shell.newTaskPanel)
+            own.subtaskCheckbox.performClick(nil)
+            describe("On its own", in: own)
+            own.cancelButton.performClick(nil)
+            XCTAssertEqual(Array(shell.newTaskDrafts.values), ["Next idea\n\nOn its own"])
         }
     }
 

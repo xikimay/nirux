@@ -104,7 +104,8 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     /// to keep. Not called for a text filled in for them (a proposal, a plan
     /// line, a product) or a sub-task's.
     var onDraft: ((String?) -> Void)?
-    /// The space's kept text as this sheet found it, then as it left it.
+    /// The part of the space's kept text that is this sheet's: what it was
+    /// filled in with, then what it left.
     var keptDraft: String?
 
     private(set) var panel: NSPanel?
@@ -685,7 +686,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     }
 
     private func leaveDraft(_ text: String?) {
-        guard proposal == nil, planLine == nil, product == nil, parentTask == nil else { return }
+        guard proposal == nil, planLine == nil, product == nil, subtaskParentID == nil else { return }
         onDraft?(text)
     }
 
@@ -1142,7 +1143,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     /// placeholder says that Return opens a shell). Nil when the line has
     /// something else to say: why no task can start, or that one is starting.
     private func summary(_ destination: Destination?) -> String? {
-        guard !isStarting, noTaskReason == nil, !(taskText.isEmpty && subtaskParentID != nil) else { return nil }
+        guard !isStarting, noTaskReason == nil, !taskText.isEmpty || (descriptionView.string.isEmpty && subtaskParentID == nil) else { return nil }
         let place: [String?]
         switch destination {
         case .folder(let parent)?: place = [branchIsEdited ? branch : nil, folderPlaceText(parent)]
@@ -1153,7 +1154,11 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
             selectedRepository?.name, selectedAgent.productName, selectedModel == nil ? nil : modelPopup.titleOfSelectedItem,
             selectedEffort.map { "\($0.title) effort" }, selectedTemplate?.name, usesChrome ? "Chrome" : nil
         ]
-        return (options + place + [isReadOnly ? NiruxShellView.readOnlyModeName(of: selectedAgent) : nil]).compactMap { $0 }.joined(separator: " · ")
+        let limits = [
+            isReadOnly ? NiruxShellView.readOnlyModeName(of: selectedAgent) : nil,
+            !reportCheckbox.isHidden && reportCheckbox.state == .off ? "not reported to the Lead" : nil
+        ]
+        return (options + place + limits).compactMap { $0 }.joined(separator: " · ")
     }
 
     /// The line and what it holds, summed up while Options is folded.

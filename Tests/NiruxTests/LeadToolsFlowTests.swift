@@ -1934,6 +1934,7 @@ final class LeadToolsFlowTests: XCTestCase {
                 sheet.descriptionView.string = description
                 sheet.textDidChange(Notification(name: NSText.didChangeNotification, object: sheet.descriptionView))
                 harness.waitUntil("the repository's info") { sheet.info?.target != nil }
+                XCTAssertEqual(sheet.summaryLabel.stringValue.hasSuffix("not reported to the Lead"), !reporting)
                 sheet.startButton.performClick(nil)
                 harness.waitUntil("the task to open", timeout: .gitWork) { shell.workspaces.contains { $0.title == description } }
                 return try XCTUnwrap(shell.workspaces.first { $0.title == description })
