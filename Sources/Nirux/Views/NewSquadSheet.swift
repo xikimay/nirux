@@ -88,7 +88,7 @@ final class SquadSeatRow: NSStackView, NSTextFieldDelegate {
 /// Nirux suggests, the user changes it all.
 @MainActor
 final class NewSquadSheet: NSPanel, NSTextFieldDelegate, NSTextViewDelegate {
-    struct Choice {
+    struct Choice: Equatable {
         var shares: String
         var brief: String
         var seats: [SquadSeat]
@@ -132,6 +132,7 @@ final class NewSquadSheet: NSPanel, NSTextFieldDelegate, NSTextViewDelegate {
         for title in repositories.map(\.name) + ["New Folder"] { place.menu?.addItem(withTitle: title, action: nil, keyEquivalent: "") }
         place.selectItem(at: choice.repository.flatMap(repositories.firstIndex) ?? repositories.count)
         place.setAccessibilityLabel("Where they work")
+        (place.target, place.action) = (self, #selector(placeChosen))
         list.orientation = .vertical
         list.alignment = .leading
         list.spacing = Theme.Space.xs
@@ -177,6 +178,8 @@ final class NewSquadSheet: NSPanel, NSTextFieldDelegate, NSTextViewDelegate {
         check()
         makeFirstResponder(rows.last?.name)
     }
+
+    @objc private func placeChosen() { check() }
 
     @objc func createPressed() {
         guard let choice else { return }

@@ -60,11 +60,12 @@ extension NiruxShellView {
         relayout(animated: false)
         // Its agents' tools are read from it.
         saveState()
-        let setupRun = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-setup-\(workspace.id)")
+        let pending = SpaceSetupScript.pending(in: workspace.id)
+        if setupScript != nil { FileManager.default.createFile(atPath: pending.path, contents: nil) }
         for (seat, column) in zip(seats, workspace.columns) {
             let setup = setupScript.map { script in
                 column === workspace.columns.first
-                    ? SpaceSetupScript.command(setupCommand(script, in: workspace, then: nil), runningAt: setupRun) : SpaceSetupScript.waiting(for: setupRun)
+                    ? SpaceSetupScript.command(setupCommand(script, in: workspace, then: nil), clearing: pending) : SpaceSetupScript.waiting(for: pending)
             }
             launch(seat, in: column, of: workspace, handover: handover, worktreeBranch: worktreeBranch, setup: setup)
         }
@@ -101,7 +102,11 @@ extension NiruxShellView {
         relayout(animated: true)
         saveState()
         let handover = HandoverFile.filenames.first { FileManager.default.fileExists(atPath: workspace.cwd + "/" + $0) }
-        launch(seat, in: column, of: workspace, handover: handover, worktreeBranch: workspace.gitBranch)
+        let pending = SpaceSetupScript.pending(in: workspace.id)
+        launch(
+            seat, in: column, of: workspace, handover: handover, worktreeBranch: workspace.gitBranch,
+            setup: FileManager.default.fileExists(atPath: pending.path) ? SpaceSetupScript.waiting(for: pending) : nil
+        )
         updateSidebar()
         focusActiveTerminal(in: window)
     }
@@ -126,12 +131,11 @@ extension NiruxShellView {
         )
         sheet.onCreate = { [weak self, weak sheet] choice in
             self?.checkAgents(of: choice.seats, inSpace: space.id) { seats, selection in
-                guard let sheet, sheet.sheetParent != nil else { return }
-                // Changed while they were checked.
-                guard let now = sheet.choice, now.seats == choice.seats else { return sheet.createPressed() }
+                // Changed while they were checked: the user presses Create again.
+                guard let sheet, sheet.sheetParent != nil, sheet.choice == choice else { return }
                 sheet.closeSheet()
-                self?.startSquad(now, seats: seats, selection: selection, inSpace: space.id, askedBy: askedBy)
-            } refused: { sheet?.refuse($0) }
+                self?.startSquad(choice, seats: seats, selection: selection, inSpace: space.id, askedBy: askedBy)
+            } refused: { if sheet?.choice == choice { sheet?.refuse($0) } }
         }
         window.beginSheet(sheet)
         sheet.makeFirstResponder(shares.isEmpty ? sheet.shares : sheet.brief)
@@ -164,11 +168,10 @@ extension NiruxShellView {
         sheet.onAdd = { [weak self, weak workspace, weak sheet] seat in
             guard let workspace else { return }
             self?.checkAgents(of: [seat], inSpace: workspace.profileID) { seats, _ in
-                guard let sheet, sheet.sheetParent != nil else { return }
-                guard sheet.seat == seat else { return sheet.addPressed() }
+                guard let sheet, sheet.sheetParent != nil, sheet.seat == seat else { return }
                 sheet.closeSheet()
                 self?.addToSquad(seats[0], in: workspace)
-            } refused: { sheet?.refuse($0) }
+            } refused: { if sheet?.seat == seat { sheet?.refuse($0) } }
         }
         window.beginSheet(sheet)
         sheet.makeFirstResponder(sheet.row.name)

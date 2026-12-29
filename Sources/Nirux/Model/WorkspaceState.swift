@@ -1630,7 +1630,11 @@ extension WorkspaceState {
             frontPill = nil
         }
         let col = columns.remove(at: index)
-        if let agentUUID = col.agentUUID { squad?.leave(agentUUID: agentUUID) }
+        if let agentUUID = col.agentUUID {
+            // The first one runs the setup script, or was to: nobody waits for it now.
+            if squad?.members.first?.agentUUID == agentUUID { try? FileManager.default.removeItem(at: SpaceSetupScript.pending(in: id)) }
+            squad?.leave(agentUUID: agentUUID)
+        }
         col.pty?.markClosed()
         col.view.removeFromSuperview()
         col.light?.removeFromSuperview()

@@ -133,19 +133,20 @@ enum SpaceSetupScript {
         return line
     }
 
-    /// `line` (`command`), its script's process named in a file at `run`: `waiting(for:)` is what the worktree's other
-    /// terminals run before their agent. They wait while it lives, however it ends: done, stopped, its terminal closed.
-    static func command(_ line: String, runningAt run: URL) -> String {
-        "/bin/sh -c " + #"echo $$ > "$0"; exec "$@""#.shellQuoted + " " + run.path.shellQuoted + " " + line
+    /// Stands until `workspaceID`'s setup script has ended: its other terminals wait for it to go before their agent.
+    static func pending(in workspaceID: String) -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("nirux-setup-\(workspaceID)")
     }
 
-    /// A terminal closed before its script began never names it: a minute, then the agent starts.
-    static func waiting(for run: URL) -> String {
-        let script = #"""
-            echo "Waiting for the setup script…"; n=0; until [ -s "$0" ] || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done; \#
-            while kill -0 "$(cat "$0" 2>/dev/null)" 2>/dev/null; do sleep 1; done
-            """#
-        return "/bin/sh -c " + script.shellQuoted + " " + run.path.shellQuoted
+    /// `line` (`command`), then `pending` goes, whatever ends it: Ctrl-C and a closed terminal too.
+    static func command(_ line: String, clearing pending: URL) -> String {
+        let script = #"trap '/bin/rm -f "$0"' EXIT; trap 'exit 1' HUP INT TERM; "$@"; exit"#
+        return "/bin/sh -c " + script.shellQuoted + " " + pending.path.shellQuoted + " " + line
+    }
+
+    static func waiting(for pending: URL) -> String {
+        let script = #"echo "Waiting for the setup script…"; while [ -e "$0" ]; do sleep 1; done"#
+        return "/bin/sh -c " + script.shellQuoted + " " + pending.path.shellQuoted
     }
 }
 

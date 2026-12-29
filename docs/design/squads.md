@@ -8,7 +8,7 @@ A squad is a group of agents with a role each, around one thing they share. Talk
 
 ## One task, several agents
 
-A squad is a workspace with a `Squad` (NiruxCore), one column per agent. Its worktree or folder, its row, its restore and its archive are a task's. The space's setup script runs in the first terminal; the others wait while it lives. Its thread isn't a column: it is a view at the left of the row, which scrolls beside it (`WorkspaceState.rowWidth`). `isThreadFocused` says that the keyboard is in the thread; `focusedIndex` still names the column it came from.
+A squad is a workspace with a `Squad` (NiruxCore), one column per agent. Its worktree or folder, its row, its restore and its archive are a task's. The space's setup script runs in the first terminal; the others wait until it ends, is stopped, or that terminal closes. Its thread isn't a column: it is a view at the left of the row, which scrolls beside it (`WorkspaceState.rowWidth`). `isThreadFocused` says that the keyboard is in the thread; `focusedIndex` still names the column it came from.
 
 `Squad` holds the members, the messages (the last 500) and what each member has read. It takes the time and the ids it needs as arguments, so its rules are tested without the app.
 

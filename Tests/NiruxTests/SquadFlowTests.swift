@@ -366,14 +366,17 @@ final class SquadFlowTests: XCTestCase {
             XCTAssertEqual(squad.columns.last?.seat?.name, "Teller")
             let brief = try XCTUnwrap(harness.agentLaunches.last)
             XCTAssertTrue(brief.contains("You are Teller") && brief.contains(HandoverFile.filename(for: .claude)), brief)
+            let pending = SpaceSetupScript.pending(in: squad.id)
+            try Data().write(to: pending)
             squad.closeColumn(at: 0)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: pending.path), "the setup script's terminal closed")
             XCTAssertEqual(squad.squad?.present.map(\.name), ["Critic", "Scout", "Teller"])
             XCTAssertTrue(try say("Hi", to: "Maker", from: "Critic", in: squad, harness).isError, "Maker left")
         }
     }
 
-    /// Add an Agent…: what is corrected while its CLI is looked for is what joins.
-    func testWhatIsCorrectedWhileItIsCheckedJoins() throws {
+    /// Add an Agent…: corrected while its CLI is looked for, it joins once the user presses Add again.
+    func testWhatIsCorrectedWhileItIsCheckedWaitsForAdd() throws {
         try UIFlowHarness.run { harness in
             let (squad, _, _) = try openSquad(harness)
             harness.shell.showAddAgentSheet(in: squad)
@@ -381,6 +384,8 @@ final class SquadFlowTests: XCTestCase {
             (sheet.row.name.stringValue, sheet.row.role.stringValue) = ("Teler", "answers shoppers")
             sheet.addPressed()
             sheet.row.name.stringValue = "Teller"
+            sheet.row.onChange()
+            sheet.addPressed()
             harness.waitUntil("one more agent") { squad.squad?.members.count == 4 }
             XCTAssertEqual(squad.squad?.members.last?.name, "Teller")
             XCTAssertNil(harness.window.attachedSheet)

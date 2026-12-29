@@ -129,9 +129,8 @@ final class SpaceSetupScriptTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: dotfile, encoding: .utf8), "npm ci\n")
     }
 
-    /// A squad's other terminals wait while the script the first one runs lives: until its end, or until it is stopped.
+    /// A squad's other terminals wait until the script the first one runs has ended, or was stopped (a closed terminal's HUP).
     func testAnotherTerminalWaitsForTheScript() throws {
-        func path(_ name: String) -> URL { stateDirectory.appendingPathComponent(name) }
         func start(_ line: String, printing output: Any = FileHandle.nullDevice) throws -> Process {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/zsh")
@@ -140,32 +139,23 @@ final class SpaceSetupScriptTests: XCTestCase {
             try process.run()
             return process
         }
-        func setup(_ text: String, runningAt run: URL) throws -> Process {
-            let script = path(run.lastPathComponent + ".sh")
-            try text.write(to: script, atomically: true, encoding: .utf8)
-            return try start(SpaceSetupScript.command(
-                SpaceSetupScript.command(script: script.path, executable: nil, workspaceID: "W-1", then: nil), runningAt: run
-            ))
+        let go = stateDirectory.appendingPathComponent("go"), ran = stateDirectory.appendingPathComponent("ran").path.shellQuoted
+        for (name, end) in [("ends", "false"), ("is stopped", "kill -HUP $PPID")] {
+            let pending = stateDirectory.appendingPathComponent("it's \(name)"), script = stateDirectory.appendingPathComponent("\(name).sh")
+            try "until [ -e \(go.path.shellQuoted) ]; do sleep 0.1; done\ntouch \(ran)\n\(end)\n".write(to: script, atomically: true, encoding: .utf8)
+            try Data().write(to: pending)
+            let waits = Pipe()
+            let other = try start(SpaceSetupScript.waiting(for: pending) + "; /bin/rm \(ran)", printing: waits)
+            XCTAssertFalse(waits.fileHandleForReading.availableData.isEmpty, "it says that it waits")
+            let line = SpaceSetupScript.command(script: script.path, executable: nil, workspaceID: "W-1", then: nil)
+            let first = try start(SpaceSetupScript.command(line, clearing: pending))
+            try Data().write(to: go)
+            other.waitUntilExit()
+            XCTAssertEqual(other.terminationStatus, 0, "\(name): it started once the script had run")
+            first.waitUntilExit()
+            XCTAssertEqual(first.terminationStatus, 1, "\(name): its failure is told")
+            try FileManager.default.removeItem(at: go)
         }
-        let (go, ran) = (path("go"), path("ran")), waits = Pipe()
-        let first = try setup("until [ -e \(go.path.shellQuoted) ]; do sleep 0.1; done\ntouch \(ran.path.shellQuoted)\nfalse", runningAt: path("setup's"))
-        let other = try start(SpaceSetupScript.waiting(for: path("setup's")) + "; /bin/cat \(ran.path.shellQuoted)", printing: waits)
-        XCTAssertFalse(waits.fileHandleForReading.availableData.isEmpty, "it says that it waits")
-        try Data().write(to: go)
-        other.waitUntilExit()
-        XCTAssertEqual(other.terminationStatus, 0, "it started once the script had run")
-        first.waitUntilExit()
-        XCTAssertEqual(first.terminationStatus, 1, "the script's own")
-
-        let stopped = try setup("exec sleep 1000", runningAt: path("stopped"))
-        let next = try start(SpaceSetupScript.waiting(for: path("stopped")))
-        let named = Date().addingTimeInterval(20)
-        while (try? String(contentsOf: path("stopped"), encoding: .utf8))?.isEmpty != false, Date() < named { usleep(10_000) }
-        let process = try XCTUnwrap(pid_t(String(contentsOf: path("stopped"), encoding: .utf8).trimmingCharacters(in: .newlines)))
-        kill(process, SIGTERM)
-        stopped.waitUntilExit()
-        next.waitUntilExit()
-        XCTAssertEqual(next.terminationReason, .exit)
     }
 
     /// Spelled as a hook for a rollback (an older Nirux reads a Codex
