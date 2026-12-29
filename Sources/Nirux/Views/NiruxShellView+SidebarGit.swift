@@ -472,7 +472,7 @@ extension NiruxShellView {
             if let wait = blockedWaits[ObjectIdentifier(column)], wait.blocks(whileStatus: status) {
                 signals.append(wait.reason.signal)
             }
-            if status == .needsAttention { signals.append(AttentionSignal.of(pty.agentAttentionReason)) }
+            if status == .needsAttention, !workspace.isBetweenSquadTurns(column) { signals.append(AttentionSignal.of(pty.agentAttentionReason)) }
         }
         if let notification = workspace.notification { signals.append(notification) }
         // A kept agent's first question to another waits for the user's Allow on its card.
@@ -491,7 +491,7 @@ extension NiruxShellView {
                 || workspace.columns.contains { column in
                     Self.countsInDockBadge(
                         agentState: column.pty?.cachedAgentState, reason: column.pty?.agentAttentionReason,
-                        isQuietTurnEnd: column.pty?.isQuietTurnEnd ?? false,
+                        isQuietTurnEnd: column.pty?.isQuietTurnEnd ?? false || workspace.isBetweenSquadTurns(column),
                         missionQuestion: missionQuestions[ObjectIdentifier(column)]
                     ) || column.pty?.agentTrustPrompt(foreground: foregroundProcesses[ObjectIdentifier(column)]) != nil
                 }

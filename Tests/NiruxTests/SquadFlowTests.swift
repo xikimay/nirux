@@ -16,6 +16,7 @@ final class SquadFlowTests: XCTestCase {
         _ harness: UIFlowHarness, agents: [[String: String]] = agents, standIns: Bool = false
     ) throws -> (squad: WorkspaceState, lead: UIFlowHarness.Lead, claudes: [String: AgentStandIn]) {
         let shell = harness.shell, lead = try harness.makeLead()
+        shell.sideEffects.validateTaskAgent = { selection, _ in selection }
         var claudes: [AgentStandIn] = []
         if standIns {
             shell.sideEffects.runAgentLaunch = { column, _, agent, _, _, _ in
@@ -59,6 +60,13 @@ final class SquadFlowTests: XCTestCase {
         return try harness.callResidentMCPTool(
             SquadTools.say, ["to": to, "text": text, "yes_or_no": yesNo], from: squad, agentUUID: member.agentUUID, thread: member.agentUUID
         )
+    }
+
+    private func mouse(_ type: NSEvent.EventType, on view: NSView) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.mouseEvent(
+            with: type, location: view.convert(NSPoint(x: 4, y: 4), to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+        ))
     }
 
     private func info(of squad: WorkspaceState, _ harness: UIFlowHarness) throws -> WorkspaceInfo {
@@ -110,7 +118,7 @@ final class SquadFlowTests: XCTestCase {
             let critic = try XCTUnwrap(claudes["Critic"])
             harness.waitUntil("the message in its prompt") {
                 harness.shell.typeMissionMessages()
-                return critic.input.contains("Maker → you: The cart page is up. Break it?")
+                return critic.input.contains("Maker → you: “The cart page is up. Break it?”")
             }
             XCTAssertEqual(claudes["Scout"]?.input, "")
             XCTAssertEqual(claudes["Maker"]?.input, "")
@@ -220,10 +228,106 @@ final class SquadFlowTests: XCTestCase {
         }
     }
 
+    /// Resting since a relaunch, a member is woken by what is said to it, in its conversation.
+    func testAMessageWakesARestingMember() throws {
+        try UIFlowHarness.run { harness in
+            let (squad, _, _) = try openSquad(harness)
+            let shell = harness.shell
+            shell.workspaceStore.selectWorkspace(at: 0)
+            for name in ["Teller", "Packer"] {
+                let agentUUID = UUID().uuidString, launch = AgentLaunch.claude(resume: .session(UUID().uuidString), mode: .default)
+                squad.addColumn(
+                    deferredAgent: DeferredAgentLaunch(launch: launch, title: nil, lastStatus: .idle, asked: nil, goesOn: false),
+                    agentUUID: agentUUID, cwd: squad.cwd
+                )
+                squad.squad?.join(name: name, role: "works", agentUUID: agentUUID)
+            }
+            var resumed: [String?] = []
+            shell.sideEffects.startRestoredAgent = { column, _, _ in resumed.append(column.seat?.name) }
+            let answer = try say("Hi", to: "Packer", from: "Maker", in: squad, harness).text
+            XCTAssertTrue(answer.contains("Nirux resumed it") && answer.hasSuffix("Said."), answer)
+            XCTAssertEqual(resumed, ["Packer"], "only who it is for")
+        }
+    }
+
+    /// Working, or saying more, leaves the messages on screen as they are: their selection too.
+    func testTheThreadKeepsWhatItDrew() throws {
+        try UIFlowHarness.run { harness in
+            let (squad, _, _) = try openSquad(harness)
+            harness.shell.switchToWorkspace(try XCTUnwrap(harness.shell.workspaces.firstIndex { $0 === squad }))
+            harness.shell.relayout(animated: false)
+            let thread = try XCTUnwrap(squad.thread)
+            @MainActor func words(_ text: String) -> NSTextField? {
+                UIFlowHarness.descendant(of: thread, as: NSTextField.self) { $0.stringValue == text }
+            }
+            _ = try say("The cart page is up.", to: "Critic", from: "Maker", in: squad, harness)
+            let first = try XCTUnwrap(words("The cart page is up."))
+            thread.working = [try XCTUnwrap(squad.columns.first?.agentUUID)]
+            _ = try say("It has no total.", to: "Maker", from: "Critic", in: squad, harness)
+            XCTAssertIdentical(words("The cart page is up."), first)
+            XCTAssertNotNil(words("It has no total."))
+            harness.shell.focusColumn(.right)
+            XCTAssertFalse(squad.isThreadFocused)
+            let (down, up) = try (mouse(.leftMouseDown, on: first), mouse(.leftMouseUp, on: first))
+            NSApp.postEvent(up, atStart: false)
+            first.mouseDown(with: down)
+            XCTAssertTrue(squad.isThreadFocused, "a click on what was said")
+        }
+    }
+
+    /// The space plan, opened and left, gives the keyboard back to the thread.
+    func testLeavingThePlanGoesBackToTheThread() throws {
+        try UIFlowHarness.run { harness in
+            let (squad, _, _) = try openSquad(harness)
+            let shell = harness.shell
+            shell.switchToWorkspace(try XCTUnwrap(shell.workspaces.firstIndex { $0 === squad }))
+            shell.toggleSpacePlan()
+            harness.waitUntil("the plan") { shell.spacePlan != nil }
+            shell.closeSpacePlan(going: nil, animated: false)
+            XCTAssertTrue(squad.isThreadFocused)
+            XCTAssertNil(shell.columnOnScreen, "no terminal has the user")
+        }
+    }
+
+    /// A task opens a few squads at most, and its sub-tasks none.
+    func testATaskOpensAFewSquads() throws {
+        try UIFlowHarness.run { harness in
+            let lead = try harness.makeLead(), shell = harness.shell
+            shell.sideEffects.validateTaskAgent = { selection, _ in selection }
+            shell.addWorkspace(title: "Shop", cwd: harness.worktree, profileID: lead.space)
+            let task = try XCTUnwrap(shell.workspaces.last), agentUUID = try XCTUnwrap(task.columns.first?.agentUUID)
+            @MainActor func open(_ name: String, from workspace: WorkspaceState, _ agentUUID: String) throws -> (text: String, isError: Bool) {
+                try harness.callResidentMCPTool(
+                    SquadTools.createSquad, ["shares": name, "brief": "Sell.", "agents": Self.agents], from: workspace, agentUUID: agentUUID, thread: agentUUID
+                )
+            }
+            for turn in 1...SquadTools.maxPerTask {
+                let answer = try open("Squad \(turn)", from: task, agentUUID)
+                XCTAssertFalse(answer.isError, answer.text)
+            }
+            XCTAssertTrue(try open("One more", from: task, agentUUID).text.contains("the most it may"))
+            let member = try XCTUnwrap(shell.workspaces.first { $0.squad != nil }), its = try XCTUnwrap(member.columns.first?.agentUUID)
+            XCTAssertTrue(try open("From a squad", from: member, its).text.contains("in a squad already"))
+            member.squad = nil
+            member.parentWorkspaceID = task.id
+            XCTAssertTrue(try open("From a sub-task", from: member, its).text.contains("sub-task"))
+        }
+    }
+
+    /// A model goes with the CLI it was given for.
+    func testAnotherAgentDropsTheModel() {
+        let row = SquadSeatRow(SquadSeat(name: "Maker", role: "builds", agent: .claude, model: "opus"), defaultAgent: .claude)
+        XCTAssertEqual(row.agent.titleOfSelectedItem, "Claude Code (opus)")
+        XCTAssertEqual(row.seat?.model, "opus")
+        row.agent.selectItem(at: 1)
+        XCTAssertEqual(row.seat, SquadSeat(name: "Maker", role: "builds", agent: .codex))
+    }
+
     /// New Squad…: what Nirux suggests, changed, starts; without a name or a role, nothing does.
     func testTheSheetOpensASquad() throws {
         try UIFlowHarness.run { harness in
             _ = try harness.makeLead()
+            harness.shell.sideEffects.validateTaskAgent = { selection, _ in selection }
             harness.shell.showNewSquadSheet()
             let sheet = try XCTUnwrap(harness.window.attachedSheet as? NewSquadSheet)
             XCTAssertNil(sheet.choice, "nothing is shared yet")
@@ -262,14 +366,20 @@ final class SquadFlowTests: XCTestCase {
         try UIFlowHarness.run { harness in
             let (squad, _, claudes) = try openSquad(harness, standIns: true)
             let thread = try XCTUnwrap(squad.thread)
+            // Critic works: the first one waits for its turn's end.
+            try takeTurn(squad.columns[1], [.userPromptSubmit])
+            XCTAssertEqual(try say("Look", to: "Critic", from: "Maker", in: squad, harness).text, "Said.")
+            XCTAssertNotNil(squad.squad?.member(named: "Critic")?.mail)
             thread.onPause()
-            XCTAssertTrue(try say("Look", to: "Critic", from: "Maker", in: squad, harness).text.contains("once the user lets"))
+            XCTAssertTrue(try say("Hm", to: "Critic", from: "Maker", in: squad, harness).text.contains("once the user lets"))
+            try takeTurn(squad.columns[1], [.stop])
             harness.shell.typeMissionMessages()
-            XCTAssertNil(squad.squad?.member(named: "Critic")?.mail)
+            XCTAssertEqual(claudes["Critic"]?.input, "")
+            XCTAssertNotNil(squad.squad?.member(named: "Critic")?.mail, "on its way still")
             thread.onGoOn()
             harness.waitUntil("the message") {
                 harness.shell.typeMissionMessages()
-                return claudes["Critic"]?.input.contains("Maker → you: Look") == true
+                return claudes["Critic"]?.input.contains("Maker → you: “Look”") == true
             }
         }
     }

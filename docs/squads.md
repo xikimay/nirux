@@ -13,13 +13,13 @@ A squad is one task: a row in the sidebar, and one worktree of the repository, o
 
 ## The thread
 
-What they say to each other is in the thread, at the left, with who says it to whom. It stays there while the row of terminals scrolls. Write to all of them, or start with `@` and a name to write to one. Your message reaches them as soon as their prompt is free.
+What they say to each other is in the thread, at the left, with who says it to whom. It stays there while the row of terminals scrolls. Write to all of them, or start with `@` and a name to write to one. Your message reaches them as soon as their prompt is free. While one asks you something, what you write answers it: start with `@everyone` to tell them all.
 
 - **A question for you** turns amber in the thread, on the squad's row and in ⌘J. Answer in any of them. A squad has one open at a time.
-- **After 20 messages without you**, they stop and wait: **Go On** lets them continue, and so does anything you write.
+- **After 20 messages without you**, they stop and wait: **Go On** lets them continue, and so does anything you write, in the thread or in one of their terminals.
 - **Pause**, in the thread's header, holds what they say until **Go On**. An agent already at work finishes its turn.
 
-The squad's row in the sidebar tells the last thing said.
+The squad's row in the sidebar tells the last thing said, unless its pull request or its plan has more to say.
 
 ## Their terminals
 
@@ -31,7 +31,8 @@ Each agent is a column at the right, all on one row: scroll it with two fingers,
 
 - They cost what their turns cost. An agent takes a turn when something is said to it by name, and when you write to everyone; what they say to everyone wakes nobody.
 - Nirux tells them to ask you before they publish, pay, send or push. What each may run without asking is still its CLI's settings.
-- They come back after a relaunch, with their thread and what they hadn't received.
+- They come back after a relaunch, with their thread and what they hadn't received. One that rests until you open it wakes when another talks to it.
+- A task can have three squads it opened. A sub-task can't open one.
 - An agent is in one squad. Antigravity can't be in one yet: Nirux doesn't give it its tools.
 
 How it works inside: [Squads](design/squads.md).

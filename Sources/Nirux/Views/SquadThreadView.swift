@@ -19,7 +19,8 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
     }()
 
     var onOpen: (_ agentUUID: String) -> Void = { _ in }
-    var onSay: (String) -> Void = { _ in }
+    /// False keeps the text in the field.
+    var onSay: (String) -> Bool = { _ in true }
     var onGoOn: () -> Void = {}
     var onPause: () -> Void = {}
     var onFocus: () -> Void = {}
@@ -40,15 +41,34 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
 
     /// What it draws: all else of its squad changes nothing here.
     private struct Shown: Equatable {
-        var members: [String]
+        struct Faces: Equatable {
+            var members: [String]
+            var asker: Squad.Party?
+            var working: Set<String>
+            var moves: Bool
+            var width: CGFloat
+        }
+
+        var faces: Faces
         var messages: ArraySlice<Squad.Message>
         var hidesEarlier: Bool
         var asks: Int?
         var isHeld: Bool
         var isPaused: Bool
-        var working: Set<String>
-        var moves: Bool
-        var width: CGFloat
+        var height: CGFloat
+    }
+
+    /// A message as drawn, which stays as long as it draws the same: what is selected in it too.
+    private struct Row {
+        struct Look: Equatable {
+            var message: Squad.Message
+            var asks: Bool
+            var opens: Bool
+            var width: CGFloat
+        }
+
+        var look: Look
+        var view: NSView
     }
 
     let header = ColumnHeaderView()
@@ -59,7 +79,11 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
     private let box = NSView()
     private let pause = ColumnHeaderButton(symbol: "pause", toolTip: "Pause: what they say waits")
     private var shown: Shown?
+    private var rows: [Row] = []
     private var listed = 100
+    private lazy var earlier = NiruxButton(title: "Show Earlier", kind: .quiet, target: self, action: #selector(showEarlier))
+    private lazy var lets = NiruxButton(title: "Go On", kind: .secondary, target: self, action: #selector(goOn))
+    private let starting = SquadThreadView.note(), atWork = SquadThreadView.note(), held = SquadThreadView.note()
 
     init(squad: Squad) {
         self.squad = squad
@@ -88,9 +112,8 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
         box.layer?.borderColor = Theme.Color.line.cgColor
         box.layer?.borderWidth = 1
         box.layer?.cornerRadius = Theme.Radius.card
-        field.placeholderAttributedString = NSAttributedString(
-            string: "Message the squad, or @ one agent", attributes: [.font: Theme.Font.titleAtRest, .foregroundColor: Theme.Color.textSecondary]
-        )
+        starting.stringValue = "They start. What they say to each other shows here."
+        [earlier, starting, atWork, held, lets].forEach(document.addSubview)
         field.delegate = self
         field.target = self
         field.action = #selector(send)
@@ -118,6 +141,14 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
         window?.makeFirstResponder(field)
     }
 
+    /// Typed with a message's words selected: it goes to the field.
+    override func keyDown(with event: NSEvent) {
+        guard field.currentEditor() == nil, window?.makeFirstResponder(field) == true, let editor = field.currentEditor() else {
+            return super.keyDown(with: event)
+        }
+        editor.keyDown(with: event)
+    }
+
     /// ⌘ with an arrow moves in what is being written, as in any field; true when it did.
     func movesCaret(_ event: NSEvent) -> Bool {
         guard !field.stringValue.isEmpty, let editor = field.currentEditor(),
@@ -135,29 +166,28 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
     private func showNames() {
         guard field.stringValue == "@", window?.isVisible == true else { return }
         let menu = NSMenu()
-        for member in squad.present {
-            let item = menu.addClosureItem(title: member.name) { [weak self] in
+        for (name, role) in squad.present.map({ ($0.name, $0.role) }) + [("everyone", "")] {
+            let item = menu.addClosureItem(title: name) { [weak self] in
                 guard let field = self?.field else { return }
-                field.stringValue = "@\(member.name) "
+                field.stringValue = "@\(name) "
                 field.currentEditor()?.selectedRange = NSRange(location: field.stringValue.utf16.count, length: 0)
             }
-            item.toolTip = member.role
+            item.toolTip = role
         }
         menu.popUp(positioning: menu.items.first, at: NSPoint(x: 0, y: box.bounds.height + 6), in: box)
     }
 
     @objc private func send() {
         let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty, onSay(text) else { return }
         field.stringValue = ""
         needsLayout = true
-        onSay(text)
     }
 
     @objc private func pauseOrGoOn() { squad.isHeld ? onGoOn() : onPause() }
     @objc private func goOn() { onGoOn() }
-    @objc private func sayYes() { onSay("Yes.") }
-    @objc private func sayNo() { onSay("Not yet.") }
+    @objc private func sayYes() { _ = onSay("Yes.") }
+    @objc private func sayNo() { _ = onSay("Not yet.") }
     @objc private func reply() { window?.makeFirstResponder(field) }
     @objc private func showEarlier() {
         listed = .max
@@ -196,31 +226,91 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
     // MARK: Content
 
     private func show() {
+        let messages = squad.messages.suffix(listed), asker = squad.openQuestion
         let now = Shown(
-            members: squad.present.map(\.name), messages: squad.messages.suffix(listed), hidesEarlier: squad.messages.count > listed,
-            asks: squad.openQuestion?.number, isHeld: squad.isHeld, isPaused: squad.isPaused, working: working, moves: moves, width: bounds.width
+            faces: .init(members: squad.present.map(\.name), asker: asker?.from, working: working, moves: moves, width: bounds.width),
+            messages: messages, hidesEarlier: squad.messages.count > listed, asks: asker?.number, isHeld: squad.isHeld,
+            isPaused: squad.isPaused, height: scroll.contentSize.height
         )
         guard now != shown, bounds.width > Self.textX * 2 else { return }
-        let atEnd = isAtEnd || shown == nil
+        let atEnd = isAtEnd || shown == nil, place = readersPlace
+        if now.faces != shown?.faces { showFaces() }
         shown = now
         pause.image = NSImage(systemSymbolName: now.isHeld ? "play" : "pause", accessibilityDescription: nil)
         pause.toolTip = now.isHeld ? "Go On" : "Pause: what they say waits"
         pause.setAccessibilityLabel(now.isHeld ? "Go On" : "Pause")
-        showFaces()
-        document.subviews.forEach { $0.removeFromSuperview() }
-        var y: CGFloat = 6
-        if now.hidesEarlier { y = add(NiruxButton(title: "Show Earlier", kind: .quiet, target: self, action: #selector(showEarlier)), top: y) }
-        for message in now.messages { y = add(message, asks: message.number == now.asks, top: y) }
-        if now.messages.isEmpty { y = add(note: "They start. What they say to each other shows here.", top: y) }
-        y = addWorking(top: y)
+        field.placeholderAttributedString = NSAttributedString(
+            string: asker.map { "Answer \(squad.name($0.from)), or @ another" } ?? "Message the squad, or @ one agent",
+            attributes: [.font: Theme.Font.titleAtRest, .foregroundColor: Theme.Color.textSecondary]
+        )
+        showRows(messages, asks: now.asks)
+        let names = squad.present.filter { working.contains($0.agentUUID) }.map(\.name)
+        atWork.stringValue = "\(names.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))) \(names.count == 1 ? "is" : "are") working"
+        held.stringValue = now.isPaused ? "Paused. They wait." : "\(Squad.longestTalk) messages without you. They wait."
         // An answer lets them go on.
-        if now.isHeld, now.asks == nil { y = addHeld(top: y) }
-        let height = max(scroll.contentSize.height, y + 8)
+        let waits = now.isHeld && now.asks == nil
+        var y = put(earlier, now.hidesEarlier, at: 10)
+        for row in rows {
+            row.view.frame.origin.y = y
+            y = row.view.frame.maxY
+        }
+        y = put(starting, messages.isEmpty, at: y + 10)
+        y = put(atWork, !names.isEmpty, at: y)
+        y = put(held, waits, at: y)
+        y = put(lets, waits, at: y - 6)
         // Few messages sit right above the composer, as in any conversation.
-        let down = height - (y + 8)
+        let height = max(scroll.contentSize.height, y), down = height - y
         document.subviews.forEach { $0.frame.origin.y += down }
         document.frame = NSRect(x: 0, y: 0, width: bounds.width, height: height)
-        if atEnd { scrollToEnd() }
+        if atEnd { scrollToEnd() } else if let place { scroll(to: place) }
+    }
+
+    /// The rows of `messages`, those that draw the same as they were.
+    private func showRows(_ messages: ArraySlice<Squad.Message>, asks: Int?) {
+        let drawn = Dictionary(uniqueKeysWithValues: rows.map { ($0.look.message.number, $0) })
+        let now = messages.map { message in
+            let look = Row.Look(message: message, asks: message.number == asks, opens: member(message.from)?.hasLeft == false, width: bounds.width)
+            return drawn[message.number].flatMap { $0.look == look ? $0 : nil } ?? Row(look: look, view: view(of: look))
+        }
+        let kept = Set(now.map { ObjectIdentifier($0.view) })
+        for row in rows where !kept.contains(ObjectIdentifier(row.view)) { row.view.removeFromSuperview() }
+        for (row, above) in zip(now, [earlier] + now.map(\.view)) where row.view.superview == nil {
+            document.addSubview(row.view, positioned: .above, relativeTo: above)
+        }
+        rows = now
+    }
+
+    /// The first message in sight, and how far it is scrolled.
+    private var readersPlace: (number: Int, offset: CGFloat)? {
+        let top = scroll.contentView.bounds.minY
+        return rows.first { $0.view.frame.maxY > top }.map { ($0.look.message.number, top - $0.view.frame.minY) }
+    }
+
+    private func scroll(to place: (number: Int, offset: CGFloat)) {
+        guard let row = rows.first(where: { $0.look.message.number >= place.number }) else { return }
+        document.scroll(NSPoint(x: 0, y: row.view.frame.minY + (row.look.message.number == place.number ? place.offset : 0)))
+    }
+
+    private static func note() -> NSTextField {
+        let note = NSTextField(labelWithString: "")
+        (note.font, note.textColor, note.lineBreakMode) = (Theme.Font.body, Theme.Color.textSecondary, .byTruncatingTail)
+        return note
+    }
+
+    /// Where the next one goes, under `view` if it `shows`.
+    private func put(_ view: NSView, _ shows: Bool, at y: CGFloat) -> CGFloat {
+        view.isHidden = !shows
+        guard shows else { return y }
+        let isNote = view is NSTextField
+        view.frame = NSRect(
+            x: isNote ? Self.textX : Self.textX - 8, y: y,
+            width: isNote ? bounds.width - Self.textX - 18 : view.frame.width, height: isNote ? 16 : view.frame.height
+        )
+        return view.frame.maxY + 14
+    }
+
+    private func member(_ party: Squad.Party) -> Squad.Member? {
+        if case .member(let name) = party { squad.member(named: name) } else { nil }
     }
 
     private func state(of member: Squad.Member) -> CharacterState {
@@ -241,15 +331,16 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
         let names = members.map { label($0.name, Theme.Font.body, Theme.Color.textPrimary) }
         names.forEach { $0.sizeToFit() }
         let namesFit = names.reduce(14) { $0 + $1.frame.width + 47 } <= bounds.width
+        let step = min(40, (bounds.width - 52) / CGFloat(max(1, members.count - 1)))
         var x: CGFloat = 14
         for (member, name) in zip(members, names) {
             let face = AgentCharacterView(.agent(member.character), state: state(of: member), side: 24, moves: moves)
             face.frame.origin = NSPoint(x: x, y: 11)
             name.frame.origin = NSPoint(x: x + 31, y: 15)
             let end = namesFit ? name.frame.maxX : face.frame.maxX
-            [face, press(member, NSRect(x: x - 4, y: 6, width: end - x + 10, height: 34))].forEach(faces.addSubview)
+            [face, press(member, NSRect(x: x - 4, y: 6, width: end - x + 8, height: 34))].forEach(faces.addSubview)
             if namesFit { faces.addSubview(name, positioned: .below, relativeTo: nil) }
-            x = end + 16
+            x = namesFit ? end + 16 : x + step
         }
         let line = NSView(frame: NSRect(x: 0, y: 0, width: bounds.width, height: 1))
         line.wantsLayer = true
@@ -265,21 +356,22 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
         return press
     }
 
-    private func add(_ message: Squad.Message, asks: Bool, top: CGFloat) -> CGFloat {
-        let textWidth = bounds.width - Self.textX - 18
-        var y = top + (asks ? 14 : 8)
+    private func view(of look: Row.Look) -> NSView {
+        let (message, asks) = (look.message, look.asks), row = Document()
+        let textWidth = look.width - Self.textX - 18
+        var y: CGFloat = asks ? 14 : 8
         let glass = NSView()
         if asks {
             glass.wantsLayer = true
             glass.layer?.backgroundColor = Theme.Color.waitingGlass.cgColor
             glass.layer?.cornerRadius = Theme.Radius.card
-            document.addSubview(glass)
+            row.addSubview(glass)
         }
-        if case .member(let name) = message.from, let member = squad.member(named: name) {
+        if let member = member(message.from) {
             let face = AgentCharacterView(.agent(member.character), state: asks ? .asking : .idle, side: 26, moves: false)
             face.frame.origin = NSPoint(x: 14, y: y)
-            document.addSubview(face)
-            if !member.hasLeft { document.addSubview(press(member, NSRect(x: 10, y: y - 4, width: 34, height: 34))) }
+            row.addSubview(face)
+            if look.opens { row.addSubview(press(member, NSRect(x: 10, y: y - 4, width: 34, height: 34))) }
         }
         let (from, to) = (message.from == .user ? "You" : squad.name(message.from), message.to == .user ? "you" : squad.name(message.to))
         let names = NSMutableAttributedString(string: from, attributes: [.font: Theme.Font.bodyEmphasized, .foregroundColor: Theme.Color.textPrimary])
@@ -293,14 +385,16 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
         time.alignment = .right
         time.frame = NSRect(x: Self.textX + textWidth - 60, y: y, width: 60, height: 15)
         y += 17
-        let words = NSTextField(wrappingLabelWithString: AgentText.withoutMarks(message.text))
+        let words = Words(wrappingLabelWithString: AgentText.withoutMarks(message.text))
+        words.onFocus = { [weak self] in self?.onFocus() }
         (words.font, words.textColor) = (Theme.Font.prose, Theme.Color.textPrimary)
         words.setAccessibilityLabel("\(from) to \(to): \(message.text)")
         let height = ceil(words.sizeThatFits(NSSize(width: textWidth, height: .greatestFiniteMagnitude)).height)
         words.frame = NSRect(x: Self.textX, y: y, width: textWidth, height: height)
-        [title, time, words].forEach(document.addSubview)
+        [title, time, words].forEach(row.addSubview)
         y += height
-        guard asks else { return y + 8 }
+        row.frame.size = NSSize(width: look.width, height: y + 8)
+        guard asks else { return row }
         y += 9
         let answers = message.isYesNo ? [
             NiruxButton(title: "Yes", kind: .primary, target: self, action: #selector(sayYes)),
@@ -309,43 +403,29 @@ final class SquadThreadView: NSView, NSTextFieldDelegate {
         var left = Self.textX + 2
         for button in answers {
             button.frame.origin = NSPoint(x: left, y: y)
-            document.addSubview(button)
+            row.addSubview(button)
             left = button.frame.maxX + 6
         }
         y += answers[0].frame.height + 12
-        glass.frame = NSRect(x: 6, y: top + 4, width: bounds.width - 12, height: y - top - 4)
-        return y + 4
-    }
-
-    private func addWorking(top: CGFloat) -> CGFloat {
-        let names = squad.present.filter { working.contains($0.agentUUID) }.map(\.name)
-        guard !names.isEmpty else { return top }
-        return add(note: "\(names.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))) \(names.count == 1 ? "is" : "are") working", top: top)
-    }
-
-    private func add(note: String, top: CGFloat) -> CGFloat {
-        let words = label(note, Theme.Font.body, Theme.Color.textSecondary)
-        words.lineBreakMode = .byTruncatingTail
-        words.frame = NSRect(x: Self.textX, y: top + 10, width: bounds.width - Self.textX - 18, height: 16)
-        document.addSubview(words)
-        return top + 32
-    }
-
-    private func add(_ button: NSButton, top: CGFloat) -> CGFloat {
-        button.frame.origin = NSPoint(x: Self.textX - 8, y: top + 4)
-        document.addSubview(button)
-        return button.frame.maxY + 4
-    }
-
-    private func addHeld(top: CGFloat) -> CGFloat {
-        let end = add(note: squad.isPaused ? "Paused. They wait." : "\(Squad.longestTalk) messages without you. They wait.", top: top)
-        return add(NiruxButton(title: "Go On", kind: .secondary, target: self, action: #selector(goOn)), top: end - 4) + 4
+        glass.frame = NSRect(x: 6, y: 4, width: look.width - 12, height: y - 4)
+        row.frame.size.height = y + 4
+        return row
     }
 
     // MARK: Parts
 
     private final class Document: NSView {
         override var isFlipped: Bool { true }
+    }
+
+    /// A message's words, which can be selected: the thread then has the keyboard.
+    private final class Words: NSTextField {
+        var onFocus: () -> Void = {}
+
+        override func mouseDown(with event: NSEvent) {
+            super.mouseDown(with: event)
+            onFocus()
+        }
     }
 
     /// A press over what is drawn under it.

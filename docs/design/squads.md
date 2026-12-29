@@ -23,17 +23,19 @@ A squad is a workspace with a `Squad` (NiruxCore), one column per agent. Its wor
 
 An agent woken by every message would spend a turn on each, and find something to answer.
 
-A message travels as a Lead's notice does (`LeadNotice`): typed or queued once the agent's prompt is free, one at a time for each agent. What is said meanwhile goes with the next. The mail on its way is saved with the squad and sent again after a relaunch.
+A message travels as a Lead's notice does (`LeadNotice`): typed or queued once the agent's prompt is free, one at a time for each agent. What is said meanwhile goes with the next. The mail on its way is saved with the squad and sent again after a relaunch. It wakes an agent that rests since then, as a Mission's message does.
+
+Each line of a mail starts with who says it to whom. An agent's words are on one line, in quotes they can't close, and no agent can be named “the user” or “Nirux”: none can pass its words for the user's yes. A mail holds 7,500 characters: past that, what is said to the agent stays first, then the newest, and it says how many it left out.
 
 ## The user's place
 
-- **One question at a time for the squad.** The next one is refused until it is answered. It uses the Missions' question to the user: the amber row, ⌘J, the notification, the reply popover.
-- **20 messages without the user** stop the delivery, not the agents: they may finish what they do and say it, and the thread shows it. The user writes, or presses Go On.
+- **One question at a time for the squad.** The next one is refused until it is answered. It uses the Missions' question to the user: the amber row, ⌘J, the notification, the reply popover. Going to it brings the thread up, unless a dialog waits in that agent's terminal.
+- **20 messages without the user** stop the delivery, not the agents: they may finish what they do and say it, and the thread shows it. What was on its way waits too. The user writes, in the thread or in an agent's terminal, or presses Go On. Pause does the same at once.
 - **A turn's end is no news.** It neither marks the row done nor notifies, and no model writes a status line for it: the row tells the last message.
 
 ## The tools
 
-`create_squad` is `start_task` with `agents`: the same checks, the same proposal sheet when the space asks first. A squad doesn't report to who created it. Its members can't create another.
+`create_squad` starts a task as `start_task` does, with `agents`: each CLI and model is checked first, and the New Squad sheet asks the user when the space wants to be asked. A squad reports to nobody. So that agents don't multiply, a task opens three at most, a sub-task none, and a squad's members none.
 
 `say` is listed only to a member of a squad (`NiruxMCPServer.Context.Listing.squadRole`), and the app takes who speaks from the terminal the call comes from, never from its arguments.
 

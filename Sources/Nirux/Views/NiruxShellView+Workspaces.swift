@@ -353,8 +353,9 @@ extension NiruxShellView {
         dismissPlace(restoreFocus: false)
         if let column, let workspace = activeWorkspace, workspace.columns.indices.contains(column) {
             workspace.focusedIndex = column
-            // What its agent asks the user for is in the thread, where they answer.
+            // What its agent asks the user for is in the thread, where they answer; a dialog is in its terminal.
             workspace.isThreadFocused = squadQuestion(in: workspace)?.column === workspace.columns[column]
+                && workspace.columns[column].pty?.dialogWaitsForKeys != true
         }
         // Into another space: its workspace shows at once, as when a close
         // changes the space, not slid in from the last space's place.

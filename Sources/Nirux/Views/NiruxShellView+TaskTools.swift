@@ -62,7 +62,14 @@ extension NiruxShellView {
             guard let space = profiles.first(where: { $0.id == caller.profileID }), hasTeam(inSpace: space.id) else {
                 return answer("This space has its team off: the user starts a squad with New Squad….", true)
             }
-            return createSquad(arguments, in: space, parent: .init(workspaceID: caller.id, agentUUID: request.agentUUID), answer: answer)
+            guard !isSubtask(caller) else {
+                return answer("This is a sub-task: it can't open a squad. Tell the agent that started it what else is needed.", true)
+            }
+            guard openSquads(askedBy: caller) + pendingSubtaskStarts[caller.id, default: 0] < SquadTools.maxPerTask else {
+                return answer("This task already opened \(SquadTools.maxPerTask) squads, the most it may: ask the user to close one.", true)
+            }
+            return createSquad(arguments, in: space, parent: .init(workspaceID: caller.id, agentUUID: request.agentUUID),
+                               answer: countingStart(of: caller.id, until: answer))
         }
         let subtasks = subtasks(of: caller)
         let place = subtaskPlace(of: caller)
@@ -157,6 +164,18 @@ extension NiruxShellView {
 
     // MARK: start_task
 
+    /// `answer`, a start of `callerID`'s counted until it: by then its
+    /// workspace exists, or nothing was made.
+    private func countingStart(of callerID: String, until answer: @escaping LeadAnswer) -> LeadAnswer {
+        pendingSubtaskStarts[callerID, default: 0] += 1
+        return { [weak self] text, isError in
+            if let self, let pending = self.pendingSubtaskStarts[callerID] {
+                self.pendingSubtaskStarts[callerID] = pending > 1 ? pending - 1 : nil
+            }
+            answer(text, isError)
+        }
+    }
+
     private func taskStartSubtask(
         _ arguments: [String: Any], selection: TaskAgentSelection, from caller: WorkspaceState, place: NewTaskPanel.ParentTask.Place?,
         subtasks: [WorkspaceState], parent: NewTask.MissionParent, answer: @escaping LeadAnswer
@@ -192,16 +211,7 @@ extension NiruxShellView {
             }
         }
         let callerID = caller.id
-        // Counted until it answers: by then its workspace exists, or
-        // nothing was made.
-        pendingSubtaskStarts[callerID, default: 0] += 1
-        let answerOnce = answer
-        let answer: LeadAnswer = { [weak self] text, isError in
-            if let self, let pending = self.pendingSubtaskStarts[callerID] {
-                self.pendingSubtaskStarts[callerID] = pending > 1 ? pending - 1 : nil
-            }
-            answerOnce(text, isError)
-        }
+        let answer = countingStart(of: callerID, until: answer)
         Self.readNewTaskInfo(
             spaceID: space.id, folder: repository?.folder, anchors: space.anchors, stateDirectory: Persistence.stateDirectory
         ) { [weak self] info in

@@ -9,18 +9,16 @@ extension NiruxShellView {
 
     /// create_squad: its arguments checked, a task starts for it.
     func createSquad(_ arguments: [String: Any], in space: WorkspaceProfile, parent: NewTask.MissionParent, answer: @escaping LeadAnswer) {
-        var task = SquadTools.taskArguments(arguments)
-        let first = SquadTools.seats(arguments)[0]
-        task["agent"] = first.agent?.rawValue
-        task["model"] = first.model
-        checkModels(of: SquadTools.seats(arguments), inSpace: space.id) { [weak self] problem in
-            guard let self else { return }
-            if let problem { return answer(problem + " Nothing was started.", true) }
-            self.leadStartTask(
-                task, selection: TaskAgentSelection(agent: first.agent ?? self.defaultSquadAgent(forSpace: space.id), model: first.model),
-                in: space, parent: parent, answer: answer
+        checkAgents(of: SquadTools.seats(arguments), inSpace: space.id) { [weak self] seats, selection in
+            self?.leadStartTask(
+                SquadTools.taskArguments(arguments, seats: seats), selection: selection, in: space, parent: parent, answer: answer
             )
-        }
+        } refused: { answer($0 + " Nothing was started.", true) }
+    }
+
+    /// The squads that agents of `workspace` opened and that still are.
+    func openSquads(askedBy workspace: WorkspaceState) -> Int {
+        workspaces.filter { $0.squad != nil && !$0.isClosing && !$0.isInactive && $0.taskStart?.askedBy?.workspaceID == workspace.id }.count
     }
 
     /// The space's agent for tasks, or Claude Code when that one can't be in a squad.
@@ -29,18 +27,21 @@ extension NiruxShellView {
         return SquadTools.agents.contains(agent) ? agent : .claude
     }
 
-    private func checkModels(of seats: [SquadSeat], inSpace spaceID: String, then: @escaping @MainActor (_ problem: String?) -> Void) {
-        let selections = seats.compactMap { seat in
-            seat.model.map { TaskAgentSelection(agent: seat.agent ?? defaultSquadAgent(forSpace: spaceID), model: $0) }
-        }
-        guard !selections.isEmpty else { return then(nil) }
+    /// `seats`, each with its CLI, and its model as that CLI names it; `selection`: the first one's. The space's own
+    /// agent isn't looked for, as in start_task: the user's shell may find one that Nirux doesn't.
+    private func checkAgents(
+        of seats: [SquadSeat], inSpace spaceID: String,
+        then: @escaping @MainActor (_ seats: [SquadSeat], _ selection: TaskAgentSelection) -> Void, refused: @escaping @MainActor (String) -> Void
+    ) {
+        let own = TaskAgentSelection(agent: defaultSquadAgent(forSpace: spaceID))
+        let selections = seats.map { TaskAgentSelection(agent: $0.agent ?? own.agent, model: $0.model) }
         let validate = sideEffects.validateTaskAgent
         let environment = SpaceDefaultsStore.defaults(forSpace: spaceID).effectiveEnvironment
         Task { @MainActor in
             do {
-                try await Task.detached { for selection in selections { _ = try validate(selection, environment) } }.value
-                then(nil)
-            } catch { then(error.localizedDescription) }
+                let checked = try await Task.detached { try selections.map { $0 == own ? own : try validate($0, environment) } }.value
+                then(zip(seats, checked).map { SquadSeat(name: $0.name, role: $0.role, agent: $1.agent, model: $1.model) }, checked[0])
+            } catch { refused(error.localizedDescription) }
         }
     }
 
@@ -124,21 +125,20 @@ extension NiruxShellView {
     }
 
     func startSquad(_ choice: NewSquadSheet.Choice, inSpace spaceID: String, askedBy: NewTask.MissionParent? = nil) {
-        let anchors = profiles.first { $0.id == spaceID }?.anchors ?? []
-        Self.readNewTaskInfo(
-            spaceID: spaceID, folder: choice.repository?.folder, anchors: anchors, stateDirectory: Persistence.stateDirectory
-        ) { [weak self] info in
-            guard let self else { return }
-            let first = choice.seats[0]
-            self.startAgentTask(
-                choice.brief, options: .init(title: choice.shares, squad: choice.seats), templateName: nil, info: info,
-                selection: TaskAgentSelection(agent: first.agent ?? self.defaultSquadAgent(forSpace: spaceID), model: first.model),
-                spaceID: spaceID, parent: nil, folder: self.newTaskFolder(named: choice.shares, in: choice.repository, info: info),
-                repository: choice.repository, configure: { $0.askedBy = askedBy }
-            ) { [weak self] text, isError in
-                if isError { self?.presentProblem("“\(choice.shares)” didn’t start", text) }
+        let refused = { [weak self] (problem: String) in self?.presentProblem("“\(choice.shares)” didn’t start", problem) ?? () }
+        checkAgents(of: choice.seats, inSpace: spaceID) { [weak self] seats, selection in
+            Self.readNewTaskInfo(
+                spaceID: spaceID, folder: choice.repository?.folder, anchors: self?.profiles.first { $0.id == spaceID }?.anchors ?? [],
+                stateDirectory: Persistence.stateDirectory
+            ) { info in
+                guard let self else { return }
+                self.startAgentTask(
+                    choice.brief, options: .init(title: choice.shares, squad: seats), templateName: nil, info: info, selection: selection,
+                    spaceID: spaceID, parent: nil, folder: self.newTaskFolder(named: choice.shares, in: choice.repository, info: info),
+                    repository: choice.repository, configure: { $0.askedBy = askedBy }
+                ) { text, isError in if isError { refused(text) } }
             }
-        }
+        } refused: { refused($0) }
     }
 
     func showAddAgentSheet(in workspace: WorkspaceState) {
@@ -165,34 +165,80 @@ extension NiruxShellView {
         } catch {
             return answer(error.message + " Nothing was said.", true)
         }
-        let waits = workspace.squad?.isHeld == true && workspace.squad?.messages.last?.to != .user
-        answer(waits ? "Said. The others get it once the user lets the squad go on: end your turn." : "Said.", false)
-        squadTalked(in: workspace)
+        let woken = squadTalked(in: workspace)
+        answer(saidAnswer(in: workspace, woken: woken), false)
     }
 
-    func sayToSquad(_ text: String, in workspace: WorkspaceState) {
+    /// What became of the message just said, for who said it.
+    private func saidAnswer(in workspace: WorkspaceState, woken: [String: RestingRecipient]) -> String {
+        guard let squad = workspace.squad, let to = squad.messages.last?.to, to != .user else { return "Said." }
+        if squad.isHeld { return "Said. The others get it once the user lets the squad go on: end your turn." }
+        guard case .member(let name) = to, let agentUUID = squad.member(named: name)?.agentUUID,
+              let column = workspace.columns.first(where: { $0.agentUUID == agentUUID }) else { return "Said." }
+        if let resting = woken[agentUUID] { return Self.restingText(resting, title: name) + "Said." }
+        let runs = column.pty?.foregroundProcess(snapshot: ProcessSnapshot())?.interactiveAgent != nil
+        return runs ? "Said." : "Said. \(name) isn’t running now: it gets it once it is."
+    }
+
+    /// False, and why on screen, when `text` is too long to reach a prompt whole.
+    @discardableResult
+    func sayToSquad(_ text: String, in workspace: WorkspaceState) -> Bool {
+        guard text.unicodeScalars.count <= Squad.maxUserTextLength else {
+            showToast("A message holds at most \(Squad.maxUserTextLength) characters")
+            return false
+        }
         workspace.squad?.sayAsUser(text, at: sideEffects.wallNow().timeIntervalSince1970)
+        if let squad = workspace.squad {
+            let agentUUID = if case .member(let name)? = squad.messages.last?.to { squad.member(named: name)?.agentUUID } else { String?.none }
+            noteUserWords(toAgent: agentUUID, in: workspace)
+        }
         squadTalked(in: workspace)
+        return true
     }
 
-    /// What was said last is on its row, saved, and on its way.
-    private func squadTalked(in workspace: WorkspaceState) {
-        guard let squad = workspace.squad, let last = squad.messages.last else { return }
+    /// What was said last is on its row, saved, and on its way; the members it woke who rested since Nirux restarted.
+    @discardableResult
+    private func squadTalked(in workspace: WorkspaceState) -> [String: RestingRecipient] {
+        guard let squad = workspace.squad, let last = squad.messages.last else { return [:] }
         if !workspace.lastSummaryIsManual {
             workspace.lastSummary = "\(last.from == .user ? "You" : squad.name(last.from)): \(AgentText.clean(last.text, maxLength: 100) ?? "")"
             workspace.lastSummaryIsStatus = true
         }
         workspace.lastActivityAt = last.at
+        return carrySquadMail(in: workspace)
+    }
+
+    /// Now, waking who rests and asking again a Codex that refused.
+    @discardableResult
+    private func carrySquadMail(in workspace: WorkspaceState) -> [String: RestingRecipient] {
+        for notice in pendingLeadNotices where notice.workspaceID == workspace.id { missionWaits.tries[notice.waitID] = nil }
         typeMissionMessages()
+        let expecting = workspace.squad.map { squad in squad.isHeld ? [] : squad.present.filter { $0.mail != nil }.map(\.agentUUID) } ?? []
+        let woken = expecting.reduce(into: [String: RestingRecipient]()) { woken, agentUUID in
+            woken[agentUUID] = workspace.columns.first { $0.agentUUID == agentUUID }.flatMap { resumeResting($0, in: workspace) }
+        }
         saveState()
         updateSidebar()
+        return woken
+    }
+
+    /// The mails that reached their prompts are read.
+    private func noteSquadMailTaken() {
+        let waiting = Set(pendingLeadNotices.map(\.id)).union(missionWaits.typing)
+        for workspace in workspaces where workspace.squad != nil { workspace.squad?.noteTaken(waiting: waiting) }
+    }
+
+    /// Saved at once: a relaunch sends again what still waits.
+    func noteTaken(_ notice: LeadNotice) {
+        guard workspaces.contains(where: { $0.id == notice.workspaceID && $0.squad != nil }) else { return }
+        noteSquadMailTaken()
+        saveState()
     }
 
     /// What was said to an agent waits for its prompt as a notice does, one at a time.
     func queueSquadMail() {
-        let waiting = Set(pendingLeadNotices.map(\.id))
+        noteSquadMailTaken()
         for workspace in workspaces where workspace.squad != nil && !workspace.isClosing {
-            workspace.squad?.noteTaken(waiting: waiting)
             let mails = workspace.squad?.send(at: sideEffects.wallNow().timeIntervalSince1970) { UUID().uuidString } ?? []
             pendingLeadNotices += mails.map { Self.notice($0.mail, $0.text, to: $0.agentUUID, in: workspace) }
         }
@@ -201,8 +247,9 @@ extension NiruxShellView {
     /// After a relaunch: what was on its way still is.
     func sendSquadMailAgain(in workspace: WorkspaceState) {
         guard let squad = workspace.squad else { return }
+        let queued = Set(pendingLeadNotices.map(\.id))
         pendingLeadNotices += squad.present.compactMap { member in
-            member.mail.map { Self.notice($0, squad.text(of: $0, for: member), to: member.agentUUID, in: workspace) }
+            member.mail.flatMap { queued.contains($0.id) ? nil : $0 }.map { Self.notice($0, squad.text(of: $0, for: member), to: member.agentUUID, in: workspace) }
         }
     }
 
@@ -214,13 +261,13 @@ extension NiruxShellView {
 
     /// What a squad waits on the user for: a question of one of its agents, or their word to go on.
     func squadQuestion(in workspace: WorkspaceState) -> (column: ColumnState, question: SidebarMissionQuestion)? {
-        guard !workspace.isClosing, let squad = workspace.squad, let last = squad.openQuestion ?? (squad.hasTalkedLong ? squad.messages.last : nil),
+        guard !workspace.isClosing, let squad = workspace.squad, let last = squad.openQuestion ?? squad.lastOfLongTalk,
               case .member(let name) = last.from,
               let column = workspace.columns.first(where: { $0.agentUUID == squad.member(named: name)?.agentUUID }) ?? workspace.columns.first
         else { return nil }
         let asks = squad.openQuestion != nil
         return (column, SidebarMissionQuestion(
-            questionID: "squad \(workspace.id) \(last.number)", parentTitle: squad.shares,
+            questionID: "squad \(workspace.id) \(asks ? "asks" : "waits") \(last.number)", parentTitle: squad.shares,
             text: asks ? last.text : "\(Squad.longestTalk) messages without you: may they go on?",
             handOff: .squad(asks ? "\(name) asks for the squad." : "Your squad waits for you."), askedAt: last.at,
             kind: asks && !last.isYesNo ? nil : .decision, recommendation: asks ? (last.isYesNo ? "Yes" : nil) : "Go on"
@@ -235,18 +282,15 @@ extension NiruxShellView {
             return false
         }
         if let reply = reply ?? (workspace.squad?.openQuestion == nil ? nil : "Yes.") {
-            sayToSquad(reply, in: workspace)
-        } else {
-            letSquadGoOn(workspace)
+            return sayToSquad(reply, in: workspace)
         }
+        letSquadGoOn(workspace)
         return true
     }
 
     func letSquadGoOn(_ workspace: WorkspaceState) {
         workspace.squad?.goOn()
-        typeMissionMessages()
-        saveState()
-        updateSidebar()
+        carrySquadMail(in: workspace)
     }
 
     // MARK: Thread
@@ -257,10 +301,12 @@ extension NiruxShellView {
             guard let index = workspace?.columns.firstIndex(where: { $0.agentUUID == agentUUID && !$0.isClosing }) else { return }
             self?.focusColumnByIndex(index)
         }
-        thread.onSay = { [weak self, weak workspace] text in workspace.map { self?.sayToSquad(text, in: $0) } }
+        thread.onSay = { [weak self, weak workspace] text in workspace.flatMap { self?.sayToSquad(text, in: $0) } ?? false }
         thread.onGoOn = { [weak self, weak workspace] in workspace.map { self?.letSquadGoOn($0) } }
         thread.onPause = { [weak self, weak workspace] in
             workspace?.squad?.pause()
+            // Takes back what a hook was about to get.
+            self?.typeMissionMessages()
             self?.saveState()
         }
         thread.onFocus = { [weak self, weak workspace] in

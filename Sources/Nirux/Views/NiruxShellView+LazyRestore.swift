@@ -263,15 +263,18 @@ extension NiruxShellView {
         let toParent = Self.goesToParent(delivery.event)
         // One from before this launch (replayed at start) is RelaunchResume's to weigh.
         guard delivery.event.timestamp >= ProcessInstance.running(pid: getpid())?.startedAt ?? 0,
-              let end = missionEnd(delivery.mission, parent: toParent), !toParent || end.workspace.isResident,
-              !end.workspace.isClosing, !resumingTasks.contains(end.workspace.id),
-              let column = end.column, let launch = column.deferredAgent?.launch
+              let end = missionEnd(delivery.mission, parent: toParent), !toParent || end.workspace.isResident, let column = end.column
         else { return nil }
-        let workspace = end.workspace
+        return resumeResting(column, in: end.workspace, forAnswer: delivery.event.kind == .response)
+    }
+
+    /// The same for `column`'s agent, whatever message it is for (a squad's mail).
+    func resumeResting(_ column: ColumnState, in workspace: WorkspaceState, forAnswer: Bool = false) -> RestingRecipient? {
+        guard !workspace.isClosing, !resumingTasks.contains(workspace.id), let launch = column.deferredAgent?.launch else { return nil }
         let rests = { (why: String) in RestingRecipient.rests(launch.agent, because: why) }
         if workspace.isInactive { return rests("its task is archived") }
         // One that asked the user waits for them, but for the answer to its own Mission question.
-        if workspace.isResident, column.deferredAgent?.asked != nil, delivery.event.kind != .response { return rests("it waits on the user's answer") }
+        if workspace.isResident, column.deferredAgent?.asked != nil, !forAnswer { return rests("it waits on the user's answer") }
         guard workspace.isResident || SpaceDefaultsStore.defaults(forSpace: workspace.profileID).resumesWorkOnRelaunch else {
             return rests("“Resume work after a relaunch” is off in its space")
         }

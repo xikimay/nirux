@@ -10,12 +10,13 @@ final class SquadSeatRow: NSStackView, NSTextFieldDelegate {
     let name = NSTextField()
     let role = NSTextField()
     let agent = NSPopUpButton()
-    private let model: String?
+    /// Its CLI and model as given: the model goes with that CLI alone.
+    private let given: TaskAgentSelection
     private let faceHost = NSView()
     private lazy var remove = ColumnHeaderButton(symbol: "minus.circle", toolTip: "Remove")
 
     init(_ seat: SquadSeat, defaultAgent: CodingAgent) {
-        model = seat.model
+        given = TaskAgentSelection(agent: seat.agent ?? defaultAgent, model: seat.model)
         super.init(frame: .zero)
         name.stringValue = seat.name
         role.stringValue = seat.role
@@ -29,10 +30,10 @@ final class SquadSeatRow: NSStackView, NSTextFieldDelegate {
         name.setAccessibilityLabel("Name")
         role.setAccessibilityLabel("Role")
         for choice in SquadTools.agents {
-            agent.addItem(withTitle: choice.productName)
+            agent.addItem(withTitle: choice == given.agent ? given.label : choice.productName)
             agent.lastItem?.representedObject = choice.rawValue
         }
-        agent.selectItem(at: SquadTools.agents.firstIndex(of: seat.agent ?? defaultAgent) ?? 0)
+        agent.selectItem(at: SquadTools.agents.firstIndex(of: given.agent) ?? 0)
         agent.controlSize = .small
         agent.font = Theme.Font.caption
         agent.setAccessibilityLabel("Agent")
@@ -54,7 +55,8 @@ final class SquadSeatRow: NSStackView, NSTextFieldDelegate {
     var seat: SquadSeat? {
         guard let name = AgentText.clean(name.stringValue, maxLength: SquadTools.maxNameLength),
               let role = AgentText.clean(role.stringValue, maxLength: SquadTools.maxRoleLength) else { return nil }
-        return SquadSeat(name: name, role: role, agent: SquadTools.agents[safe: agent.indexOfSelectedItem], model: model)
+        let chosen = SquadTools.agents[safe: agent.indexOfSelectedItem]
+        return SquadSeat(name: name, role: role, agent: chosen, model: chosen == given.agent ? given.model : nil)
     }
 
     /// Its face, apart from `taken`.
@@ -126,7 +128,7 @@ final class NewSquadSheet: NSPanel, NSTextFieldDelegate, NSTextViewDelegate {
         guard let shares = AgentText.clean(shares.stringValue, maxLength: LeadTools.maxTitleLength), !brief.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else { return nil }
         let seats = rows.compactMap(\.seat)
-        guard seats.count == rows.count, Squad.sizes.contains(seats.count), SquadTools.problem(seats) == nil else { return nil }
+        guard seats.count == rows.count, Squad.sizes.contains(seats.count), Squad.problem(withNames: seats.map(\.name)) == nil else { return nil }
         return Choice(shares: shares, brief: brief.string, seats: seats, repository: repositories[safe: place.indexOfSelectedItem])
     }
 
@@ -244,7 +246,7 @@ final class SquadAgentSheet: NSPanel {
 
     /// A name no one of its squad had: the thread keeps theirs.
     var seat: SquadSeat? {
-        row.seat.flatMap { SquadTools.problem([$0]) == nil && squad.member(named: $0.name) == nil ? $0 : nil }
+        row.seat.flatMap { Squad.problem(withNames: squad.members.map(\.name) + [$0.name]) == nil ? $0 : nil }
     }
 
     private func check() {

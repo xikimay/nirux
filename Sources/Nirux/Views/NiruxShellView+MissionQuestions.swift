@@ -248,7 +248,8 @@ extension NiruxShellView {
                 sideEffects.notifyMissionQuestion(workspace.id, workspace.title, columnIndex, body)
             }
         }
-        for (questionID, workspaceID) in missionQuestionsHandedToUser where handedOff[questionID] == nil {
+        // Another question of the same task may have taken its place.
+        for (questionID, workspaceID) in missionQuestionsHandedToUser where handedOff[questionID] == nil && !handedOff.values.contains(workspaceID) {
             guard let workspace = workspaces.first(where: { $0.id == workspaceID }), workspace.notification == .waiting
             else { continue }
             workspace.notification = nil
@@ -324,6 +325,7 @@ extension NiruxShellView {
     }
 
     func replyToThreadQuestion(_ id: String, in workspaceID: String, text: String) -> TaskThreadContentView.ReplyResult {
+        if let isAnswered = answerSquad(id, reply: text) { return isAnswered ? .sent : .retry }
         let store = MissionStore.shared
         guard store.ensureLoaded() else {
             showToast("Couldn’t read the Mission. Try again.", tone: .error)

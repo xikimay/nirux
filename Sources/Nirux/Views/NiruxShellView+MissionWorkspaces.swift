@@ -806,13 +806,19 @@ extension NiruxShellView {
                 }
             }
             // Asked whatever agent runs: one that isn't its claude takes a
-            // letter back, or leaves it to the claim being settled.
+            // letter back, or leaves it to the claim being settled. So does
+            // a squad that waits for the user.
+            let isHeld = workspace.squad?.holds(notice.id) == true
             if leaveToHook(
-                notice.waitID, sentTo: notice.forSessionID, in: column, foreground: process, places: places, now: now, enabled: hooksOn,
-                text: { notice.text }
+                notice.waitID, sentTo: notice.forSessionID, in: column, foreground: process, places: places, now: now,
+                enabled: hooksOn && !isHeld, text: { notice.text }
             ) {
                 pendingLeadNotices.append(notice)
                 if column.id == seenAtPrompt, onSight == nil { onSight = .typed }
+                continue
+            }
+            if isHeld {
+                pendingLeadNotices.append(notice)
                 continue
             }
             if agent == .codex {
@@ -822,6 +828,7 @@ extension NiruxShellView {
                     if case .refused = outcome { return }
                     self?.pendingLeadNotices.removeAll { $0 == notice }
                     self?.letterTyped(notice.waitID)
+                    self?.noteTaken(notice)
                 }
                 continue
             }
@@ -832,9 +839,14 @@ extension NiruxShellView {
                 continue
             }
             let lead = MissionPromptText.quoted(workspace.title)
+            missionWaits.typing.insert(notice.id)
             typeMissionPrompt(paste, into: pty, keepingInFront: process.instance) { [weak self] typed in
                 guard let self else { return }
-                if typed == .left { self.pendingLeadNotices.append(notice) } else { self.letterTyped(notice.waitID) }
+                self.missionWaits.typing.remove(notice.id)
+                if typed == .left { self.pendingLeadNotices.append(notice) } else {
+                    self.letterTyped(notice.waitID)
+                    self.noteTaken(notice)
+                }
                 self.reportUnsent(typed, what: "a message", for: lead, telling: nil)
                 if typed == .sent, agent == .agy {
                     self.checkStarted(process.instance, in: pty, since: now) { shell in

@@ -992,6 +992,11 @@ extension WorkspaceState {
         col.agentUUID.flatMap { squad?.member($0) } != nil
     }
 
+    /// In a squad, at its prompt after a turn.
+    func isBetweenSquadTurns(_ col: ColumnState) -> Bool {
+        isInSquad(col) && col.pty?.agentAttentionReason?.isTurnEnd == true
+    }
+
     private func setupAgentAttentionTracking(for col: ColumnState) {
         col.onLaunchFailure = { [weak self] column in self?.onLaunchFailure?(column) }
         col.onProgramTurnOver = { [weak self] in self?.onProgramTurnOver?() }

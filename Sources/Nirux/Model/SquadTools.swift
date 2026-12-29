@@ -20,6 +20,8 @@ enum SquadTools {
     static let agents: [CodingAgent] = [.claude, .codex]
     static let maxNameLength = 24
     static let maxRoleLength = 80
+    /// Open at once, for one task.
+    static let maxPerTask = 3
 
     /// What New Squad… starts from.
     static let suggested = [
@@ -38,14 +40,9 @@ enum SquadTools {
             return "agents must hold \(Squad.sizes.lowerBound) to \(Squad.sizes.upperBound) agents, each with a name and a role, "
                 + "and an agent among \(agents.map(\.rawValue).joined(separator: ", ")) if any."
         }
-        return problem(seats)
+        return Squad.problem(withNames: seats.map(\.name))
     }
 
-    static func problem(_ seats: [SquadSeat]) -> String? {
-        let names = seats.map { $0.name.lowercased() }
-        if Set(names).count < names.count { return "Two agents have the same name." }
-        return names.first { ["everyone", "user", "you"].contains($0) }.map { "An agent can’t be named “\($0)”." }
-    }
 
     static func seats(_ arguments: [String: Any]) -> [SquadSeat] {
         (arguments["agents"] as? [[String: Any]] ?? []).compactMap { agent in
@@ -57,9 +54,10 @@ enum SquadTools {
         }
     }
 
-    /// A squad starts as a task does: start_task's arguments for it.
-    static func taskArguments(_ arguments: [String: Any]) -> [String: Any] {
-        ["title": arguments["shares"], "description": arguments["brief"], "repo": arguments["repo"], "agents": arguments["agents"]].compactMapValues(\.self)
+    /// A squad starts as a task does: start_task's arguments for it, with `seats` once checked.
+    static func taskArguments(_ arguments: [String: Any], seats: [SquadSeat]) -> [String: Any] {
+        let agents = seats.map { ["name": $0.name, "role": $0.role, "agent": $0.agent?.rawValue, "model": $0.model].compactMapValues(\.self) }
+        return ["title": arguments["shares"], "description": arguments["brief"], "repo": arguments["repo"], "agents": agents].compactMapValues(\.self)
     }
 
     static func instructions(name: String, role: String, shares: String) -> String {
