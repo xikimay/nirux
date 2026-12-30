@@ -224,9 +224,10 @@ extension SetupSetting {
                 \.space.claudeDeniesIrreversible, .claudeDeniesIrreversible, "Refuse what can’t be undone", .safety,
                 byDefault: ClaudeSpaceSettings.Part.denyIrreversible.isOnByDefault, .agentTo(true)
             ),
+            // On, Claude Code may stop asking before a command (autoAllowBashIfSandboxed).
             space(
                 \.space.claudeSandbox, .claudeSandbox, "Run commands in Claude Code’s sandbox", .safety,
-                byDefault: ClaudeSpaceSettings.Part.sandbox.isOnByDefault, .agentTo(true)
+                byDefault: ClaudeSpaceSettings.Part.sandbox.isOnByDefault, .user
             ),
             // Off, it deletes copies.
             space(\.space.keepsConversations, .keepsConversations, "Keep conversations", .spaceGeneral, byDefault: true, .user),

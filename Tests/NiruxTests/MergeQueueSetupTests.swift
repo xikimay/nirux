@@ -26,6 +26,7 @@ final class MergeQueueSetupTests: XCTestCase {
         let config = try setup().fill(nil, checks: [], postMergeWorkflow: .unset)
         XCTAssertEqual(config, BoardConfig(repository: "acme/widgets", baseBranch: "main", requiredChecks: ["test"]))
         XCTAssertEqual(try setup().fill(nil, checks: ["lint"], postMergeWorkflow: .unset).requiredChecks, ["test", "lint"])
+        XCTAssertEqual(try setup().fill(BoardConfig(requiredChecks: []), checks: [], postMergeWorkflow: .unset), config, "saved with none")
     }
 
     /// The queue never takes a commit status for green: it would wait for ever.
@@ -100,6 +101,7 @@ final class MergeQueueSetupTests: XCTestCase {
         "repos/Acme/widgets/branches/": #"{"protection": {"required_status_checks": {"contexts": ["test"]}}}"#,
         "repos/Acme/widgets/rules/": #"[{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "lint"}, {"context": "test"}]}}, {"type": "required_linear_history"}]"#,
         "pr list": #"[{"statusCheckRollup": [{"__typename": "CheckRun", "name": "test", "workflowName": "Tests", "status": "COMPLETED", "conclusion": "SUCCESS"}, {"__typename": "StatusContext", "context": "ci/legacy", "state": "SUCCESS"}]}]"#,
+        "graphql": #"{"data": {"repository": {"mergeQueue": null}}}"#,
         "contents/.github/workflows": #"[{"type": "file", "name": "test.yml"}, {"type": "file", "name": "README.md"}, {"type": "dir", "name": "lib"}]"#
     ]
 
@@ -123,7 +125,7 @@ final class MergeQueueSetupTests: XCTestCase {
         XCTAssertEqual(setup.merged.first?.statuses, ["ci/legacy"])
         XCTAssertFalse(setup.seesMergeRules, "GitHub keeps allow_merge_commit from this account")
         // No rulesets, no workflows: GitHub answers 404.
-        let bare = try read(facts, base: "next", Self.answers.filter { $0.key.hasSuffix("branches/") || $0.key == "pr list" })
+        let bare = try read(facts, base: "next", Self.answers.filter { $0.key.hasSuffix("branches/") || ["pr list", "graphql"].contains($0.key) })
         XCTAssertEqual(bare.baseBranch, "next")
         XCTAssertEqual(bare.required, ["test"])
         XCTAssertEqual(bare.workflows, [])
@@ -151,5 +153,30 @@ final class MergeQueueSetupTests: XCTestCase {
             guard case GitHub.CLI.Failure.refused(status: 404?, _) = $0 else { return XCTFail("\($0)") }
         }
         XCTAssertThrowsError(try read(nil, [:]))
+    }
+
+    /// The queue would stop as it starts.
+    func testABaseWithGitHubsOwnQueueIsRefused() {
+        for (path, answer) in [
+            "repos/Acme/widgets/rules/": #"[{"type": "merge_queue"}]"#, "graphql": #"{"data": {"repository": {"mergeQueue": {"id": "MQ_1"}}}}"#
+        ] {
+            var answers = Self.answers
+            answers[path] = answer
+            XCTAssertThrowsError(try read(#"{"full_name": "Acme/widgets", "default_branch": "main"}"#, answers), path) {
+                XCTAssertTrue(($0 as? LeadTools.ArgumentProblem)?.message.contains("GitHub's own merge queue") == true, "\($0)")
+            }
+        }
+    }
+
+    /// As the queue reads them: "test (selected)" stands in for `test`, and nothing waits for what runs once merged.
+    func testOnlyWhatRanBeforeTheMergeCountsUnderItsFullName() throws {
+        var answers = Self.answers
+        answers["pr list"] = #"""
+            [{"mergedAt": "2026-01-02T10:00:00Z", "statusCheckRollup": [
+              {"name": "test (selected)", "status": "COMPLETED", "conclusion": "SUCCESS", "startedAt": "2026-01-02T09:00:00Z"},
+              {"name": "cleanup", "status": "COMPLETED", "conclusion": "SUCCESS", "startedAt": "2026-01-02T10:00:03Z"}
+            ]}]
+            """#
+        XCTAssertEqual(try read(#"{"full_name": "Acme/widgets", "default_branch": "main"}"#, answers).alwaysGreen, ["test"])
     }
 }

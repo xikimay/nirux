@@ -62,9 +62,13 @@ struct MergeQueueSetup: Equatable, Sendable {
         let isProtected = GitHub.dig(protection, "protection", "enabled") as? Bool == true
         let details = isProtected ? try optional("/branches/\(branch)/protection", as: [String: Any].self) : [:]
         let rules = try optional("/rules/branches/\(branch)?per_page=100", as: [[String: Any]].self) ?? []
+        let queue = try json(GitHubCLIQueueClient.mergeQueueArguments(repository: spelling, branch: base), as: [String: Any].self)
+        guard !rules.contains(where: { $0["type"] as? String == "merge_queue" }), !(GitHub.dig(queue, "data", "repository", "mergeQueue") is [String: Any]) else {
+            throw LeadTools.ArgumentProblem(message: "\(base) requires GitHub's own merge queue: Nirux's doesn't run on such a base.")
+        }
         let merged = try json(
             ["pr", "list", "--repo", "\(GitHub.host)/\(spelling)", "--state", "merged", "--base", base, "--limit", String(mergedRead),
-             "--json", "statusCheckRollup"],
+             "--json", "mergedAt,statusCheckRollup"],
             as: [[String: Any]].self
         )
         let files = try optional("/contents/.github/workflows?ref=\(branch)", as: [[String: Any]].self) ?? []
@@ -131,10 +135,11 @@ struct MergeQueueSetup: Equatable, Sendable {
             throw refuse("No check run named \(Self.quoted(unknown)) on the last \(merged.count) pull requests merged into \(baseBranch). "
                 + (seen.isEmpty ? "None ran there." : "Those that ran: \(Self.quoted(seen))."))
         }
-        var config = saved ?? BoardConfig(requiredChecks: defaultChecks)
+        var config = saved ?? BoardConfig(requiredChecks: [])
         config.repository = saved?.repository ?? repository
         config.baseBranch = saved?.baseBranch ?? baseBranch
-        config.requiredChecks = Self.unique(config.requiredChecks + requiredRuns + checks)
+        let known = config.requiredChecks.isEmpty ? defaultChecks : config.requiredChecks + requiredRuns
+        config.requiredChecks = Self.unique(known + checks)
         guard !config.requiredChecks.isEmpty else {
             throw refuse("The queue needs a check to wait for before each merge, and no check was green on each of the last \(merged.count) pull requests "
                 + "merged into \(baseBranch). " + (!requiredUnseen.isEmpty ? "GitHub requires \(Self.quoted(requiredUnseen)): pass as checks those that are check runs, not commit statuses."
@@ -153,14 +158,19 @@ struct MergeQueueSetup: Equatable, Sendable {
         switch config.postMergeWorkflow {
         case .unset: config.postMergeWorkflow = postMergeWorkflow
         case let chosen where postMergeWorkflow != .unset && postMergeWorkflow != chosen:
-            throw refuse("The user already chose what the queue waits for after a merge (\(chosen.storedValue ?? "")): only they change it, in "
-                + "Space Settings › Board.")
+            throw Self.alreadySet("post_merge_workflow", to: chosen.storedValue ?? "")
         default: break
         }
         guard config.problems.isEmpty else {
             throw refuse("\(config.problems.joined(separator: " ")) The user corrects it in Space Settings › Board.")
         }
         return config
+    }
+
+    /// By the user, or by an agent before.
+    static func alreadySet(_ name: String, to value: String) -> LeadTools.ArgumentProblem {
+        .init(message: "\(name) is already \(value), which this tool doesn't replace: the user changes it in Space Settings › Board, or with Undo on "
+            + "your row if you set it.")
     }
 
     /// Only starting it is left.
@@ -205,8 +215,18 @@ struct MergeQueueSetup: Equatable, Sendable {
 }
 
 private extension MergeQueueSetup.Merged {
+    /// Without what ran once it was merged (a clean-up on its closing). A run
+    /// "test (selected)" is one of `test`, as the queue reads it
+    /// (`MergeQueue.selectedStandIns`).
     init(json: [String: Any]) {
-        let rollup = json["statusCheckRollup"] as? [[String: Any]] ?? []
+        let mergedAt = json["mergedAt"] as? String
+        let rollup = (json["statusCheckRollup"] as? [[String: Any]] ?? []).filter { check in
+            guard let mergedAt, let startedAt = check["startedAt"] as? String else { return true }
+            return startedAt <= mergedAt
+        }.map { check in
+            guard let name = check["name"] as? String, name.hasSuffix(" (selected)") else { return check }
+            return check.merging(["name": String(name.dropLast(" (selected)".count))]) { $1 }
+        }
         self.init(
             runs: GitHub.latest(rollup.filter { $0["context"] == nil }.compactMap(GitHub.check(from:))),
             statuses: Set(rollup.compactMap { $0["context"] as? String })

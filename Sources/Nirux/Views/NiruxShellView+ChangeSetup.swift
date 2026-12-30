@@ -15,7 +15,7 @@ struct SetupChange {
     let spaceID: String
     let title: String
     let explanation: String
-    let undo: Before
+    var undo: Before
 }
 
 /// The last one, and how many more.
@@ -57,19 +57,16 @@ extension NiruxShellView {
         case .success(let asked): change = asked
         }
         guard !change.changed.isEmpty else { return answer("Nothing to change: it is all set so already.", false) }
-        if let problem = save(change.changed, from: change.values, inSpace: space.id) {
-            // Half of it may have been written.
-            _ = save(change.changed, from: before, inSpace: space.id)
-            return answer("Nothing was changed: \(problem)", true)
-        }
-        let lines = change.changed.map { $0.line(change.values) }
+        let (saved, problem) = save(change.changed, from: change.values, inSpace: space.id)
+        guard !saved.isEmpty else { return answer("Nothing was changed: \(problem ?? "")", true) }
+        let lines = saved.map { $0.line(change.values) }
         note(SetupChange(
             spaceID: space.id, title: lines.count == 1 ? lines[0] : "\(lines.count) settings", explanation: lines.joined(separator: "\n"),
-            undo: .settings(change.changed, before: before, after: change.values)
+            undo: .settings(saved, before: before, after: change.values)
         ), by: caller)
-        let scope = change.changed.contains { !$0.place.isSpaces } ? " Those of Settings are for all of Nirux." : ""
-        answer("Set:\n" + change.changed.map { "- \($0.line(change.values)) (\($0.place.rawValue))" }.joined(separator: "\n")
-            + "\n\(Self.undoNote)\(scope)", false)
+        let scope = saved.contains { !$0.place.isSpaces } ? " Those of Settings are for all of Nirux." : ""
+        answer("Set:\n" + saved.map { "- \($0.line(change.values)) (\($0.place.rawValue))" }.joined(separator: "\n")
+            + "\n\(Self.undoNote)\(scope)" + (problem.map { "\nThe others weren't: \($0)" } ?? ""), problem != nil)
     }
 
     private func setupValues(ofSpace spaceID: String) -> SetupSetting.Values {
@@ -77,33 +74,37 @@ extension NiruxShellView {
     }
 
     /// Writes `settings` as `values` has them, where Settings and Space
-    /// Settings do, and has them followed as those do. What stopped it.
-    private func save(_ settings: [SetupSetting], from values: SetupSetting.Values, inSpace spaceID: String) -> String? {
+    /// Settings do, and has them followed as those do. Those written, and
+    /// what stopped the others.
+    private func save(
+        _ settings: [SetupSetting], from values: SetupSetting.Values, inSpace spaceID: String
+    ) -> (saved: [SetupSetting], problem: String?) {
         let old = setupValues(ofSpace: spaceID)
-        if settings.contains(where: \.place.isSpaces) {
+        let (spaces, apps) = (settings.filter(\.place.isSpaces), settings.filter { !$0.place.isSpaces })
+        defer { updateSidebar() }
+        if !spaces.isEmpty {
             let problem = changeSpaceDefaults(spaceID: spaceID) { defaults in
                 var now = SetupSetting.Values(space: defaults, app: old.app)
-                settings.filter(\.place.isSpaces).forEach { $0.copy(from: values, to: &now) }
+                spaces.forEach { $0.copy(from: values, to: &now) }
                 defaults = now.space
             }
-            if let problem { return problem.message }
+            if let problem { return ([], problem.message) }
             let new = SpaceDefaultsStore.defaults(forSpace: spaceID)
             followSpaceDefaults(new, replacing: old.space, spaceID: spaceID)
             if old.space.groupsResults, !new.groupsResults { typeMissionMessages() }
             refreshSpaceSettingsLead()
             refreshSpaceSettingsSafety()
         }
-        if settings.contains(where: { !$0.place.isSpaces }) {
+        if !apps.isEmpty {
             let isSaved = Persistence.updateSettings(liveLayout: persistedState()) { app in
                 var now = SetupSetting.Values(space: old.space, app: app)
-                settings.filter { !$0.place.isSpaces }.forEach { $0.copy(from: values, to: &now) }
+                apps.forEach { $0.copy(from: values, to: &now) }
                 app = now.app
             }
-            guard isSaved else { return "Nirux couldn't write its settings file." }
+            guard isSaved else { return (spaces, "Nirux couldn’t write its settings file.") }
             follow(setupValues(ofSpace: spaceID).app, replacing: old.app)
         }
-        updateSidebar()
-        return nil
+        return (settings, nil)
     }
 
     private func follow(_ settings: PersistedSettings, replacing old: PersistedSettings) {
@@ -181,10 +182,10 @@ extension NiruxShellView {
             throw refuse("\(names[section.id] ?? "This repository") has no remote on github.com: Nirux's merge queue works there only.")
         }
         guard !hasRemote(section) || repository == named else {
-            throw refuse("Its merge queue is set for \(spelling), which the user chose: only they change it, in Space Settings › Board.")
+            throw MergeQueueSetup.alreadySet("Its queue's repository", to: spelling)
         }
         if let base = saved?.baseBranch, let asked = ask.baseBranch, asked != base {
-            throw refuse("The user already chose the base branch \(base): only they change it, in Space Settings › Board.")
+            throw MergeQueueSetup.alreadySet("base_branch", to: base)
         }
         let setup = try MergeQueueSetup.read(repository, named: spelling, baseBranch: saved?.baseBranch ?? ask.baseBranch, gh: gh)
         let config = try setup.fill(saved, checks: ask.checks, postMergeWorkflow: ask.postMergeWorkflow)
@@ -197,7 +198,7 @@ extension NiruxShellView {
     ) {
         let (read, name) = (fill.read, fill.read.section.name ?? fill.setup.repository)
         let facts = fill.setup.text(fill.config)
-        let next = fill.setup.isReady(fill.config) ? "\nIts settings are ready. Starting it is the user's, on the Board." : ""
+        let next = fill.setup.isReady(fill.config) ? "\nIts settings are ready. \(Self.whoStartsQueue(inSpace: space.id))" : ""
         guard fill.config != read.section.config else { return answer("Nothing to change in \(name)'s merge queue:\n\(facts)\(next)", false) }
         if isEditingBoard(ofSpace: space.id) {
             return answer("Nothing was set: the user is changing these settings in Space Settings › Board. Ask them to save or revert, then call again.", true)
@@ -212,6 +213,16 @@ extension NiruxShellView {
         )), by: caller)
         showSavedBoard(ofSpace: space.id)
         answer("Set, in Space Settings › Board, for \(name):\n\(facts)\n\(Self.undoNote)\(next)", false)
+    }
+
+    /// A right given before the queue was set up takes effect with it.
+    private static func whoStartsQueue(inSpace spaceID: String) -> String {
+        let defaults = SpaceDefaultsStore.defaults(forSpace: spaceID)
+        let allowed = [
+            defaults.leadCanStartMergeQueue ? "the Lead to start it" : nil, defaults.tasksCanQueuePullRequests ? "tasks to queue their own pull request" : nil,
+        ].compactMap(\.self)
+        guard !allowed.isEmpty else { return "Starting it is the user's, on the Board." }
+        return "The user already allowed \(allowed.joined(separator: " and ")), which takes effect now: tell them."
     }
 
     private func isEditingBoard(ofSpace spaceID: String) -> Bool {
@@ -229,27 +240,30 @@ extension NiruxShellView {
         return changes.last.map { SidebarSetupChange(id: $0.id, title: $0.title, explanation: $0.explanation, others: changes.count - 1) }
     }
 
-    /// Puts back what still is as the agent left it. The row keeps its Undo
-    /// while a save fails.
+    /// Puts back what still is as the agent left it. The row keeps the Undo
+    /// of what couldn't be.
     func undoSetupChange(_ id: String, workspaceID: String) {
-        guard let change = setupChanges[workspaceID]?.first(where: { $0.id == id }) else { return }
-        let isDone = switch change.undo {
+        guard let index = setupChanges[workspaceID]?.firstIndex(where: { $0.id == id }), let change = setupChanges[workspaceID]?[index] else { return }
+        let left: SetupChange.Before? = switch change.undo {
         case let .settings(settings, before, after): undo(settings, before: before, after: after, inSpace: change.spaceID)
-        case let .board(slot, before, after): undoBoard(slot, before: before, after: after, inSpace: change.spaceID)
+        case let .board(slot, before, after): undoBoard(slot, before: before, after: after, inSpace: change.spaceID) ? nil : change.undo
         }
-        if isDone { setupChanges[workspaceID]?.removeAll { $0.id == id } }
+        if let left { setupChanges[workspaceID]?[index].undo = left } else { setupChanges[workspaceID]?.remove(at: index) }
         updateSidebar()
     }
 
-    private func undo(_ settings: [SetupSetting], before: SetupSetting.Values, after: SetupSetting.Values, inSpace spaceID: String) -> Bool {
+    private func undo(
+        _ settings: [SetupSetting], before: SetupSetting.Values, after: SetupSetting.Values, inSpace spaceID: String
+    ) -> SetupChange.Before? {
         let now = setupValues(ofSpace: spaceID)
-        let (left, changed) = (settings.filter { $0.isSame(now, after) }, settings.filter { !$0.isSame(now, after) })
-        if let problem = save(left, from: before, inSpace: spaceID) {
+        let changed = settings.filter { !$0.isSame(now, after) }
+        let (saved, problem) = save(settings.filter { $0.isSame(now, after) }, from: before, inSpace: spaceID)
+        if let problem {
             showToast(problem, tone: .error)
-            return false
+            return .settings(settings.filter { setting in !saved.contains { $0.name == setting.name } }, before: before, after: after)
         }
         if !changed.isEmpty { showToast("Changed since, so left as they are: \(changed.map(\.title).joined(separator: ", "))") }
-        return true
+        return nil
     }
 
     private func undoBoard(_ slot: BoardConfigStore.Slot, before: BoardConfigStore.Entry?, after: BoardConfig, inSpace spaceID: String) -> Bool {

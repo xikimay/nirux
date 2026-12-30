@@ -50,17 +50,20 @@ final class ChangeSetupFlowTests: XCTestCase {
             let row = try XCTUnwrap(row(of: task.0, shell))
             XCTAssertEqual(row.line, "Set up: 3 settings")
 
-            // A save that fails keeps the Undo.
-            let folder = try XCTUnwrap(SpaceDefaultsStore(spaceID: lead.space)).fileURL.deletingLastPathComponent().path
+            // The Settings' file can't be written: only their Undo stays.
+            let folder = Persistence.stateDirectory.path
             try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder)
-            shell.undoSetupChange(row.id, workspaceID: task.0.id)
+            shell.sidebar.onUndoSetup?(task.0.id, row.id)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder)
-            XCTAssertNotNil(self.row(of: task.0, shell))
+            XCTAssertEqual(SpaceDefaultsStore.defaults(forSpace: lead.space).leadStartsMergeQueue, true)
+            XCTAssertEqual(Persistence.load()?.settings?.stuckAgentMinutes, 30)
+            XCTAssertEqual(self.row(of: task.0, shell)?.id, row.id)
 
-            // The user moves one since: Undo leaves it.
+            // The user moves two since: Undo leaves them.
+            shell.changeSpaceDefaults(spaceID: lead.space) { $0.leadStartsMergeQueue = nil }
             XCTAssertTrue(Persistence.updateSettings(liveLayout: shell.persistedState()) { $0.stuckAgentMinutes = 5 })
             shell.sidebar.onUndoSetup?(task.0.id, row.id)
-            XCTAssertEqual(SpaceDefaultsStore.defaults(forSpace: lead.space).leadStartsMergeQueue, true)
+            XCTAssertNil(SpaceDefaultsStore.defaults(forSpace: lead.space).leadStartsMergeQueue)
             XCTAssertEqual(Persistence.load()?.settings?.stuckAgentMinutes, 5)
             XCTAssertTrue(shell.catchUpEnabled)
             XCTAssertNil(self.row(of: task.0, shell))
@@ -98,9 +101,12 @@ final class ChangeSetupFlowTests: XCTestCase {
 
             let second = try change(["merge_queue": ["post_merge_workflow": "main.yml"]], from: task, harness)
             XCTAssertTrue(second.text.contains("Starting it is the user's"), second.text)
+            shell.changeSpaceDefaults(spaceID: lead.space) { $0.leadStartsMergeQueue = true }
             config.postMergeWorkflow = .workflow("main.yml")
             XCTAssertEqual(store.load().entries.map(\.config), [config])
-            XCTAssertTrue(try change(["merge_queue": [String: Any]()], from: task, harness).text.hasPrefix("Nothing to change"))
+            let third = try change(["merge_queue": [String: Any]()], from: task, harness)
+            XCTAssertTrue(third.text.hasPrefix("Nothing to change"), third.text)
+            XCTAssertTrue(third.text.contains("already allowed the Lead to start it"), third.text)
 
             let row = try XCTUnwrap(row(of: task.0, shell))
             XCTAssertEqual(row.line, "Set up: Merge queue of repo and 1 more")
@@ -190,7 +196,7 @@ final class ChangeSetupFlowTests: XCTestCase {
             XCTAssertFalse(answer.isError, answer.text)
             XCTAssertEqual(try XCTUnwrap(BoardConfigStore(spaceID: lead.space)).load().entries.first?.config.repository, "acme/widgets")
             let other = try change(["merge_queue": ["repo": "upstream/widgets"]], from: task, harness)
-            XCTAssertTrue(other.isError && other.text.contains("set for acme/widgets"), other.text)
+            XCTAssertTrue(other.isError && other.text.contains("already acme/widgets"), other.text)
         }
     }
 

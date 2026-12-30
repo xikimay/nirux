@@ -21,7 +21,7 @@ final class SetupSettingTests: XCTestCase {
     /// moves one to the side Nirux takes when it can't read the file.
     func testEverySwitchOfASpaceSaysWhoMovesIt() throws {
         let all = Dictionary(uniqueKeysWithValues: SetupSetting.all(inSpace: "acme").map { ($0.name, $0) })
-        let users: Set<SpaceDefaults.CodingKeys> = [.team, .leadStartsTasks, .reviewChecklist, .claudeModelSplit, .keepsConversations]
+        let users: Set<SpaceDefaults.CodingKeys> = [.team, .leadStartsTasks, .reviewChecklist, .claudeModelSplit, .keepsConversations, .claudeSandbox]
         for item in SpaceDefaults.switches {
             let setting = try XCTUnwrap(all[item.name.rawValue], item.name.rawValue)
             for side in [true, false] {
