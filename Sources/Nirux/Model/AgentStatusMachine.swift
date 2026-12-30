@@ -1361,6 +1361,7 @@ struct AgentStatusMachine {
 
     private mutating func interruptMain(at time: TimeInterval) {
         mainInterruptedAt = time
+        wentOnAfter = nil
         agents.endTurn()
     }
 

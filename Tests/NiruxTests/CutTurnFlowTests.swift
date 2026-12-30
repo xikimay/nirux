@@ -239,7 +239,6 @@ final class CutTurnFlowTests: XCTestCase {
             XCTAssertTrue(cut.wentOn, "the Mac slept since")
 
             cut.startTurn()
-            cut.pty.sendRaw("\u{1B}")
             cut.pty.sendRaw("go\r")
             cut.startTurn()
             XCTAssertEqual(try row(cut, harness), "Working", "the user's own turn")

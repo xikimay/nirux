@@ -548,7 +548,7 @@ final class StuckAgentTests: XCTestCase {
         XCTAssertEqual(machine.turnFailure?.cutBySleep, true)
     }
 
-    func testTheNextAgentInTheTerminalIsNotTheOneSentOn() {
+    func testATurnSentOnIsNotTheNextAgentsNorTheOneAfterAnEsc() {
         startTurn()
         var event = event(.stopFailure, errorKind: "server_error")
         event.lostConnection = true
@@ -558,6 +558,9 @@ final class StuckAgentTests: XCTestCase {
             _ = machine.tick(fgName: agent, isUserFocused: false, now: Date())
             XCTAssertEqual(machine.wentOnAfter, cut, agent)
         }
+        machine.noteResumeTyped(byItself: true)
+        machine.noteKeystroke(now: Date(timeIntervalSince1970: t0 + 9), keys: Data("\u{1B}".utf8))
+        XCTAssertNil(machine.wentOnAfter, "the next prompt may come from elsewhere")
     }
 
     /// Claude Code 2.1.358's payloads against a server that drops the reply,
