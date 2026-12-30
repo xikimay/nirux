@@ -91,7 +91,7 @@ final class LiveTask {
                 pause = .seconds(1)
             } catch {
                 guard !Task.isCancelled, list.notes.isActive(activation) else { return }
-                if let visit {
+                if let visit, !list.isTakingPhoto || list.visits[id] != visit {
                     if list.visits[id] == visit {
                         list.withdrawLead(id)
                         trouble = list.reading(error)

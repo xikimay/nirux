@@ -67,8 +67,7 @@ struct RecoveredEditor: View {
             choose: { _ in }, viewQuestion: nil,
             action: draft.address.mode == .resume ? .resumeAndSend(submit) : .send(submit)
         ) {
-            ReplyPhotoPicker(photos: photos, support: .localDraft, notes: list.notes, activation: message.activation,
-                             shown: !state.dialogOnMac)
+            ReplyPhotoPicker(photos: photos, list: list, activation: message.activation, shown: !state.dialogOnMac)
         }
     }
 }

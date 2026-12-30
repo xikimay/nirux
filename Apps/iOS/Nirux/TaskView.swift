@@ -387,7 +387,7 @@ struct TaskView: View {
             viewQuestion: question.map { seq in { navigation.go(to: seq) } },
             action: action
         ) {
-            ReplyPhotoPicker(photos: pictures, support: .check(list.link), notes: list.notes, activation: activation, shown: !state.dialogOnMac) {
+            ReplyPhotoPicker(photos: pictures, list: list, activation: activation, shown: !state.dialogOnMac) {
                 selection = state.input
             }
         }

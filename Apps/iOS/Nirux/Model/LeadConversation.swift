@@ -13,6 +13,7 @@ extension TaskList {
             guard await self?.notes.isActive(activation) == true else { throw CancellationError() }
         }
         let features = try await link.call(checking: check) { try await $0.capabilities() }
+        serverVersion = features.version
         guard features.offersLeadConversations else { return nil }
         return try await link.call(checking: check) {
             try await $0.leads(includingAgy: features.offersLeadConversation(for: .agy))

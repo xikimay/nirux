@@ -107,7 +107,7 @@ struct NiruxCloudTests {
         }
         let start = try #require(UUID(uuidString: "0B8C5A0E-6A0B-4F0E-9D53-0C1D2E3F4A5B"))
         let entry = try #require(UUID(uuidString: "5D0F1C2B-3A4E-4B6C-8D7E-9F0A1B2C3D4E"))
-        #expect(try await client.protocolVersion() == 2)
+        #expect(try await client.capabilities().version == 2)
         #expect(try await client.startOnMac(title: "Login", agent: .codex, workspace: .folder, key: start) == "task_0000000007")
         #expect(try await client.append(.waitOpened("w1"), to: "task_0000000007", key: entry) == 4)
         let bodies = try sent.requests.dropFirst().map { request in
@@ -127,12 +127,12 @@ struct NiruxCloudTests {
             request.url!.path == "/tasks"
                 ? (Data("[]".utf8), Self.answer(200, request.url!)) : (Data("404 Not Found".utf8), Self.answer(404, request.url!))
         }
-        #expect(try await older.protocolVersion() == 1, "a server from before it said: no task the Mac runs there")
+        #expect(try await older.capabilities().version == 1, "a server from before it said: no task the Mac runs there")
         let elsewhere = NiruxCloudClient(server: Self.server, token: Self.token) { request in
             (Data("404 Not Found".utf8), Self.answer(404, request.url!))
         }
         await #expect(throws: NiruxCloudClient.Failure.answered(status: 404, reason: nil), "not a nirux-cloud server at all") {
-            try await elsewhere.protocolVersion()
+            try await elsewhere.capabilities()
         }
     }
 
