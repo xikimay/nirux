@@ -813,7 +813,7 @@ extension NiruxShellView {
                 // Words typed since went with it.
                 guard pty.lastTextInputAt <= typedAt || pty.lastTextInputAt > enteredAt else { return .left }
                 let provesByBox = wasShown && pty.lastInputAt == enteredAt
-                if isWhole == true, pty.tookPrompt(text, provesByBox: provesByBox, enteredAt: firstEnter, by: front) { return .taken(at: firstEnter) }
+                if isWhole == true, let enter = pty.enterThatSent(text, provesByBox: provesByBox, since: firstEnter, by: front) { return .taken(at: enter) }
             }
             let now = Date().timeIntervalSince1970
             let isStuck = unanswered >= PtySession.readWrittenTries

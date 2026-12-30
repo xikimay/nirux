@@ -1138,23 +1138,23 @@ final class PtySession: @unchecked Sendable {
     /// How many times in a row that queue may not answer: each stalls the interface.
     static let readWrittenTries = 3
 
-    /// Its `claude` read the prompt sent with the Enter of `time`, or a later
-    /// one, as its transcript tells.
+    /// Its `claude` read the prompt sent with the Enter of `time`, as its
+    /// transcript tells.
     func readPrompt(enteredAt time: TimeInterval) -> Bool {
         readTranscriptPrompts()
-        return state.machine.readEnters.contains { $0 >= time }
+        return state.machine.readEnters.contains(time)
     }
 
-    /// Whether `front` took `text`, sent with the Enter of `time`: it started a
-    /// turn, or Claude's hook told of a prompt, at work too. That one may be
-    /// another's: `text` left the box, where only that Enter could take it
-    /// (`provesByBox`), or else a prompt typed there did.
-    func tookPrompt(_ text: String, provesByBox: Bool, enteredAt time: TimeInterval, by front: ForegroundProcess) -> Bool {
-        guard front.interactiveAgent == .claude else { return startedTurn(since: time, by: front.instance) }
-        guard (agentLastPromptAt ?? 0) > time, terminalSession.pendingOutputByteCount == 0, !promptShows(text, of: front) else { return false }
-        if provesByBox, claudePromptBox != nil { return true }
+    /// The Enter, that of `time` or a later one, with which `front` took
+    /// `text`: it started a turn, or Claude's hook told of a prompt, at work
+    /// too. That one may be another's: `text` left the box, where only that
+    /// Enter could take it (`provesByBox`), or else a prompt typed there did.
+    func enterThatSent(_ text: String, provesByBox: Bool, since time: TimeInterval, by front: ForegroundProcess) -> TimeInterval? {
+        guard front.interactiveAgent == .claude else { return startedTurn(since: time, by: front.instance) ? time : nil }
+        guard let toldAt = agentLastPromptAt, toldAt > time, terminalSession.pendingOutputByteCount == 0, !promptShows(text, of: front) else { return nil }
+        if provesByBox, claudePromptBox != nil { return lastInputAt <= toldAt ? lastInputAt : time }
         readTranscriptPrompts()
-        return (state.machine.boxEmptiedAt ?? 0) >= time
+        return state.machine.boxEmptiedAt.flatMap { $0 >= time ? $0 : nil }
     }
 
     /// Whether `text`, pasted at `time`, is still at the prompt of `front`: no

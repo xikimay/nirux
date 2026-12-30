@@ -6118,6 +6118,23 @@ final class DirectMidTurnFlowTests: XCTestCase {
         }
     }
 
+    /// Taken back from Claude's queue for another prompt, it was never read.
+    func testAMessageTheUserTakesBackIsNeverActive() throws {
+        try withClaudeAtWork { turn in
+            try turn.printer.answer(paste: WorkingClaude.screen(Self.text), enter: WorkingClaude.screen())
+            turn.cloud.directText = Self.text
+            enters(turn)
+            try submit(turn)
+            poll(turn, until: "queued") { turn.cloud.outcomes == ["delivered"] }
+            turn.pty.sendRaw("Something else")
+            turn.pty.sendRaw("\r")
+            try submitTyped(in: turn.column, turn.shell)
+            XCTAssertTrue(turn.pty.readPrompt(enteredAt: turn.pty.lastInputAt))
+            pollOnce(turn, "the other prompt read")
+            XCTAssertEqual(turn.cloud.outcomes, ["delivered"])
+        }
+    }
+
     /// Slow, it may tell of the prompt before it clears its box.
     func testAMessageClaudeIsSlowToClearIsDelivered() throws {
         try withClaudeAtWork { turn in
