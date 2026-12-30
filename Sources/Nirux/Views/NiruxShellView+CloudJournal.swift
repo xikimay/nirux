@@ -1090,7 +1090,7 @@ extension NiruxShellView {
                 if isWhole && !pastedOnOffer {
                     journal.pendingPaste = nil
                     // Pasted by a click, it is the user's to send.
-                    journal.line = journal.line.after(.agent(isSent || clicked != nil ? .gives(seq: answer.seq) : .waits(at: [])))
+                    journal.line = journal.line.after(.agent(isSent || clicked != nil ? .gives(seq: answer.seq) : .misses(seq: answer.seq)))
                 } else if isWhole || result.written == 0 { journal.pendingPaste = held.pendingPaste }
                 if isWhole && pastedOnOffer {
                     showToast("Claude’s offer in “\(workspace.title)” may have taken the answer from Nirux Cloud: answer the offer, then paste it again if the prompt is empty")

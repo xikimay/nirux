@@ -1145,12 +1145,12 @@ final class PtySession: @unchecked Sendable {
 
     /// Whether `front` took `text`, sent with the Enter of `time`: it started a
     /// turn, or Claude's hook told of a prompt, at work too. That one may be
-    /// another's: `text` left the box or, in one Nirux can't read, a prompt
+    /// another's: `text` left the box, if it `wasShown` there, or else a prompt
     /// typed there did.
-    func tookPrompt(_ text: String, enteredAt time: TimeInterval, by front: ForegroundProcess) -> Bool {
+    func tookPrompt(_ text: String, wasShown: Bool, enteredAt time: TimeInterval, by front: ForegroundProcess) -> Bool {
         guard front.interactiveAgent == .claude else { return startedTurn(since: time, by: front.instance) }
         guard (agentLastPromptAt ?? 0) > time, terminalSession.pendingOutputByteCount == 0 else { return false }
-        if let box = claudePromptBox { return !box.holds(text) }
+        if let box = claudePromptBox, wasShown || box.holds(text) { return !box.holds(text) }
         readTranscriptPrompts()
         return (state.machine.boxEmptiedAt ?? 0) >= time
     }

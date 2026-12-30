@@ -1052,7 +1052,9 @@ extension CloudJournalFlowTests {
                 XCTAssertEqual(restored.withdrawals.values.first?.lastAnswer, seq)
             }
             try takes("Keep it here", worker, in: lead, harness)
+            try hook(.stop, of: column, in: shell, saying: "Which folder?") // before Nirux looks again
             sync(harness, until: "the answer closes its own question") { cloud.entries.contains { $0.fields["by"] as? Int == seq } }
+            sync(harness, until: "the next one opens") { cloud.entries.count { $0.type == "wait.opened" } == 2 }
             XCTAssertEqual(cloud.checkedAnswers, [seq, seq])
             XCTAssertEqual(worker.input.components(separatedBy: "Keep it here").count, 2)
             let restored = LeadConversations()
@@ -4005,6 +4007,7 @@ final class CloudJournalAnswerFlowTests: XCTestCase {
                 sync(harness, until: "its question closed") { cloud.entries.contains { $0.type == "wait.closed" } }
                 XCTAssertEqual(cloud.entries.last { $0.type == "wait.closed" }?.fields["by"] as? Int, isTaken ? answer : nil)
                 XCTAssertEqual(shell.toast?.message, notice)
+                if !isTaken { XCTAssertEqual(task.cloudJournal?.line.runner?.given, answer - 1, "not in the conversation") }
             }
         }
     }
@@ -5644,6 +5647,7 @@ final class DirectMidTurnFlowTests: XCTestCase {
                 try turn.claude.record(WorkingClaude.idling(), of: turn.front.instance)
                 try self.say(WorkingClaude.idle + WorkingClaude.screen(), turn)
             }
+            try turn.printer.answer(paste: WorkingClaude.screen(Self.text), enter: WorkingClaude.screen())
             turn.cloud.directText = Self.text
             enters(turn)
             try submit(turn)
@@ -6087,17 +6091,21 @@ final class DirectMidTurnFlowTests: XCTestCase {
         }
     }
 
-    /// Its box out of sight, another's prompt proves nothing either: the Mac says where to look.
+    /// Never in its box, or that box out of sight since, another's prompt
+    /// proves nothing either: the Mac says where to look.
     func testAMessageNothingConfirmsIsSaidMaybeUnsent() throws {
-        try withClaudeAtWork { turn in
-            turn.pty.promptPatience = 0.5
-            try turn.printer.answer(paste: WorkingClaude.screen(Self.text), enter: "\u{1B}[2J")
-            turn.cloud.directText = Self.text
-            enters(turn)
-            try submit(turn)
-            poll(turn, until: "unconfirmed") { turn.cloud.outcomes == ["uncertain"] }
-            XCTAssertEqual(turn.cloud.reasons, [nil])
-            XCTAssertEqual(turn.shell.toast?.message, "The message from your iPhone may be unsent: check the prompt of “\(turn.task.title)”")
+        for (box, isMidTurn) in [(Self.text, true), ("", false)] {
+            try withClaudeAtWork { turn in
+                if !isMidTurn { try rest(turn) }
+                (turn.pty.enterPatience, turn.pty.promptPatience) = (0.02, 0.5)
+                try turn.printer.answer(paste: WorkingClaude.screen(box), enter: isMidTurn ? "\u{1B}[2J" : nil)
+                turn.cloud.directText = Self.text
+                enters(turn)
+                try submit(turn)
+                poll(turn, until: "unconfirmed") { turn.cloud.outcomes == ["uncertain"] }
+                XCTAssertEqual(turn.cloud.reasons, [nil])
+                XCTAssertEqual(turn.shell.toast?.message, "The message from your iPhone may be unsent: check the prompt of “\(turn.task.title)”")
+            }
         }
     }
 

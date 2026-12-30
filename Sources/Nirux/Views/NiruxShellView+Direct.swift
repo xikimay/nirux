@@ -442,7 +442,7 @@ extension NiruxShellView {
         defer {
             if task.cloudJournal?.line.key == share.line, task.cloudJournal?.line.runner?.toGive.first == answer,
                let line = task.cloudJournal?.line {
-                share.question = nil
+                if share.question == answer.stop { share.question = nil }
                 let event: NiruxCloud.Runner.Event = delivered ? .gives(seq: answer.seq) : .waits(at: [])
                 task.cloudJournal?.line = line.after(.agent(event))
             }
@@ -786,6 +786,7 @@ extension NiruxShellView {
         let pastedAt = Date().timeIntervalSince1970
         var limit = limit
         var unanswered = 0
+        var wasShown = false
         while true {
             // What the agent wrote and its hooks are read first, and nothing runs between a look and its Enter.
             let isWhole = pty.readWritten()
@@ -795,11 +796,12 @@ extension NiruxShellView {
             if let enteredAt {
                 // Words typed since went with it.
                 guard pty.lastTextInputAt <= typedAt || pty.lastTextInputAt > enteredAt else { return nil }
-                if isWhole == true, pty.tookPrompt(text, enteredAt: enteredAt, by: front) { return enteredAt }
+                if isWhole == true, pty.tookPrompt(text, wasShown: wasShown, enteredAt: enteredAt, by: front) { return enteredAt }
             }
             let now = Date().timeIntervalSince1970
             guard now < limit, unanswered < PtySession.readWrittenTries, !pty.hasExited else { return nil }
             let isShown = pty.promptShows(text, of: front)
+            wasShown = wasShown || isShown
             let isLate = isClaudeAtRest && now - (enteredAt ?? pastedAt) >= pty.enterPatience
             if enteredAt == nil || isShown && isLate {
                 let snapshot = readsProcesses()

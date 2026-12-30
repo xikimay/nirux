@@ -97,6 +97,9 @@ extension NiruxCloud {
             /// and a quit while a choice is on its way says it was not
             /// delivered.
             case gives(seq: Int)
+            /// The agent never took the answer numbered `seq`, typed at its
+            /// prompt: its wait closes undelivered, the agent still at that stop.
+            case misses(seq: Int)
             /// Nirux can never type the answer numbered `seq`: the next one
             /// to its wait may be given. The journal says nothing until the
             /// wait closes (not delivered). Words a restart owes were given
@@ -224,12 +227,12 @@ extension NiruxCloud {
                     stop.permission.map { .permissionRequested(wait: stop.name, tool: $0.tool, summary: $0.summary) }
                         ?? .waitOpened(stop.name)
                 })
-            case .gives(let seq):
+            case .gives(let seq), .misses(let seq):
                 next.owed = owed.filter { $0.seq != seq }
                 guard let wait = open.first(where: { $0.answers.contains { $0.seq == seq } }) else { return (next, []) }
                 next.open.removeAll { $0.name == wait.name }
                 next.closed.insert(wait.name)
-                return (next, [.waitClosed(wait.name, by: seq)])
+                return (next, [.waitClosed(wait.name, by: event == .gives(seq: seq) ? seq : nil)])
             case .skips(let seq):
                 next.open = open.map { wait in
                     var wait = wait
