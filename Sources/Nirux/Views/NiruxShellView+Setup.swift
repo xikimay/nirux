@@ -12,7 +12,7 @@ extension NiruxShellView {
         let isChosen = defaults.agent != nil || usual != defaults.taskAgent
         let snapshot = ProcessSnapshot()
         let agents = sideEffects.installedAgents(sideEffects.homeDirectory()).found
-            + workspaces.flatMap(\.columns).compactMap { $0.runningOrDeferredAgent(snapshot: snapshot) }
+            + workspaces.flatMap(\.columns).compactMap { $0.runningOrDeferredAgent(snapshot: snapshot) }.filter(\.isLaunchable)
         guard let agent = isChosen || agents.contains(usual) ? usual : agents.first else { return showOnboardingChecklist() }
         setUpNirux(with: agent, inSpace: activeProfileID)
     }
@@ -23,7 +23,9 @@ extension NiruxShellView {
     func setUpNirux(with agent: CodingAgent, inSpace spaceID: String, folder: String? = nil) {
         let setUp = TaskSuggestion.setUpNirux
         let snapshot = ProcessSnapshot()
-        for session in workspaces where !session.isClosing && session.profileID == spaceID && session.title == setUp.title {
+        // Not one a link named so: read_setup refuses it.
+        for session in workspaces where !session.isClosing && !session.startedOutsideNirux
+            && session.profileID == spaceID && session.title == setUp.title {
             guard let index = session.columns.firstIndex(where: {
                 !$0.isClosing && ($0.runningOrDeferredAgent(snapshot: snapshot) ?? $0.startingAgent) != nil
             }) else { continue }

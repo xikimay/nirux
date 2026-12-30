@@ -1447,6 +1447,10 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             let repository = SpaceAnchor(kind: .gitRepository(commonDir: harness.repo + "/.git"), name: "repo", isDefault: true)
             let space = shell.workspaceStore.createProfile(named: "Tools", anchors: [repository], select: true).id
             shell.sideEffects.installedAgents = { _ in AgentCLIAvailability() }
+            shell.addWorkspace(title: "Set Up Nirux", profileID: space, startedOutsideNirux: true)
+            let linked = try XCTUnwrap(shell.activeWorkspace), column = try XCTUnwrap(linked.columns.first)
+            column.launch("exec -a gemini /bin/cat", agent: .gemini)
+            harness.waitUntil("an agent Nirux doesn't start") { column.runningOrDeferredAgent(snapshot: ProcessSnapshot()) == .gemini }
             harness.runPaletteCommand("Set Up Nirux")
             XCTAssertEqual(shell.onboardingState, .pending)
             XCTAssertEqual(harness.agentLaunches, [], "no agent to start")
@@ -1454,6 +1458,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             shell.sideEffects.installedAgents = { _ in AgentCLIAvailability(codexPath: "/bin/codex", agyPath: "/bin/agy") }
             harness.runPaletteCommand("Set Up Nirux")
             let session = try XCTUnwrap(shell.activeWorkspace)
+            XCTAssertNotIdentical(session, linked, "a link opened that one")
             XCTAssertEqual([session.title, session.profileID], ["Set Up Nirux", space])
             XCTAssertEqual(session.cwd.comparablePath, harness.repo.comparablePath)
             let launch = try XCTUnwrap(harness.agentLaunches.last)
