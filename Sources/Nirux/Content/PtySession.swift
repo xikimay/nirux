@@ -1028,8 +1028,11 @@ final class PtySession: @unchecked Sendable {
     /// that opened before the paste has said so by then. A test shortens it.
     var midTurnPause: TimeInterval = 0.15
     /// How long a phone's message, granted, may wait for the prompt to take it,
-    /// and its Enter for the prompt to show it.
+    /// its Enter for the prompt to show it, and Nirux for the agent to take that Enter.
     var promptPatience: TimeInterval = 5
+    /// How long Claude at rest may leave a text unshown, or an Enter unanswered,
+    /// before the next Enter.
+    var enterPatience: TimeInterval = 1
     /// The same for Codex, the server's check included: a dialog that opens
     /// behind its prompt shows 1 s after the last key, and Enter approves it.
     var codexPatience: TimeInterval = 0.8
@@ -1138,13 +1141,26 @@ final class PtySession: @unchecked Sendable {
         return state.machine.readEnters.contains(time)
     }
 
-    /// Whether what was pasted at `time` is still at the prompt of `process`.
-    func keepsPaste(since time: TimeInterval, of process: ProcessInstance, snapshot: ProcessSnapshot) -> Bool {
-        snapshot.contains(process) && !submitted(since: time)
+    /// Whether `front` took `text`, sent with the Enter of `time`: it started a
+    /// turn, or Claude's hook told of a prompt, at work too. That one may be
+    /// another's while `text` stays in the box.
+    func tookPrompt(_ text: String, enteredAt time: TimeInterval, by front: ForegroundProcess) -> Bool {
+        guard front.interactiveAgent == .claude else { return startedTurn(since: time, by: front.instance) }
+        return (agentLastPromptAt ?? 0) > time && !promptShows(text, of: front)
     }
 
-    /// Whether a prompt may have left with an Enter after `time`.
-    func submitted(since time: TimeInterval) -> Bool { state.machine.lastSubmitAt > time }
+    /// Whether `text`, pasted at `time`, is still at the prompt of `front`: no
+    /// Enter since, or Claude's box shows it all the same.
+    func keepsPaste(_ text: String, since time: TimeInterval, of front: ForegroundProcess, snapshot: ProcessSnapshot) -> Bool {
+        snapshot.contains(front.instance)
+            && (lastEnter(since: time) == nil || front.interactiveAgent == .claude && promptShows(text, of: front))
+    }
+
+    /// The last Enter after `time` a prompt may have left with.
+    func lastEnter(since time: TimeInterval) -> TimeInterval? {
+        let last = state.machine.lastSubmitAt
+        return last > time ? last : nil
+    }
 
     /// Codex read the prompt sent with the Enter of `time`.
     func noteCodexRead(enteredAt time: TimeInterval) { state.machine.noteCodexRead(enteredAt: time) }
@@ -1170,9 +1186,10 @@ final class PtySession: @unchecked Sendable {
     }
 
     /// Whether `process`, the column's `codex` or `agy`, started a turn
-    /// after `time` (what it said through OSC 7501).
+    /// after `time` (what it said through OSC 7501), or with the Enter of
+    /// `time`, which dates `agy`'s.
     func startedTurn(since time: TimeInterval, by process: ProcessInstance) -> Bool {
-        if let turn = state.machine.agyTurn, turn.process == process, turn.startedAt > time { return true }
+        if let turn = state.machine.agyTurn, turn.process == process, turn.startedAt >= time { return true }
         guard let worked = state.machine.codexWorked, worked.at > time else { return false }
         return worked.process.map { $0 == process } ?? (process.startedAt <= worked.at)
     }

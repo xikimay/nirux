@@ -437,7 +437,7 @@ extension NiruxShellView {
     func syncLead(_ task: WorkspaceState, journal: CloudJournal, client: NiruxCloudClient, snapshot: ProcessSnapshot, now: Date) {
         guard let share = cloudJournalCenter.leads.active[task.profileID],
               case .foreground(let column, let pty, let front)? = cloudAgent(in: task, snapshot: snapshot),
-              front.instance == share.destination.process else { return }
+              front.instance == share.destination.process, !cloudJournalCenter.pasting.contains(journal.line.key) else { return }
         var line = journal.line
         if journal.agent == .agy {
             line = agyLeadLine(journal, share: share, pty: pty)

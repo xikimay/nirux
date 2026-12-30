@@ -551,13 +551,14 @@ extension NiruxShellView {
             return
         }
         let since = Date().timeIntervalSince1970
+        let turnBefore = prompt.isMidTurn ? prompt.pty.agentLastTurnEndedAt : nil
         let rollout = prompt.rollout.flatMap { Self.codexPromptReader(of: words, in: $0) }
         let result = await handMessage(words, to: prompt, in: task, journal: journal, proof: proof)
         box.receipt = .init(id, result.state, result.reason)
         if result.state == .delivered {
             box.watch = .init(
-                id: id, process: prompt.foreground.instance, since: prompt.isMidTurn ? prompt.pty.lastInputAt : since,
-                turnBefore: prompt.isMidTurn ? prompt.pty.agentLastTurnEndedAt : nil, rollout: rollout, until: since + CodexQueue.timeout
+                id: id, process: prompt.foreground.instance, since: result.enteredAt ?? since,
+                turnBefore: turnBefore, rollout: rollout, until: since + CodexQueue.timeout
             )
         }
     }
@@ -639,7 +640,12 @@ extension NiruxShellView {
         return reader
     }
 
-    private typealias DirectOutcome = (state: NiruxCloud.DirectReceipt.State, reason: NiruxCloud.DirectReason?)
+    private struct DirectOutcome {
+        let state: NiruxCloud.DirectReceipt.State
+        var reason: NiruxCloud.DirectReason?
+        /// When the Enter the agent took went in, if Nirux typed it.
+        var enteredAt: TimeInterval?
+    }
 
     private func handMessage(
         _ words: String, to prompt: DirectPrompt, in task: WorkspaceState, journal: CloudJournal, proof: LeadProof?
@@ -649,7 +655,7 @@ extension NiruxShellView {
         let agent = prompt.foreground.interactiveAgent
         let line = journal.line.key
         let share = task.isLead ? leadShare(task, journal: journal) : nil
-        guard (!task.isLead && journal.leadGeneration == nil) || (proof != nil && share != nil) else { return (.refused, nil) }
+        guard (!task.isLead && journal.leadGeneration == nil) || (proof != nil && share != nil) else { return .init(state: .refused) }
         cloudJournalCenter.pasting.insert(line)
         defer { cloudJournalCenter.pasting.remove(line) }
         let recheck: @MainActor @Sendable () async -> Bool = { [self] in
@@ -688,18 +694,18 @@ extension NiruxShellView {
                     switch $0 {
                     case .queued:
                         noteCodexInput()
-                        done.resume(returning: (.delivered, nil))
-                    case .refused: done.resume(returning: (.refused, nil))
-                    case .unconfirmed: done.resume(returning: (.uncertain, nil))
+                        done.resume(returning: .init(state: .delivered))
+                    case .refused: done.resume(returning: .init(state: .refused))
+                    case .unconfirmed: done.resume(returning: .init(state: .uncertain))
                     }
                 }
-                if !sent { done.resume(returning: (.refused, nil)) }
+                if !sent { done.resume(returning: .init(state: .refused)) }
             }
         case .claude?, .codex?, .agy?:
             let result = await typeMessage(words, to: prompt, in: task, journal: journal, cancelled: share?.cancelled, recheck: recheck)
             if result.state == .delivered, agent == .codex { noteCodexInput() }
             return result
-        default: return (.refused, nil)
+        default: return .init(state: .refused)
         }
     }
 
@@ -710,7 +716,7 @@ extension NiruxShellView {
     ) async -> DirectOutcome {
         let agent = prompt.foreground.interactiveAgent
         guard let text = TypedPromptSanitizer.sanitize(words),
-              let paste = TypedPromptSanitizer.bracketedPaste(for: text, to: agent) else { return (.refused, nil) }
+              let paste = TypedPromptSanitizer.bracketedPaste(for: text, to: agent) else { return .init(state: .refused) }
         let now = Date().timeIntervalSince1970
         let pty = prompt.pty
         let process = prompt.foreground.instance
@@ -729,47 +735,79 @@ extension NiruxShellView {
                 sideEffects.pasteCloudAnswer(pty, paste, process) { done.resume(returning: ($0, $1)) }
             }
         }
-        guard result.written > 0 else { return (.refused, result.outcome == .agentLeft ? .agentGone : nil) }
+        guard result.written > 0 else { return .init(state: .refused, reason: result.outcome == .agentLeft ? .agentGone : nil) }
         let isWhole = result.outcome == .pasted && result.written == paste.utf8.count
         func leftUnsent() -> DirectOutcome {
-            guard result.outcome != .agentLeft, !task.isClosing, pty.keepsPaste(since: typedAt, of: process, snapshot: readsProcesses())
-            else { return (.uncertain, nil) }
+            guard result.outcome != .agentLeft, !task.isClosing,
+                  pty.keepsPaste(text, since: typedAt, of: prompt.foreground, snapshot: readsProcesses())
+            else { return .init(state: .uncertain) }
             showToast("\(isWhole ? "The message" : "Part of the message") from your iPhone stayed in the prompt of “\(task.title)”, unsent")
             // Only Claude's prompt can be read.
-            return (.uncertain, isWhole && agent == .claude && pty.promptShows(text, of: prompt.foreground) ? .returned : nil)
+            return .init(state: .uncertain, reason: isWhole && agent == .claude && pty.promptShows(text, of: prompt.foreground) ? .returned : nil)
         }
         guard isWhole else { return leftUnsent() }
         let limit = agent == .codex ? typedAt + pty.codexPatience : Date().timeIntervalSince1970 + pty.promptPatience
         async let access = recheck()
         if readsFirst { try? await Task.sleep(for: .seconds(pty.midTurnPause)) }
-        let isAllowed = await access
-        var unanswered = 0
-        // What the agent wrote and its hooks are read first, and nothing runs between a look and its Enter.
-        while isAllowed, !readsFirst || Date().timeIntervalSince1970 < limit {
-            let isWhole = readsFirst ? pty.readWritten() : true
-            unanswered = isWhole == nil ? unanswered + 1 : 0
-            let isRead = hooksReadBeforeTyping() && isWhole == true
-            let snapshot = readsProcesses()
-            guard isRead || readsFirst, unanswered < PtySession.readWrittenTries, directAllowed(task, journal: journal),
-                  (task.isLead ? task.leadTerminal : taskWorker(task, snapshot: snapshot)) === prompt.column,
-                  case .foreground(_, let current, let front)? = cloudAgent(in: task, snapshot: snapshot),
-                  current === pty, front == prompt.foreground, let binding = task.cloudJournal?.conversation,
-                  binding.worker == prompt.column.agentUUID, conversation(of: prompt.column, foreground: front) == binding.session,
-                  !task.isClosing, pty.agentVisibleDialog(foreground: front) == nil,
-                  prompt.isMidTurn ? pty.agentLastTurnEndedAt == turn && pty.saidChanges == saidChanges
-                      && pty.worksAtPrompt(front, runningSince: now, snapshot: snapshot)
-                      : agent != .claude ? pty.saidChanges == saidChanges && !pty.saysItsTurnRuns(front)
-                      : turn == 0 ? pty.agentLastTurnEndedAt == 0 : pty.acceptsCloudAnswer(to: turn, foreground: front, clicked: true),
-                  !sideEffects.sharesTerminalInput(snapshot, process), !PtySession.sessionRecord(of: process).showsWait(of: process),
-                  pty.lastDraftInputAt <= typedAt, pty.mayPressEnter(after: typedAt, for: process, snapshot: snapshot) else { break }
-            if isRead, !readsFirst || pty.promptShows(text, of: front) {
-                guard pty.submitPastedPrompt(keepingInFront: process) else { break }
-                missionWaits.noteTyped(into: prompt.column, at: now)
-                return (.delivered, nil)
+        guard await access, let enteredAt = await submitPaste(
+            of: text, typedAt: typedAt, to: prompt.foreground, in: pty, isMidTurn: prompt.isMidTurn, until: limit, while: { snapshot in
+                guard directAllowed(task, journal: journal),
+                      (task.isLead ? task.leadTerminal : taskWorker(task, snapshot: snapshot)) === prompt.column,
+                      case .foreground(_, let current, let front)? = cloudAgent(in: task, snapshot: snapshot),
+                      current === pty, front == prompt.foreground, let binding = task.cloudJournal?.conversation,
+                      binding.worker == prompt.column.agentUUID, conversation(of: prompt.column, foreground: front) == binding.session,
+                      !task.isClosing, pty.agentVisibleDialog(foreground: front) == nil,
+                      !sideEffects.sharesTerminalInput(snapshot, process) else { return false }
+                if prompt.isMidTurn {
+                    return pty.agentLastTurnEndedAt == turn && pty.saidChanges == saidChanges
+                        && pty.worksAtPrompt(front, runningSince: now, snapshot: snapshot)
+                }
+                if agent != .claude { return pty.saidChanges == saidChanges && !pty.saysItsTurnRuns(front) }
+                return turn == 0 ? pty.agentLastTurnEndedAt == 0 : pty.acceptsCloudAnswer(to: turn, foreground: front, clicked: true)
             }
-            try? await Task.sleep(for: .milliseconds(20))
+        ) else { return leftUnsent() }
+        missionWaits.noteTyped(into: prompt.column, at: now)
+        return .init(state: .delivered, enteredAt: enteredAt)
+    }
+
+    /// Sends `text`, pasted at `typedAt`, while `isOpen` and nothing changed at
+    /// the prompt: when its Enter went in, once the agent took it, else nil.
+    /// Claude drops an Enter that comes while it reads a picture of the paste:
+    /// it goes once the box shows `text`, and at rest again while it still does.
+    /// A box Nirux can't read gets one at rest, after `enterPatience`.
+    func submitPaste(
+        of text: String, typedAt: TimeInterval, to front: ForegroundProcess, in pty: PtySession, isMidTurn: Bool,
+        until limit: TimeInterval, while isOpen: (ProcessSnapshot) -> Bool
+    ) async -> TimeInterval? {
+        let process = front.instance
+        let isClaudeAtRest = front.interactiveAgent == .claude && !isMidTurn
+        let pastedAt = Date().timeIntervalSince1970
+        var limit = limit
+        var unanswered = 0
+        while true {
+            // What the agent wrote and its hooks are read first, and nothing runs between a look and its Enter.
+            let isWhole = pty.readWritten()
+            unanswered = isWhole == nil ? unanswered + 1 : 0
+            let hasHooks = hooksReadBeforeTyping()
+            let enteredAt = pty.lastEnter(since: typedAt)
+            if let enteredAt, pty.tookPrompt(text, enteredAt: enteredAt, by: front) { return enteredAt }
+            let now = Date().timeIntervalSince1970
+            guard now < limit, unanswered < PtySession.readWrittenTries, !pty.hasExited else { return nil }
+            let isShown = pty.promptShows(text, of: front)
+            let isLate = isClaudeAtRest && now - (enteredAt ?? pastedAt) >= pty.enterPatience
+            if enteredAt == nil || isShown && isLate {
+                let snapshot = readsProcesses()
+                guard isOpen(snapshot), !PtySession.sessionRecord(of: process).showsWait(of: process), pty.lastDraftInputAt <= enteredAt ?? typedAt,
+                      pty.mayPressEnter(after: enteredAt ?? typedAt, for: process, snapshot: snapshot) else { return nil }
+                if hasHooks, isWhole == true, isShown || isLate {
+                    guard pty.submitPastedPrompt(keepingInFront: process) else { return nil }
+                    // At work, Codex says nothing of a message until it reads it (`directActivity`).
+                    if isMidTurn, front.interactiveAgent == .codex { return pty.lastInputAt }
+                    if enteredAt == nil { limit = now + pty.promptPatience }
+                }
+            }
+            try? await Task.sleep(for: hasHooks ? .milliseconds(20) : DirectObstacle.hooks.nextLook)
         }
-        return leftUnsent()
     }
 
     /// `watch` while its message may still be read: its time runs once the

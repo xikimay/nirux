@@ -348,7 +348,7 @@ extension NiruxShellView {
             return waiting("Waiting to confirm \(name)’s turn")
         }
         guard let answer = answers.first(where: { $0.stop == Self.cloudTurnStop(endedAt) }) else { return nil }
-        guard cloudPaste(for: answer, on: journal.line.key) != nil else { return nil }
+        guard cloudWords(for: answer, on: journal.line.key) != nil else { return nil }
         let again = journal.pendingPaste == answer.seq
         if cloudJournalCenter.pasting.contains(journal.line.key) {
             return SidebarCloudLine(mark: .needsYou, place: CloudSettingsPane.name(journal.server), headline: "Pasting answer from Nirux Cloud")
@@ -1044,14 +1044,15 @@ extension NiruxShellView {
         }
     }
 
-    private func cloudPaste(for answer: NiruxCloud.Runner.Answer, on key: UUID) -> String? {
-        CloudReplyPictures.prompt(answer, pictures: cloudJournalCenter.pictures[key]).flatMap { TypedPromptSanitizer.bracketedPaste(for: $0) }
+    private func cloudWords(for answer: NiruxCloud.Runner.Answer, on key: UUID) -> String? {
+        CloudReplyPictures.prompt(answer, pictures: cloudJournalCenter.pictures[key]).flatMap(TypedPromptSanitizer.sanitize)
     }
 
     private func giveCloudAnswer(in workspace: WorkspaceState, pty: PtySession, foreground: ForegroundProcess, heartbeat: ProcessSnapshot, clicked: CloudAnswerLink? = nil) {
         guard foreground.interactiveAgent == .claude, let held = workspace.cloudJournal, let owner = held.questionOwner, let end = owner.turnEndedAt,
               let answer = held.line.runner?.toGive.first(where: { $0.stop == Self.cloudTurnStop(end) }),
-              let paste = cloudPaste(for: answer, on: held.line.key), !cloudJournalCenter.pasting.contains(held.line.key), !pty.isPasting,
+              let words = cloudWords(for: answer, on: held.line.key), let paste = TypedPromptSanitizer.bracketedPaste(for: words),
+              !cloudJournalCenter.pasting.contains(held.line.key), !pty.isPasting,
               (held.pendingPaste == answer.seq) == (clicked?.again == true),
               clicked == nil || clicked?.sequence == answer.seq else { return }
         func canPaste(_ reading: ProcessSnapshot, clicked: Bool) -> Bool {
@@ -1073,7 +1074,7 @@ extension NiruxShellView {
         }
         // A hook, foreground change or new terminal reader can arrive during the save.
         guard AgentHookCenter.shared.drain(), canPaste(readsProcesses(), clicked: clicked != nil),
-              cloudPaste(for: answer, on: held.line.key) == paste else {
+              cloudWords(for: answer, on: held.line.key) == words else {
             workspace.cloudJournal?.pendingPaste = held.pendingPaste
             saveState()
             return
@@ -1082,33 +1083,34 @@ extension NiruxShellView {
         cloudJournalCenter.pasting.insert(key)
         let pastedOnOffer = pty.showsClaudeOffer(of: foreground)
         sideEffects.pasteCloudAnswer(pty, paste, owner.process) { [self] result, typedAt in
-            let hooksReady = clicked == nil && AgentHookCenter.shared.drain()
-            cloudJournalCenter.pasting.remove(key)
-            guard var journal = cloudJournal(key), journal.pendingPaste == answer.seq else { return }
             let isWhole = result.outcome == .pasted && result.written == paste.utf8.count
-            var isSent = false
-            if isWhole && !pastedOnOffer {
-                journal.pendingPaste = nil
-                journal.line = journal.line.after(.agent(.gives(seq: answer.seq)))
-                if hooksReady, !workspace.isClosing {
-                    let reading = readsProcesses()
-                    if canPaste(reading, clicked: true), pty.lastDraftInputAt <= typedAt,
-                       pty.mayPressEnter(after: typedAt, for: foreground.instance, snapshot: reading) {
-                        isSent = pty.submitPastedPrompt(keepingInFront: owner.process)
-                    }
+            @MainActor func settle(isSent: Bool) {
+                cloudJournalCenter.pasting.remove(key)
+                guard var journal = cloudJournal(key), journal.pendingPaste == answer.seq else { return }
+                if isWhole && !pastedOnOffer {
+                    journal.pendingPaste = nil
+                    // Pasted by a click, it is the user's to send.
+                    journal.line = journal.line.after(.agent(isSent || clicked != nil ? .gives(seq: answer.seq) : .waits(at: [])))
+                } else if isWhole || result.written == 0 { journal.pendingPaste = held.pendingPaste }
+                if isWhole && pastedOnOffer {
+                    showToast("Claude’s offer in “\(workspace.title)” may have taken the answer from Nirux Cloud: answer the offer, then paste it again if the prompt is empty")
+                } else if isWhole && !isSent && pty.showsClaudeOffer(of: foreground) {
+                    showToast("The answer from Nirux Cloud is in the prompt of “\(workspace.title)”, unsent: answer Claude’s offer there, then press Enter")
+                } else if isWhole, clicked == nil, !isSent, !workspace.isClosing,
+                          pty.keepsPaste(words, since: typedAt, of: foreground, snapshot: readsProcesses()) {
+                    showToast("The answer from Nirux Cloud is in the prompt of “\(workspace.title)”, unsent: send it from there")
                 }
-            } else if isWhole || result.written == 0 { journal.pendingPaste = held.pendingPaste }
-            if isWhole && pastedOnOffer {
-                showToast("Claude’s offer in “\(workspace.title)” may have taken the answer from Nirux Cloud: answer the offer, then paste it again if the prompt is empty")
-            } else if isWhole && pty.showsClaudeOffer(of: foreground) {
-                showToast("The answer from Nirux Cloud is in the prompt of “\(workspace.title)”, unsent: answer Claude’s offer there, then press Enter")
-            } else if isWhole, clicked == nil, !isSent, !workspace.isClosing,
-                      pty.keepsPaste(since: typedAt, of: owner.process, snapshot: readsProcesses()) {
-                showToast("The answer from Nirux Cloud is in the prompt of “\(workspace.title)”, unsent: send it from there")
+                updateCloudJournal(journal)
+                saveState()
+                followCloudJournalsAway(soon: true)
             }
-            updateCloudJournal(journal)
-            saveState()
-            followCloudJournalsAway(soon: true)
+            guard clicked == nil, isWhole else { return settle(isSent: false) }
+            Task {
+                settle(isSent: await submitPaste(
+                    of: words, typedAt: typedAt, to: foreground, in: pty, isMidTurn: false,
+                    until: Date().timeIntervalSince1970 + pty.promptPatience, while: { !workspace.isClosing && canPaste($0, clicked: true) }
+                ) != nil)
+            }
         }
     }
 
