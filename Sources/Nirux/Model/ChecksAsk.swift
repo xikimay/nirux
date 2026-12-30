@@ -27,6 +27,24 @@ struct ChecksAsk: Codable, Equatable, Sendable {
     /// Without a check by then, the repository may run none.
     static let emptyLimit: TimeInterval = 5 * 60
 
+    /// What GitHub says of what an agent waits for.
+    enum Read: Equatable, Sendable {
+        case pullRequest(PRInfo)
+        case run(RunRead)
+
+        /// Runs gh: off the main thread.
+        init?(at url: String, gh: GitHub.CLI.Runner = GitHub.CLI.installed) {
+            if let run = CIFailure.run(checkURL: url) {
+                guard let read = RunRead.read(run, gh: gh) else { return nil }
+                self = .run(read)
+            } else {
+                guard CIFailure.pullRequest(url: url) != nil,
+                      let info = PRDetect.candidate(at: url, gh: gh).flatMap({ PRDetect.pullRequestInfo(from: $0) }) else { return nil }
+                self = .pullRequest(info)
+            }
+        }
+    }
+
     /// What an agent waits for, as its row and list_tasks name it.
     enum Awaited: Hashable, Comparable, Sendable {
         case checks(pullRequest: Int)
@@ -55,6 +73,13 @@ struct ChecksAsk: Codable, Equatable, Sendable {
     static func mayRunAgain(_ pullRequest: PRInfo) -> Bool {
         let standings = Set((pullRequest.checks + pullRequest.hiddenChecks).map(CIStatusTool.standing))
         return standings.contains(.cancelled) && !standings.contains(.failed) && pullRequest.mergeable != "CONFLICTING"
+    }
+
+    func line(_ read: Read, readAt: TimeInterval) -> String? {
+        switch read {
+        case .pullRequest(let pullRequest): line(pullRequest, readAt: readAt)
+        case .run(let run): line(run, readAt: readAt)
+        }
     }
 
     /// What a read of its pull request started at `readAt` has to tell it;

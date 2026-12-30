@@ -113,8 +113,8 @@ enum CIStatusTool {
                 no step (no runner took it). Your branch's pull request unless you name another of this repository, or \
                 any GitHub Actions run with run: a nightly, a workflow you started. \
                 Don't wait for CI awake (gh pr checks --watch, gh run watch, a sleep loop, this tool again and again): with \
-                wait, Nirux takes the wait over and the call answers at once. End your turn then, and one line comes to your \
-                prompt when the checks or the run end, passed or failed.
+                wait, the call answers at once: Nirux takes the wait over, or says why it can't. Taken over, end your turn, and one \
+                line comes to your prompt when the checks or the run end, passed or failed.
                 """,
             "inputSchema": [
                 "type": "object",
@@ -130,7 +130,7 @@ enum CIStatusTool {
                     ],
                     "wait": [
                         "type": "integer", "minimum": 0, "maximum": maxWait,
-                        "description": "Above 0, Nirux tells you when the pending checks or the run end. Where it can't, the call itself waits, "
+                        "description": "Above 0, Nirux tells you when the pending checks or the run end. Outside Nirux's terminals, the call itself waits, "
                             + "at most this many seconds (\(maxWait) at most). Default 0: read once."
                     ]
                 ],
@@ -182,11 +182,7 @@ enum CIStatusTool {
             isAwaited(pullRequest, settling: elapsed < settleTime, gap: gap)
         } handOver: { pullRequest in
             let head = if case .pushed(let pushed)? = gap(pullRequest) { pushed } else { pullRequest.headRefOid }
-            guard let head else { return nil }
-            return tellApp([
-                "url": pullRequest.url, "head": head, "shownHead": pullRequest.headRefOid,
-                "branch": first.isCheckouts ? checkout?.branchName : nil
-            ], context: context)
+            return tellApp(["url": pullRequest.url, "head": head, "shownHead": pullRequest.headRefOid], context: context)
         } readAgain: { pullRequest in
             view(pullRequest.number, checkout: checkout, in: folder, gh: effects.gh).map(\.pullRequest)
         }
@@ -211,8 +207,8 @@ enum CIStatusTool {
     struct Waited<Read> {
         /// The last read GitHub answered.
         var last: Read
-        /// What Nirux says of the wait it took over.
-        var taken: String?
+        /// What Nirux says of the wait: that it took it over, or why not.
+        var said: String?
         /// Seconds the call itself waited; nil when it wasn't asked to.
         var seconds: Int?
         /// The reads after `last` that failed: its age in seconds, and why.
@@ -221,16 +217,16 @@ enum CIStatusTool {
         var readsEnd: TimeInterval
     }
 
-    /// Hands a wait that `goesOn` over to Nirux; where it can't, reads again
-    /// until it no longer does, for `seconds` at most.
+    /// Hands a wait that `goesOn` over to Nirux; for an agent outside it,
+    /// reads again until it no longer does, for `seconds` at most.
     private static func wait<Read>(
         _ seconds: Int, for first: Read, since start: TimeInterval, effects: Effects,
         while goesOn: (Read, _ elapsed: TimeInterval) -> Bool, handOver: (Read) -> String?, readAgain: (Read) -> Result<Read, Refusal>
     ) -> Waited<Read> {
         var elapsed: TimeInterval { effects.now() - start }
-        let taken = seconds > 0 && goesOn(first, 0) ? handOver(first) : nil
+        let said = seconds > 0 && goesOn(first, 0) ? handOver(first) : nil
         var (last, readAt, failure) = (first, TimeInterval(0), String?.none)
-        while taken == nil, elapsed < TimeInterval(seconds), goesOn(last, elapsed) {
+        while said == nil, elapsed < TimeInterval(seconds), goesOn(last, elapsed) {
             effects.sleep(min(pollInterval, TimeInterval(seconds) - elapsed))
             switch readAgain(last) {
             case .success(let next): (last, readAt, failure) = (next, elapsed, nil)
@@ -238,7 +234,7 @@ enum CIStatusTool {
             }
         }
         return Waited(
-            last: last, taken: taken, seconds: seconds > 0 ? Int(elapsed.rounded()) : nil,
+            last: last, said: said, seconds: seconds > 0 ? Int(elapsed.rounded()) : nil,
             stale: failure.map { (age: Int((elapsed - readAt).rounded()), failure: $0) },
             readsEnd: min(effects.now() + readTime, start + callTime)
         )
@@ -304,12 +300,18 @@ enum CIStatusTool {
     }
 
     /// Hands the wait to the running Nirux (`noteChecksAsk`): what it
-    /// answers; nil when it can't tell this agent.
+    /// answers, or why it didn't take it; nil for an agent outside Nirux.
     private static func tellApp(_ arguments: [String: String?], context: NiruxMCPServer.Context) -> String? {
         guard context.isLead || context.isWorkspaceAgent,
-              case .answered(let response)? = NiruxMCPServer.send(name, arguments.compactMapValues { $0 }, context: context),
-              !response.isError else { return nil }
-        return response.text
+              let outcome = NiruxMCPServer.send(name, arguments.compactMapValues { $0 }, context: context) else { return nil }
+        let why: String
+        switch outcome {
+        case .answered(let response) where !response.isError: return response.text
+        case .answered(let response): why = response.text
+        case .notTaken: why = "It may be closed or busy: call ci_status with wait again in a moment."
+        case .stillWorking: why = "It was asked but hasn't answered: its line may still come."
+        }
+        return "Nirux hasn't taken the wait over. \(why) Don't wait awake: go on with other work, or end your turn and say what is pending."
     }
 
     /// A pull request, and whether it is the checkout's branch's.
@@ -553,7 +555,7 @@ enum CIStatusTool {
         going: Set<CIFailure.Run>, isPending: Bool, effects: Effects
     ) -> String {
         let standings = checks.map { (check: $0, standing: standing(of: $0)) }
-        var lines = [summary] + (waited.taken.map { [$0] } ?? [])
+        var lines = [summary] + (waited.said.map { [$0] } ?? [])
         if let stale = waited.stale {
             lines.append("Reading GitHub again failed (\(stale.failure)): this is what it said \(stale.age) s ago.")
         }
@@ -578,7 +580,7 @@ enum CIStatusTool {
             }
             if !names.isEmpty { lines.append(standing.title + ": " + names.joined(separator: ", ")) }
         }
-        if waited.taken == nil, isPending {
+        if waited.said == nil, isPending {
             lines.append(waited.seconds.map { "Still pending after \($0) s, and Nirux can't tell you when they end: call ci_status again with wait to keep waiting." }
                 ?? "Pass wait (seconds) to be told when they end.")
         }

@@ -119,7 +119,7 @@ extension NiruxShellView {
         checkMissionWaits(snapshot: snapshot, now: now)
         // Pull requests, the ones a merge wait follows among them, away too.
         refreshPullRequestsAway()
-        refreshAskedRuns(now: now)
+        refreshAsked(now: now)
         sweepMergeWaits(now: now)
         runTaskQueues(now: now)
         tellAskers(snapshot: snapshot)

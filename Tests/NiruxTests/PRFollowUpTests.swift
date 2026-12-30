@@ -1,3 +1,4 @@
+import os
 import XCTest
 @testable import Nirux
 
@@ -118,6 +119,31 @@ final class PRFollowUpTests: XCTestCase {
         let closed = try XCTUnwrap(PRDetect.pullRequestInfo(from: ["number": 52, "state": "CLOSED", "headRefOid": head]))
         XCTAssertEqual(ask().line(closed, readAt: now + 5),
                        "The pull request whose checks you waited for isn't open any more. PR #52 (closed) at aaaaaaa: no checks yet.")
+    }
+
+    /// A merge train's own pull request has no workspace, a run neither.
+    func testWhatNoWorkspaceReadsIsReadByItsURL() throws {
+        let calls = OSAllocatedUnfairLock(initialState: [[String]]())
+        func read(_ url: String, answering data: Data) -> ChecksAsk.Read? {
+            ChecksAsk.Read(at: url) { call in
+                calls.withLock { $0.append(call.arguments) }
+                return .success(GitHub.CLI.Output(status: 0, standardOutput: data, standardError: Data()))
+            }
+        }
+        let (train, run) = ("https://github.com/acme/widgets/pull/52", "https://github.com/acme/widgets/actions/runs/7")
+        let answer: [String: Any] = ["number": 52, "state": "OPEN", "url": train, "headRefOid": head,
+                                     "statusCheckRollup": [checkRun("test", conclusion: "SUCCESS")]]
+        let pullRequest = try XCTUnwrap(PRDetect.pullRequestInfo(from: answer))
+        XCTAssertEqual(read(train, answering: try JSONSerialization.data(withJSONObject: answer)), .pullRequest(pullRequest))
+        let view = RunRead.view("completed", conclusion: "success", [("test", "completed", "success", 3)])
+        XCTAssertEqual(read(run, answering: view), .run(try XCTUnwrap(RunRead(fromRunView: view))))
+        XCTAssertNil(read(train, answering: Data()))
+        XCTAssertEqual(calls.withLock { $0 }, [
+            ["pr", "view", train, "--json", CIStatusTool.fields], RunRead.arguments(id: 7, repository: "github.com/acme/widgets"),
+            ["pr", "view", train, "--json", CIStatusTool.fields]
+        ])
+        XCTAssertNil(read("https://github.com/acme/widgets", answering: view), "neither")
+        XCTAssertEqual(calls.withLock { $0.count }, 3)
     }
 
     func testAnAgentIsToldOnceItsRunEnded() throws {

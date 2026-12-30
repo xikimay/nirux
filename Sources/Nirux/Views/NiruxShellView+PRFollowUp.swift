@@ -26,14 +26,15 @@ final class PRFollowUpCenter {
     var settings: [String: FileBackedValue<Bool>] = [:]
     /// By workspace: the last decision logged.
     var logged: [String: String] = [:]
-    /// By url: what GitHub last said of the runs agents wait for.
-    var runs: [String: AskedRun] = [:]
+    /// By url: what GitHub last said of the runs agents wait for, and of the
+    /// pull requests no workspace is on.
+    var reads: [String: AskedRead] = [:]
 
-    struct AskedRun {
+    struct AskedRead {
         var triedAt: TimeInterval
         var isReading: Bool
         /// The last read GitHub answered, and when it started.
-        var last: (read: RunRead, at: TimeInterval)?
+        var last: (read: ChecksAsk.Read, at: TimeInterval)?
         /// When the first read it didn't answer since then started.
         var unansweredSince: TimeInterval?
     }
