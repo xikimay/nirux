@@ -32,7 +32,7 @@ Later, ask the agent in a Nirux terminal what isn't set up yet, or to set it up.
 | Turns off what agents may do alone, lowers a task budget, picks a stricter permission mode | The other way: each right, a higher budget, a looser mode |
 | | The Lead and team, setup scripts, environment variables, turning Nirux Cloud on, sign-ins |
 
-Each change shows for an hour on the agent's row, `Set up: Merge queue of widgets`, with **Undo**. Undo puts back what nobody changed since.
+Each change shows for an hour on the agent's row, `Set up: Merge queue of widgets`, with **Undo**. Undo puts back what nobody changed since. It goes when you close that task or quit Nirux; the change stays.
 
 Antigravity and Grok have no Nirux tools: they run `Nirux --agent-tool read_setup` and `Nirux --agent-tool change_setup` instead. Nirux tells Antigravity about the first through [its hook](agent-status.md#status-hooks), and that one gives the second.
 

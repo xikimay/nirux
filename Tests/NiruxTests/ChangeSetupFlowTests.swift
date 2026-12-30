@@ -140,6 +140,11 @@ final class ChangeSetupFlowTests: XCTestCase {
             let read = store.load().entries
             XCTAssertFalse(try change(["merge_queue": [String: Any]()], from: task, harness).isError)
             XCTAssertNotEqual(store.load().entries, read)
+            let filled = try Data(contentsOf: store.fileURL)
+            try Data("{".utf8).write(to: store.fileURL)
+            harness.shell.undoSetupChange(try XCTUnwrap(row(of: task.0, harness.shell)).id, workspaceID: task.0.id)
+            XCTAssertNotNil(row(of: task.0, harness.shell), "it stays until the file reads again")
+            try filled.write(to: store.fileURL)
             harness.shell.undoSetupChange(try XCTUnwrap(row(of: task.0, harness.shell)).id, workspaceID: task.0.id)
             XCTAssertEqual(store.load().entries, read)
 

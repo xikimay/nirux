@@ -38,7 +38,7 @@ extension NiruxShellView {
         }
     }
 
-    private static let undoNote = "The user sees it on your row, with Undo for an hour."
+    private static let undoNote = "The user sees it on your row, with Undo for an hour, while this workspace is open and Nirux runs."
 
     private func note(_ change: SetupChange, by caller: WorkspaceState) {
         setupChanges[caller.id, default: []].append(change)
@@ -258,6 +258,10 @@ extension NiruxShellView {
     private func undo(
         _ settings: [SetupSetting], before: SetupSetting.Values, after: SetupSetting.Values, inSpace spaceID: String
     ) -> SetupChange.Before? {
+        if settings.contains(where: \.place.isSpaces), let problem = SpaceDefaultsStore(spaceID: spaceID)?.load().problem {
+            showToast(problem, tone: .error)
+            return .settings(settings, before: before, after: after)
+        }
         let now = setupValues(ofSpace: spaceID)
         let changed = settings.filter { !$0.isSame(now, after) }
         let (saved, problem) = save(settings.filter { $0.isSame(now, after) }, from: before, inSpace: spaceID)
@@ -276,6 +280,10 @@ extension NiruxShellView {
             return false
         }
         let loaded = store.load()
+        guard loaded.isWritable, loaded.status != .unreadable else {
+            showToast(loaded.queueStartProblems.joined(separator: " "), tone: .error)
+            return false
+        }
         var entries = loaded.entries
         guard let index = entries.firstIndex(where: { [.legacy, slot].contains($0.slot) && $0.config == after }) else {
             showToast("The merge queue’s settings changed since: Space Settings › Board has them.")

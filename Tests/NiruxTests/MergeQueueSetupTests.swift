@@ -9,7 +9,7 @@ final class MergeQueueSetupTests: XCTestCase {
         var setup = MergeQueueSetup(repository: "acme/widgets", baseBranch: "main")
         setup.required = required
         setup.merged = merged.map { runs in
-            .init(runs: runs.sorted { $0.key < $1.key }.map { GitHub.Check(name: $0.key, workflowName: nil, result: $0.value, startedAt: nil, url: nil) }, statuses: statuses)
+            .init(runs: runs.sorted { $0.key < $1.key }.map { GitHub.Check(name: $0.key, workflowName: "Tests", result: $0.value, startedAt: nil, url: nil) }, statuses: statuses)
         }
         setup.workflows = workflows
         change(&setup)
@@ -97,6 +97,10 @@ final class MergeQueueSetupTests: XCTestCase {
         var narrowed = saved
         narrowed.requiredChecks = ["Tests / test"]
         XCTAssertEqual(try setup(required: ["test"]).fill(narrowed, checks: [], postMergeWorkflow: .unset), narrowed, "one workflow's test")
+        narrowed.requiredChecks = ["build / test"]
+        XCTAssertEqual(
+            try setup(required: ["test"]).fill(narrowed, checks: [], postMergeWorkflow: .unset).requiredChecks, ["build / test", "test"], "another check"
+        )
         XCTAssertTrue(setup().isReady(saved))
         let linear = setup { $0.mergeMethods = [.merge] }
         XCTAssertFalse(linear.isReady(saved), "GitHub refuses the method the user chose")
@@ -144,7 +148,7 @@ final class MergeQueueSetupTests: XCTestCase {
         XCTAssertEqual(setup.workflows, ["test.yml"])
         XCTAssertEqual(setup.seen, ["test"])
         XCTAssertEqual(setup.merged.first?.statuses, ["ci/legacy"])
-        XCTAssertFalse(setup.seesMergeRules, "GitHub keeps allow_merge_commit from this account")
+        XCTAssertEqual(setup.unread, [.merging], "GitHub keeps allow_merge_commit from this account")
         // No rulesets, no workflows: GitHub answers 404.
         let bare = try read(facts, base: "next", Self.answers.filter { $0.key.hasSuffix("branches/") || ["pr list", "graphql"].contains($0.key) })
         XCTAssertEqual(bare.baseBranch, "next")
@@ -159,11 +163,34 @@ final class MergeQueueSetupTests: XCTestCase {
         answers["repos/Acme/widgets/branches/"] = #"{"protection": {"enabled": true}}"#
         let hidden = try read(facts, answers)
         XCTAssertEqual(hidden.mergeMethods, [.merge, .squash])
-        XCTAssertFalse(hidden.seesMergeRules)
+        XCTAssertEqual(hidden.unread, [.merging])
         answers["branches/main/protection"] = #"{"required_linear_history": {"enabled": true}}"#
         let seen = try read(facts, answers)
         XCTAssertEqual(seen.mergeMethods, [.squash])
-        XCTAssertTrue(seen.seesMergeRules)
+        XCTAssertEqual(seen.unread, [])
+    }
+
+    func testWhatGitHubKeepsToItselfIsNotNone() throws {
+        let setup = setup(workflows: []) { $0.unread = [.rulesets, .workflows] }
+        let text = setup.text(try setup.fill(nil, checks: [], postMergeWorkflow: .unset))
+        XCTAssertFalse(text.contains("GitHub requires none") || text.contains("has no workflow"), text)
+        XCTAssertTrue(text.contains("can't read the rulesets, the workflows of main"), text)
+    }
+
+    /// A 403 is a refusal, except from a plan that has no rulesets.
+    func testARefusedReadIsTold() throws {
+        for (message, unread) in [("Resource not accessible by personal access token", Set([MergeQueueSetup.Unread.rulesets])),
+                                  ("Upgrade to GitHub Pro or make this repository public to enable this feature.", [])] {
+            let setup = try MergeQueueSetup.read(XCTUnwrap(GitHubRepository(ownerAndName: "Acme/widgets")), named: "Acme/widgets", baseBranch: nil) { call in
+                if call.arguments.last == "repos/Acme/widgets" {
+                    let facts = #"{"full_name": "Acme/widgets", "default_branch": "main", "allow_merge_commit": true}"#
+                    return .success(.init(status: 0, standardOutput: Data(facts.utf8), standardError: Data()))
+                }
+                guard call.arguments.contains(where: { $0.contains("/rules/") }) else { return Self.gh(Self.answers)(call) }
+                return .success(.init(status: 1, standardOutput: Data(#"{"message": "\#(message)", "status": "403"}"#.utf8), standardError: Data("gh: \(message) (HTTP 403)".utf8)))
+            }
+            XCTAssertEqual(setup.unread, unread, message)
+        }
     }
 
     func testARenamedRepositoryOrAMissingBranchIsRefused() {

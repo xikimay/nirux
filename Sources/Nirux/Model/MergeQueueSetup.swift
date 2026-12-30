@@ -17,14 +17,22 @@ struct MergeQueueSetup: Equatable, Sendable {
     let baseBranch: String
     /// gh's account can push there.
     var canMerge = true
-    /// Those of Nirux's queue the base takes, as far as gh's account sees.
+    /// Those of Nirux's queue the base takes.
     var mergeMethods = BoardConfig.MergeMethod.allCases
-    var seesMergeRules = true
     /// The checks the base's protection and rulesets ask for.
     var required: [String] = []
     var merged: [Merged] = []
     /// The base's.
     var workflows: [String] = []
+
+    /// What GitHub keeps from gh's account: not the same as none.
+    enum Unread: String {
+        case merging = "how pull requests may be merged"
+        case rulesets = "the rulesets"
+        case workflows = "the workflows"
+    }
+
+    var unread: Set<Unread> = []
 
     static let mergedRead = 10
 
@@ -41,11 +49,15 @@ struct MergeQueueSetup: Equatable, Sendable {
         func api<Shape>(_ path: String, as shape: Shape.Type) throws -> Shape {
             try json(["api", "--hostname", GitHub.host, "repos/\(spelling)" + path], as: shape)
         }
-        /// Nil where GitHub has nothing (404), or keeps it from this account or plan.
-        func optional<Shape>(_ path: String, as shape: Shape.Type) throws -> Shape? {
+        var unread = Set<Unread>()
+        /// Nil where GitHub has nothing (404, or a plan without rulesets), or keeps it from this account.
+        func optional<Shape>(_ path: String, _ part: Unread, as shape: Shape.Type) throws -> Shape? {
             do {
                 return try api(path, as: shape)
-            } catch GitHub.CLI.Failure.refused(status: 403?, _), GitHub.CLI.Failure.refused(status: 404?, _) {
+            } catch GitHub.CLI.Failure.refused(status: 404?, _) {
+                return nil
+            } catch GitHub.CLI.Failure.refused(status: 403?, let message) {
+                if !message.hasPrefix("Upgrade to GitHub Pro") { unread.insert(part) }
                 return nil
             }
         }
@@ -60,8 +72,10 @@ struct MergeQueueSetup: Equatable, Sendable {
         let branch = GitHubCLIQueueClient.pathComponent(base)
         let protection = try api("/branches/\(branch)", as: [String: Any].self)
         let isProtected = GitHub.dig(protection, "protection", "enabled") as? Bool == true
-        let details = isProtected ? try optional("/branches/\(branch)/protection", as: [String: Any].self) : [:]
-        let rules = try optional("/rules/branches/\(branch)?per_page=100", as: [[String: Any]].self) ?? []
+        let details = isProtected ? try optional("/branches/\(branch)/protection", .merging, as: [String: Any].self) : [:]
+        // 404 too, to an account that isn't an administrator.
+        if details == nil || !(facts["allow_merge_commit"] is Bool) { unread.insert(.merging) }
+        let rules = try optional("/rules/branches/\(branch)?per_page=100", .rulesets, as: [[String: Any]].self) ?? []
         let queue = try json(GitHubCLIQueueClient.mergeQueueArguments(repository: spelling, branch: base), as: [String: Any].self)
         guard !rules.contains(where: { $0["type"] as? String == "merge_queue" }), !(GitHub.dig(queue, "data", "repository", "mergeQueue") is [String: Any]) else {
             throw LeadTools.ArgumentProblem(message: "\(base) requires GitHub's own merge queue: Nirux's doesn't run on such a base.")
@@ -71,15 +85,15 @@ struct MergeQueueSetup: Equatable, Sendable {
              "--json", "mergedAt,statusCheckRollup"],
             as: [[String: Any]].self
         )
-        let files = try optional("/contents/.github/workflows?ref=\(branch)", as: [[String: Any]].self) ?? []
+        let files = try optional("/contents/.github/workflows?ref=\(branch)", .workflows, as: [[String: Any]].self) ?? []
         let isLinear = GitHub.dig(details, "required_linear_history", "enabled") as? Bool == true
             || rules.contains { $0["type"] as? String == "required_linear_history" }
         return MergeQueueSetup(
             repository: spelling, baseBranch: base, canMerge: GitHub.dig(facts, "permissions", "push") as? Bool ?? true,
-            mergeMethods: mergeMethods(facts, rules: rules, isLinear: isLinear), seesMergeRules: details != nil && facts["allow_merge_commit"] is Bool,
-            required: requiredChecks(protection, rules: rules),
+            mergeMethods: mergeMethods(facts, rules: rules, isLinear: isLinear), required: requiredChecks(protection, rules: rules),
             merged: merged.map(Merged.init(json:)),
-            workflows: files.filter { $0["type"] as? String == "file" }.compactMap { $0["name"] as? String }.filter(BoardConfig.isValidWorkflowFile).sorted()
+            workflows: files.filter { $0["type"] as? String == "file" }.compactMap { $0["name"] as? String }.filter(BoardConfig.isValidWorkflowFile).sorted(),
+            unread: unread
         )
     }
 
@@ -149,7 +163,9 @@ struct MergeQueueSetup: Equatable, Sendable {
         config.repository = saved?.repository ?? repository
         config.baseBranch = saved?.baseBranch ?? baseBranch
         // A saved "Tests / test" already is GitHub's `test`, of that workflow alone.
-        let missing = requiredRuns.filter { name in !config.requiredChecks.contains { $0.hasSuffix(" / " + name) } }
+        let missing = requiredRuns.filter { name in
+            !merged.contains { $0.runs(of: name).contains { run in run.qualifiedName.map { config.requiredChecks.contains(Self.fullRun($0)) } == true } }
+        }
         let known = config.requiredChecks.isEmpty ? defaultChecks : config.requiredChecks + missing
         config.requiredChecks = Self.unique(known + checks.map { required.contains($0) ? $0 : Self.fullRun($0) })
         guard !config.requiredChecks.isEmpty else {
@@ -165,7 +181,8 @@ struct MergeQueueSetup: Equatable, Sendable {
             config.mergeMethod = method
         }
         if case .workflow(let file) = postMergeWorkflow, !workflows.contains(file) {
-            throw refuse("\(baseBranch) has no workflow \(file). " + (workflows.isEmpty ? "It has none." : "It has \(workflows.joined(separator: ", "))."))
+            throw refuse(unread.contains(.workflows) ? "gh's account can't read the workflows of \(baseBranch): the user sets it in Space Settings › Board."
+                : "\(baseBranch) has no workflow \(file). " + (workflows.isEmpty ? "It has none." : "It has \(workflows.joined(separator: ", "))."))
         }
         switch config.postMergeWorkflow {
         case .unset: config.postMergeWorkflow = postMergeWorkflow
@@ -193,15 +210,15 @@ struct MergeQueueSetup: Equatable, Sendable {
     /// The settings `config` holds, for the agent to tell the user.
     func text(_ config: BoardConfig) -> String {
         let source = !requiredRuns.isEmpty ? "GitHub requires them"
-            : (required.isEmpty ? "GitHub requires none: " : "") + "these were green on each of the last \(merged.count) pull requests merged there"
+            : (required.isEmpty && !unread.contains(.rulesets) ? "GitHub requires none: " : "") + "these were green on each of the last \(merged.count) pull requests merged there"
         let unseen = requiredUnseen.filter { !config.requiredChecks.contains($0) }
         let skipped = config.requiredChecks.filter(isSometimesSkipped)
         let method = !mergeMethods.contains(config.mergeMethod) ? ", which GitHub refuses on \(baseBranch): the user picks another in Space Settings › Board"
-            : seesMergeRules ? "" : ". gh's account can't read whether \(baseBranch) takes it: tell the user"
+            : ""
         let after = switch config.postMergeWorkflow {
         case .unset:
             "not chosen, and the queue doesn't start without it. "
-                + (workflows.isEmpty ? "\(baseBranch) has no workflow: call again with post_merge_workflow \"none\"."
+                + (unread.contains(.workflows) ? "The user says which, in Space Settings › Board: gh's account can't list them." : workflows.isEmpty ? "\(baseBranch) has no workflow: call again with post_merge_workflow \"none\"."
                     : "\(baseBranch) has \(workflows.joined(separator: ", ")). Read which one checks \(baseBranch) after a push, then call again with it as "
                         + "post_merge_workflow, or with \"none\" when there is none, and tell the user which you chose and why.")
         case .noWorkflow: "nothing: the next merge follows at once"
@@ -218,6 +235,7 @@ struct MergeQueueSetup: Equatable, Sendable {
                 + "\(merged.count) pull requests merged there. If it is a check run, not a commit status, call again with it in checks",
             "- After each merge it waits for: \(after)",
             "- Merge method: \(config.mergeMethod.rawValue)\(method)",
+            unread.isEmpty ? nil : "- gh's account can't read \(unread.map(\.rawValue).sorted().joined(separator: ", ")) of \(baseBranch) on GitHub: tell the user",
         ].compactMap(\.self).joined(separator: "\n")
     }
 
