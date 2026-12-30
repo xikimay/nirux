@@ -200,10 +200,11 @@ struct AgentHookEvent: Codable, Equatable {
     let timestamp: TimeInterval
 
     /// In the agent's own directory: the workspace's git context follows its
-    /// focused column. Nothing out of a repository. No `git status`: the agent waits.
+    /// focused column. Nothing out of a repository. No `git status`: the agent
+    /// waits, and Claude Code drops a typed prompt's hook after 30 seconds.
     mutating func readReviewedCommit() {
         guard reviewPasses != nil, let cwd,
-              let names = GitCommand.output(["rev-parse", "HEAD", "--symbolic-full-name", "HEAD"], cwd: cwd, timeout: 30)?.split(separator: "\n"),
+              let names = GitCommand.output(["rev-parse", "HEAD", "--symbolic-full-name", "HEAD"], cwd: cwd, timeout: 20)?.split(separator: "\n"),
               names.count == 2 else { return }
         let heads = "refs/heads/"
         reviewedCommit = ReviewedCommit(head: String(names[0]), branch: names[1].hasPrefix(heads) ? String(names[1].dropFirst(heads.count)) : nil)

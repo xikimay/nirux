@@ -76,11 +76,11 @@ extension MergeQueue {
         let short = Engine.short(head)
         guard !tasks.contains(where: { ReviewBadges(runs: $0.runs, head: head).isFresh(.codeReview) }) else {
             return "Nirux saw no end of the code review of its head \(short): wait for it if it still runs, run /code-review again if it was cut "
-                + "short. If it ended, the Lead can record it with its commit (record_review)."
+                + "short. If it ended with nothing left to fix, the Lead can record it with its commit (record_review)."
         }
         let why = last.map { "its code review ran on \(Engine.short($0.head)), and its head is now \(short): run /code-review again there." }
             ?? "no code review ran on its branch: run /code-review on its head \(short)."
-        return why + " Nirux doesn’t see Codex’s own: the Lead can record one with its commit (record_review)."
+        return why + " Nirux doesn’t see Codex’s own: the Lead can record one with nothing left to fix, with its commit (record_review)."
     }
 }
 
