@@ -2,7 +2,7 @@ import AppKit
 import NiruxCore
 import os
 
-// MARK: - Turns the Mac's sleep or a sign-out cut
+// MARK: - Turns the Mac's sleep, a lost connection or a sign-out cut
 
 /// The pace of `resumeCutTurns`.
 struct CutTurnPace {
@@ -28,10 +28,10 @@ extension NiruxShellView {
     /// The server is asked every few seconds.
     private static let heardHereLasts: TimeInterval = 30
 
-    /// Sends on, one at a time, the agents whose turn the Mac's sleep cut, or
-    /// a sign-out the user has ended since, as Resume does, in the spaces
-    /// whose "Resume work after a relaunch" is on: once a screen is on and
-    /// the network answers.
+    /// Sends on, one at a time, the agents whose turn the Mac's sleep, a lost
+    /// connection, or a sign-out the user has ended since cut, as Resume does,
+    /// in the spaces whose "Resume work after a relaunch" is on: once a screen
+    /// is on and the network answers.
     func resumeCutTurns(snapshot: ProcessSnapshot, now: TimeInterval = Date().timeIntervalSince1970) {
         let sinceAsked = now - cutTurnPace.askedAt
         guard !cutTurnPace.isAsking, !(0..<Self.cutTurnSpacing).contains(sinceAsked) else { return }
@@ -48,16 +48,15 @@ extension NiruxShellView {
             cutTurnPace.askedAt += Date().timeIntervalSince(began)
             cutTurnPace.isAsking = false
             cutTurnPace.unresolved = answer == .connected ? cutTurnPace.unresolved + 1 : 0
-            let reachesClaude = answer == .answers || cutTurnPace.unresolved >= Self.unresolvedChecksBeforeGoing
             // The hooks, the user or the lid may have moved meanwhile.
-            if reachesClaude, AgentHookCenter.shared.drain() { return resumeFirstCutTurn() }
-            if let task, let column { note(reachesClaude ? .hooksUnread : .noNetwork, of: column, in: task) }
+            if AgentHookCenter.shared.drain() { return resumeFirstCutTurn(network: answer) }
+            if let task, let column { note(.hooksUnread, of: column, in: task) }
         }
     }
 
-    private func resumeFirstCutTurn() {
+    private func resumeFirstCutTurn(network: NetworkAnswer) {
         let (snapshot, now) = (readsProcesses(), Date().timeIntervalSince1970)
-        guard let (task, column) = firstCutTurn(snapshot: snapshot, now: now), let pty = column.pty else { return }
+        guard let (task, column) = firstCutTurn(snapshot: snapshot, now: now, network: network), let pty = column.pty else { return }
         if let refusal = pty.resumeFailedTurn(snapshot: snapshot, now: now, byItself: true) {
             return note(.refused(refusal), of: column, in: task)
         }
@@ -70,23 +69,37 @@ extension NiruxShellView {
         updateSidebar(snapshot: snapshot)
     }
 
-    /// The first cut turn Nirux may send on now.
-    private func firstCutTurn(snapshot: ProcessSnapshot, now: TimeInterval) -> (task: WorkspaceState, column: ColumnState)? {
+    /// The first cut turn Nirux may send on now, `network` nil before it is asked.
+    private func firstCutTurn(
+        snapshot: ProcessSnapshot, now: TimeInterval, network: NetworkAnswer? = nil
+    ) -> (task: WorkspaceState, column: ColumnState)? {
         for task in workspaces where !task.isClosing {
             for column in task.columns where column.pty?.waitsToGoOn == true {
-                guard let hold = cutTurnHold(of: column, in: task, snapshot: snapshot, now: now) else { return (task, column) }
+                guard let hold = cutTurnHold(of: column, in: task, snapshot: snapshot, now: now)
+                    ?? network.flatMap({ networkHold(of: column, $0) }) else { return (task, column) }
                 note(hold, of: column, in: task)
-                if hold == .taskStays { column.pty?.leaveCutTurnToUser() }
+                if [.taskStays, .cutAgain].contains(hold) { column.pty?.leaveCutTurnToUser() }
             }
         }
         return nil
     }
 
+    /// A lost connection waits for a lookup that resolves: a router cut off
+    /// from the Internet reads as the proxy that never resolves.
+    private func networkHold(of column: ColumnState, _ network: NetworkAnswer) -> CutTurnHold? {
+        let lostConnection = column.pty?.agentTurnFailure?.cut == .lostConnection
+        return switch network {
+        case .answers: column.pty?.isCutAgain == true ? .cutAgain : nil
+        case .connected where !lostConnection && cutTurnPace.unresolved >= Self.unresolvedChecksBeforeGoing: nil
+        case .connected, .offline: .noNetwork
+        }
+    }
+
     private func cutTurnHold(of column: ColumnState, in task: WorkspaceState, snapshot: ProcessSnapshot, now: TimeInterval) -> CutTurnHold? {
-        guard sideEffects.isScreenOn() else { return .screenOff }
+        guard sideEffects.isScreenOn() || lostConnectionAwake(column) else { return .screenOff }
         guard !resumingTasks.contains(task.id), cloudMoves[task.id] == nil else { return .taskMoves }
         guard mayGoOnByItself(task) else { return .taskStays }
-        guard !isHeld(task, now: now) else { return .budget }
+        if let hold = budgetHold(of: task, now: now) { return hold }
         guard isKnownHere(task, now: now) else { return .cloudSilent }
         if let hold = column.pty?.cutTurnHold(sleptAt: sideEffects.sleptAt(), snapshot: snapshot, now: now) { return hold }
         // The user's once its end is heard (`agentTurnEnded`).
@@ -104,6 +117,12 @@ extension NiruxShellView {
         )
     }
 
+    /// The Mac hasn't slept since: no dark wake, whatever its screen.
+    private func lostConnectionAwake(_ column: ColumnState) -> Bool {
+        guard let failure = column.pty?.agentTurnFailure, failure.cut == .lostConnection else { return false }
+        return sideEffects.sleptAt() < failure.failedAt
+    }
+
     /// Otherwise its cut turns are the user's for good: turning the switch on
     /// days later, or opening an archived task, starts nothing.
     func mayGoOnByItself(_ task: WorkspaceState) -> Bool {
@@ -119,8 +138,14 @@ extension NiruxShellView {
     }
 
     /// As with a wake, a budget holds until the week's usage is read.
-    private func isHeld(_ task: WorkspaceState, now: TimeInterval) -> Bool {
-        guard usageMonitor?.report != nil else { return task.isResident || taskBudgets[task.profileID] != nil }
-        return task.isResident ? wakeHold(of: task, now: now) != nil : isOverBudget(task)
+    private func budgetHold(of task: WorkspaceState, now: TimeInterval) -> CutTurnHold? {
+        guard usageMonitor?.report != nil else { return task.isResident || taskBudgets[task.profileID] != nil ? .budget : nil }
+        guard task.isResident else { return isOverBudget(task) ? .budget : nil }
+        return switch wakeHold(of: task, now: now) {
+        case .overBudget?: .budget
+        case .dailyCap?: .dailyCap
+        case .mergeTrain?: .mergeTrain
+        case nil: nil
+        }
     }
 }

@@ -157,6 +157,9 @@ struct AgentHookEvent: Codable, Equatable {
     /// On a StopFailure, whether Claude's words say the Mac's sleep cut the
     /// reply: its kind is any server error's. Nil as for `reachedUsageLimit`.
     var cutBySleep: Bool?
+    /// On a StopFailure, whether Claude's words say it lost its connection.
+    /// Nil as for `reachedUsageLimit`.
+    var lostConnection: Bool?
     /// On a Codex turn end whose thread holds one message, its
     /// `CodexLaunch.promptDigest`, never the text: it proves the thread its
     /// launch prompt started (a fork holds the forked ones too). Nil from
@@ -282,6 +285,7 @@ struct AgentHookEvent: Codable, Equatable {
             reachedUsageLimit = errorTexts?.contains(where: BranchReview.isUsageLimit)
             let isServerError = payload["error"] as? String == "server_error"
             cutBySleep = errorTexts?.contains { isServerError && $0.contains("Your computer went to sleep") }
+            lostConnection = errorTexts?.contains { text in isServerError && Self.connectionLosses.contains(where: text.contains) }
             reviewPasses = switch name {
             case .userPromptSubmit:
                 (payload["prompt"] as? String).flatMap(ReviewPass.passes(inPrompt:))?.map(\.rawValue)
@@ -390,6 +394,10 @@ struct AgentHookEvent: Codable, Equatable {
     var reportsAccount: Bool {
         kind == .claude && agentID == nil && [.sessionStart, .stop].contains(name)
     }
+
+    /// Claude's words, after "API Error: ", for a request the network cut or
+    /// never let out. A refused connection (a firewall, a proxy) isn't one.
+    private static let connectionLosses = ["Connection lost ", "Connection to the API was lost", "Can't reach the API server"]
 
     /// What only the receiver can tell, from the agent's environment: on
     /// the events that report it, whether the agent runs on the login

@@ -158,7 +158,7 @@ extension NiruxShellView {
     /// Resume clicked under a column whose turn failed: `continue` goes to
     /// its `claude` only if that is still the failure the button showed
     /// and the agent is back at its prompt (see `resumeRefusal`). Without a
-    /// click, only a turn the Mac's sleep cut goes on (`resumeCutTurns`).
+    /// click, only a turn Nirux knows the cut of goes on (`resumeCutTurns`).
     func resumeFailedAgent(workspaceIndex: Int, columnIndex: Int, failedAt: TimeInterval) {
         // A prompt or a dialog may still wait out the hook queue's drain
         // debounce: apply it before deciding.

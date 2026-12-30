@@ -683,6 +683,13 @@ final class PtySession: @unchecked Sendable {
 
     func leaveCutTurnToUser() { state.machine.leaveCutTurnToUser() }
 
+    /// See `AgentStatusMachine.isCutAgain`.
+    var isCutAgain: Bool { state.machine.isCutAgain }
+
+    /// What its row adds of a turn the sleep, the network or a sign-out cut:
+    /// what holds it, or that it went on.
+    var cutTurnText: String? { agentTurnFailure.map(\.holdText) ?? state.machine.wentOnAfter?.wentOnText }
+
     /// See `AgentStatusMachine.promptFacts`.
     func promptFacts(now: TimeInterval) -> String { state.machine.promptFacts(now: now) }
 
@@ -691,10 +698,10 @@ final class PtySession: @unchecked Sendable {
 
     /// What keeps Nirux from sending that turn on by itself: what keeps Resume
     /// from it, or an offer of Claude's on screen, which Enter would accept.
-    /// A turn the sleep cut also needs a sleep Nirux hasn't answered yet (`sleptAt`).
+    /// See `AgentStatusMachine.cutTurnHold` too, but for a turn a sign-out cut.
     func cutTurnHold(sleptAt: TimeInterval, snapshot: ProcessSnapshot, now: TimeInterval) -> CutTurnHold? {
         guard offerMayDraw(for: now) == 0 else { return .justEnded }
-        if agentTurnFailure?.cutBySleep == true, let hold = state.machine.cutTurnHold(sleptAt: sleptAt) { return hold }
+        if agentTurnFailure?.cut != .signOut, let hold = state.machine.cutTurnHold(sleptAt: sleptAt) { return hold }
         let foreground = foregroundProcess(snapshot: snapshot)
         if let refusal = agentResumeRefusal(foreground: foreground, snapshot: snapshot, now: now) { return .refused(refusal) }
         if saysItShowsADialog(foreground) { return .dialog }

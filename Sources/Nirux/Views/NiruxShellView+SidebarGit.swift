@@ -232,6 +232,7 @@ extension NiruxShellView {
             missionQuestion: missionQuestion,
             circling: circlingHintEnabled ? col.pty?.agentCirclingHint : nil,
             quietFor: col.pty?.agentQuietFor?.shortDuration,
+            cutTurn: col.pty?.cutTurnText,
             turnQuestion: Self.sidebarTurnQuestion(of: col, status: agentStatus, foreground: foregroundProcess),
             questionAskedAt: asked?.since,
             dialog: showsDialog ? dialog?.dialog : nil,

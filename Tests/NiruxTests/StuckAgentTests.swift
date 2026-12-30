@@ -547,6 +547,29 @@ final class StuckAgentTests: XCTestCase {
         XCTAssertEqual(machine.turnFailure?.cutBySleep, true)
     }
 
+    /// Claude Code 2.1.358's payloads against a server that drops the
+    /// reply, a host that doesn't resolve and a closed port.
+    func testOnlyALostConnectionReadsAsOne() {
+        func lostConnection(_ words: String, error: String = "server_error", hook: String = "StopFailure") -> Bool? {
+            AgentHookEvent(
+                kind: .claude, payload: ["hook_event_name": hook, "error": error, "last_assistant_message": "API Error: " + words], env: [:], now: 5
+            )?.lostConnection
+        }
+        for words in [
+            "Connection lost mid-response. The response above may be incomplete.",
+            "Connection lost before a response was produced. Try again.",
+            "Connection to the API was lost (ECONNRESET). This is usually temporary — try again.",
+            "Can't reach the API server — check your internet or DNS (ENOTFOUND)"
+        ] { XCTAssertEqual(lostConnection(words), true, words) }
+        for words in [
+            "Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)",
+            "The response stopped arriving. The response above may be incomplete.",
+            "Your computer went to sleep mid-response. The response above may be incomplete."
+        ] { XCTAssertEqual(lostConnection(words), false, words) }
+        XCTAssertEqual(lostConnection("Connection lost mid-response.", error: "invalid_request"), false)
+        XCTAssertNil(lostConnection("Connection lost mid-response.", hook: "Stop"))
+    }
+
     func testStopFailureRoundTripsThroughTheQueue() throws {
         let original = event(.stopFailure, errorKind: "billing_error", message: "Credit balance too low")
         let decoded = try JSONDecoder().decode(AgentHookEvent.self, from: JSONEncoder().encode(original))
