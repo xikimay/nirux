@@ -167,7 +167,9 @@ extension WorkspaceInfo {
             return summary
         }
         if case .broken(let broken, let sentence)? = step {
-            let end: String? = if case .stoppedOnError(_, _, _, let resume)? = broken.stuck { resume.status.map { " · " + $0 } } else { nil }
+            let end: String? = if case .stoppedOnError(_, _, _, let resume)? = broken.stuck {
+                (resume.status ?? broken.cutTurnHold).map { " · " + $0 }
+            } else { nil }
             var summary = row(.error, SidebarStatusLine(text: sentence + (end ?? ""), tone: .error, greyEnd: end))
             summary.focusColumn = broken.index
             return summary
@@ -189,15 +191,16 @@ extension WorkspaceInfo {
             let circling = circlingColumn
             let quiet = working.lazy.compactMap(\.quietFor).first.map { "Working · no word for \($0)" }
             let activity = circling?.circling?.statusText ?? quiet
+            let wentOn = working.lazy.compactMap(\.wentOn).first.map { "Working · " + $0 }
             let problem = prInfo?.problem
-            let step = problem == nil && activity == nil ? currentPlanStep.flatMap { $0.isForUser ? nil : $0.title } : nil
+            let step = problem == nil && activity == nil && wentOn == nil ? currentPlanStep.flatMap { $0.isForUser ? nil : $0.title } : nil
             // Its place among the plan's steps, else the pull request it works on.
             let place = planSteps.count > 1 ? planSteps.firstIndex { !$0.isDone } : nil
             let rank = place.map { " · \($0 + 1)/\(planSteps.count)" } ?? ""
             let onStep: String? = step.map { $0 + rank }
             let onPullRequest: String? = prInfo.flatMap { $0.state == .open ? "Working" + $0.sentenceEnd : nil }
             let said = columns.contains(where: \.isInSquad) ? statusLine : nil
-            let words = problem.map { "Working · " + $0 } ?? activity ?? onStep ?? said ?? onPullRequest ?? "Working"
+            let words = problem.map { "Working · " + $0 } ?? activity ?? wentOn ?? onStep ?? said ?? onPullRequest ?? "Working"
             return SidebarRowSummary(
                 mark: .working,
                 status: SidebarStatusLine(text: words, tone: .neutral, detail: circling?.circling?.detail ?? followUp?.roundText),

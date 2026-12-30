@@ -1,5 +1,19 @@
 import Foundation
 
+/// What cut a turn Nirux may send on by itself.
+enum TurnCut: Equatable, Sendable {
+    case sleep, lostConnection, signOut
+
+    /// What the row says of a turn sent on.
+    var wentOnText: String {
+        switch self {
+        case .sleep: "went on after the Mac slept"
+        case .lostConnection: "went on after a lost connection"
+        case .signOut: "went on after you signed in"
+        }
+    }
+}
+
 /// A Claude turn that ended on an API error (StopFailure): the agent sits
 /// at its prompt until someone sends it on.
 struct AgentTurnFailure: Equatable, Sendable {
@@ -15,6 +29,12 @@ struct AgentTurnFailure: Equatable, Sendable {
     var reachedUsageLimit = false
     /// See `AgentHookEvent.cutBySleep`.
     var cutBySleep = false
+    /// See `AgentHookEvent.lostConnection`.
+    var lostConnection = false
+    /// When Nirux had sent the turn on after a lost connection.
+    var sentOnAt: TimeInterval?
+    /// Nirux found no network since, or one that didn't resolve Claude's API.
+    var sawNetworkDown = false
     /// When Nirux heard that the user signed Claude in again since:
     /// `continue` gets past it.
     var signInHeardAt: TimeInterval?
@@ -39,8 +59,23 @@ struct AgentTurnFailure: Equatable, Sendable {
 
     var isSignedOut: Bool { kind == "authentication_failed" }
 
+    var cut: TurnCut? {
+        if cutBySleep { return .sleep }
+        if lostConnection { return .lostConnection }
+        return signInHeardAt == nil ? nil : .signOut
+    }
+
     /// Nirux may send it on once.
-    var waitsToGoOn: Bool { (cutBySleep || signInHeardAt != nil) && !leftToUser && resumeSentAt == nil }
+    var waitsToGoOn: Bool { cut != nil && !leftToUser && resumeSentAt == nil }
+
+    /// Sent on, it lost its connection again with no outage Nirux saw nor
+    /// sleep (`sleptAt`) in between: a VPN or a gateway may cut each reply.
+    func isCutAgain(sleptAt: TimeInterval) -> Bool {
+        lostConnection && !sawNetworkDown && sentOnAt.map { sleptAt < $0 } ?? false
+    }
+
+    /// What holds it, for its row.
+    var holdText: String? { resumeSentAt == nil ? hold?.rowText : nil }
 
     var reason: AgentAttentionReason { .apiError(kind: kind, detail: detail) }
 }
@@ -192,9 +227,14 @@ enum CutTurnHold: Equatable, Sendable {
     case screenOff
     /// Its task is being resumed, or moves to or from Nirux Cloud.
     case taskMoves
-    /// Its task is archived or on Nirux Cloud, or its space resumes nothing.
+    /// Its task is archived or on Nirux Cloud.
     case taskStays
+    /// Its space's "Resume work on relaunch" is off.
+    case spaceStays
+    /// Its task is over the week's, or the week's usage isn't read yet.
     case budget
+    /// A kept agent's, as for its wakes.
+    case dailyCap, mergeTrain
     /// Nirux Cloud hasn't said lately that the session is still this Mac's.
     case cloudSilent
     /// Another agent's message started it.
@@ -205,10 +245,34 @@ enum CutTurnHold: Equatable, Sendable {
     case interrupted
     /// Nirux sent the agent on once since the Mac last slept.
     case sentOnAlready
+    /// See `AgentTurnFailure.isCutAgain`.
+    case cutAgain
     case refused(AgentResumeRefusal)
     case dialog
     case offer
     case askingNetwork
     case noNetwork
+    /// Connected, but Claude's API doesn't resolve: no Internet, or a proxy
+    /// that resolves names itself.
+    case unresolved
     case hooksUnread
+
+    /// Nil: over within seconds, or said by the row's Resume (`refused`).
+    var rowText: String? {
+        switch self {
+        case .noNetwork: "Goes on once the network is back"
+        case .budget: "Waits for its budget"
+        case .dailyCap: "Past its day’s wakes"
+        case .mergeTrain: "Waits for the merge train"
+        case .cloudSilent: "Waits for Nirux Cloud’s word"
+        case .unresolved: "Goes on once api.anthropic.com resolves"
+        case .taskStays: "Was archived or on Nirux Cloud"
+        case .spaceStays: "“Resume work on relaunch” was off"
+        case .agentMessage: "Another agent’s message started it"
+        case .interrupted: "Esc was pressed in it"
+        case .sentOnAlready, .cutAgain: "Went on once, then stopped again"
+        case .dialog, .offer: "Claude asks something in its terminal"
+        case .screenOff, .taskMoves, .justEnded, .refused, .askingNetwork, .hooksUnread: nil
+        }
+    }
 }
