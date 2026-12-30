@@ -1350,7 +1350,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             try FileManager.default.removeItem(at: XCTUnwrap(BoardConfigStore(spaceID: board.projectID)).fileURL)
             let missing = try callQueueTool("{}", tool: LeadTools.mergeQueueStatus, shell: shell)
             XCTAssertTrue(missing.isError)
-            XCTAssertTrue(missing.text.contains("Board Settings"), missing.text)
+            XCTAssertTrue(missing.text.contains(ChangeSetupTool.name), missing.text)
         }
     }
 

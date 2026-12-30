@@ -233,13 +233,4 @@ final class ChangeSetupFlowTests: XCTestCase {
             XCTAssertTrue(other.isError && other.text.contains("already acme/widgets"), other.text)
         }
     }
-
-    /// A tool that needs the queue says how to set it up.
-    func testARefusedQueueNamesTheTool() throws {
-        try UIFlowHarness.run { harness in
-            let lead = try harness.makeLead()
-            let answer = try harness.callLeadTool(LeadTools.mergeQueueStatus, lead: lead)
-            XCTAssertTrue(answer.text.contains(ChangeSetupTool.name), answer.text)
-        }
-    }
 }
