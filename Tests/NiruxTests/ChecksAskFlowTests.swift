@@ -58,6 +58,7 @@ final class ChecksAskFlowTests: XCTestCase {
             column.onAgentAttention = { _ in }
             harness.waitUntil("its claude") { column.pty?.runningAgent(snapshot: harness.shownReading()) == .claude }
             shell.fetchAsked = { _ in nil }
+            shell.fetchSpaceRemotes = { _, _ in [MQ.widgets] }
             shell.refreshGitContextNow(for: task)
             harness.waitUntil("its branch") { task.gitBranch != nil }
             // The pull request is of the worktree's branch: the Lead's checkout has none.
@@ -128,6 +129,10 @@ final class ChecksAskFlowTests: XCTestCase {
             try hook(.sessionStart)
             try hook(.userPromptSubmit)
             XCTAssertTrue(try asker.call(["url": "https://github.com/acme/widgets", "head": Self.first]).isError, "no pull request's")
+            for (key, path) in [("url", "pull/7"), ("run", "actions/runs/7")] {
+                let refused = try asker.call([key: "https://github.example.com/acme/secrets/" + path, "head": Self.first])
+                XCTAssertTrue(refused.isError && refused.text.hasPrefix("github.example.com/acme/secrets is no remote of"), refused.text)
+            }
             XCTAssertTrue(try ask(Self.first))
             XCTAssertTrue(shell.awaitedWorkspaceIDs.contains(task.id), "read at the hot cadence")
             read("the running check") { task.prInfo?.ciStatus == "PENDING" }
@@ -166,7 +171,7 @@ final class ChecksAskFlowTests: XCTestCase {
             XCTAssertEqual(shell.awaitedChecks(in: task, snapshot: reading, now: asked.askedAt), [agent: .checks(pullRequest: 7)])
             (answer.head, answer.conclusion) = (Self.second, "FAILURE")
             read("the red line") {
-                claude.input.contains("The checks you waited for ended. PR #7 (open) at bbbbbbb: 1 failed. ci_status says why.")
+                claude.input.contains("The checks you waited for ended. PR #7 (open) at bbbbbbb: 1 failed. ci_status with pull_request \(Self.url) says why.")
             }
             XCTAssertEqual(entry()?.userFailures, [PRFollowUp.failureSignature(try XCTUnwrap(task.prInfo))])
             XCTAssertEqual(claude.input.components(separatedBy: "The checks you waited for").count - 1, 2)
@@ -183,7 +188,7 @@ final class ChecksAskFlowTests: XCTestCase {
             try hook(.stop)
             harness.waitUntil("the late line") {
                 shell.tellAskers()
-                return claude.input.contains("Nirux hasn't seen the checks you waited for end: \(Self.url).")
+                return claude.input.contains("Nirux hasn't seen the checks you waited for end. ci_status with pull_request \(Self.url) says where they stand.")
             }
             task.prInfo = last
             try hook(.userPromptSubmit)
@@ -208,6 +213,24 @@ final class ChecksAskFlowTests: XCTestCase {
     }
 
     /// Answers for the run, read at `time`, until `done`.
+    /// While `body` runs, another Nirux's merge queue holds every pull request of widgets.
+    @MainActor
+    private func withQueueElsewhere(_ asker: Asker, _ body: () throws -> Void) throws {
+        let shell = asker.harness.shell
+        let queue = shell.mergeQueue(projectID: asker.task.profileID, repository: MQ.widgets)
+        var engine = MergeQueue.Engine(settings: MQ.settings(), entries: [MQ.entry(4, head: MQ.sha("a"))])
+        _ = engine.handle(.start, now: 0)
+        MergeQueue.SavedQueue(engine: engine, dryRun: false, savedAt: Date()).save(to: try XCTUnwrap(queue.files?.state))
+        let lock = try XCTUnwrap(MergeQueueLock.acquire(repository: MQ.widgets, folder: shell.mergeQueueLockFolder))
+        defer {
+            lock.release()
+            queue.reloadSaved()
+        }
+        queue.reloadSaved()
+        XCTAssertTrue(queue.runsElsewhere)
+        try body()
+    }
+
     @MainActor
     private func read(_ view: Data, at time: TimeInterval, in shell: NiruxShellView, until what: String, _ done: (RunRead) -> Bool) throws {
         let answer = try XCTUnwrap(RunRead(fromRunView: view))
@@ -254,32 +277,21 @@ final class ChecksAskFlowTests: XCTestCase {
             XCTAssertFalse(isTold())
 
             task.prInfo = PRDetect.pullRequestInfo(from: ["number": 4, "state": "OPEN", "url": "https://github.com/acme/widgets/pull/4"])
-            let queue = shell.mergeQueue(projectID: task.profileID, repository: MQ.widgets)
-            var engine = MergeQueue.Engine(settings: MQ.settings(), entries: [MQ.entry(4, head: MQ.sha("a"))])
-            _ = engine.handle(.start, now: 0)
-            MergeQueue.SavedQueue(engine: engine, dryRun: false, savedAt: Date()).save(to: try XCTUnwrap(queue.files?.state))
-            let lock = try XCTUnwrap(MergeQueueLock.acquire(repository: MQ.widgets, folder: shell.mergeQueueLockFolder))
-            var released = false
-            defer { if !released { lock.release() } }
-            queue.reloadSaved()
-            XCTAssertTrue(queue.runsElsewhere)
-            let failed = RunRead.view(attempt: 2, "completed", conclusion: "failure", updatedAt: now + 900, [("test", "completed", "failure", 3)])
-            try read(failed, at: now + 900, in: shell, until: "its failure", isRead)
-            XCTAssertFalse(isTold(), "the train has its pull request")
-            XCTAssertEqual(shell.prFollowUpCenter.asks.count, 1)
+            try withQueueElsewhere(asker) {
+                let failed = RunRead.view(attempt: 2, "completed", conclusion: "failure", updatedAt: now + 900, [("test", "completed", "failure", 3)])
+                try read(failed, at: now + 900, in: shell, until: "its failure", isRead)
+                XCTAssertFalse(isTold(), "the train has its pull request")
+                XCTAssertEqual(shell.prFollowUpCenter.asks.count, 1)
 
-            // Held past the 3 hours, it is told as it stands then.
-            let late = now + 900 + ChecksWatch.pendingLimit
-            harness.waitUntil("a read past the 3 hours") {
-                shell.refreshAsked(now: late)
-                return shell.prFollowUpCenter.reads[Self.run]?.last?.at == late
+                // Held past the 3 hours, it is told as it stands then.
+                let late = now + 900 + ChecksWatch.pendingLimit
+                harness.waitUntil("a read past the 3 hours") {
+                    shell.refreshAsked(now: late)
+                    return shell.prFollowUpCenter.reads[Self.run]?.last?.at == late
+                }
+                let passed = RunRead.view(attempt: 3, "completed", conclusion: "success", updatedAt: late, [("test", "completed", "success", 3)])
+                try read(passed, at: late + 600, in: shell, until: "its third attempt", isRead)
             }
-            let passed = RunRead.view(attempt: 3, "completed", conclusion: "success", updatedAt: late, [("test", "completed", "success", 3)])
-            try read(passed, at: late + 600, in: shell, until: "its third attempt", isRead)
-
-            lock.release()
-            released = true
-            queue.reloadSaved()
             harness.waitUntil("its line") {
                 shell.tellAskers()
                 return claude.input.contains("[Nirux Mission] The run you waited for ended. Run 7 (attempt 3) at aaaaaaa: passed. Jobs: 1 passed.")
@@ -379,7 +391,7 @@ final class ChecksAskFlowTests: XCTestCase {
             }
             XCTAssertTrue(shell.awaitsAskedChecks(at: Date().timeIntervalSince1970), "the Mac stays awake for it")
             _ = try answer(Self.pullRequest(9, conclusion: "FAILURE"))
-            try waitForLine("PR #9 (open) at aaaaaaa: 1 failed. ci_status says why.")
+            try waitForLine("PR #9 (open) at aaaaaaa: 1 failed. ci_status with pull_request \(train) says why.")
 
             // The task's workspace reads its own.
             shell.addWorkspace(title: "Gears", cwd: harness.worktree)
@@ -406,8 +418,16 @@ final class ChecksAskFlowTests: XCTestCase {
             readTask(until: "PENDING")
             try wait(for: Self.url)
             task.isInactive = true
-            _ = try answer(Self.pullRequest(7, conclusion: "FAILURE"))
-            try waitForLine("PR #7 (open) at aaaaaaa: 1 failed. ci_status says why.")
+            let failed = try answer(Self.pullRequest(7, conclusion: "FAILURE"))
+            try withQueueElsewhere(asker) {
+                harness.waitUntil("its failure") {
+                    shell.refreshAsked(now: Date().timeIntervalSince1970 + 600)
+                    return shell.prFollowUpCenter.reads[Self.url]?.last?.read == failed
+                }
+                shell.tellAskers()
+                XCTAssertEqual(shell.prFollowUpCenter.asks.count, 1, "the train has it")
+            }
+            try waitForLine("PR #7 (open) at aaaaaaa: 1 failed. ci_status with pull_request \(Self.url) says why.")
             XCTAssertEqual(claude.input.components(separatedBy: "[Nirux Mission]").count - 1, 3)
         }
     }

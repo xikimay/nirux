@@ -78,11 +78,11 @@ final class LeadRequestCenter {
                 LeadChannel.respond(response, stateDirectory: stateDirectory, root: root)
             }
             guard request.createdAt >= startedAt else {
-                answer("Written before this Nirux started: nothing was done.", true)
+                answer(LeadChannel.Passing.writtenBefore.rawValue, true)
                 continue
             }
             guard let handler else {
-                answer("Nirux isn't ready yet: try again in a moment.", true)
+                answer(LeadChannel.Passing.notReady.rawValue, true)
                 continue
             }
             handler(request, answer)

@@ -99,7 +99,7 @@ struct ChecksAsk: Codable, Equatable, Sendable {
         let settle = Self.mayRunAgain(pullRequest) ? Self.cancelledSettle : Self.settle
         guard standings.isDisjoint(with: CIStatusTool.Standing.awaited), readAt - max(askedAt, ends.max() ?? 0) >= settle else { return nil }
         return "The checks you waited for ended. " + summary
-            + (standings.isSubset(of: [.passed, .skipped]) ? "" : " ci_status says why.")
+            + (standings.isSubset(of: [.passed, .skipped]) ? "" : " ci_status with pull_request \(pullRequest.url) says why.")
     }
 
     /// As for a pull request, of the run it waits for: a new attempt is

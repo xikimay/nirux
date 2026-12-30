@@ -70,13 +70,14 @@ final class PRFollowUpTests: XCTestCase {
     }
 
     func testAnAgentIsToldOnceItsChecksEnded() throws {
+        let url = "https://github.com/acme/widgets/pull/52"
         func line(_ rollup: [[String: Any]], after seconds: TimeInterval = 600, head: String? = nil, shownHead: String? = nil) throws -> String? {
             ask(shownHead: shownHead).line(try pullRequest(rollup: rollup, head: head), readAt: now + seconds)
         }
         let passed = checkRun("lint", conclusion: "SUCCESS")
         let running = checkRun("test", conclusion: "", status: "IN_PROGRESS")
         XCTAssertEqual(try line([passed]), "The checks you waited for ended. PR #52 (open) at aaaaaaa: 1 passed.")
-        XCTAssertEqual(try line([passed] + red), "The checks you waited for ended. PR #52 (open) at aaaaaaa: 1 failed, 1 passed. ci_status says why.")
+        XCTAssertEqual(try line([passed] + red), "The checks you waited for ended. PR #52 (open) at aaaaaaa: 1 failed, 1 passed. ci_status with pull_request \(url) says why.")
         XCTAssertNil(try line([passed, running]))
         XCTAssertNil(try line([passed], after: -5), "a read from before the ask")
 
@@ -98,14 +99,14 @@ final class PRFollowUpTests: XCTestCase {
         cancelled["completedAt"] = Date(timeIntervalSince1970: now + 590).ISO8601Format()
         XCTAssertNil(try line([cancelled, passed], after: 700))
         XCTAssertEqual(try line([cancelled, passed], after: 590 + ChecksAsk.cancelledSettle),
-                       "The checks you waited for ended. PR #52 (open) at aaaaaaa: 1 cancelled, 1 passed. ci_status says why.")
+                       "The checks you waited for ended. PR #52 (open) at aaaaaaa: 1 cancelled, 1 passed. ci_status with pull_request \(url) says why.")
         XCTAssertNotNil(try line([cancelled] + red, after: 700))
 
         // A label's run that skips every job hides no check.
         var skip = checkRun("test", conclusion: "SKIPPED", run: 8)
         skip["startedAt"] = "2026-11-19T10:05:00Z"
         XCTAssertNil(try line([running, skip]))
-        XCTAssertEqual(try line(red + [skip]), "The checks you waited for ended. PR #52 (open) at aaaaaaa: 1 failed, 1 skipped. ci_status says why.")
+        XCTAssertEqual(try line(red + [skip]), "The checks you waited for ended. PR #52 (open) at aaaaaaa: 1 failed, 1 skipped. ci_status with pull_request \(url) says why.")
 
         // GitHub shows a push late; a head that moved on is waited for.
         XCTAssertNil(try line([passed], head: pushed, shownHead: pushed))

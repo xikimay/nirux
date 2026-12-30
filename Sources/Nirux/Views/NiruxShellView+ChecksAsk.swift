@@ -5,10 +5,11 @@ import AppKit
 extension NiruxShellView {
     /// ci_status called with `wait` hands the wait over: it read the pull
     /// request, or the run of a repository of the space.
-    func noteChecksAsk(_ request: LeadChannel.Request, answer: LeadAnswer) {
+    func noteChecksAsk(_ request: LeadChannel.Request, answer: @escaping LeadAnswer) {
         let arguments = request.argumentObject
         let run = LeadTools.string(arguments, "run").flatMap(CIFailure.run(checkURL:))
-        guard let url = run?.url ?? LeadTools.string(arguments, "url"), run != nil || CIFailure.pullRequest(url: url) != nil,
+        guard let url = run?.url ?? LeadTools.string(arguments, "url"),
+              let repository = run?.repository ?? CIFailure.pullRequest(url: url)?.repository,
               let head = GitHub.objectID(arguments["head"]), let caller = asker(request.workspaceID), !caller.startedOutsideNirux,
               let column = caller.columns.first(where: { $0.agentUUID == request.agentUUID })
         else { return answer("Nirux can't tell which agent asks, or about what.", true) }
@@ -20,8 +21,21 @@ extension NiruxShellView {
             workspaceID: caller.id, agentUUID: request.agentUUID, sessionID: conversation(of: column, foreground: process),
             head: head, shownHead: GitHub.objectID(arguments["shownHead"]), askedAt: Date().timeIntervalSince1970
         )
+        guard reader(of: url) == nil else { return note(ask, of: url, for: caller, answer: answer) }
+        // A request proves nothing, and Nirux will read this with the user's account.
+        let folder = process.flatMap { PtySession.cwd(ofExecedProcess: $0.instance.pid) } ?? caller.cwd
+        let (space, remotes) = (caller.profileID, fetchSpaceRemotes)
+        Self.offMain({ CIStatusTool.elsewhere(repository, remotes: remotes(folder, space), gh: GitHub.CLI.installed) }) { [weak self] refusal in
+            if let refusal { return answer(refusal, true) }
+            guard let self else { return answer(LeadChannel.Passing.closing.rawValue, true) }
+            note(ask, of: url, for: caller, answer: answer)
+        }
+    }
+
+    private func note(_ ask: ChecksAsk, of url: String, for caller: WorkspaceState, answer: LeadAnswer) {
         func adding(_ asks: [ChecksAsk]) -> [ChecksAsk] { asks.filter { $0.agentUUID != ask.agentUUID } + [ask] }
-        if run != nil {
+        let isRun = CIFailure.run(checkURL: url) != nil
+        if isRun {
             prFollowUpCenter.file.update { store in
                 store.prune(now: ask.askedAt, keeping: openPullRequests)
                 store.runs[url] = adding(store.runs[url] ?? [])
@@ -29,7 +43,7 @@ extension NiruxShellView {
         } else {
             prFollowUpCenter.updateEntry(url, space: caller.profileID, now: ask.askedAt, open: openPullRequests) { $0.asks = adding($0.asks) }
         }
-        answer("Nirux writes one line at your prompt when \(run == nil ? "these checks end" : "this run ends"), passed or failed. "
+        answer("Nirux writes one line at your prompt when \(isRun ? "this run ends" : "these checks end"), passed or failed. "
             + "Go on with other work, or end your turn now, on a statement, not a question: don't wait awake."
             + (isOverBudget(caller) ? " Your task is past its space's week budget: the line waits until the user lets it go on." : ""), false)
     }
@@ -151,15 +165,16 @@ extension NiruxShellView {
         let now = Date().timeIntervalSince1970
         for (url, asks) in asked {
             let reader = reader(of: url)
+            let readByURL: PRInfo? = if case .pullRequest(let read)? = prFollowUpCenter.reads[url]?.last?.read { read } else { nil }
             for ask in asks {
                 guard let asker = asker(ask.workspaceID), let column = asker.columns.first(where: { $0.agentUUID == ask.agentUUID }) else {
                     end(ask, of: url, now: now)
                     continue
                 }
-                let isQueued = [reader, asker].contains { $0?.prInfo.map { $0.state == .open && mergeQueueHolds($0) } == true }
+                let isQueued = [reader?.prInfo, asker.prInfo, readByURL].contains { $0.map { $0.state == .open && mergeQueueHolds($0) } == true }
                 let read = line(for: ask, of: url)
                 let late = CIFailure.run(checkURL: url) == nil
-                    ? "Nirux hasn't seen the checks you waited for end: \(url). ci_status says where they stand."
+                    ? "Nirux hasn't seen the checks you waited for end. ci_status with pull_request \(url) says where they stand."
                     : "Nirux hasn't seen the run you waited for end. ci_status with run \(url) says where it stands."
                 guard let line = read ?? (isGivenUp(ask, of: url, at: now) ? late : nil), !isQueued, !isOverBudget(asker),
                       let process = column.pty?.foregroundProcess(snapshot: snapshot) else { continue }

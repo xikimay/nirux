@@ -43,6 +43,16 @@ enum LeadChannel {
         let id: String
         let text: String
         let isError: Bool
+
+        /// The same request may pass in a moment.
+        var isPassing: Bool { isError && Passing(rawValue: text) != nil }
+    }
+
+    /// What a Nirux that starts or quits answers, having done nothing.
+    enum Passing: String {
+        case writtenBefore = "Written before this Nirux started: nothing was done."
+        case notReady = "Nirux isn't ready yet: try again in a moment."
+        case closing = "Nirux is closing."
     }
 
     /// The Lead's folders; `root` names another channel on the same files

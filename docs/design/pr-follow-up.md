@@ -121,8 +121,8 @@ to do.
   pending, hands the wait to the app and answers at once. The ask
   (`ChecksAsk`) sits in the pull request's entry, so it outlives a relaunch.
   Refused (an agent whose prompt takes no Mission message), the call says why
-  at once. While Nirux is closed or busy, the call waits and asks it again at
-  each read; for an agent outside Nirux's terminals, it only waits.
+  at once. While Nirux is closed, busy or starting, the call waits and asks it
+  again at each read; for an agent outside Nirux's terminals, it only waits.
 - **Nothing takes an ask back,** a later push's replaces it: a script or a
   subagent calls with its agent's identity, and one that read the end may not
   pass it on. An agent that read it itself hears it once more, which costs
@@ -133,7 +133,8 @@ to do.
 - **Which pull requests:** any `ci_status` reads. A workspace on it reads it.
   Without one (a merge train's own, one just opened, a task archived since),
   Nirux reads it by its url, and gives it up as it does a run
-  (`PRFollowUpCenter.reads`). Until 2026-12-30 it refused those, and a Lead
+  (`PRFollowUpCenter.reads`), once it checked itself that the repository is one
+  of the agent's folder or space. Until 2026-12-30 it refused those, and a Lead
   stayed awake for its trains.
 - **Every ask ends in one line:** how the checks ended, passed or failed; that
   none started after 5 minutes; that the pull request merged or closed; or,

@@ -264,18 +264,21 @@ final class CIStatusToolTests: XCTestCase {
 
     // MARK: - A wait Nirux takes over
 
-    /// The running app as the tool sees it, once `isOpen`: what it was asked,
-    /// each request answered "Noted.", or refused with "No prompt here.",
-    /// until the test ends.
-    private func startApp(refusing: Bool = false, isOpen: OSAllocatedUnfairLock<Bool> = .init(initialState: true)) throws -> (context: NiruxMCPServer.Context, asked: OSAllocatedUnfairLock<[LeadChannel.Request]>) {
+    /// The running app as the tool sees it: what it was asked, each request
+    /// given `answer`, until the test ends. Without one, it takes none.
+    private func startApp(
+        answer: @escaping @Sendable () -> (text: String, isError: Bool)? = { ("Noted.", false) }
+    ) throws -> (context: NiruxMCPServer.Context, asked: OSAllocatedUnfairLock<[LeadChannel.Request]>) {
         let state = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-ci-status-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
         let asked = OSAllocatedUnfairLock(initialState: [LeadChannel.Request]())
         let answerRequests: @Sendable () -> Void = {
             while !Thread.current.isCancelled {
-                for request in isOpen.withLock({ $0 }) ? LeadChannel.takeRequests(stateDirectory: state) : [] {
-                    asked.withLock { $0.append(request) }
-                    LeadChannel.respond(.init(id: request.id, text: refusing ? "No prompt here." : "Noted.", isError: refusing), stateDirectory: state)
+                if let answer = answer() {
+                    for request in LeadChannel.takeRequests(stateDirectory: state) {
+                        asked.withLock { $0.append(request) }
+                        LeadChannel.respond(.init(id: request.id, text: answer.text, isError: answer.isError), stateDirectory: state)
+                    }
                 }
                 Thread.sleep(forTimeInterval: 0.01)
             }
@@ -330,7 +333,7 @@ final class CIStatusToolTests: XCTestCase {
     /// The Lead or a task's agent, a pull request or a run: the call never
     /// waits in Nirux's place.
     func testAWaitNiruxRefusesSaysWhyAtOnce() throws {
-        let app = try startApp(refusing: true)
+        let app = try startApp { ("No prompt here.", true) }
         let world = World(pullRequests: [Self.pullRequest([Self.check("core", run: 7, status: "IN_PROGRESS")])],
                           runViews: [7: String(decoding: RunRead.view("in_progress", [("core", "in_progress", "", 1)]), as: UTF8.self)])
         let calls = Calls()
@@ -350,19 +353,21 @@ final class CIStatusToolTests: XCTestCase {
         XCTAssertEqual(calls.sleeps, [])
     }
 
-    /// Relaunching, or busy: the call waits in its place until it answers.
-    func testAWaitNiruxDoesntAnswerIsHandedOverOnceItDoes() throws {
-        let isOpen = OSAllocatedUnfairLock(initialState: false)
-        var context = try startApp(isOpen: isOpen).context
-        context.leadTimeout = 0.5
-        let running = World(pullRequests: [Self.pullRequest([Self.check("core", run: 7, status: "IN_PROGRESS")])])
-        let closed = Calls()
-        XCTAssertTrue(call(["wait": 45], running, closed, context: context).text.hasSuffix("call ci_status again with wait to keep waiting."))
-        XCTAssertEqual(closed.sleeps, [30, 15])
+    /// Closed, or starting: the call waits in its place until it takes the wait.
+    func testAWaitNiruxCantTakeYetIsHandedOverOnceItCan() throws {
+        for early in [nil, LeadChannel.Passing.writtenBefore, .notReady] {
+            let isReady = OSAllocatedUnfairLock(initialState: false)
+            var context = try startApp { isReady.withLock { $0 } ? ("Noted.", false) : early.map { ($0.rawValue, true) } }.context
+            context.leadTimeout = 0.5
+            let running = World(pullRequests: [Self.pullRequest([Self.check("core", run: 7, status: "IN_PROGRESS")])])
+            let waiting = Calls()
+            XCTAssertTrue(call(["wait": 45], running, waiting, context: context).text.hasSuffix("call ci_status again with wait to keep waiting."))
+            XCTAssertEqual(waiting.sleeps, [30, 15])
 
-        let reopened = Calls { isOpen.withLock { $0 = true } }
-        XCTAssertTrue(call(["wait": CIStatusTool.maxWait], running, reopened, context: context).text.contains("\nNoted.\n"))
-        XCTAssertFalse(reopened.sleeps.isEmpty)
+            let taken = Calls { isReady.withLock { $0 = true } }
+            XCTAssertTrue(call(["wait": CIStatusTool.maxWait], running, taken, context: context).text.contains("\nNoted.\n"))
+            XCTAssertFalse(taken.sleeps.isEmpty)
+        }
     }
 
     // MARK: - A run

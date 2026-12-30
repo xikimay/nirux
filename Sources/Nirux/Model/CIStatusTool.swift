@@ -93,8 +93,13 @@ enum CIStatusTool {
     }
 
     static func spaceRemotes(_ context: NiruxMCPServer.Context) -> [GitHubRepository] {
-        let anchors = context.workspaceSpaceID.map { ProjectStore.anchors(ofSpace: $0, stateDirectory: context.stateDirectory) } ?? []
-        let folders = [context.workingDirectory] + BoardSections.repositoryAnchors(anchors).compactMap(BoardSections.commonDir)
+        spaceRemotes(folder: context.workingDirectory, space: context.workspaceSpaceID, stateDirectory: context.stateDirectory)
+    }
+
+    /// Runs git: off the main thread.
+    static func spaceRemotes(folder: String, space: String?, stateDirectory: URL) -> [GitHubRepository] {
+        let anchors = space.map { ProjectStore.anchors(ofSpace: $0, stateDirectory: stateDirectory) } ?? []
+        let folders = [folder] + BoardSections.repositoryAnchors(anchors).compactMap(BoardSections.commonDir)
         return folders.flatMap { folder in
             let listing = WorktreeCleanup.git(["remote", "-v"], in: folder, tools: .installed, timeout: 10)
             return listing.status == 0 ? ProjectBoard.parseRemotes(listing.stdout) : []
@@ -166,7 +171,7 @@ enum CIStatusTool {
         }
         let named = given["pull_request"].flatMap { Named($0, url: CIFailure.pullRequest(url:)) }
         guard named != nil || given["pull_request"] == nil else { return refused("pull_request must be a pull request's url, or its number.") }
-        if let refusal = named?.repository.flatMap({ elsewhere($0, context: context, effects: effects) }) { return refused(refusal.text) }
+        if let refusal = named?.repository.flatMap({ elsewhere($0, remotes: effects.remotes(context), gh: effects.gh) }) { return refused(refusal) }
         let checkout = effects.checkout(folder)
         let first: Found
         switch named.map({ view($0, checkout: checkout, in: folder, gh: effects.gh) }) ?? own(checkout, in: folder, gh: effects.gh) {
@@ -268,14 +273,13 @@ enum CIStatusTool {
 
     /// gh reads with the user's account, outside the agent's sandbox. A
     /// remote may still have the name its repository had before.
-    private static func elsewhere(_ repository: String, context: NiruxMCPServer.Context, effects: Effects) -> Refusal? {
-        let remotes = effects.remotes(context)
+    static func elsewhere(_ repository: String, remotes: [GitHubRepository], gh: GitHub.CLI.Runner) -> String? {
         if let named = GitHubRepository(remoteURL: "https://" + repository),
-           remotes.contains(named) || Set(remotes).contains(where: { $0.host == named.host && currentName(of: $0, gh: effects.gh) == named }) {
+           remotes.contains(named) || Set(remotes).contains(where: { $0.host == named.host && currentName(of: $0, gh: gh) == named }) {
             return nil
         }
-        return Refusal(text: "\(repository) is no remote of your folder or of a repository of your space: Nirux reads GitHub with "
-            + "the user's account, so it opens no other repository for an agent.")
+        return "\(repository) is no remote of your folder or of a repository of your space: Nirux reads GitHub with "
+            + "the user's account, so it opens no other repository for an agent."
     }
 
     // MARK: - A run
@@ -283,7 +287,9 @@ enum CIStatusTool {
     private static func callRun(
         _ named: Named, wait: Int, start: TimeInterval, context: NiruxMCPServer.Context, effects: Effects
     ) -> Result<String, Refusal> {
-        func elsewhere(_ repository: String) -> Refusal? { Self.elsewhere(repository, context: context, effects: effects) }
+        func elsewhere(_ repository: String) -> Refusal? {
+            Self.elsewhere(repository, remotes: effects.remotes(context), gh: effects.gh).map { Refusal(text: $0) }
+        }
         func read(_ id: Int, in repository: String?) -> Result<RunRead, Refusal> {
             output(RunRead.arguments(id: id, repository: repository), in: context.workingDirectory, gh: effects.gh)
                 .flatMap { RunRead(fromRunView: $0).map(Result.success) ?? .failure(unreadable) }
@@ -312,10 +318,11 @@ enum CIStatusTool {
 
     /// Hands the wait to the running Nirux (`noteChecksAsk`): what it
     /// answers, taken or refused; nil for an agent outside Nirux, or while
-    /// Nirux is closed or busy.
+    /// Nirux is closed, busy or starting.
     private static func tellApp(_ arguments: [String: String?], context: NiruxMCPServer.Context) -> String? {
         guard context.isLead || context.isWorkspaceAgent,
-              case .answered(let response)? = NiruxMCPServer.send(name, arguments.compactMapValues { $0 }, context: context) else { return nil }
+              case .answered(let response)? = NiruxMCPServer.send(name, arguments.compactMapValues { $0 }, context: context),
+              !response.isPassing else { return nil }
         return response.isError ? "Nirux didn't take the wait over, so no line will come: \(response.text) Don't wait awake: go on with other "
             + "work and read them once later, or end your turn and say what is pending." : response.text
     }
