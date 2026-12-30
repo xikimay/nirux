@@ -41,7 +41,7 @@ struct TranscriptPrompt: Equatable, Sendable {
             promptID = object["promptId"] as? String
             if object["promptSource"] as? String == "queued" {
                 isQueuedLater = true
-                queuedText = ((object["message"] as? [String: Any])?["content"] as? String)?.hashValue
+                queuedText = TranscriptSearch.texts(of: (object["message"] as? [String: Any])?["content"])?.joined(separator: "\n").hashValue
             }
         case "attachment":
             let attachment = object["attachment"] as? [String: Any]
@@ -65,8 +65,8 @@ struct TranscriptPrompt: Equatable, Sendable {
 struct TranscriptPromptParser: TranscriptLineParser {
     private(set) var prompts: [TranscriptPrompt] = []
     /// The last prompts queued while Claude worked (`queue-operation`
-    /// enqueue lines), across reads: their text (none for a paste or an
-    /// image) and when they were submitted.
+    /// enqueue lines), across reads: their text (older versions give none
+    /// for a paste or an image) and when they were submitted.
     private var enqueued: [(text: Int?, at: TimeInterval)] = []
 
     mutating func consume(line: Data) {
@@ -76,7 +76,7 @@ struct TranscriptPromptParser: TranscriptLineParser {
         }
         guard var prompt = TranscriptPrompt(line: line) else { return }
         if prompt.isQueuedLater {
-            // Its own text, else the last enqueue that has none (a paste, an image).
+            // Its own text, else the last enqueue that has none.
             let index = prompt.queuedText.flatMap { text in enqueued.lastIndex { $0.text == text && $0.at <= prompt.at } }
                 ?? enqueued.lastIndex { $0.text == nil && $0.at <= prompt.at }
             if let index { prompt.submittedAt = enqueued.remove(at: index).at }
