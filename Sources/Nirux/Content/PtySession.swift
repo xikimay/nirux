@@ -1145,12 +1145,12 @@ final class PtySession: @unchecked Sendable {
 
     /// Whether `front` took `text`, sent with the Enter of `time`: it started a
     /// turn, or Claude's hook told of a prompt, at work too. That one may be
-    /// another's: `text` left the box where it `wasShown`, no key since that
-    /// Enter, or else a prompt typed there did.
-    func tookPrompt(_ text: String, wasShown: Bool, enteredAt time: TimeInterval, by front: ForegroundProcess) -> Bool {
+    /// another's: `text` left the box, where only that Enter could take it
+    /// (`provesByBox`), or else a prompt typed there did.
+    func tookPrompt(_ text: String, provesByBox: Bool, enteredAt time: TimeInterval, by front: ForegroundProcess) -> Bool {
         guard front.interactiveAgent == .claude else { return startedTurn(since: time, by: front.instance) }
         guard (agentLastPromptAt ?? 0) > time, terminalSession.pendingOutputByteCount == 0, !promptShows(text, of: front) else { return false }
-        if wasShown, lastInputAt == time, claudePromptBox != nil { return true }
+        if provesByBox, claudePromptBox != nil { return true }
         readTranscriptPrompts()
         return (state.machine.boxEmptiedAt ?? 0) >= time
     }

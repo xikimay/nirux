@@ -799,6 +799,7 @@ extension NiruxShellView {
         var unanswered = 0
         var wasShown = false
         var pressedAt: TimeInterval?
+        var firstEnter: TimeInterval?
         while true {
             // What the agent wrote and its hooks are read first, and nothing runs between a look and its Enter.
             let isWhole = pty.readWritten()
@@ -806,17 +807,21 @@ extension NiruxShellView {
             let hasHooks = hooksReadBeforeTyping()
             let enteredAt = pty.lastEnter(since: typedAt)
             let end: PasteEnd = enteredAt != nil && enteredAt == pressedAt ? .unconfirmed : .left
-            if let enteredAt {
+            // At rest, an earlier Enter than the last may be the one Claude took.
+            firstEnter = isClaudeAtRest ? firstEnter ?? enteredAt : enteredAt
+            if let enteredAt, let firstEnter {
                 // Words typed since went with it.
                 guard pty.lastTextInputAt <= typedAt || pty.lastTextInputAt > enteredAt else { return .left }
-                if isWhole == true, pty.tookPrompt(text, wasShown: wasShown, enteredAt: enteredAt, by: front) { return .taken(at: enteredAt) }
+                let provesByBox = wasShown && pty.lastInputAt == enteredAt
+                if isWhole == true, pty.tookPrompt(text, provesByBox: provesByBox, enteredAt: firstEnter, by: front) { return .taken(at: firstEnter) }
             }
             let now = Date().timeIntervalSince1970
-            guard now < limit, unanswered < PtySession.readWrittenTries, !pty.hasExited else { return end }
+            let isStuck = unanswered >= PtySession.readWrittenTries
+            guard now < limit, enteredAt != nil || !isStuck, !pty.hasExited else { return end }
             let isShown = pty.promptShows(text, of: front)
             wasShown = wasShown || isShown
             let isLate = isClaudeAtRest && now - (enteredAt ?? pastedAt) >= pty.enterPatience
-            if enteredAt == nil || isShown && isLate {
+            if enteredAt == nil || isShown && isLate && now + pty.enterPatience < limit {
                 let snapshot = readsProcesses()
                 guard isOpen(snapshot), !PtySession.sessionRecord(of: process).showsWait(of: process), pty.lastDraftInputAt <= enteredAt ?? typedAt,
                       pty.mayPressEnter(after: enteredAt ?? typedAt, for: process, snapshot: snapshot) else { return end }
@@ -828,7 +833,7 @@ extension NiruxShellView {
                     if enteredAt == nil { limit = now + pty.promptPatience }
                 }
             }
-            try? await Task.sleep(for: hasHooks ? .milliseconds(20) : DirectObstacle.hooks.nextLook)
+            try? await Task.sleep(for: hasHooks && !isStuck ? .milliseconds(20) : DirectObstacle.hooks.nextLook)
         }
     }
 

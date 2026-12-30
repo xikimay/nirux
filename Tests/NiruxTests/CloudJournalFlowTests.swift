@@ -5266,8 +5266,8 @@ final class DirectMidTurnFlowTests: XCTestCase {
         turn.harness.waitUntil("its empty prompt") { turn.pty.saysItWorks(turn.front) && turn.pty.promptShows(nil, of: turn.front) }
     }
 
-    private func submit(_ turn: Turn) throws {
-        try hook(.userPromptSubmit, of: turn.column, in: turn.shell, transcript: turn.claude.transcript.path, promptID: "turn")
+    private func submit(_ turn: Turn, at time: TimeInterval = Date().timeIntervalSince1970) throws {
+        try hook(.userPromptSubmit, of: turn.column, in: turn.shell, at: time, transcript: turn.claude.transcript.path, promptID: "turn")
     }
 
     /// Heartbeats until `words` and their Enter reached it, `times` in all.
@@ -6049,31 +6049,58 @@ final class DirectMidTurnFlowTests: XCTestCase {
     /// at rest another goes while its box still shows the message, and the phone
     /// hears "delivered" only once Claude took it.
     func testADroppedEnterIsPressedAgain() throws {
+        for tookTheFirst in [false, true] { // told of only after the second
+            try withClaudeAtWork { turn in
+                try rest(turn)
+                turn.pty.enterPatience = 0.5
+                try turn.printer.answer(paste: WorkingClaude.screen(Self.text))
+                turn.cloud.directText = Self.text
+                enters(turn)
+                let first = turn.pty.lastInputAt
+                poll(turn, until: "a second Enter") { turn.received.hasSuffix("\u{1B}[200~\(Self.text)\u{1B}[201~\n\n") }
+                XCTAssertEqual(turn.cloud.outcomes, [])
+                try say(WorkingClaude.working + WorkingClaude.screen(), turn)
+                try submit(turn, at: tookTheFirst ? first + 0.001 : Date().timeIntervalSince1970)
+                poll(turn, until: "taken") { turn.cloud.outcomes == ["delivered"] }
+                XCTAssertNil(turn.shell.toast)
+            }
+        }
+    }
+
+    /// A terminal that stops answering once the Enter is in has the same time to say so.
+    func testABusyTerminalAfterTheEnterIsWaitedFor() throws {
         try withClaudeAtWork { turn in
-            try rest(turn)
-            try turn.printer.answer(paste: WorkingClaude.screen(Self.text))
+            let isFree = DispatchSemaphore(value: 0)
+            defer { isFree.signal() }
+            try turn.printer.answer(paste: WorkingClaude.screen(Self.text), enter: WorkingClaude.screen())
             turn.cloud.directText = Self.text
-            poll(turn, until: "a second Enter") { turn.received.hasSuffix("\u{1B}[200~\(Self.text)\u{1B}[201~\n\n") }
-            XCTAssertEqual(turn.cloud.outcomes, [])
-            try say(WorkingClaude.working + WorkingClaude.screen(), turn)
+            enters(turn)
+            turn.pty.readQueue.async { isFree.wait() }
+            var (seenAt, stalls) = (ProcessInfo.processInfo.systemUptime, 0)
+            turn.harness.waitUntil("more looks than before an Enter, each holding the main thread 50 ms") {
+                let now = ProcessInfo.processInfo.systemUptime
+                if now - seenAt >= 0.05 { stalls += 1 }
+                seenAt = now
+                return stalls > PtySession.readWrittenTries
+            }
+            isFree.signal()
             try submit(turn)
             poll(turn, until: "taken") { turn.cloud.outcomes == ["delivered"] }
-            XCTAssertNil(turn.shell.toast)
         }
     }
 
     /// Left in its box, a message is said unsent on both sides, and nothing joins it.
     func testAMessageClaudeNeverTookIsSaidUnsent() throws {
-        let cases: [(why: String, isMidTurn: Bool, box: String, reason: String?, presses: ClosedRange<Int>)] = [
-            ("every Enter dropped", false, Self.text, "returned", 2...(.max)),
-            ("its Enter dropped in a turn", true, Self.text, "returned", 1...1),
-            ("never shown in its box", false, "", nil, 0...0)
+        let cases: [(why: String, isMidTurn: Bool, box: String, patience: TimeInterval, reason: String?, presses: ClosedRange<Int>)] = [
+            ("every Enter dropped", false, Self.text, 0.02, "returned", 2...(.max)),
+            ("no time left for another", false, Self.text, 0.3, "returned", 1...1),
+            ("its Enter dropped in a turn", true, Self.text, 0.02, "returned", 1...1),
+            ("never shown in its box", false, "", 60, nil, 0...0)
         ]
-        for (why, isMidTurn, box, reason, presses) in cases {
+        for (why, isMidTurn, box, patience, reason, presses) in cases {
             try withClaudeAtWork { turn in
                 if !isMidTurn { try rest(turn) }
-                turn.pty.promptPatience = 0.5
-                if box.isEmpty { turn.pty.enterPatience = 60 }
+                (turn.pty.enterPatience, turn.pty.promptPatience) = (patience, 0.5)
                 try turn.printer.answer(paste: WorkingClaude.screen(box))
                 turn.cloud.directText = Self.text
                 if isMidTurn {
