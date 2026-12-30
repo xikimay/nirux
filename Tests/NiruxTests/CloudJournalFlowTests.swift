@@ -7440,7 +7440,7 @@ final class DirectAntigravityFlowTests: XCTestCase {
 
     func testAnEnterAntigravityDoesNotAnswerIsUnconfirmed() throws {
         try withAgy { agy in
-            agy.pty.promptPatience = 0.3
+            agy.shell.missionWaits.startWait = 0.3
             agy.cloud.directText = Self.text
             poll(agy, until: "no turn") { agy.cloud.outcomes == ["uncertain"] }
             XCTAssertEqual(agy.printer.received.filter { $0 == "\n" }.count, 1)

@@ -1031,7 +1031,8 @@ final class PtySession: @unchecked Sendable {
     /// that opened before the paste has said so by then. A test shortens it.
     var midTurnPause: TimeInterval = 0.15
     /// How long a phone's message, granted, may wait for the prompt to take it,
-    /// its Enter for the prompt to show it, and Nirux for the agent to take that Enter.
+    /// its Enter for the prompt to show it, and Nirux for Claude to take that
+    /// Enter (the others start a turn: `MissionWaitState.startWait`).
     var promptPatience: TimeInterval = 5
     /// How long Claude at rest may leave a text unshown, or an Enter unanswered,
     /// before the next Enter.

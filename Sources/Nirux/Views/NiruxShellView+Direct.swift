@@ -831,7 +831,7 @@ extension NiruxShellView {
                     if isMidTurn, front.interactiveAgent == .codex { return .taken(at: pty.lastInputAt) }
                     pressedAt = pty.lastInputAt
                     firstEnter = firstEnter ?? pressedAt
-                    if enteredAt == nil { limit = now + pty.promptPatience }
+                    if enteredAt == nil { limit = now + (front.interactiveAgent == .claude ? pty.promptPatience : missionWaits.startWait) }
                 }
             }
             try? await Task.sleep(for: isStuck ? .seconds(1) : hasHooks ? .milliseconds(20) : DirectObstacle.hooks.nextLook)
