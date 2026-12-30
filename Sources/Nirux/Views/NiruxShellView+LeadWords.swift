@@ -42,7 +42,9 @@ extension NiruxShellView {
 
     /// One at a time: the next waits for the turn this one starts.
     func queueLeadWords() {
-        pendingLeadNotices.removeAll(where: \.isFromUser)
+        // One on its way to Codex stays: refused, it goes again.
+        let goingIn = Set(workspaces.flatMap { lead in lead.wordsToGive.filter { isGoingIn($0, to: lead) }.map(\.id) })
+        pendingLeadNotices.removeAll { $0.isFromUser && !goingIn.contains($0.id) }
         for lead in workspaces where lead.isLead && !lead.isClosing {
             guard let words = lead.wordsToGive.first, !isGoingIn(words, to: lead),
                   let column = leadTakingWords(inSpace: lead.profileID)?.column, let agentUUID = column.agentUUID else { continue }

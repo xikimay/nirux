@@ -182,8 +182,10 @@ final class LeadWordsFlowTests: UIFlowTestCase {
             let (lead, _, _) = try openLead(harness, codexThread: UUID().uuidString)
             let shell = harness.shell
             var outcome = CodexQueue.Outcome.refused("busy"), requests: [CodexQueue.Request] = []
+            var answerFirst: (@MainActor @Sendable (CodexQueue.Outcome) -> Void)?
             shell.sideEffects.queueCodexMessage = { request, done in
                 requests.append(request)
+                guard requests.count > 1 else { return answerFirst = done }
                 let outcome = outcome
                 DispatchQueue.main.async { done(outcome) }
             }
@@ -194,6 +196,10 @@ final class LeadWordsFlowTests: UIFlowTestCase {
                 }
             }
             try send("Plan the week", harness)
+            harness.waitUntil("the first request") { answerFirst != nil }
+            shell.typeMissionMessages()
+            answerFirst?(outcome)
+            XCTAssertEqual(shell.pendingLeadNotices.count, 1, "refused, it goes again")
             settle("three refusals")
             XCTAssertEqual(requests.count, NiruxShellView.missionTypingTries)
             for (next, left) in [(CodexQueue.Outcome.unconfirmed, ["Plan the week"]), (.queued, [])] {
