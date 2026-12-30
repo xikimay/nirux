@@ -82,7 +82,9 @@ extension NiruxShellView {
             let project = FirstProject(repository: repository, target: target, spaceID: spaceID, agent: agent)
             hello.onLaunch = { [weak self] in self?.launchFirstTasks($0, of: project, fetchesFirst: true) }
             Self.readTaskSuggestions(folder: repository.folder, listOpenIssues: listOpenIssues, cancellation: reading) { [weak hello] suggestions in
-                hello?.showFirstTasks(suggestions + [.setUpNirux], readOnlyMode: Self.readOnlyAgents.contains(agent) ? Self.readOnlyModeName(of: agent) : nil)
+                hello?.showFirstTasks(
+                    suggestions + [.setUpNirux], readOnlyMode: Self.readOnlyAgents.contains(agent) ? Self.readOnlyModeName(of: agent) : nil
+                )
             }
         }
     }

@@ -86,7 +86,8 @@ extension NiruxShellView {
         panel.onOpenShell = { [weak self] repository in
             guard let self else { return }
             // In the space the heading named.
-            self.openPlainWorkspace(spaceID: self.openingSpace(of: repository, fromSpace: spaceID) ?? spaceID, folder: repository?.folder ?? homeFolder)
+            let target = self.openingSpace(of: repository, fromSpace: spaceID) ?? spaceID
+            self.openPlainWorkspace(spaceID: target, folder: repository?.folder ?? homeFolder)
         }
         panel.onAddSuggested = { [weak self] anchor in
             self?.runFromRunLoop { [weak self] in self?.addAnchor(anchor, toSpace: spaceID, pickedInSheet: true) }

@@ -85,6 +85,8 @@ final class SetupToolFlowTests: XCTestCase {
             shell.setUpNirux(with: .grok, inSpace: space)
             XCTAssertIdentical(shell.activeWorkspace, session, "back to it")
             XCTAssertIdentical(session.columns[safe: session.focusedIndex], column)
+            shell.setUpNirux(with: .grok, inSpace: space, snapshot: ProcessSnapshot(entries: []))
+            XCTAssertEqual(shell.workspaces.filter { $0.title == session.title }.count, 1, "the process table unread")
             shell.setUpNirux(with: .grok, inSpace: WorkspaceProfile.defaultID)
             XCTAssertEqual(shell.activeWorkspace?.profileID, WorkspaceProfile.defaultID, "each space has its own")
             column.pty?.sendRaw(String(UnicodeScalar(4)))
